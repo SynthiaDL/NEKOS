@@ -1,16 +1,20 @@
 use std::{
     io::{self, Write},
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use clap::Parser;
-use nekos::{Error, Result, model::OpenAiClient, orchestrator::Orchestrator, storage::Storage};
+use nekos::{
+    Error, Result, model_client::OpenAiClient, orchestrator::Orchestrator,
+    prompt_config::PromptConfig, storage::Storage,
+};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Args {
+    #[arg(long, env = "NEKOS_PROMPT_CONFIG", default_value = "prompts.toml")]
+    prompt_config: PathBuf,
     #[arg(long, env = "NEKOS_DATABASE", default_value = ".nekos/nekos.sqlite3")]
     database: PathBuf,
     #[arg(
@@ -50,6 +54,7 @@ async fn main() -> Result<()> {
         .with_target(false)
         .init();
     let args = Args::parse();
+    let prompts = PromptConfig::load(&args.prompt_config)?;
     if let Some(parent) = args
         .database
         .parent()
@@ -58,18 +63,23 @@ async fn main() -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let storage = Storage::open(&args.database).await?;
+    let renderer_style = args
+        .renderer_style
+        .filter(|style| !style.trim().is_empty())
+        .unwrap_or_else(|| prompts.renderer.default_style.clone());
     let model = OpenAiClient::new(
         args.api_key,
         &args.api_base,
         args.simulator_model,
         args.renderer_model,
         args.max_attempts,
+        prompts,
     )?;
     let runtime = Orchestrator::new(
         storage,
         model,
         args.compaction_threshold.max(1),
-        args.renderer_style,
+        renderer_style,
     );
     repl(&runtime, &args.character_canon).await
 }
@@ -106,24 +116,30 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
             break;
         }
         if input == ":new" {
+            let initial_time = now_world_time()?;
             let session = runtime
                 .storage()
-                .create_session(&now_origin(), initial_canon)
+                .create_session(&initial_time, initial_canon)
                 .await?;
             println!(
-                "Created session {} (time origin {})",
-                session.id, session.time_origin
+                "Created session {} (in-world time {})",
+                session.id, initial_time
             );
             current = Some(session.id);
             continue;
         }
         if input == ":load" {
             for session in runtime.storage().list_sessions().await? {
+                let current_time = runtime
+                    .storage()
+                    .load_context(&session.id)
+                    .await?
+                    .current_time;
                 println!(
-                    "{}  tick={}  head={}",
+                    "{}  time={}  last={}",
                     session.id,
-                    session.in_world_tick,
-                    session.head_turn_id.as_deref().map_or("-", short_id)
+                    current_time,
+                    session.last_turn_id.as_deref().map_or("-", short_id)
                 );
             }
             continue;
@@ -143,29 +159,32 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
         if input == ":debug state" {
             let context = runtime.storage().load_context(session_id).await?;
             println!(
-                "session={} tick={} origin={}",
-                context.session.id, context.session.in_world_tick, context.session.time_origin
+                "session={} time={}",
+                context.session.id, context.current_time
             );
             println!(
                 "\n[character canon]\n{}",
                 empty_label(&context.character_canon)
             );
             println!(
-                "\n[snapshot through {}]\n{}",
+                "\n[compacted state through {}]\n{}",
                 context
-                    .snapshot_through_turn_id
+                    .compacted_through_turn_id
                     .as_deref()
                     .map_or("start", short_id),
-                empty_label(&context.snapshot)
+                empty_label(&context.compacted_state)
             );
-            println!("\n[epoch events]");
-            for event in context.events {
+            println!("\n[timeline]");
+            for entry in context.timeline {
+                let value = match entry.entry {
+                    nekos::runtime_types::TimelineEntry::Time { value } => format!("TIME {value}"),
+                    nekos::runtime_types::TimelineEntry::Event { text } => format!("EVENT {text}"),
+                };
                 println!(
-                    "{}:{} @{}  {}",
-                    short_id(&event.turn_id),
-                    event.event_index,
-                    event.in_world_tick,
-                    event.text
+                    "{}:{}  {}",
+                    short_id(&entry.turn_id),
+                    entry.entry_index,
+                    value
                 );
             }
             continue;
@@ -175,10 +194,10 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
             let narratives = runtime.storage().narratives(session_id).await?;
             for (turn, narrative) in turns.iter().zip(narratives) {
                 println!(
-                    "\n[turn {} seq={} tick={}]\nuser: {}\n{}",
+                    "\n[turn {} seq={} time={}]\nuser: {}\n{}",
                     turn.id,
                     turn.turn_sequence,
-                    turn.in_world_tick,
+                    turn.end_time,
                     turn.user_input,
                     narrative.narrative
                 );
@@ -216,7 +235,7 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
                 for (index, option) in turn.options.iter().enumerate() {
                     println!("{}. {}", index + 1, option.label);
                 }
-                println!("\n[turn {} · tick {}]", turn.turn_id, turn.in_world_tick);
+                println!("\n[turn {} · {}]", turn.turn_id, turn.end_time);
             }
             Err(error) => eprintln!("turn failed (nothing committed): {error}"),
         }
@@ -224,12 +243,12 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
     Ok(())
 }
 
-fn now_origin() -> String {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    format!("unix:{seconds}")
+fn now_world_time() -> Result<String> {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .map_err(|error| Error::InvalidWorldTime(error.to_string()))
 }
 
 fn short_id(id: &str) -> &str {

@@ -10,6 +10,8 @@ pub enum Error {
     Http(#[from] reqwest::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("TOML error: {0}")]
+    Toml(#[from] toml::de::Error),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("model refused the request: {0}")]
@@ -34,6 +36,10 @@ pub enum Error {
     InvalidCommand(String),
     #[error("invalid turn: {0}")]
     InvalidTurn(String),
+    #[error("invalid prompt configuration: {0}")]
+    InvalidPromptConfig(String),
+    #[error("invalid in-world time: {0}")]
+    InvalidWorldTime(String),
 }
 
 impl Error {

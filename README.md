@@ -1,6 +1,8 @@
 # NEKOS
 
-NEKOS is a single-process CLI runtime for a persistent generative role-playing world. It implements the architecture in [mvp-technical-design.md](mvp-technical-design.md): a World Simulator resolves canonical state and character cognition, then a Renderer presents the already-resolved turn. Both archives, the world clock, and the session head commit in one SQLite transaction.
+NEKOS is a single-process CLI runtime for a persistent generative role-playing world. It implements the architecture in [mvp-technical-design.md](specs/mvp-technical-design.md): a World Simulator resolves canonical state and character cognition, then a Renderer presents the already-resolved turn. Both archives, the world clock, and the session's last turn commit in one SQLite transaction.
+
+The complete list of runtime invariants, their enforcement mechanisms, and corresponding tests is maintained in [runtime-invariants.md](specs/runtime-invariants.md).
 
 ## Requirements
 
@@ -31,9 +33,9 @@ Commands:
 :quit
 ```
 
-Ordinary input is role-play dialogue or an action intent. Text wrapped in `*...*` is sent to the Simulator as an absolute world override. Entering a displayed option number submits its preserved high-level intent.
+A single input may batch dialogue and actions for multiple characters together with any number of world events. Text wrapped in `[...]` denotes a world event, text wrapped in `*...*` denotes a character action or emotion, and unmarked attributed text denotes dialogue. A generated option may contain the same mixture; entering its number submits the preserved input verbatim.
 
-Configuration is available through `--help` and environment variables prefixed with `NEKOS_`. Simulator and Renderer models can be selected independently.
+Configuration is available through `--help` and environment variables prefixed with `NEKOS_`. Simulator and Renderer models can be selected independently. Model instructions and the default Renderer style are loaded from `prompts.toml`; use `--prompt-config <path>` or `NEKOS_PROMPT_CONFIG` to select another file.
 
 ## Verify
 

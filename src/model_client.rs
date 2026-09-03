@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, Result,
-    domain::{CompactionResult, RendererResult, SimulatorResult, Usage},
+    prompt_config::PromptConfig,
+    runtime_types::{CompactionResult, RendererResult, SimulatorResult, Usage},
 };
 
 #[derive(Debug, Clone)]
@@ -42,6 +43,7 @@ pub struct OpenAiClient {
     simulator_model: String,
     renderer_model: String,
     max_attempts: u32,
+    prompts: PromptConfig,
 }
 
 impl OpenAiClient {
@@ -51,6 +53,7 @@ impl OpenAiClient {
         simulator_model: String,
         renderer_model: String,
         max_attempts: u32,
+        prompts: PromptConfig,
     ) -> Result<Self> {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
@@ -68,6 +71,7 @@ impl OpenAiClient {
             simulator_model,
             renderer_model,
             max_attempts: max_attempts.max(1),
+            prompts,
         })
     }
 
@@ -196,7 +200,7 @@ impl ModelClient for OpenAiClient {
     async fn simulate(&self, input: &str, cache_key: &str) -> Result<ModelOutput<SimulatorResult>> {
         self.structured(
             &self.simulator_model,
-            crate::context::SIMULATOR_INSTRUCTIONS,
+            &self.prompts.simulator.instructions,
             input,
             cache_key,
             "simulator_result",
@@ -207,7 +211,7 @@ impl ModelClient for OpenAiClient {
     async fn render(&self, input: &str, cache_key: &str) -> Result<ModelOutput<RendererResult>> {
         self.structured(
             &self.renderer_model,
-            crate::context::RENDERER_INSTRUCTIONS,
+            &self.prompts.renderer.instructions,
             input,
             cache_key,
             "renderer_result",
@@ -218,7 +222,7 @@ impl ModelClient for OpenAiClient {
     async fn compact(&self, input: &str, cache_key: &str) -> Result<ModelOutput<CompactionResult>> {
         self.structured(
             &self.simulator_model,
-            crate::context::COMPACTION_INSTRUCTIONS,
+            &self.prompts.compaction.instructions,
             input,
             cache_key,
             "compaction_result",
@@ -276,15 +280,24 @@ struct ApiUsage {
     #[serde(default)]
     input_tokens: u64,
     #[serde(default)]
+    input_tokens_details: ApiInputTokensDetails,
+    #[serde(default)]
     output_tokens: u64,
     #[serde(default)]
     total_tokens: u64,
+}
+
+#[derive(Default, Deserialize)]
+struct ApiInputTokensDetails {
+    #[serde(default)]
+    cached_tokens: u64,
 }
 
 impl From<ApiUsage> for Usage {
     fn from(value: ApiUsage) -> Self {
         Self {
             input_tokens: value.input_tokens,
+            cached_input_tokens: value.input_tokens_details.cached_tokens,
             output_tokens: value.output_tokens,
             total_tokens: value.total_tokens,
         }
@@ -294,3 +307,33 @@ impl From<ApiUsage> for Usage {
 #[allow(dead_code)]
 #[derive(Serialize)]
 struct _CompileTimeSerializationCheck;
+
+#[cfg(test)]
+mod tests {
+    use super::ApiUsage;
+    use crate::runtime_types::Usage;
+
+    #[test]
+    fn invariant_usage_preserves_cached_input_tokens() {
+        let api_usage: ApiUsage = serde_json::from_str(
+            r#"{
+                "input_tokens": 120,
+                "input_tokens_details": { "cached_tokens": 80 },
+                "output_tokens": 30,
+                "total_tokens": 150
+            }"#,
+        )
+        .unwrap();
+        let usage = Usage::from(api_usage);
+        assert_eq!(usage.cached_input_tokens, 80);
+    }
+
+    #[test]
+    fn invariant_missing_cached_input_usage_defaults_to_zero() {
+        let api_usage: ApiUsage =
+            serde_json::from_str(r#"{"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}"#)
+                .unwrap();
+        let usage = Usage::from(api_usage);
+        assert_eq!(usage.cached_input_tokens, 0);
+    }
+}

@@ -64,7 +64,7 @@
 
 系统不支持原地修正已经提交的历史。每个成功提交的 turn 都构成一个不可变的分支边界。
 
-用户可以选择某个已提交 turn，并从该 turn 开始前的边界 fork 一个新的平行世界。fork 的最小粒度是 turn；新世界继承该边界以前的历史、当时成立的 canonical state 和 `in_world_tick`，不包含被选 turn 及其后的变化。
+用户可以选择某个已提交 turn，并从该 turn 开始前的边界 fork 一个新的平行世界。fork 的最小粒度是 turn；新世界记录 `parent_session_id` 和 `parent_session_last_turn_id`，后者是从父分支继承的最后一个 turn，从第一个 turn 之前 fork 时为 `NULL`。新世界继承该边界以前的历史、当时成立的 canonical state 和 `in_world_time`，不包含被选 turn 及其后的变化。
 
 原世界及其 archive 保持不变。fork 后的两个世界拥有独立的后续 turn、状态和 Narrative History，任何一方的变化都不会反向影响另一方。
 
@@ -114,9 +114,7 @@ Character Canon 对 Agent 不可变，Agent、自动摘要和状态压缩都不�
 
 ## 5. 用户输入
 
-用户可以通过自然语言扮演自己的角色，也可以直接修改世界。
-
-两者语义不同。
+单次输入可以批量包含多个人物的台词、行动、情感以及任意数量的 World Events。Runtime 原样提交整段输入，不对整条输入进行互斥分类。
 
 ### 角色输入
 
@@ -128,15 +126,30 @@ Character Canon 对 Agent 不可变，Agent、自动摘要和状态压缩都不�
 
 它不会自动使外面开始下雨。
 
+`*...*` 表示人物动作或情感，例如：
+
+```text
+嘉祥：外面是不是下雨了？ *嘉祥有些担心晾在院子里的衣服。*
+```
+
 ### 世界操作
 
 ```text
-*窗外开始下起大雨。*
+[窗外开始下起大雨。]
 ```
 
 表示用户直接向世界引入该变化。
 
 用户显式进行的世界操作具有绝对 authority。Simulator 必须接受并将其作为 canonical world change 处理，不得因为当前 Reality、Character Canon、NPC 意愿或其他系统约束而拒绝。该权限只适用于明确的世界操作；角色台词和行动意图仍需由 Simulator resolve。
+
+这些形式可以在同一次输入中混合和重复：
+
+```text
+[窗外开始下起大雨。]
+*嘉祥关上窗户，担心雨水飘进厨房。*
+香草：我去收院子里的衣服。
+*香草跑向后门。*
+```
 
 因此：
 
@@ -157,10 +170,10 @@ Character Canon 对 Agent 不可变，Agent、自动摘要和状态压缩都不�
 同时，系统可以提供动态生成的 Galgame 式行动建议：
 
 ```text
-[让香草帮忙称材料]
-[继续制作蜂蜜蛋糕]
-[去前台看看]
-[自由输入……]
+1. 让香草帮忙称材料
+2. 继续制作蜂蜜蛋糕
+3. 去前台看看
+4. 自由输入……
 ```
 
 这些选项不是预定义剧情分支，而是当前状态下合理的输入建议。
@@ -168,13 +181,13 @@ Character Canon 对 Agent 不可变，Agent、自动摘要和状态压缩都不�
 选择：
 
 ```text
-[继续制作蜂蜜蛋糕]
+2
 ```
 
-等价于表达高层意图：
+等价于提交该选项保存的输入：
 
 ```text
-嘉祥继续制作蜂蜜蛋糕。
+*嘉祥继续制作蜂蜜蛋糕。*
 ```
 
 用户不需要亲自掌握角色本人已经拥有的专业知识。
@@ -191,11 +204,11 @@ Character Canon 对 Agent 不可变，Agent、自动摘要和状态压缩都不�
 
 ### In-world Time
 
-第一版维护显式的世界内时钟，但不与现实时间同步。世界时间以 15 分钟为一个基本单位；每个 session 使用自身定义的时间原点，并以整数 `in_world_tick` 表示从该原点经过的单位数。
+第一版维护显式的世界内时钟，但不与现实时间同步。时间以 RFC 3339 格式记录。Session 不重复保存当前时间：存在 `last_turn_id` 时从该 turn 的 `end_time` 推导，否则使用初始 Compacted State 的 `in_world_time`。
 
-每个 Simulator Event 都记录其 `in_world_tick`。多个事件可以拥有同一个 tick，此时仍按 turn sequence 和 event index 确定先后顺序。
+Simulator 直接输出 `TIME` 与 `EVENT` 交错排列的 timeline。一个 `TIME` 作用到下一个 `TIME`；timeline 初始继承输入 context 末尾的时间，最后一个有效 `TIME` 是本轮 `end_time`，并且可以不带 Event。若本轮没有 `TIME`，`end_time` 继承上轮。entry 按 turn sequence 和 entry index 确定先后顺序。
 
-一次 turn 可以不推进时间，也可以推进一个或多个 tick。具体推进量由 Simulator 根据对话、行动、移动和明确时间跳跃的叙事语义决定；普通 Simulator 行为不能产生负数时间推进。用户显式世界操作仍可凭绝对 authority 修改世界时间。
+具体推进多久由 Simulator prompt 约束，并由 Simulator 根据对话、行动、移动和明确时间跳跃的叙事语义决定；Runtime 只校验时间格式以及不得倒退。用户显式世界操作仍可凭绝对 authority 修改世界时间。
 
 用户离线期间世界时钟静止。现实 `committed_at` 只用于 metadata，不参与世界时间计算。
 
@@ -346,7 +359,7 @@ World Simulator Agent 是开放世界语义的最终 authority。
 职责包括：
 
 * 维护当前 Reality。
-* 维护并推进以 15 分钟为单位的 in-world clock。
+* 维护并以分钟为输出单位推进 in-world clock。
 * 根据 in-world time 和环境自主产生世界事件。
 * 处理用户明确进行的世界修改。
 * 维护各角色 cognition。
@@ -418,10 +431,10 @@ Renderer 是 presentation layer。
 
 > 已经确定的这一轮世界变化应该怎样自然地呈现给用户？
 
-Simulator 交给 Renderer 的 Resolved Turn 是收窄后的展示计划。除用于关联记录的 turn ID 外，其语义内容只包括：
+Simulator 交给 Renderer 的 Resolved Turn 是收窄后的展示计划，其语义内容只包括：
 
-* 当前计划的角色台词；必填且至少包含一条。
-* 当前计划的旁白，可选。
+* 由角色台词、resolved 人物动作和旁白组成的有序 presentation beats。
+* beats 中至少包含一条计划角色台词。
 * 用户选项，可选。
 
 Reality、行为 resolution、cognition 和可见性判断都由 Simulator 在内部处理，不属于 Resolved Turn 契约。Renderer 只负责表达展示计划，不重新决定这些内部结果。
@@ -483,7 +496,7 @@ Renderer 改变语气、承诺强度或歧义所造成的语义偏差属于已�
 
 ### Simulator Archive
 
-保存 canonical world events。
+保存由时间标记和 canonical world events 组成的 append-only timeline。
 
 回答：
 
@@ -551,14 +564,14 @@ Simulator Archive 永久 append-only。Simulator State 同时包含当前 Realit
 活动 Simulator State 采用 epoch 形式：
 
 ```text
-Snapshot N
-+ Event 1
-+ Event 2
+Compacted State N
++ Time/Event entry 1
++ Time/Event entry 2
 + ...
-+ Event K
++ Time/Event entry K
 ```
 
-正常运行期间只在尾部追加 resolved events。
+正常运行期间只在尾部追加 resolved timeline entries。
 
 不执行短期 compaction。
 
@@ -572,19 +585,19 @@ Snapshot N
 Runtime 在构造下一轮 context draft 时估算其大小；达到配置的 compaction threshold 就在调用 Simulator 前执行一次 major compaction。threshold 的具体数值属于模型和 provider 配置。
 
 ```text
-Snapshot N
-+ Events
+Compacted State N
++ Uncompacted Timeline
     ↓
 Compaction
     ↓
-Snapshot N+1
+Compacted State N+1
 ```
 
 然后开始新的 append-only epoch。
 
 Compaction 的目标仅为：
 
-> 根据旧 snapshot 和此后的 canonical events，生成当前仍然成立的最小充分 Simulator State，包括 Reality 和角色 cognition。
+> 根据旧 Compacted State 和此后的 canonical events，生成当前仍然成立的最小充分 Simulator State，包括 Reality 和角色 cognition。
 
 例如：
 
@@ -607,7 +620,7 @@ Compaction：
 * 不负责人物成长总结。
 * 不修改 Character Canon。
 * 不删除原始 Simulator Archive。
-* 必须保留截止 compaction 边界的当前 `in_world_tick`。
+* Runtime 必须记录 compaction 边界的 turn ID、sequence 和当前 `in_world_time`，不要求 Compaction 模型回显。
 
 因此它是一种 archive-backed reconstructible state projection。
 
@@ -620,10 +633,10 @@ Compaction：
 World Simulator Agent 的 working set 主要由：
 
 ```text
-当前 Snapshot
-+ 当前 epoch 的新增 Events
+当前 Compacted State
++ Uncompacted Timeline
 + 当前相关 Character Canon
-+ 当前 in-world tick
++ 与 Events 交错并以当前时间结尾的 TIME 标记
 + 用户本轮输入
 ```
 
@@ -654,7 +667,7 @@ Simulator State、Character Canon 和 archive 内容主要使用自然语言表�
 
 系统不为整个 RP 世界建立完整 ontology。
 
-第 14 节只定义 Resolved Turn 的语义内容：至少一条计划角色台词，以及可选的计划旁白和用户选项。所有由程序消费的模型输出都必须保留确定性解析能力，使 Runtime 能够无歧义地区分内容类型、检查必填内容并拒绝 malformed output。
+第 14 节只定义 Resolved Turn 的语义内容：由计划角色台词、resolved 人物动作和计划旁白组成的有序 presentation beats，以及可选的用户选项；beats 中至少包含一条角色台词。单个用户选项可以使用用户输入语法同时包含对话、动作、情感和 World Events，Renderer 只能修改其显示 label，必须逐字保留其 input。所有由程序消费的模型输出都必须保留确定性解析能力，使 Runtime 能够无歧义地区分内容类型、检查必填内容并拒绝 malformed output。
 
 具体采用 JSON Schema、typed tool output 或其他明确语法暂不决定。该格式只是程序接口，不构成世界本身的表示形式，也不引入独立的“半结构化自然语言”数据模型。
 

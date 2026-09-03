@@ -2,9 +2,9 @@ use uuid::Uuid;
 
 use crate::{
     Error, Result,
-    context::{compaction_input, is_world_override, renderer_input, simulator_input},
-    domain::{CompletedTurn, PendingTurn},
-    model::ModelClient,
+    model_client::ModelClient,
+    model_input::{compaction_input, renderer_input, simulator_input},
+    runtime_types::{CompletedTurn, PendingTurn, TimelineEntry},
     storage::Storage,
 };
 
@@ -12,7 +12,7 @@ pub struct Orchestrator<M> {
     storage: Storage,
     model: M,
     compaction_threshold: usize,
-    renderer_style: Option<String>,
+    renderer_style: String,
 }
 
 impl<M: ModelClient> Orchestrator<M> {
@@ -20,7 +20,7 @@ impl<M: ModelClient> Orchestrator<M> {
         storage: Storage,
         model: M,
         compaction_threshold: usize,
-        renderer_style: Option<String>,
+        renderer_style: String,
     ) -> Self {
         Self {
             storage,
@@ -44,29 +44,25 @@ impl<M: ModelClient> Orchestrator<M> {
 
         let mut context = self.storage.load_context(session_id).await?;
         if context.estimated_tokens() >= self.compaction_threshold
-            && let Some(head) = context.session.head_turn_id.clone()
+            && let Some(last_turn) = context.session.last_turn_id.clone()
         {
             let history = self.storage.history(session_id).await?;
             let sequence = history.last().map_or(0, |turn| turn.turn_sequence);
             match self
                 .model
                 .compact(
-                    &compaction_input(&context, &head),
+                    &compaction_input(&context),
                     &format!("{session_id}:simulator"),
                 )
                 .await
             {
-                Ok(output)
-                    if output.value.through_turn_id == head
-                        && output.value.in_world_tick == context.session.in_world_tick
-                        && !output.value.state.trim().is_empty() =>
-                {
+                Ok(output) if !output.value.state.trim().is_empty() => {
                     self.storage
-                        .save_snapshot(
+                        .save_compacted_state(
                             session_id,
-                            &head,
+                            &last_turn,
                             sequence,
-                            context.session.in_world_tick,
+                            &context.current_time,
                             &output.value.state,
                         )
                         .await?;
@@ -79,7 +75,7 @@ impl<M: ModelClient> Orchestrator<M> {
             }
         }
 
-        let parent_turn_id = context.session.head_turn_id.clone();
+        let parent_turn_id = context.session.last_turn_id.clone();
         let turn_sequence = self
             .storage
             .history(session_id)
@@ -90,24 +86,16 @@ impl<M: ModelClient> Orchestrator<M> {
         let simulated = self
             .model
             .simulate(
-                &simulator_input(&context, &input, is_world_override(&input)),
+                &simulator_input(&context, &input),
                 &format!("{session_id}:simulator"),
             )
             .await?;
         simulated.value.validate()?;
-        let resulting_tick = context
-            .session
-            .in_world_tick
-            .checked_add(simulated.value.tick_advance)
-            .ok_or_else(|| Error::InvalidTurn("in-world tick overflow".into()))?;
+        let end_time = timeline_end_time(&context.current_time, &simulated.value.timeline)?;
         let rendered = self
             .model
             .render(
-                &renderer_input(
-                    &turn_id,
-                    &simulated.value.resolved_turn,
-                    self.renderer_style.as_deref(),
-                ),
+                &renderer_input(&simulated.value.resolved_turn, &self.renderer_style),
                 &format!("{session_id}:renderer"),
             )
             .await?;
@@ -123,7 +111,7 @@ impl<M: ModelClient> Orchestrator<M> {
                 parent_turn_id,
                 turn_sequence,
                 user_input: input,
-                resulting_tick,
+                end_time,
                 simulator: simulated.value,
                 rendered: rendered.value,
                 usage: vec![simulated.usage, rendered.usage],
@@ -142,10 +130,32 @@ impl<M: ModelClient> Orchestrator<M> {
         let options = self.storage.last_options(session_id).await?;
         Ok(options
             .get(number - 1)
-            .map_or_else(|| input.to_owned(), |option| option.intent.clone()))
+            .map_or_else(|| input.to_owned(), |option| option.input.clone()))
     }
 
     pub fn storage(&self) -> &Storage {
         &self.storage
     }
+}
+
+fn timeline_end_time(current: &str, timeline: &[TimelineEntry]) -> Result<String> {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+    let mut effective = OffsetDateTime::parse(current, &Rfc3339)
+        .map_err(|error| Error::InvalidWorldTime(error.to_string()))?;
+    let mut end_time = current.to_owned();
+    for entry in timeline {
+        if let TimelineEntry::Time { value } = entry {
+            let next = OffsetDateTime::parse(value, &Rfc3339)
+                .map_err(|error| Error::InvalidWorldTime(error.to_string()))?;
+            if next < effective {
+                return Err(Error::InvalidWorldTime(format!(
+                    "timeline moves backward from {end_time} to {value}"
+                )));
+            }
+            effective = next;
+            end_time.clone_from(value);
+        }
+    }
+    Ok(end_time)
 }

@@ -10,4 +10,4 @@
 ## 运行与恢复
 
 2. **Compaction 语义验收**
-    已确定在下一轮 context draft 达到配置 threshold 时触发；输入截止到某个已提交 turn，Reality 与角色 cognition 一起生成新 Simulator Snapshot，旧 Snapshot 和 Simulator Archive 均保留，失败时继续使用旧 Snapshot 与原 epoch。仍需决定在没有通用 semantic validator 的前提下，除格式完整、截止 turn、`in_world_tick` 等机械检查外，是否以及如何验收新 Snapshot 的语义完整性。
+    已确定在下一轮 context draft 达到配置 threshold 时触发；输入截止到某个已提交 turn，Reality 与角色 cognition 一起生成新 Compacted State，旧 Compacted State 和 Simulator Archive 均保留，失败时继续使用旧 Compacted State 与原 epoch。仍需决定在没有通用 semantic validator 的前提下，除格式完整、截止 turn、`in_world_time` 等机械检查外，是否以及如何验收新 Compacted State 的语义完整性。
