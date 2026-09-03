@@ -1,0 +1,59 @@
+use std::time::Duration;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("database error: {0}")]
+    Database(#[from] tokio_rusqlite::Error),
+    #[error("SQLite error: {0}")]
+    Sqlite(#[from] tokio_rusqlite::rusqlite::Error),
+    #[error("HTTP error: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("model refused the request: {0}")]
+    Refusal(String),
+    #[error("model response was incomplete: {0}")]
+    Incomplete(String),
+    #[error("invalid model output: {0}")]
+    InvalidModelOutput(String),
+    #[error("API request failed ({status}): {message}")]
+    Api {
+        status: u16,
+        message: String,
+        retry_after: Option<Duration>,
+    },
+    #[error("session not found: {0}")]
+    SessionNotFound(String),
+    #[error("turn not found in the current world: {0}")]
+    TurnNotFound(String),
+    #[error("no session is selected; use :new or :load <session>")]
+    NoCurrentSession,
+    #[error("invalid command: {0}")]
+    InvalidCommand(String),
+    #[error("invalid turn: {0}")]
+    InvalidTurn(String),
+}
+
+impl Error {
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Self::Http(error) => error.is_timeout() || error.is_connect() || error.is_request(),
+            Self::Api { status, .. } => {
+                *status == 408 || *status == 409 || *status == 429 || *status >= 500
+            }
+            Self::InvalidModelOutput(_) | Self::Incomplete(_) => true,
+            _ => false,
+        }
+    }
+
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::Api { retry_after, .. } => *retry_after,
+            _ => None,
+        }
+    }
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;

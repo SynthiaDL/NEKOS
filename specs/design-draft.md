@@ -2,7 +2,7 @@
 
 ## Architecture Design
 
-本文依次描述三个层级：
+本文描述两个不依赖具体部署方式的层级：
 
 1. **Product Semantics**
    定义系统向用户提供什么能力，不依赖具体模型、Agent 拆分方式或技术栈。
@@ -10,10 +10,7 @@
 2. **Agent Architecture**
    定义在当前生成模型能力下，如何组织模型、状态和工具以实现上述能力。
 
-3. **Software Architecture**
-   定义当前实现采用的语言、存储方式、程序接口和扩展机制。
-
-上层定义需求，下层提供实现。下层可以替换，不应反向改变上层语义。
+当前第一版的具体程序结构、存储和 CLI 流程单独记录在 [MVP Technical Design](mvp-technical-design.md) 中。技术实现可以替换，不应反向改变本文语义。
 
 ---
 
@@ -27,13 +24,15 @@
 
 系统首先保证：
 
-> **昨天真正发生过的事情，今天仍然成立。**
+> **已经发生的事件不会被遗忘或改写；其尚未被后续事件改变的结果仍然成立。**
 
 系统不以自动生成具有固定大纲的文学作品为首要目标。故事主要来自用户、角色和世界长期互动形成的 emergent narrative。
 
 第一阶段产品形态更接近：
 
 > 开放输入、动态选项、无图的生成式 Galgame / 轻小说 RP / 安科世界。
+
+第一版中，一个 session 只有一名真人参与者。该参与者通过自己选择扮演的角色与世界和 NPC 交互；不支持多名真人共享同一 session。
 
 ---
 
@@ -61,6 +60,16 @@
 
 系统不需要事先定义 `OrigamiCat` 类型，这只纸猫仍然可以成为之后世界的一部分。
 
+### Parallel Worlds
+
+系统不支持原地修正已经提交的历史。每个成功提交的 turn 都构成一个不可变的分支边界。
+
+用户可以选择某个已提交 turn，并从该 turn 开始前的边界 fork 一个新的平行世界。fork 的最小粒度是 turn；新世界继承该边界以前的历史、当时成立的 canonical state 和 `in_world_tick`，不包含被选 turn 及其后的变化。
+
+原世界及其 archive 保持不变。fork 后的两个世界拥有独立的后续 turn、状态和 Narrative History，任何一方的变化都不会反向影响另一方。
+
+fork 是创建新世界，不是 correction、retraction 或对既有 archive 的重写。历史前缀在物理上采用复制、共享还是 copy-on-write，属于实现选择。
+
 ---
 
 ## 3. Character Knowledge
@@ -72,7 +81,7 @@
 * 客观世界事实。
 * 多人共同知道的事实。
 * 各角色独立知道、相信或怀疑的事实。
-* 用户已经通过叙事得知的事实。
+* 用户选择扮演的角色已经通过叙事得知的事实。
 
 例如：
 
@@ -99,9 +108,7 @@
 香草现在变得更加外向。
 ```
 
-人物经历可以影响当前行为，但核心 Character Canon 与会话经历应保持概念上的区分。
-
-若未来支持长期 personality evolution，应作为独立、显式功能实现。
+Character Canon 对 Agent 不可变，Agent、自动摘要和状态压缩都不能修改它。用户可以显式修改 Character Canon；默认语义是覆盖过去版本，不保留自动版本演进。
 
 ---
 
@@ -128,6 +135,8 @@
 ```
 
 表示用户直接向世界引入该变化。
+
+用户显式进行的世界操作具有绝对 authority。Simulator 必须接受并将其作为 canonical world change 处理，不得因为当前 Reality、Character Canon、NPC 意愿或其他系统约束而拒绝。该权限只适用于明确的世界操作；角色台词和行动意图仍需由 Simulator resolve。
 
 因此：
 
@@ -180,9 +189,19 @@
 
 第一版不提供自动剧情快进。
 
+### In-world Time
+
+第一版维护显式的世界内时钟，但不与现实时间同步。世界时间以 15 分钟为一个基本单位；每个 session 使用自身定义的时间原点，并以整数 `in_world_tick` 表示从该原点经过的单位数。
+
+每个 Simulator Event 都记录其 `in_world_tick`。多个事件可以拥有同一个 tick，此时仍按 turn sequence 和 event index 确定先后顺序。
+
+一次 turn 可以不推进时间，也可以推进一个或多个 tick。具体推进量由 Simulator 根据对话、行动、移动和明确时间跳跃的叙事语义决定；普通 Simulator 行为不能产生负数时间推进。用户显式世界操作仍可凭绝对 authority 修改世界时间。
+
+用户离线期间世界时钟静止。现实 `committed_at` 只用于 metadata，不参与世界时间计算。
+
 ---
 
-## 7. Entity Encyclopedia
+## 7. Observation
 
 用户可以主动“仔细观察”世界中的对象。
 
@@ -192,7 +211,7 @@
 仔细看看香草今天的连衣裙。
 ```
 
-系统可以首次具体化此前没有定义的细节：
+系统可以在普通叙事中描述此前没有定义的细节：
 
 ```text
 香草今天穿着一条奶油白色连衣裙。
@@ -202,25 +221,9 @@
 袖口各有两颗白色纽扣。
 ```
 
-一旦某个细节已经确定，以后再次观察时必须保持一致。
+观察对象与其他角色对话或动作使用完全相同的 turn 流程，不构成独立的 Entity Encyclopedia、lazy materialization 或实体更新操作。叙事中出现的对象和细节不使用显式 entity ID，也不写入独立实体存储。
 
-对象无需在第一次出现时拥有完整定义。细节可以按需逐渐具体化。
-
-因此世界中的对象具有 lazy materialization 特性：
-
-```text
-存在
-↓
-普通观察
-↓
-仔细观察
-↓
-更专业或更局部的观察
-```
-
-已经固定的实体知识可以长期保存，即使完整 RP 历史已经达到百万 token 级别，也不需要将所有实体细节持续放入活动上下文。
-
-用户可以直接定义或修改允许修改的实体细节。
+以后需要保持一致时，由 Simulator 像检索普通历史一样查询 Simulator Archive 和 Narrative Archive，并在自然语言语境中自行判断指代。系统不提供独立实体解析或实体一致性机制。
 
 ---
 
@@ -233,6 +236,8 @@
 > “之前海边那次，香草是不是也在场？”
 
 系统应能够从长期历史中恢复对应事实，而不是依赖当前上下文猜测。
+
+用户发起 Historical Recall 时，语义上是所扮演角色正在回忆、询问或讨论过去，属于角色对话或动作的特例。它按正常 turn 处理并推进世界；Archive retrieval 只是 Simulator 完成该 turn 的内部步骤。
 
 ---
 
@@ -255,36 +260,11 @@
 * 对历史现实的查询。
 * 对历史叙事原文的查询。
 
----
-
-## 10. 程序化规则与子游戏
-
-世界可以临时进入由程序规则控制的局部系统。
-
-例如：
-
-* D&D combat。
-* 安科骰子。
-* RNG。
-* 经济模拟。
-* NPC schedule。
-* pathfinding。
-* 时间系统。
-
-例如 RP 中七只猫娘和其他角色可以直接开始一局 D&D。
-
-D&D 内部的攻击、伤害、行动顺序由 D&D rules subsystem 决定，而外层 RP 世界仍然继续维护：
-
-* 谁在玩。
-* 谁掷出了什么骰子。
-* 谁因为骰点低而产生什么反应。
-* 游戏结束后角色之间发生了什么。
-
-整个 RP 世界不需要因为局部规则系统的存在而整体结构化。
+用户发起 Narrative Recall 时同样属于角色对话或动作的特例，按正常 turn 处理并推进世界。
 
 ---
 
-## 11. Presentation
+## 10. Presentation
 
 正常情况下，用户主要看到自然语言 RP 内容，而不是内部状态。
 
@@ -294,17 +274,18 @@ D&D 内部的攻击、伤害、行动顺序由 D&D rules subsystem 决定，而�
 * 某些角色不知道的事实。
 * 状态记录。
 * 历史档案。
-* 实体知识。
 
 这些信息只有在叙事、观察、查询或用户显式检查时才展示。
 
-未来若加入 GUI，也可以允许用户查看世界状态、历史或 debug 信息，但这不是默认 RP 体验。
+未来若加入 GUI，也可以提供显式 debug 模式，允许用户查看世界状态、历史或其他内部信息，但这不是默认 RP 体验。
+
+只有显式 debug 查询属于 out-of-world 只读操作。它不创建 turn，不推进世界，不触发角色行动，也不写入 Simulator Archive 或 Narrative Archive。其他观察、回忆、询问和历史查询都属于正常的角色对话或动作。
 
 ---
 
 # Part II. Agent Architecture
 
-## 12. 当前模型能力下的核心假设
+## 11. 当前模型能力下的核心假设
 
 理想情况下，一个足够可靠的单模型 Agent 可以同时：
 
@@ -312,7 +293,6 @@ D&D 内部的攻击、伤害、行动顺序由 D&D rules subsystem 决定，而�
 * 维护角色认知。
 * 决定角色行为。
 * 主动查询历史。
-* 调用规则工具。
 * 生成用户选项。
 * 输出高质量角色台词和旁白。
 
@@ -321,7 +301,7 @@ D&D 内部的攻击、伤害、行动顺序由 D&D rules subsystem 决定，而�
 ```text
 Agent
 ↕
-World / History / Entity / Capability Tools
+World / History Tools
 ```
 
 当前模型能力下的主要困难在于：
@@ -355,7 +335,7 @@ NPC planning 不作为顶层独立组件。
 
 ---
 
-## 13. World Simulator Agent
+## 12. World Simulator Agent
 
 World Simulator Agent 是开放世界语义的最终 authority。
 
@@ -366,14 +346,14 @@ World Simulator Agent 是开放世界语义的最终 authority。
 职责包括：
 
 * 维护当前 Reality。
-* 根据时间和环境自主产生世界事件。
+* 维护并推进以 15 分钟为单位的 in-world clock。
+* 根据 in-world time 和环境自主产生世界事件。
 * 处理用户明确进行的世界修改。
 * 维护各角色 cognition。
 * 根据角色 cognition 和 Character Canon 决定 NPC 行为与台词语义。
 * resolve 用户和 NPC 的行为结果。
 * 生成用户可选行动建议。
-* 主动查询历史和实体知识。
-* 调用程序化 Capability。
+* 主动查询历史。
 * 在必要时执行 world-state compaction。
 
 角色意图与实际结果可以在 Agent 内部区分：
@@ -388,9 +368,17 @@ World Simulator Agent 是开放世界语义的最终 authority。
 
 ---
 
-## 14. Cognition
+## 13. Cognition
 
-Simulator 维护每个角色的独立 cognition。
+Simulator 在语义上维护每个角色的独立 cognition，但不建立独立 Cognition Store、Cognition Manager 或 Cognition Pipeline。
+
+角色知道、相信、怀疑或误解的内容直接表示为普通自然语言 Simulator State，例如：
+
+```text
+钥匙在厨房抽屉里。
+香草知道钥匙在那里。
+桂仍然认为钥匙在嘉祥手中。
+```
 
 为了降低活动上下文，可以合并多人共同持有的知识：
 
@@ -414,19 +402,29 @@ Simulator 维护每个角色的独立 cognition。
 
 > 这个地点曾经发生过什么。
 
-Simulator 内部可以根据当前场景、位置和感知关系，只加载当前相关的 cognition working set。
+Simulator 根据当前场景、位置和感知关系，只关注当前相关的认知事实。
+
+World Event 如何根据感知、交流和既有认知更新为角色的 knowledge、belief 或 suspicion，属于 Simulator 的内部开放语义判断。系统不为此提供通用确定性更新算法或独立 Cognition Pipeline。
 
 因此长期 RP 更接近 locality + sparse retrieval，而不是依赖 full-context attention。
 
 ---
 
-## 15. Renderer
+## 14. Renderer
 
 Renderer 是 presentation layer。
 
 它回答：
 
 > 已经确定的这一轮世界变化应该怎样自然地呈现给用户？
+
+Simulator 交给 Renderer 的 Resolved Turn 是收窄后的展示计划。除用于关联记录的 turn ID 外，其语义内容只包括：
+
+* 当前计划的角色台词；必填且至少包含一条。
+* 当前计划的旁白，可选。
+* 用户选项，可选。
+
+Reality、行为 resolution、cognition 和可见性判断都由 Simulator 在内部处理，不属于 Resolved Turn 契约。Renderer 只负责表达展示计划，不重新决定这些内部结果。
 
 Renderer 负责：
 
@@ -455,14 +453,6 @@ Renderer 可以写成：
 香草：……主人，称重交给我就好。
 ```
 
-Renderer 可以产生不会影响后续因果的瞬时表现：
-
-```text
-香草的尾巴尖轻轻动了一下。
-```
-
-但不能自行建立 persistent fact。
-
 例如若 Simulator 没有确认香草拿着咖啡杯，Renderer 不应为了画面自然写：
 
 ```text
@@ -471,41 +461,23 @@ Renderer 可以产生不会影响后续因果的瞬时表现：
 
 Renderer 的错误应尽量局限于当前表现，而不反向污染世界事实。
 
----
+角色实际说出的原句以 Narrative Archive 中保存的 Renderer 输出为准，角色 cognition 只记录台词的语义。同一轮的 Simulator Event 与 Renderer 输出使用相同的 turn ID 关联。
 
-## 16. Entity Knowledge
-
-实体细节独立于活动 World State。
-
-系统维护长期 Entity Knowledge，用于保存已经固定的对象细节。
-
-实体细节采用 lazy materialization：
-
-```text
-lookup(entity)
-        │
-        ├─ 已存在 → 返回
-        │
-        └─ 不存在 → Renderer 生成 canonical description
-                         ↓
-                       保存
-```
-
-实体描述本身可以直接作为 canonical natural-language description，不需要再从 prose 反向解析为结构化状态。
-
-Entity Knowledge 默认不进入 Simulator context。
-
-只有当：
-
-* 用户观察该实体。
-* Simulator 的因果判断需要该细节。
-* Renderer 需要保持既有描述一致。
-
-时才主动查询。
+Renderer 改变语气、承诺强度或歧义所造成的语义偏差属于已知限制，当前设计不自动处理。
 
 ---
 
-## 17. History
+## 15. Natural-Language Objects
+
+系统不建立独立 Entity Knowledge、实体百科、显式 entity ID、实体 registry 或实体 lookup 接口。
+
+对象、别名、指代、外观和关系都作为普通自然语言世界内容存在。观察对象使用与其他角色动作相同的 Simulator → Resolved Turn → Renderer 流程；Renderer 不需要先提出独立 entity proposal，Simulator 也不执行独立 entity validation 或 entity commit。
+
+当对象细节可能影响当前 turn 时，Simulator 自行查询 Simulator Archive 或 Narrative Archive，并像处理其他历史信息一样在自然语言语境中判断是否为同一对象。指代错误或细节不一致属于 Simulator 的普通 semantic failure，不提供通用解决机制。
+
+---
+
+## 16. History
 
 系统保留两种长期原始记录。
 
@@ -517,7 +489,7 @@ Entity Knowledge 默认不进入 Simulator context。
 
 > 实际发生过什么？
 
-### Renderer Archive
+### Narrative Archive
 
 保存最终展示给用户的自然语言输出。
 
@@ -527,27 +499,56 @@ Entity Knowledge 默认不进入 Simulator context。
 
 两种 archive 都是长期冷历史，不默认放入活动 context。
 
+已经提交的 Simulator Archive 和 Narrative Archive 不支持原地修正。用户发现历史错误时，应使用第 2 节定义的 Parallel Worlds，从错误 turn 之前 fork 新世界。
+
 Simulator Agent 在发现当前信息不足时可以主动查询。
 
 典型能力包括：
 
 ```text
 grep_simulator_history(query)
-grep_renderer_history(query)
-lookup_entity_detail(key)
+grep_narrative_history(query)
 ```
 
 历史检索属于主动触发的 slow path，而不是每轮固定执行的 RAG pipeline。
 
 多数普通 turn 应当不发生历史 retrieval。
 
+检索无结果、命中冲突记录、需要改写查询或只能获得间接证据时，如何继续处理属于 Simulator 的内部工具循环和语义判断。系统不提供通用检索裁决算法；Simulator 可以继续检索、依据上下文判断或承认未知。
+
+### Turn Transaction
+
+同一 turn 中，Simulator 产生的所有持久变化与 Renderer 最终输出的提交在概念上属于同一条原子事务，包括 Simulator Archive、活动 Simulator State、in-world clock 和 Narrative Archive。
+
+Renderer 完成生成并通过 mechanically observable checks 之前，这些变化都不视为已经提交。提交成功后，它们通过同一个 turn ID 同时生效；提交失败时，系统不得暴露只包含其中一部分的持久状态。
+
+Renderer 的流式输出只要未完整成功结束，该 turn 就视为整体失败。Simulator 变化与 Narrative Archive 均不提交；已经传输到 frontend 的部分文本属于失败 attempt，不构成世界事实、角色实际台词或 Narrative History。frontend 应将其标记为失败输出，不得当作已完成 turn 继续交互。
+
+具体事务实现属于 MVP Technical Design。逻辑上只有整轮全部成功后，Simulator State、两个 Archive 和 in-world clock 才同时生效。
+
+每个成功提交的 turn transaction 同时形成一个可供 Parallel Worlds 使用的 fork boundary。失败或未提交的 attempt 不形成边界。
+
+### Retry and Idempotency
+
+模型生成可以重试，并且不同 attempt 可以产生不同的候选结果；只有最终被选择的结果可以进入 turn transaction。
+
+Runtime 的理想语义为：
+
+* 同一个 turn ID 最多只能成功提交一次。
+* 同一个 event ID 不得在 canonical storage 中重复追加。
+* 同一个 operation ID 对应的骰子、资源变化或其他有状态操作，因通信失败而重试时不得重复生效。
+* frontend 使用同一个 request ID 重发请求时，Runtime 应返回已有结果或继续原有处理，而不是创建新的 turn。
+* attempt ID 只标识一次生成尝试，不构成新的世界事件或事务。
+
+Runtime 对自身控制的 canonical storage 提供上述语义。
+
 ---
 
-## 18. Simulator State 与 Compaction
+## 17. Simulator State 与 Compaction
 
-Simulator Archive 永久 append-only。
+Simulator Archive 永久 append-only。Simulator State 同时包含当前 Reality 和各角色当前 cognition；二者不使用独立状态子系统。
 
-活动世界状态采用 epoch 形式：
+活动 Simulator State 采用 epoch 形式：
 
 ```text
 Snapshot N
@@ -568,7 +569,7 @@ Snapshot N
 * 减少 compaction drift。
 * 保持活动 context 的 append-only 特性。
 
-当活动 context 达到较大阈值后，执行一次 major compaction：
+Runtime 在构造下一轮 context draft 时估算其大小；达到配置的 compaction threshold 就在调用 Simulator 前执行一次 major compaction。threshold 的具体数值属于模型和 provider 配置。
 
 ```text
 Snapshot N
@@ -583,7 +584,7 @@ Snapshot N+1
 
 Compaction 的目标仅为：
 
-> 根据旧 snapshot 和此后的 canonical events，生成当前仍然成立的最小充分状态。
+> 根据旧 snapshot 和此后的 canonical events，生成当前仍然成立的最小充分 Simulator State，包括 Reality 和角色 cognition。
 
 例如：
 
@@ -606,12 +607,13 @@ Compaction：
 * 不负责人物成长总结。
 * 不修改 Character Canon。
 * 不删除原始 Simulator Archive。
+* 必须保留截止 compaction 边界的当前 `in_world_tick`。
 
-因此它是一种 recoverable compression。
+因此它是一种 archive-backed reconstructible state projection。
 
 ---
 
-## 19. Context Strategy
+## 18. Context Strategy
 
 系统不追求将完整 session 放入模型 context。
 
@@ -621,7 +623,7 @@ World Simulator Agent 的 working set 主要由：
 当前 Snapshot
 + 当前 epoch 的新增 Events
 + 当前相关 Character Canon
-+ 当前相关 cognition
++ 当前 in-world tick
 + 用户本轮输入
 ```
 
@@ -630,47 +632,17 @@ World Simulator Agent 的 working set 主要由：
 额外信息按需查询：
 
 ```text
-Entity Knowledge
 Historical Reality
 Narrative History
-Capability
 ```
 
 长期历史可以无限增长，而单轮模型 context 仍保持在相对稳定范围。
 
 ---
 
-## 20. Capability
+## 19. Model Output Contract
 
-程序化规则作为 Simulator Agent 的工具存在。
-
-例如：
-
-```text
-Simulator Agent
-      ↓
-D&D Capability
-      ↓
-d20 = 17
-damage = 6
-      ↓
-Simulator Agent
-      ↓
-香草角色的攻击命中了哥布林。
-哥布林受伤，但仍然能够行动。
-```
-
-Capability 在自身规则域内拥有确定性 authority。
-
-原则：
-
-> 能被可靠程序化求解的局部问题交给程序；开放语义长尾留给 Simulator。
-
----
-
-## 21. Model Output Contract
-
-World State、cognition 和 Entity Knowledge 主要使用简单自然语言表示。
+Simulator State、Character Canon 和 archive 内容主要使用自然语言表示。
 
 例如：
 
@@ -682,28 +654,13 @@ World State、cognition 和 Entity Knowledge 主要使用简单自然语言表�
 
 系统不为整个 RP 世界建立完整 ontology。
 
-对于需要由程序解释的模型输出，可以使用有限、明确的格式约束。
+第 14 节只定义 Resolved Turn 的语义内容：至少一条计划角色台词，以及可选的计划旁白和用户选项。所有由程序消费的模型输出都必须保留确定性解析能力，使 Runtime 能够无歧义地区分内容类型、检查必填内容并拒绝 malformed output。
 
-例如：
-
-```text
-WORLD_EVENT ...
-NPC_ACTION ...
-NPC_SPEECH ...
-USER_OPTION ...
-```
-
-这些格式的目的仅为：
-
-* 降低模型输出歧义。
-* 允许程序判断 syntax 是否正确。
-* 区分不同类型的模型结果。
-
-具体格式属于实现细节，不构成世界本身的表示形式。
+具体采用 JSON Schema、typed tool output 或其他明确语法暂不决定。该格式只是程序接口，不构成世界本身的表示形式，也不引入独立的“半结构化自然语言”数据模型。
 
 ---
 
-## 22. Retry 与 Failure Model
+## 20. Retry 与 Failure Model
 
 系统只自动处理 mechanically observable failure。
 
@@ -747,21 +704,13 @@ retry / regenerate
 
 > **Auto-retry iff failure is mechanically observable.**
 
-Capability 有确定性 ground truth 时，可以检查其负责范围内的结果。
-
 ---
 
-## 23. Latency 与模型选择
+## 21. Latency 与模型选择
 
 RP 对交互实时性有较高要求。
 
-正常 turn 的 critical path 应尽量保持为：
-
-```text
-Simulator Agent
-↓
-Renderer
-```
+正常 turn 的 critical path 应尽量保持为第 11 节定义的 `Simulator Agent → Renderer`。
 
 历史研究型 subagent、复杂检索和其他多 Agent 工作流只能作为少数 slow path 使用。
 
@@ -787,271 +736,24 @@ Agent 架构不固定具体模型。
 
 ---
 
-# Part III. Software Architecture
+## 22. 系统权威关系
 
-## 24. Runtime
-
-当前推荐使用：
+当不同来源对同一内容产生冲突时，按以下职责判断：
 
 ```text
-Rust 2024
-Tokio
-Axum
-Reqwest
-Serde
-tracing
+Explicit User World Operation = Absolute Reality Override
+World Simulator Agent = Simulator State、In-world Time 与 NPC Policy Authority
+Simulator Archive = Historical Reality
+Renderer = Presentation Authority
+Narrative Archive = Narrative History 与角色实际说出的原句
+Character Canon = User-editable、Agent-immutable Personality Anchor
 ```
 
-Rust Runtime 负责：
-
-* session orchestration。
-* Simulator Agent 调用。
-* Renderer 调用。
-* cognition management。
-* archive management。
-* Entity Knowledge。
-* model provider routing。
-* capability routing。
-* User Interface 接入。
-* usage accounting。
-
-Agent 架构中的逻辑职责不对应固定进程。
+Renderer 只能表现 Simulator 已经解析并提交的 Resolved Turn。Renderer 生成的额外设定、因果关系或状态变化不会仅因出现在 prose 中而自动成为 Reality；但其最终输出本身会作为该 turn 的 Narrative History 保存。
 
 ---
 
-## 25. Canonical Data Storage
-
-RP 的主要 canonical 数据以自然语言文本形式保存。
-
-Filesystem 负责保存：
-
-```text
-sessions/<id>/
-├── world/
-├── cognition/
-├── simulator_archive/
-├── narrative_archive/
-├── entities/
-├── characters/
-└── config/
-```
-
-主要数据操作包括：
-
-* append。
-* sequential read。
-* grep。
-* snapshot replacement。
-* archive。
-* entity lookup。
-
-文本文件是 canonical source of truth。
-
----
-
-## 26. Metadata Storage
-
-SQLite 用于 control-plane metadata。
-
-例如：
-
-* user ID。
-* session ID。
-* session folder。
-* created / last active timestamps。
-* frontend mapping。
-* model provider。
-* model API usage。
-* input tokens。
-* cached tokens。
-* output tokens。
-* cost。
-* latency。
-* plugin metadata。
-
-SQLite 不作为 RP 世界事实 authority。
-
-其并发能力足以覆盖预期规模。
-
-若未来达到需要分布式数据库的规模，可以替换 metadata backend，而不改变 RP 数据语义。
-
----
-
-## 27. Model Provider Adapter
-
-Runtime 通过统一接口访问模型提供商。
-
-例如：
-
-```text
-OpenAI
-Gemini
-Anthropic
-OpenAI-compatible API
-```
-
-Provider Adapter 处理：
-
-* request mapping。
-* streaming。
-* tool calling。
-* reasoning settings。
-* usage。
-* cached token accounting。
-* provider-specific error handling。
-
-Simulator Agent 与 Renderer 可以选择不同模型，也可以使用同一个 Provider。
-
-Provider 属于计算后端，不属于 RP 逻辑架构。
-
----
-
-## 28. User Interface Adapter
-
-所有用户入口在程序架构上都视为 User Interface。
-
-例如：
-
-```text
-Web GUI
-QQ / OneBot
-CLI
-Discord
-其他聊天平台
-```
-
-Runtime 不理解 QQ、Discord 或 GUI 的具体协议。
-
-Adapter 将外部输入转换为统一请求，并将 Renderer 输出转换为平台对应的表现形式。
-
-同一个 session 可以从多个 frontend 访问。
-
----
-
-## 29. Capability Plugin
-
-Capability Plugin 为 Simulator Agent 提供额外计算能力。
-
-例如：
-
-```text
-D&D engine
-Dice / RNG
-经济模拟
-Python simulation worker
-未来物理模拟
-```
-
-官方高性能 Capability 可以直接作为 Rust crate in-process 运行。
-
-第三方、不可信或跨语言 Capability 可以运行在独立进程。
-
----
-
-## 30. 可序列化扩展边界
-
-Model Provider、User Interface 和 Capability 的外部接口数据应设计为：
-
-* serializable。
-* versioned。
-* semantics-defined。
-* owned。
-
-这样同一逻辑接口既可以使用进程内实现，也可以使用跨进程实现。
-
-可能的 transport 包括：
-
-```text
-in-process call
-stdio
-Unix socket
-WebSocket
-HTTP
-gRPC
-```
-
-具体 transport 属于实现选择。
-
-不要求 Simulator Agent 与 Renderer 之间使用 IPC。
-
-第三方扩展不依赖 Rust ABI。
-
----
-
-## 31. 逻辑架构与软件架构的关系
-
-逻辑架构：
-
-```text
-User
- ↓
-World Simulator Agent
- ↓
-Resolved Turn
- ↓
-Renderer
- ↓
-User
-```
-
-软件架构：
-
-```text
-                 User Interfaces
-                       │
-                       ▼
-                  Rust Runtime
-               ┌───────┼────────┐
-               ▼       ▼        ▼
-          Model APIs  Storage  Capabilities
-```
-
-两者描述不同问题。
-
-逻辑架构回答：
-
-> RP 世界如何产生和维持？
-
-软件架构回答：
-
-> 当前程序如何部署、存储和扩展？
-
-二者不应混为一谈。
-
----
-
-# 32. 系统权威关系
-
-最终的数据权威可以概括为：
-
-```text
-World Simulator Agent
-= Reality + Cognition + NPC Policy Authority
-
-Renderer
-= Presentation Authority
-
-Entity Knowledge
-= Persistent Object Description
-
-Simulator Archive
-= Historical Reality
-
-Renderer Archive
-= Narrative History
-
-Character Canon
-= Immutable Personality Anchor
-
-Capability
-= Local Deterministic Authority
-```
-
-模型输出不会因为出现在最终 prose 中自动成为世界事实。
-
----
-
-# 33. 长期演进
+## 23. 长期演进
 
 本设计不假设 World Simulator Agent 与 Renderer 永远必须是两个模型调用。
 
@@ -1068,8 +770,6 @@ Capability
 则 Renderer 可以进一步并入 Simulator Agent。
 
 Product Semantics 不因此改变。
-
-同样，Rust、SQLite、Filesystem 或具体 Provider 都属于可替换的实现选择。
 
 长期目标不是维持复杂架构本身，而是：
 
