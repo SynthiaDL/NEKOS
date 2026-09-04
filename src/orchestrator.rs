@@ -3,31 +3,32 @@ use uuid::Uuid;
 use crate::{
     Error, Result,
     model_client::ModelClient,
-    model_input::{compaction_input, renderer_input, simulator_input},
-    runtime_types::{CompletedTurn, PendingTurn, TimelineEntry},
+    model_input::{renderer_input, simulator_input},
+    runtime_types::{CompletedTurn, PendingTurn, RenderedOption, RendererResult, SimulatorResult},
     storage::Storage,
 };
 
 pub struct Orchestrator<M> {
     storage: Storage,
     model: M,
-    compaction_threshold: usize,
     renderer_style: String,
+    renderer_enabled: bool,
 }
 
 impl<M: ModelClient> Orchestrator<M> {
-    pub fn new(
-        storage: Storage,
-        model: M,
-        compaction_threshold: usize,
-        renderer_style: String,
-    ) -> Self {
+    pub fn new(storage: Storage, model: M, renderer_style: String) -> Self {
         Self {
             storage,
             model,
-            compaction_threshold,
             renderer_style,
+            renderer_enabled: true,
         }
+    }
+
+    #[must_use]
+    pub const fn with_renderer_enabled(mut self, enabled: bool) -> Self {
+        self.renderer_enabled = enabled;
+        self
     }
 
     pub async fn run_turn(
@@ -42,39 +43,10 @@ impl<M: ModelClient> Orchestrator<M> {
             return Ok(existing);
         }
 
-        let mut context = self.storage.load_context(session_id).await?;
-        if context.estimated_tokens() >= self.compaction_threshold
-            && let Some(last_turn) = context.session.last_turn_id.clone()
-        {
-            let history = self.storage.history(session_id).await?;
-            let sequence = history.last().map_or(0, |turn| turn.turn_sequence);
-            match self
-                .model
-                .compact(
-                    &compaction_input(&context),
-                    &format!("{session_id}:simulator"),
-                )
-                .await
-            {
-                Ok(output) if !output.value.state.trim().is_empty() => {
-                    self.storage
-                        .save_compacted_state(
-                            session_id,
-                            &last_turn,
-                            sequence,
-                            &context.current_time,
-                            &output.value.state,
-                        )
-                        .await?;
-                    context = self.storage.load_context(session_id).await?;
-                }
-                Ok(_) => tracing::warn!("discarding mechanically invalid compaction result"),
-                Err(error) => {
-                    tracing::warn!(%error, "compaction failed; continuing with previous epoch");
-                }
-            }
+        let context = self.storage.load_context(session_id).await?;
+        if context.session.player_character.trim().is_empty() {
+            return Err(Error::MissingPlayerCharacter);
         }
-
         let parent_turn_id = context.session.last_turn_id.clone();
         let turn_sequence = self
             .storage
@@ -91,17 +63,28 @@ impl<M: ModelClient> Orchestrator<M> {
             )
             .await?;
         simulated.value.validate()?;
-        let end_time = timeline_end_time(&context.current_time, &simulated.value.timeline)?;
-        let rendered = self
-            .model
-            .render(
-                &renderer_input(&simulated.value.resolved_turn, &self.renderer_style),
-                &format!("{session_id}:renderer"),
+        let end_time = advance_time(&context.current_time, simulated.value.elapsed_minutes)?;
+        let (rendered, usage) = if self.renderer_enabled {
+            let output = self
+                .model
+                .render(
+                    &renderer_input(
+                        &simulated.value,
+                        &self.renderer_style,
+                        &context.character_canon,
+                        &context.session.player_character,
+                    ),
+                    &format!("{session_id}:renderer"),
+                )
+                .await?;
+            (output.value, vec![simulated.usage.clone(), output.usage])
+        } else {
+            (
+                render_directly(&simulated.value),
+                vec![simulated.usage.clone()],
             )
-            .await?;
-        rendered
-            .value
-            .validate_against(&simulated.value.resolved_turn)?;
+        };
+        rendered.validate_against(&simulated.value)?;
 
         self.storage
             .commit_turn(PendingTurn {
@@ -112,9 +95,8 @@ impl<M: ModelClient> Orchestrator<M> {
                 turn_sequence,
                 user_input: input,
                 end_time,
-                simulator: simulated.value,
-                rendered: rendered.value,
-                usage: vec![simulated.usage, rendered.usage],
+                rendered,
+                usage,
             })
             .await
     }
@@ -138,24 +120,61 @@ impl<M: ModelClient> Orchestrator<M> {
     }
 }
 
-fn timeline_end_time(current: &str, timeline: &[TimelineEntry]) -> Result<String> {
-    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-
-    let mut effective = OffsetDateTime::parse(current, &Rfc3339)
-        .map_err(|error| Error::InvalidWorldTime(error.to_string()))?;
-    let mut end_time = current.to_owned();
-    for entry in timeline {
-        if let TimelineEntry::Time { value } = entry {
-            let next = OffsetDateTime::parse(value, &Rfc3339)
-                .map_err(|error| Error::InvalidWorldTime(error.to_string()))?;
-            if next < effective {
-                return Err(Error::InvalidWorldTime(format!(
-                    "timeline moves backward from {end_time} to {value}"
-                )));
-            }
-            effective = next;
-            end_time.clone_from(value);
-        }
+fn render_directly(simulated: &SimulatorResult) -> RendererResult {
+    RendererResult {
+        narrative: simulated.narrative.clone(),
+        options: simulated
+            .options
+            .iter()
+            .map(|option| RenderedOption {
+                label: option.input.clone(),
+                input: option.input.clone(),
+            })
+            .collect(),
     }
-    Ok(end_time)
+}
+
+fn advance_time(current: &str, elapsed_minutes: u32) -> Result<String> {
+    use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
+
+    let current = OffsetDateTime::parse(current, &Rfc3339)
+        .map_err(|error| Error::InvalidWorldTime(error.to_string()))?;
+    current
+        .checked_add(Duration::minutes(i64::from(elapsed_minutes)))
+        .ok_or_else(|| Error::InvalidWorldTime("elapsed time overflows RFC 3339 range".into()))?
+        .format(&Rfc3339)
+        .map_err(|error| Error::InvalidWorldTime(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{advance_time, render_directly};
+    use crate::runtime_types::{SimulatorResult, UserOption};
+
+    #[test]
+    fn invariant_direct_render_preserves_narrative_and_option_input() {
+        let simulated = SimulatorResult {
+            elapsed_minutes: 1,
+            narrative: "[门被推开。]\n巧克力：*竖起耳朵*主人，欢迎回来！".into(),
+            options: vec![UserOption {
+                input: "嘉祥：*摸摸巧克力的头*我回来了。".into(),
+            }],
+        };
+
+        let rendered = render_directly(&simulated);
+        assert_eq!(
+            rendered.narrative,
+            "[门被推开。]\n巧克力：*竖起耳朵*主人，欢迎回来！"
+        );
+        assert_eq!(rendered.options[0].label, simulated.options[0].input);
+        assert_eq!(rendered.options[0].input, simulated.options[0].input);
+    }
+
+    #[test]
+    fn invariant_elapsed_minutes_mechanically_advances_turn_time() {
+        assert_eq!(
+            advance_time("2026-09-03T12:59:00+09:00", 2).unwrap(),
+            "2026-09-03T13:01:00+09:00"
+        );
+    }
 }

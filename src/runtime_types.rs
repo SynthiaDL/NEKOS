@@ -2,14 +2,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PresentationBeat {
-    Narration { meaning: String },
-    Action { actor: String, meaning: String },
-    Dialogue { speaker: String, meaning: String },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct UserOption {
     pub input: String,
@@ -17,23 +9,10 @@ pub struct UserOption {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct ResolvedTurn {
-    pub beats: Vec<PresentationBeat>,
-    pub options: Vec<UserOption>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TimelineEntry {
-    Time { value: String },
-    Event { text: String },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct SimulatorResult {
-    pub timeline: Vec<TimelineEntry>,
-    pub resolved_turn: ResolvedTurn,
+    pub elapsed_minutes: u32,
+    pub narrative: String,
+    pub options: Vec<UserOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -50,12 +29,6 @@ pub struct RendererResult {
     pub options: Vec<RenderedOption>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct CompactionResult {
-    pub state: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Usage {
     pub input_tokens: u64,
@@ -67,9 +40,17 @@ pub struct Usage {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Session {
     pub id: String,
+    pub player_character: String,
+    pub scene_id: Option<String>,
     pub parent_session_id: Option<String>,
     pub parent_session_last_turn_id: Option<String>,
     pub last_turn_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Scene {
+    pub id: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -84,51 +65,25 @@ pub struct ArchivedTurn {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CanonicalTimelineEntry {
-    pub turn_id: String,
-    pub entry_index: u64,
-    pub entry: TimelineEntry,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CanonicalEvent {
-    pub turn_id: String,
-    pub entry_index: u64,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NarrativeOutput {
     pub turn_id: String,
     pub narrative: String,
     pub options: Vec<RenderedOption>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptTurn {
+    pub turn: ArchivedTurn,
+    pub narrative: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ContextDraft {
     pub session: Session,
     pub current_time: String,
-    pub compacted_state: String,
-    pub compacted_through_turn_id: Option<String>,
-    pub compacted_state_time: String,
-    pub timeline: Vec<CanonicalTimelineEntry>,
+    pub scene_context: String,
+    pub transcript: Vec<TranscriptTurn>,
     pub character_canon: String,
-}
-
-impl ContextDraft {
-    pub fn estimated_tokens(&self) -> usize {
-        let chars = self.compacted_state.chars().count()
-            + self.character_canon.chars().count()
-            + self
-                .timeline
-                .iter()
-                .map(|entry| match &entry.entry {
-                    TimelineEntry::Time { value } => value.chars().count(),
-                    TimelineEntry::Event { text } => text.chars().count(),
-                })
-                .sum::<usize>();
-        chars.div_ceil(3).max(1)
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -140,7 +95,6 @@ pub struct PendingTurn {
     pub turn_sequence: u64,
     pub user_input: String,
     pub end_time: String,
-    pub simulator: SimulatorResult,
     pub rendered: RendererResult,
     pub usage: Vec<Usage>,
 }
@@ -156,29 +110,14 @@ pub struct CompletedTurn {
 
 impl SimulatorResult {
     pub fn validate(&self) -> crate::Result<()> {
-        if self.timeline.iter().any(|entry| match entry {
-            TimelineEntry::Time { value } => value.trim().is_empty(),
-            TimelineEntry::Event { text } => text.trim().is_empty(),
-        }) {
+        if self.narrative.trim().is_empty()
+            || self
+                .options
+                .iter()
+                .any(|option| option.input.trim().is_empty())
+        {
             return Err(crate::Error::InvalidModelOutput(
-                "simulator timeline entries must not contain empty values".into(),
-            ));
-        }
-        let mut has_dialogue = false;
-        let invalid_beat = self.resolved_turn.beats.iter().any(|beat| match beat {
-            PresentationBeat::Narration { meaning } => meaning.trim().is_empty(),
-            PresentationBeat::Action { actor, meaning } => {
-                actor.trim().is_empty() || meaning.trim().is_empty()
-            }
-            PresentationBeat::Dialogue { speaker, meaning } => {
-                has_dialogue = true;
-                speaker.trim().is_empty() || meaning.trim().is_empty()
-            }
-        });
-        if !has_dialogue || invalid_beat {
-            return Err(crate::Error::InvalidModelOutput(
-                "resolved turn must contain ordered, complete presentation beats including at least one dialogue"
-                    .into(),
+                "simulator narrative and option inputs must not be empty".into(),
             ));
         }
         Ok(())
@@ -186,17 +125,17 @@ impl SimulatorResult {
 }
 
 impl RendererResult {
-    pub fn validate_against(&self, resolved: &ResolvedTurn) -> crate::Result<()> {
+    pub fn validate_against(&self, simulated: &SimulatorResult) -> crate::Result<()> {
         if self.narrative.trim().is_empty() {
             return Err(crate::Error::InvalidModelOutput(
                 "renderer returned an empty narrative".into(),
             ));
         }
-        if self.options.len() != resolved.options.len()
+        if self.options.len() != simulated.options.len()
             || self
                 .options
                 .iter()
-                .zip(&resolved.options)
+                .zip(&simulated.options)
                 .any(|(rendered, planned)| {
                     rendered.label.trim().is_empty() || rendered.input != planned.input
                 })
@@ -215,48 +154,28 @@ mod tests {
 
     fn valid_simulator_result() -> SimulatorResult {
         SimulatorResult {
-            timeline: vec![TimelineEntry::Event {
-                text: "The door opens.".into(),
+            elapsed_minutes: 1,
+            narrative: "Mika: Welcome.".into(),
+            options: vec![UserOption {
+                input: "Mika: Welcome.".into(),
             }],
-            resolved_turn: ResolvedTurn {
-                beats: vec![PresentationBeat::Dialogue {
-                    speaker: "Mika".into(),
-                    meaning: "Mika greets the visitor.".into(),
-                }],
-                options: vec![UserOption {
-                    input: "Mika: Welcome.".into(),
-                }],
-            },
         }
     }
 
     #[test]
-    fn invariant_simulator_timeline_and_presentation_fields_are_nonempty() {
+    fn invariant_simulator_narrative_and_option_inputs_are_nonempty() {
         let mut result = valid_simulator_result();
-        result.timeline[0] = TimelineEntry::Event { text: " ".into() };
+        result.narrative.clear();
         assert!(result.validate().is_err());
 
         let mut result = valid_simulator_result();
-        result.resolved_turn.beats[0] = PresentationBeat::Action {
-            actor: String::new(),
-            meaning: "Moves.".into(),
-        };
-        assert!(result.validate().is_err());
-    }
-
-    #[test]
-    fn invariant_resolved_turn_contains_at_least_one_dialogue_beat() {
-        let mut result = valid_simulator_result();
-        result.resolved_turn.beats = vec![PresentationBeat::Narration {
-            meaning: "The room is quiet.".into(),
-        }];
+        result.options[0].input.clear();
         assert!(result.validate().is_err());
     }
 
     #[test]
     fn invariant_renderer_preserves_option_count_and_input_identity() {
         let simulated = valid_simulator_result();
-        let resolved = &simulated.resolved_turn;
         let valid = RendererResult {
             narrative: "Mika welcomes the visitor.".into(),
             options: vec![RenderedOption {
@@ -264,21 +183,20 @@ mod tests {
                 input: "Mika: Welcome.".into(),
             }],
         };
-        assert!(valid.validate_against(resolved).is_ok());
+        assert!(valid.validate_against(&simulated).is_ok());
 
         let mut changed = valid.clone();
         changed.options[0].input = "Mika: Go away.".into();
-        assert!(changed.validate_against(resolved).is_err());
+        assert!(changed.validate_against(&simulated).is_err());
 
         let mut missing = valid;
         missing.options.clear();
-        assert!(missing.validate_against(resolved).is_err());
+        assert!(missing.validate_against(&simulated).is_err());
     }
 
     #[test]
     fn invariant_renderer_narrative_and_option_labels_are_nonempty() {
         let simulated = valid_simulator_result();
-        let resolved = &simulated.resolved_turn;
         let empty_narrative = RendererResult {
             narrative: " ".into(),
             options: vec![RenderedOption {
@@ -286,7 +204,7 @@ mod tests {
                 input: "Mika: Welcome.".into(),
             }],
         };
-        assert!(empty_narrative.validate_against(resolved).is_err());
+        assert!(empty_narrative.validate_against(&simulated).is_err());
 
         let empty_label = RendererResult {
             narrative: "Mika welcomes the visitor.".into(),
@@ -295,6 +213,6 @@ mod tests {
                 input: "Mika: Welcome.".into(),
             }],
         };
-        assert!(empty_label.validate_against(resolved).is_err());
+        assert!(empty_label.validate_against(&simulated).is_err());
     }
 }

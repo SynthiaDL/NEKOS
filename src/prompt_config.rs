@@ -10,7 +10,6 @@ pub struct PromptConfig {
     pub version: u32,
     pub simulator: PromptSection,
     pub renderer: RendererPromptSection,
-    pub compaction: PromptSection,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -45,7 +44,6 @@ impl PromptConfig {
             ("simulator.instructions", &self.simulator.instructions),
             ("renderer.instructions", &self.renderer.instructions),
             ("renderer.default_style", &self.renderer.default_style),
-            ("compaction.instructions", &self.compaction.instructions),
         ] {
             if value.trim().is_empty() {
                 return Err(Error::InvalidPromptConfig(format!(
@@ -77,8 +75,6 @@ mod tests {
                 [renderer]
                 instructions = "render"
                 default_style = "style"
-                [compaction]
-                instructions = "compact"
             "#,
         )
         .unwrap();

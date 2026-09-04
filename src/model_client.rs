@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::{
     Error, Result,
     prompt_config::PromptConfig,
-    runtime_types::{CompactionResult, RendererResult, SimulatorResult, Usage},
+    runtime_types::{RendererResult, SimulatorResult, Usage},
 };
 
 #[derive(Debug, Clone)]
@@ -29,11 +29,6 @@ pub trait ModelClient: Send + Sync {
         input: &str,
         prompt_cache_key: &str,
     ) -> impl Future<Output = Result<ModelOutput<RendererResult>>> + Send;
-    fn compact(
-        &self,
-        input: &str,
-        prompt_cache_key: &str,
-    ) -> impl Future<Output = Result<ModelOutput<CompactionResult>>> + Send;
 }
 
 pub struct OpenAiClient {
@@ -57,7 +52,7 @@ impl OpenAiClient {
     ) -> Result<Self> {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(180))
+            .timeout(Duration::from_secs(30))
             .user_agent(concat!(
                 env!("CARGO_PKG_NAME"),
                 "/",
@@ -84,15 +79,19 @@ impl OpenAiClient {
         name: &str,
     ) -> Result<ModelOutput<T>>
     where
-        T: DeserializeOwned + JsonSchema,
+        T: DeserializeOwned + Serialize + JsonSchema,
     {
-        let schema = serde_json::to_value(schema_for!(T))?;
+        let mut schema = serde_json::to_value(schema_for!(T))?;
+        normalize_structured_output_schema(&mut schema);
         let body = json!({
             "model": model,
             "instructions": instructions,
             "input": input,
             "store": false,
             "prompt_cache_key": cache_key,
+            "reasoning": {
+                "effort": "low"
+            },
             "text": {
                 "format": {
                     "type": "json_schema",
@@ -103,10 +102,22 @@ impl OpenAiClient {
             }
         });
 
+        tracing::info!(stage = name, model, "requesting model");
         let mut delay = Duration::from_millis(400);
         for attempt in 1..=self.max_attempts {
             match self.send_once::<T>(&body).await {
-                Ok(output) => return Ok(output),
+                Ok(output) => {
+                    tracing::info!(
+                        stage = name,
+                        model,
+                        input_tokens = output.usage.input_tokens,
+                        cached_input_tokens = output.usage.cached_input_tokens,
+                        output_tokens = output.usage.output_tokens,
+                        result = %serde_json::to_string_pretty(&output.value)?,
+                        "model completed"
+                    );
+                    return Ok(output);
+                }
                 Err(error) if attempt < self.max_attempts && error.is_retryable() => {
                     let wait = error
                         .retry_after()
@@ -122,7 +133,10 @@ impl OpenAiClient {
         unreachable!("the bounded retry loop always returns")
     }
 
-    async fn send_once<T: DeserializeOwned>(&self, body: &Value) -> Result<ModelOutput<T>> {
+    async fn send_once<T: DeserializeOwned + Serialize>(
+        &self,
+        body: &Value,
+    ) -> Result<ModelOutput<T>> {
         let response = self
             .http
             .post(format!("{}/responses", self.api_base))
@@ -196,6 +210,25 @@ impl OpenAiClient {
     }
 }
 
+fn normalize_structured_output_schema(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            if let Some(variants) = object.remove("oneOf") {
+                object.insert("anyOf".into(), variants);
+            }
+            for child in object.values_mut() {
+                normalize_structured_output_schema(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                normalize_structured_output_schema(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl ModelClient for OpenAiClient {
     async fn simulate(&self, input: &str, cache_key: &str) -> Result<ModelOutput<SimulatorResult>> {
         self.structured(
@@ -215,17 +248,6 @@ impl ModelClient for OpenAiClient {
             input,
             cache_key,
             "renderer_result",
-        )
-        .await
-    }
-
-    async fn compact(&self, input: &str, cache_key: &str) -> Result<ModelOutput<CompactionResult>> {
-        self.structured(
-            &self.simulator_model,
-            &self.prompts.compaction.instructions,
-            input,
-            cache_key,
-            "compaction_result",
         )
         .await
     }
@@ -310,8 +332,11 @@ struct _CompileTimeSerializationCheck;
 
 #[cfg(test)]
 mod tests {
-    use super::ApiUsage;
-    use crate::runtime_types::Usage;
+    use schemars::schema_for;
+    use serde_json::Value;
+
+    use super::{ApiUsage, normalize_structured_output_schema};
+    use crate::runtime_types::{RendererResult, SimulatorResult, Usage};
 
     #[test]
     fn invariant_usage_preserves_cached_input_tokens() {
@@ -335,5 +360,26 @@ mod tests {
                 .unwrap();
         let usage = Usage::from(api_usage);
         assert_eq!(usage.cached_input_tokens, 0);
+    }
+
+    #[test]
+    fn invariant_openai_response_schemas_do_not_contain_unsupported_one_of() {
+        for mut schema in [
+            serde_json::to_value(schema_for!(SimulatorResult)).unwrap(),
+            serde_json::to_value(schema_for!(RendererResult)).unwrap(),
+        ] {
+            normalize_structured_output_schema(&mut schema);
+            assert!(!contains_key(&schema, "oneOf"));
+        }
+    }
+
+    fn contains_key(value: &Value, key: &str) -> bool {
+        match value {
+            Value::Object(object) => {
+                object.contains_key(key) || object.values().any(|value| contains_key(value, key))
+            }
+            Value::Array(items) => items.iter().any(|value| contains_key(value, key)),
+            _ => false,
+        }
     }
 }

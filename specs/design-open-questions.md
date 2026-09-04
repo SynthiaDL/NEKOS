@@ -1,13 +1,10 @@
-# Persistent Generative RP Runtime：待明确问题
+# Design Open Questions
 
-本文记录正式设计文档尚未决定、但会影响实现的问题。这里不预设答案；决定后应将结论写回 `design-draft.md` 或 `mvp-technical-design.md` 的对应章节，并从本文移除。
+以下问题等待真实 session 数据后再决定：
 
-## 数据表示
-
-1. **程序接口具体格式**
-    已确定 Resolved Turn 和其他由程序消费的模型输出必须支持确定性解析以及 required field 的机械检查；仍需选择 JSON Schema、typed tool output 或其他明确语法。
-
-## 运行与恢复
-
-2. **Compaction 语义验收**
-    已确定在下一轮 context draft 达到配置 threshold 时触发；输入截止到某个已提交 turn，Reality 与角色 cognition 一起生成新 Compacted State，旧 Compacted State 和 Simulator Archive 均保留，失败时继续使用旧 Compacted State 与原 epoch。仍需决定在没有通用 semantic validator 的前提下，除格式完整、截止 turn、`in_world_time` 等机械检查外，是否以及如何验收新 Compacted State 的语义完整性。
+1. 完整 transcript 在多长上下文后开始显著降低角色一致性？
+2. 历史检索应优先返回完整 turn、局部片段还是人工标记的记忆？
+3. 是否需要派生人物认知状态；若需要，如何用回放 eval 验证没有 state drift？
+4. 是否需要 compaction；若需要，哪些原文必须永久进入 active context？
+5. `elapsed_minutes` 在长行动和并行行动中的模型稳定性如何？
+6. 可选 Renderer 是否在任何场景中稳定提高质量，还是应完全删除？

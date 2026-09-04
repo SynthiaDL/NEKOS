@@ -1,13 +1,14 @@
 use std::{
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::PathBuf,
 };
 
 use clap::Parser;
 use nekos::{
     Error, Result, model_client::OpenAiClient, orchestrator::Orchestrator,
-    prompt_config::PromptConfig, storage::Storage,
+    prompt_config::PromptConfig, scene_file::SceneFile, storage::Storage,
 };
+use rustyline::{DefaultEditor, error::ReadlineError};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
@@ -30,16 +31,18 @@ struct Args {
         default_value = "https://api.openai.com/v1"
     )]
     api_base: String,
-    #[arg(long, env = "NEKOS_SIMULATOR_MODEL", default_value = "gpt-5.5")]
+    #[arg(long, env = "NEKOS_SIMULATOR_MODEL", default_value = "gpt-5.6-sol")]
     simulator_model: String,
-    #[arg(long, env = "NEKOS_RENDERER_MODEL", default_value = "gpt-5.5")]
+    #[arg(long, env = "NEKOS_RENDERER_MODEL", default_value = "gpt-5.6-luna")]
     renderer_model: String,
-    #[arg(long, env = "NEKOS_COMPACTION_THRESHOLD", default_value_t = 24_000)]
-    compaction_threshold: usize,
+    #[arg(long, env = "NEKOS_RENDERER_ENABLED", default_value_t = false)]
+    renderer_enabled: bool,
     #[arg(long, env = "NEKOS_MAX_ATTEMPTS", default_value_t = 3)]
     max_attempts: u32,
     #[arg(long, env = "NEKOS_CHARACTER_CANON", default_value = "")]
     character_canon: String,
+    #[arg(long, env = "NEKOS_PLAYER_CHARACTER", default_value = "")]
+    player_character: String,
     #[arg(long, env = "NEKOS_RENDERER_STYLE")]
     renderer_style: Option<String>,
 }
@@ -75,17 +78,17 @@ async fn main() -> Result<()> {
         args.max_attempts,
         prompts,
     )?;
-    let runtime = Orchestrator::new(
-        storage,
-        model,
-        args.compaction_threshold.max(1),
-        renderer_style,
-    );
-    repl(&runtime, &args.character_canon).await
+    let runtime = Orchestrator::new(storage, model, renderer_style)
+        .with_renderer_enabled(args.renderer_enabled);
+    repl(&runtime, &args.character_canon, &args.player_character).await
 }
 
 #[allow(clippy::too_many_lines)]
-async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Result<()> {
+async fn repl(
+    runtime: &Orchestrator<OpenAiClient>,
+    initial_canon: &str,
+    configured_player_character: &str,
+) -> Result<()> {
     let mut current = runtime
         .storage()
         .list_sessions()
@@ -98,34 +101,95 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
         None => println!("No sessions yet. Use :new to create one."),
     }
     println!(
-        "Commands: :new, :load <session>, :fork <turn>, :debug state, :debug history, :canon [text], :quit"
+        "Commands: :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug state, :debug history, :canon [text], :canon load <path>, :quit"
     );
+    let mut line_editor = io::stdin()
+        .is_terminal()
+        .then(DefaultEditor::new)
+        .transpose()?;
 
     loop {
-        print!("{}> ", current.as_deref().map_or("no-session", short_id));
-        io::stdout().flush()?;
-        let mut line = String::new();
-        if io::stdin().read_line(&mut line)? == 0 {
-            break;
-        }
+        let prompt = format!("{}> ", current.as_deref().map_or("no-session", short_id));
+        let line = if let Some(editor) = &mut line_editor {
+            match editor.readline(&prompt) {
+                Ok(line) => line,
+                Err(ReadlineError::Interrupted) => continue,
+                Err(ReadlineError::Eof) => break,
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            print!("{prompt}");
+            io::stdout().flush()?;
+            let mut line = String::new();
+            if io::stdin().read_line(&mut line)? == 0 {
+                break;
+            }
+            line
+        };
         let input = line.trim();
         if input.is_empty() {
             continue;
+        }
+        if let Some(editor) = &mut line_editor {
+            editor.add_history_entry(input)?;
         }
         if input == ":quit" {
             break;
         }
         if input == ":new" {
+            if configured_player_character.trim().is_empty() {
+                eprintln!(
+                    "cannot create session: start NEKOS with --player-character <character> or set NEKOS_PLAYER_CHARACTER"
+                );
+                continue;
+            }
             let initial_time = now_world_time()?;
             let session = runtime
                 .storage()
-                .create_session(&initial_time, initial_canon)
+                .create_session(&initial_time, initial_canon, configured_player_character)
                 .await?;
             println!(
                 "Created session {} (in-world time {})",
                 session.id, initial_time
             );
             current = Some(session.id);
+            continue;
+        }
+        if let Some(scene_id) = input.strip_prefix(":new ").map(str::trim) {
+            if configured_player_character.trim().is_empty() {
+                eprintln!(
+                    "cannot create session: start NEKOS with --player-character <character> or set NEKOS_PLAYER_CHARACTER"
+                );
+                continue;
+            }
+            let session = runtime
+                .storage()
+                .create_session_from_scene(scene_id, configured_player_character)
+                .await?;
+            let current_time = runtime
+                .storage()
+                .load_context(&session.id)
+                .await?
+                .current_time;
+            println!(
+                "Created session {} from scene {} (in-world time {})",
+                session.id, scene_id, current_time
+            );
+            current = Some(session.id);
+            continue;
+        }
+        if let Some(path) = input.strip_prefix(":scene load ").map(str::trim) {
+            let scene = runtime
+                .storage()
+                .import_scene(SceneFile::load(PathBuf::from(path).as_path())?)
+                .await?;
+            println!("Loaded scene {} ({})", scene.id, scene.title);
+            continue;
+        }
+        if input == ":scene list" {
+            for scene in runtime.storage().list_scenes().await? {
+                println!("{}  {}", scene.id, scene.title);
+            }
             continue;
         }
         if input == ":load" {
@@ -136,8 +200,13 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
                     .await?
                     .current_time;
                 println!(
-                    "{}  time={}  last={}",
+                    "{}  player={}  time={}  last={}",
                     session.id,
+                    if session.player_character.is_empty() {
+                        "-"
+                    } else {
+                        &session.player_character
+                    },
                     current_time,
                     session.last_turn_id.as_deref().map_or("-", short_id)
                 );
@@ -150,6 +219,26 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
             continue;
         }
         let session_id = current.as_deref().ok_or(Error::NoCurrentSession)?;
+        if input == ":player" {
+            let session = runtime.storage().get_session(session_id).await?;
+            println!(
+                "{}",
+                if session.player_character.is_empty() {
+                    "(not set)"
+                } else {
+                    &session.player_character
+                }
+            );
+            continue;
+        }
+        if let Some(player_character) = input.strip_prefix(":player ").map(str::trim) {
+            runtime
+                .storage()
+                .set_player_character(session_id, player_character)
+                .await?;
+            println!("Player-controlled character set to {player_character}.");
+            continue;
+        }
         if let Some(turn) = input.strip_prefix(":fork ").map(str::trim) {
             let session = runtime.storage().fork_before(session_id, turn).await?;
             println!("Forked session {} before turn {turn}", session.id);
@@ -159,32 +248,22 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
         if input == ":debug state" {
             let context = runtime.storage().load_context(session_id).await?;
             println!(
-                "session={} time={}",
-                context.session.id, context.current_time
+                "session={} player={} time={}",
+                context.session.id, context.session.player_character, context.current_time
             );
             println!(
                 "\n[character canon]\n{}",
                 empty_label(&context.character_canon)
             );
-            println!(
-                "\n[compacted state through {}]\n{}",
-                context
-                    .compacted_through_turn_id
-                    .as_deref()
-                    .map_or("start", short_id),
-                empty_label(&context.compacted_state)
-            );
-            println!("\n[timeline]");
-            for entry in context.timeline {
-                let value = match entry.entry {
-                    nekos::runtime_types::TimelineEntry::Time { value } => format!("TIME {value}"),
-                    nekos::runtime_types::TimelineEntry::Event { text } => format!("EVENT {text}"),
-                };
+            println!("\n[scene context]\n{}", empty_label(&context.scene_context));
+            println!("\n[transcript]");
+            for entry in context.transcript {
                 println!(
-                    "{}:{}  {}",
-                    short_id(&entry.turn_id),
-                    entry.entry_index,
-                    value
+                    "\n[{} · {}]\nuser: {}\nsimulator: {}",
+                    short_id(&entry.turn.id),
+                    entry.turn.end_time,
+                    entry.turn.user_input,
+                    entry.narrative
                 );
             }
             continue;
@@ -215,6 +294,15 @@ async fn repl(runtime: &Orchestrator<OpenAiClient>, initial_canon: &str) -> Resu
                         .character_canon
                 )
             );
+            continue;
+        }
+        if let Some(path) = input.strip_prefix(":canon load ").map(str::trim) {
+            let canon = std::fs::read_to_string(path)?;
+            runtime
+                .storage()
+                .set_character_canon(session_id, &canon)
+                .await?;
+            println!("Character canon loaded from {path}.");
             continue;
         }
         if let Some(canon) = input.strip_prefix(":canon ") {

@@ -4,6 +4,7 @@ pub mod model_input;
 pub mod orchestrator;
 pub mod prompt_config;
 pub mod runtime_types;
+pub mod scene_file;
 pub mod storage;
 
 pub use error::{Error, Result};

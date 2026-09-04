@@ -14,6 +14,8 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("terminal input error: {0}")]
+    Readline(#[from] rustyline::error::ReadlineError),
     #[error("model refused the request: {0}")]
     Refusal(String),
     #[error("model response was incomplete: {0}")]
@@ -32,6 +34,12 @@ pub enum Error {
     TurnNotFound(String),
     #[error("no session is selected; use :new or :load <session>")]
     NoCurrentSession,
+    #[error(
+        "no player character is configured; use :player <character> or create a session with --player-character"
+    )]
+    MissingPlayerCharacter,
+    #[error("player character must not be empty")]
+    InvalidPlayerCharacter,
     #[error("invalid command: {0}")]
     InvalidCommand(String),
     #[error("invalid turn: {0}")]
@@ -40,6 +48,10 @@ pub enum Error {
     InvalidPromptConfig(String),
     #[error("invalid in-world time: {0}")]
     InvalidWorldTime(String),
+    #[error("invalid scene: {0}")]
+    InvalidScene(String),
+    #[error("scene not found: {0}")]
+    SceneNotFound(String),
 }
 
 impl Error {
