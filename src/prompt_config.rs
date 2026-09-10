@@ -20,6 +20,7 @@ pub struct WriterPrompt {
 pub struct CorrectorPrompt {
     pub instructions: String,
     pub audits: Vec<AuditPrompt>,
+    pub sliding_window_turns: usize,
     pub verification: String,
 }
 
@@ -28,6 +29,8 @@ pub struct CorrectorPrompt {
 pub struct AuditPrompt {
     pub name: String,
     pub question: String,
+    #[serde(default)]
+    pub full_context: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,7 +55,13 @@ struct RawWriterPrompt {
 struct RawCorrectorPrompt {
     instructions_file: PathBuf,
     audits: Vec<AuditPrompt>,
+    #[serde(default = "default_sliding_window_turns")]
+    sliding_window_turns: usize,
     verification: String,
+}
+
+const fn default_sliding_window_turns() -> usize {
+    5
 }
 
 impl PromptConfig {
@@ -77,6 +86,7 @@ impl PromptConfig {
                 &read_prompt(base, &raw.corrector.instructions_file)?,
             ),
             audits: raw.corrector.audits,
+            sliding_window_turns: raw.corrector.sliding_window_turns,
             verification: raw.corrector.verification,
         };
         let config = Self { writer, corrector };
@@ -91,6 +101,11 @@ impl PromptConfig {
         if self.corrector.audits.len() != 4 {
             return Err(Error::InvalidPromptConfig(
                 "corrector.audits must contain exactly four specialist questions".into(),
+            ));
+        }
+        if self.corrector.sliding_window_turns == 0 {
+            return Err(Error::InvalidPromptConfig(
+                "corrector.sliding_window_turns must be greater than zero".into(),
             ));
         }
         for audit in &self.corrector.audits {
@@ -128,7 +143,29 @@ fn combine(shared: &str, role_specific: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::PromptConfig;
+    use super::{AuditPrompt, PromptConfig, RawCorrectorPrompt};
+
+    #[test]
+    fn corrector_window_defaults_to_five_turns() {
+        let raw: RawCorrectorPrompt = toml::from_str(
+            r#"
+                instructions_file = "critic.md"
+                verification = "verify"
+                audits = []
+            "#,
+        )
+        .unwrap();
+        let audit: AuditPrompt = toml::from_str(
+            r#"
+                name = "character"
+                question = "check"
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(raw.sliding_window_turns, 5);
+        assert!(!audit.full_context);
+    }
 
     #[test]
     fn bundled_prompt_config_is_complete_v4() {
@@ -147,6 +184,13 @@ mod tests {
                 .corrector
                 .instructions
                 .starts_with("# NEKOPARA Post-Vol. 4 Shared")
+        );
+        assert_eq!(prompts.corrector.sliding_window_turns, 5);
+        assert!(prompts.corrector.audits[0].full_context);
+        assert!(
+            prompts.corrector.audits[1..]
+                .iter()
+                .all(|audit| !audit.full_context)
         );
     }
 }

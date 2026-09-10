@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use crate::runtime_types::{AuditResult, ContextDraft, TranscriptTurn, TurnDraft};
 
-pub fn writer_cache_prefix(context: &ContextDraft, through: usize) -> String {
+pub fn context_cache_prefix(context: &ContextDraft) -> String {
     let mut output = String::new();
     output.push_str("## 主控人物\n\n");
     output.push_str(&context.session.player_character);
@@ -10,8 +10,26 @@ pub fn writer_cache_prefix(context: &ContextDraft, through: usize) -> String {
     output.push_str(or_none(&context.character_canon));
     output.push_str("\n\n## 场景前情\n\n");
     output.push_str(or_none(&context.scene_context));
+    output
+}
+
+pub fn anchored_transcript_input(context: &ContextDraft, through: usize) -> String {
+    let mut output = String::new();
     output.push_str("\n\n## 已提交对话记录\n");
     append_transcript(&mut output, &context.transcript[..through]);
+    output
+}
+
+pub fn recent_transcript_input(context: &ContextDraft, turns: usize) -> String {
+    let start = context.transcript.len().saturating_sub(turns);
+    let mut output = String::from("\n\n## 最近已提交对话记录\n");
+    append_transcript(&mut output, &context.transcript[start..]);
+    output
+}
+
+pub fn writer_cache_prefix(context: &ContextDraft, through: usize) -> String {
+    let mut output = context_cache_prefix(context);
+    output.push_str(&anchored_transcript_input(context, through));
     output
 }
 
@@ -54,8 +72,24 @@ pub fn writer_revision_input(
     output
 }
 
-pub fn corrector_context(context: &ContextDraft, user_input: &str, draft: &TurnDraft) -> String {
-    let mut output = writer_cache_prefix(context, context.transcript.len());
+pub fn corrector_shared_input(
+    context: &ContextDraft,
+    after: usize,
+    user_input: &str,
+    draft: &TurnDraft,
+) -> String {
+    let mut output = String::from("## 缓存锚点后的对话记录\n");
+    append_transcript(&mut output, &context.transcript[after..]);
+    output.push_str(&corrector_candidate_input(context, user_input, draft));
+    output
+}
+
+pub fn corrector_candidate_input(
+    context: &ContextDraft,
+    user_input: &str,
+    draft: &TurnDraft,
+) -> String {
+    let mut output = String::new();
     let draft = serde_json::to_string_pretty(draft).expect("turn draft is serializable");
     let _ = write!(
         output,
@@ -122,7 +156,11 @@ fn or_none(value: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{corrector_context, repair_instructions, writer_cache_prefix, writer_tail};
+    use super::{
+        anchored_transcript_input, context_cache_prefix, corrector_candidate_input,
+        corrector_shared_input, recent_transcript_input, repair_instructions, writer_cache_prefix,
+        writer_tail,
+    };
     use crate::runtime_types::{
         ArchivedTurn, AuditResult, ContextDraft, Session, TranscriptTurn, TurnDraft,
     };
@@ -158,8 +196,14 @@ mod tests {
     #[test]
     fn cache_breakpoint_splits_committed_transcript() {
         let context = context();
+        let base = context_cache_prefix(&context);
+        let anchored = anchored_transcript_input(&context, 1);
         let prefix = writer_cache_prefix(&context, 1);
         let tail = writer_tail(&context, 1, "嘉祥：午饭吃什么？", false);
+        assert!(base.contains("店内很安静。"));
+        assert!(!base.contains("嘉祥：我回来了。"));
+        assert!(anchored.contains("嘉祥：我回来了。"));
+        assert_eq!(prefix, format!("{base}{anchored}"));
         assert!(prefix.contains("嘉祥：我回来了。"));
         assert!(!tail.contains("嘉祥：我回来了。"));
         assert!(tail.contains("不要生成候选选项"));
@@ -195,8 +239,11 @@ mod tests {
 
     #[test]
     fn corrector_sees_full_context_and_candidate() {
-        let input = corrector_context(
-            &context(),
+        let context = context();
+        let prefix = writer_cache_prefix(&context, 1);
+        let input = corrector_shared_input(
+            &context,
+            1,
             "嘉祥：午饭吃什么？",
             &TurnDraft {
                 elapsed_minutes: 1,
@@ -204,7 +251,33 @@ mod tests {
                 options: Vec::new(),
             },
         );
-        assert!(input.contains("嘉祥：我回来了。"));
+        assert!(prefix.contains("嘉祥：我回来了。"));
+        assert!(!input.contains("嘉祥：我回来了。"));
         assert!(input.contains("巧克力：蛋糕！"));
+    }
+
+    #[test]
+    fn recent_corrector_context_uses_only_requested_turns() {
+        let mut context = context();
+        let mut older = context.transcript[0].clone();
+        older.turn.id = "turn-0".into();
+        older.turn.user_input = "嘉祥：更早的记录。".into();
+        context.transcript.insert(0, older);
+
+        let recent = recent_transcript_input(&context, 1);
+        let candidate = corrector_candidate_input(
+            &context,
+            "嘉祥：午饭吃什么？",
+            &TurnDraft {
+                elapsed_minutes: 1,
+                narrative: "巧克力：蛋糕！".into(),
+                options: Vec::new(),
+            },
+        );
+
+        assert!(!recent.contains("更早的记录"));
+        assert!(recent.contains("嘉祥：我回来了。"));
+        assert!(!recent.contains("巧克力：蛋糕！"));
+        assert!(candidate.contains("巧克力：蛋糕！"));
     }
 }

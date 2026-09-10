@@ -1,4 +1,7 @@
-use std::{future::Future, time::Duration};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
 use reqwest::header::RETRY_AFTER;
 use schemars::{JsonSchema, schema_for};
@@ -17,6 +20,14 @@ use crate::{
 pub struct ModelOutput<T> {
     pub value: T,
     pub usage: Usage,
+    pub metrics: ModelMetrics,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ModelMetrics {
+    pub duration_ms: u64,
+    pub request_attempts: u32,
+    pub retry_wait_ms: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -43,8 +54,9 @@ pub trait WriterClient: Send + Sync {
     fn count_tokens(&self, text: &str) -> impl Future<Output = Result<u64>> + Send;
     fn write(
         &self,
+        system_instruction: &str,
         input: &str,
-        cache_name: &str,
+        cache_name: Option<&str>,
         options_enabled: bool,
     ) -> impl Future<Output = Result<ModelOutput<TurnDraft>>> + Send;
 }
@@ -54,12 +66,16 @@ pub trait CorrectorClient: Send + Sync {
     fn audit(
         &self,
         cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
         input: &str,
         cache_key: &str,
     ) -> impl Future<Output = Result<ModelOutput<AuditResult>>> + Send;
     fn verify(
         &self,
         cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
         input: &str,
         cache_key: &str,
     ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send;
@@ -88,22 +104,32 @@ impl GeminiWriterClient {
         format!("models/{}", self.model)
     }
 
-    async fn generate<T>(&self, input: &str, cache_name: &str) -> Result<ModelOutput<T>>
+    async fn generate<T>(
+        &self,
+        system_instruction: &str,
+        input: &str,
+        cache_name: Option<&str>,
+    ) -> Result<ModelOutput<T>>
     where
         T: DeserializeOwned + Serialize + JsonSchema,
     {
         let mut schema = serde_json::to_value(schema_for!(T))?;
         normalize_schema(&mut schema);
-        let body = json!({
-            "cachedContent": cache_name,
+        let mut body = json!({
             "contents": [{"role": "user", "parts": [{"text": input}]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseJsonSchema": schema
             }
         });
+        if let Some(cache_name) = cache_name {
+            body["cachedContent"] = json!(cache_name);
+        } else {
+            body["systemInstruction"] = json!({"parts": [{"text": system_instruction}]});
+        }
         let url = format!("{}/models/{}:generateContent", self.api_base, self.model);
-        let response: GeminiGenerateResponse = self
+        let started_at = Instant::now();
+        let (response, request_attempts, retry_wait_ms): (GeminiGenerateResponse, _, _) = self
             .request_json("writer", reqwest::Method::POST, &url, &body)
             .await?;
         let usage = response.usage_metadata.unwrap_or_default().into();
@@ -129,7 +155,15 @@ impl GeminiWriterClient {
             })?;
         let value = serde_json::from_str(&text)
             .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
-        Ok(ModelOutput { value, usage })
+        Ok(ModelOutput {
+            value,
+            usage,
+            metrics: ModelMetrics {
+                duration_ms: elapsed_ms(started_at),
+                request_attempts,
+                retry_wait_ms,
+            },
+        })
     }
 
     async fn request_json<T: DeserializeOwned>(
@@ -138,8 +172,9 @@ impl GeminiWriterClient {
         method: reqwest::Method,
         url: &str,
         body: &Value,
-    ) -> Result<T> {
+    ) -> Result<(T, u32, u64)> {
         let mut delay = Duration::from_millis(400);
+        let mut retry_wait_ms = 0_u64;
         for attempt in 1..=self.max_attempts {
             let response = self
                 .http
@@ -153,13 +188,14 @@ impl GeminiWriterClient {
                 Err(error) => Err(Error::Http(error)),
             };
             match result {
-                Ok(value) => return Ok(value),
+                Ok(value) => return Ok((value, attempt, retry_wait_ms)),
                 Err(error) if attempt < self.max_attempts && error.is_retryable() => {
                     let wait = error
                         .retry_after()
                         .unwrap_or(delay)
                         .min(Duration::from_secs(20));
                     tracing::warn!(stage, attempt, wait_ms = wait.as_millis(), error = %error, "retrying Gemini request");
+                    retry_wait_ms = retry_wait_ms.saturating_add(duration_ms(wait));
                     tokio::time::sleep(wait).await;
                     delay = delay.saturating_mul(2);
                 }
@@ -190,7 +226,7 @@ impl WriterClient for GeminiWriterClient {
             "ttl": format!("{ttl_seconds}s")
         });
         let url = format!("{}/cachedContents", self.api_base);
-        let response: GeminiCacheResponse = self
+        let (response, _, _): (GeminiCacheResponse, _, _) = self
             .request_json("cache_create", reqwest::Method::POST, &url, &body)
             .await?;
         response.into_cache_output()
@@ -199,7 +235,7 @@ impl WriterClient for GeminiWriterClient {
     async fn renew_cache(&self, cache_name: &str, ttl_seconds: u64) -> Result<CacheOutput> {
         let body = json!({"ttl": format!("{ttl_seconds}s")});
         let url = format!("{}/{}?updateMask=ttl", self.api_base, cache_name);
-        let response: GeminiCacheResponse = self
+        let (response, _, _): (GeminiCacheResponse, _, _) = self
             .request_json("cache_renew", reqwest::Method::PATCH, &url, &body)
             .await?;
         response.into_cache_output()
@@ -208,7 +244,7 @@ impl WriterClient for GeminiWriterClient {
     async fn count_tokens(&self, text: &str) -> Result<u64> {
         let body = json!({"contents": [{"role": "user", "parts": [{"text": text}]}]});
         let url = format!("{}/models/{}:countTokens", self.api_base, self.model);
-        let response: GeminiCountTokensResponse = self
+        let (response, _, _): (GeminiCountTokensResponse, _, _) = self
             .request_json("count_tokens", reqwest::Method::POST, &url, &body)
             .await?;
         Ok(response.total_tokens)
@@ -216,29 +252,39 @@ impl WriterClient for GeminiWriterClient {
 
     async fn write(
         &self,
+        system_instruction: &str,
         input: &str,
-        cache_name: &str,
+        cache_name: Option<&str>,
         options_enabled: bool,
     ) -> Result<ModelOutput<TurnDraft>> {
-        tracing::info!(
+        tracing::debug!(
             stage = "writer",
             model = self.model,
             options_enabled,
+            cache_mode = if cache_name.is_some() {
+                "explicit"
+            } else {
+                "inline"
+            },
             "requesting Gemini writer"
         );
         if options_enabled {
             let output = self
-                .generate::<WriterResultWithOptions>(input, cache_name)
+                .generate::<WriterResultWithOptions>(system_instruction, input, cache_name)
                 .await?;
             Ok(ModelOutput {
                 value: output.value.into(),
                 usage: output.usage,
+                metrics: output.metrics,
             })
         } else {
-            let output = self.generate::<WriterResult>(input, cache_name).await?;
+            let output = self
+                .generate::<WriterResult>(system_instruction, input, cache_name)
+                .await?;
             Ok(ModelOutput {
                 value: output.value.into(),
                 usage: output.usage,
+                metrics: output.metrics,
             })
         }
     }
@@ -291,6 +337,8 @@ impl OpenAiCorrectorClient {
     async fn structured<T>(
         &self,
         cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
         input: &str,
         cache_key: &str,
         name: &str,
@@ -305,14 +353,7 @@ impl OpenAiCorrectorClient {
             "instructions": self.instructions,
             "input": [{
                 "role": "user",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": cache_prefix,
-                        "prompt_cache_breakpoint": {"mode": "explicit"}
-                    },
-                    {"type": "input_text", "text": input}
-                ]
+                "content": corrector_content(cache_prefix, anchored_history, shared_input, input)
             }],
             "store": false,
             "prompt_cache_key": cache_key,
@@ -321,7 +362,9 @@ impl OpenAiCorrectorClient {
             "text": {"format": {"type": "json_schema", "name": name, "strict": true, "schema": schema}}
         });
         let url = format!("{}/responses", self.api_base);
+        let started_at = Instant::now();
         let mut delay = Duration::from_millis(400);
+        let mut retry_wait_ms = 0_u64;
         for attempt in 1..=self.max_attempts {
             let response = self
                 .http
@@ -335,13 +378,21 @@ impl OpenAiCorrectorClient {
                 Err(error) => Err(Error::Http(error)),
             };
             match result {
-                Ok(value) => return Ok(value),
+                Ok(mut value) => {
+                    value.metrics = ModelMetrics {
+                        duration_ms: elapsed_ms(started_at),
+                        request_attempts: attempt,
+                        retry_wait_ms,
+                    };
+                    return Ok(value);
+                }
                 Err(error) if attempt < self.max_attempts && error.is_retryable() => {
                     let wait = error
                         .retry_after()
                         .unwrap_or(delay)
                         .min(Duration::from_secs(20));
                     tracing::warn!(stage = name, attempt, wait_ms = wait.as_millis(), error = %error, "retrying OpenAI request");
+                    retry_wait_ms = retry_wait_ms.saturating_add(duration_ms(wait));
                     tokio::time::sleep(wait).await;
                     delay = delay.saturating_mul(2);
                 }
@@ -360,11 +411,20 @@ impl CorrectorClient for OpenAiCorrectorClient {
     async fn audit(
         &self,
         cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
         input: &str,
         cache_key: &str,
     ) -> Result<ModelOutput<AuditResult>> {
         let output = self
-            .structured::<CorrectorWireResult>(cache_prefix, input, cache_key, "corrector_result")
+            .structured::<CorrectorWireResult>(
+                cache_prefix,
+                anchored_history,
+                shared_input,
+                input,
+                cache_key,
+                "corrector_result",
+            )
             .await?;
         let requires_revision = match output.value.outcome {
             CorrectorOutcome::Pass => false,
@@ -376,17 +436,27 @@ impl CorrectorClient for OpenAiCorrectorClient {
                 review: output.value.content,
             },
             usage: output.usage,
+            metrics: output.metrics,
         })
     }
 
     async fn verify(
         &self,
         cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
         input: &str,
         cache_key: &str,
     ) -> Result<ModelOutput<VerificationResult>> {
         let output = self
-            .structured::<CorrectorWireResult>(cache_prefix, input, cache_key, "corrector_result")
+            .structured::<CorrectorWireResult>(
+                cache_prefix,
+                anchored_history,
+                shared_input,
+                input,
+                cache_key,
+                "corrector_result",
+            )
             .await?;
         let passed = match output.value.outcome {
             CorrectorOutcome::Pass => true,
@@ -398,8 +468,35 @@ impl CorrectorClient for OpenAiCorrectorClient {
                 review: output.value.content,
             },
             usage: output.usage,
+            metrics: output.metrics,
         })
     }
+}
+
+fn corrector_content(
+    cache_prefix: &str,
+    anchored_history: &str,
+    shared_input: &str,
+    input: &str,
+) -> Value {
+    json!([
+        {
+            "type": "input_text",
+            "text": cache_prefix,
+            "prompt_cache_breakpoint": {"mode": "explicit"}
+        },
+        {
+            "type": "input_text",
+            "text": anchored_history,
+            "prompt_cache_breakpoint": {"mode": "explicit"}
+        },
+        {
+            "type": "input_text",
+            "text": shared_input,
+            "prompt_cache_breakpoint": {"mode": "explicit"}
+        },
+        {"type": "input_text", "text": input}
+    ])
 }
 
 fn http_client() -> Result<reqwest::Client> {
@@ -468,7 +565,16 @@ async fn decode_openai_response<T: DeserializeOwned>(
     Ok(ModelOutput {
         value,
         usage: envelope.usage.unwrap_or_default().into(),
+        metrics: ModelMetrics::default(),
     })
+}
+
+fn elapsed_ms(started_at: Instant) -> u64 {
+    duration_ms(started_at.elapsed())
+}
+
+fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn normalize_schema(value: &mut Value) {
@@ -531,6 +637,8 @@ impl From<GeminiUsage> for Usage {
             input_tokens: value.prompt_token_count,
             cached_input_tokens: value.cached_content_token_count,
             output_tokens: value.candidates_token_count + value.thoughts_token_count,
+            visible_output_tokens: value.candidates_token_count,
+            reasoning_tokens: value.thoughts_token_count,
             total_tokens: value.total_token_count,
         }
     }
@@ -637,6 +745,8 @@ struct OpenAiUsage {
     #[serde(default)]
     output_tokens: u64,
     #[serde(default)]
+    output_tokens_details: OpenAiOutputDetails,
+    #[serde(default)]
     total_tokens: u64,
 }
 
@@ -646,13 +756,82 @@ struct OpenAiInputDetails {
     cached_tokens: u64,
 }
 
+#[derive(Default, Deserialize)]
+struct OpenAiOutputDetails {
+    #[serde(default)]
+    reasoning_tokens: u64,
+}
+
 impl From<OpenAiUsage> for Usage {
     fn from(value: OpenAiUsage) -> Self {
+        let reasoning_tokens = value.output_tokens_details.reasoning_tokens;
         Self {
             input_tokens: value.input_tokens,
             cached_input_tokens: value.input_tokens_details.cached_tokens,
             output_tokens: value.output_tokens,
+            visible_output_tokens: value.output_tokens.saturating_sub(reasoning_tokens),
+            reasoning_tokens,
             total_tokens: value.total_tokens,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GeminiUsage, OpenAiUsage, corrector_content};
+    use crate::runtime_types::Usage;
+
+    #[test]
+    fn gemini_usage_preserves_visible_and_reasoning_split() {
+        let provider: GeminiUsage = serde_json::from_str(
+            r#"{
+                "promptTokenCount": 100,
+                "cachedContentTokenCount": 80,
+                "candidatesTokenCount": 30,
+                "thoughtsTokenCount": 70,
+                "totalTokenCount": 200
+            }"#,
+        )
+        .unwrap();
+        let usage: Usage = provider.into();
+
+        assert_eq!(usage.output_tokens, 100);
+        assert_eq!(usage.visible_output_tokens, 30);
+        assert_eq!(usage.reasoning_tokens, 70);
+    }
+
+    #[test]
+    fn openai_usage_preserves_visible_and_reasoning_split() {
+        let provider: OpenAiUsage = serde_json::from_str(
+            r#"{
+                "input_tokens": 100,
+                "input_tokens_details": { "cached_tokens": 80 },
+                "output_tokens": 100,
+                "output_tokens_details": { "reasoning_tokens": 70 },
+                "total_tokens": 200
+            }"#,
+        )
+        .unwrap();
+        let usage: Usage = provider.into();
+
+        assert_eq!(usage.output_tokens, 100);
+        assert_eq!(usage.visible_output_tokens, 30);
+        assert_eq!(usage.reasoning_tokens, 70);
+    }
+
+    #[test]
+    fn corrector_request_has_cross_turn_and_same_turn_breakpoints() {
+        let content = corrector_content("scene", "history", "shared", "audit");
+        let parts = content.as_array().unwrap();
+
+        assert_eq!(parts.len(), 4);
+        assert!(parts[0].get("prompt_cache_breakpoint").is_some());
+        assert!(parts[1].get("prompt_cache_breakpoint").is_some());
+        assert!(parts[2].get("prompt_cache_breakpoint").is_some());
+        assert!(parts[3].get("prompt_cache_breakpoint").is_none());
+        assert_eq!(parts[0]["text"], "scene");
+        assert_eq!(parts[1]["text"], "history");
+        assert_eq!(parts[2]["text"], "shared");
+        assert_eq!(parts[3]["text"], "audit");
     }
 }

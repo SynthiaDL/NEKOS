@@ -15,11 +15,11 @@
 
 | ID | Invariant | Enforcement |
 |---|---|---|
-| CACHE-01 | Writer generation always names a Gemini explicit cache. | `WriterClient::write` contract |
+| CACHE-01 | Writer generation prefers a Gemini explicit cache; if cache creation is unavailable, the identical stable prefix is sent inline. | orchestrator cache selection + `WriterClient::write` contract |
 | CACHE-02 | Cache prefix and dynamic tail partition the committed transcript at one anchor without omission or duplication. | model-input builders + unit test |
 | CACHE-03 | Cache identity changes with Writer prompt, player, session supplemental facts, scene, or Writer model. | SHA-256 fingerprint + storage query |
 | CACHE-04 | Near-expiry caches renew; oversized tails create a new cache at the latest committed turn. | orchestrator cache policy |
-| CACHE-05 | Cache failure never falls back to an uncached Writer request. | error propagation |
+| CACHE-05 | Cache creation failure falls back to a complete inline Writer request and is recorded as `cache_fallback`; no context is omitted. | orchestrator fallback + diagnostics |
 
 ## Transcript, time, and diagnostics
 

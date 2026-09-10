@@ -40,9 +40,9 @@ When enabled in prompt config it additionally contains `options: [{ label, input
 
 The player character is session-persistent. A Writer result containing a line beginning with `<player>：` is rejected before correction or commit.
 
-## 3. Context and explicit caching
+## 3. Context and Writer caching
 
-Gemini receives a mandatory explicit cache:
+Gemini normally receives an explicit cache:
 
 ```text
 cached prefix = Writer system prompt
@@ -56,7 +56,7 @@ dynamic tail = committed transcript after anchor
              + optional revision draft/instructions
 ```
 
-The cache is tied to session, Writer model, and a fingerprint of Writer instructions/player/supplemental facts/scene. It has a sliding one-hour TTL. The runtime renews it near expiry and rolls the anchor to the latest committed turn when the uncached tail reaches the configured threshold. Cache creation or renewal failure aborts generation; there is no uncached fallback.
+The cache is tied to session, Writer model, and a fingerprint of Writer instructions/player/supplemental facts/scene. It has a sliding one-hour TTL. The runtime renews it near expiry and rolls the anchor to the latest committed turn when the uncached tail reaches the configured threshold. If cache creation is unavailable, the runtime sends the same system instruction and complete prefix inline, allowing Gemini implicit caching to apply. A failed renewal does not interrupt a turn while the existing cache remains valid. Provider cache failures are logged and persisted as diagnostic stages; local storage failures still abort rather than being hidden by the fallback.
 
 Corrector calls receive the full committed context, current input, and Writer candidate. A stable OpenAI prompt cache key is reused within the session.
 

@@ -99,6 +99,9 @@ impl Storage {
                          model TEXT NOT NULL,
                          output TEXT NOT NULL,
                          usage_json TEXT NOT NULL,
+                         duration_ms INTEGER NOT NULL DEFAULT 0,
+                         request_attempts INTEGER NOT NULL DEFAULT 0,
+                         retry_wait_ms INTEGER NOT NULL DEFAULT 0,
                          created_at INTEGER NOT NULL DEFAULT (unixepoch()),
                          PRIMARY KEY(attempt_id, stage_index)
                      );
@@ -117,8 +120,10 @@ impl Storage {
                      CREATE INDEX IF NOT EXISTS idx_turns_parent ON turns(parent_turn_id);",
                 )?;
                 migrate_legacy_columns(db)?;
+                migrate_generation_stage_metrics(db)?;
                 migrate_legacy_scene_context(db)?;
                 migrate_legacy_session_times(db)?;
+                normalize_escaped_narrative_newlines(db)?;
                 db.execute_batch(
                     "DROP TABLE IF EXISTS simulator_timeline_entries;
                      DROP TABLE IF EXISTS scene_timeline_entries;
@@ -389,8 +394,9 @@ impl Storage {
             .call(move |db| {
                 db.execute(
                     "INSERT INTO generation_stages
-                     (attempt_id, stage_index, stage, provider, model, output, usage_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                     (attempt_id, stage_index, stage, provider, model, output, usage_json,
+                      duration_ms, request_attempts, retry_wait_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     rusqlite::params![
                         stage.attempt_id,
                         i64::from(stage.stage_index),
@@ -398,7 +404,10 @@ impl Storage {
                         stage.provider,
                         stage.model,
                         stage.output,
-                        usage
+                        usage,
+                        i64::try_from(stage.duration_ms).unwrap_or(i64::MAX),
+                        i64::from(stage.request_attempts),
+                        i64::try_from(stage.retry_wait_ms).unwrap_or(i64::MAX)
                     ],
                 )?;
                 Ok(())
@@ -454,7 +463,8 @@ impl Storage {
             .connection
             .call(move |db| {
                 let mut statement = db.prepare(
-                    "SELECT attempt_id, stage_index, stage, provider, model, output, usage_json
+                    "SELECT attempt_id, stage_index, stage, provider, model, output, usage_json,
+                            duration_ms, request_attempts, retry_wait_ms
                  FROM generation_stages WHERE attempt_id = ?1 ORDER BY stage_index",
                 )?;
                 statement
@@ -467,6 +477,9 @@ impl Storage {
                             row.get::<_, String>(4)?,
                             row.get::<_, String>(5)?,
                             row.get::<_, String>(6)?,
+                            row.get::<_, i64>(7)?,
+                            row.get::<_, i64>(8)?,
+                            row.get::<_, i64>(9)?,
                         ))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
@@ -482,6 +495,9 @@ impl Storage {
                     model: row.4,
                     output: row.5,
                     usage: serde_json::from_str(&row.6)?,
+                    duration_ms: row.7.max(0) as u64,
+                    request_attempts: row.8.max(0) as u32,
+                    retry_wait_ms: row.9.max(0) as u64,
                 })
             })
             .collect()
@@ -889,6 +905,22 @@ fn migrate_legacy_columns(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn migrate_generation_stage_metrics(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    for (column, definition) in [
+        ("duration_ms", "INTEGER NOT NULL DEFAULT 0"),
+        ("request_attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("retry_wait_ms", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        if !table_has_column(db, "generation_stages", column)? {
+            db.execute(
+                &format!("ALTER TABLE generation_stages ADD COLUMN {column} {definition}"),
+                [],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn migrate_legacy_scene_context(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     if table_has_column(db, "scenes", "end_time")? {
         db.execute(
@@ -957,6 +989,19 @@ fn migrate_legacy_session_times(db: &rusqlite::Connection) -> rusqlite::Result<(
              initial_time
          )
          WHERE initial_time = ''",
+        [],
+    )?;
+    Ok(())
+}
+
+fn normalize_escaped_narrative_newlines(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE narrative_outputs
+         SET natural_language_text = replace(
+             replace(natural_language_text, '\\r\\n', char(10)),
+             '\\n', char(10)
+         )
+         WHERE instr(natural_language_text, '\\n') > 0",
         [],
     )?;
     Ok(())

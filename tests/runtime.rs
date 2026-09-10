@@ -9,7 +9,7 @@ use tokio::sync::Barrier;
 
 use nekos::{
     Error, Result,
-    model_client::{CacheOutput, CorrectorClient, ModelOutput, WriterClient},
+    model_client::{CacheOutput, CorrectorClient, ModelMetrics, ModelOutput, WriterClient},
     orchestrator::Orchestrator,
     prompt_config::{AuditPrompt, CorrectorPrompt, PromptConfig, WriterPrompt},
     runtime_types::{AuditResult, TurnDraft, Usage, VerificationResult},
@@ -22,6 +22,7 @@ struct FakeWriter {
     drafts: Arc<Mutex<VecDeque<Result<TurnDraft>>>>,
     writes: Arc<Mutex<Vec<String>>>,
     cache_creations: Arc<Mutex<usize>>,
+    cache_failure: Arc<Mutex<Option<String>>>,
     ready: Option<Arc<Barrier>>,
 }
 
@@ -31,6 +32,7 @@ impl FakeWriter {
             drafts: Arc::new(Mutex::new(drafts.into())),
             writes: Arc::new(Mutex::new(Vec::new())),
             cache_creations: Arc::new(Mutex::new(0)),
+            cache_failure: Arc::new(Mutex::new(None)),
             ready: None,
         }
     }
@@ -48,6 +50,11 @@ impl FakeWriter {
         writer.ready = Some(ready);
         writer
     }
+
+    fn with_cache_failure(mut self, message: &str) -> Self {
+        self.cache_failure = Arc::new(Mutex::new(Some(message.to_owned())));
+        self
+    }
 }
 
 impl WriterClient for FakeWriter {
@@ -63,9 +70,17 @@ impl WriterClient for FakeWriter {
         _: u64,
     ) -> impl Future<Output = Result<CacheOutput>> + Send {
         let creations = self.cache_creations.clone();
+        let failure = self.cache_failure.clone();
         async move {
             let mut count = creations.lock().unwrap();
             *count += 1;
+            if let Some(message) = failure.lock().unwrap().as_ref() {
+                return Err(Error::Api {
+                    status: 400,
+                    message: message.clone(),
+                    retry_after: None,
+                });
+            }
             Ok(CacheOutput {
                 name: format!("cachedContents/fake-{}-{count}", uuid::Uuid::now_v7()),
                 expires_at: future_time(),
@@ -92,8 +107,9 @@ impl WriterClient for FakeWriter {
 
     fn write(
         &self,
-        input: &str,
         _: &str,
+        input: &str,
+        _: Option<&str>,
         _: bool,
     ) -> impl Future<Output = Result<ModelOutput<TurnDraft>>> + Send {
         let drafts = self.drafts.clone();
@@ -149,6 +165,8 @@ impl CorrectorClient for FakeCorrector {
         _: &str,
         _: &str,
         _: &str,
+        _: &str,
+        _: &str,
     ) -> impl Future<Output = Result<ModelOutput<AuditResult>>> + Send {
         let audits = self.audits.clone();
         async move {
@@ -163,6 +181,8 @@ impl CorrectorClient for FakeCorrector {
 
     fn verify(
         &self,
+        _: &str,
+        _: &str,
         _: &str,
         _: &str,
         _: &str,
@@ -191,8 +211,10 @@ fn prompts() -> PromptConfig {
                 .map(|index| AuditPrompt {
                     name: format!("audit_{index}"),
                     question: format!("question {index}"),
+                    full_context: index == 0,
                 })
                 .collect(),
+            sliding_window_turns: 5,
             verification: "verify".into(),
         },
     }
@@ -209,10 +231,17 @@ fn draft(elapsed_minutes: u32, narrative: &str) -> TurnDraft {
 fn output<T>(value: T) -> ModelOutput<T> {
     ModelOutput {
         value,
+        metrics: ModelMetrics {
+            duration_ms: 7,
+            request_attempts: 1,
+            retry_wait_ms: 0,
+        },
         usage: Usage {
             input_tokens: 10,
             cached_input_tokens: 5,
             output_tokens: 5,
+            visible_output_tokens: 4,
+            reasoning_tokens: 1,
             total_tokens: 15,
         },
     }
@@ -273,16 +302,50 @@ async fn successful_turn_atomically_commits_and_reuses_explicit_cache() {
     assert_eq!(second.end_time, "2026-09-03T12:02:00+09:00");
     assert_eq!(context.transcript.len(), 2);
     assert_eq!(*creations.lock().unwrap(), 1);
+    let attempts = storage.attempts(&session.id).await.unwrap();
     assert_eq!(
-        storage
-            .attempts(&session.id)
-            .await
-            .unwrap()
-            .iter()
-            .filter(|a| a.status == "completed")
-            .count(),
+        attempts.iter().filter(|a| a.status == "completed").count(),
         2
     );
+    let stages = storage.stages(&attempts[0].id).await.unwrap();
+    let writer_stage = stages
+        .iter()
+        .find(|stage| stage.stage == "writer_draft")
+        .unwrap();
+    assert_eq!(writer_stage.duration_ms, 7);
+    assert_eq!(writer_stage.request_attempts, 1);
+    assert_eq!(writer_stage.retry_wait_ms, 0);
+}
+
+#[tokio::test]
+async fn cache_creation_failure_falls_back_to_inline_writer_context() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(1).with_cache_failure("cache API unavailable");
+    let writes = writer.writes.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FakeCorrector::passing(1),
+        prompts(),
+    );
+
+    let turn = runtime
+        .run_turn(&session.id, "嘉祥：继续。", Some("cache-fallback"))
+        .await
+        .unwrap();
+
+    assert_eq!(turn.narrative, "巧克力：主人，欢迎回来！");
+    let writes = writes.lock().unwrap();
+    assert!(writes[0].contains("## 主控人物"));
+    assert!(writes[0].contains("## 已提交对话记录"));
+    assert!(writes[0].contains("## 本轮用户输入"));
+    let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    assert!(stages.iter().any(|stage| stage.stage == "cache_fallback"));
 }
 
 #[tokio::test]
@@ -318,9 +381,21 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
         .await
         .unwrap();
     let corrector = FakeCorrector {
-        audits: Arc::new(Mutex::new(VecDeque::from([Err(
-            Error::InvalidModelOutput("audit failed".into()),
-        )]))),
+        audits: Arc::new(Mutex::new(VecDeque::from([
+            Err(Error::InvalidModelOutput("audit failed".into())),
+            Ok(AuditResult {
+                requires_revision: false,
+                review: "通过。".into(),
+            }),
+            Ok(AuditResult {
+                requires_revision: false,
+                review: "通过。".into(),
+            }),
+            Ok(AuditResult {
+                requires_revision: false,
+                review: "通过。".into(),
+            }),
+        ]))),
         verification: Arc::new(Mutex::new(VecDeque::new())),
     };
     let runtime = Orchestrator::new(

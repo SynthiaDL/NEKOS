@@ -1,12 +1,14 @@
 use sha2::{Digest, Sha256};
+use std::time::Instant;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::{
     Error, Result,
-    model_client::{CorrectorClient, ModelOutput, WriterClient},
+    model_client::{CorrectorClient, ModelMetrics, ModelOutput, WriterClient},
     model_input::{
-        audit_input, corrector_context, repair_instructions, transcript_tail_text,
+        anchored_transcript_input, audit_input, context_cache_prefix, corrector_candidate_input,
+        corrector_shared_input, recent_transcript_input, repair_instructions, transcript_tail_text,
         verification_input, writer_cache_prefix, writer_revision_input, writer_tail,
     },
     prompt_config::PromptConfig,
@@ -55,6 +57,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             return Err(Error::MissingPlayerCharacter);
         }
         let attempt_id = Uuid::now_v7().to_string();
+        let started_at = Instant::now();
         self.storage
             .start_attempt(GenerationAttempt {
                 id: attempt_id.clone(),
@@ -65,16 +68,37 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 error: None,
             })
             .await?;
+        tracing::info!(
+            attempt_id = %attempt_id,
+            session_id = %session_id,
+            turn_sequence = context.transcript.len() + 1,
+            "turn started"
+        );
         let result = self
             .run_attempt(&context, &input, &request_id, &attempt_id)
             .await;
-        if let Err(error) = &result
-            && let Err(record_error) = self
-                .storage
-                .fail_attempt(&attempt_id, &error.to_string())
-                .await
-        {
-            tracing::error!(%attempt_id, error = %record_error, "failed to persist generation failure");
+        match &result {
+            Ok(turn) => tracing::info!(
+                attempt_id = %attempt_id,
+                turn_id = %turn.turn_id,
+                elapsed_ms = started_at.elapsed().as_millis(),
+                "turn committed"
+            ),
+            Err(error) => {
+                tracing::warn!(
+                    attempt_id = %attempt_id,
+                    elapsed_ms = started_at.elapsed().as_millis(),
+                    error = %error,
+                    "turn failed; gameplay state was not advanced"
+                );
+                if let Err(record_error) = self
+                    .storage
+                    .fail_attempt(&attempt_id, &error.to_string())
+                    .await
+                {
+                    tracing::error!(%attempt_id, error = %record_error, "failed to persist generation failure");
+                }
+            }
         }
         result
     }
@@ -87,7 +111,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         request_id: &str,
         attempt_id: &str,
     ) -> Result<CompletedTurn> {
-        let (cache, anchor_index, cache_event) = self.ensure_writer_cache(context).await?;
+        let cache_started_at = Instant::now();
+        let (cache, anchor_index, cache_event, cache_detail) =
+            self.ensure_writer_cache(context).await?;
+        let cache_duration_ms = elapsed_ms(cache_started_at);
         let mut stage_index = 0;
         if let Some(event) = cache_event {
             self.record_stage(
@@ -96,21 +123,53 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 &event,
                 "gemini",
                 self.writer.model_name(),
-                &serde_json::to_string_pretty(&cache)?,
+                &cache_detail,
                 Usage::ZERO,
+                ModelMetrics {
+                    duration_ms: cache_duration_ms,
+                    request_attempts: 0,
+                    retry_wait_ms: 0,
+                },
             )
             .await?;
+            tracing::info!(
+                attempt_id = %attempt_id,
+                event = %event,
+                cached_tokens = cache.as_ref().map_or(0, |cache| cache.cached_tokens),
+                duration_ms = cache_duration_ms,
+                anchor_turn = cache
+                    .as_ref()
+                    .and_then(|cache| cache.anchor_turn_id.as_deref())
+                    .unwrap_or("none"),
+                "writer cache strategy selected"
+            );
         }
-        let draft_output = self
-            .writer
-            .write(
-                &writer_tail(
+        let cache_name = cache.as_ref().map(|cache| cache.cache_name.as_str());
+        let draft_input = if cache_name.is_some() {
+            writer_tail(
+                context,
+                anchor_index,
+                input,
+                self.prompts.writer.options_enabled,
+            )
+        } else {
+            format!(
+                "{}\n\n{}",
+                writer_cache_prefix(context, anchor_index),
+                writer_tail(
                     context,
                     anchor_index,
                     input,
                     self.prompts.writer.options_enabled,
-                ),
-                &cache.cache_name,
+                )
+            )
+        };
+        let draft_output = self
+            .writer
+            .write(
+                &self.prompts.writer.instructions,
+                &draft_input,
+                cache_name,
                 self.prompts.writer.options_enabled,
             )
             .await?;
@@ -127,53 +186,117 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             &draft_output,
         )
         .await?;
+        tracing::info!(
+            attempt_id = %attempt_id,
+            duration_ms = draft_output.metrics.duration_ms,
+            request_attempts = draft_output.metrics.request_attempts,
+            retry_wait_ms = draft_output.metrics.retry_wait_ms,
+            story_elapsed_minutes = draft_output.value.elapsed_minutes,
+            input_tokens = draft_output.usage.input_tokens,
+            cached_input_tokens = draft_output.usage.cached_input_tokens,
+            output_tokens = draft_output.usage.output_tokens,
+            visible_output_tokens = draft_output.usage.visible_output_tokens,
+            reasoning_tokens = draft_output.usage.reasoning_tokens,
+            "writer draft completed"
+        );
         let mut usage = vec![draft_output.usage.clone()];
-        let shared = corrector_context(context, input, &draft_output.value);
+        let corrector_cache_prefix = context_cache_prefix(context);
+        let corrector_anchored_history = anchored_transcript_input(context, anchor_index);
+        let full_shared = corrector_shared_input(context, anchor_index, input, &draft_output.value);
+        let recent_history =
+            recent_transcript_input(context, self.prompts.corrector.sliding_window_turns);
+        let recent_shared = corrector_candidate_input(context, input, &draft_output.value);
         let cache_key = format!("{}:corrector", context.session.id);
 
-        let first = self
-            .corrector
-            .audit(
-                &shared,
-                &audit_input(&self.prompts.corrector.audits[0].question),
-                &cache_key,
-            )
-            .await?;
-        self.record_model_stage(
-            attempt_id,
-            &mut stage_index,
-            &format!("audit_{}", self.prompts.corrector.audits[0].name),
-            "openai",
-            self.corrector.model_name(),
-            &first,
-        )
-        .await?;
-        usage.push(first.usage.clone());
-
-        let second_input = audit_input(&self.prompts.corrector.audits[1].question);
-        let third_input = audit_input(&self.prompts.corrector.audits[2].question);
-        let fourth_input = audit_input(&self.prompts.corrector.audits[3].question);
-        let (second, third, fourth) = tokio::join!(
-            self.corrector.audit(&shared, &second_input, &cache_key),
-            self.corrector.audit(&shared, &third_input, &cache_key),
-            self.corrector.audit(&shared, &fourth_input, &cache_key),
+        let audits_started_at = Instant::now();
+        let audit_inputs = [
+            audit_input(&self.prompts.corrector.audits[0].question),
+            audit_input(&self.prompts.corrector.audits[1].question),
+            audit_input(&self.prompts.corrector.audits[2].question),
+            audit_input(&self.prompts.corrector.audits[3].question),
+        ];
+        let audit_histories: [&str; 4] = std::array::from_fn(|index| {
+            if self.prompts.corrector.audits[index].full_context {
+                corrector_anchored_history.as_str()
+            } else {
+                recent_history.as_str()
+            }
+        });
+        let audit_shared_inputs: [&str; 4] = std::array::from_fn(|index| {
+            if self.prompts.corrector.audits[index].full_context {
+                full_shared.as_str()
+            } else {
+                recent_shared.as_str()
+            }
+        });
+        let (first, second, third, fourth) = tokio::join!(
+            self.corrector.audit(
+                &corrector_cache_prefix,
+                audit_histories[0],
+                audit_shared_inputs[0],
+                &audit_inputs[0],
+                &cache_key
+            ),
+            self.corrector.audit(
+                &corrector_cache_prefix,
+                audit_histories[1],
+                audit_shared_inputs[1],
+                &audit_inputs[1],
+                &cache_key
+            ),
+            self.corrector.audit(
+                &corrector_cache_prefix,
+                audit_histories[2],
+                audit_shared_inputs[2],
+                &audit_inputs[2],
+                &cache_key
+            ),
+            self.corrector.audit(
+                &corrector_cache_prefix,
+                audit_histories[3],
+                audit_shared_inputs[3],
+                &audit_inputs[3],
+                &cache_key
+            ),
         );
-        let mut remaining = Vec::with_capacity(3);
+        let parallel_wall_ms = elapsed_ms(audits_started_at);
+        let mut audit_outputs = Vec::with_capacity(4);
         let mut audit_error = None;
-        for (offset, result) in [second, third, fourth].into_iter().enumerate() {
+        for (index, result) in [first, second, third, fourth].into_iter().enumerate() {
             match result {
                 Ok(audit) => {
                     self.record_model_stage(
                         attempt_id,
                         &mut stage_index,
-                        &format!("audit_{}", self.prompts.corrector.audits[offset + 1].name),
+                        &format!("audit_{}", self.prompts.corrector.audits[index].name),
                         "openai",
                         self.corrector.model_name(),
                         &audit,
                     )
                     .await?;
                     usage.push(audit.usage.clone());
-                    remaining.push(audit);
+                    tracing::debug!(
+                        attempt_id = %attempt_id,
+                        audit = %self.prompts.corrector.audits[index].name,
+                        requires_revision = audit.value.requires_revision,
+                        review = %audit.value.review,
+                        "corrector audit result"
+                    );
+                    tracing::info!(
+                        attempt_id = %attempt_id,
+                        audit = %self.prompts.corrector.audits[index].name,
+                        duration_ms = audit.metrics.duration_ms,
+                        request_attempts = audit.metrics.request_attempts,
+                        retry_wait_ms = audit.metrics.retry_wait_ms,
+                        requires_revision = audit.value.requires_revision,
+                        input_tokens = audit.usage.input_tokens,
+                        cached_input_tokens = audit.usage.cached_input_tokens,
+                        output_tokens = audit.usage.output_tokens,
+                        visible_output_tokens = audit.usage.visible_output_tokens,
+                        reasoning_tokens = audit.usage.reasoning_tokens,
+                        "corrector audit completed"
+                    );
+                    audit_outputs.push(audit);
                 }
                 Err(error) if audit_error.is_none() => audit_error = Some(error),
                 Err(_) => {}
@@ -183,36 +306,57 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             return Err(error);
         }
 
-        let audits = [
-            (&self.prompts.corrector.audits[0].name[..], &first.value),
-            (
-                &self.prompts.corrector.audits[1].name[..],
-                &remaining[0].value,
-            ),
-            (
-                &self.prompts.corrector.audits[2].name[..],
-                &remaining[1].value,
-            ),
-            (
-                &self.prompts.corrector.audits[3].name[..],
-                &remaining[2].value,
-            ),
-        ];
+        let audits = self
+            .prompts
+            .corrector
+            .audits
+            .iter()
+            .zip(&audit_outputs)
+            .map(|(prompt, output)| (&prompt.name[..], &output.value))
+            .collect::<Vec<_>>();
         let needs_revision = audits.iter().any(|(_, audit)| audit.requires_revision);
+        let revision_names = audits
+            .iter()
+            .filter_map(|(name, audit)| audit.requires_revision.then_some(*name))
+            .collect::<Vec<_>>();
+        tracing::info!(
+            attempt_id = %attempt_id,
+            duration_ms = elapsed_ms(audits_started_at),
+            parallel_wall_ms,
+            needs_revision,
+            revisions = ?revision_names,
+            "corrector audits completed"
+        );
         let final_result = if needs_revision {
             let repair = repair_instructions(&audits);
             let revised = self
                 .writer
                 .write(
-                    &writer_revision_input(
-                        context,
-                        anchor_index,
-                        input,
-                        &draft_output.value,
-                        &repair,
-                        self.prompts.writer.options_enabled,
-                    ),
-                    &cache.cache_name,
+                    &self.prompts.writer.instructions,
+                    &if cache_name.is_some() {
+                        writer_revision_input(
+                            context,
+                            anchor_index,
+                            input,
+                            &draft_output.value,
+                            &repair,
+                            self.prompts.writer.options_enabled,
+                        )
+                    } else {
+                        format!(
+                            "{}\n\n{}",
+                            writer_cache_prefix(context, anchor_index),
+                            writer_revision_input(
+                                context,
+                                anchor_index,
+                                input,
+                                &draft_output.value,
+                                &repair,
+                                self.prompts.writer.options_enabled,
+                            )
+                        )
+                    },
+                    cache_name,
                     self.prompts.writer.options_enabled,
                 )
                 .await?;
@@ -230,11 +374,26 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             )
             .await?;
             usage.push(revised.usage.clone());
+            tracing::info!(
+                attempt_id = %attempt_id,
+                duration_ms = revised.metrics.duration_ms,
+                request_attempts = revised.metrics.request_attempts,
+                retry_wait_ms = revised.metrics.retry_wait_ms,
+                story_elapsed_minutes = revised.value.elapsed_minutes,
+                input_tokens = revised.usage.input_tokens,
+                cached_input_tokens = revised.usage.cached_input_tokens,
+                output_tokens = revised.usage.output_tokens,
+                visible_output_tokens = revised.usage.visible_output_tokens,
+                reasoning_tokens = revised.usage.reasoning_tokens,
+                "writer revision completed"
+            );
 
             let verification = self
                 .corrector
                 .verify(
-                    &shared,
+                    &corrector_cache_prefix,
+                    &corrector_anchored_history,
+                    &full_shared,
                     &verification_input(
                         &self.prompts.corrector.verification,
                         &repair,
@@ -253,12 +412,30 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             )
             .await?;
             usage.push(verification.usage.clone());
+            tracing::debug!(
+                attempt_id = %attempt_id,
+                passed = verification.value.passed,
+                review = %verification.value.review,
+                "corrector verification result"
+            );
             if !verification.value.passed {
                 return Err(Error::InvalidModelOutput(format!(
                     "corrector verification failed: {}",
                     verification.value.review
                 )));
             }
+            tracing::info!(
+                attempt_id = %attempt_id,
+                duration_ms = verification.metrics.duration_ms,
+                request_attempts = verification.metrics.request_attempts,
+                retry_wait_ms = verification.metrics.retry_wait_ms,
+                input_tokens = verification.usage.input_tokens,
+                cached_input_tokens = verification.usage.cached_input_tokens,
+                output_tokens = verification.usage.output_tokens,
+                visible_output_tokens = verification.usage.visible_output_tokens,
+                reasoning_tokens = verification.usage.reasoning_tokens,
+                "corrector verification passed"
+            );
             revised.value
         } else {
             draft_output.value
@@ -289,7 +466,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     async fn ensure_writer_cache(
         &self,
         context: &ContextDraft,
-    ) -> Result<(WriterCache, usize, Option<String>)> {
+    ) -> Result<(Option<WriterCache>, usize, Option<String>, String)> {
         let fingerprint = cache_fingerprint(context, &self.prompts.writer.instructions);
         let existing = self
             .storage
@@ -309,24 +486,88 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             {
                 let tail = transcript_tail_text(&context.transcript[anchor_index..]);
                 let estimate = estimate_tokens(&tail);
-                if estimate < CACHE_ESTIMATE_CHECK_THRESHOLD
-                    || self.writer.count_tokens(&tail).await? < CACHE_TAIL_TOKEN_THRESHOLD
-                {
+                let tail_fits = if estimate < CACHE_ESTIMATE_CHECK_THRESHOLD {
+                    true
+                } else {
+                    match self.writer.count_tokens(&tail).await {
+                        Ok(tokens) => tokens < CACHE_TAIL_TOKEN_THRESHOLD,
+                        Err(error) => {
+                            tracing::warn!(
+                                error = %error,
+                                "Gemini token count unavailable; attempting a fresh cache"
+                            );
+                            false
+                        }
+                    }
+                };
+                if tail_fits {
                     if cache_needs_renewal(&cache.expires_at)? {
-                        let renewed = self
+                        match self
                             .writer
                             .renew_cache(&cache.cache_name, CACHE_TTL_SECONDS)
-                            .await?;
-                        cache.expires_at = renewed.expires_at;
-                        cache.cached_tokens = renewed.cached_tokens;
-                        self.storage.update_writer_cache(cache.clone()).await?;
-                        return Ok((cache, anchor_index, Some("cache_renew".into())));
+                            .await
+                        {
+                            Ok(renewed) => {
+                                cache.expires_at = renewed.expires_at;
+                                cache.cached_tokens = renewed.cached_tokens;
+                                self.storage.update_writer_cache(cache.clone()).await?;
+                                return Ok((
+                                    Some(cache.clone()),
+                                    anchor_index,
+                                    Some("cache_renew".into()),
+                                    serde_json::to_string_pretty(&cache)?,
+                                ));
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    error = %error,
+                                    cache_name = %cache.cache_name,
+                                    "Gemini cache renewal unavailable; using the current unexpired cache"
+                                );
+                                let detail = serde_json::to_string_pretty(&serde_json::json!({
+                                    "mode": "explicit",
+                                    "cache_name": cache.cache_name,
+                                    "reason": error.to_string(),
+                                }))?;
+                                return Ok((
+                                    Some(cache),
+                                    anchor_index,
+                                    Some("cache_renew_failed".into()),
+                                    detail,
+                                ));
+                            }
+                        }
                     }
-                    return Ok((cache, anchor_index, None));
+                    return Ok((Some(cache), anchor_index, None, String::new()));
                 }
             }
         }
-        self.create_writer_cache(context, &fingerprint).await
+        match self.create_writer_cache(context, &fingerprint).await {
+            Ok((cache, anchor_index, event)) => Ok((
+                Some(cache.clone()),
+                anchor_index,
+                event,
+                serde_json::to_string_pretty(&cache)?,
+            )),
+            Err(error) if cache_provider_failure(&error) => {
+                let anchor_index = context.transcript.len();
+                tracing::warn!(
+                    error = %error,
+                    anchor_index,
+                    "Gemini explicit cache unavailable; using inline Writer context"
+                );
+                Ok((
+                    None,
+                    anchor_index,
+                    Some("cache_fallback".into()),
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "mode": "inline",
+                        "reason": error.to_string(),
+                    }))?,
+                ))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     async fn create_writer_cache(
@@ -375,6 +616,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             model,
             &serde_json::to_string_pretty(&output.value)?,
             output.usage.clone(),
+            output.metrics,
         )
         .await
     }
@@ -389,6 +631,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         model: &str,
         output: &str,
         usage: Usage,
+        metrics: ModelMetrics,
     ) -> Result<()> {
         self.storage
             .record_stage(GenerationStage {
@@ -398,9 +641,29 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 provider: provider.to_owned(),
                 model: model.to_owned(),
                 output: output.to_owned(),
-                usage,
+                usage: usage.clone(),
+                duration_ms: metrics.duration_ms,
+                request_attempts: metrics.request_attempts,
+                retry_wait_ms: metrics.retry_wait_ms,
             })
             .await?;
+        tracing::debug!(
+            attempt_id = %attempt_id,
+            stage_index = *stage_index,
+            stage,
+            provider,
+            model,
+            input_tokens = usage.input_tokens,
+            cached_input_tokens = usage.cached_input_tokens,
+            output_tokens = usage.output_tokens,
+            visible_output_tokens = usage.visible_output_tokens,
+            reasoning_tokens = usage.reasoning_tokens,
+            total_tokens = usage.total_tokens,
+            duration_ms = metrics.duration_ms,
+            request_attempts = metrics.request_attempts,
+            retry_wait_ms = metrics.retry_wait_ms,
+            "generation stage persisted"
+        );
         *stage_index += 1;
         Ok(())
     }
@@ -453,6 +716,22 @@ fn estimate_tokens(text: &str) -> u64 {
         }
     }
     cjk + other.div_ceil(4)
+}
+
+fn cache_provider_failure(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Http(_)
+            | Error::Json(_)
+            | Error::Refusal(_)
+            | Error::Incomplete(_)
+            | Error::InvalidModelOutput(_)
+            | Error::Api { .. }
+    )
+}
+
+fn elapsed_ms(started_at: Instant) -> u64 {
+    u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 fn cache_expired(expires_at: &str) -> Result<bool> {

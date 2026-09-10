@@ -11,6 +11,9 @@ pub struct SuggestedOption {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WriterResult {
+    /// 从本轮提供的“当前时间”到本轮正文结尾，在故事世界中真实经过的分钟数。
+    /// 按正文实际完成的整个过程估算，而不是按对白数量估算；用户以旁白概括的
+    /// 吃完、做完、到达、等待或“过了一会儿”等过程也计入。
     pub elapsed_minutes: u32,
     pub narrative: String,
 }
@@ -18,6 +21,9 @@ pub struct WriterResult {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WriterResultWithOptions {
+    /// 从本轮提供的“当前时间”到本轮正文结尾，在故事世界中真实经过的分钟数。
+    /// 按正文实际完成的整个过程估算，而不是按对白数量估算；用户以旁白概括的
+    /// 吃完、做完、到达、等待或“过了一会儿”等过程也计入。
     pub elapsed_minutes: u32,
     pub narrative: String,
     pub options: Vec<SuggestedOption>,
@@ -35,7 +41,7 @@ impl From<WriterResult> for TurnDraft {
     fn from(value: WriterResult) -> Self {
         Self {
             elapsed_minutes: value.elapsed_minutes,
-            narrative: value.narrative,
+            narrative: normalize_writer_text(&value.narrative),
             options: Vec::new(),
         }
     }
@@ -45,10 +51,21 @@ impl From<WriterResultWithOptions> for TurnDraft {
     fn from(value: WriterResultWithOptions) -> Self {
         Self {
             elapsed_minutes: value.elapsed_minutes,
-            narrative: value.narrative,
-            options: value.options,
+            narrative: normalize_writer_text(&value.narrative),
+            options: value
+                .options
+                .into_iter()
+                .map(|option| SuggestedOption {
+                    label: option.label,
+                    input: normalize_writer_text(&option.input),
+                })
+                .collect(),
         }
     }
+}
+
+fn normalize_writer_text(value: &str) -> String {
+    value.replace("\\r\\n", "\n").replace("\\n", "\n")
 }
 
 impl TurnDraft {
@@ -104,7 +121,14 @@ pub struct VerificationResult {
 pub struct Usage {
     pub input_tokens: u64,
     pub cached_input_tokens: u64,
+    /// Provider-reported total output, including hidden reasoning tokens.
     pub output_tokens: u64,
+    /// Output tokens represented by the returned candidate/text rather than hidden reasoning.
+    #[serde(default)]
+    pub visible_output_tokens: u64,
+    /// Hidden reasoning/thinking tokens reported by the provider.
+    #[serde(default)]
+    pub reasoning_tokens: u64,
     pub total_tokens: u64,
 }
 
@@ -113,6 +137,8 @@ impl Usage {
         input_tokens: 0,
         cached_input_tokens: 0,
         output_tokens: 0,
+        visible_output_tokens: 0,
+        reasoning_tokens: 0,
         total_tokens: 0,
     };
 }
@@ -208,6 +234,9 @@ pub struct GenerationStage {
     pub model: String,
     pub output: String,
     pub usage: Usage,
+    pub duration_ms: u64,
+    pub request_attempts: u32,
+    pub retry_wait_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -226,6 +255,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn usage_from_old_records_defaults_new_output_details() {
+        let usage: Usage = serde_json::from_str(
+            r#"{
+                "input_tokens": 10,
+                "cached_input_tokens": 5,
+                "output_tokens": 4,
+                "total_tokens": 14
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(usage.output_tokens, 4);
+        assert_eq!(usage.visible_output_tokens, 0);
+        assert_eq!(usage.reasoning_tokens, 0);
+    }
+
+    #[test]
+    fn writer_schema_explains_story_time_elapsed() {
+        let schema = serde_json::to_value(schemars::schema_for!(WriterResult)).unwrap();
+        let description = schema["properties"]["elapsed_minutes"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(description.contains("真实经过的分钟数"));
+        assert!(description.contains("不是按对白数量估算"));
+        assert!(description.contains("吃完"));
+    }
+
+    #[test]
     fn writer_rejects_player_blocks_and_disabled_options() {
         let mut result = TurnDraft {
             elapsed_minutes: 1,
@@ -242,5 +299,27 @@ mod tests {
         });
         assert!(result.validate(false, "嘉祥").is_err());
         result.validate(true, "嘉祥").unwrap();
+    }
+
+    #[test]
+    fn writer_decodes_double_escaped_line_breaks() {
+        let draft: TurnDraft = WriterResult {
+            elapsed_minutes: 1,
+            narrative: "巧克力：第一句。\\n\\n香草：第二句。".into(),
+        }
+        .into();
+        assert_eq!(draft.narrative, "巧克力：第一句。\n\n香草：第二句。");
+
+        let draft: TurnDraft = WriterResultWithOptions {
+            elapsed_minutes: 1,
+            narrative: "巧克力：第一句。\\r\\n香草：第二句。".into(),
+            options: vec![SuggestedOption {
+                label: "回应".into(),
+                input: "嘉祥：第一句。\\n嘉祥：第二句。".into(),
+            }],
+        }
+        .into();
+        assert_eq!(draft.narrative, "巧克力：第一句。\n香草：第二句。");
+        assert_eq!(draft.options[0].input, "嘉祥：第一句。\n嘉祥：第二句。");
     }
 }

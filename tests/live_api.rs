@@ -84,6 +84,8 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
     let audit = corrector
         .audit(
             "共享且足够长的审查上下文。",
+            "已经提交的历史。",
+            "本轮 Writer 候选。",
             "专项审校：候选与既定事实冲突。请要求修复，并使用 revise。",
             cache_key,
         )
@@ -94,6 +96,8 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
     let verification = corrector
         .verify(
             "共享且足够长的审查上下文。",
+            "已经提交的历史。",
+            "本轮 Writer 候选。",
             "终验任务：问题已经修复，请通过，并使用 pass。",
             cache_key,
         )

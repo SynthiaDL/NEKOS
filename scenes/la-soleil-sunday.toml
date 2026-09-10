@@ -1,0 +1,9 @@
+version = 1
+id = "la-soleil-sunday"
+title = "La Soleil 的休息日清晨"
+current_time = "2026-09-06T06:00:00+09:00"
+context = """
+### 时间：2026-09-06T06:00:00+09:00
+
+[周日清晨。人和猫都在La Soleil楼上睡觉。]
+"""
