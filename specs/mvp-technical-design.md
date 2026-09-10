@@ -1,133 +1,79 @@
-# NEKOS MVP Technical Design
+# NEKOS MVP Technical Design v2
 
-## 1. 目标
-
-NEKOS 是持久化角色扮演 Runtime。当前 MVP 优先验证模型在完整对话上下文中的实际表现，不提前构造世界状态提取或压缩流水线。
-
-核心数据是 append-only turn transcript：用户原始输入、Simulator 最终回应、模型建议选项和该轮结束时间。
-
-## 2. Turn 管线
+## 1. Turn pipeline
 
 ```text
-Session + Scene Context + Character Canon + Timestamped Transcript
-                              │
-                              ▼
-                         Simulator
-                              │
-                 elapsed_minutes + narrative + options
-                              │
-                  ┌───────────┴───────────┐
-                  │                       │
-          deterministic format      optional Renderer
-                  │                       │
-                  └───────────┬───────────┘
-                              ▼
-                     atomic turn commit
+Session + Scene + shared character guide + supplemental facts
+                  + timestamped transcript + user input
+                            │
+                            ▼
+                    Gemini Writer draft
+                            │
+          first audit ──────┤ warm OpenAI prompt cache
+                            ▼
+              three parallel specialist audits
+                            │
+               no repair ───┴─── repair required
+                    │                 │
+                    │   deterministic merge → one Writer revision
+                    │                 │
+                    │          targeted verification
+                    └────────────┬────┘
+                                 ▼
+                       atomic gameplay commit
 ```
 
-Simulator 输入包含：
+The Writer owns scene composition and character performance. The Corrector does not generate an alternative story; it detects material defects and verifies the resulting repair. The runtime groups only the failing audit texts without model rewriting. There is at most one revision.
 
-1. session 主控人物；
-2. Character Canon；
-3. Scene Context；
-4. 沿当前 turn chain 排序的完整历史 transcript；
-5. 当前时间；
-6. 本轮原始用户输入。
+The four bundled audits cover: continuity and default-world reality; identity/relationship/duty/trigger severity; over-frequency of conspicuous character signatures; ensemble handoffs, evidence-grounded shop decisions, and player ownership.
 
-Simulator 输出：
+## 2. Writer output and options
+
+With suggestions disabled, structured output is exactly:
 
 ```text
 elapsed_minutes: u32
 narrative: string
-options: [{ input }]
 ```
 
-Simulator 不输出绝对时间、timeline、canonical event 或 reconstructed state。
+When enabled in prompt config it additionally contains `options: [{ label, input }]`. Disabled options are absent from both schema and prompt, not merely discarded afterward.
 
-## 3. 时间
+The player character is session-persistent. A Writer result containing a line beginning with `<player>：` is rejected before correction or commit.
 
-Session 保存 `initial_time`。每个已提交 turn 保存一个 RFC 3339 `end_time`。
+## 3. Context and explicit caching
 
-Simulator 只返回本轮经过的完整分钟数 `elapsed_minutes`；Runtime 用上一轮 `end_time`（首轮使用 `initial_time`）机械加算得到新 `end_time`。因此模型无法输出非法格式、倒退时间或连续时间标记。
-
-构造下一轮上下文时，每轮 transcript 显示为：
-
-```markdown
-### 时间：2026-09-03T12:03:00+09:00
-
-用户：
-嘉祥：午饭吃什么？
-
-模拟器：
-巧克力：*竖起耳朵*巧克力也想一起去！
-```
-
-## 4. 玩家控制
-
-每个 Session 必须保存一个非空 `player_character`。它在整个 Session 中由用户独占控制，并由 fork 继承。
-
-用户输入中明确控制的其他人物只在本轮同样由用户控制。Simulator 不在 resolved turn 中复述这些输入，只生成环境和其他人物的新反应。用户原始文字由 Runtime 直接归档，因此不要求模型复制。
-
-## 5. Scene
-
-Scene 是不可变的起始上下文：
-
-```toml
-version = 1
-id = "la-soleil-noon"
-title = "La Soleil 的中午"
-current_time = "2026-09-03T12:00:00+09:00"
-character_canon = "..."
-context = """
-### 时间：...
-
-世界：...
-"""
-```
-
-Scene 不伪装成 turn，没有 request ID、usage 或 options。Session 从 Scene 继承 current time、context 和 canon，首轮 transcript 仍为空。
-
-## 6. Persistence
-
-活跃表：
+Gemini receives a mandatory explicit cache:
 
 ```text
-scenes
-sessions
-session_last_turns
-turns
-narrative_outputs
-character_canon
-config
+cached prefix = Writer system prompt
+              + player/session supplemental facts
+              + immutable scene context
+              + committed transcript through anchor
+
+dynamic tail = committed transcript after anchor
+             + current time
+             + current user input
+             + optional revision draft/instructions
 ```
 
-成功 turn 在单个 SQLite `IMMEDIATE` transaction 中写入：
+The cache is tied to session, Writer model, and a fingerprint of Writer instructions/player/supplemental facts/scene. It has a sliding one-hour TTL. The runtime renews it near expiry and rolls the anchor to the latest committed turn when the uncached tail reaches the configured threshold. Cache creation or renewal failure aborts generation; there is no uncached fallback.
 
-1. `turns`（parent、sequence、原始 user input、end time、usage）；
-2. `narrative_outputs`（最终 narrative 与 options）；
-3. `session_last_turns`。
+Corrector calls receive the full committed context, current input, and Writer candidate. A stable OpenAI prompt cache key is reused within the session.
 
-提交时必须重新核对 session last turn 是否仍等于生成开始时的 parent，避免并发生成覆盖。
+## 4. Time and persistence
 
-## 7. Fork
+The Writer chooses only elapsed whole minutes. The runtime adds that value to the current RFC 3339 timestamp. A revised Writer result is the final result, including elapsed minutes.
 
-`fork_before(T)` 创建新 Session，并令其 last turn 指向 T 的前一个 chain turn。新 Session 继承主控人物、Scene、Character Canon 和边界时间。T 及其后继不属于新分支。
+Diagnostic data and gameplay data have separate commit semantics:
 
-首轮前 fork 的 last turn 为 NULL，当前时间为原 Session initial time。
+- `generation_attempts`, `generation_stages`, and `writer_caches` persist operational history, including failed attempts.
+- `turns`, `narrative_outputs`, and `session_last_turns` change only after every required stage succeeds.
+- Final gameplay commit uses an SQLite `IMMEDIATE` transaction and rechecks the parent turn. Concurrent generations from one parent cannot both advance the session.
 
-## 8. Search
+## 5. Scenes, forks, and search
 
-当前搜索仅对当前 chain 中的原始 user input 与最终 narrative 做字面 substring 匹配。它不分词、不模糊匹配、不做语义检索。
+Scenes remain immutable starting contexts. Forking before turn T creates a new session whose boundary is T's predecessor and inherits session supplemental facts, scene, player, transcript, and boundary time. Search remains a literal substring scan confined to the selected parent chain.
 
-## 9. 暂不实现
+## 6. Deferred work
 
-当前明确不实现：
-
-* timeline/event extraction；
-* derived world state；
-* compaction；
-* retrieval augmentation；
-* 自动摘要；
-* 背景异步任务。
-
-这些能力只在完整 transcript 的实测数据证明有必要后重新设计。旧数据库中的 timeline/compacted-state 表由 migration 折叠必要 Scene Context 后删除；已有 turn/user input/narrative 保留。
+This revision intentionally does not implement event entropy, automatic multi-scene expansion, derived world state, retrieval, transcript compaction, or background scheduled events. Candidate options are supported but disabled by default.

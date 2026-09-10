@@ -2,10 +2,11 @@
 
 ## Purpose
 
-角色扮演模型“知道人物是谁”和“能够把人物演出来”是两个不同的问题。当前 Character Canon 把
-身份、经历、关系、性格和行为倾向写在同一份自然语言资料中。模型能够理解这种混合文本，但不同
-描述的可执行性和显著性并不相同：具体的关系行为链很容易被反复表演，抽象人格标签则只提供较弱
-方向。
+角色扮演模型“知道人物是谁”和“能够把人物演出来”是两个不同的问题。早期实验把身份、经历、
+关系、性格和行为倾向写在同一份自然语言 Canon 中。模型能够理解这种混合文本，但不同描述的可
+执行性和显著性并不相同：具体的关系行为链很容易被反复表演，抽象人格标签则只提供较弱方向。
+当前 Runtime 已把固定的共同人物指南独立为 Writer 与 Corrector 共享的 prompt；会话级 `:canon`
+只用于追加该 Session 的补充事实。
 
 因此，长期设计应在概念上区分事实信息与人物表演指导。该区分首先用于编写、评审和测试，不要求
 立即引入新的 Runtime 类型或加载管线。
@@ -18,8 +19,8 @@
 
 跨人物、场景和 Session 持续成立的世界事实，例如社会规则、地点、机构、作品时间线和世界机制。
 
-NEKOS 当前没有独立的 World Facts。实际需要出现以前不创建空层；目前少量共同设定仍可保留在
-Character Canon 中。
+NEKOS 当前没有独立的 World Facts。实际需要出现以前不创建空层；少量共同世界设定目前写在共享
+人物指南或 Scene 中。
 
 ### Character facts
 
@@ -320,9 +321,9 @@ counterexamples:
 * 规则是否允许合理变化，而不是把人物降格成单一笑料；
 * Guide 是否比仅加载 Character Facts 稳定改善表演。
 
-## Observation from the current canon
+## Observation from the early mixed-canon experiment
 
-在 `la-soleil-noon` 的四轮测试中，当前混合 Canon 已表现出以下遵循规律：
+在 `la-soleil-noon` 的早期四轮测试中，当时的混合 Canon 表现出以下遵循规律：
 
 ```text
 当前场景直接触发的关系行为链
@@ -342,15 +343,15 @@ counterexamples:
 * 猫耳、猫尾和猫科反应作为共同设定得到极强遵循；
 * 未被当前场景触发的背景经历、能力和外貌事实无法从该样本判断。
 
-这说明当前问题不是模型没有读取 Canon，而是混合 Canon 中不同句子的生成强度不透明。尤其是带有
+这说明当时的问题不是模型没有读取 Canon，而是混合 Canon 中不同句子的生成强度不透明。尤其是带有
 动机、因果和关系冲突的小型叙事，会被模型当作高强度 Performance Guide，甚至产生重复和刻板化。
 
-## Current decision
+## Implemented decision and remaining evaluation
 
-1. 在设计上明确区分 Character Facts、Character Performance Guide、Scene 和未来可选的 World
-   Facts。
-2. 暂不修改 Runtime 数据结构；先把该区分用于资料整理和实验。
-3. Performance Guide 优先采用经证据支持、包含条件与反例的自然语言规则。
-4. 不把动态 Transcript RAG、grep 检索或人工标签 ontology 作为默认方案。
-5. 不因 Demonstrations 通常更有效就立即引入；先验证固定 Guide 的泛化能力。
-6. 将原作 Transcript 视为离线归纳和 held-out evaluation 的基础资料。
+1. 固定 Character Facts 与 Character Performance Guide 已合并为一份共同人物指南，由 Writer 与
+   Corrector 加载同一文本；Scene 和会话补充事实分别提供局部状态与 Session 特有信息。
+2. Performance Guide 继续优先采用经证据支持、包含条件与反例的自然语言规则。
+3. 动态 Transcript RAG、grep 检索、人工标签 ontology 和 Performance Demonstrations 均不作为
+   当前默认方案。
+4. 原作 Transcript 继续作为离线归纳和 held-out evaluation 的基础资料。
+5. 当前仍需通过实际长 Session 检验共享指南是否稳定降低显眼特征过密、关系弱化与群像同质化。

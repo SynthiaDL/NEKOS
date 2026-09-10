@@ -17,7 +17,7 @@ import urllib.request
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INPUT = PROJECT_ROOT / "raw_transcripts" / "v15538_zh_no_h.tsv"
 DEFAULT_PROMPT = PROJECT_ROOT / "prompts" / "performance-guide-system.txt"
-DEFAULT_OUTPUT = PROJECT_ROOT / "analysis" / "v15538-performance-guide.md"
+DEFAULT_OUTPUT = PROJECT_ROOT / "analysis" / "v15538-performance-guide-v2.1.md"
 API_URL = "https://api.openai.com/v1/responses"
 
 CHARACTERS = ("嘉祥", "巧克力", "香草", "红豆", "椰子", "枫", "桂", "时雨")

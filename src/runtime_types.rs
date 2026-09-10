@@ -3,30 +3,101 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct UserOption {
-    pub input: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct SimulatorResult {
-    pub elapsed_minutes: u32,
-    pub narrative: String,
-    pub options: Vec<UserOption>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct RenderedOption {
+pub struct SuggestedOption {
     pub label: String,
     pub input: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct RendererResult {
+pub struct WriterResult {
+    pub elapsed_minutes: u32,
     pub narrative: String,
-    pub options: Vec<RenderedOption>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WriterResultWithOptions {
+    pub elapsed_minutes: u32,
+    pub narrative: String,
+    pub options: Vec<SuggestedOption>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TurnDraft {
+    pub elapsed_minutes: u32,
+    pub narrative: String,
+    #[serde(default)]
+    pub options: Vec<SuggestedOption>,
+}
+
+impl From<WriterResult> for TurnDraft {
+    fn from(value: WriterResult) -> Self {
+        Self {
+            elapsed_minutes: value.elapsed_minutes,
+            narrative: value.narrative,
+            options: Vec::new(),
+        }
+    }
+}
+
+impl From<WriterResultWithOptions> for TurnDraft {
+    fn from(value: WriterResultWithOptions) -> Self {
+        Self {
+            elapsed_minutes: value.elapsed_minutes,
+            narrative: value.narrative,
+            options: value.options,
+        }
+    }
+}
+
+impl TurnDraft {
+    pub fn validate(&self, options_enabled: bool, player_character: &str) -> crate::Result<()> {
+        if self.narrative.trim().is_empty() {
+            return Err(crate::Error::InvalidModelOutput(
+                "writer narrative must not be empty".into(),
+            ));
+        }
+        let forbidden = format!("{}：", player_character.trim());
+        if self
+            .narrative
+            .lines()
+            .any(|line| line.trim_start().starts_with(&forbidden))
+        {
+            return Err(crate::Error::InvalidModelOutput(format!(
+                "writer generated a {forbidden} block"
+            )));
+        }
+        if !options_enabled && !self.options.is_empty() {
+            return Err(crate::Error::InvalidModelOutput(
+                "writer returned options while suggestions are disabled".into(),
+            ));
+        }
+        if self
+            .options
+            .iter()
+            .any(|option| option.label.trim().is_empty() || option.input.trim().is_empty())
+        {
+            return Err(crate::Error::InvalidModelOutput(
+                "option labels and inputs must not be empty".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AuditResult {
+    pub requires_revision: bool,
+    pub review: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct VerificationResult {
+    pub passed: bool,
+    pub review: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,6 +106,15 @@ pub struct Usage {
     pub cached_input_tokens: u64,
     pub output_tokens: u64,
     pub total_tokens: u64,
+}
+
+impl Usage {
+    pub const ZERO: Self = Self {
+        input_tokens: 0,
+        cached_input_tokens: 0,
+        output_tokens: 0,
+        total_tokens: 0,
+    };
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -68,7 +148,7 @@ pub struct ArchivedTurn {
 pub struct NarrativeOutput {
     pub turn_id: String,
     pub narrative: String,
-    pub options: Vec<RenderedOption>,
+    pub options: Vec<SuggestedOption>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,8 +175,9 @@ pub struct PendingTurn {
     pub turn_sequence: u64,
     pub user_input: String,
     pub end_time: String,
-    pub rendered: RendererResult,
+    pub result: TurnDraft,
     pub usage: Vec<Usage>,
+    pub attempt_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,115 +185,62 @@ pub struct CompletedTurn {
     pub turn_id: String,
     pub request_id: String,
     pub narrative: String,
-    pub options: Vec<RenderedOption>,
+    pub options: Vec<SuggestedOption>,
     pub end_time: String,
 }
 
-impl SimulatorResult {
-    pub fn validate(&self) -> crate::Result<()> {
-        if self.narrative.trim().is_empty()
-            || self
-                .options
-                .iter()
-                .any(|option| option.input.trim().is_empty())
-        {
-            return Err(crate::Error::InvalidModelOutput(
-                "simulator narrative and option inputs must not be empty".into(),
-            ));
-        }
-        Ok(())
-    }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GenerationAttempt {
+    pub id: String,
+    pub session_id: String,
+    pub request_id: String,
+    pub parent_turn_id: Option<String>,
+    pub status: String,
+    pub error: Option<String>,
 }
 
-impl RendererResult {
-    pub fn validate_against(&self, simulated: &SimulatorResult) -> crate::Result<()> {
-        if self.narrative.trim().is_empty() {
-            return Err(crate::Error::InvalidModelOutput(
-                "renderer returned an empty narrative".into(),
-            ));
-        }
-        if self.options.len() != simulated.options.len()
-            || self
-                .options
-                .iter()
-                .zip(&simulated.options)
-                .any(|(rendered, planned)| {
-                    rendered.label.trim().is_empty() || rendered.input != planned.input
-                })
-        {
-            return Err(crate::Error::InvalidModelOutput(
-                "renderer changed option identity or count".into(),
-            ));
-        }
-        Ok(())
-    }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GenerationStage {
+    pub attempt_id: String,
+    pub stage_index: u32,
+    pub stage: String,
+    pub provider: String,
+    pub model: String,
+    pub output: String,
+    pub usage: Usage,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WriterCache {
+    pub session_id: String,
+    pub model: String,
+    pub fingerprint: String,
+    pub anchor_turn_id: Option<String>,
+    pub cache_name: String,
+    pub expires_at: String,
+    pub cached_tokens: u64,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn valid_simulator_result() -> SimulatorResult {
-        SimulatorResult {
+    #[test]
+    fn writer_rejects_player_blocks_and_disabled_options() {
+        let mut result = TurnDraft {
             elapsed_minutes: 1,
-            narrative: "Mika: Welcome.".into(),
-            options: vec![UserOption {
-                input: "Mika: Welcome.".into(),
-            }],
-        }
-    }
-
-    #[test]
-    fn invariant_simulator_narrative_and_option_inputs_are_nonempty() {
-        let mut result = valid_simulator_result();
-        result.narrative.clear();
-        assert!(result.validate().is_err());
-
-        let mut result = valid_simulator_result();
-        result.options[0].input.clear();
-        assert!(result.validate().is_err());
-    }
-
-    #[test]
-    fn invariant_renderer_preserves_option_count_and_input_identity() {
-        let simulated = valid_simulator_result();
-        let valid = RendererResult {
-            narrative: "Mika welcomes the visitor.".into(),
-            options: vec![RenderedOption {
-                label: "Reply".into(),
-                input: "Mika: Welcome.".into(),
-            }],
+            narrative: "巧克力：主人，欢迎回来！".into(),
+            options: Vec::new(),
         };
-        assert!(valid.validate_against(&simulated).is_ok());
-
-        let mut changed = valid.clone();
-        changed.options[0].input = "Mika: Go away.".into();
-        assert!(changed.validate_against(&simulated).is_err());
-
-        let mut missing = valid;
-        missing.options.clear();
-        assert!(missing.validate_against(&simulated).is_err());
-    }
-
-    #[test]
-    fn invariant_renderer_narrative_and_option_labels_are_nonempty() {
-        let simulated = valid_simulator_result();
-        let empty_narrative = RendererResult {
-            narrative: " ".into(),
-            options: vec![RenderedOption {
-                label: "Reply".into(),
-                input: "Mika: Welcome.".into(),
-            }],
-        };
-        assert!(empty_narrative.validate_against(&simulated).is_err());
-
-        let empty_label = RendererResult {
-            narrative: "Mika welcomes the visitor.".into(),
-            options: vec![RenderedOption {
-                label: String::new(),
-                input: "Mika: Welcome.".into(),
-            }],
-        };
-        assert!(empty_label.validate_against(&simulated).is_err());
+        result.validate(false, "嘉祥").unwrap();
+        result.narrative = "嘉祥：我回来了。".into();
+        assert!(result.validate(false, "嘉祥").is_err());
+        result.narrative = "巧克力：主人。".into();
+        result.options.push(SuggestedOption {
+            label: "回应".into(),
+            input: "嘉祥：我回来了。".into(),
+        });
+        assert!(result.validate(false, "嘉祥").is_err());
+        result.validate(true, "嘉祥").unwrap();
     }
 }

@@ -6,8 +6,8 @@ use uuid::Uuid;
 use crate::{
     Error, Result,
     runtime_types::{
-        ArchivedTurn, CompletedTurn, ContextDraft, NarrativeOutput, PendingTurn, RenderedOption,
-        Scene, Session, TranscriptTurn,
+        ArchivedTurn, CompletedTurn, ContextDraft, GenerationAttempt, GenerationStage,
+        NarrativeOutput, PendingTurn, Scene, Session, SuggestedOption, TranscriptTurn, WriterCache,
     },
     scene_file::SceneFile,
 };
@@ -25,6 +25,7 @@ impl Storage {
         Ok(storage)
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn migrate(&self) -> Result<()> {
         self.connection
             .call(|db| {
@@ -78,6 +79,40 @@ impl Storage {
                      CREATE TABLE IF NOT EXISTS config (
                          key TEXT PRIMARY KEY,
                          value TEXT NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS generation_attempts (
+                         id TEXT PRIMARY KEY,
+                         session_id TEXT NOT NULL REFERENCES sessions(id),
+                         request_id TEXT NOT NULL,
+                         parent_turn_id TEXT REFERENCES turns(id),
+                         status TEXT NOT NULL,
+                         error TEXT,
+                         linked_turn_id TEXT REFERENCES turns(id),
+                         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                         finished_at INTEGER
+                     );
+                     CREATE TABLE IF NOT EXISTS generation_stages (
+                         attempt_id TEXT NOT NULL REFERENCES generation_attempts(id),
+                         stage_index INTEGER NOT NULL,
+                         stage TEXT NOT NULL,
+                         provider TEXT NOT NULL,
+                         model TEXT NOT NULL,
+                         output TEXT NOT NULL,
+                         usage_json TEXT NOT NULL,
+                         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                         PRIMARY KEY(attempt_id, stage_index)
+                     );
+                     CREATE TABLE IF NOT EXISTS writer_caches (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         session_id TEXT NOT NULL REFERENCES sessions(id),
+                         model TEXT NOT NULL,
+                         fingerprint TEXT NOT NULL,
+                         anchor_turn_id TEXT REFERENCES turns(id),
+                         cache_name TEXT NOT NULL UNIQUE,
+                         expires_at TEXT NOT NULL,
+                         cached_tokens INTEGER NOT NULL,
+                         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                         last_used_at INTEGER NOT NULL DEFAULT (unixepoch())
                      );
                      CREATE INDEX IF NOT EXISTS idx_turns_parent ON turns(parent_turn_id);",
                 )?;
@@ -326,15 +361,203 @@ impl Storage {
         raw.map(completed_from_raw).transpose()
     }
 
+    pub async fn start_attempt(&self, attempt: GenerationAttempt) -> Result<()> {
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "INSERT INTO generation_attempts
+                     (id, session_id, request_id, parent_turn_id, status, error)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    rusqlite::params![
+                        attempt.id,
+                        attempt.session_id,
+                        attempt.request_id,
+                        attempt.parent_turn_id,
+                        attempt.status,
+                        attempt.error
+                    ],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn record_stage(&self, stage: GenerationStage) -> Result<()> {
+        let usage = serde_json::to_string(&stage.usage)?;
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "INSERT INTO generation_stages
+                     (attempt_id, stage_index, stage, provider, model, output, usage_json)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    rusqlite::params![
+                        stage.attempt_id,
+                        i64::from(stage.stage_index),
+                        stage.stage,
+                        stage.provider,
+                        stage.model,
+                        stage.output,
+                        usage
+                    ],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn fail_attempt(&self, attempt_id: &str, error: &str) -> Result<()> {
+        let values = (attempt_id.to_owned(), error.to_owned());
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE generation_attempts
+                     SET status = 'failed', error = ?2, finished_at = unixepoch()
+                     WHERE id = ?1",
+                    rusqlite::params![values.0, values.1],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn attempts(&self, session_id: &str) -> Result<Vec<GenerationAttempt>> {
+        let session_id = session_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT id, session_id, request_id, parent_turn_id, status, error
+                 FROM generation_attempts WHERE session_id = ?1 ORDER BY created_at, id",
+                )?;
+                statement
+                    .query_map([session_id], |row| {
+                        Ok(GenerationAttempt {
+                            id: row.get(0)?,
+                            session_id: row.get(1)?,
+                            request_id: row.get(2)?,
+                            parent_turn_id: row.get(3)?,
+                            status: row.get(4)?,
+                            error: row.get(5)?,
+                        })
+                    })?
+                    .collect()
+            })
+            .await?)
+    }
+
+    pub async fn stages(&self, attempt_id: &str) -> Result<Vec<GenerationStage>> {
+        let attempt_id = attempt_id.to_owned();
+        let rows = self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT attempt_id, stage_index, stage, provider, model, output, usage_json
+                 FROM generation_stages WHERE attempt_id = ?1 ORDER BY stage_index",
+                )?;
+                statement
+                    .query_map([attempt_id], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, String>(4)?,
+                            row.get::<_, String>(5)?,
+                            row.get::<_, String>(6)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(GenerationStage {
+                    attempt_id: row.0,
+                    stage_index: row.1 as u32,
+                    stage: row.2,
+                    provider: row.3,
+                    model: row.4,
+                    output: row.5,
+                    usage: serde_json::from_str(&row.6)?,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn latest_writer_cache(
+        &self,
+        session_id: &str,
+        model: &str,
+        fingerprint: &str,
+    ) -> Result<Option<WriterCache>> {
+        let values = (
+            session_id.to_owned(),
+            model.to_owned(),
+            fingerprint.to_owned(),
+        );
+        Ok(self.connection.call(move |db| {
+            db.query_row(
+                "SELECT session_id, model, fingerprint, anchor_turn_id, cache_name, expires_at, cached_tokens
+                 FROM writer_caches
+                 WHERE session_id = ?1 AND model = ?2 AND fingerprint = ?3
+                 ORDER BY id DESC LIMIT 1",
+                rusqlite::params![values.0, values.1, values.2],
+                |row| Ok(WriterCache {
+                    session_id: row.get(0)?, model: row.get(1)?, fingerprint: row.get(2)?,
+                    anchor_turn_id: row.get(3)?, cache_name: row.get(4)?,
+                    expires_at: row.get(5)?, cached_tokens: row.get::<_, i64>(6)? as u64,
+                }),
+            ).optional()
+        }).await?)
+    }
+
+    pub async fn save_writer_cache(&self, cache: WriterCache) -> Result<()> {
+        self.connection.call(move |db| {
+            db.execute(
+                "INSERT INTO writer_caches
+                 (session_id, model, fingerprint, anchor_turn_id, cache_name, expires_at, cached_tokens)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    cache.session_id, cache.model, cache.fingerprint, cache.anchor_turn_id,
+                    cache.cache_name, cache.expires_at, cache.cached_tokens as i64
+                ],
+            )?;
+            Ok(())
+        }).await?;
+        Ok(())
+    }
+
+    pub async fn update_writer_cache(&self, cache: WriterCache) -> Result<()> {
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE writer_caches
+                 SET expires_at = ?2, cached_tokens = ?3, last_used_at = unixepoch()
+                 WHERE cache_name = ?1",
+                    rusqlite::params![
+                        cache.cache_name,
+                        cache.expires_at,
+                        cache.cached_tokens as i64
+                    ],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
     pub async fn commit_turn(&self, pending: PendingTurn) -> Result<CompletedTurn> {
         let expected_parent = pending.parent_turn_id.clone();
-        let options_json = serde_json::to_string(&pending.rendered.options)?;
+        let options_json = serde_json::to_string(&pending.result.options)?;
         let usage_json = serde_json::to_string(&pending.usage)?;
         let completed = CompletedTurn {
             turn_id: pending.turn_id.clone(),
             request_id: pending.request_id.clone(),
-            narrative: pending.rendered.narrative.clone(),
-            options: pending.rendered.options.clone(),
+            narrative: pending.result.narrative.clone(),
+            options: pending.result.options.clone(),
             end_time: pending.end_time.clone(),
         };
         let request_id = pending.request_id.clone();
@@ -368,11 +591,17 @@ impl Storage {
                 tx.execute(
                     "INSERT INTO narrative_outputs(turn_id, natural_language_text, options_json)
                      VALUES (?1, ?2, ?3)",
-                    rusqlite::params![pending.turn_id, pending.rendered.narrative, options_json],
+                    rusqlite::params![pending.turn_id, pending.result.narrative, options_json],
                 )?;
                 tx.execute(
                     "UPDATE session_last_turns SET last_turn_id = ?2 WHERE session_id = ?1",
                     rusqlite::params![pending.session_id, pending.turn_id],
+                )?;
+                tx.execute(
+                    "UPDATE generation_attempts
+                     SET status = 'completed', linked_turn_id = ?2, finished_at = unixepoch()
+                     WHERE id = ?1",
+                    rusqlite::params![pending.attempt_id, pending.turn_id],
                 )?;
                 tx.commit()?;
                 Ok(())
@@ -575,7 +804,7 @@ impl Storage {
         Ok(())
     }
 
-    pub async fn last_options(&self, session_id: &str) -> Result<Vec<RenderedOption>> {
+    pub async fn last_options(&self, session_id: &str) -> Result<Vec<SuggestedOption>> {
         Ok(self
             .narratives(session_id)
             .await?

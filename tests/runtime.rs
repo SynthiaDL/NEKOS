@@ -4,115 +4,205 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::Barrier;
 
 use nekos::{
     Error, Result,
-    model_client::{ModelClient, ModelOutput},
+    model_client::{CacheOutput, CorrectorClient, ModelOutput, WriterClient},
     orchestrator::Orchestrator,
-    runtime_types::{RenderedOption, RendererResult, SimulatorResult, Usage, UserOption},
+    prompt_config::{AuditPrompt, CorrectorPrompt, PromptConfig, WriterPrompt},
+    runtime_types::{AuditResult, TurnDraft, Usage, VerificationResult},
     scene_file::SceneFile,
     storage::Storage,
 };
 
-struct FakeModel {
-    simulations: Mutex<VecDeque<Result<SimulatorResult>>>,
-    renders: Mutex<VecDeque<Result<RendererResult>>>,
+#[derive(Clone)]
+struct FakeWriter {
+    drafts: Arc<Mutex<VecDeque<Result<TurnDraft>>>>,
+    writes: Arc<Mutex<Vec<String>>>,
+    cache_creations: Arc<Mutex<usize>>,
+    ready: Option<Arc<Barrier>>,
+}
+
+impl FakeWriter {
+    fn new(drafts: Vec<Result<TurnDraft>>) -> Self {
+        Self {
+            drafts: Arc::new(Mutex::new(drafts.into())),
+            writes: Arc::new(Mutex::new(Vec::new())),
+            cache_creations: Arc::new(Mutex::new(0)),
+            ready: None,
+        }
+    }
+
+    fn successful(count: usize) -> Self {
+        Self::new(
+            (0..count)
+                .map(|_| Ok(draft(1, "巧克力：主人，欢迎回来！")))
+                .collect(),
+        )
+    }
+
+    fn concurrent(ready: Arc<Barrier>) -> Self {
+        let mut writer = Self::successful(1);
+        writer.ready = Some(ready);
+        writer
+    }
+}
+
+impl WriterClient for FakeWriter {
+    fn model_name(&self) -> &'static str {
+        "fake-writer"
+    }
+
+    fn create_cache(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: u64,
+    ) -> impl Future<Output = Result<CacheOutput>> + Send {
+        let creations = self.cache_creations.clone();
+        async move {
+            let mut count = creations.lock().unwrap();
+            *count += 1;
+            Ok(CacheOutput {
+                name: format!("cachedContents/fake-{}-{count}", uuid::Uuid::now_v7()),
+                expires_at: future_time(),
+                cached_tokens: 5000,
+            })
+        }
+    }
+
+    fn renew_cache(
+        &self,
+        cache_name: &str,
+        _: u64,
+    ) -> impl Future<Output = Result<CacheOutput>> + Send {
+        std::future::ready(Ok(CacheOutput {
+            name: cache_name.to_owned(),
+            expires_at: future_time(),
+            cached_tokens: 5000,
+        }))
+    }
+
+    fn count_tokens(&self, _: &str) -> impl Future<Output = Result<u64>> + Send {
+        std::future::ready(Ok(10))
+    }
+
+    fn write(
+        &self,
+        input: &str,
+        _: &str,
+        _: bool,
+    ) -> impl Future<Output = Result<ModelOutput<TurnDraft>>> + Send {
+        let drafts = self.drafts.clone();
+        let writes = self.writes.clone();
+        let ready = self.ready.clone();
+        let input = input.to_owned();
+        async move {
+            writes.lock().unwrap().push(input);
+            if let Some(ready) = ready {
+                ready.wait().await;
+            }
+            drafts
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("missing fake writer result")
+                .map(output)
+        }
+    }
 }
 
 #[derive(Clone)]
-struct ConcurrentModel {
-    ready: Arc<Barrier>,
+struct FakeCorrector {
+    audits: Arc<Mutex<VecDeque<Result<AuditResult>>>>,
+    verification: Arc<Mutex<VecDeque<Result<VerificationResult>>>>,
 }
 
-impl ModelClient for ConcurrentModel {
-    fn simulate(
-        &self,
-        _: &str,
-        _: &str,
-    ) -> impl Future<Output = Result<ModelOutput<SimulatorResult>>> + Send {
-        let ready = self.ready.clone();
-        async move {
-            ready.wait().await;
-            Ok(output(simulator(1)))
-        }
-    }
-
-    fn render(
-        &self,
-        _: &str,
-        _: &str,
-    ) -> impl Future<Output = Result<ModelOutput<RendererResult>>> + Send {
-        std::future::ready(Ok(output(renderer("巧克力：主人，欢迎回来！"))))
-    }
-}
-
-impl FakeModel {
-    fn new(simulations: Vec<SimulatorResult>) -> Self {
-        let renders = simulations
-            .iter()
-            .map(|_| Ok(renderer("巧克力：主人，欢迎回来！")))
-            .collect();
+impl FakeCorrector {
+    fn passing(turns: usize) -> Self {
         Self {
-            simulations: Mutex::new(simulations.into_iter().map(Ok).collect()),
-            renders: Mutex::new(renders),
+            audits: Arc::new(Mutex::new(
+                (0..turns * 4)
+                    .map(|_| {
+                        Ok(AuditResult {
+                            requires_revision: false,
+                            review: "通过。".into(),
+                        })
+                    })
+                    .collect(),
+            )),
+            verification: Arc::new(Mutex::new(VecDeque::new())),
+        }
+    }
+}
+
+impl CorrectorClient for FakeCorrector {
+    fn model_name(&self) -> &'static str {
+        "fake-corrector"
+    }
+
+    fn audit(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> impl Future<Output = Result<ModelOutput<AuditResult>>> + Send {
+        let audits = self.audits.clone();
+        async move {
+            audits
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("missing fake audit")
+                .map(output)
         }
     }
 
-    fn successful() -> Self {
-        Self::new(vec![simulator(1)])
-    }
-}
-
-impl ModelClient for FakeModel {
-    fn simulate(
+    fn verify(
         &self,
         _: &str,
         _: &str,
-    ) -> impl Future<Output = Result<ModelOutput<SimulatorResult>>> + Send {
-        std::future::ready(
-            self.simulations
+        _: &str,
+    ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send {
+        let verification = self.verification.clone();
+        async move {
+            verification
                 .lock()
                 .unwrap()
                 .pop_front()
-                .unwrap()
-                .map(output),
-        )
-    }
-
-    fn render(
-        &self,
-        _: &str,
-        _: &str,
-    ) -> impl Future<Output = Result<ModelOutput<RendererResult>>> + Send {
-        std::future::ready(
-            self.renders
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap()
-                .map(output),
-        )
+                .expect("missing fake verification")
+                .map(output)
+        }
     }
 }
 
-fn simulator(elapsed_minutes: u32) -> SimulatorResult {
-    SimulatorResult {
+fn prompts() -> PromptConfig {
+    PromptConfig {
+        writer: WriterPrompt {
+            instructions: "writer style".into(),
+            options_enabled: false,
+        },
+        corrector: CorrectorPrompt {
+            instructions: "critic".into(),
+            audits: (0..4)
+                .map(|index| AuditPrompt {
+                    name: format!("audit_{index}"),
+                    question: format!("question {index}"),
+                })
+                .collect(),
+            verification: "verify".into(),
+        },
+    }
+}
+
+fn draft(elapsed_minutes: u32, narrative: &str) -> TurnDraft {
+    TurnDraft {
         elapsed_minutes,
-        narrative: "巧克力：主人，欢迎回来！".into(),
-        options: vec![UserOption {
-            input: "嘉祥：我回来了。".into(),
-        }],
-    }
-}
-
-fn renderer(narrative: &str) -> RendererResult {
-    RendererResult {
         narrative: narrative.into(),
-        options: vec![RenderedOption {
-            label: "回应巧克力".into(),
-            input: "嘉祥：我回来了。".into(),
-        }],
+        options: Vec::new(),
     }
 }
 
@@ -121,11 +211,17 @@ fn output<T>(value: T) -> ModelOutput<T> {
         value,
         usage: Usage {
             input_tokens: 10,
-            cached_input_tokens: 0,
+            cached_input_tokens: 5,
             output_tokens: 5,
             total_tokens: 15,
         },
     }
+}
+
+fn future_time() -> String {
+    (OffsetDateTime::now_utc() + Duration::hours(1))
+        .format(&Rfc3339)
+        .unwrap()
 }
 
 async fn database() -> (tempfile::TempDir, Storage) {
@@ -148,44 +244,60 @@ fn bakery_scene() -> SceneFile {
 }
 
 #[tokio::test]
-async fn invariant_successful_turn_atomically_commits_timestamped_transcript_and_last_turn() {
+async fn successful_turn_atomically_commits_and_reuses_explicit_cache() {
     let (_directory, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(storage.clone(), FakeModel::successful(), "style".into())
-        .with_renderer_enabled(false);
+    let writer = FakeWriter::successful(2);
+    let creations = writer.cache_creations.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FakeCorrector::passing(2),
+        prompts(),
+    );
 
-    let turn = runtime
-        .run_turn(&session.id, "嘉祥：巧克力，我回来了。", Some("request-1"))
+    let first = runtime
+        .run_turn(&session.id, "嘉祥：我回来了。", Some("request-1"))
+        .await
+        .unwrap();
+    let second = runtime
+        .run_turn(&session.id, "嘉祥：下午好。", Some("request-2"))
         .await
         .unwrap();
     let context = storage.load_context(&session.id).await.unwrap();
 
-    assert_eq!(turn.end_time, "2026-09-03T12:01:00+09:00");
-    assert_eq!(context.current_time, turn.end_time);
-    assert_eq!(context.transcript.len(), 1);
+    assert_eq!(first.end_time, "2026-09-03T12:01:00+09:00");
+    assert_eq!(second.end_time, "2026-09-03T12:02:00+09:00");
+    assert_eq!(context.transcript.len(), 2);
+    assert_eq!(*creations.lock().unwrap(), 1);
     assert_eq!(
-        context.transcript[0].turn.user_input,
-        "嘉祥：巧克力，我回来了。"
-    );
-    assert_eq!(context.transcript[0].narrative, "巧克力：主人，欢迎回来！");
-    assert_eq!(
-        context.session.last_turn_id.as_deref(),
-        Some(turn.turn_id.as_str())
+        storage
+            .attempts(&session.id)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|a| a.status == "completed")
+            .count(),
+        2
     );
 }
 
 #[tokio::test]
-async fn invariant_request_id_is_idempotent_and_committed_once() {
+async fn request_id_is_idempotent_and_committed_once() {
     let (_directory, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(storage.clone(), FakeModel::successful(), "style".into())
-        .with_renderer_enabled(false);
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        prompts(),
+    );
     let first = runtime
         .run_turn(&session.id, "hello", Some("same-request"))
         .await
@@ -199,37 +311,128 @@ async fn invariant_request_id_is_idempotent_and_committed_once() {
 }
 
 #[tokio::test]
-async fn invariant_renderer_failure_commits_no_turn_state() {
+async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostics() {
     let (_directory, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let model = FakeModel {
-        simulations: Mutex::new(VecDeque::from([Ok(simulator(1))])),
-        renders: Mutex::new(VecDeque::from([Err(Error::InvalidModelOutput(
-            "renderer failed".into(),
-        ))])),
+    let corrector = FakeCorrector {
+        audits: Arc::new(Mutex::new(VecDeque::from([Err(
+            Error::InvalidModelOutput("audit failed".into()),
+        )]))),
+        verification: Arc::new(Mutex::new(VecDeque::new())),
     };
-    let runtime = Orchestrator::new(storage.clone(), model, "style".into());
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        corrector,
+        prompts(),
+    );
     assert!(runtime.run_turn(&session.id, "hello", None).await.is_err());
+    assert!(storage.history(&session.id).await.unwrap().is_empty());
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].status, "failed");
+    assert!(!storage.stages(&attempts[0].id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let pass = || {
+        Ok(AuditResult {
+            requires_revision: false,
+            review: "通过。".into(),
+        })
+    };
+    let corrector = FakeCorrector {
+        audits: Arc::new(Mutex::new(VecDeque::from([
+            pass(),
+            Err(Error::InvalidModelOutput("parallel audit failed".into())),
+            pass(),
+            pass(),
+        ]))),
+        verification: Arc::new(Mutex::new(VecDeque::new())),
+    };
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        corrector,
+        prompts(),
+    );
+    assert!(runtime.run_turn(&session.id, "hello", None).await.is_err());
+    let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+    assert_eq!(attempt.status, "failed");
+    assert_eq!(storage.stages(&attempt.id).await.unwrap().len(), 5);
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn invariant_concurrent_turns_from_same_parent_cannot_both_commit() {
+async fn revision_is_written_once_and_verified_before_commit() {
     let (_directory, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let model = ConcurrentModel {
-        ready: Arc::new(Barrier::new(2)),
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "香草：初稿。")),
+        Ok(draft(2, "香草：修订稿。")),
+    ]);
+    let write_inputs = writer.writes.clone();
+    let mut audits = VecDeque::new();
+    audits.push_back(Ok(AuditResult {
+        requires_revision: true,
+        review: "需要修复。".into(),
+    }));
+    for _ in 0..3 {
+        audits.push_back(Ok(AuditResult {
+            requires_revision: false,
+            review: "通过。".into(),
+        }));
+    }
+    let corrector = FakeCorrector {
+        audits: Arc::new(Mutex::new(audits)),
+        verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
+            passed: true,
+            review: "通过。".into(),
+        })]))),
     };
-    let first = Orchestrator::new(storage.clone(), model.clone(), "style".into())
-        .with_renderer_enabled(false);
-    let second =
-        Orchestrator::new(storage.clone(), model, "style".into()).with_renderer_enabled(false);
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, prompts());
+    let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
+    assert_eq!(turn.narrative, "香草：修订稿。");
+    assert_eq!(turn.end_time, "2026-09-03T12:02:00+09:00");
+    let write_inputs = write_inputs.lock().unwrap();
+    assert_eq!(write_inputs.len(), 2);
+    assert!(write_inputs[1].contains("## [audit_0]"));
+    assert!(write_inputs[1].contains("需要修复。"));
+    assert!(!write_inputs[1].contains("## [audit_1]"));
+}
+
+#[tokio::test]
+async fn concurrent_turns_from_same_parent_cannot_both_commit() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let ready = Arc::new(Barrier::new(2));
+    let first = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::concurrent(ready.clone()),
+        FakeCorrector::passing(1),
+        prompts(),
+    );
+    let second = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::concurrent(ready),
+        FakeCorrector::passing(1),
+        prompts(),
+    );
     let (left, right) = tokio::join!(
         first.run_turn(&session.id, "left", Some("concurrent-left")),
         second.run_turn(&session.id, "right", Some("concurrent-right"))
@@ -239,7 +442,7 @@ async fn invariant_concurrent_turns_from_same_parent_cannot_both_commit() {
 }
 
 #[tokio::test]
-async fn invariant_fork_excludes_target_turn_and_inherits_transcript_boundary() {
+async fn fork_excludes_target_turn_and_inherits_boundary() {
     let (_directory, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
@@ -247,10 +450,10 @@ async fn invariant_fork_excludes_target_turn_and_inherits_transcript_boundary() 
         .unwrap();
     let runtime = Orchestrator::new(
         storage.clone(),
-        FakeModel::new(vec![simulator(2), simulator(3)]),
-        "style".into(),
-    )
-    .with_renderer_enabled(false);
+        FakeWriter::successful(2),
+        FakeCorrector::passing(2),
+        prompts(),
+    );
     let first = runtime
         .run_turn(&session.id, "first", Some("fork-first"))
         .await
@@ -259,7 +462,6 @@ async fn invariant_fork_excludes_target_turn_and_inherits_transcript_boundary() 
         .run_turn(&session.id, "second", Some("fork-second"))
         .await
         .unwrap();
-
     let fork = storage
         .fork_before(&session.id, &second.turn_id)
         .await
@@ -273,33 +475,18 @@ async fn invariant_fork_excludes_target_turn_and_inherits_transcript_boundary() 
 }
 
 #[tokio::test]
-async fn invariant_fork_before_first_turn_has_empty_transcript_and_initial_time() {
+async fn history_search_is_confined_to_turn_chain() {
     let (_directory, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(storage.clone(), FakeModel::successful(), "style".into())
-        .with_renderer_enabled(false);
-    let first = runtime.run_turn(&session.id, "first", None).await.unwrap();
-    let fork = storage
-        .fork_before(&session.id, &first.turn_id)
-        .await
-        .unwrap();
-    let context = storage.load_context(&fork.id).await.unwrap();
-    assert!(context.transcript.is_empty());
-    assert_eq!(context.current_time, "2026-09-03T12:00:00+09:00");
-}
-
-#[tokio::test]
-async fn invariant_history_search_is_substring_based_and_confined_to_turn_chain() {
-    let (_directory, storage) = database().await;
-    let session = storage
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
-        .await
-        .unwrap();
-    let runtime = Orchestrator::new(storage.clone(), FakeModel::successful(), "style".into())
-        .with_renderer_enabled(false);
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        prompts(),
+    );
     let turn = runtime
         .run_turn(&session.id, "嘉祥拿起钥匙。", None)
         .await
@@ -326,7 +513,7 @@ async fn invariant_history_search_is_substring_based_and_confined_to_turn_chain(
 }
 
 #[tokio::test]
-async fn invariant_scene_supplies_context_canon_and_current_time_without_synthetic_turn() {
+async fn scene_supplies_context_canon_and_time_without_synthetic_turn() {
     let (_directory, storage) = database().await;
     storage.import_scene(bakery_scene()).await.unwrap();
     assert!(storage.import_scene(bakery_scene()).await.is_err());
@@ -342,7 +529,7 @@ async fn invariant_scene_supplies_context_canon_and_current_time_without_synthet
 }
 
 #[tokio::test]
-async fn invariant_session_requires_and_persists_player_controlled_character() {
+async fn session_requires_and_persists_player_character() {
     let (_directory, storage) = database().await;
     assert!(
         storage

@@ -1,46 +1,115 @@
 use std::fmt::Write as _;
 
-use crate::runtime_types::{ContextDraft, SimulatorResult};
+use crate::runtime_types::{AuditResult, ContextDraft, TranscriptTurn, TurnDraft};
 
-pub fn simulator_input(context: &ContextDraft, user_input: &str) -> String {
+pub fn writer_cache_prefix(context: &ContextDraft, through: usize) -> String {
     let mut output = String::new();
     output.push_str("## 主控人物\n\n");
     output.push_str(&context.session.player_character);
-    output.push_str("\n\n## 人物设定\n\n");
+    output.push_str("\n\n## Session 追加设定（可选）\n\n");
     output.push_str(or_none(&context.character_canon));
     output.push_str("\n\n## 场景前情\n\n");
     output.push_str(or_none(&context.scene_context));
-    output.push_str("\n\n## 对话记录\n");
-    if context.transcript.is_empty() {
-        output.push_str("\n（无）\n");
-    } else {
-        for entry in &context.transcript {
-            let _ = write!(
-                output,
-                "\n### 时间：{}\n\n用户：\n{}\n\n模拟器：\n{}\n",
-                entry.turn.end_time, entry.turn.user_input, entry.narrative
-            );
-        }
-    }
+    output.push_str("\n\n## 已提交对话记录\n");
+    append_transcript(&mut output, &context.transcript[..through]);
+    output
+}
+
+pub fn writer_tail(
+    context: &ContextDraft,
+    after: usize,
+    user_input: &str,
+    options_enabled: bool,
+) -> String {
+    let mut output = String::new();
+    output.push_str("## 缓存锚点后的对话记录\n");
+    append_transcript(&mut output, &context.transcript[after..]);
     let _ = write!(
         output,
-        "\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{user_input}",
-        context.current_time
+        "\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n继续场景，返回经过分钟数与正文。",
+        context.current_time, user_input
+    );
+    if options_enabled {
+        output.push_str("另可提供自然、具体的后续用户输入候选及其短标签。");
+    } else {
+        output.push_str("不要生成候选选项。");
+    }
+    output
+}
+
+pub fn writer_revision_input(
+    context: &ContextDraft,
+    after: usize,
+    user_input: &str,
+    draft: &TurnDraft,
+    instructions: &str,
+    options_enabled: bool,
+) -> String {
+    let mut output = writer_tail(context, after, user_input, options_enabled);
+    let draft = serde_json::to_string_pretty(draft).expect("turn draft is serializable");
+    let _ = write!(
+        output,
+        "\n\n## 返修模式\n\n下面是初稿和必须执行的最小修复说明。保留未被指出的内容，返回完整修订结果。\n\n### 初稿\n\n<draft>\n{draft}\n</draft>\n\n### 修复说明\n\n{instructions}"
     );
     output
 }
 
-pub fn renderer_input(
-    simulated: &SimulatorResult,
-    style: &str,
-    character_canon: &str,
-    player_character: &str,
+pub fn corrector_context(context: &ContextDraft, user_input: &str, draft: &TurnDraft) -> String {
+    let mut output = writer_cache_prefix(context, context.transcript.len());
+    let draft = serde_json::to_string_pretty(draft).expect("turn draft is serializable");
+    let _ = write!(
+        output,
+        "\n\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## Writer 候选\n\n<draft>\n{draft}\n</draft>",
+        context.current_time, user_input
+    );
+    output
+}
+
+pub fn audit_input(question: &str) -> String {
+    format!("## 本次唯一审查问题\n\n{question}")
+}
+
+pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
+    let mut output =
+        String::from("请只修复以下专项审校明确要求修复的问题，并保持未被指出的内容不变。\n");
+    for (name, audit) in audits {
+        if !audit.requires_revision {
+            continue;
+        }
+        let _ = write!(output, "\n## [{name}]\n\n{}\n", audit.review.trim());
+    }
+    output
+}
+
+pub fn verification_input(
+    instruction: &str,
+    repair_instructions: &str,
+    revised: &TurnDraft,
 ) -> String {
-    let result = serde_json::to_string_pretty(simulated).expect("simulator result is serializable");
+    let revised = serde_json::to_string_pretty(revised).expect("turn draft is serializable");
     format!(
-        "## 主控人物\n\n{player_character}\n\n## 风格要求\n\n{style}\n\n## 人物设定\n\n{}\n\n## Simulator 输出\n\n```json\n{result}\n```",
-        or_none(character_canon)
+        "## 终验任务\n\n{instruction}\n\n## 原修复说明\n\n{repair_instructions}\n\n## 修订稿\n\n<draft>\n{revised}\n</draft>"
     )
+}
+
+pub fn transcript_tail_text(entries: &[TranscriptTurn]) -> String {
+    let mut output = String::new();
+    append_transcript(&mut output, entries);
+    output
+}
+
+fn append_transcript(output: &mut String, entries: &[TranscriptTurn]) {
+    if entries.is_empty() {
+        output.push_str("\n（无）\n");
+        return;
+    }
+    for entry in entries {
+        let _ = write!(
+            output,
+            "\n### 时间：{}\n\n用户：\n{}\n\n场景：\n{}\n",
+            entry.turn.end_time, entry.turn.user_input, entry.narrative
+        );
+    }
 }
 
 fn or_none(value: &str) -> &str {
@@ -53,15 +122,13 @@ fn or_none(value: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use super::{corrector_context, repair_instructions, writer_cache_prefix, writer_tail};
     use crate::runtime_types::{
-        ArchivedTurn, ContextDraft, Session, SimulatorResult, TranscriptTurn,
+        ArchivedTurn, AuditResult, ContextDraft, Session, TranscriptTurn, TurnDraft,
     };
 
-    use super::{renderer_input, simulator_input};
-
-    #[test]
-    fn invariant_simulator_receives_timestamped_transcript_and_player_character() {
-        let context = ContextDraft {
+    fn context() -> ContextDraft {
+        ContextDraft {
             session: Session {
                 id: "session".into(),
                 player_character: "嘉祥".into(),
@@ -71,7 +138,7 @@ mod tests {
                 last_turn_id: Some("turn-1".into()),
             },
             current_time: "2026-09-03T12:01:00+09:00".into(),
-            scene_context: "### 时间：2026-09-03T12:00:00+09:00\n\n世界：店内很安静。".into(),
+            scene_context: "店内很安静。".into(),
             transcript: vec![TranscriptTurn {
                 turn: ArchivedTurn {
                     id: "turn-1".into(),
@@ -85,25 +152,59 @@ mod tests {
                 narrative: "巧克力：主人，欢迎回来！".into(),
             }],
             character_canon: "人物设定".into(),
-        };
-        let input = simulator_input(&context, "嘉祥：午饭吃什么？");
-        assert!(input.starts_with("## 主控人物\n\n嘉祥\n"));
-        assert!(input.contains("### 时间：2026-09-03T12:01:00+09:00"));
-        assert!(input.contains("用户：\n嘉祥：我回来了。"));
-        assert!(input.contains("模拟器：\n巧克力：主人，欢迎回来！"));
-        assert!(input.ends_with("## 本轮用户输入\n\n嘉祥：午饭吃什么？"));
+        }
     }
 
     #[test]
-    fn invariant_renderer_receives_character_canon_with_simulator_output() {
-        let simulated = SimulatorResult {
-            elapsed_minutes: 1,
-            narrative: "巧克力：主人，欢迎回来！".into(),
-            options: Vec::new(),
+    fn cache_breakpoint_splits_committed_transcript() {
+        let context = context();
+        let prefix = writer_cache_prefix(&context, 1);
+        let tail = writer_tail(&context, 1, "嘉祥：午饭吃什么？", false);
+        assert!(prefix.contains("嘉祥：我回来了。"));
+        assert!(!tail.contains("嘉祥：我回来了。"));
+        assert!(tail.contains("不要生成候选选项"));
+    }
+
+    #[test]
+    fn repair_instructions_preserve_only_failing_audits_in_order() {
+        let pass = AuditResult {
+            requires_revision: false,
+            review: "通过。".into(),
         };
-        let input = renderer_input(&simulated, "温暖活泼", "巧克力很活泼。", "嘉祥");
-        assert!(input.starts_with("## 主控人物\n\n嘉祥\n"));
-        assert!(input.contains("## 人物设定\n\n巧克力很活泼。"));
-        assert!(input.contains("## Simulator 输出"));
+        let first = AuditResult {
+            requires_revision: true,
+            review: "修复连续性。".into(),
+        };
+        let second = AuditResult {
+            requires_revision: true,
+            review: "降低触发频率。".into(),
+        };
+        let repair = repair_instructions(&[
+            ("continuity", &first),
+            ("character", &pass),
+            ("frequency", &second),
+        ]);
+
+        assert!(repair.contains("## [continuity]"));
+        assert!(repair.contains("修复连续性。"));
+        assert!(!repair.contains("## [character]"));
+        assert!(!repair.contains("通过。"));
+        assert!(repair.contains("## [frequency]"));
+        assert!(repair.find("continuity").unwrap() < repair.find("frequency").unwrap());
+    }
+
+    #[test]
+    fn corrector_sees_full_context_and_candidate() {
+        let input = corrector_context(
+            &context(),
+            "嘉祥：午饭吃什么？",
+            &TurnDraft {
+                elapsed_minutes: 1,
+                narrative: "巧克力：蛋糕！".into(),
+                options: Vec::new(),
+            },
+        );
+        assert!(input.contains("嘉祥：我回来了。"));
+        assert!(input.contains("巧克力：蛋糕！"));
     }
 }

@@ -5,8 +5,12 @@ use std::{
 
 use clap::Parser;
 use nekos::{
-    Error, Result, model_client::OpenAiClient, orchestrator::Orchestrator,
-    prompt_config::PromptConfig, scene_file::SceneFile, storage::Storage,
+    Error, Result,
+    model_client::{GeminiWriterClient, OpenAiCorrectorClient},
+    orchestrator::Orchestrator,
+    prompt_config::PromptConfig,
+    scene_file::SceneFile,
+    storage::Storage,
 };
 use rustyline::{DefaultEditor, error::ReadlineError};
 use tracing_subscriber::EnvFilter;
@@ -20,31 +24,46 @@ struct Args {
     database: PathBuf,
     #[arg(
         long,
+        env = "GEMINI_API_KEY",
+        hide_env_values = true,
+        default_value = ""
+    )]
+    gemini_api_key: String,
+    #[arg(
+        long,
         env = "OPENAI_API_KEY",
         hide_env_values = true,
         default_value = ""
     )]
-    api_key: String,
+    openai_api_key: String,
     #[arg(
         long,
-        env = "NEKOS_API_BASE",
+        env = "NEKOS_GEMINI_API_BASE",
+        default_value = "https://generativelanguage.googleapis.com/v1beta"
+    )]
+    gemini_api_base: String,
+    #[arg(
+        long,
+        env = "NEKOS_OPENAI_API_BASE",
         default_value = "https://api.openai.com/v1"
     )]
-    api_base: String,
-    #[arg(long, env = "NEKOS_SIMULATOR_MODEL", default_value = "gpt-5.6-sol")]
-    simulator_model: String,
-    #[arg(long, env = "NEKOS_RENDERER_MODEL", default_value = "gpt-5.6-luna")]
-    renderer_model: String,
-    #[arg(long, env = "NEKOS_RENDERER_ENABLED", default_value_t = false)]
-    renderer_enabled: bool,
+    openai_api_base: String,
+    #[arg(long, env = "NEKOS_WRITER_MODEL", default_value = "")]
+    writer_model: String,
+    #[arg(long, env = "NEKOS_CORRECTOR_MODEL", default_value = "")]
+    corrector_model: String,
+    #[arg(
+        long,
+        env = "NEKOS_CORRECTOR_REASONING_EFFORT",
+        default_value = "medium"
+    )]
+    corrector_reasoning_effort: String,
     #[arg(long, env = "NEKOS_MAX_ATTEMPTS", default_value_t = 3)]
     max_attempts: u32,
     #[arg(long, env = "NEKOS_CHARACTER_CANON", default_value = "")]
     character_canon: String,
     #[arg(long, env = "NEKOS_PLAYER_CHARACTER", default_value = "")]
     player_character: String,
-    #[arg(long, env = "NEKOS_RENDERER_STYLE")]
-    renderer_style: Option<String>,
 }
 
 #[tokio::main]
@@ -58,6 +77,10 @@ async fn main() -> Result<()> {
         .init();
     let args = Args::parse();
     let prompts = PromptConfig::load(&args.prompt_config)?;
+    require_runtime_setting("GEMINI_API_KEY", &args.gemini_api_key)?;
+    require_runtime_setting("OPENAI_API_KEY", &args.openai_api_key)?;
+    require_runtime_setting("NEKOS_WRITER_MODEL", &args.writer_model)?;
+    require_runtime_setting("NEKOS_CORRECTOR_MODEL", &args.corrector_model)?;
     if let Some(parent) = args
         .database
         .parent()
@@ -66,26 +89,27 @@ async fn main() -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let storage = Storage::open(&args.database).await?;
-    let renderer_style = args
-        .renderer_style
-        .filter(|style| !style.trim().is_empty())
-        .unwrap_or_else(|| prompts.renderer.default_style.clone());
-    let model = OpenAiClient::new(
-        args.api_key,
-        &args.api_base,
-        args.simulator_model,
-        args.renderer_model,
+    let writer = GeminiWriterClient::new(
+        args.gemini_api_key,
+        &args.gemini_api_base,
+        &args.writer_model,
         args.max_attempts,
-        prompts,
     )?;
-    let runtime = Orchestrator::new(storage, model, renderer_style)
-        .with_renderer_enabled(args.renderer_enabled);
+    let corrector = OpenAiCorrectorClient::new(
+        args.openai_api_key,
+        &args.openai_api_base,
+        args.corrector_model,
+        args.max_attempts,
+        prompts.corrector.instructions.clone(),
+        args.corrector_reasoning_effort,
+    )?;
+    let runtime = Orchestrator::new(storage, writer, corrector, prompts);
     repl(&runtime, &args.character_canon, &args.player_character).await
 }
 
 #[allow(clippy::too_many_lines)]
 async fn repl(
-    runtime: &Orchestrator<OpenAiClient>,
+    runtime: &Orchestrator<GeminiWriterClient, OpenAiCorrectorClient>,
     initial_canon: &str,
     configured_player_character: &str,
 ) -> Result<()> {
@@ -101,7 +125,7 @@ async fn repl(
         None => println!("No sessions yet. Use :new to create one."),
     }
     println!(
-        "Commands: :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug state, :debug history, :canon [text], :canon load <path>, :quit"
+        "Commands: :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug state, :debug history, :debug attempts, :canon [text], :canon load <path>, :quit"
     );
     let mut line_editor = io::stdin()
         .is_terminal()
@@ -259,7 +283,7 @@ async fn repl(
             println!("\n[transcript]");
             for entry in context.transcript {
                 println!(
-                    "\n[{} · {}]\nuser: {}\nsimulator: {}",
+                    "\n[{} · {}]\nuser: {}\nscene: {}",
                     short_id(&entry.turn.id),
                     entry.turn.end_time,
                     entry.turn.user_input,
@@ -280,6 +304,27 @@ async fn repl(
                     turn.user_input,
                     narrative.narrative
                 );
+            }
+            continue;
+        }
+        if input == ":debug attempts" {
+            for attempt in runtime.storage().attempts(session_id).await? {
+                println!(
+                    "\n[attempt {} status={} request={}]{}",
+                    short_id(&attempt.id),
+                    attempt.status,
+                    attempt.request_id,
+                    attempt
+                        .error
+                        .as_deref()
+                        .map_or(String::new(), |error| format!("\nerror: {error}"))
+                );
+                for stage in runtime.storage().stages(&attempt.id).await? {
+                    println!(
+                        "\n  [{} {}:{}]\n{}",
+                        stage.stage_index, stage.provider, stage.stage, stage.output
+                    );
+                }
             }
             continue;
         }
@@ -329,6 +374,14 @@ async fn repl(
         }
     }
     Ok(())
+}
+
+fn require_runtime_setting(name: &str, value: &str) -> Result<()> {
+    if value.trim().is_empty() {
+        Err(Error::InvalidPromptConfig(format!("{name} must be set")))
+    } else {
+        Ok(())
+    }
 }
 
 fn now_world_time() -> Result<String> {

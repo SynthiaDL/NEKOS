@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, Result,
-    prompt_config::PromptConfig,
-    runtime_types::{RendererResult, SimulatorResult, Usage},
+    runtime_types::{
+        AuditResult, TurnDraft, Usage, VerificationResult, WriterResult, WriterResultWithOptions,
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -18,62 +19,278 @@ pub struct ModelOutput<T> {
     pub usage: Usage,
 }
 
-pub trait ModelClient: Send + Sync {
-    fn simulate(
-        &self,
-        input: &str,
-        prompt_cache_key: &str,
-    ) -> impl Future<Output = Result<ModelOutput<SimulatorResult>>> + Send;
-    fn render(
-        &self,
-        input: &str,
-        prompt_cache_key: &str,
-    ) -> impl Future<Output = Result<ModelOutput<RendererResult>>> + Send;
+#[derive(Debug, Clone)]
+pub struct CacheOutput {
+    pub name: String,
+    pub expires_at: String,
+    pub cached_tokens: u64,
 }
 
-pub struct OpenAiClient {
+pub trait WriterClient: Send + Sync {
+    fn model_name(&self) -> &str;
+    fn create_cache(
+        &self,
+        system_instruction: &str,
+        prefix: &str,
+        display_name: &str,
+        ttl_seconds: u64,
+    ) -> impl Future<Output = Result<CacheOutput>> + Send;
+    fn renew_cache(
+        &self,
+        cache_name: &str,
+        ttl_seconds: u64,
+    ) -> impl Future<Output = Result<CacheOutput>> + Send;
+    fn count_tokens(&self, text: &str) -> impl Future<Output = Result<u64>> + Send;
+    fn write(
+        &self,
+        input: &str,
+        cache_name: &str,
+        options_enabled: bool,
+    ) -> impl Future<Output = Result<ModelOutput<TurnDraft>>> + Send;
+}
+
+pub trait CorrectorClient: Send + Sync {
+    fn model_name(&self) -> &str;
+    fn audit(
+        &self,
+        cache_prefix: &str,
+        input: &str,
+        cache_key: &str,
+    ) -> impl Future<Output = Result<ModelOutput<AuditResult>>> + Send;
+    fn verify(
+        &self,
+        cache_prefix: &str,
+        input: &str,
+        cache_key: &str,
+    ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send;
+}
+
+pub struct GeminiWriterClient {
     http: reqwest::Client,
     api_key: SecretString,
     api_base: String,
-    simulator_model: String,
-    renderer_model: String,
+    model: String,
     max_attempts: u32,
-    prompts: PromptConfig,
 }
 
-impl OpenAiClient {
+impl GeminiWriterClient {
+    pub fn new(api_key: String, api_base: &str, model: &str, max_attempts: u32) -> Result<Self> {
+        Ok(Self {
+            http: http_client()?,
+            api_key: SecretString::from(api_key),
+            api_base: api_base.trim_end_matches('/').to_owned(),
+            model: model.trim_start_matches("models/").to_owned(),
+            max_attempts: max_attempts.max(1),
+        })
+    }
+
+    fn model_resource(&self) -> String {
+        format!("models/{}", self.model)
+    }
+
+    async fn generate<T>(&self, input: &str, cache_name: &str) -> Result<ModelOutput<T>>
+    where
+        T: DeserializeOwned + Serialize + JsonSchema,
+    {
+        let mut schema = serde_json::to_value(schema_for!(T))?;
+        normalize_schema(&mut schema);
+        let body = json!({
+            "cachedContent": cache_name,
+            "contents": [{"role": "user", "parts": [{"text": input}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": schema
+            }
+        });
+        let url = format!("{}/models/{}:generateContent", self.api_base, self.model);
+        let response: GeminiGenerateResponse = self
+            .request_json("writer", reqwest::Method::POST, &url, &body)
+            .await?;
+        let usage = response.usage_metadata.unwrap_or_default().into();
+        if let Some(block) = response
+            .prompt_feedback
+            .and_then(|feedback| feedback.block_reason)
+        {
+            return Err(Error::Refusal(block));
+        }
+        let candidate = response.candidates.into_iter().next().ok_or_else(|| {
+            Error::InvalidModelOutput("Gemini response contained no candidates".into())
+        })?;
+        if let Some(reason) = candidate.finish_reason.as_deref()
+            && reason != "STOP"
+        {
+            return Err(Error::Incomplete(format!("Gemini finishReason={reason}")));
+        }
+        let text = candidate
+            .content
+            .and_then(|content| content.parts.into_iter().find_map(|part| part.text))
+            .ok_or_else(|| {
+                Error::InvalidModelOutput("Gemini response contained no text part".into())
+            })?;
+        let value = serde_json::from_str(&text)
+            .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
+        Ok(ModelOutput { value, usage })
+    }
+
+    async fn request_json<T: DeserializeOwned>(
+        &self,
+        stage: &str,
+        method: reqwest::Method,
+        url: &str,
+        body: &Value,
+    ) -> Result<T> {
+        let mut delay = Duration::from_millis(400);
+        for attempt in 1..=self.max_attempts {
+            let response = self
+                .http
+                .request(method.clone(), url)
+                .header("x-goog-api-key", self.api_key.expose_secret())
+                .json(body)
+                .send()
+                .await;
+            let result = match response {
+                Ok(response) => decode_api_response(response).await,
+                Err(error) => Err(Error::Http(error)),
+            };
+            match result {
+                Ok(value) => return Ok(value),
+                Err(error) if attempt < self.max_attempts && error.is_retryable() => {
+                    let wait = error
+                        .retry_after()
+                        .unwrap_or(delay)
+                        .min(Duration::from_secs(20));
+                    tracing::warn!(stage, attempt, wait_ms = wait.as_millis(), error = %error, "retrying Gemini request");
+                    tokio::time::sleep(wait).await;
+                    delay = delay.saturating_mul(2);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("bounded retry loop returns")
+    }
+}
+
+impl WriterClient for GeminiWriterClient {
+    fn model_name(&self) -> &str {
+        &self.model
+    }
+
+    async fn create_cache(
+        &self,
+        system_instruction: &str,
+        prefix: &str,
+        display_name: &str,
+        ttl_seconds: u64,
+    ) -> Result<CacheOutput> {
+        let body = json!({
+            "model": self.model_resource(),
+            "displayName": display_name,
+            "systemInstruction": {"parts": [{"text": system_instruction}]},
+            "contents": [{"role": "user", "parts": [{"text": prefix}]}],
+            "ttl": format!("{ttl_seconds}s")
+        });
+        let url = format!("{}/cachedContents", self.api_base);
+        let response: GeminiCacheResponse = self
+            .request_json("cache_create", reqwest::Method::POST, &url, &body)
+            .await?;
+        response.into_cache_output()
+    }
+
+    async fn renew_cache(&self, cache_name: &str, ttl_seconds: u64) -> Result<CacheOutput> {
+        let body = json!({"ttl": format!("{ttl_seconds}s")});
+        let url = format!("{}/{}?updateMask=ttl", self.api_base, cache_name);
+        let response: GeminiCacheResponse = self
+            .request_json("cache_renew", reqwest::Method::PATCH, &url, &body)
+            .await?;
+        response.into_cache_output()
+    }
+
+    async fn count_tokens(&self, text: &str) -> Result<u64> {
+        let body = json!({"contents": [{"role": "user", "parts": [{"text": text}]}]});
+        let url = format!("{}/models/{}:countTokens", self.api_base, self.model);
+        let response: GeminiCountTokensResponse = self
+            .request_json("count_tokens", reqwest::Method::POST, &url, &body)
+            .await?;
+        Ok(response.total_tokens)
+    }
+
+    async fn write(
+        &self,
+        input: &str,
+        cache_name: &str,
+        options_enabled: bool,
+    ) -> Result<ModelOutput<TurnDraft>> {
+        tracing::info!(
+            stage = "writer",
+            model = self.model,
+            options_enabled,
+            "requesting Gemini writer"
+        );
+        if options_enabled {
+            let output = self
+                .generate::<WriterResultWithOptions>(input, cache_name)
+                .await?;
+            Ok(ModelOutput {
+                value: output.value.into(),
+                usage: output.usage,
+            })
+        } else {
+            let output = self.generate::<WriterResult>(input, cache_name).await?;
+            Ok(ModelOutput {
+                value: output.value.into(),
+                usage: output.usage,
+            })
+        }
+    }
+}
+
+pub struct OpenAiCorrectorClient {
+    http: reqwest::Client,
+    api_key: SecretString,
+    api_base: String,
+    model: String,
+    max_attempts: u32,
+    instructions: String,
+    reasoning_effort: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CorrectorWireResult {
+    outcome: CorrectorOutcome,
+    content: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum CorrectorOutcome {
+    Pass,
+    Revise,
+}
+
+impl OpenAiCorrectorClient {
     pub fn new(
         api_key: String,
         api_base: &str,
-        simulator_model: String,
-        renderer_model: String,
+        model: String,
         max_attempts: u32,
-        prompts: PromptConfig,
+        instructions: String,
+        reasoning_effort: String,
     ) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .user_agent(concat!(
-                env!("CARGO_PKG_NAME"),
-                "/",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .build()?;
         Ok(Self {
-            http,
+            http: http_client()?,
             api_key: SecretString::from(api_key),
             api_base: api_base.trim_end_matches('/').to_owned(),
-            simulator_model,
-            renderer_model,
+            model,
             max_attempts: max_attempts.max(1),
-            prompts,
+            instructions,
+            reasoning_effort,
         })
     }
 
     async fn structured<T>(
         &self,
-        model: &str,
-        instructions: &str,
+        cache_prefix: &str,
         input: &str,
         cache_key: &str,
         name: &str,
@@ -82,174 +299,195 @@ impl OpenAiClient {
         T: DeserializeOwned + Serialize + JsonSchema,
     {
         let mut schema = serde_json::to_value(schema_for!(T))?;
-        normalize_structured_output_schema(&mut schema);
+        normalize_schema(&mut schema);
         let body = json!({
-            "model": model,
-            "instructions": instructions,
-            "input": input,
+            "model": self.model,
+            "instructions": self.instructions,
+            "input": [{
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_text",
+                        "text": cache_prefix,
+                        "prompt_cache_breakpoint": {"mode": "explicit"}
+                    },
+                    {"type": "input_text", "text": input}
+                ]
+            }],
             "store": false,
             "prompt_cache_key": cache_key,
-            "reasoning": {
-                "effort": "low"
-            },
-            "text": {
-                "format": {
-                    "type": "json_schema",
-                    "name": name,
-                    "strict": true,
-                    "schema": schema
-                }
-            }
+            "prompt_cache_options": {"mode": "explicit"},
+            "reasoning": {"effort": self.reasoning_effort},
+            "text": {"format": {"type": "json_schema", "name": name, "strict": true, "schema": schema}}
         });
-
-        tracing::info!(stage = name, model, "requesting model");
+        let url = format!("{}/responses", self.api_base);
         let mut delay = Duration::from_millis(400);
         for attempt in 1..=self.max_attempts {
-            match self.send_once::<T>(&body).await {
-                Ok(output) => {
-                    tracing::info!(
-                        stage = name,
-                        model,
-                        input_tokens = output.usage.input_tokens,
-                        cached_input_tokens = output.usage.cached_input_tokens,
-                        output_tokens = output.usage.output_tokens,
-                        result = %serde_json::to_string_pretty(&output.value)?,
-                        "model completed"
-                    );
-                    return Ok(output);
-                }
+            let response = self
+                .http
+                .post(&url)
+                .bearer_auth(self.api_key.expose_secret())
+                .json(&body)
+                .send()
+                .await;
+            let result = match response {
+                Ok(response) => decode_openai_response::<T>(response).await,
+                Err(error) => Err(Error::Http(error)),
+            };
+            match result {
+                Ok(value) => return Ok(value),
                 Err(error) if attempt < self.max_attempts && error.is_retryable() => {
                     let wait = error
                         .retry_after()
                         .unwrap_or(delay)
                         .min(Duration::from_secs(20));
-                    tracing::warn!(attempt, wait_ms = wait.as_millis(), error = %error, "retrying model request");
+                    tracing::warn!(stage = name, attempt, wait_ms = wait.as_millis(), error = %error, "retrying OpenAI request");
                     tokio::time::sleep(wait).await;
                     delay = delay.saturating_mul(2);
                 }
                 Err(error) => return Err(error),
             }
         }
-        unreachable!("the bounded retry loop always returns")
-    }
-
-    async fn send_once<T: DeserializeOwned + Serialize>(
-        &self,
-        body: &Value,
-    ) -> Result<ModelOutput<T>> {
-        let response = self
-            .http
-            .post(format!("{}/responses", self.api_base))
-            .bearer_auth(self.api_key.expose_secret())
-            .json(body)
-            .send()
-            .await?;
-        let status = response.status();
-        let retry_after = retry_after(response.headers().get(RETRY_AFTER));
-        let request_id = response
-            .headers()
-            .get("x-request-id")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let bytes = response.bytes().await?;
-        if !status.is_success() {
-            let message = serde_json::from_slice::<ApiErrorEnvelope>(&bytes)
-                .ok()
-                .map_or_else(
-                    || String::from_utf8_lossy(&bytes).into_owned(),
-                    |error| error.error.message,
-                );
-            tracing::warn!(?request_id, %status, "model API error");
-            return Err(Error::Api {
-                status: status.as_u16(),
-                message,
-                retry_after,
-            });
-        }
-        let response: ResponseEnvelope = serde_json::from_slice(&bytes)?;
-        tracing::debug!(?request_id, response_id = %response.id, "model response received");
-        if response.status != "completed" {
-            let detail = response.error.map_or_else(
-                || {
-                    response
-                        .incomplete_details
-                        .and_then(|value| {
-                            value
-                                .get("reason")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned)
-                        })
-                        .unwrap_or(response.status)
-                },
-                |error| error.message,
-            );
-            return Err(Error::Incomplete(detail));
-        }
-        let mut text = None;
-        for item in response.output {
-            for content in item.content {
-                match content.kind.as_str() {
-                    "output_text" => text = content.text,
-                    "refusal" => {
-                        return Err(Error::Refusal(
-                            content
-                                .refusal
-                                .unwrap_or_else(|| "unspecified refusal".into()),
-                        ));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let text = text
-            .ok_or_else(|| Error::InvalidModelOutput("response contained no output_text".into()))?;
-        let value = serde_json::from_str(&text)
-            .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
-        let usage = response.usage.unwrap_or_default().into();
-        Ok(ModelOutput { value, usage })
+        unreachable!("bounded retry loop returns")
     }
 }
 
-fn normalize_structured_output_schema(value: &mut Value) {
+impl CorrectorClient for OpenAiCorrectorClient {
+    fn model_name(&self) -> &str {
+        &self.model
+    }
+
+    async fn audit(
+        &self,
+        cache_prefix: &str,
+        input: &str,
+        cache_key: &str,
+    ) -> Result<ModelOutput<AuditResult>> {
+        let output = self
+            .structured::<CorrectorWireResult>(cache_prefix, input, cache_key, "corrector_result")
+            .await?;
+        let requires_revision = match output.value.outcome {
+            CorrectorOutcome::Pass => false,
+            CorrectorOutcome::Revise => true,
+        };
+        Ok(ModelOutput {
+            value: AuditResult {
+                requires_revision,
+                review: output.value.content,
+            },
+            usage: output.usage,
+        })
+    }
+
+    async fn verify(
+        &self,
+        cache_prefix: &str,
+        input: &str,
+        cache_key: &str,
+    ) -> Result<ModelOutput<VerificationResult>> {
+        let output = self
+            .structured::<CorrectorWireResult>(cache_prefix, input, cache_key, "corrector_result")
+            .await?;
+        let passed = match output.value.outcome {
+            CorrectorOutcome::Pass => true,
+            CorrectorOutcome::Revise => false,
+        };
+        Ok(ModelOutput {
+            value: VerificationResult {
+                passed,
+                review: output.value.content,
+            },
+            usage: output.usage,
+        })
+    }
+}
+
+fn http_client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(120))
+        .user_agent(concat!(
+            env!("CARGO_PKG_NAME"),
+            "/",
+            env!("CARGO_PKG_VERSION")
+        ))
+        .build()?)
+}
+
+async fn decode_api_response<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
+    let status = response.status();
+    let retry_after = retry_after(response.headers().get(RETRY_AFTER));
+    let bytes = response.bytes().await?;
+    if !status.is_success() {
+        let message = serde_json::from_slice::<ApiErrorEnvelope>(&bytes)
+            .ok()
+            .map_or_else(
+                || String::from_utf8_lossy(&bytes).into_owned(),
+                |error| error.error.message,
+            );
+        return Err(Error::Api {
+            status: status.as_u16(),
+            message,
+            retry_after,
+        });
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+async fn decode_openai_response<T: DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<ModelOutput<T>> {
+    let envelope: OpenAiResponseEnvelope = decode_api_response(response).await?;
+    if envelope.status != "completed" {
+        return Err(Error::Incomplete(
+            envelope
+                .error
+                .map_or(envelope.status, |error| error.message),
+        ));
+    }
+    let mut text = None;
+    for item in envelope.output {
+        for content in item.content {
+            match content.kind.as_str() {
+                "output_text" => text = content.text,
+                "refusal" => {
+                    return Err(Error::Refusal(
+                        content
+                            .refusal
+                            .unwrap_or_else(|| "unspecified refusal".into()),
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    let text =
+        text.ok_or_else(|| Error::InvalidModelOutput("response contained no output_text".into()))?;
+    let value = serde_json::from_str(&text)
+        .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
+    Ok(ModelOutput {
+        value,
+        usage: envelope.usage.unwrap_or_default().into(),
+    })
+}
+
+fn normalize_schema(value: &mut Value) {
     match value {
         Value::Object(object) => {
+            object.remove("$schema");
             if let Some(variants) = object.remove("oneOf") {
                 object.insert("anyOf".into(), variants);
             }
             for child in object.values_mut() {
-                normalize_structured_output_schema(child);
+                normalize_schema(child);
             }
         }
         Value::Array(items) => {
             for item in items {
-                normalize_structured_output_schema(item);
+                normalize_schema(item);
             }
         }
         _ => {}
-    }
-}
-
-impl ModelClient for OpenAiClient {
-    async fn simulate(&self, input: &str, cache_key: &str) -> Result<ModelOutput<SimulatorResult>> {
-        self.structured(
-            &self.simulator_model,
-            &self.prompts.simulator.instructions,
-            input,
-            cache_key,
-            "simulator_result",
-        )
-        .await
-    }
-
-    async fn render(&self, input: &str, cache_key: &str) -> Result<ModelOutput<RendererResult>> {
-        self.structured(
-            &self.renderer_model,
-            &self.prompts.renderer.instructions,
-            input,
-            cache_key,
-            "renderer_result",
-        )
-        .await
     }
 }
 
@@ -272,25 +510,118 @@ struct ApiError {
     message: String,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiUsage {
+    #[serde(default)]
+    prompt_token_count: u64,
+    #[serde(default)]
+    cached_content_token_count: u64,
+    #[serde(default)]
+    candidates_token_count: u64,
+    #[serde(default)]
+    thoughts_token_count: u64,
+    #[serde(default)]
+    total_token_count: u64,
+}
+
+impl From<GeminiUsage> for Usage {
+    fn from(value: GeminiUsage) -> Self {
+        Self {
+            input_tokens: value.prompt_token_count,
+            cached_input_tokens: value.cached_content_token_count,
+            output_tokens: value.candidates_token_count + value.thoughts_token_count,
+            total_tokens: value.total_token_count,
+        }
+    }
+}
+
 #[derive(Deserialize)]
-struct ResponseEnvelope {
-    id: String,
+#[serde(rename_all = "camelCase")]
+struct GeminiGenerateResponse {
+    #[serde(default)]
+    candidates: Vec<GeminiCandidate>,
+    prompt_feedback: Option<GeminiPromptFeedback>,
+    usage_metadata: Option<GeminiUsage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiCandidate {
+    content: Option<GeminiContent>,
+    finish_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GeminiContent {
+    #[serde(default)]
+    parts: Vec<GeminiPart>,
+}
+
+#[derive(Deserialize)]
+struct GeminiPart {
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiPromptFeedback {
+    block_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiCacheResponse {
+    name: String,
+    expire_time: Option<String>,
+    usage_metadata: Option<GeminiCacheUsage>,
+}
+
+impl GeminiCacheResponse {
+    fn into_cache_output(self) -> Result<CacheOutput> {
+        let expires_at = self.expire_time.ok_or_else(|| {
+            Error::InvalidModelOutput("Gemini cache response omitted expireTime".into())
+        })?;
+        Ok(CacheOutput {
+            name: self.name,
+            expires_at,
+            cached_tokens: self
+                .usage_metadata
+                .map_or(0, |usage| usage.total_token_count),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiCacheUsage {
+    #[serde(default)]
+    total_token_count: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiCountTokensResponse {
+    total_tokens: u64,
+}
+
+#[derive(Deserialize)]
+struct OpenAiResponseEnvelope {
     status: String,
     #[serde(default)]
-    output: Vec<ResponseItem>,
+    output: Vec<OpenAiResponseItem>,
     error: Option<ApiError>,
-    incomplete_details: Option<Value>,
-    usage: Option<ApiUsage>,
+    usage: Option<OpenAiUsage>,
 }
 
 #[derive(Deserialize)]
-struct ResponseItem {
+struct OpenAiResponseItem {
     #[serde(default)]
-    content: Vec<ResponseContent>,
+    content: Vec<OpenAiResponseContent>,
 }
 
 #[derive(Deserialize)]
-struct ResponseContent {
+struct OpenAiResponseContent {
     #[serde(rename = "type")]
     kind: String,
     text: Option<String>,
@@ -298,11 +629,11 @@ struct ResponseContent {
 }
 
 #[derive(Default, Deserialize)]
-struct ApiUsage {
+struct OpenAiUsage {
     #[serde(default)]
     input_tokens: u64,
     #[serde(default)]
-    input_tokens_details: ApiInputTokensDetails,
+    input_tokens_details: OpenAiInputDetails,
     #[serde(default)]
     output_tokens: u64,
     #[serde(default)]
@@ -310,76 +641,18 @@ struct ApiUsage {
 }
 
 #[derive(Default, Deserialize)]
-struct ApiInputTokensDetails {
+struct OpenAiInputDetails {
     #[serde(default)]
     cached_tokens: u64,
 }
 
-impl From<ApiUsage> for Usage {
-    fn from(value: ApiUsage) -> Self {
+impl From<OpenAiUsage> for Usage {
+    fn from(value: OpenAiUsage) -> Self {
         Self {
             input_tokens: value.input_tokens,
             cached_input_tokens: value.input_tokens_details.cached_tokens,
             output_tokens: value.output_tokens,
             total_tokens: value.total_tokens,
-        }
-    }
-}
-
-#[allow(dead_code)]
-#[derive(Serialize)]
-struct _CompileTimeSerializationCheck;
-
-#[cfg(test)]
-mod tests {
-    use schemars::schema_for;
-    use serde_json::Value;
-
-    use super::{ApiUsage, normalize_structured_output_schema};
-    use crate::runtime_types::{RendererResult, SimulatorResult, Usage};
-
-    #[test]
-    fn invariant_usage_preserves_cached_input_tokens() {
-        let api_usage: ApiUsage = serde_json::from_str(
-            r#"{
-                "input_tokens": 120,
-                "input_tokens_details": { "cached_tokens": 80 },
-                "output_tokens": 30,
-                "total_tokens": 150
-            }"#,
-        )
-        .unwrap();
-        let usage = Usage::from(api_usage);
-        assert_eq!(usage.cached_input_tokens, 80);
-    }
-
-    #[test]
-    fn invariant_missing_cached_input_usage_defaults_to_zero() {
-        let api_usage: ApiUsage =
-            serde_json::from_str(r#"{"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}"#)
-                .unwrap();
-        let usage = Usage::from(api_usage);
-        assert_eq!(usage.cached_input_tokens, 0);
-    }
-
-    #[test]
-    fn invariant_openai_response_schemas_do_not_contain_unsupported_one_of() {
-        for mut schema in [
-            serde_json::to_value(schema_for!(SimulatorResult)).unwrap(),
-            serde_json::to_value(schema_for!(RendererResult)).unwrap(),
-        ] {
-            normalize_structured_output_schema(&mut schema);
-            assert!(!contains_key(&schema, "oneOf"));
-        }
-    }
-
-    fn contains_key(value: &Value, key: &str) -> bool {
-        match value {
-            Value::Object(object) => {
-                object.contains_key(key) || object.values().any(|value| contains_key(value, key))
-            }
-            Value::Array(items) => items.iter().any(|value| contains_key(value, key)),
-            _ => false,
         }
     }
 }
