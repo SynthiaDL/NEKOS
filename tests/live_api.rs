@@ -1,4 +1,4 @@
-use std::{env, path::Path};
+use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
     model_client::{CorrectorClient, GeminiWriterClient, OpenAiCorrectorClient},
@@ -31,12 +31,19 @@ async fn live_corrector_writer_turn() {
         &env::var("NEKOS_PROMPT_CONFIG").unwrap_or_else(|_| "prompts.toml".into()),
     ))
     .unwrap();
-    let writer = GeminiWriterClient::new(
+    let bind_address = env::var("NEKOS_GEMINI_BIND_ADDRESS")
+        .ok()
+        .map(|value| value.parse::<IpAddr>())
+        .transpose()
+        .unwrap();
+    let writer = GeminiWriterClient::new_with_network(
         required("GEMINI_API_KEY"),
         &env::var("NEKOS_GEMINI_API_BASE")
             .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into()),
         &required("NEKOS_WRITER_MODEL"),
         3,
+        env::var("NEKOS_GEMINI_PROXY").ok().as_deref(),
+        bind_address,
     )
     .unwrap();
     let corrector = live_corrector(&prompts);

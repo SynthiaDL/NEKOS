@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     io::{self, IsTerminal, Write},
+    net::IpAddr,
     path::{Path, PathBuf},
 };
 
@@ -46,6 +47,10 @@ struct Args {
         default_value = "https://generativelanguage.googleapis.com/v1beta"
     )]
     gemini_api_base: String,
+    #[arg(long, env = "NEKOS_GEMINI_PROXY", hide_env_values = true)]
+    gemini_proxy: Option<String>,
+    #[arg(long, env = "NEKOS_GEMINI_BIND_ADDRESS")]
+    gemini_bind_address: Option<IpAddr>,
     #[arg(
         long,
         env = "NEKOS_OPENAI_API_BASE",
@@ -93,11 +98,13 @@ async fn main() -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let storage = Storage::open(&args.database).await?;
-    let writer = GeminiWriterClient::new(
+    let writer = GeminiWriterClient::new_with_network(
         args.gemini_api_key,
         &args.gemini_api_base,
         &args.writer_model,
         args.max_attempts,
+        args.gemini_proxy.as_deref(),
+        args.gemini_bind_address,
     )?;
     let corrector = OpenAiCorrectorClient::new(
         args.openai_api_key,

@@ -1,5 +1,6 @@
 use std::{
     future::Future,
+    net::IpAddr,
     time::{Duration, Instant},
 };
 
@@ -91,8 +92,29 @@ pub struct GeminiWriterClient {
 
 impl GeminiWriterClient {
     pub fn new(api_key: String, api_base: &str, model: &str, max_attempts: u32) -> Result<Self> {
+        Self::new_with_network(api_key, api_base, model, max_attempts, None, None)
+    }
+
+    pub fn new_with_proxy(
+        api_key: String,
+        api_base: &str,
+        model: &str,
+        max_attempts: u32,
+        proxy: Option<&str>,
+    ) -> Result<Self> {
+        Self::new_with_network(api_key, api_base, model, max_attempts, proxy, None)
+    }
+
+    pub fn new_with_network(
+        api_key: String,
+        api_base: &str,
+        model: &str,
+        max_attempts: u32,
+        proxy: Option<&str>,
+        bind_address: Option<IpAddr>,
+    ) -> Result<Self> {
         Ok(Self {
-            http: http_client()?,
+            http: http_client(proxy, bind_address)?,
             api_key: SecretString::from(api_key),
             api_base: api_base.trim_end_matches('/').to_owned(),
             model: model.trim_start_matches("models/").to_owned(),
@@ -324,7 +346,7 @@ impl OpenAiCorrectorClient {
         reasoning_effort: String,
     ) -> Result<Self> {
         Ok(Self {
-            http: http_client()?,
+            http: http_client(None, None)?,
             api_key: SecretString::from(api_key),
             api_base: api_base.trim_end_matches('/').to_owned(),
             model,
@@ -499,16 +521,22 @@ fn corrector_content(
     ])
 }
 
-fn http_client() -> Result<reqwest::Client> {
-    Ok(reqwest::Client::builder()
+fn http_client(proxy: Option<&str>, bind_address: Option<IpAddr>) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(120))
         .user_agent(concat!(
             env!("CARGO_PKG_NAME"),
             "/",
             env!("CARGO_PKG_VERSION")
-        ))
-        .build()?)
+        ));
+    if let Some(proxy) = proxy.map(str::trim).filter(|proxy| !proxy.is_empty()) {
+        builder = builder.proxy(reqwest::Proxy::all(proxy)?);
+    }
+    if let Some(bind_address) = bind_address {
+        builder = builder.local_address(bind_address);
+    }
+    Ok(builder.build()?)
 }
 
 async fn decode_api_response<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {

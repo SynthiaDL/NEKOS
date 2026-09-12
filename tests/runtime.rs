@@ -325,7 +325,7 @@ async fn cache_creation_failure_falls_back_to_inline_writer_context() {
         .await
         .unwrap();
     let writer = FakeWriter::successful(1).with_cache_failure("cache API unavailable");
-    let writes = writer.writes.clone();
+    let captured_inputs = writer.writes.clone();
     let runtime = Orchestrator::new(
         storage.clone(),
         writer,
@@ -339,10 +339,12 @@ async fn cache_creation_failure_falls_back_to_inline_writer_context() {
         .unwrap();
 
     assert_eq!(turn.narrative, "巧克力：主人，欢迎回来！");
-    let writes = writes.lock().unwrap();
-    assert!(writes[0].contains("## 主控人物"));
-    assert!(writes[0].contains("## 已提交对话记录"));
-    assert!(writes[0].contains("## 本轮用户输入"));
+    {
+        let inputs = captured_inputs.lock().unwrap();
+        assert!(inputs[0].contains("## 主控人物"));
+        assert!(inputs[0].contains("## 已提交对话记录"));
+        assert!(inputs[0].contains("## 本轮用户输入"));
+    }
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     let stages = storage.stages(&attempt.id).await.unwrap();
     assert!(stages.iter().any(|stage| stage.stage == "cache_fallback"));

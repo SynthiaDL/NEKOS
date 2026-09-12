@@ -76,6 +76,10 @@ cargo test --test live_api live_corrector_reuses_cache_between_audit_and_verific
 
 Set `NEKOS_EVAL_INPUT` to replace its default sample. The harness reads the same `.env` and `prompts.toml` as the CLI and prints stage-level usage without printing credentials.
 
+To route only Gemini traffic through a different egress IP, set `NEKOS_GEMINI_PROXY` to an HTTP(S) proxy URL or a SOCKS URL such as `socks5h://127.0.0.1:1080`. Writer generation, Gemini token counting, and Gemini explicit-cache calls use this proxy; OpenAI Corrector calls remain direct. Prefer `socks5h://` when using SOCKS so DNS resolution also occurs through the proxy. Proxy URLs may contain credentials, so keep them in `.env` rather than command history.
+
+On a DigitalOcean Droplet with an assigned Reserved IPv4, Gemini can use that egress without changing the machine's default route. Set `NEKOS_GEMINI_BIND_ADDRESS` to the Droplet's anchor IPv4 address (not the public Reserved IP), for example `10.17.0.5`. DigitalOcean translates traffic sourced from the anchor address to the assigned Reserved IP. This setting applies only to Gemini requests and can be combined with, though normally used instead of, `NEKOS_GEMINI_PROXY`.
+
 ## Verify
 
 ```shell

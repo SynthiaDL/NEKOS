@@ -463,6 +463,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .await
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn ensure_writer_cache(
         &self,
         context: &ContextDraft,
