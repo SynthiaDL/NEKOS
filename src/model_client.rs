@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use crate::{
     Error, Result,
     runtime_types::{
-        AuditResult, TurnDraft, Usage, VerificationResult, WriterResult, WriterResultWithOptions,
+        AuditResult, DirectorResult, TurnDraft, Usage, VerificationResult, WriterResult,
+        WriterResultWithOptions,
     },
 };
 
@@ -80,6 +81,27 @@ pub trait CorrectorClient: Send + Sync {
         input: &str,
         cache_key: &str,
     ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send;
+    fn direct(
+        &self,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
+        cache_key: &str,
+    ) -> impl Future<Output = Result<ModelOutput<DirectorResult>>> + Send {
+        let _ = (
+            cache_prefix,
+            anchored_history,
+            shared_input,
+            input,
+            cache_key,
+        );
+        std::future::ready(Ok(ModelOutput {
+            value: DirectorResult::no_roll("director client is disabled"),
+            usage: Usage::ZERO,
+            metrics: ModelMetrics::default(),
+        }))
+    }
 }
 
 pub struct GeminiWriterClient {
@@ -91,20 +113,6 @@ pub struct GeminiWriterClient {
 }
 
 impl GeminiWriterClient {
-    pub fn new(api_key: String, api_base: &str, model: &str, max_attempts: u32) -> Result<Self> {
-        Self::new_with_network(api_key, api_base, model, max_attempts, None, None)
-    }
-
-    pub fn new_with_proxy(
-        api_key: String,
-        api_base: &str,
-        model: &str,
-        max_attempts: u32,
-        proxy: Option<&str>,
-    ) -> Result<Self> {
-        Self::new_with_network(api_key, api_base, model, max_attempts, proxy, None)
-    }
-
     pub fn new_with_network(
         api_key: String,
         api_base: &str,
@@ -319,6 +327,7 @@ pub struct OpenAiCorrectorClient {
     model: String,
     max_attempts: u32,
     instructions: String,
+    director_instructions: Option<String>,
     reasoning_effort: String,
 }
 
@@ -352,12 +361,21 @@ impl OpenAiCorrectorClient {
             model,
             max_attempts: max_attempts.max(1),
             instructions,
+            director_instructions: None,
             reasoning_effort,
         })
     }
 
+    #[must_use]
+    pub fn with_director_instructions(mut self, instructions: String) -> Self {
+        self.director_instructions = Some(instructions);
+        self
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn structured<T>(
         &self,
+        instructions: &str,
         cache_prefix: &str,
         anchored_history: &str,
         shared_input: &str,
@@ -372,7 +390,7 @@ impl OpenAiCorrectorClient {
         normalize_schema(&mut schema);
         let body = json!({
             "model": self.model,
-            "instructions": self.instructions,
+            "instructions": instructions,
             "input": [{
                 "role": "user",
                 "content": corrector_content(cache_prefix, anchored_history, shared_input, input)
@@ -440,6 +458,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
     ) -> Result<ModelOutput<AuditResult>> {
         let output = self
             .structured::<CorrectorWireResult>(
+                &self.instructions,
                 cache_prefix,
                 anchored_history,
                 shared_input,
@@ -472,6 +491,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
     ) -> Result<ModelOutput<VerificationResult>> {
         let output = self
             .structured::<CorrectorWireResult>(
+                &self.instructions,
                 cache_prefix,
                 anchored_history,
                 shared_input,
@@ -492,6 +512,31 @@ impl CorrectorClient for OpenAiCorrectorClient {
             usage: output.usage,
             metrics: output.metrics,
         })
+    }
+
+    async fn direct(
+        &self,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
+        cache_key: &str,
+    ) -> Result<ModelOutput<DirectorResult>> {
+        let instructions = self.director_instructions.as_deref().ok_or_else(|| {
+            Error::InvalidPromptConfig(
+                "director is enabled but no instructions were configured".into(),
+            )
+        })?;
+        self.structured::<DirectorResult>(
+            instructions,
+            cache_prefix,
+            anchored_history,
+            shared_input,
+            input,
+            cache_key,
+            "director_result",
+        )
+        .await
     }
 }
 

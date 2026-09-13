@@ -6,8 +6,9 @@ use uuid::Uuid;
 use crate::{
     Error, Result,
     runtime_types::{
-        ArchivedTurn, CompletedTurn, ContextDraft, GenerationAttempt, GenerationStage,
-        NarrativeOutput, PendingTurn, Scene, Session, SuggestedOption, TranscriptTurn, WriterCache,
+        ArchivedTurn, CompletedTurn, ContextDraft, DirectorDecision, DirectorFact, DirectorKind,
+        DirectorResult, DirectorVisibility, GenerationAttempt, GenerationStage, NarrativeOutput,
+        PendingTurn, Scene, Session, SuggestedOption, TranscriptTurn, WriterCache,
     },
     scene_file::SceneFile,
 };
@@ -54,12 +55,13 @@ impl Storage {
                          id TEXT PRIMARY KEY,
                          session_id TEXT NOT NULL REFERENCES sessions(id),
                          parent_turn_id TEXT REFERENCES turns(id),
-                         request_id TEXT NOT NULL UNIQUE,
+                         request_id TEXT NOT NULL,
                          turn_sequence INTEGER NOT NULL CHECK (turn_sequence > 0),
                          user_input TEXT NOT NULL,
                          end_time TEXT NOT NULL,
                          usage_json TEXT NOT NULL,
                          created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                         UNIQUE(session_id, request_id),
                          UNIQUE(session_id, turn_sequence)
                      );
                      CREATE TABLE IF NOT EXISTS session_last_turns (
@@ -75,10 +77,6 @@ impl Storage {
                          session_id TEXT PRIMARY KEY REFERENCES sessions(id),
                          natural_language_text TEXT NOT NULL,
                          updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-                     );
-                     CREATE TABLE IF NOT EXISTS config (
-                         key TEXT PRIMARY KEY,
-                         value TEXT NOT NULL
                      );
                      CREATE TABLE IF NOT EXISTS generation_attempts (
                          id TEXT PRIMARY KEY,
@@ -114,12 +112,28 @@ impl Storage {
                          cache_name TEXT NOT NULL UNIQUE,
                          expires_at TEXT NOT NULL,
                          cached_tokens INTEGER NOT NULL,
+                         created_at INTEGER NOT NULL DEFAULT (unixepoch())
+                     );
+                     CREATE TABLE IF NOT EXISTS director_decisions (
+                         id TEXT PRIMARY KEY,
+                         session_id TEXT NOT NULL REFERENCES sessions(id),
+                         request_id TEXT NOT NULL,
+                         attempt_id TEXT NOT NULL REFERENCES generation_attempts(id),
+                         linked_turn_id TEXT REFERENCES turns(id),
+                         result_json TEXT NOT NULL,
+                         raw_roll INTEGER,
+                         selected_option_id TEXT,
+                         selected_fact TEXT,
+                         kind TEXT NOT NULL,
+                         visibility TEXT NOT NULL,
+                         reveal_condition TEXT NOT NULL,
                          created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                         last_used_at INTEGER NOT NULL DEFAULT (unixepoch())
+                         UNIQUE(session_id, request_id)
                      );
                      CREATE INDEX IF NOT EXISTS idx_turns_parent ON turns(parent_turn_id);",
                 )?;
                 migrate_legacy_columns(db)?;
+                migrate_request_id_scope(db)?;
                 migrate_generation_stage_metrics(db)?;
                 migrate_legacy_scene_context(db)?;
                 migrate_legacy_session_times(db)?;
@@ -321,8 +335,19 @@ impl Storage {
 
     pub async fn load_context(&self, session_id: &str) -> Result<ContextDraft> {
         let session = self.get_session(session_id).await?;
-        let transcript = self.transcript(session_id).await?;
+        let transcript = self
+            .transcript_from_last(session.last_turn_id.clone())
+            .await?
+            .into_iter()
+            .map(|(turn, narrative)| TranscriptTurn {
+                turn,
+                narrative: narrative.narrative,
+            })
+            .collect::<Vec<_>>();
         let character_canon = self.character_canon(session_id).await?;
+        let director_facts = self
+            .director_facts_from_last(session.last_turn_id.clone())
+            .await?;
         let scene_context = match &session.scene_id {
             Some(scene_id) => self.scene_context(scene_id).await?,
             None => String::new(),
@@ -337,19 +362,24 @@ impl Storage {
             scene_context,
             transcript,
             character_canon,
+            director_facts,
         })
     }
 
-    pub async fn completed_by_request(&self, request_id: &str) -> Result<Option<CompletedTurn>> {
-        let request_id = request_id.to_owned();
+    pub async fn completed_by_request(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<Option<CompletedTurn>> {
+        let values = (session_id.to_owned(), request_id.to_owned());
         let raw = self
             .connection
             .call(move |db| {
                 db.query_row(
                     "SELECT t.id, t.request_id, n.natural_language_text, n.options_json, t.end_time
                      FROM turns t JOIN narrative_outputs n ON n.turn_id = t.id
-                     WHERE t.request_id = ?1",
-                    [&request_id],
+                     WHERE t.session_id = ?1 AND t.request_id = ?2",
+                    rusqlite::params![values.0, values.1],
                     |row| {
                         Ok((
                             row.get::<_, String>(0)?,
@@ -432,6 +462,22 @@ impl Storage {
         Ok(())
     }
 
+    async fn mark_attempt_duplicate(&self, attempt_id: &str, turn_id: &str) -> Result<()> {
+        let values = (attempt_id.to_owned(), turn_id.to_owned());
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE generation_attempts
+                     SET status = 'duplicate', linked_turn_id = ?2, finished_at = unixepoch()
+                     WHERE id = ?1",
+                    rusqlite::params![values.0, values.1],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
     pub async fn attempts(&self, session_id: &str) -> Result<Vec<GenerationAttempt>> {
         let session_id = session_id.to_owned();
         Ok(self
@@ -503,6 +549,163 @@ impl Storage {
             .collect()
     }
 
+    pub async fn save_or_get_director_decision(
+        &self,
+        decision: DirectorDecision,
+    ) -> Result<DirectorDecision> {
+        let result_json = serde_json::to_string(&decision.result)?;
+        let kind = director_kind_name(&decision.result.kind).to_owned();
+        let visibility = director_visibility_name(&decision.result.visibility).to_owned();
+        let values = (
+            decision.id,
+            decision.session_id.clone(),
+            decision.request_id.clone(),
+            decision.attempt_id,
+            result_json,
+            decision.raw_roll.map(i64::from),
+            decision.selected_option_id,
+            decision.selected_fact,
+            kind,
+            visibility,
+            decision.result.reveal_condition,
+        );
+        let stored = self
+            .connection
+            .call(move |db| {
+                db.execute(
+                    "INSERT OR IGNORE INTO director_decisions
+                     (id, session_id, request_id, attempt_id, result_json, raw_roll,
+                      selected_option_id, selected_fact, kind, visibility, reveal_condition)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    rusqlite::params![
+                        values.0, values.1, values.2, values.3, values.4, values.5, values.6,
+                        values.7, values.8, values.9, values.10
+                    ],
+                )?;
+                director_decision_query(db, &values.1, &values.2)
+            })
+            .await?;
+        Ok(stored)
+    }
+
+    pub async fn director_decision(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<Option<DirectorDecision>> {
+        let values = (session_id.to_owned(), request_id.to_owned());
+        Ok(self
+            .connection
+            .call(move |db| director_decision_query(db, &values.0, &values.1).optional())
+            .await?)
+    }
+
+    pub async fn latest_director_decision(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<DirectorDecision>> {
+        let session_id = session_id.to_owned();
+        let raw = self
+            .connection
+            .call(move |db| {
+                db.query_row(
+                    "SELECT id, session_id, request_id, attempt_id, linked_turn_id, result_json,
+                            raw_roll, selected_option_id, selected_fact
+                     FROM director_decisions WHERE session_id = ?1
+                     ORDER BY created_at DESC, id DESC LIMIT 1",
+                    [session_id],
+                    director_decision_from_row,
+                )
+                .optional()
+            })
+            .await?;
+        Ok(raw)
+    }
+
+    pub async fn ambient_check_due(&self, session_id: &str, interval: usize) -> Result<bool> {
+        let turns = self.turns_since_last_ambient_roll(session_id).await?;
+        Ok(turns.unwrap_or(0) >= u64::try_from(interval).unwrap_or(u64::MAX))
+    }
+
+    pub async fn turns_since_last_ambient_roll(&self, session_id: &str) -> Result<Option<u64>> {
+        let session = self.get_session(session_id).await?;
+        let Some(last_turn_id) = session.last_turn_id else {
+            return Ok(None);
+        };
+        let (current, last_ambient) = self
+            .connection
+            .call(move |db| {
+                db.query_row(
+                    "WITH RECURSIVE chain(id, parent_turn_id, turn_sequence) AS (
+                         SELECT id, parent_turn_id, turn_sequence FROM turns WHERE id = ?1
+                         UNION ALL
+                         SELECT t.id, t.parent_turn_id, t.turn_sequence
+                         FROM turns t JOIN chain c ON c.parent_turn_id = t.id
+                     )
+                     SELECT COALESCE(MAX(c.turn_sequence), 0),
+                            MAX(CASE WHEN d.kind = 'ambient_event' THEN c.turn_sequence END)
+                     FROM chain c LEFT JOIN director_decisions d ON d.linked_turn_id = c.id",
+                    [last_turn_id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
+                )
+            })
+            .await?;
+        Ok(Some(
+            u64::try_from(current.saturating_sub(last_ambient.unwrap_or(0))).unwrap_or(0),
+        ))
+    }
+
+    async fn director_facts_from_last(
+        &self,
+        last_turn_id: Option<String>,
+    ) -> Result<Vec<DirectorFact>> {
+        let Some(last_turn_id) = last_turn_id else {
+            return Ok(Vec::new());
+        };
+        let rows = self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "WITH RECURSIVE chain(id, parent_turn_id, turn_sequence) AS (
+                         SELECT id, parent_turn_id, turn_sequence FROM turns WHERE id = ?1
+                         UNION ALL
+                         SELECT t.id, t.parent_turn_id, t.turn_sequence
+                         FROM turns t JOIN chain c ON c.parent_turn_id = t.id
+                     )
+                     SELECT d.id, d.linked_turn_id, d.result_json, d.selected_fact
+                     FROM chain c JOIN director_decisions d ON d.linked_turn_id = c.id
+                     WHERE d.selected_fact IS NOT NULL
+                       AND d.selected_option_id <> 'no_material_change'
+                     ORDER BY c.turn_sequence",
+                )?;
+                statement
+                    .query_map([last_turn_id], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                let result: DirectorResult = serde_json::from_str(&row.2)?;
+                Ok(DirectorFact {
+                    decision_id: row.0,
+                    turn_id: row.1,
+                    kind: result.kind,
+                    question: result.question,
+                    fact: row.3,
+                    visibility: result.visibility,
+                    reveal_condition: result.reveal_condition,
+                })
+            })
+            .collect()
+    }
+
     pub async fn latest_writer_cache(
         &self,
         session_id: &str,
@@ -551,7 +754,7 @@ impl Storage {
             .call(move |db| {
                 db.execute(
                     "UPDATE writer_caches
-                 SET expires_at = ?2, cached_tokens = ?3, last_used_at = unixepoch()
+                 SET expires_at = ?2, cached_tokens = ?3
                  WHERE cache_name = ?1",
                     rusqlite::params![
                         cache.cache_name,
@@ -577,6 +780,8 @@ impl Storage {
             end_time: pending.end_time.clone(),
         };
         let request_id = pending.request_id.clone();
+        let session_id = pending.session_id.clone();
+        let attempt_id = pending.attempt_id.clone();
         let result = self
             .connection
             .call(move |db| {
@@ -587,7 +792,7 @@ impl Storage {
                     |row| row.get::<_, Option<String>>(0),
                 )?;
                 if current_last != expected_parent {
-                    return Err(rusqlite::Error::InvalidQuery);
+                    return Ok(false);
                 }
                 tx.execute(
                     "INSERT INTO turns
@@ -619,16 +824,39 @@ impl Storage {
                      WHERE id = ?1",
                     rusqlite::params![pending.attempt_id, pending.turn_id],
                 )?;
+                tx.execute(
+                    "UPDATE director_decisions SET linked_turn_id = ?3
+                     WHERE session_id = ?1 AND request_id = ?2",
+                    rusqlite::params![
+                        pending.session_id,
+                        pending.request_id,
+                        pending.turn_id
+                    ],
+                )?;
                 tx.commit()?;
-                Ok(())
+                Ok(true)
             })
             .await;
         match result {
-            Ok(()) => Ok(completed),
-            Err(error) if is_unique_request_error(&error) => self
-                .completed_by_request(&request_id)
-                .await?
-                .ok_or(error.into()),
+            Ok(true) => Ok(completed),
+            Ok(false) => {
+                if let Some(existing) = self.completed_by_request(&session_id, &request_id).await? {
+                    self.mark_attempt_duplicate(&attempt_id, &existing.turn_id)
+                        .await?;
+                    Ok(existing)
+                } else {
+                    Err(Error::ConcurrentTurnConflict)
+                }
+            }
+            Err(error) if is_unique_request_error(&error) => {
+                let existing = self
+                    .completed_by_request(&session_id, &request_id)
+                    .await?
+                    .ok_or(error)?;
+                self.mark_attempt_duplicate(&attempt_id, &existing.turn_id)
+                    .await?;
+                Ok(existing)
+            }
             Err(error) => Err(error.into()),
         }
     }
@@ -717,44 +945,21 @@ impl Storage {
     }
 
     pub async fn narratives(&self, session_id: &str) -> Result<Vec<NarrativeOutput>> {
-        let history = self.history(session_id).await?;
-        let ids = history.into_iter().map(|turn| turn.id).collect::<Vec<_>>();
+        let session = self.get_session(session_id).await?;
         Ok(self
-            .connection
-            .call(move |db| {
-                let mut output = Vec::with_capacity(ids.len());
-                for id in ids {
-                    output.push(db.query_row(
-                        "SELECT natural_language_text, options_json FROM narrative_outputs WHERE turn_id = ?1",
-                        [&id],
-                        |row| {
-                            let options_json = row.get::<_, String>(1)?;
-                            let options = serde_json::from_str(&options_json).map_err(|error| {
-                                rusqlite::Error::FromSqlConversionFailure(
-                                    options_json.len(),
-                                    rusqlite::types::Type::Text,
-                                    Box::new(error),
-                                )
-                            })?;
-                            Ok(NarrativeOutput {
-                                turn_id: id.clone(),
-                                narrative: row.get(0)?,
-                                options,
-                            })
-                        },
-                    )?);
-                }
-                Ok(output)
-            })
-            .await?)
+            .transcript_from_last(session.last_turn_id)
+            .await?
+            .into_iter()
+            .map(|(_, narrative)| narrative)
+            .collect())
     }
 
     pub async fn transcript(&self, session_id: &str) -> Result<Vec<TranscriptTurn>> {
-        let turns = self.history(session_id).await?;
-        let narratives = self.narratives(session_id).await?;
-        Ok(turns
+        let session = self.get_session(session_id).await?;
+        Ok(self
+            .transcript_from_last(session.last_turn_id)
+            .await?
             .into_iter()
-            .zip(narratives)
             .map(|(turn, narrative)| TranscriptTurn {
                 turn,
                 narrative: narrative.narrative,
@@ -821,11 +1026,78 @@ impl Storage {
     }
 
     pub async fn last_options(&self, session_id: &str) -> Result<Vec<SuggestedOption>> {
-        Ok(self
-            .narratives(session_id)
-            .await?
-            .pop()
-            .map_or_else(Vec::new, |output| output.options))
+        let session_id = session_id.to_owned();
+        let options_json = self
+            .connection
+            .call(move |db| {
+                db.query_row(
+                    "SELECT n.options_json
+                     FROM session_last_turns h
+                     JOIN narrative_outputs n ON n.turn_id = h.last_turn_id
+                     WHERE h.session_id = ?1",
+                    [&session_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+            })
+            .await?;
+        options_json.map_or_else(|| Ok(Vec::new()), |json| Ok(serde_json::from_str(&json)?))
+    }
+
+    async fn transcript_from_last(
+        &self,
+        last_turn_id: Option<String>,
+    ) -> Result<Vec<(ArchivedTurn, NarrativeOutput)>> {
+        let Some(last_turn_id) = last_turn_id else {
+            return Ok(Vec::new());
+        };
+        let rows = self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "WITH RECURSIVE chain(
+                         id, session_id, parent_turn_id, request_id, turn_sequence,
+                         user_input, end_time
+                     ) AS (
+                         SELECT id, session_id, parent_turn_id, request_id, turn_sequence,
+                                user_input, end_time
+                         FROM turns WHERE id = ?1
+                         UNION ALL
+                         SELECT t.id, t.session_id, t.parent_turn_id, t.request_id,
+                                t.turn_sequence, t.user_input, t.end_time
+                         FROM turns t JOIN chain c ON c.parent_turn_id = t.id
+                     )
+                     SELECT c.id, c.session_id, c.parent_turn_id, c.request_id,
+                            c.turn_sequence, c.user_input, c.end_time,
+                            n.natural_language_text, n.options_json
+                     FROM chain c
+                     JOIN narrative_outputs n ON n.turn_id = c.id
+                     ORDER BY c.turn_sequence",
+                )?;
+                statement
+                    .query_map([last_turn_id], |row| {
+                        let options_json = row.get::<_, String>(8)?;
+                        Ok((
+                            ArchivedTurn {
+                                id: row.get(0)?,
+                                session_id: row.get(1)?,
+                                parent_turn_id: row.get(2)?,
+                                request_id: row.get(3)?,
+                                turn_sequence: row.get::<_, i64>(4)? as u64,
+                                user_input: row.get(5)?,
+                                end_time: row.get(6)?,
+                            },
+                            NarrativeOutput {
+                                turn_id: row.get(0)?,
+                                narrative: row.get(7)?,
+                                options: deserialize_options(&options_json)?,
+                            },
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await?;
+        Ok(rows)
     }
 
     async fn character_canon(&self, session_id: &str) -> Result<String> {
@@ -902,6 +1174,52 @@ fn migrate_legacy_columns(db: &rusqlite::Connection) -> rusqlite::Result<()> {
             [],
         )?;
     }
+    Ok(())
+}
+
+fn migrate_request_id_scope(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let create_sql: String = db.query_row(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'turns'",
+        [],
+        |row| row.get(0),
+    )?;
+    let normalized = create_sql
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    if !normalized.contains("request_id text not null unique") {
+        return Ok(());
+    }
+
+    db.execute_batch(
+        "PRAGMA foreign_keys = OFF;
+         BEGIN IMMEDIATE;
+         CREATE TABLE turns_new (
+             id TEXT PRIMARY KEY,
+             session_id TEXT NOT NULL REFERENCES sessions(id),
+             parent_turn_id TEXT REFERENCES turns_new(id),
+             request_id TEXT NOT NULL,
+             turn_sequence INTEGER NOT NULL CHECK (turn_sequence > 0),
+             user_input TEXT NOT NULL,
+             end_time TEXT NOT NULL,
+             usage_json TEXT NOT NULL,
+             created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+             UNIQUE(session_id, request_id),
+             UNIQUE(session_id, turn_sequence)
+         );
+         INSERT INTO turns_new
+             (id, session_id, parent_turn_id, request_id, turn_sequence, user_input,
+              end_time, usage_json, created_at)
+         SELECT id, session_id, parent_turn_id, request_id, turn_sequence, user_input,
+                end_time, usage_json, created_at
+         FROM turns;
+         DROP TABLE turns;
+         ALTER TABLE turns_new RENAME TO turns;
+         CREATE INDEX idx_turns_parent ON turns(parent_turn_id);
+         COMMIT;
+         PRAGMA foreign_keys = ON;",
+    )?;
     Ok(())
 }
 
@@ -1056,6 +1374,71 @@ fn completed_from_raw(raw: (String, String, String, String, String)) -> Result<C
         narrative: raw.2,
         options: serde_json::from_str(&raw.3)?,
         end_time: raw.4,
+    })
+}
+
+fn director_decision_query(
+    db: &rusqlite::Connection,
+    session_id: &str,
+    request_id: &str,
+) -> rusqlite::Result<DirectorDecision> {
+    db.query_row(
+        "SELECT id, session_id, request_id, attempt_id, linked_turn_id, result_json,
+                raw_roll, selected_option_id, selected_fact
+         FROM director_decisions WHERE session_id = ?1 AND request_id = ?2",
+        rusqlite::params![session_id, request_id],
+        director_decision_from_row,
+    )
+}
+
+fn director_decision_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DirectorDecision> {
+    let result_json = row.get::<_, String>(5)?;
+    let result = serde_json::from_str(&result_json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            result_json.len(),
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })?;
+    Ok(DirectorDecision {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        request_id: row.get(2)?,
+        attempt_id: row.get(3)?,
+        linked_turn_id: row.get(4)?,
+        result,
+        raw_roll: row.get::<_, Option<i64>>(6)?.map(|value| value as u32),
+        selected_option_id: row.get(7)?,
+        selected_fact: row.get(8)?,
+    })
+}
+
+fn director_kind_name(kind: &DirectorKind) -> &'static str {
+    match kind {
+        DirectorKind::None => "none",
+        DirectorKind::RandomMechanism => "random_mechanism",
+        DirectorKind::ActionResolution => "action_resolution",
+        DirectorKind::HiddenFact => "hidden_fact",
+        DirectorKind::BehaviorChoice => "behavior_choice",
+        DirectorKind::AmbientEvent => "ambient_event",
+    }
+}
+
+fn director_visibility_name(visibility: &DirectorVisibility) -> &'static str {
+    match visibility {
+        DirectorVisibility::None => "none",
+        DirectorVisibility::PublicImmediately => "public_immediately",
+        DirectorVisibility::HiddenUntilReveal => "hidden_until_reveal",
+    }
+}
+
+fn deserialize_options(json: &str) -> rusqlite::Result<Vec<SuggestedOption>> {
+    serde_json::from_str(json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            json.len(),
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
     })
 }
 

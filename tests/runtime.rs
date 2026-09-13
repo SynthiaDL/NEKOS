@@ -11,8 +11,11 @@ use nekos::{
     Error, Result,
     model_client::{CacheOutput, CorrectorClient, ModelMetrics, ModelOutput, WriterClient},
     orchestrator::Orchestrator,
-    prompt_config::{AuditPrompt, CorrectorPrompt, PromptConfig, WriterPrompt},
-    runtime_types::{AuditResult, TurnDraft, Usage, VerificationResult},
+    prompt_config::{AuditPrompt, CorrectorPrompt, DirectorPrompt, PromptConfig, WriterPrompt},
+    runtime_types::{
+        AuditResult, DirectorKind, DirectorOption, DirectorOptionFamily, DirectorOutcome,
+        DirectorResult, DirectorVisibility, TurnDraft, Usage, VerificationResult,
+    },
     scene_file::SceneFile,
     storage::Storage,
 };
@@ -199,6 +202,88 @@ impl CorrectorClient for FakeCorrector {
     }
 }
 
+#[derive(Clone)]
+struct FakeDirectorCorrector {
+    audits: Arc<Mutex<VecDeque<Result<AuditResult>>>>,
+    audit_inputs: Arc<Mutex<Vec<String>>>,
+    director: Arc<Mutex<VecDeque<Result<DirectorResult>>>>,
+    director_inputs: Arc<Mutex<Vec<String>>>,
+    verification: Arc<Mutex<VecDeque<Result<VerificationResult>>>>,
+    verification_inputs: Arc<Mutex<Vec<String>>>,
+}
+
+impl CorrectorClient for FakeDirectorCorrector {
+    fn model_name(&self) -> &'static str {
+        "fake-director-corrector"
+    }
+
+    fn audit(
+        &self,
+        _: &str,
+        _: &str,
+        shared_input: &str,
+        _: &str,
+        _: &str,
+    ) -> impl Future<Output = Result<ModelOutput<AuditResult>>> + Send {
+        let audits = self.audits.clone();
+        self.audit_inputs
+            .lock()
+            .unwrap()
+            .push(shared_input.to_owned());
+        async move {
+            audits
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("missing fake audit")
+                .map(output)
+        }
+    }
+
+    fn verify(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        input: &str,
+        _: &str,
+    ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send {
+        let verification = self.verification.clone();
+        self.verification_inputs
+            .lock()
+            .unwrap()
+            .push(input.to_owned());
+        async move {
+            verification
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("missing fake verification")
+                .map(output)
+        }
+    }
+
+    fn direct(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        input: &str,
+        _: &str,
+    ) -> impl Future<Output = Result<ModelOutput<DirectorResult>>> + Send {
+        let director = self.director.clone();
+        self.director_inputs.lock().unwrap().push(input.to_owned());
+        async move {
+            director
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("missing fake director result")
+                .map(output)
+        }
+    }
+}
+
 fn prompts() -> PromptConfig {
     PromptConfig {
         writer: WriterPrompt {
@@ -216,6 +301,12 @@ fn prompts() -> PromptConfig {
                 .collect(),
             sliding_window_turns: 5,
             verification: "verify".into(),
+        },
+        director: DirectorPrompt {
+            enabled: false,
+            instructions: String::new(),
+            ambient_check_every_turns: 3,
+            max_options: 5,
         },
     }
 }
@@ -237,6 +328,60 @@ fn draft(elapsed_minutes: u32, narrative: &str) -> TurnDraft {
         elapsed_minutes,
         narrative: narrative.into(),
         options: Vec::new(),
+    }
+}
+
+fn random_mechanism() -> DirectorResult {
+    DirectorResult {
+        outcome: DirectorOutcome::Roll,
+        kind: DirectorKind::RandomMechanism,
+        question: "小鸭抽签结果是什么".into(),
+        surface_fact: "两只小鸭正在水面漂浮".into(),
+        reveal_condition: "immediate".into(),
+        visibility: DirectorVisibility::PublicImmediately,
+        policy_basis: vec!["D6".into()],
+        reason: "抽签结果不应由 Writer 选择".into(),
+        options: vec![
+            DirectorOption {
+                id: "yellow_first".into(),
+                fact: "黄色小鸭是一号".into(),
+                family: DirectorOptionFamily::Ordinary,
+                weight: 50,
+            },
+            DirectorOption {
+                id: "pink_first".into(),
+                fact: "粉色小鸭是一号".into(),
+                family: DirectorOptionFamily::Ordinary,
+                weight: 50,
+            },
+        ],
+    }
+}
+
+fn behavior_choice() -> DirectorResult {
+    DirectorResult {
+        outcome: DirectorOutcome::Roll,
+        kind: DirectorKind::BehaviorChoice,
+        question: "时雨为第二天早餐做了哪种准备？".into(),
+        surface_fact: "剧情从夜间跳到了第二天清晨。".into(),
+        reveal_condition: "immediate".into(),
+        visibility: DirectorVisibility::PublicImmediately,
+        policy_basis: vec!["D6".into()],
+        reason: "两种选择都符合时雨的人格，但会形成不同早餐状态。".into(),
+        options: vec![
+            DirectorOption {
+                id: "prepared_dough".into(),
+                fact: "时雨昨晚准备了冷藏发酵的早餐面团。".into(),
+                family: DirectorOptionFamily::Ordinary,
+                weight: 50,
+            },
+            DirectorOption {
+                id: "simple_breakfast".into(),
+                fact: "时雨昨晚没有备餐，今早决定准备简单吐司。".into(),
+                family: DirectorOptionFamily::Ordinary,
+                weight: 50,
+            },
+        ],
     }
 }
 
@@ -385,6 +530,90 @@ async fn request_id_is_idempotent_and_committed_once() {
         .unwrap();
     assert_eq!(first, second);
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn request_id_is_scoped_to_session() {
+    let (_directory, storage) = database().await;
+    let first_session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let second_session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(2),
+        FakeCorrector::passing(2),
+        prompts(),
+    );
+
+    let first = runtime
+        .run_turn(&first_session.id, "first", Some("shared-request"))
+        .await
+        .unwrap();
+    let second = runtime
+        .run_turn(&second_session.id, "second", Some("shared-request"))
+        .await
+        .unwrap();
+
+    assert_ne!(first.turn_id, second.turn_id);
+    assert_eq!(storage.history(&first_session.id).await.unwrap().len(), 1);
+    assert_eq!(storage.history(&second_session.id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn legacy_global_request_id_constraint_is_migrated() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("world.sqlite3");
+    {
+        let database = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
+        database
+            .execute_batch(
+                "CREATE TABLE turns (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL REFERENCES sessions(id),
+                    parent_turn_id TEXT REFERENCES turns(id),
+                    request_id TEXT NOT NULL UNIQUE,
+                    turn_sequence INTEGER NOT NULL CHECK (turn_sequence > 0),
+                    user_input TEXT NOT NULL,
+                    end_time TEXT NOT NULL,
+                    usage_json TEXT NOT NULL,
+                    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                    UNIQUE(session_id, turn_sequence)
+                );",
+            )
+            .unwrap();
+    }
+    let storage = Storage::open(&path).await.unwrap();
+    let first_session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let second_session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(2),
+        FakeCorrector::passing(2),
+        prompts(),
+    );
+
+    runtime
+        .run_turn(&first_session.id, "first", Some("shared-request"))
+        .await
+        .unwrap();
+    runtime
+        .run_turn(&second_session.id, "second", Some("shared-request"))
+        .await
+        .unwrap();
+
+    assert_eq!(storage.history(&first_session.id).await.unwrap().len(), 1);
+    assert_eq!(storage.history(&second_session.id).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -546,6 +775,143 @@ async fn revision_is_written_once_and_verified_before_commit() {
 }
 
 #[tokio::test]
+async fn director_roll_is_persisted_and_forces_writer_revision() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "时雨把小鸭放进水里。")),
+        Ok(draft(1, "时雨公布了小鸭号码。")),
+    ]);
+    let write_inputs = writer.writes.clone();
+    let corrector = FakeDirectorCorrector {
+        audits: Arc::new(Mutex::new(VecDeque::from_iter((0..4).map(|_| {
+            Ok(AuditResult {
+                requires_revision: false,
+                review: "通过。".into(),
+            })
+        })))),
+        audit_inputs: Arc::new(Mutex::new(Vec::new())),
+        director: Arc::new(Mutex::new(VecDeque::from([Ok(random_mechanism())]))),
+        director_inputs: Arc::new(Mutex::new(Vec::new())),
+        verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
+            passed: true,
+            review: "通过。".into(),
+        })]))),
+        verification_inputs: Arc::new(Mutex::new(Vec::new())),
+    };
+    let mut config = prompts();
+    config.director.enabled = true;
+    config.director.instructions = "director".into();
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config);
+
+    let turn = runtime
+        .run_turn(&session.id, "嘉祥：开始抽签吧。", Some("director-roll"))
+        .await
+        .unwrap();
+
+    assert_eq!(turn.narrative, "时雨公布了小鸭号码。");
+    let decision = storage
+        .latest_director_decision(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        decision.linked_turn_id.as_deref(),
+        Some(turn.turn_id.as_str())
+    );
+    let selected = decision.selected_fact.clone().unwrap();
+    assert!(selected == "黄色小鸭是一号" || selected == "粉色小鸭是一号");
+    {
+        let inputs = write_inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 2);
+        assert!(inputs[1].contains("## [director]"));
+        assert!(inputs[1].contains(&selected));
+    }
+    let context = storage.load_context(&session.id).await.unwrap();
+    assert_eq!(context.director_facts.len(), 1);
+    assert_eq!(context.director_facts[0].fact, selected);
+    let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    assert!(stages.iter().any(|stage| stage.stage == "director_plan"));
+    assert!(stages.iter().any(|stage| stage.stage == "director_roll"));
+    assert!(stages.iter().any(|stage| stage.stage == "writer_revision"));
+}
+
+#[tokio::test]
+async fn semantic_behavior_choice_is_applied_and_persisted() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-06T21:30:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::new(vec![
+        Ok(draft(510, "第二天清晨，时雨正在准备早餐。")),
+        Ok(draft(510, "第二天清晨，抽中的早餐安排已经成立。")),
+    ]);
+    let write_inputs = writer.writes.clone();
+    let director_inputs = Arc::new(Mutex::new(Vec::new()));
+    let audit_inputs = Arc::new(Mutex::new(Vec::new()));
+    let verification_inputs = Arc::new(Mutex::new(Vec::new()));
+    let mut choice = behavior_choice();
+    choice.surface_fact = "时雨已经在私下确定早餐安排，但尚未向其他人说明。".into();
+    choice.reveal_condition = "时雨开始准备或说明早餐安排时".into();
+    choice.visibility = DirectorVisibility::HiddenUntilReveal;
+    let corrector = FakeDirectorCorrector {
+        audits: Arc::new(Mutex::new(VecDeque::from_iter((0..4).map(|_| {
+            Ok(AuditResult {
+                requires_revision: false,
+                review: "通过。".into(),
+            })
+        })))),
+        audit_inputs: audit_inputs.clone(),
+        director: Arc::new(Mutex::new(VecDeque::from([Ok(choice)]))),
+        director_inputs: director_inputs.clone(),
+        verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
+            passed: true,
+            review: "通过。".into(),
+        })]))),
+        verification_inputs: verification_inputs.clone(),
+    };
+    let mut config = prompts();
+    config.director.enabled = true;
+    config.director.instructions = "director".into();
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config);
+
+    let turn = runtime
+        .run_turn(&session.id, "[第二天清晨。]", Some("behavior-choice"))
+        .await
+        .unwrap();
+
+    assert_eq!(turn.narrative, "第二天清晨，抽中的早餐安排已经成立。");
+    assert!(!director_inputs.lock().unwrap()[0].contains("behavior_choice_due"));
+    let decision = storage
+        .latest_director_decision(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(decision.result.kind, DirectorKind::BehaviorChoice);
+    assert_eq!(
+        decision.result.visibility,
+        DirectorVisibility::HiddenUntilReveal
+    );
+    let selected = decision.selected_fact.as_deref().unwrap();
+    let captured_inputs = write_inputs.lock().unwrap();
+    assert!(captured_inputs[1].contains(selected));
+    assert!(captured_inputs[1].contains("不得直接向用户说出答案"));
+    assert!(
+        audit_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|input| input.contains(selected))
+    );
+    assert!(verification_inputs.lock().unwrap()[0].contains(selected));
+}
+
+#[tokio::test]
 async fn failed_verification_gets_another_targeted_revision() {
     let (_directory, storage) = database().await;
     let session = storage
@@ -630,7 +996,51 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
         second.run_turn(&session.id, "right", Some("concurrent-right"))
     );
     assert_ne!(left.is_ok(), right.is_ok());
+    let error = left.err().or_else(|| right.err()).unwrap();
+    assert!(matches!(error, Error::ConcurrentTurnConflict));
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn concurrent_retries_share_result_and_close_both_attempts() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let ready = Arc::new(Barrier::new(2));
+    let first = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::concurrent(ready.clone()),
+        FakeCorrector::passing(1),
+        prompts(),
+    );
+    let second = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::concurrent(ready),
+        FakeCorrector::passing(1),
+        prompts(),
+    );
+
+    let (left, right) = tokio::join!(
+        first.run_turn(&session.id, "same", Some("concurrent-retry")),
+        second.run_turn(&session.id, "same", Some("concurrent-retry"))
+    );
+    let left = left.unwrap();
+    let right = right.unwrap();
+
+    assert_eq!(left, right);
+    assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert!(attempts.iter().all(|attempt| attempt.status != "running"));
+    assert_eq!(
+        attempts
+            .iter()
+            .filter(|attempt| attempt.status == "duplicate")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

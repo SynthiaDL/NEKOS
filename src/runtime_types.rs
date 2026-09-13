@@ -117,6 +117,264 @@ pub struct VerificationResult {
     pub review: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectorOutcome {
+    NoRoll,
+    Roll,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectorKind {
+    None,
+    RandomMechanism,
+    ActionResolution,
+    HiddenFact,
+    BehaviorChoice,
+    AmbientEvent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectorVisibility {
+    None,
+    PublicImmediately,
+    HiddenUntilReveal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectorOptionFamily {
+    Ordinary,
+    CanonException,
+    NewExtraordinary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DirectorOption {
+    pub id: String,
+    pub fact: String,
+    pub family: DirectorOptionFamily,
+    pub weight: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DirectorResult {
+    pub outcome: DirectorOutcome,
+    pub kind: DirectorKind,
+    pub question: String,
+    pub surface_fact: String,
+    pub reveal_condition: String,
+    pub visibility: DirectorVisibility,
+    pub policy_basis: Vec<String>,
+    pub reason: String,
+    pub options: Vec<DirectorOption>,
+}
+
+impl DirectorResult {
+    pub fn no_roll(reason: impl Into<String>) -> Self {
+        Self {
+            outcome: DirectorOutcome::NoRoll,
+            kind: DirectorKind::None,
+            question: String::new(),
+            surface_fact: String::new(),
+            reveal_condition: String::new(),
+            visibility: DirectorVisibility::None,
+            policy_basis: Vec::new(),
+            reason: reason.into(),
+            options: Vec::new(),
+        }
+    }
+
+    /// Treat `outcome` as the discriminator. Structured-output schemas cannot
+    /// express all of the cross-field constraints in this type, so a model may
+    /// correctly choose `no_roll` while leaving speculative roll metadata in
+    /// the other fields. None of that metadata has gameplay meaning unless a
+    /// roll is requested; discard it instead of failing the whole turn.
+    #[must_use]
+    pub fn normalized(mut self) -> Self {
+        if self.outcome == DirectorOutcome::NoRoll {
+            self.kind = DirectorKind::None;
+            self.question.clear();
+            self.surface_fact.clear();
+            self.reveal_condition.clear();
+            self.visibility = DirectorVisibility::None;
+            self.policy_basis.clear();
+            self.options.clear();
+            if self.reason.trim().is_empty() {
+                self.reason = "No independent random variable was selected.".into();
+            }
+        }
+        self
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub fn validate(&self, max_options: usize, ambient_check_due: bool) -> crate::Result<()> {
+        match self.outcome {
+            DirectorOutcome::NoRoll => {
+                if self.kind != DirectorKind::None
+                    || self.visibility != DirectorVisibility::None
+                    || !self.question.is_empty()
+                    || !self.surface_fact.is_empty()
+                    || !self.reveal_condition.is_empty()
+                    || !self.policy_basis.is_empty()
+                    || !self.options.is_empty()
+                {
+                    return Err(crate::Error::InvalidModelOutput(
+                        "director no_roll must use kind/visibility none and no options".into(),
+                    ));
+                }
+                if self.reason.trim().is_empty() {
+                    return Err(crate::Error::InvalidModelOutput(
+                        "director no_roll requires a reason".into(),
+                    ));
+                }
+                return Ok(());
+            }
+            DirectorOutcome::Roll => {}
+        }
+        if self.kind == DirectorKind::None {
+            return Err(crate::Error::InvalidModelOutput(
+                "director roll must have a concrete kind".into(),
+            ));
+        }
+        if self.visibility == DirectorVisibility::None {
+            return Err(crate::Error::InvalidModelOutput(
+                "director roll must declare result visibility".into(),
+            ));
+        }
+        if self.question.trim().is_empty() || self.reason.trim().is_empty() {
+            return Err(crate::Error::InvalidModelOutput(
+                "director roll requires a question and reason".into(),
+            ));
+        }
+        if !(2..=max_options).contains(&self.options.len()) {
+            return Err(crate::Error::InvalidModelOutput(format!(
+                "director roll must contain 2 to {max_options} options"
+            )));
+        }
+        let mut ids = std::collections::HashSet::new();
+        let mut total = 0_u32;
+        let mut extraordinary = 0_u32;
+        for option in &self.options {
+            if option.id.trim().is_empty()
+                || option.fact.trim().is_empty()
+                || option.weight == 0
+                || !ids.insert(option.id.as_str())
+            {
+                return Err(crate::Error::InvalidModelOutput(
+                    "director options require unique nonempty ids/facts and positive weights"
+                        .into(),
+                ));
+            }
+            total = total.checked_add(option.weight).ok_or_else(|| {
+                crate::Error::InvalidModelOutput("director option weights overflow".into())
+            })?;
+            if option.family == DirectorOptionFamily::NewExtraordinary {
+                extraordinary += option.weight;
+            }
+        }
+        if total != 100 {
+            return Err(crate::Error::InvalidModelOutput(format!(
+                "director option weights must total 100, got {total}"
+            )));
+        }
+        if extraordinary > 5 {
+            return Err(crate::Error::InvalidModelOutput(format!(
+                "director new_extraordinary weight must not exceed 5, got {extraordinary}"
+            )));
+        }
+        if self.kind == DirectorKind::HiddenFact
+            && (self.surface_fact.trim().is_empty()
+                || self.reveal_condition.trim().is_empty()
+                || self.visibility != DirectorVisibility::HiddenUntilReveal)
+        {
+            return Err(crate::Error::InvalidModelOutput(
+                "director hidden_fact requires surface_fact, reveal_condition, and hidden visibility"
+                    .into(),
+            ));
+        }
+        if self.kind == DirectorKind::BehaviorChoice {
+            let valid_visibility = match self.visibility {
+                DirectorVisibility::PublicImmediately => self.reveal_condition == "immediate",
+                DirectorVisibility::HiddenUntilReveal => {
+                    !self.surface_fact.trim().is_empty()
+                        && !self.reveal_condition.trim().is_empty()
+                        && self.reveal_condition != "immediate"
+                }
+                DirectorVisibility::None => false,
+            };
+            if !valid_visibility {
+                return Err(crate::Error::InvalidModelOutput(
+                    "director behavior_choice requires immediate public visibility or a concrete hidden reveal condition"
+                        .into(),
+                ));
+            }
+        }
+        if self.kind == DirectorKind::AmbientEvent {
+            if !ambient_check_due {
+                return Err(crate::Error::InvalidModelOutput(
+                    "director proposed ambient_event before the runtime gate was due".into(),
+                ));
+            }
+            let no_change = self
+                .options
+                .iter()
+                .find(|option| option.id == "no_material_change")
+                .ok_or_else(|| {
+                    crate::Error::InvalidModelOutput(
+                        "director ambient_event requires no_material_change option".into(),
+                    )
+                })?;
+            let actual_weight = 100_u32.saturating_sub(no_change.weight);
+            if !(55..=75).contains(&actual_weight) {
+                return Err(crate::Error::InvalidModelOutput(format!(
+                    "director ambient event weight must be 55 to 75, got {actual_weight}"
+                )));
+            }
+            if self
+                .options
+                .iter()
+                .filter(|option| option.id != "no_material_change")
+                .count()
+                < 2
+            {
+                return Err(crate::Error::InvalidModelOutput(
+                    "director ambient_event requires at least two actual event options".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DirectorDecision {
+    pub id: String,
+    pub session_id: String,
+    pub request_id: String,
+    pub attempt_id: String,
+    pub linked_turn_id: Option<String>,
+    pub result: DirectorResult,
+    pub raw_roll: Option<u32>,
+    pub selected_option_id: Option<String>,
+    pub selected_fact: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DirectorFact {
+    pub decision_id: String,
+    pub turn_id: String,
+    pub kind: DirectorKind,
+    pub question: String,
+    pub fact: String,
+    pub visibility: DirectorVisibility,
+    pub reveal_condition: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Usage {
     pub input_tokens: u64,
@@ -190,6 +448,7 @@ pub struct ContextDraft {
     pub scene_context: String,
     pub transcript: Vec<TranscriptTurn>,
     pub character_canon: String,
+    pub director_facts: Vec<DirectorFact>,
 }
 
 #[derive(Debug, Clone)]
@@ -299,6 +558,105 @@ mod tests {
         });
         assert!(result.validate(false, "嘉祥").is_err());
         result.validate(true, "嘉祥").unwrap();
+    }
+
+    #[test]
+    fn director_validates_weights_and_ambient_gate() {
+        let mut result = DirectorResult {
+            outcome: DirectorOutcome::Roll,
+            kind: DirectorKind::AmbientEvent,
+            question: "环境是否变化".into(),
+            surface_fact: "众人在露天休息区".into(),
+            reveal_condition: "immediate".into(),
+            visibility: DirectorVisibility::PublicImmediately,
+            policy_basis: vec!["D5".into()],
+            reason: "环境检查到期".into(),
+            options: vec![
+                DirectorOption {
+                    id: "no_material_change".into(),
+                    fact: "环境没有实质变化".into(),
+                    family: DirectorOptionFamily::Ordinary,
+                    weight: 35,
+                },
+                DirectorOption {
+                    id: "coin".into(),
+                    fact: "退币口滚出一枚硬币".into(),
+                    family: DirectorOptionFamily::Ordinary,
+                    weight: 35,
+                },
+                DirectorOption {
+                    id: "balloon".into(),
+                    fact: "一只气球飘进休息区".into(),
+                    family: DirectorOptionFamily::Ordinary,
+                    weight: 30,
+                },
+            ],
+        };
+        assert!(result.validate(5, true).is_ok());
+        assert!(result.validate(5, false).is_err());
+        result.options[2].weight = 29;
+        assert!(result.validate(5, true).is_err());
+    }
+
+    #[test]
+    fn director_normalizes_inert_no_roll_metadata() {
+        let result = DirectorResult {
+            outcome: DirectorOutcome::NoRoll,
+            kind: DirectorKind::AmbientEvent,
+            question: "是否发生环境事件".into(),
+            surface_fact: "雨仍在下".into(),
+            reveal_condition: "immediate".into(),
+            visibility: DirectorVisibility::PublicImmediately,
+            policy_basis: vec!["D5".into()],
+            reason: String::new(),
+            options: vec![DirectorOption {
+                id: "unused".into(),
+                fact: "不会采用".into(),
+                family: DirectorOptionFamily::Ordinary,
+                weight: 100,
+            }],
+        }
+        .normalized();
+
+        assert_eq!(
+            result,
+            DirectorResult::no_roll("No independent random variable was selected.")
+        );
+        assert!(result.validate(5, true).is_ok());
+    }
+
+    #[test]
+    fn director_behavior_choice_accepts_public_or_deferred_visibility() {
+        let mut result = DirectorResult {
+            outcome: DirectorOutcome::Roll,
+            kind: DirectorKind::BehaviorChoice,
+            question: "时雨在跳过的夜间为早餐做了哪种准备？".into(),
+            surface_fact: "剧情从夜间直接跳到次日清晨。".into(),
+            reveal_condition: "immediate".into(),
+            visibility: DirectorVisibility::PublicImmediately,
+            policy_basis: vec!["D6".into()],
+            reason: "多种局部行为都符合时雨的人格，且会改变早餐状态。".into(),
+            options: vec![
+                DirectorOption {
+                    id: "full_breakfast".into(),
+                    fact: "时雨昨晚准备了需要冷藏发酵的早餐面团。".into(),
+                    family: DirectorOptionFamily::Ordinary,
+                    weight: 45,
+                },
+                DirectorOption {
+                    id: "simple_breakfast".into(),
+                    fact: "时雨昨晚没有额外备餐，今早准备简单早餐。".into(),
+                    family: DirectorOptionFamily::Ordinary,
+                    weight: 55,
+                },
+            ],
+        };
+        assert!(result.validate(5, false).is_ok());
+        result.reveal_condition = "当时雨把早餐端上桌时".into();
+        result.visibility = DirectorVisibility::HiddenUntilReveal;
+        assert!(result.validate(5, false).is_ok());
+        result.reveal_condition = "immediate".into();
+        assert!(result.validate(5, false).is_err());
     }
 
     #[test]

@@ -11,6 +11,7 @@ clap = { version = "4.5", features = ["derive", "env"] }
 dotenvy = "0.15"
 futures = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "socks"] }
+rand = "0.9"
 rustyline = "17"
 schemars = { version = "1", features = ["derive"] }
 secrecy = "0.10"

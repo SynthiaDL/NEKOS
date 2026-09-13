@@ -8,6 +8,7 @@ use crate::{Error, Result};
 pub struct PromptConfig {
     pub writer: WriterPrompt,
     pub corrector: CorrectorPrompt,
+    pub director: DirectorPrompt,
 }
 
 #[derive(Debug, Clone)]
@@ -22,6 +23,14 @@ pub struct CorrectorPrompt {
     pub audits: Vec<AuditPrompt>,
     pub sliding_window_turns: usize,
     pub verification: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DirectorPrompt {
+    pub enabled: bool,
+    pub instructions: String,
+    pub ambient_check_every_turns: usize,
+    pub max_options: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -40,6 +49,8 @@ struct RawPromptConfig {
     shared_instructions_file: PathBuf,
     writer: RawWriterPrompt,
     corrector: RawCorrectorPrompt,
+    #[serde(default)]
+    director: Option<RawDirectorPrompt>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,7 +71,27 @@ struct RawCorrectorPrompt {
     verification: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDirectorPrompt {
+    #[serde(default)]
+    enabled: bool,
+    instructions_file: PathBuf,
+    #[serde(default = "default_ambient_check_every_turns")]
+    ambient_check_every_turns: usize,
+    #[serde(default = "default_director_max_options")]
+    max_options: usize,
+}
+
 const fn default_sliding_window_turns() -> usize {
+    5
+}
+
+const fn default_ambient_check_every_turns() -> usize {
+    3
+}
+
+const fn default_director_max_options() -> usize {
     5
 }
 
@@ -97,7 +128,25 @@ impl PromptConfig {
             sliding_window_turns: raw.corrector.sliding_window_turns,
             verification: raw.corrector.verification,
         };
-        let config = Self { writer, corrector };
+        let director = match raw.director {
+            Some(director) => DirectorPrompt {
+                enabled: director.enabled,
+                instructions: combine(&shared, &read_prompt(base, &director.instructions_file)?),
+                ambient_check_every_turns: director.ambient_check_every_turns,
+                max_options: director.max_options,
+            },
+            None => DirectorPrompt {
+                enabled: false,
+                instructions: String::new(),
+                ambient_check_every_turns: default_ambient_check_every_turns(),
+                max_options: default_director_max_options(),
+            },
+        };
+        let config = Self {
+            writer,
+            corrector,
+            director,
+        };
         config.validate()?;
         Ok(config)
     }
@@ -106,6 +155,19 @@ impl PromptConfig {
         require("writer.instructions", &self.writer.instructions)?;
         require("corrector.instructions", &self.corrector.instructions)?;
         require("corrector.verification", &self.corrector.verification)?;
+        if self.director.enabled {
+            require("director.instructions", &self.director.instructions)?;
+        }
+        if self.director.ambient_check_every_turns == 0 {
+            return Err(Error::InvalidPromptConfig(
+                "director.ambient_check_every_turns must be greater than zero".into(),
+            ));
+        }
+        if !(2..=10).contains(&self.director.max_options) {
+            return Err(Error::InvalidPromptConfig(
+                "director.max_options must be between 2 and 10".into(),
+            ));
+        }
         let audit_names = self
             .corrector
             .audits
@@ -216,6 +278,15 @@ mod tests {
             prompts.corrector.audits[1..4]
                 .iter()
                 .all(|audit| !audit.full_context)
+        );
+        assert!(prompts.director.enabled);
+        assert_eq!(prompts.director.ambient_check_every_turns, 3);
+        assert_eq!(prompts.director.max_options, 10);
+        assert!(
+            prompts
+                .director
+                .instructions
+                .contains("Grounded Daily Director")
         );
     }
 }

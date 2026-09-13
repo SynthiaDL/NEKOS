@@ -32,6 +32,8 @@ pub enum Error {
     SessionNotFound(String),
     #[error("turn not found in the current world: {0}")]
     TurnNotFound(String),
+    #[error("session advanced while the turn was being generated; retry from the latest turn")]
+    ConcurrentTurnConflict,
     #[error("no session is selected; use :new or :load <session>")]
     NoCurrentSession,
     #[error(
@@ -42,8 +44,6 @@ pub enum Error {
     InvalidPlayerCharacter,
     #[error("invalid command: {0}")]
     InvalidCommand(String),
-    #[error("invalid turn: {0}")]
-    InvalidTurn(String),
     #[error("invalid prompt configuration: {0}")]
     InvalidPromptConfig(String),
     #[error("invalid in-world time: {0}")]

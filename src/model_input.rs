@@ -1,6 +1,8 @@
 use std::fmt::Write as _;
 
-use crate::runtime_types::{AuditResult, ContextDraft, TranscriptTurn, TurnDraft};
+use crate::runtime_types::{
+    AuditResult, ContextDraft, DirectorDecision, DirectorVisibility, TranscriptTurn, TurnDraft,
+};
 
 pub fn context_cache_prefix(context: &ContextDraft) -> String {
     let mut output = String::new();
@@ -10,6 +12,31 @@ pub fn context_cache_prefix(context: &ContextDraft) -> String {
     output.push_str(or_none(&context.character_canon));
     output.push_str("\n\n## 场景前情\n\n");
     output.push_str(or_none(&context.scene_context));
+    output.push_str("\n\n## 已提交 Director 世界状态\n\n");
+    if context.director_facts.is_empty() {
+        output.push_str("（无）");
+    } else {
+        for fact in &context.director_facts {
+            let visibility = match fact.visibility {
+                DirectorVisibility::None => "none",
+                DirectorVisibility::PublicImmediately => "public_immediately",
+                DirectorVisibility::HiddenUntilReveal => "hidden_until_reveal",
+            };
+            let _ = writeln!(
+                output,
+                "- id={} kind={:?} visibility={} question={} fact={} reveal_condition={}",
+                fact.decision_id,
+                fact.kind,
+                visibility,
+                fact.question,
+                fact.fact,
+                or_none(&fact.reveal_condition)
+            );
+        }
+        output.push_str(
+            "\n标记为 hidden_until_reveal 的事实只用于维持世界因果。若已提交对话尚未满足揭晓条件，只有亲历该事实或作出该选择的人物可以据此行动；不得让其他人物无来源地知道，也不得直接向用户泄露。",
+        );
+    }
     output
 }
 
@@ -103,6 +130,57 @@ pub fn audit_input(question: &str) -> String {
     format!("## 本次唯一审查问题\n\n{question}")
 }
 
+pub fn director_input(
+    ambient_check_due: bool,
+    turns_since_last_ambient_roll: Option<u64>,
+) -> String {
+    format!(
+        "## Director Runtime 状态\n\nambient_check_due = {ambient_check_due}\nturns_since_last_ambient_roll = {}\n\n只执行 Director prompt 定义的随机判定并返回结构化结果。",
+        turns_since_last_ambient_roll.map_or_else(|| "never".into(), |turns| turns.to_string())
+    )
+}
+
+pub fn director_repair_instructions(decision: &DirectorDecision) -> String {
+    let Some(fact) = decision.selected_fact.as_deref() else {
+        return String::new();
+    };
+    let visibility = match decision.result.visibility {
+        DirectorVisibility::None => "none",
+        DirectorVisibility::PublicImmediately => "public_immediately",
+        DirectorVisibility::HiddenUntilReveal => "hidden_until_reveal",
+    };
+    let mut output = format!(
+        "## [director]\n\n外部随机数已经完成一次不可重掷的 canonical 判定。\n类型：{:?}\n问题：{}\n抽中事实：{}\n可见性：{}\n揭晓条件：{}\n\n",
+        decision.result.kind,
+        decision.result.question,
+        fact,
+        visibility,
+        or_none(&decision.result.reveal_condition)
+    );
+    if decision.result.visibility == DirectorVisibility::HiddenUntilReveal {
+        output.push_str(
+            "当前事实默认只作为隐藏世界状态。事实涉及的 NPC 可以依照自己已经作出的选择行动，但除非本轮已经实际满足揭晓条件，否则不得直接向用户说出答案、让无关人物无来源地知道答案，或加入只有公开答案才能给出的确定线索。必须让当前可见现象与该事实相容。\n",
+        );
+        if decision.result.kind == crate::runtime_types::DirectorKind::BehaviorChoice {
+            output.push_str(
+                "该事实只固定相关 NPC 在这一次局部情境中的选择，不得推广为固定习惯、职责或人格变化；候选未规定的后续反应仍由 Writer 表演。\n",
+            );
+        }
+    } else if decision.result.kind == crate::runtime_types::DirectorKind::BehaviorChoice {
+        output.push_str(
+            "抽中事实是相关 NPC 在这一次局部情境中的具体选择。让该选择通过本轮可见的行动、结果或明确意图成立；不得改写成不同选项，也不得把它推广为固定习惯、职责或人格变化。候选未规定的人物反应仍由 Writer 表演。\n",
+        );
+    } else {
+        output.push_str(
+            "让该事实在本轮成为可观察的实际变化，不得忽略、重掷、软化成没有发生或替换为其他结果。\n",
+        );
+    }
+    output.push_str(
+        "不得把随机结果扩张到候选没有决定的内容。不得替嘉祥新增发言、主动选择、亲密同意或承诺。",
+    );
+    output
+}
+
 pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
     let mut output = String::from(
         "请修复以下专项审校明确指出的问题。保留既定事实、人物动机和必要结果；为彻底消除同一问题模式，可以删除、合并或重写与其相连的完整句段。不要改变无关事实与剧情方向。\n",
@@ -170,7 +248,8 @@ mod tests {
         writer_tail,
     };
     use crate::runtime_types::{
-        ArchivedTurn, AuditResult, ContextDraft, Session, TranscriptTurn, TurnDraft,
+        ArchivedTurn, AuditResult, ContextDraft, DirectorFact, DirectorKind, DirectorVisibility,
+        Session, TranscriptTurn, TurnDraft,
     };
 
     fn context() -> ContextDraft {
@@ -198,6 +277,7 @@ mod tests {
                 narrative: "巧克力：主人，欢迎回来！".into(),
             }],
             character_canon: "人物设定".into(),
+            director_facts: Vec::new(),
         }
     }
 
@@ -215,6 +295,25 @@ mod tests {
         assert!(prefix.contains("嘉祥：我回来了。"));
         assert!(!tail.contains("嘉祥：我回来了。"));
         assert!(tail.contains("不要生成候选选项"));
+    }
+
+    #[test]
+    fn canonical_director_state_is_in_shared_cache_prefix() {
+        let mut context = context();
+        context.director_facts.push(DirectorFact {
+            decision_id: "decision-1".into(),
+            turn_id: "turn-1".into(),
+            kind: DirectorKind::BehaviorChoice,
+            question: "她们私下决定如何分组？".into(),
+            fact: "红豆与枫决定先去露台等其他人。".into(),
+            visibility: DirectorVisibility::HiddenUntilReveal,
+            reveal_condition: "嘉祥来到露台时".into(),
+        });
+
+        let prefix = context_cache_prefix(&context);
+        assert!(prefix.contains("红豆与枫决定先去露台等其他人。"));
+        assert!(prefix.contains("hidden_until_reveal"));
+        assert!(prefix.contains("嘉祥来到露台时"));
     }
 
     #[test]
