@@ -67,7 +67,7 @@ pub fn writer_revision_input(
     let draft = serde_json::to_string_pretty(draft).expect("turn draft is serializable");
     let _ = write!(
         output,
-        "\n\n## 返修模式\n\n下面是初稿和必须执行的最小修复说明。保留未被指出的内容，返回完整修订结果。\n\n### 初稿\n\n<draft>\n{draft}\n</draft>\n\n### 修复说明\n\n{instructions}"
+        "\n\n## 返修模式\n\n下面是待修订稿和必须执行的修复说明。保留既定事实、人物动机、必要结果与无关剧情方向；为彻底消除指出的问题，可以删除、合并或重写与问题模式相连的完整句段，不必逐句保留未被单独点名却延续同一问题的表达。返回完整修订结果。\n\n### 待修订稿\n\n<draft>\n{draft}\n</draft>\n\n### 修复说明\n\n{instructions}"
     );
     output
 }
@@ -104,8 +104,9 @@ pub fn audit_input(question: &str) -> String {
 }
 
 pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
-    let mut output =
-        String::from("请只修复以下专项审校明确要求修复的问题，并保持未被指出的内容不变。\n");
+    let mut output = String::from(
+        "请修复以下专项审校明确指出的问题。保留既定事实、人物动机和必要结果；为彻底消除同一问题模式，可以删除、合并或重写与其相连的完整句段。不要改变无关事实与剧情方向。\n",
+    );
     for (name, audit) in audits {
         if !audit.requires_revision {
             continue;
@@ -113,6 +114,13 @@ pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
         let _ = write!(output, "\n## [{name}]\n\n{}\n", audit.review.trim());
     }
     output
+}
+
+pub fn verification_repair_instructions(original: &str, review: &str) -> String {
+    format!(
+        "上一版修订未通过终验。以当前待修订稿为准，只处理最新终验指出的残留，并保持已经解决的原始要求不回退。可以删除、合并或重写与残留模式相连的完整句段；保留既定事实、人物动机、必要结果与无关剧情方向。\n\n## 原始修复要求\n\n{original}\n\n## 最新终验残留\n\n{}",
+        review.trim()
+    )
 }
 
 pub fn verification_input(

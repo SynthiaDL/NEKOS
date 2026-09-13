@@ -1,3 +1,4 @@
+use futures::future::join_all;
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
@@ -9,7 +10,8 @@ use crate::{
     model_input::{
         anchored_transcript_input, audit_input, context_cache_prefix, corrector_candidate_input,
         corrector_shared_input, recent_transcript_input, repair_instructions, transcript_tail_text,
-        verification_input, writer_cache_prefix, writer_revision_input, writer_tail,
+        verification_input, verification_repair_instructions, writer_cache_prefix,
+        writer_revision_input, writer_tail,
     },
     prompt_config::PromptConfig,
     runtime_types::{
@@ -23,6 +25,7 @@ const CACHE_TTL_SECONDS: u64 = 3600;
 const CACHE_RENEW_BEFORE_MINUTES: i64 = 15;
 const CACHE_TAIL_TOKEN_THRESHOLD: u64 = 8192;
 const CACHE_ESTIMATE_CHECK_THRESHOLD: u64 = 6144;
+const MAX_REVISION_ROUNDS: usize = 3;
 
 pub struct Orchestrator<W, C> {
     storage: Storage,
@@ -209,60 +212,31 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let cache_key = format!("{}:corrector", context.session.id);
 
         let audits_started_at = Instant::now();
-        let audit_inputs = [
-            audit_input(&self.prompts.corrector.audits[0].question),
-            audit_input(&self.prompts.corrector.audits[1].question),
-            audit_input(&self.prompts.corrector.audits[2].question),
-            audit_input(&self.prompts.corrector.audits[3].question),
-        ];
-        let audit_histories: [&str; 4] = std::array::from_fn(|index| {
-            if self.prompts.corrector.audits[index].full_context {
+        let audit_requests = self.prompts.corrector.audits.iter().map(|prompt| {
+            let cache_prefix = corrector_cache_prefix.as_str();
+            let audit_cache_key = cache_key.as_str();
+            let history = if prompt.full_context {
                 corrector_anchored_history.as_str()
             } else {
                 recent_history.as_str()
-            }
-        });
-        let audit_shared_inputs: [&str; 4] = std::array::from_fn(|index| {
-            if self.prompts.corrector.audits[index].full_context {
+            };
+            let shared_input = if prompt.full_context {
                 full_shared.as_str()
             } else {
                 recent_shared.as_str()
+            };
+            let input = audit_input(&prompt.question);
+            async move {
+                self.corrector
+                    .audit(cache_prefix, history, shared_input, &input, audit_cache_key)
+                    .await
             }
         });
-        let (first, second, third, fourth) = tokio::join!(
-            self.corrector.audit(
-                &corrector_cache_prefix,
-                audit_histories[0],
-                audit_shared_inputs[0],
-                &audit_inputs[0],
-                &cache_key
-            ),
-            self.corrector.audit(
-                &corrector_cache_prefix,
-                audit_histories[1],
-                audit_shared_inputs[1],
-                &audit_inputs[1],
-                &cache_key
-            ),
-            self.corrector.audit(
-                &corrector_cache_prefix,
-                audit_histories[2],
-                audit_shared_inputs[2],
-                &audit_inputs[2],
-                &cache_key
-            ),
-            self.corrector.audit(
-                &corrector_cache_prefix,
-                audit_histories[3],
-                audit_shared_inputs[3],
-                &audit_inputs[3],
-                &cache_key
-            ),
-        );
+        let audit_results = join_all(audit_requests).await;
         let parallel_wall_ms = elapsed_ms(audits_started_at);
-        let mut audit_outputs = Vec::with_capacity(4);
+        let mut audit_outputs = Vec::with_capacity(self.prompts.corrector.audits.len());
         let mut audit_error = None;
-        for (index, result) in [first, second, third, fourth].into_iter().enumerate() {
+        for (index, result) in audit_results.into_iter().enumerate() {
             match result {
                 Ok(audit) => {
                     self.record_model_stage(
@@ -328,115 +302,141 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             "corrector audits completed"
         );
         let final_result = if needs_revision {
-            let repair = repair_instructions(&audits);
-            let revised = self
-                .writer
-                .write(
-                    &self.prompts.writer.instructions,
-                    &if cache_name.is_some() {
-                        writer_revision_input(
-                            context,
-                            anchor_index,
-                            input,
-                            &draft_output.value,
-                            &repair,
-                            self.prompts.writer.options_enabled,
-                        )
-                    } else {
-                        format!(
-                            "{}\n\n{}",
-                            writer_cache_prefix(context, anchor_index),
+            let original_repair = repair_instructions(&audits);
+            let mut active_repair = original_repair.clone();
+            let mut candidate = draft_output.value.clone();
+            let mut accepted = None;
+
+            for round in 1..=MAX_REVISION_ROUNDS {
+                let revised = self
+                    .writer
+                    .write(
+                        &self.prompts.writer.instructions,
+                        &if cache_name.is_some() {
                             writer_revision_input(
                                 context,
                                 anchor_index,
                                 input,
-                                &draft_output.value,
-                                &repair,
+                                &candidate,
+                                &active_repair,
                                 self.prompts.writer.options_enabled,
                             )
-                        )
-                    },
-                    cache_name,
+                        } else {
+                            format!(
+                                "{}\n\n{}",
+                                writer_cache_prefix(context, anchor_index),
+                                writer_revision_input(
+                                    context,
+                                    anchor_index,
+                                    input,
+                                    &candidate,
+                                    &active_repair,
+                                    self.prompts.writer.options_enabled,
+                                )
+                            )
+                        },
+                        cache_name,
+                        self.prompts.writer.options_enabled,
+                    )
+                    .await?;
+                revised.value.validate(
                     self.prompts.writer.options_enabled,
+                    &context.session.player_character,
+                )?;
+                let revision_stage = if round == 1 {
+                    "writer_revision".to_owned()
+                } else {
+                    format!("writer_revision_{round}")
+                };
+                self.record_model_stage(
+                    attempt_id,
+                    &mut stage_index,
+                    &revision_stage,
+                    "gemini",
+                    self.writer.model_name(),
+                    &revised,
                 )
                 .await?;
-            revised.value.validate(
-                self.prompts.writer.options_enabled,
-                &context.session.player_character,
-            )?;
-            self.record_model_stage(
-                attempt_id,
-                &mut stage_index,
-                "writer_revision",
-                "gemini",
-                self.writer.model_name(),
-                &revised,
-            )
-            .await?;
-            usage.push(revised.usage.clone());
-            tracing::info!(
-                attempt_id = %attempt_id,
-                duration_ms = revised.metrics.duration_ms,
-                request_attempts = revised.metrics.request_attempts,
-                retry_wait_ms = revised.metrics.retry_wait_ms,
-                story_elapsed_minutes = revised.value.elapsed_minutes,
-                input_tokens = revised.usage.input_tokens,
-                cached_input_tokens = revised.usage.cached_input_tokens,
-                output_tokens = revised.usage.output_tokens,
-                visible_output_tokens = revised.usage.visible_output_tokens,
-                reasoning_tokens = revised.usage.reasoning_tokens,
-                "writer revision completed"
-            );
+                usage.push(revised.usage.clone());
+                tracing::info!(
+                    attempt_id = %attempt_id,
+                    revision_round = round,
+                    duration_ms = revised.metrics.duration_ms,
+                    request_attempts = revised.metrics.request_attempts,
+                    retry_wait_ms = revised.metrics.retry_wait_ms,
+                    story_elapsed_minutes = revised.value.elapsed_minutes,
+                    input_tokens = revised.usage.input_tokens,
+                    cached_input_tokens = revised.usage.cached_input_tokens,
+                    output_tokens = revised.usage.output_tokens,
+                    visible_output_tokens = revised.usage.visible_output_tokens,
+                    reasoning_tokens = revised.usage.reasoning_tokens,
+                    "writer revision completed"
+                );
 
-            let verification = self
-                .corrector
-                .verify(
-                    &corrector_cache_prefix,
-                    &corrector_anchored_history,
-                    &full_shared,
-                    &verification_input(
-                        &self.prompts.corrector.verification,
-                        &repair,
-                        &revised.value,
-                    ),
-                    &cache_key,
+                let verification = self
+                    .corrector
+                    .verify(
+                        &corrector_cache_prefix,
+                        &corrector_anchored_history,
+                        &full_shared,
+                        &verification_input(
+                            &self.prompts.corrector.verification,
+                            &active_repair,
+                            &revised.value,
+                        ),
+                        &cache_key,
+                    )
+                    .await?;
+                let verification_stage = if round == 1 {
+                    "verification".to_owned()
+                } else {
+                    format!("verification_{round}")
+                };
+                self.record_model_stage(
+                    attempt_id,
+                    &mut stage_index,
+                    &verification_stage,
+                    "openai",
+                    self.corrector.model_name(),
+                    &verification,
                 )
                 .await?;
-            self.record_model_stage(
-                attempt_id,
-                &mut stage_index,
-                "verification",
-                "openai",
-                self.corrector.model_name(),
-                &verification,
-            )
-            .await?;
-            usage.push(verification.usage.clone());
-            tracing::debug!(
-                attempt_id = %attempt_id,
-                passed = verification.value.passed,
-                review = %verification.value.review,
-                "corrector verification result"
-            );
-            if !verification.value.passed {
-                return Err(Error::InvalidModelOutput(format!(
-                    "corrector verification failed: {}",
-                    verification.value.review
-                )));
+                usage.push(verification.usage.clone());
+                tracing::debug!(
+                    attempt_id = %attempt_id,
+                    revision_round = round,
+                    passed = verification.value.passed,
+                    review = %verification.value.review,
+                    "corrector verification result"
+                );
+                if verification.value.passed {
+                    tracing::info!(
+                        attempt_id = %attempt_id,
+                        revision_round = round,
+                        duration_ms = verification.metrics.duration_ms,
+                        request_attempts = verification.metrics.request_attempts,
+                        retry_wait_ms = verification.metrics.retry_wait_ms,
+                        input_tokens = verification.usage.input_tokens,
+                        cached_input_tokens = verification.usage.cached_input_tokens,
+                        output_tokens = verification.usage.output_tokens,
+                        visible_output_tokens = verification.usage.visible_output_tokens,
+                        reasoning_tokens = verification.usage.reasoning_tokens,
+                        "corrector verification passed"
+                    );
+                    accepted = Some(revised.value);
+                    break;
+                }
+                if round == MAX_REVISION_ROUNDS {
+                    return Err(Error::InvalidModelOutput(format!(
+                        "corrector verification failed after {MAX_REVISION_ROUNDS} revision rounds: {}",
+                        verification.value.review
+                    )));
+                }
+                active_repair =
+                    verification_repair_instructions(&original_repair, &verification.value.review);
+                candidate = revised.value;
             }
-            tracing::info!(
-                attempt_id = %attempt_id,
-                duration_ms = verification.metrics.duration_ms,
-                request_attempts = verification.metrics.request_attempts,
-                retry_wait_ms = verification.metrics.retry_wait_ms,
-                input_tokens = verification.usage.input_tokens,
-                cached_input_tokens = verification.usage.cached_input_tokens,
-                output_tokens = verification.usage.output_tokens,
-                visible_output_tokens = verification.usage.visible_output_tokens,
-                reasoning_tokens = verification.usage.reasoning_tokens,
-                "corrector verification passed"
-            );
-            revised.value
+            accepted.expect("a passing verification sets the accepted revision")
         } else {
             draft_output.value
         };

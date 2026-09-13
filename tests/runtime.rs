@@ -220,6 +220,18 @@ fn prompts() -> PromptConfig {
     }
 }
 
+fn prompts_with_audit_count(count: usize) -> PromptConfig {
+    let mut prompts = prompts();
+    prompts.corrector.audits = (0..count)
+        .map(|index| AuditPrompt {
+            name: format!("audit_{index}"),
+            question: format!("question {index}"),
+            full_context: index == 0,
+        })
+        .collect();
+    prompts
+}
+
 fn draft(elapsed_minutes: u32, narrative: &str) -> TurnDraft {
     TurnDraft {
         elapsed_minutes,
@@ -376,6 +388,49 @@ async fn request_id_is_idempotent_and_committed_once() {
 }
 
 #[tokio::test]
+async fn every_configured_audit_is_executed_and_recorded() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector {
+            audits: Arc::new(Mutex::new(VecDeque::from_iter((0..5).map(|_| {
+                Ok(AuditResult {
+                    requires_revision: false,
+                    review: "通过。".into(),
+                })
+            })))),
+            verification: Arc::new(Mutex::new(VecDeque::new())),
+        },
+        prompts_with_audit_count(5),
+    );
+
+    runtime.run_turn(&session.id, "hello", None).await.unwrap();
+
+    let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    let audit_stages = stages
+        .iter()
+        .filter(|stage| stage.stage.starts_with("audit_"))
+        .map(|stage| stage.stage.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        audit_stages,
+        [
+            "audit_audit_0",
+            "audit_audit_1",
+            "audit_audit_2",
+            "audit_audit_3",
+            "audit_audit_4",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostics() {
     let (_directory, storage) = database().await;
     let session = storage
@@ -488,6 +543,66 @@ async fn revision_is_written_once_and_verified_before_commit() {
     assert!(write_inputs[1].contains("## [audit_0]"));
     assert!(write_inputs[1].contains("需要修复。"));
     assert!(!write_inputs[1].contains("## [audit_1]"));
+}
+
+#[tokio::test]
+async fn failed_verification_gets_another_targeted_revision() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "香草：初稿。")),
+        Ok(draft(2, "香草：仍有残留。")),
+        Ok(draft(3, "香草：最终修订稿。")),
+    ]);
+    let write_inputs = writer.writes.clone();
+    let mut audits = VecDeque::new();
+    audits.push_back(Ok(AuditResult {
+        requires_revision: true,
+        review: "删除职责表达。".into(),
+    }));
+    for _ in 0..3 {
+        audits.push_back(Ok(AuditResult {
+            requires_revision: false,
+            review: "通过。".into(),
+        }));
+    }
+    let corrector = FakeCorrector {
+        audits: Arc::new(Mutex::new(audits)),
+        verification: Arc::new(Mutex::new(VecDeque::from([
+            Ok(VerificationResult {
+                passed: false,
+                review: "仍有一句职责残留。".into(),
+            }),
+            Ok(VerificationResult {
+                passed: true,
+                review: "通过。".into(),
+            }),
+        ]))),
+    };
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, prompts());
+
+    let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
+
+    assert_eq!(turn.narrative, "香草：最终修订稿。");
+    assert_eq!(turn.end_time, "2026-09-03T12:03:00+09:00");
+    {
+        let write_inputs = write_inputs.lock().unwrap();
+        assert_eq!(write_inputs.len(), 3);
+        assert!(write_inputs[2].contains("## 最新终验残留"));
+        assert!(write_inputs[2].contains("仍有一句职责残留。"));
+        assert!(write_inputs[2].contains("删除职责表达。"));
+    }
+    let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    assert!(
+        stages
+            .iter()
+            .any(|stage| stage.stage == "writer_revision_2")
+    );
+    assert!(stages.iter().any(|stage| stage.stage == "verification_2"));
 }
 
 #[tokio::test]

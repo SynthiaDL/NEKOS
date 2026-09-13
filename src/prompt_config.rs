@@ -64,6 +64,14 @@ const fn default_sliding_window_turns() -> usize {
     5
 }
 
+const REQUIRED_AUDITS: [&str; 5] = [
+    "continuity_reality",
+    "stable_character",
+    "behavioral_mode_drift",
+    "conditional_performance",
+    "ensemble_ownership",
+];
+
 impl PromptConfig {
     pub fn load(path: &Path) -> Result<Self> {
         let source = std::fs::read_to_string(path)?;
@@ -98,10 +106,17 @@ impl PromptConfig {
         require("writer.instructions", &self.writer.instructions)?;
         require("corrector.instructions", &self.corrector.instructions)?;
         require("corrector.verification", &self.corrector.verification)?;
-        if self.corrector.audits.len() != 4 {
-            return Err(Error::InvalidPromptConfig(
-                "corrector.audits must contain exactly four specialist questions".into(),
-            ));
+        let audit_names = self
+            .corrector
+            .audits
+            .iter()
+            .map(|audit| audit.name.as_str())
+            .collect::<Vec<_>>();
+        if audit_names != REQUIRED_AUDITS {
+            return Err(Error::InvalidPromptConfig(format!(
+                "corrector.audits must contain these specialist questions in order: {}",
+                REQUIRED_AUDITS.join(", ")
+            )));
         }
         if self.corrector.sliding_window_turns == 0 {
             return Err(Error::InvalidPromptConfig(
@@ -186,9 +201,19 @@ mod tests {
                 .starts_with("# NEKOPARA Post-Vol. 4 Shared")
         );
         assert_eq!(prompts.corrector.sliding_window_turns, 5);
+        assert_eq!(
+            prompts
+                .corrector
+                .audits
+                .iter()
+                .map(|audit| audit.name.as_str())
+                .collect::<Vec<_>>(),
+            super::REQUIRED_AUDITS
+        );
         assert!(prompts.corrector.audits[0].full_context);
+        assert!(prompts.corrector.audits[4].full_context);
         assert!(
-            prompts.corrector.audits[1..]
+            prompts.corrector.audits[1..4]
                 .iter()
                 .all(|audit| !audit.full_context)
         );

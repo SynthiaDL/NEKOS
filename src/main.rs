@@ -623,7 +623,7 @@ fn print_stage_detail(stage: &GenerationStage) {
         stage.usage.reasoning_tokens,
         stage.usage.total_tokens
     );
-    if stage.stage == "writer_draft" || stage.stage == "writer_revision" {
+    if stage.stage == "writer_draft" || stage.stage.starts_with("writer_revision") {
         if let Ok(draft) = serde_json::from_str::<TurnDraft>(&stage.output) {
             println!(
                 "elapsed_minutes: {}\n{}",
@@ -650,7 +650,7 @@ fn print_stage_detail(stage: &GenerationStage) {
             );
             return;
         }
-    } else if stage.stage == "verification" {
+    } else if stage.stage.starts_with("verification") {
         if let Ok(verification) = serde_json::from_str::<VerificationResult>(&stage.output) {
             println!(
                 "outcome: {}\n{}",
