@@ -95,12 +95,14 @@ const fn default_director_max_options() -> usize {
     5
 }
 
-const REQUIRED_AUDITS: [&str; 5] = [
-    "continuity_reality",
+const REQUIRED_AUDITS: [&str; 7] = [
+    "world_state",
+    "process_reality",
+    "provenance_authority",
     "stable_character",
     "behavioral_mode_drift",
     "conditional_performance",
-    "ensemble_ownership",
+    "interaction_topology",
 ];
 
 impl PromptConfig {
@@ -273,13 +275,15 @@ mod tests {
             super::REQUIRED_AUDITS
         );
         assert!(prompts.corrector.audits[0].full_context);
-        assert!(prompts.corrector.audits[4].full_context);
+        assert!(prompts.corrector.audits[1].full_context);
+        assert!(prompts.corrector.audits[2].full_context);
+        assert!(prompts.corrector.audits[6].full_context);
         assert!(
-            prompts.corrector.audits[1..4]
+            prompts.corrector.audits[3..6]
                 .iter()
                 .all(|audit| !audit.full_context)
         );
-        assert!(prompts.director.enabled);
+        assert!(!prompts.director.enabled);
         assert_eq!(prompts.director.ambient_check_every_turns, 3);
         assert_eq!(prompts.director.max_options, 10);
         assert!(
@@ -287,6 +291,53 @@ mod tests {
                 .director
                 .instructions
                 .contains("Grounded Daily Director")
+        );
+    }
+
+    #[test]
+    fn bundled_specialist_prompts_keep_hard_audit_procedures() {
+        let prompts = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+        let audits = &prompts.corrector.audits;
+
+        assert!(
+            prompts
+                .writer
+                .instructions
+                .contains("稳定欲望在当前遇到具体机会或障碍")
+        );
+        assert!(
+            prompts
+                .writer
+                .instructions
+                .contains("关系意图，该意图在得到满足、明确受阻、被修改或主动撤回前持续有效")
+        );
+        assert!(audits[0].question.contains("客观世界状态"));
+        assert!(audits[0].question.contains("操作结果"));
+        assert!(audits[1].question.contains("反向核对前置过程"));
+        assert!(audits[1].question.contains("现实最短耗时"));
+        assert!(audits[1].question.contains("操作方式与结果"));
+        assert!(audits[2].question.contains("信息与决定的来源"));
+        assert!(audits[2].question.contains("嘉祥的发言、回应、自愿配合"));
+        assert!(audits[3].question.contains("身份、物种、亲属与恋爱关系"));
+        assert!(audits[4].question.contains("当前场景目标"));
+        assert!(audits[5].question.contains("具体触发条件"));
+        assert!(audits[6].question.contains("逐拍承接"));
+        assert!(audits[6].question.contains("不会重置全场注意力"));
+        assert!(
+            audits[6]
+                .question
+                .contains("稳定欲望在当前遇到具体机会或障碍")
+        );
+        assert!(
+            audits[6]
+                .question
+                .contains("关系意图，该意图在得到满足、明确受阻、被修改或主动撤回前持续有效")
+        );
+        assert!(
+            prompts
+                .corrector
+                .instructions
+                .contains("不能叠加若干无证据假设替候选补洞")
         );
     }
 }
