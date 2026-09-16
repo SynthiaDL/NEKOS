@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     Error, Result,
     runtime_types::{
-        AuditResult, DirectorResult, TurnDraft, Usage, VerificationResult, WriterResult,
+        AuditResult, DirectorPlan, TurnDraft, Usage, VerificationResult, WriterResult,
         WriterResultWithOptions,
     },
 };
@@ -88,7 +88,7 @@ pub trait CorrectorClient: Send + Sync {
         shared_input: &str,
         input: &str,
         cache_key: &str,
-    ) -> impl Future<Output = Result<ModelOutput<DirectorResult>>> + Send {
+    ) -> impl Future<Output = Result<ModelOutput<DirectorPlan>>> + Send {
         let _ = (
             cache_prefix,
             anchored_history,
@@ -97,7 +97,7 @@ pub trait CorrectorClient: Send + Sync {
             cache_key,
         );
         std::future::ready(Ok(ModelOutput {
-            value: DirectorResult::no_roll("director client is disabled"),
+            value: DirectorPlan::no_roll("director client is disabled"),
             usage: Usage::ZERO,
             metrics: ModelMetrics::default(),
         }))
@@ -329,13 +329,28 @@ pub struct OpenAiCorrectorClient {
     instructions: String,
     director_instructions: Option<String>,
     reasoning_effort: String,
+    protocol: OpenAiProtocol,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenAiProtocol {
+    Responses,
+    ChatCompletions,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct CorrectorWireResult {
+struct CorrectorAuditWireResult {
     outcome: CorrectorOutcome,
     content: String,
+    #[schemars(required)]
+    elapsed_minutes: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct CorrectorVerificationWireResult {
+    outcome: CorrectorOutcome,
+    content: String,
+    elapsed_minutes: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -363,7 +378,15 @@ impl OpenAiCorrectorClient {
             instructions,
             director_instructions: None,
             reasoning_effort,
+            protocol: OpenAiProtocol::Responses,
         })
+    }
+
+    /// Use an OpenAI-compatible Chat Completions endpoint instead of Responses.
+    #[must_use]
+    pub fn with_chat_completions(mut self) -> Self {
+        self.protocol = OpenAiProtocol::ChatCompletions;
+        self
     }
 
     #[must_use]
@@ -388,20 +411,48 @@ impl OpenAiCorrectorClient {
     {
         let mut schema = serde_json::to_value(schema_for!(T))?;
         normalize_schema(&mut schema);
-        let body = json!({
-            "model": self.model,
-            "instructions": instructions,
-            "input": [{
-                "role": "user",
-                "content": corrector_content(cache_prefix, anchored_history, shared_input, input)
-            }],
-            "store": false,
-            "prompt_cache_key": cache_key,
-            "prompt_cache_options": {"mode": "explicit"},
-            "reasoning": {"effort": self.reasoning_effort},
-            "text": {"format": {"type": "json_schema", "name": name, "strict": true, "schema": schema}}
-        });
-        let url = format!("{}/responses", self.api_base);
+        close_object_schemas(&mut schema);
+        let (body, url) = match self.protocol {
+            OpenAiProtocol::Responses => (
+                json!({
+                    "model": self.model,
+                    "instructions": instructions,
+                    "input": [{
+                        "role": "user",
+                        "content": corrector_content(cache_prefix, anchored_history, shared_input, input)
+                    }],
+                    "store": false,
+                    "prompt_cache_key": cache_key,
+                    "prompt_cache_options": {"mode": "explicit"},
+                    "reasoning": {"effort": self.reasoning_effort},
+                    "text": {"format": {"type": "json_schema", "name": name, "strict": true, "schema": schema}}
+                }),
+                format!("{}/responses", self.api_base),
+            ),
+            OpenAiProtocol::ChatCompletions => {
+                let schema = serde_json::to_string(&schema)?;
+                let system = format!(
+                    "OUTPUT CONTRACT (mandatory): return exactly one JSON object matching the schema below. Do not use `answer`, `review`, Markdown, or wrapper fields. The only top-level fields allowed are the fields in this schema.\nSchema: {schema}\n\n{instructions}"
+                );
+                let user = format!(
+                    "{}\n\nReminder: output only the required JSON object with the exact schema fields.",
+                    corrector_text(cache_prefix, anchored_history, shared_input, input)
+                );
+                (
+                    json!({
+                        "model": self.model,
+                        "messages": [
+                            {"role": "system", "content": system},
+                            {"role": "user", "content": user}
+                        ],
+                        "reasoning_effort": self.reasoning_effort,
+                        "response_format": {"type": "json_object"},
+                        "max_tokens": 32768
+                    }),
+                    format!("{}/chat/completions", self.api_base),
+                )
+            }
+        };
         let started_at = Instant::now();
         let mut delay = Duration::from_millis(400);
         let mut retry_wait_ms = 0_u64;
@@ -414,7 +465,12 @@ impl OpenAiCorrectorClient {
                 .send()
                 .await;
             let result = match response {
-                Ok(response) => decode_openai_response::<T>(response).await,
+                Ok(response) => match self.protocol {
+                    OpenAiProtocol::Responses => decode_openai_response::<T>(response).await,
+                    OpenAiProtocol::ChatCompletions => {
+                        decode_chat_completion_response::<T>(response).await
+                    }
+                },
                 Err(error) => Err(Error::Http(error)),
             };
             match result {
@@ -457,7 +513,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
         cache_key: &str,
     ) -> Result<ModelOutput<AuditResult>> {
         let output = self
-            .structured::<CorrectorWireResult>(
+            .structured::<CorrectorAuditWireResult>(
                 &self.instructions,
                 cache_prefix,
                 anchored_history,
@@ -475,6 +531,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
             value: AuditResult {
                 requires_revision,
                 review: output.value.content,
+                elapsed_minutes: output.value.elapsed_minutes,
             },
             usage: output.usage,
             metrics: output.metrics,
@@ -490,7 +547,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
         cache_key: &str,
     ) -> Result<ModelOutput<VerificationResult>> {
         let output = self
-            .structured::<CorrectorWireResult>(
+            .structured::<CorrectorVerificationWireResult>(
                 &self.instructions,
                 cache_prefix,
                 anchored_history,
@@ -508,6 +565,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
             value: VerificationResult {
                 passed,
                 review: output.value.content,
+                elapsed_minutes: output.value.elapsed_minutes,
             },
             usage: output.usage,
             metrics: output.metrics,
@@ -521,13 +579,13 @@ impl CorrectorClient for OpenAiCorrectorClient {
         shared_input: &str,
         input: &str,
         cache_key: &str,
-    ) -> Result<ModelOutput<DirectorResult>> {
+    ) -> Result<ModelOutput<DirectorPlan>> {
         let instructions = self.director_instructions.as_deref().ok_or_else(|| {
             Error::InvalidPromptConfig(
                 "director is enabled but no instructions were configured".into(),
             )
         })?;
-        self.structured::<DirectorResult>(
+        self.structured::<DirectorPlan>(
             instructions,
             cache_prefix,
             anchored_history,
@@ -564,6 +622,15 @@ fn corrector_content(
         },
         {"type": "input_text", "text": input}
     ])
+}
+
+fn corrector_text(
+    cache_prefix: &str,
+    anchored_history: &str,
+    shared_input: &str,
+    input: &str,
+) -> String {
+    [cache_prefix, anchored_history, shared_input, input].join("\n\n")
 }
 
 fn http_client(proxy: Option<&str>, bind_address: Option<IpAddr>) -> Result<reqwest::Client> {
@@ -642,6 +709,36 @@ async fn decode_openai_response<T: DeserializeOwned>(
     })
 }
 
+async fn decode_chat_completion_response<T: DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<ModelOutput<T>> {
+    let envelope: ChatCompletionEnvelope = decode_api_response(response).await?;
+    let choice =
+        envelope.choices.into_iter().next().ok_or_else(|| {
+            Error::InvalidModelOutput("chat completion contained no choices".into())
+        })?;
+    if choice
+        .finish_reason
+        .as_deref()
+        .is_some_and(|reason| reason != "stop")
+    {
+        return Err(Error::Incomplete(format!(
+            "chat completion finish_reason={}",
+            choice.finish_reason.unwrap_or_default()
+        )));
+    }
+    let text = choice.message.content.ok_or_else(|| {
+        Error::InvalidModelOutput("chat completion contained no message content".into())
+    })?;
+    let value = serde_json::from_str(&text)
+        .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
+    Ok(ModelOutput {
+        value,
+        usage: envelope.usage.unwrap_or_default().into(),
+        metrics: ModelMetrics::default(),
+    })
+}
+
 fn elapsed_ms(started_at: Instant) -> u64 {
     duration_ms(started_at.elapsed())
 }
@@ -664,6 +761,29 @@ fn normalize_schema(value: &mut Value) {
         Value::Array(items) => {
             for item in items {
                 normalize_schema(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn close_object_schemas(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            for child in object.values_mut() {
+                close_object_schemas(child);
+            }
+            if object.get("type").and_then(Value::as_str) == Some("object") {
+                object.insert("additionalProperties".into(), Value::Bool(false));
+                if let Some(properties) = object.get("properties").and_then(Value::as_object) {
+                    let required = properties.keys().cloned().map(Value::String).collect();
+                    object.insert("required".into(), Value::Array(required));
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                close_object_schemas(item);
             }
         }
         _ => {}
@@ -809,6 +929,64 @@ struct OpenAiResponseContent {
     refusal: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ChatCompletionEnvelope {
+    #[serde(default)]
+    choices: Vec<ChatCompletionChoice>,
+    usage: Option<ChatCompletionUsage>,
+}
+
+#[derive(Deserialize)]
+struct ChatCompletionChoice {
+    message: ChatCompletionMessage,
+    finish_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChatCompletionMessage {
+    content: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct ChatCompletionUsage {
+    #[serde(default)]
+    prompt_tokens: u64,
+    #[serde(default)]
+    prompt_tokens_details: ChatCompletionInputDetails,
+    #[serde(default)]
+    completion_tokens: u64,
+    #[serde(default)]
+    completion_tokens_details: ChatCompletionOutputDetails,
+    #[serde(default)]
+    total_tokens: u64,
+}
+
+#[derive(Default, Deserialize)]
+struct ChatCompletionInputDetails {
+    #[serde(default)]
+    cached_tokens: u64,
+}
+
+#[derive(Default, Deserialize)]
+struct ChatCompletionOutputDetails {
+    #[serde(default)]
+    reasoning_tokens: u64,
+}
+
+impl From<ChatCompletionUsage> for Usage {
+    fn from(value: ChatCompletionUsage) -> Self {
+        let reasoning_tokens = value.completion_tokens_details.reasoning_tokens;
+        Self {
+            input_tokens: value.prompt_tokens,
+            cached_input_tokens: value.prompt_tokens_details.cached_tokens,
+            output_tokens: value.completion_tokens,
+            visible_output_tokens: value.completion_tokens.saturating_sub(reasoning_tokens),
+            reasoning_tokens,
+            total_tokens: value.total_tokens,
+        }
+    }
+}
+
 #[derive(Default, Deserialize)]
 struct OpenAiUsage {
     #[serde(default)]
@@ -851,8 +1029,37 @@ impl From<OpenAiUsage> for Usage {
 
 #[cfg(test)]
 mod tests {
-    use super::{GeminiUsage, OpenAiUsage, corrector_content};
-    use crate::runtime_types::Usage;
+    use super::{
+        ChatCompletionUsage, CorrectorAuditWireResult, GeminiUsage, OpenAiUsage,
+        close_object_schemas, corrector_content, normalize_schema,
+    };
+    use crate::runtime_types::{DirectorPlan, Usage};
+
+    fn assert_strict_objects(value: &serde_json::Value) {
+        match value {
+            serde_json::Value::Object(object) => {
+                if object.get("type").and_then(serde_json::Value::as_str) == Some("object") {
+                    assert_eq!(
+                        object.get("additionalProperties"),
+                        Some(&serde_json::json!(false))
+                    );
+                    if let Some(properties) = object
+                        .get("properties")
+                        .and_then(serde_json::Value::as_object)
+                    {
+                        let required = object
+                            .get("required")
+                            .and_then(serde_json::Value::as_array)
+                            .expect("strict object schema must list every property as required");
+                        assert_eq!(required.len(), properties.len());
+                    }
+                }
+                object.values().for_each(assert_strict_objects);
+            }
+            serde_json::Value::Array(items) => items.iter().for_each(assert_strict_objects),
+            _ => {}
+        }
+    }
 
     #[test]
     fn gemini_usage_preserves_visible_and_reasoning_split() {
@@ -890,6 +1097,64 @@ mod tests {
         assert_eq!(usage.output_tokens, 100);
         assert_eq!(usage.visible_output_tokens, 30);
         assert_eq!(usage.reasoning_tokens, 70);
+    }
+
+    #[test]
+    fn chat_completion_usage_preserves_cache_and_reasoning_split() {
+        let provider: ChatCompletionUsage = serde_json::from_str(
+            r#"{
+                "prompt_tokens": 100,
+                "prompt_tokens_details": { "cached_tokens": 80 },
+                "completion_tokens": 100,
+                "completion_tokens_details": { "reasoning_tokens": 70 },
+                "total_tokens": 200
+            }"#,
+        )
+        .unwrap();
+        let usage: Usage = provider.into();
+
+        assert_eq!(usage.input_tokens, 100);
+        assert_eq!(usage.cached_input_tokens, 80);
+        assert_eq!(usage.output_tokens, 100);
+        assert_eq!(usage.visible_output_tokens, 30);
+        assert_eq!(usage.reasoning_tokens, 70);
+    }
+
+    #[test]
+    fn corrector_wire_accepts_provider_metadata_but_requires_contract_fields() {
+        let output: CorrectorAuditWireResult = serde_json::from_str(
+            r#"{"outcome":"pass","content":"通过。","elapsed_minutes":12,"content_placeholder":"ignored"}"#,
+        )
+        .unwrap();
+        assert_eq!(output.content, "通过。");
+        assert!(
+            serde_json::from_str::<CorrectorAuditWireResult>(r#"{"answer":"通过。"}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn corrector_strict_schema_closes_object_while_wire_accepts_metadata() {
+        let mut schema =
+            serde_json::to_value(schemars::schema_for!(CorrectorAuditWireResult)).unwrap();
+        normalize_schema(&mut schema);
+        close_object_schemas(&mut schema);
+
+        assert_eq!(schema["additionalProperties"], false);
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field == "elapsed_minutes")
+        );
+    }
+
+    #[test]
+    fn director_plan_schema_is_strict_at_every_object_level() {
+        let mut schema = serde_json::to_value(schemars::schema_for!(DirectorPlan)).unwrap();
+        normalize_schema(&mut schema);
+        close_object_schemas(&mut schema);
+        assert_strict_objects(&schema);
     }
 
     #[test]

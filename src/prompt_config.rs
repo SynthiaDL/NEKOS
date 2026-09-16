@@ -29,7 +29,6 @@ pub struct CorrectorPrompt {
 pub struct DirectorPrompt {
     pub enabled: bool,
     pub instructions: String,
-    pub ambient_check_every_turns: usize,
     pub max_options: usize,
 }
 
@@ -77,8 +76,6 @@ struct RawDirectorPrompt {
     #[serde(default)]
     enabled: bool,
     instructions_file: PathBuf,
-    #[serde(default = "default_ambient_check_every_turns")]
-    ambient_check_every_turns: usize,
     #[serde(default = "default_director_max_options")]
     max_options: usize,
 }
@@ -87,22 +84,17 @@ const fn default_sliding_window_turns() -> usize {
     5
 }
 
-const fn default_ambient_check_every_turns() -> usize {
-    3
-}
-
 const fn default_director_max_options() -> usize {
     5
 }
 
-const REQUIRED_AUDITS: [&str; 7] = [
-    "world_state",
-    "process_reality",
+const REQUIRED_AUDITS: [&str; 6] = [
+    "continuity_reality",
     "provenance_authority",
     "stable_character",
-    "behavioral_mode_drift",
+    "response_selection_drift",
     "conditional_performance",
-    "interaction_topology",
+    "interaction_continuity",
 ];
 
 impl PromptConfig {
@@ -134,13 +126,11 @@ impl PromptConfig {
             Some(director) => DirectorPrompt {
                 enabled: director.enabled,
                 instructions: combine(&shared, &read_prompt(base, &director.instructions_file)?),
-                ambient_check_every_turns: director.ambient_check_every_turns,
                 max_options: director.max_options,
             },
             None => DirectorPrompt {
                 enabled: false,
                 instructions: String::new(),
-                ambient_check_every_turns: default_ambient_check_every_turns(),
                 max_options: default_director_max_options(),
             },
         };
@@ -159,11 +149,6 @@ impl PromptConfig {
         require("corrector.verification", &self.corrector.verification)?;
         if self.director.enabled {
             require("director.instructions", &self.director.instructions)?;
-        }
-        if self.director.ambient_check_every_turns == 0 {
-            return Err(Error::InvalidPromptConfig(
-                "director.ambient_check_every_turns must be greater than zero".into(),
-            ));
         }
         if !(2..=10).contains(&self.director.max_options) {
             return Err(Error::InvalidPromptConfig(
@@ -276,22 +261,33 @@ mod tests {
         );
         assert!(prompts.corrector.audits[0].full_context);
         assert!(prompts.corrector.audits[1].full_context);
-        assert!(prompts.corrector.audits[2].full_context);
-        assert!(prompts.corrector.audits[6].full_context);
+        assert!(prompts.corrector.audits[5].full_context);
         assert!(
-            prompts.corrector.audits[3..6]
+            prompts.corrector.audits[2..5]
                 .iter()
                 .all(|audit| !audit.full_context)
         );
-        assert!(!prompts.director.enabled);
-        assert_eq!(prompts.director.ambient_check_every_turns, 3);
+        assert!(prompts.director.enabled);
         assert_eq!(prompts.director.max_options, 10);
         assert!(
             prompts
                 .director
                 .instructions
-                .contains("Grounded Daily Director")
+                .contains("Contingency and Relationship Director")
         );
+        assert!(
+            prompts
+                .director
+                .instructions
+                .contains("pending_initiative_limit_per_character = 2")
+        );
+        assert!(
+            prompts
+                .director
+                .instructions
+                .contains("uniform_permutation")
+        );
+        assert!(!prompts.director.instructions.contains("ambient_event`"));
     }
 
     #[test]
@@ -303,7 +299,7 @@ mod tests {
             prompts
                 .writer
                 .instructions
-                .contains("稳定欲望在当前遇到具体机会或障碍")
+                .contains("稳定欲望当场形成新的明确意图")
         );
         assert!(
             prompts
@@ -311,28 +307,77 @@ mod tests {
                 .instructions
                 .contains("关系意图，该意图在得到满足、明确受阻、被修改或主动撤回前持续有效")
         );
+        assert!(!prompts.writer.instructions.contains("反事实检查"));
+        assert!(
+            !prompts
+                .writer
+                .instructions
+                .contains("没有眼前的具体机会或障碍")
+        );
+        assert!(
+            !prompts
+                .writer
+                .instructions
+                .contains("其他在场者只有在这次互动与自己的既有愿望发生关系时才介入")
+        );
+        assert!(
+            !prompts
+                .writer
+                .instructions
+                .contains("既有核心关系和嘉祥的个人承诺")
+        );
         assert!(audits[0].question.contains("客观世界状态"));
-        assert!(audits[0].question.contains("操作结果"));
-        assert!(audits[1].question.contains("反向核对前置过程"));
-        assert!(audits[1].question.contains("现实最短耗时"));
-        assert!(audits[1].question.contains("操作方式与结果"));
-        assert!(audits[2].question.contains("信息与决定的来源"));
-        assert!(audits[2].question.contains("嘉祥的发言、回应、自愿配合"));
-        assert!(audits[3].question.contains("身份、物种、亲属与恋爱关系"));
-        assert!(audits[4].question.contains("当前场景目标"));
-        assert!(audits[5].question.contains("具体触发条件"));
-        assert!(audits[6].question.contains("逐拍承接"));
-        assert!(audits[6].question.contains("不会重置全场注意力"));
+        assert!(audits[0].question.contains("一般情况下自然完成"));
+        assert!(audits[0].question.contains("elapsed_minutes"));
+        assert!(audits[0].question.contains("感官结果"));
+        assert!(audits[0].question.contains("Director 已经抽取"));
+        assert!(audits[0].question.contains("对同一声明只报告一次"));
+        assert!(audits[1].question.contains("信息与决定的来源"));
+        assert!(audits[1].question.contains("嘉祥的发言、回应、自愿配合"));
+        assert!(audits[2].question.contains("身份、物种、亲属与恋爱关系"));
+        assert!(audits[2].question.contains("长期欲望和价值"));
+        assert!(audits[2].question.contains("不判断本轮刺激"));
         assert!(
-            audits[6]
+            audits[2]
                 .question
-                .contains("稳定欲望在当前遇到具体机会或障碍")
+                .contains("不分配前景、台词或人物侧面配额")
         );
+        assert!(!audits[2].question.contains("持续退化成纯工具职责"));
         assert!(
-            audits[6]
+            audits[3]
                 .question
-                .contains("关系意图，该意图在得到满足、明确受阻、被修改或主动撤回前持续有效")
+                .contains("先假定候选的单次反应有当前触发")
         );
+        assert!(audits[3].question.contains("只有以下条件同时成立"));
+        assert!(audits[3].question.contains("不得凭空创造替代事件"));
+        assert!(audits[4].question.contains("具体触发条件"));
+        assert!(audits[4].question.contains("只做单轮隔离检查"));
+        assert!(
+            audits[4]
+                .question
+                .contains("不要因为近期相同反应出现过多次而判错")
+        );
+        assert!(audits[4].question.contains("紧邻动作中明确结束"));
+        assert!(audits[4].question.contains("一次非排他的普通触碰"));
+        assert!(audits[4].question.contains("不因候选没有写吃醋而要求补写"));
+        assert!(
+            audits[5]
+                .question
+                .contains("可由历史与候选直接核对的互动连续性")
+        );
+        assert!(audits[5].question.contains("位置或分组不能无声改变"));
+        assert!(audits[5].question.contains("已启动的动作不能无声丢失"));
+        assert!(
+            audits[5]
+                .question
+                .contains("明确表达的具体意图在得到满足、明确受阻、被本人修改或主动撤回前持续有效")
+        );
+        assert!(audits[5].question.contains("独立个人选择必须由本人作出"));
+        assert!(audits[5].question.contains("只有嘉祥能决定"));
+        assert!(audits[5].question.contains("不判断谁应该进入前景"));
+        assert!(audits[5].question.contains("不负责创造新意图或替代剧情"));
+        assert!(!audits[5].question.contains("逐拍承接"));
+        assert!(!audits[5].question.contains("能力只影响"));
         assert!(
             prompts
                 .corrector

@@ -21,20 +21,26 @@ pub fn context_cache_prefix(context: &ContextDraft) -> String {
                 DirectorVisibility::None => "none",
                 DirectorVisibility::PublicImmediately => "public_immediately",
                 DirectorVisibility::HiddenUntilReveal => "hidden_until_reveal",
+                DirectorVisibility::Progressive => "progressive",
             };
             let _ = writeln!(
                 output,
-                "- id={} kind={:?} visibility={} question={} fact={} reveal_condition={}",
+                "- id={} kind={:?} visibility={} known_by={} question={} fact={} reveal_condition={}",
                 fact.decision_id,
                 fact.kind,
                 visibility,
+                if fact.known_by.is_empty() {
+                    "（无）".to_owned()
+                } else {
+                    fact.known_by.join("、")
+                },
                 fact.question,
                 fact.fact,
                 or_none(&fact.reveal_condition)
             );
         }
         output.push_str(
-            "\n标记为 hidden_until_reveal 的事实只用于维持世界因果。若已提交对话尚未满足揭晓条件，只有亲历该事实或作出该选择的人物可以据此行动；不得让其他人物无来源地知道，也不得直接向用户泄露。",
+            "\nhidden_until_reveal 的事实只用于维持世界因果，只有 known_by 中的人物可以据此行动；progressive 的排列只能随实际机制逐项揭晓。不得让其他人物无来源地知道，也不得向用户提前泄露。",
         );
     }
     output
@@ -94,7 +100,7 @@ pub fn writer_revision_input(
     let draft = serde_json::to_string_pretty(draft).expect("turn draft is serializable");
     let _ = write!(
         output,
-        "\n\n## 返修模式\n\n下面是待修订稿和必须执行的修复说明。保留既定事实、人物动机、必要结果与无关剧情方向；为彻底消除指出的问题，可以删除、合并或重写与问题模式相连的完整句段，不必逐句保留未被单独点名却延续同一问题的表达。返回完整修订结果。\n\n### 待修订稿\n\n<draft>\n{draft}\n</draft>\n\n### 修复说明\n\n{instructions}"
+        "\n\n## 返修模式\n\n下面是待修订稿和必须执行的修复说明。执行范围受控的返修：解决修复说明指出的问题，并允许为自然整合修复而改写相邻句段、调整句序或段落结构。不得无关地新增、删除或实质改变原稿中的事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现及必要结果；但不要求逐句或逐字复原，语义与人物功能等价的换词、概括、重组和衔接调整不算改坏。为彻底消除被指出的同一问题模式，可以删除、合并或重写直接相关的完整句段。返回连贯自然的完整修订结果。\n\n### 待修订稿\n\n<draft>\n{draft}\n</draft>\n\n### 修复说明\n\n{instructions}"
     );
     output
 }
@@ -130,14 +136,8 @@ pub fn audit_input(question: &str) -> String {
     format!("## 本次唯一审查问题\n\n{question}")
 }
 
-pub fn director_input(
-    ambient_check_due: bool,
-    turns_since_last_ambient_roll: Option<u64>,
-) -> String {
-    format!(
-        "## Director Runtime 状态\n\nambient_check_due = {ambient_check_due}\nturns_since_last_ambient_roll = {}\n\n只执行 Director prompt 定义的随机判定并返回结构化结果。",
-        turns_since_last_ambient_roll.map_or_else(|| "never".into(), |turns| turns.to_string())
-    )
+pub fn director_input() -> String {
+    "## Director Runtime 状态\n\ncontingency_check = true\nrelationship_initiative_check = true\npending_initiative_limit_per_character = 2\n\n两个通道都必须执行，并返回结构化结果。".into()
 }
 
 pub fn director_repair_instructions(decision: &DirectorDecision) -> String {
@@ -148,27 +148,33 @@ pub fn director_repair_instructions(decision: &DirectorDecision) -> String {
         DirectorVisibility::None => "none",
         DirectorVisibility::PublicImmediately => "public_immediately",
         DirectorVisibility::HiddenUntilReveal => "hidden_until_reveal",
+        DirectorVisibility::Progressive => "progressive",
+    };
+    let known_by = if decision.result.known_by.is_empty() {
+        "（当前在场人物无人因该判定自动知情）".to_owned()
+    } else {
+        decision.result.known_by.join("、")
     };
     let mut output = format!(
-        "## [director]\n\n外部随机数已经完成一次不可重掷的 canonical 判定。\n类型：{:?}\n问题：{}\n抽中事实：{}\n可见性：{}\n揭晓条件：{}\n\n",
+        "## [director]\n\n外部随机数已经完成一次不可重掷的 canonical 判定。\n类型：{:?}\n问题：{}\n抽中事实：{}\n披露方式：{}\n当前知情者：{}\n揭晓条件：{}\n\n",
         decision.result.kind,
         decision.result.question,
         fact,
         visibility,
+        known_by,
         or_none(&decision.result.reveal_condition)
     );
-    if decision.result.visibility == DirectorVisibility::HiddenUntilReveal {
+    if decision.result.kind == crate::runtime_types::DirectorKind::RelationshipInitiative {
         output.push_str(
-            "当前事实默认只作为隐藏世界状态。事实涉及的 NPC 可以依照自己已经作出的选择行动，但除非本轮已经实际满足揭晓条件，否则不得直接向用户说出答案、让无关人物无来源地知道答案，或加入只有公开答案才能给出的确定线索。必须让当前可见现象与该事实相容。\n",
+            "抽中事实只建立 NPC 本人的一个新关系意图。让当事人本轮通过邀请、争取、占位、准备或明确表达使意图可见成立；不得直接满足该意图，不得替嘉祥回应、同意、改变路线或作出承诺。该意图在满足、明确受阻、被本人修改或撤回前保持 pending。\n",
         );
-        if decision.result.kind == crate::runtime_types::DirectorKind::BehaviorChoice {
-            output.push_str(
-                "该事实只固定相关 NPC 在这一次局部情境中的选择，不得推广为固定习惯、职责或人格变化；候选未规定的后续反应仍由 Writer 表演。\n",
-            );
-        }
-    } else if decision.result.kind == crate::runtime_types::DirectorKind::BehaviorChoice {
+    } else if decision.result.visibility == DirectorVisibility::HiddenUntilReveal {
         output.push_str(
-            "抽中事实是相关 NPC 在这一次局部情境中的具体选择。让该选择通过本轮可见的行动、结果或明确意图成立；不得改写成不同选项，也不得把它推广为固定习惯、职责或人格变化。候选未规定的人物反应仍由 Writer 表演。\n",
+            "当前事实只作为隐藏世界状态。只有“当前知情者”可以据此行动；除非本轮实际满足揭晓条件，否则不得直接向用户公开答案、让其他人物无来源地知道答案，或加入只有公开答案才能给出的确定线索。人物此前的预测仍只是预测，可以正确也可以错误。\n",
+        );
+    } else if decision.result.visibility == DirectorVisibility::Progressive {
+        output.push_str(
+            "这是已经固定的完整顺序，但只能随实际机制逐项揭晓。每完成一次抽取或步骤，只公开排列中的下一项；不得提前泄露后续项或重新洗牌。\n",
         );
     } else {
         output.push_str(
@@ -183,7 +189,7 @@ pub fn director_repair_instructions(decision: &DirectorDecision) -> String {
 
 pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
     let mut output = String::from(
-        "请修复以下专项审校明确指出的问题。保留既定事实、人物动机和必要结果；为彻底消除同一问题模式，可以删除、合并或重写与其相连的完整句段。不要改变无关事实与剧情方向。\n",
+        "请修复以下专项审校明确指出的问题，并控制返修范围。允许为自然整合修复而改写相邻句段、调整句序或段落结构；不要求逐句或逐字复原，语义与人物功能等价的换词、概括、重组和衔接调整可以保留。不得无关地新增、删除或实质改变原稿中的事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现及必要结果。为彻底消除被指出的同一问题模式，可以删除、合并或重写直接相关的完整句段。\n",
     );
     for (name, audit) in audits {
         if !audit.requires_revision {
@@ -196,7 +202,7 @@ pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
 
 pub fn verification_repair_instructions(original: &str, review: &str) -> String {
     format!(
-        "上一版修订未通过终验。以当前待修订稿为准，只处理最新终验指出的残留，并保持已经解决的原始要求不回退。可以删除、合并或重写与残留模式相连的完整句段；保留既定事实、人物动机、必要结果与无关剧情方向。\n\n## 原始修复要求\n\n{original}\n\n## 最新终验残留\n\n{}",
+        "上一版修订未通过终验。以当前待修订稿为准，处理最新终验指出的实质残留，并保持已经解决的原始要求不回退。允许为连贯性改写相邻句段、调整句序或段落结构，不必逐字复原；但不得无关地新增、删除或实质改变事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现及必要结果。\n\n## 原始修复要求\n\n{original}\n\n## 最新终验残留\n\n{}",
         review.trim()
     )
 }
@@ -204,11 +210,15 @@ pub fn verification_repair_instructions(original: &str, review: &str) -> String 
 pub fn verification_input(
     instruction: &str,
     repair_instructions: &str,
+    original: &TurnDraft,
+    previous: &TurnDraft,
     revised: &TurnDraft,
 ) -> String {
+    let original = serde_json::to_string_pretty(original).expect("turn draft is serializable");
+    let previous = serde_json::to_string_pretty(previous).expect("turn draft is serializable");
     let revised = serde_json::to_string_pretty(revised).expect("turn draft is serializable");
     format!(
-        "## 终验任务\n\n{instruction}\n\n## 原修复说明\n\n{repair_instructions}\n\n## 修订稿\n\n<draft>\n{revised}\n</draft>"
+        "## 终验任务\n\n{instruction}\n\n## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original}\n</original_draft>\n\n## 本轮返修前稿\n\n<previous_draft>\n{previous}\n</previous_draft>\n\n## 修订稿\n\n<draft>\n{revised}\n</draft>"
     )
 }
 
@@ -244,8 +254,8 @@ fn or_none(value: &str) -> &str {
 mod tests {
     use super::{
         anchored_transcript_input, context_cache_prefix, corrector_candidate_input,
-        corrector_shared_input, recent_transcript_input, repair_instructions, writer_cache_prefix,
-        writer_tail,
+        corrector_shared_input, recent_transcript_input, repair_instructions, verification_input,
+        writer_cache_prefix, writer_tail,
     };
     use crate::runtime_types::{
         ArchivedTurn, AuditResult, ContextDraft, DirectorFact, DirectorKind, DirectorVisibility,
@@ -307,6 +317,7 @@ mod tests {
             question: "她们私下决定如何分组？".into(),
             fact: "红豆与枫决定先去露台等其他人。".into(),
             visibility: DirectorVisibility::HiddenUntilReveal,
+            known_by: vec!["红豆".into(), "枫".into()],
             reveal_condition: "嘉祥来到露台时".into(),
         });
 
@@ -321,14 +332,17 @@ mod tests {
         let pass = AuditResult {
             requires_revision: false,
             review: "通过。".into(),
+            elapsed_minutes: None,
         };
         let first = AuditResult {
             requires_revision: true,
             review: "修复连续性。".into(),
+            elapsed_minutes: Some(8),
         };
         let second = AuditResult {
             requires_revision: true,
             review: "降低触发频率。".into(),
+            elapsed_minutes: None,
         };
         let repair = repair_instructions(&[
             ("continuity", &first),
@@ -342,6 +356,39 @@ mod tests {
         assert!(!repair.contains("通过。"));
         assert!(repair.contains("## [frequency]"));
         assert!(repair.find("continuity").unwrap() < repair.find("frequency").unwrap());
+    }
+
+    #[test]
+    fn verification_compares_original_previous_and_revised_drafts() {
+        let original = TurnDraft {
+            elapsed_minutes: 1,
+            narrative: "时雨：时雨和哥哥的单人合照也像画一样呢！".into(),
+            options: Vec::new(),
+        };
+        let previous = TurnDraft {
+            elapsed_minutes: 2,
+            narrative: "时雨去玄关拿回手机。时雨：时雨和哥哥的单人合照也像画一样呢！".into(),
+            options: Vec::new(),
+        };
+        let revised = TurnDraft {
+            elapsed_minutes: 2,
+            narrative: "时雨去玄关拿回手机。时雨：大家都拍得特别可爱呢！".into(),
+            options: Vec::new(),
+        };
+
+        let input = verification_input(
+            "检查返修范围。",
+            "只修复手机位置。",
+            &original,
+            &previous,
+            &revised,
+        );
+
+        assert!(input.contains("## 最初 Writer 候选"));
+        assert!(input.contains("时雨和哥哥的单人合照也像画一样呢"));
+        assert!(input.contains("## 本轮返修前稿"));
+        assert!(input.contains("## 修订稿"));
+        assert!(input.contains("大家都拍得特别可爱呢"));
     }
 
     #[test]

@@ -562,15 +562,6 @@ impl Repl<'_> {
 
     async fn debug_director(&self) -> Result<()> {
         let session_id = self.current_session_id()?;
-        let turns_since = self
-            .runtime
-            .storage()
-            .turns_since_last_ambient_roll(session_id)
-            .await?;
-        println!(
-            "turns_since_last_ambient_roll={}",
-            turns_since.map_or_else(|| "never".into(), |turns| turns.to_string())
-        );
         let Some(decision) = self
             .runtime
             .storage()
@@ -590,10 +581,16 @@ impl Repl<'_> {
             decision.result.kind
         );
         println!(
-            "question={}\nreason={}\nvisibility={:?}\nreveal_condition={}",
+            "question={}\nreason={}\nresolution={:?}\nvisibility={:?}\nknown_by={}\nreveal_condition={}",
             empty_label(&decision.result.question),
             empty_label(&decision.result.reason),
+            decision.result.resolution,
             decision.result.visibility,
+            if decision.result.known_by.is_empty() {
+                "-".to_owned()
+            } else {
+                decision.result.known_by.join(",")
+            },
             empty_label(&decision.result.reveal_condition)
         );
         for option in &decision.result.options {
@@ -606,6 +603,9 @@ impl Repl<'_> {
                 option.family,
                 option.fact
             );
+        }
+        for item in &decision.result.permutation_items {
+            println!("  {} fact={}", item.id, item.fact);
         }
         if let Some(raw_roll) = decision.raw_roll {
             println!(
@@ -759,12 +759,15 @@ fn print_stage_detail(stage: &GenerationStage) {
     } else if stage.stage.starts_with("audit_") {
         if let Ok(audit) = serde_json::from_str::<AuditResult>(&stage.output) {
             println!(
-                "outcome: {}\n{}",
+                "outcome: {}\nelapsed_minutes: {}\n{}",
                 if audit.requires_revision {
                     "revise"
                 } else {
                     "pass"
                 },
+                audit
+                    .elapsed_minutes
+                    .map_or_else(|| "null".to_owned(), |minutes| minutes.to_string()),
                 audit.review
             );
             return;
@@ -772,12 +775,13 @@ fn print_stage_detail(stage: &GenerationStage) {
     } else if stage.stage.starts_with("verification") {
         if let Ok(verification) = serde_json::from_str::<VerificationResult>(&stage.output) {
             println!(
-                "outcome: {}\n{}",
+                "outcome: {}\nelapsed_minutes: {}\n{}",
                 if verification.passed {
                     "pass"
                 } else {
                     "revise"
                 },
+                verification.elapsed_minutes,
                 verification.review
             );
             return;

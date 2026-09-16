@@ -318,6 +318,28 @@ impl Storage {
             .ok_or(Error::SessionNotFound(id))
     }
 
+    pub async fn root_session_id(&self, session_id: &str) -> Result<String> {
+        let session_id = session_id.to_owned();
+        let missing = session_id.clone();
+        self.connection
+            .call(move |db| {
+                db.query_row(
+                    "WITH RECURSIVE ancestry(id, parent_session_id) AS (
+                         SELECT id, parent_session_id FROM sessions WHERE id = ?1
+                         UNION
+                         SELECT s.id, s.parent_session_id
+                         FROM sessions s JOIN ancestry a ON a.parent_session_id = s.id
+                     )
+                     SELECT id FROM ancestry WHERE parent_session_id IS NULL LIMIT 1",
+                    [session_id],
+                    |row| row.get(0),
+                )
+                .optional()
+            })
+            .await?
+            .ok_or(Error::SessionNotFound(missing))
+    }
+
     pub async fn list_sessions(&self) -> Result<Vec<Session>> {
         Ok(self
             .connection
@@ -588,6 +610,53 @@ impl Storage {
         Ok(stored)
     }
 
+    pub async fn save_or_get_director_decisions(
+        &self,
+        decisions: Vec<DirectorDecision>,
+    ) -> Result<Vec<DirectorDecision>> {
+        let mut values = Vec::with_capacity(decisions.len());
+        for decision in decisions {
+            let result_json = serde_json::to_string(&decision.result)?;
+            values.push((
+                decision.id,
+                decision.session_id,
+                decision.request_id,
+                decision.attempt_id,
+                result_json,
+                decision.raw_roll.map(i64::from),
+                decision.selected_option_id,
+                decision.selected_fact,
+                director_kind_name(&decision.result.kind).to_owned(),
+                director_visibility_name(&decision.result.visibility).to_owned(),
+                decision.result.reveal_condition,
+            ));
+        }
+        self.connection
+            .call(move |db| {
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                for value in &values {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO director_decisions
+                         (id, session_id, request_id, attempt_id, result_json, raw_roll,
+                          selected_option_id, selected_fact, kind, visibility, reveal_condition)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                        rusqlite::params![
+                            value.0, value.1, value.2, value.3, value.4, value.5, value.6, value.7,
+                            value.8, value.9, value.10
+                        ],
+                    )?;
+                }
+                let stored = values
+                    .iter()
+                    .map(|value| director_decision_query(&tx, &value.1, &value.2))
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                tx.commit()?;
+                Ok(stored)
+            })
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn director_decision(
         &self,
         session_id: &str,
@@ -620,39 +689,6 @@ impl Storage {
             })
             .await?;
         Ok(raw)
-    }
-
-    pub async fn ambient_check_due(&self, session_id: &str, interval: usize) -> Result<bool> {
-        let turns = self.turns_since_last_ambient_roll(session_id).await?;
-        Ok(turns.unwrap_or(0) >= u64::try_from(interval).unwrap_or(u64::MAX))
-    }
-
-    pub async fn turns_since_last_ambient_roll(&self, session_id: &str) -> Result<Option<u64>> {
-        let session = self.get_session(session_id).await?;
-        let Some(last_turn_id) = session.last_turn_id else {
-            return Ok(None);
-        };
-        let (current, last_ambient) = self
-            .connection
-            .call(move |db| {
-                db.query_row(
-                    "WITH RECURSIVE chain(id, parent_turn_id, turn_sequence) AS (
-                         SELECT id, parent_turn_id, turn_sequence FROM turns WHERE id = ?1
-                         UNION ALL
-                         SELECT t.id, t.parent_turn_id, t.turn_sequence
-                         FROM turns t JOIN chain c ON c.parent_turn_id = t.id
-                     )
-                     SELECT COALESCE(MAX(c.turn_sequence), 0),
-                            MAX(CASE WHEN d.kind = 'ambient_event' THEN c.turn_sequence END)
-                     FROM chain c LEFT JOIN director_decisions d ON d.linked_turn_id = c.id",
-                    [last_turn_id],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
-                )
-            })
-            .await?;
-        Ok(Some(
-            u64::try_from(current.saturating_sub(last_ambient.unwrap_or(0))).unwrap_or(0),
-        ))
     }
 
     async fn director_facts_from_last(
@@ -693,6 +729,12 @@ impl Storage {
         rows.into_iter()
             .map(|row| {
                 let result: DirectorResult = serde_json::from_str(&row.2)?;
+                let known_by =
+                    if result.known_by.is_empty() && result.kind == DirectorKind::BehaviorChoice {
+                        vec!["该选择的当事 NPC（legacy behavior_choice）".into()]
+                    } else {
+                        result.known_by
+                    };
                 Ok(DirectorFact {
                     decision_id: row.0,
                     turn_id: row.1,
@@ -700,37 +742,70 @@ impl Storage {
                     question: result.question,
                     fact: row.3,
                     visibility: result.visibility,
+                    known_by,
                     reveal_condition: result.reveal_condition,
                 })
             })
             .collect()
     }
 
-    pub async fn latest_writer_cache(
+    pub async fn latest_compatible_writer_cache(
         &self,
-        session_id: &str,
+        root_session_id: &str,
+        last_turn_id: Option<&str>,
         model: &str,
         fingerprint: &str,
     ) -> Result<Option<WriterCache>> {
         let values = (
-            session_id.to_owned(),
+            root_session_id.to_owned(),
+            last_turn_id.map(str::to_owned),
             model.to_owned(),
             fingerprint.to_owned(),
         );
-        Ok(self.connection.call(move |db| {
-            db.query_row(
-                "SELECT session_id, model, fingerprint, anchor_turn_id, cache_name, expires_at, cached_tokens
-                 FROM writer_caches
-                 WHERE session_id = ?1 AND model = ?2 AND fingerprint = ?3
-                 ORDER BY id DESC LIMIT 1",
-                rusqlite::params![values.0, values.1, values.2],
-                |row| Ok(WriterCache {
-                    session_id: row.get(0)?, model: row.get(1)?, fingerprint: row.get(2)?,
-                    anchor_turn_id: row.get(3)?, cache_name: row.get(4)?,
-                    expires_at: row.get(5)?, cached_tokens: row.get::<_, i64>(6)? as u64,
-                }),
-            ).optional()
-        }).await?)
+        Ok(self
+            .connection
+            .call(move |db| {
+                db.query_row(
+                    "WITH RECURSIVE
+                 family(id) AS (
+                     SELECT ?1
+                     UNION
+                     SELECT s.id FROM sessions s JOIN family f ON s.parent_session_id = f.id
+                 ),
+                 turn_chain(id, parent_turn_id, depth) AS (
+                     SELECT id, parent_turn_id, 0 FROM turns WHERE id = ?2
+                     UNION ALL
+                     SELECT t.id, t.parent_turn_id, c.depth + 1
+                     FROM turns t JOIN turn_chain c ON c.parent_turn_id = t.id
+                 )
+                 SELECT wc.session_id, wc.model, wc.fingerprint, wc.anchor_turn_id,
+                        wc.cache_name, wc.expires_at, wc.cached_tokens
+                 FROM writer_caches wc
+                 LEFT JOIN turn_chain tc ON tc.id = wc.anchor_turn_id
+                 WHERE wc.session_id IN (SELECT id FROM family)
+                   AND wc.model = ?3
+                   AND wc.fingerprint = ?4
+                   AND (wc.anchor_turn_id IS NULL OR tc.id IS NOT NULL)
+                 ORDER BY CASE WHEN wc.anchor_turn_id IS NULL THEN 1 ELSE 0 END,
+                          tc.depth ASC,
+                          wc.id DESC
+                 LIMIT 1",
+                    rusqlite::params![values.0, values.1, values.2, values.3],
+                    |row| {
+                        Ok(WriterCache {
+                            session_id: row.get(0)?,
+                            model: row.get(1)?,
+                            fingerprint: row.get(2)?,
+                            anchor_turn_id: row.get(3)?,
+                            cache_name: row.get(4)?,
+                            expires_at: row.get(5)?,
+                            cached_tokens: row.get::<_, i64>(6)? as u64,
+                        })
+                    },
+                )
+                .optional()
+            })
+            .await?)
     }
 
     pub async fn save_writer_cache(&self, cache: WriterCache) -> Result<()> {
@@ -780,6 +855,9 @@ impl Storage {
             end_time: pending.end_time.clone(),
         };
         let request_id = pending.request_id.clone();
+        let contingency_request_id = format!("{}#director:contingency", pending.request_id);
+        let relationship_request_id =
+            format!("{}#director:relationship_initiative", pending.request_id);
         let session_id = pending.session_id.clone();
         let attempt_id = pending.attempt_id.clone();
         let result = self
@@ -825,11 +903,14 @@ impl Storage {
                     rusqlite::params![pending.attempt_id, pending.turn_id],
                 )?;
                 tx.execute(
-                    "UPDATE director_decisions SET linked_turn_id = ?3
-                     WHERE session_id = ?1 AND request_id = ?2",
+                    "UPDATE director_decisions SET linked_turn_id = ?5
+                     WHERE session_id = ?1
+                       AND request_id IN (?2, ?3, ?4)",
                     rusqlite::params![
                         pending.session_id,
                         pending.request_id,
+                        contingency_request_id,
+                        relationship_request_id,
                         pending.turn_id
                     ],
                 )?;
@@ -1419,6 +1500,8 @@ fn director_kind_name(kind: &DirectorKind) -> &'static str {
         DirectorKind::RandomMechanism => "random_mechanism",
         DirectorKind::ActionResolution => "action_resolution",
         DirectorKind::HiddenFact => "hidden_fact",
+        DirectorKind::ExternalContingency => "external_contingency",
+        DirectorKind::RelationshipInitiative => "relationship_initiative",
         DirectorKind::BehaviorChoice => "behavior_choice",
         DirectorKind::AmbientEvent => "ambient_event",
     }
@@ -1429,6 +1512,7 @@ fn director_visibility_name(visibility: &DirectorVisibility) -> &'static str {
         DirectorVisibility::None => "none",
         DirectorVisibility::PublicImmediately => "public_immediately",
         DirectorVisibility::HiddenUntilReveal => "hidden_until_reveal",
+        DirectorVisibility::Progressive => "progressive",
     }
 }
 

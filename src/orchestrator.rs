@@ -1,5 +1,5 @@
 use futures::future::join_all;
-use rand::Rng as _;
+use rand::{Rng as _, seq::SliceRandom as _};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
@@ -16,8 +16,8 @@ use crate::{
     },
     prompt_config::PromptConfig,
     runtime_types::{
-        CompletedTurn, ContextDraft, DirectorDecision, DirectorOutcome, DirectorResult,
-        GenerationAttempt, GenerationStage, PendingTurn, Usage, WriterCache,
+        CompletedTurn, ContextDraft, DirectorDecision, DirectorOutcome, DirectorResolution,
+        DirectorResult, GenerationAttempt, GenerationStage, PendingTurn, Usage, WriterCache,
     },
     storage::Storage,
 };
@@ -210,25 +210,32 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let mut usage = vec![draft_output.usage.clone()];
         let corrector_cache_prefix = context_cache_prefix(context);
         let corrector_anchored_history = anchored_transcript_input(context, anchor_index);
+        let root_session_id = self.storage.root_session_id(&context.session.id).await?;
+        let cache_key = corrector_cache_key(
+            &root_session_id,
+            self.corrector.model_name(),
+            &self.prompts.corrector.instructions,
+            context,
+        );
         let mut full_shared =
             corrector_shared_input(context, anchor_index, input, &draft_output.value);
-        let director_decision = if self.prompts.director.enabled {
-            let turns_since_ambient = self
-                .storage
-                .turns_since_last_ambient_roll(&context.session.id)
-                .await?;
-            let ambient_check_due = self
-                .storage
-                .ambient_check_due(
-                    &context.session.id,
-                    self.prompts.director.ambient_check_every_turns,
-                )
-                .await?;
-            if let Some(existing) = self
+        let director_decisions = if self.prompts.director.enabled {
+            let contingency_request = director_lane_request_id(request_id, "contingency");
+            let relationship_request =
+                director_lane_request_id(request_id, "relationship_initiative");
+            let legacy = self
                 .storage
                 .director_decision(&context.session.id, request_id)
-                .await?
-            {
+                .await?;
+            let contingency = self
+                .storage
+                .director_decision(&context.session.id, &contingency_request)
+                .await?;
+            let relationship = self
+                .storage
+                .director_decision(&context.session.id, &relationship_request)
+                .await?;
+            if let Some(existing) = legacy {
                 self.record_stage(
                     attempt_id,
                     &mut stage_index,
@@ -240,7 +247,21 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     ModelMetrics::default(),
                 )
                 .await?;
-                Some(existing)
+                vec![existing]
+            } else if let (Some(contingency), Some(relationship)) = (contingency, relationship) {
+                let existing = vec![contingency, relationship];
+                self.record_stage(
+                    attempt_id,
+                    &mut stage_index,
+                    "director_reuse",
+                    "local",
+                    "persisted",
+                    &serde_json::to_string_pretty(&existing)?,
+                    Usage::ZERO,
+                    ModelMetrics::default(),
+                )
+                .await?;
+                existing
             } else {
                 let mut director_output = self
                     .corrector
@@ -248,7 +269,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         &corrector_cache_prefix,
                         &corrector_anchored_history,
                         &full_shared,
-                        &director_input(ambient_check_due, turns_since_ambient),
+                        &director_input(),
                         &format!("{}:director", context.session.id),
                     )
                     .await?;
@@ -265,34 +286,48 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 usage.push(director_output.usage.clone());
                 director_output
                     .value
-                    .validate(self.prompts.director.max_options, ambient_check_due)?;
-                let proposed = roll_director_result(
+                    .validate(self.prompts.director.max_options)?;
+                let proposed_contingency = roll_director_result(
                     &context.session.id,
-                    request_id,
+                    &contingency_request,
                     attempt_id,
-                    director_output.value,
+                    director_output.value.contingency,
                 )?;
-                let stored = self.storage.save_or_get_director_decision(proposed).await?;
+                let proposed_relationship = roll_director_result(
+                    &context.session.id,
+                    &relationship_request,
+                    attempt_id,
+                    director_output.value.relationship_initiative,
+                )?;
+                let stored = self
+                    .storage
+                    .save_or_get_director_decisions(vec![
+                        proposed_contingency,
+                        proposed_relationship,
+                    ])
+                    .await?;
                 self.record_stage(
                     attempt_id,
                     &mut stage_index,
                     "director_roll",
                     "local",
-                    "weighted_rng",
+                    "local_rng",
                     &serde_json::to_string_pretty(&stored)?,
                     Usage::ZERO,
                     ModelMetrics::default(),
                 )
                 .await?;
-                Some(stored)
+                stored
             }
         } else {
-            None
+            Vec::new()
         };
-        let current_director_constraint = director_decision
-            .as_ref()
+        let current_director_constraint = director_decisions
+            .iter()
             .map(director_repair_instructions)
-            .unwrap_or_default();
+            .filter(|instruction| !instruction.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
         if !current_director_constraint.is_empty() {
             full_shared.push_str("\n\n");
             full_shared.push_str(&current_director_constraint);
@@ -304,8 +339,6 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             recent_shared.push_str("\n\n");
             recent_shared.push_str(&current_director_constraint);
         }
-        let cache_key = format!("{}:corrector", context.session.id);
-
         let audits_started_at = Instant::now();
         let audit_requests = self.prompts.corrector.audits.iter().map(|prompt| {
             let cache_prefix = corrector_cache_prefix.as_str();
@@ -383,10 +416,18 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .zip(&audit_outputs)
             .map(|(prompt, output)| (&prompt.name[..], &output.value))
             .collect::<Vec<_>>();
+        let audited_elapsed_minutes = audits
+            .first()
+            .and_then(|(_, audit)| audit.elapsed_minutes)
+            .ok_or_else(|| {
+                Error::InvalidModelOutput(
+                    "continuity_reality audit did not return elapsed_minutes".into(),
+                )
+            })?;
         let needs_revision = audits.iter().any(|(_, audit)| audit.requires_revision)
-            || director_decision
-                .as_ref()
-                .is_some_and(|decision| decision.selected_fact.is_some());
+            || director_decisions
+                .iter()
+                .any(|decision| decision.selected_fact.is_some());
         let revision_names = audits
             .iter()
             .filter_map(|(name, audit)| audit.requires_revision.then_some(*name))
@@ -395,13 +436,14 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             attempt_id = %attempt_id,
             duration_ms = elapsed_ms(audits_started_at),
             parallel_wall_ms,
+            audited_elapsed_minutes,
             needs_revision,
             revisions = ?revision_names,
             "corrector audits completed"
         );
         let final_result = if needs_revision {
             let mut original_repair = repair_instructions(&audits);
-            if let Some(decision) = &director_decision {
+            for decision in &director_decisions {
                 let director_repair = director_repair_instructions(decision);
                 if !director_repair.is_empty() {
                     original_repair.push('\n');
@@ -488,6 +530,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         &verification_input(
                             &self.prompts.corrector.verification,
                             &active_repair,
+                            &draft_output.value,
+                            &candidate,
                             &revised.value,
                         ),
                         &cache_key,
@@ -512,6 +556,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     attempt_id = %attempt_id,
                     revision_round = round,
                     passed = verification.value.passed,
+                    elapsed_minutes = verification.value.elapsed_minutes,
                     review = %verification.value.review,
                     "corrector verification result"
                 );
@@ -529,7 +574,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         reasoning_tokens = verification.usage.reasoning_tokens,
                         "corrector verification passed"
                     );
-                    accepted = Some(revised.value);
+                    let mut revised = revised.value;
+                    revised.elapsed_minutes = verification.value.elapsed_minutes;
+                    accepted = Some(revised);
                     break;
                 }
                 if round == MAX_REVISION_ROUNDS {
@@ -544,7 +591,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             }
             accepted.expect("a passing verification sets the accepted revision")
         } else {
-            draft_output.value
+            let mut draft = draft_output.value;
+            draft.elapsed_minutes = audited_elapsed_minutes;
+            draft
         };
 
         let parent_turn_id = context.session.last_turn_id.clone();
@@ -575,9 +624,15 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         context: &ContextDraft,
     ) -> Result<(Option<WriterCache>, usize, Option<String>, String)> {
         let fingerprint = cache_fingerprint(context, &self.prompts.writer.instructions);
+        let root_session_id = self.storage.root_session_id(&context.session.id).await?;
         let existing = self
             .storage
-            .latest_writer_cache(&context.session.id, self.writer.model_name(), &fingerprint)
+            .latest_compatible_writer_cache(
+                &root_session_id,
+                context.session.last_turn_id.as_deref(),
+                self.writer.model_name(),
+                &fingerprint,
+            )
             .await?;
         if let Some(mut cache) = existing {
             let anchor_index = match &cache.anchor_turn_id {
@@ -812,6 +867,28 @@ fn cache_fingerprint(context: &ContextDraft, instructions: &str) -> String {
     format!("{:x}", hash.finalize())
 }
 
+fn corrector_cache_key(
+    root_session_id: &str,
+    model: &str,
+    instructions: &str,
+    context: &ContextDraft,
+) -> String {
+    let mut hash = Sha256::new();
+    for value in [
+        "nekos-corrector-cache-v1",
+        root_session_id,
+        model,
+        instructions,
+        &context.session.player_character,
+        &context.character_canon,
+        &context.scene_context,
+    ] {
+        hash.update(value.as_bytes());
+        hash.update([0]);
+    }
+    format!("{:x}", hash.finalize())
+}
+
 fn estimate_tokens(text: &str) -> u64 {
     let mut cjk = 0_u64;
     let mut other = 0_u64;
@@ -848,29 +925,70 @@ fn roll_director_result(
             selected_fact: None,
         });
     }
-    let raw_roll = rand::rng().random_range(0..100_u32);
-    let mut boundary = 0_u32;
-    let selected = result
-        .options
-        .iter()
-        .find(|option| {
-            boundary += option.weight;
-            raw_roll < boundary
-        })
-        .ok_or_else(|| {
-            Error::InvalidModelOutput("director weights did not select an option".into())
-        })?;
-    Ok(DirectorDecision {
-        id: Uuid::now_v7().to_string(),
-        session_id: session_id.to_owned(),
-        request_id: request_id.to_owned(),
-        attempt_id: attempt_id.to_owned(),
-        linked_turn_id: None,
-        raw_roll: Some(raw_roll),
-        selected_option_id: Some(selected.id.clone()),
-        selected_fact: Some(selected.fact.clone()),
-        result,
-    })
+    match result.resolution {
+        DirectorResolution::WeightedChoice => {
+            let raw_roll = rand::rng().random_range(0..100_u32);
+            let mut boundary = 0_u32;
+            let selected = result
+                .options
+                .iter()
+                .find(|option| {
+                    boundary += option.weight;
+                    raw_roll < boundary
+                })
+                .ok_or_else(|| {
+                    Error::InvalidModelOutput("director weights did not select an option".into())
+                })?;
+            let selected_fact =
+                (!matches!(selected.id.as_str(), "no_new_intent" | "no_material_change"))
+                    .then(|| selected.fact.clone());
+            Ok(DirectorDecision {
+                id: Uuid::now_v7().to_string(),
+                session_id: session_id.to_owned(),
+                request_id: request_id.to_owned(),
+                attempt_id: attempt_id.to_owned(),
+                linked_turn_id: None,
+                raw_roll: Some(raw_roll),
+                selected_option_id: Some(selected.id.clone()),
+                selected_fact,
+                result,
+            })
+        }
+        DirectorResolution::UniformPermutation => {
+            let mut items = result.permutation_items.clone();
+            items.shuffle(&mut rand::rng());
+            items.truncate(usize::try_from(result.permutation_length).unwrap_or(items.len()));
+            let selected_option_id = items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            let selected_fact = items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| format!("{}. {}", index + 1, item.fact))
+                .collect::<Vec<_>>()
+                .join("；");
+            Ok(DirectorDecision {
+                id: Uuid::now_v7().to_string(),
+                session_id: session_id.to_owned(),
+                request_id: request_id.to_owned(),
+                attempt_id: attempt_id.to_owned(),
+                linked_turn_id: None,
+                raw_roll: None,
+                selected_option_id: Some(selected_option_id),
+                selected_fact: Some(selected_fact),
+                result,
+            })
+        }
+        DirectorResolution::None => Err(Error::InvalidModelOutput(
+            "director roll used resolution=none".into(),
+        )),
+    }
+}
+
+fn director_lane_request_id(request_id: &str, lane: &str) -> String {
+    format!("{request_id}#director:{lane}")
 }
 
 fn cache_provider_failure(error: &Error) -> bool {
@@ -913,7 +1031,29 @@ fn advance_time(current: &str, elapsed_minutes: u32) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{advance_time, estimate_tokens};
+    use super::{advance_time, corrector_cache_key, estimate_tokens, roll_director_result};
+    use crate::runtime_types::{
+        ContextDraft, DirectorKind, DirectorOutcome, DirectorPermutationItem, DirectorResolution,
+        DirectorResult, DirectorVisibility, Session,
+    };
+
+    fn cache_context(session_id: &str) -> ContextDraft {
+        ContextDraft {
+            session: Session {
+                id: session_id.into(),
+                player_character: "嘉祥".into(),
+                scene_id: Some("scene".into()),
+                parent_session_id: None,
+                parent_session_last_turn_id: None,
+                last_turn_id: None,
+            },
+            current_time: "2026-09-03T12:00:00+09:00".into(),
+            scene_context: "scene context".into(),
+            transcript: Vec::new(),
+            character_canon: "canon".into(),
+            director_facts: Vec::new(),
+        }
+    }
 
     #[test]
     fn elapsed_minutes_advance_mechanically() {
@@ -927,5 +1067,55 @@ mod tests {
     fn token_estimate_counts_cjk_more_densely_than_ascii() {
         assert_eq!(estimate_tokens("猫娘"), 2);
         assert_eq!(estimate_tokens("abcdefgh"), 2);
+    }
+
+    #[test]
+    fn director_uniform_permutation_is_fixed_length_without_replacement() {
+        let result = DirectorResult {
+            outcome: DirectorOutcome::Roll,
+            kind: DirectorKind::RandomMechanism,
+            resolution: DirectorResolution::UniformPermutation,
+            question: "抽签顺序是什么".into(),
+            surface_fact: "三支签已经混合".into(),
+            reveal_condition: "每抽一支揭晓下一项".into(),
+            visibility: DirectorVisibility::Progressive,
+            known_by: Vec::new(),
+            policy_basis: Vec::new(),
+            reason: "顺序必须一次固定".into(),
+            options: Vec::new(),
+            permutation_items: ["a", "b", "c"]
+                .into_iter()
+                .map(|id| DirectorPermutationItem {
+                    id: id.into(),
+                    fact: id.into(),
+                })
+                .collect(),
+            permutation_length: 2,
+        };
+
+        let decision = roll_director_result("session", "request", "attempt", result).unwrap();
+        let ids = decision.selected_option_id.unwrap();
+        let ids = ids.split(',').collect::<Vec<_>>();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert!(decision.selected_fact.unwrap().starts_with("1. "));
+    }
+
+    #[test]
+    fn corrector_cache_key_uses_root_family_not_leaf_session() {
+        let first = cache_context("leaf-a");
+        let second = cache_context("leaf-b");
+        assert_eq!(
+            corrector_cache_key("root", "model", "instructions", &first),
+            corrector_cache_key("root", "model", "instructions", &second)
+        );
+        assert_ne!(
+            corrector_cache_key("root", "model", "instructions", &first),
+            corrector_cache_key("other-root", "model", "instructions", &first)
+        );
+        assert_ne!(
+            corrector_cache_key("root", "model", "instructions", &first),
+            corrector_cache_key("root", "model", "changed", &first)
+        );
     }
 }
