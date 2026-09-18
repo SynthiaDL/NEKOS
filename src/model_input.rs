@@ -69,6 +69,13 @@ fn context_cache_prefix_with_facts(context: &ContextDraft, include_social: bool)
                     beat.initiators.join("、"),
                     beat.targets.join("、")
                 );
+                let _ = writeln!(
+                    output,
+                    "  novelty={:?} character_basis={}",
+                    beat.novelty,
+                    serde_json::to_string(&beat.character_basis)
+                        .expect("character basis is serializable")
+                );
             }
         }
         output.push_str(
@@ -180,7 +187,7 @@ pub fn director_input(config: &DirectorPrompt, retry: Option<&str>) -> String {
         config.escalation_weight,
     );
     if let Some(retry) = retry {
-        output.push_str("\n\n## Director 重做要求\n\n只重做下面列出的非法 lane；没有列出的 lane 已锁定，返回空的对应 lane，不得提出替代结果。不得再次提供被拒绝的事实。\n\n");
+        output.push_str("\n\n## Director 重做要求\n\n只重做“本轮仅重做”指定的 lane；其余 lane 已保留，返回空的对应 lane。累计拒绝记录仅作为黑名单，不用于扩大重做范围。不得再次提供被拒绝的事实。\n\n");
         output.push_str(retry);
     }
     output
@@ -212,7 +219,7 @@ fn director_constraint_instructions(decision: &DirectorDecision, canonical: bool
     let authority = if canonical {
         "此结果已经通过审查并成为不可重掷的 canonical 判定。"
     } else {
-        "此结果仍是 provisional。先判断事实本身是否无论怎样表达都必然违反你的专项规则；若是，在 director_rejections 中按 decision_id 否决。若可通过正文实现方式修复，则不得否决，只按普通返修处理。"
+        "此结果仍是 provisional。Director 否决权限及允许的 lane 以本次专项为准；本段不授予额外权限，response_selection_drift 始终不得否决。仅在专项有权否决且事实本身无论怎样表达都必然违规时，才在 director_rejections 中按 decision_id 否决。若可通过正文实现方式修复，则不得否决，只按普通返修处理。"
     };
     let mut output = format!(
         "## [director decision_id={}]\n\n{}\n类型：{:?}\n问题：{}\n抽中事实：{}\n披露方式：{}\n当前知情者：{}\n揭晓条件：{}\n\n",
@@ -237,6 +244,12 @@ fn director_constraint_instructions(decision: &DirectorDecision, canonical: bool
                 beat.shape,
                 beat.thread_action,
                 or_none(&beat.thread_id)
+            );
+            let _ = writeln!(
+                output,
+                "行动依据 character_basis={}。这是 Director 提出的动机依据；审查时核对其与共同指南和当前情境是否相容，实现时保留相容依据，不扩张为新的历史事实。",
+                serde_json::to_string(&beat.character_basis)
+                    .expect("character basis is serializable")
             );
             if canonical {
                 if metadata.proposal_status
@@ -268,9 +281,7 @@ fn director_constraint_instructions(decision: &DirectorDecision, canonical: bool
 }
 
 pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
-    let mut output = String::from(
-        "请修复以下专项审校明确指出的问题，并控制返修范围。允许为自然整合修复而改写相邻句段、调整句序或段落结构；不要求逐句或逐字复原，语义与人物功能等价的换词、概括、重组和衔接调整可以保留。不得无关地新增、删除或实质改变原稿中的事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现及必要结果。为彻底消除被指出的同一问题模式，可以删除、合并或重写直接相关的完整句段。\n",
-    );
+    let mut output = String::from("请落实以下专项审校指出的修复目标。\n");
     for (name, audit) in audits {
         if !audit.requires_revision {
             continue;
@@ -282,7 +293,7 @@ pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
 
 pub fn verification_repair_instructions(original: &str, review: &str) -> String {
     format!(
-        "上一版修订未通过终验。以当前待修订稿为准，处理最新终验指出的实质残留，并保持已经解决的原始要求不回退。允许为连贯性改写相邻句段、调整句序或段落结构，不必逐字复原；但不得无关地新增、删除或实质改变事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现及必要结果。\n\n## 原始修复要求\n\n{original}\n\n## 最新终验残留\n\n{}",
+        "上一版修订未通过终验。以当前待修订稿为准，处理最新终验指出的实质残留，并保持已经解决的原始要求不回退。\n\n## 原始修复要求\n\n{original}\n\n## 最新终验残留\n\n{}",
         review.trim()
     )
 }
@@ -474,6 +485,115 @@ mod tests {
         assert!(input.contains("## 本轮返修前稿"));
         assert!(input.contains("## 修订稿"));
         assert!(input.contains("大家都拍得特别可爱呢"));
+    }
+
+    #[test]
+    fn repair_contract_is_present_once_in_initial_and_followup_requests() {
+        let context = context();
+        let draft = TurnDraft {
+            elapsed_minutes: 1,
+            narrative: "时雨：合照很好看！".into(),
+            options: Vec::new(),
+        };
+        let audit = AuditResult {
+            requires_revision: true,
+            review: "补足拿回手机的动作，保留合照笑点。".into(),
+            elapsed_minutes: None,
+            director_rejections: Vec::new(),
+        };
+        let original = repair_instructions(&[("continuity_reality", &audit)]);
+        let followup = super::verification_repair_instructions(&original, "手机仍在玄关。");
+        for instructions in [&original, &followup] {
+            let request = super::writer_revision_input(
+                &context,
+                1,
+                "嘉祥：看看照片。",
+                &draft,
+                instructions,
+                false,
+            );
+            assert_eq!(request.matches("执行范围受控的返修").count(), 1);
+            assert_eq!(request.matches("态度与情绪强度、关系指向、笑点").count(), 1);
+            assert!(request.contains(&audit.review));
+            assert!(request.contains(&draft.narrative));
+        }
+        assert!(followup.contains("手机仍在玄关。"));
+        assert!(followup.contains("保持已经解决的原始要求不回退"));
+    }
+
+    #[test]
+    fn provisional_instructions_preserve_specialist_veto_limits() {
+        let decision = serde_json::from_value(serde_json::json!({
+            "id": "decision-1", "session_id": "session", "request_id": "request",
+            "attempt_id": "attempt", "linked_turn_id": null,
+            "raw_roll": 1, "selected_option_id": "available", "selected_fact": "商店有货。",
+            "result": {
+                "outcome": "roll", "kind": "external_contingency",
+                "question": "有货吗？", "surface_fact": "商店营业。",
+                "reveal_condition": "immediate", "visibility": "public_immediately",
+                "policy_basis": [], "reason": "库存未定。", "options": []
+            }
+        }))
+        .unwrap();
+        let prompts =
+            crate::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+        let provisional = super::director_audit_instructions(&decision);
+        for audit in &prompts.corrector.audits {
+            let input = format!("{}\n{}", super::audit_input(&audit.question), provisional);
+            assert!(input.contains("否决权限及允许的 lane 以本次专项为准"));
+            assert!(input.contains("response_selection_drift 始终不得否决"));
+            if audit.name == "response_selection_drift" {
+                assert!(input.contains("director_rejections` 必须始终返回空数组"));
+            }
+        }
+        let accepted = super::director_repair_instructions(&decision);
+        assert!(accepted.contains("不可重掷的 canonical 判定"));
+        assert!(!accepted.contains("此结果仍是 provisional"));
+    }
+
+    #[test]
+    fn social_character_basis_reaches_audits_writer_and_history() {
+        let decision: crate::runtime_types::DirectorDecision = serde_json::from_value(serde_json::json!({
+            "id": "decision-social", "session_id": "s", "request_id": "r", "attempt_id": "a",
+            "linked_turn_id": null, "raw_roll": null, "selected_option_id": "music",
+            "selected_fact": "枫邀请嘉祥听音乐。",
+            "result": {
+                "outcome": "roll", "kind": "relationship_initiative", "resolution": "none",
+                "question": "社会动作", "surface_fact": "", "reveal_condition": "immediate",
+                "visibility": "public_immediately", "policy_basis": [], "reason": "音乐兴趣",
+                "options": [], "social_metadata": {
+                    "proposal_status": "adopt_writer", "hazard_before": 0, "hazard_after": 0,
+                    "roll_trace": [], "selected_beat": {
+                        "id": "music", "fact": "枫邀请嘉祥听音乐。", "initiators": ["枫"],
+                        "targets": ["嘉祥"], "edge_kind": "player_npc", "novelty": "character_revealing",
+                        "shape": "thread", "thread_action": "open", "thread_id": "decision-social",
+                        "character_basis": ["枫希望分享自己的音乐审美"]
+                    }
+                }
+            }
+        })).unwrap();
+        let mut context = context();
+        context.director_facts.push(DirectorFact {
+            decision_id: decision.id.clone(),
+            turn_id: "turn-1".into(),
+            kind: decision.result.kind.clone(),
+            visibility: decision.result.visibility.clone(),
+            known_by: Vec::new(),
+            question: decision.result.question.clone(),
+            fact: decision.selected_fact.clone().unwrap(),
+            reveal_condition: "immediate".into(),
+            social_metadata: decision.result.social_metadata.clone(),
+        });
+        for input in [
+            super::director_audit_instructions(&decision),
+            super::director_repair_instructions(&decision),
+            context_cache_prefix(&context),
+        ] {
+            assert!(input.contains("枫希望分享自己的音乐审美"));
+            assert!(input.contains("CharacterRevealing"));
+        }
+        // Committed social summaries still stay out of the Writer history prefix.
+        assert!(!super::writer_context_cache_prefix(&context).contains("character_basis"));
     }
 
     #[test]

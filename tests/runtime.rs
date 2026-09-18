@@ -1163,6 +1163,24 @@ async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll()
             reason: "该事实无合法实现方式。".into(),
         }],
     }));
+    for _ in 0..3 {
+        audits.push_back(Ok(AuditResult {
+            requires_revision: false,
+            review: "通过。".into(),
+            elapsed_minutes: Some(1),
+            director_rejections: Vec::new(),
+        }));
+    }
+    audits.push_back(Ok(AuditResult {
+        requires_revision: false,
+        review: "第二个事实也非法。".into(),
+        elapsed_minutes: Some(1),
+        director_rejections: vec![DirectorRejection {
+            lane: DirectorLane::Contingency,
+            decision_id: "$current".into(),
+            reason: "第二轮拒绝理由。".into(),
+        }],
+    }));
     for _ in 0..7 {
         audits.push_back(Ok(AuditResult {
             requires_revision: false,
@@ -1172,11 +1190,16 @@ async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll()
         }));
     }
     let director_inputs = Arc::new(Mutex::new(Vec::new()));
+    let mut second_plan = invalid_contingency();
+    for option in &mut second_plan.contingencies[0].result.options {
+        option.fact = "第二轮非法事实".into();
+    }
     let corrector = FakeDirectorCorrector {
         audits: Arc::new(Mutex::new(audits)),
         audit_inputs: Arc::new(Mutex::new(Vec::new())),
         director: Arc::new(Mutex::new(VecDeque::from([
             Ok(invalid_contingency()),
+            Ok(second_plan),
             Ok(hidden_contingency()),
         ]))),
         director_inputs: director_inputs.clone(),
@@ -1196,8 +1219,16 @@ async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll()
         .await
         .unwrap();
 
-    assert_eq!(director_inputs.lock().unwrap().len(), 2);
+    assert_eq!(director_inputs.lock().unwrap().len(), 3);
     assert!(director_inputs.lock().unwrap()[1].contains("不得再次提供被拒绝的事实"));
+    {
+        let inputs = director_inputs.lock().unwrap();
+        assert!(inputs[2].contains("非法 Director 事实"));
+        assert!(inputs[2].contains("第二轮非法事实"));
+        assert!(inputs[2].contains("本轮仅重做：contingency"));
+        assert!(inputs[2].contains("已保留 social lane 结果"));
+        assert!(inputs[2].contains("no_opportunity"));
+    }
     let context = storage.load_context(&session.id).await.unwrap();
     assert_eq!(context.director_facts.len(), 1);
     assert!(

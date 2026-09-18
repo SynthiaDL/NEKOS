@@ -240,6 +240,7 @@ pub struct CodexAppServerClient {
     model: String,
     effort: String,
     instructions: String,
+    director_instructions: String,
     cwd: PathBuf,
     lane_locks: LaneLocks,
 }
@@ -251,7 +252,7 @@ impl CodexAppServerClient {
         model: String,
         effort: String,
         instructions: String,
-        _director_instructions: String,
+        director_instructions: String,
     ) -> Result<Self> {
         let cwd = std::env::temp_dir().join(format!("nekos-codex-{}", std::process::id()));
         std::fs::create_dir_all(&cwd)?;
@@ -261,6 +262,7 @@ impl CodexAppServerClient {
             model,
             effort,
             instructions,
+            director_instructions,
             cwd,
             lane_locks: Mutex::new(HashMap::new()),
         })
@@ -314,7 +316,7 @@ impl CodexAppServerClient {
                         // This thread has no tools, environments, or capability roots. Avoid
                         // initializing bubblewrap on hosts where unprivileged user namespaces
                         // are unavailable; tool-item rejection below remains defense in depth.
-                        "sandbox": "danger-full-access", "baseInstructions": self.instructions,
+                        "sandbox": "danger-full-access", "baseInstructions": self.base_instructions(&scope),
                         "developerInstructions": developer, "serviceName": "nekos",
                         "dynamicTools": [], "environments": [],
                         "selectedCapabilityRoots": [], "runtimeWorkspaceRoots": [],
@@ -448,13 +450,21 @@ impl CodexAppServerClient {
         })
     }
 
+    fn base_instructions(&self, scope: &CorrectorScope) -> &str {
+        if scope.lane == "director" || scope.lane.starts_with("director:") {
+            &self.director_instructions
+        } else {
+            &self.instructions
+        }
+    }
+
     fn fingerprint(&self, scope: &CorrectorScope) -> String {
         let mut hash = Sha256::new();
         for value in [
             scope.config_fingerprint.as_str(),
             self.model.as_str(),
             self.effort.as_str(),
-            self.instructions.as_str(),
+            self.base_instructions(scope),
             scope.developer_instructions.as_str(),
             ZERO_TOOL_POLICY_VERSION,
             CANONICAL_SYNC_FORMAT_VERSION,
@@ -808,6 +818,44 @@ mod tests {
         model_client::normalize_strict_schema_for_provider,
         runtime_types::{CorrectorThread, DirectorPlan},
     };
+
+    #[tokio::test]
+    async fn director_base_instructions_and_fingerprint_are_isolated() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = crate::storage::Storage::open(dir.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        let mut client = super::CodexAppServerClient::new(
+            storage,
+            "unused".into(),
+            "model".into(),
+            "medium".into(),
+            "corrector only".into(),
+            "director only".into(),
+        )
+        .unwrap();
+        let mut scope = crate::model_client::CorrectorScope {
+            session_id: "s".into(),
+            attempt_id: "a".into(),
+            request_id: "r".into(),
+            lane: "director:1".into(),
+            parent_turn_id: None,
+            context_revision: 0,
+            config_fingerprint: "f".into(),
+            full_context: true,
+            authoritative_turn_ids: Vec::new(),
+            developer_instructions: "lane".into(),
+        };
+        assert_eq!(client.base_instructions(&scope), "director only");
+        let original = client.fingerprint(&scope);
+        client.director_instructions = "updated director".into();
+        assert_ne!(original, client.fingerprint(&scope));
+        scope.lane = "audit:stable_character:plan1".into();
+        assert_eq!(client.base_instructions(&scope), "corrector only");
+        let audit = client.fingerprint(&scope);
+        client.director_instructions = "another director".into();
+        assert_eq!(audit, client.fingerprint(&scope));
+    }
 
     fn record() -> CorrectorThread {
         CorrectorThread {

@@ -310,6 +310,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let mut locked_contingencies: Option<Vec<DirectorDecision>> = None;
         let mut locked_social: Option<Vec<DirectorDecision>> = None;
         let mut retry_feedback: Option<String> = None;
+        let mut rejection_history = Vec::new();
         let max_plan_rounds = if self.prompts.director.enabled {
             self.prompts.director.max_plan_attempts
         } else {
@@ -550,6 +551,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         .cloned()
                         .collect(),
                 );
+            } else {
+                locked_contingencies = None;
             }
             if !rejected_social {
                 locked_social = Some(
@@ -561,8 +564,22 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         .cloned()
                         .collect(),
                 );
+            } else {
+                locked_social = None;
             }
-            retry_feedback = Some(feedback.join("\n"));
+            rejection_history.extend(feedback);
+            retry_feedback = Some(format!(
+                "本轮仅重做：{}。\n\n累计拒绝记录（以下事实不得再次提出；历史记录不扩大本轮重做范围）：\n{}\n\n已保留 contingency lane 结果（null 表示本轮待重做）：\n{}\n\n已保留 social lane 结果（null 表示本轮待重做）：\n{}\n\n新计划必须与以上已保留结果相容，不得重掷或替换它们。",
+                match (rejected_contingency, rejected_social) {
+                    (true, true) => "contingency、social",
+                    (true, false) => "contingency",
+                    (false, true) => "social",
+                    (false, false) => unreachable!(),
+                },
+                rejection_history.join("\n"),
+                serde_json::to_string_pretty(&locked_contingencies)?,
+                serde_json::to_string_pretty(&locked_social)?,
+            ));
         }
         let (director_decisions, audit_outputs, parallel_wall_ms) =
             accepted_bundle.expect("bounded Director loop accepts or returns an error");

@@ -53,7 +53,7 @@
 - `edge_kind = group`：至少三名不同人物形成一个真正共同的动作或分组变化，不是逐人发表感想。
 
 - `shape = moment`：动作可由有权人物在本轮完成，并立即产生可见关系后果；使用 `thread_action = none` 和空 `thread_id`。
-- `shape = thread`：动作留下需要后续承接的具体意图。新开时 `thread_action = open` 且 `thread_id` 为空；推进、修改、满足或撤回既有意图时分别用 `advance / modify / resolve / withdraw`，并填写既有 Director decision id。短链没有固定长度，但沉默和转场不会自动结束它。
+- `shape = thread`：动作留下需要后续承接的具体意图。新开时 `thread_action = open` 且 `thread_id` 为空；推进、修改、满足或撤回既有意图时分别用 `advance / modify / resolve / withdraw`，并复用该活动线程的 `thread_id`，即最初打开线程的 Director decision id，不得改用最近一次推进记录的 ID。短链没有固定长度，但沉默和转场不会自动结束它。
 
 `novelty` 表示动作功能，不表示夸张程度：
 
@@ -65,4 +65,4 @@
 
 ## 输出自检
 
-只返回 schema 要求的 `DirectorPlan`。确认：contingency 全部来自初稿的真实未定事项；依赖只指向前序节点；social 状态与字段组合一致；所有 thread 引用有历史来源；没有超过 pending 上限；没有替嘉祥决定；NPC→NPC 与 group 候选没有被改写成全员争取主角；未抽中的候选不被描述成已经发生。
+只返回 schema 要求的 `DirectorPlan`。确认 contingency 来自初稿的真实未定事项，thread 引用有历史来源，NPC→NPC 与 group 候选没有被改写成全员争取主角。
