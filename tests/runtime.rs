@@ -13,9 +13,10 @@ use nekos::{
     orchestrator::Orchestrator,
     prompt_config::{AuditPrompt, CorrectorPrompt, DirectorPrompt, PromptConfig, WriterPrompt},
     runtime_types::{
-        AuditResult, DirectorKind, DirectorOption, DirectorOptionFamily, DirectorOutcome,
-        DirectorPlan, DirectorResolution, DirectorResult, DirectorVisibility, TurnDraft, Usage,
-        VerificationResult,
+        AuditResult, ContingencyNode, DirectorKind, DirectorLane, DirectorOption,
+        DirectorOptionFamily, DirectorOutcome, DirectorPlan, DirectorRejection, DirectorResolution,
+        DirectorResult, DirectorVisibility, NullableSocialBeat, SocialProposal,
+        SocialProposalStatus, TurnDraft, Usage, VerificationResult, WriterContent,
     },
     scene_file::SceneFile,
     storage::Storage,
@@ -25,6 +26,7 @@ use nekos::{
 struct FakeWriter {
     drafts: Arc<Mutex<VecDeque<Result<TurnDraft>>>>,
     writes: Arc<Mutex<Vec<String>>>,
+    histories: Arc<Mutex<Vec<Vec<WriterContent>>>>,
     cache_creations: Arc<Mutex<usize>>,
     cache_failure: Arc<Mutex<Option<String>>>,
     ready: Option<Arc<Barrier>>,
@@ -35,6 +37,7 @@ impl FakeWriter {
         Self {
             drafts: Arc::new(Mutex::new(drafts.into())),
             writes: Arc::new(Mutex::new(Vec::new())),
+            histories: Arc::new(Mutex::new(Vec::new())),
             cache_creations: Arc::new(Mutex::new(0)),
             cache_failure: Arc::new(Mutex::new(None)),
             ready: None,
@@ -69,7 +72,7 @@ impl WriterClient for FakeWriter {
     fn create_cache(
         &self,
         _: &str,
-        _: &str,
+        _: &[WriterContent],
         _: &str,
         _: u64,
     ) -> impl Future<Output = Result<CacheOutput>> + Send {
@@ -105,23 +108,28 @@ impl WriterClient for FakeWriter {
         }))
     }
 
-    fn count_tokens(&self, _: &str) -> impl Future<Output = Result<u64>> + Send {
+    fn count_tokens(&self, _: &[WriterContent]) -> impl Future<Output = Result<u64>> + Send {
         std::future::ready(Ok(10))
     }
 
     fn write(
         &self,
         _: &str,
+        history: &[WriterContent],
         input: &str,
         _: Option<&str>,
+        _: bool,
         _: bool,
     ) -> impl Future<Output = Result<ModelOutput<TurnDraft>>> + Send {
         let drafts = self.drafts.clone();
         let writes = self.writes.clone();
+        let histories = self.histories.clone();
         let ready = self.ready.clone();
         let input = input.to_owned();
+        let history = history.to_vec();
         async move {
             writes.lock().unwrap().push(input);
+            histories.lock().unwrap().push(history);
             if let Some(ready) = ready {
                 ready.wait().await;
             }
@@ -130,7 +138,18 @@ impl WriterClient for FakeWriter {
                 .unwrap()
                 .pop_front()
                 .expect("missing fake writer result")
-                .map(output)
+                .map(|draft| {
+                    let response = WriterContent {
+                        role: "model".into(),
+                        parts: vec![serde_json::json!({
+                            "text": serde_json::to_string(&draft).unwrap(),
+                            "thoughtSignature": format!("signature:{}", draft.narrative)
+                        })],
+                    };
+                    let mut output = output(draft);
+                    output.response = Some(response);
+                    output
+                })
         }
     }
 }
@@ -151,6 +170,7 @@ impl FakeCorrector {
                             requires_revision: false,
                             review: "通过。".into(),
                             elapsed_minutes: Some(1),
+                            director_rejections: Vec::new(),
                         })
                     })
                     .collect(),
@@ -232,13 +252,28 @@ impl CorrectorClient for FakeDirectorCorrector {
             .lock()
             .unwrap()
             .push(shared_input.to_owned());
+        let shared_input = shared_input.to_owned();
         async move {
-            audits
+            let mut audit_result = audits
                 .lock()
                 .unwrap()
                 .pop_front()
-                .expect("missing fake audit")
-                .map(output)
+                .expect("missing fake audit")?;
+            for rejection in &mut audit_result.director_rejections {
+                if rejection.decision_id == "$current" {
+                    let marker = "## [director decision_id=";
+                    let start = shared_input
+                        .find(marker)
+                        .expect("provisional Director marker")
+                        + marker.len();
+                    let end = shared_input[start..]
+                        .find(']')
+                        .expect("closed Director marker")
+                        + start;
+                    shared_input[start..end].clone_into(&mut rejection.decision_id);
+                }
+            }
+            Ok(output(audit_result))
         }
     }
 
@@ -291,6 +326,8 @@ fn prompts() -> PromptConfig {
         writer: WriterPrompt {
             instructions: "writer style".into(),
             options_enabled: false,
+            thinking_enabled: true,
+            replay_thought_signatures: true,
         },
         corrector: CorrectorPrompt {
             instructions: "critic".into(),
@@ -308,6 +345,18 @@ fn prompts() -> PromptConfig {
             enabled: false,
             instructions: String::new(),
             max_options: 5,
+            max_contingency_nodes: 3,
+            max_plan_attempts: 3,
+            social_hazard: vec![35, 55, 75, 90],
+            continue_weight: 60,
+            new_weight: 40,
+            player_npc_weight: 45,
+            npc_npc_weight: 40,
+            group_weight: 15,
+            everyday_weight: 55,
+            character_revealing_weight: 35,
+            escalation_weight: 10,
+            pending_limit_per_character: 2,
         },
     }
 }
@@ -334,70 +383,102 @@ fn draft(elapsed_minutes: u32, narrative: &str) -> TurnDraft {
 
 fn random_mechanism() -> DirectorPlan {
     DirectorPlan {
-        contingency: DirectorResult {
-            outcome: DirectorOutcome::Roll,
-            kind: DirectorKind::RandomMechanism,
-            resolution: DirectorResolution::WeightedChoice,
-            question: "小鸭抽签结果是什么".into(),
-            surface_fact: "两只小鸭正在水面漂浮".into(),
-            reveal_condition: "immediate".into(),
-            visibility: DirectorVisibility::PublicImmediately,
-            known_by: Vec::new(),
-            policy_basis: vec!["D6".into()],
-            reason: "抽签结果不应由 Writer 选择".into(),
-            options: vec![
-                DirectorOption {
-                    id: "yellow_first".into(),
-                    fact: "黄色小鸭是一号".into(),
-                    family: DirectorOptionFamily::Ordinary,
-                    weight: 50,
-                },
-                DirectorOption {
-                    id: "pink_first".into(),
-                    fact: "粉色小鸭是一号".into(),
-                    family: DirectorOptionFamily::Ordinary,
-                    weight: 50,
-                },
-            ],
-            permutation_items: Vec::new(),
-            permutation_length: 0,
+        version: 2,
+        contingencies: vec![ContingencyNode {
+            id: "duck_draw".into(),
+            depends_on: Vec::new(),
+            result: DirectorResult {
+                outcome: DirectorOutcome::Roll,
+                kind: DirectorKind::RandomMechanism,
+                resolution: DirectorResolution::WeightedChoice,
+                question: "小鸭抽签结果是什么".into(),
+                surface_fact: "两只小鸭正在水面漂浮".into(),
+                reveal_condition: "immediate".into(),
+                visibility: DirectorVisibility::PublicImmediately,
+                known_by: Vec::new(),
+                policy_basis: vec!["D6".into()],
+                reason: "抽签结果不应由 Writer 选择".into(),
+                options: vec![
+                    DirectorOption {
+                        id: "yellow_first".into(),
+                        fact: "黄色小鸭是一号".into(),
+                        family: DirectorOptionFamily::Ordinary,
+                        weight: 50,
+                    },
+                    DirectorOption {
+                        id: "pink_first".into(),
+                        fact: "粉色小鸭是一号".into(),
+                        family: DirectorOptionFamily::Ordinary,
+                        weight: 50,
+                    },
+                ],
+                permutation_items: Vec::new(),
+                permutation_length: 0,
+                social_metadata: None,
+            },
+        }],
+        social: SocialProposal {
+            status: SocialProposalStatus::NoOpportunity,
+            reason: "没有关系意图变量".into(),
+            observed_beat: NullableSocialBeat::None,
+            candidates: Vec::new(),
         },
-        relationship_initiative: DirectorResult::no_roll("没有关系意图变量"),
     }
 }
 
 fn hidden_contingency() -> DirectorPlan {
     DirectorPlan {
-        contingency: DirectorResult {
-            outcome: DirectorOutcome::Roll,
-            kind: DirectorKind::ExternalContingency,
-            resolution: DirectorResolution::WeightedChoice,
-            question: "家具今天能否送达？".into(),
-            surface_fact: "时雨认为今天应该还有配送档期。".into(),
-            reveal_condition: "店员查询配送系统时".into(),
-            visibility: DirectorVisibility::HiddenUntilReveal,
-            known_by: Vec::new(),
-            policy_basis: vec!["external_dependency".into()],
-            reason: "送货档期不由时雨决定。".into(),
-            options: vec![
-                DirectorOption {
-                    id: "delivery_today".into(),
-                    fact: "家具店今天仍有配送档期。".into(),
-                    family: DirectorOptionFamily::Ordinary,
-                    weight: 50,
-                },
-                DirectorOption {
-                    id: "delivery_tomorrow".into(),
-                    fact: "家具店最早只能明天配送。".into(),
-                    family: DirectorOptionFamily::Ordinary,
-                    weight: 50,
-                },
-            ],
-            permutation_items: Vec::new(),
-            permutation_length: 0,
+        version: 2,
+        contingencies: vec![ContingencyNode {
+            id: "delivery_slot".into(),
+            depends_on: Vec::new(),
+            result: DirectorResult {
+                outcome: DirectorOutcome::Roll,
+                kind: DirectorKind::ExternalContingency,
+                resolution: DirectorResolution::WeightedChoice,
+                question: "家具今天能否送达？".into(),
+                surface_fact: "时雨认为今天应该还有配送档期。".into(),
+                reveal_condition: "店员查询配送系统时".into(),
+                visibility: DirectorVisibility::HiddenUntilReveal,
+                known_by: Vec::new(),
+                policy_basis: vec!["external_dependency".into()],
+                reason: "送货档期不由时雨决定。".into(),
+                options: vec![
+                    DirectorOption {
+                        id: "delivery_today".into(),
+                        fact: "家具店今天仍有配送档期。".into(),
+                        family: DirectorOptionFamily::Ordinary,
+                        weight: 50,
+                    },
+                    DirectorOption {
+                        id: "delivery_tomorrow".into(),
+                        fact: "家具店最早只能明天配送。".into(),
+                        family: DirectorOptionFamily::Ordinary,
+                        weight: 50,
+                    },
+                ],
+                permutation_items: Vec::new(),
+                permutation_length: 0,
+                social_metadata: None,
+            },
+        }],
+        social: SocialProposal {
+            status: SocialProposalStatus::NoOpportunity,
+            reason: "当前没有关系机会".into(),
+            observed_beat: NullableSocialBeat::None,
+            candidates: Vec::new(),
         },
-        relationship_initiative: DirectorResult::no_roll("当前没有关系机会"),
     }
+}
+
+fn invalid_contingency() -> DirectorPlan {
+    let mut plan = hidden_contingency();
+    let result = &mut plan.contingencies[0].result;
+    result.question = "非法结果是否成立？".into();
+    for option in &mut result.options {
+        option.fact = format!("非法 Director 事实：{}", option.id);
+    }
+    plan
 }
 
 fn output<T>(value: T) -> ModelOutput<T> {
@@ -411,11 +492,14 @@ fn output<T>(value: T) -> ModelOutput<T> {
         usage: Usage {
             input_tokens: 10,
             cached_input_tokens: 5,
+            cache_write_input_tokens: 0,
             output_tokens: 5,
             visible_output_tokens: 4,
             reasoning_tokens: 1,
             total_tokens: 15,
         },
+        response: None,
+        continuation: None,
     }
 }
 
@@ -453,6 +537,7 @@ async fn successful_turn_atomically_commits_and_reuses_explicit_cache() {
         .unwrap();
     let writer = FakeWriter::successful(2);
     let creations = writer.cache_creations.clone();
+    let histories = writer.histories.clone();
     let runtime = Orchestrator::new(
         storage.clone(),
         writer,
@@ -487,6 +572,49 @@ async fn successful_turn_atomically_commits_and_reuses_explicit_cache() {
     assert_eq!(writer_stage.duration_ms, 7);
     assert_eq!(writer_stage.request_attempts, 1);
     assert_eq!(writer_stage.retry_wait_ms, 0);
+    assert!(!writer_stage.output.contains("thoughtSignature"));
+    let histories = histories.lock().unwrap();
+    assert!(histories[0].is_empty());
+    assert_eq!(histories[1].len(), 2);
+    assert_eq!(histories[1][0].role, "user");
+    assert_eq!(histories[1][1].role, "model");
+    assert_eq!(
+        histories[1][1].parts[0]["thoughtSignature"],
+        "signature:巧克力：主人，欢迎回来！"
+    );
+}
+
+#[tokio::test]
+async fn disabled_signature_replay_strips_persisted_and_replayed_metadata() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(2);
+    let histories = writer.histories.clone();
+    let mut config = prompts();
+    config.writer.replay_thought_signatures = false;
+    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config);
+
+    let first = runtime
+        .run_turn(&session.id, "第一轮", Some("signature-off-1"))
+        .await
+        .unwrap();
+    runtime
+        .run_turn(&session.id, "第二轮", Some("signature-off-2"))
+        .await
+        .unwrap();
+
+    let stored = storage
+        .writer_response(&first.turn_id, "fake-writer")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.parts[0].get("thoughtSignature").is_none());
+    let histories = histories.lock().unwrap();
+    assert_eq!(histories[1].len(), 2);
+    assert!(histories[1][1].parts[0].get("thoughtSignature").is_none());
 }
 
 #[tokio::test]
@@ -515,17 +643,22 @@ async fn cache_creation_failure_falls_back_to_inline_writer_context() {
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
-    let writer = FakeWriter::successful(1).with_cache_failure("cache API unavailable");
+    let writer = FakeWriter::successful(2).with_cache_failure("cache API unavailable");
     let captured_inputs = writer.writes.clone();
+    let histories = writer.histories.clone();
     let runtime = Orchestrator::new(
         storage.clone(),
         writer,
-        FakeCorrector::passing(1),
+        FakeCorrector::passing(2),
         prompts(),
     );
 
     let turn = runtime
         .run_turn(&session.id, "嘉祥：继续。", Some("cache-fallback"))
+        .await
+        .unwrap();
+    runtime
+        .run_turn(&session.id, "嘉祥：再继续。", Some("cache-fallback-2"))
         .await
         .unwrap();
 
@@ -539,6 +672,9 @@ async fn cache_creation_failure_falls_back_to_inline_writer_context() {
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     let stages = storage.stages(&attempt.id).await.unwrap();
     assert!(stages.iter().any(|stage| stage.stage == "cache_fallback"));
+    let histories = histories.lock().unwrap();
+    assert_eq!(histories[1].len(), 2);
+    assert!(histories[1][1].parts[0].get("thoughtSignature").is_some());
 }
 
 #[tokio::test]
@@ -666,6 +802,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
                     requires_revision: false,
                     review: "通过。".into(),
                     elapsed_minutes: Some(1),
+                    director_rejections: Vec::new(),
                 })
             })))),
             verification: Arc::new(Mutex::new(VecDeque::new())),
@@ -708,16 +845,19 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
+                director_rejections: Vec::new(),
             }),
             Ok(AuditResult {
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
+                director_rejections: Vec::new(),
             }),
             Ok(AuditResult {
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
+                director_rejections: Vec::new(),
             }),
         ]))),
         verification: Arc::new(Mutex::new(VecDeque::new())),
@@ -748,6 +888,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
+            director_rejections: Vec::new(),
         })
     };
     let corrector = FakeCorrector {
@@ -784,17 +925,20 @@ async fn revision_is_written_once_and_verified_before_commit() {
         Ok(draft(2, "香草：修订稿。")),
     ]);
     let write_inputs = writer.writes.clone();
+    let histories = writer.histories.clone();
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
         requires_revision: true,
         review: "需要修复。".into(),
         elapsed_minutes: Some(4),
+        director_rejections: Vec::new(),
     }));
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
+            director_rejections: Vec::new(),
         }));
     }
     let corrector = FakeCorrector {
@@ -809,11 +953,31 @@ async fn revision_is_written_once_and_verified_before_commit() {
     let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
     assert_eq!(turn.narrative, "香草：修订稿。");
     assert_eq!(turn.end_time, "2026-09-03T12:07:00+09:00");
-    let write_inputs = write_inputs.lock().unwrap();
-    assert_eq!(write_inputs.len(), 2);
-    assert!(write_inputs[1].contains("## [audit_0]"));
-    assert!(write_inputs[1].contains("需要修复。"));
-    assert!(!write_inputs[1].contains("## [audit_1]"));
+    {
+        let write_inputs = write_inputs.lock().unwrap();
+        assert_eq!(write_inputs.len(), 2);
+        assert!(write_inputs[1].contains("## [audit_0]"));
+        assert!(write_inputs[1].contains("需要修复。"));
+        assert!(!write_inputs[1].contains("## [audit_1]"));
+    }
+    {
+        let histories = histories.lock().unwrap();
+        assert!(histories[0].is_empty());
+        assert_eq!(histories[1].len(), 2);
+        assert_eq!(
+            histories[1][1].parts[0]["thoughtSignature"],
+            "signature:香草：初稿。"
+        );
+    }
+    let stored = storage
+        .writer_response(&turn.turn_id, "fake-writer")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored.parts[0]["thoughtSignature"],
+        "signature:香草：修订稿。"
+    );
 }
 
 #[tokio::test]
@@ -834,6 +998,7 @@ async fn director_roll_is_persisted_and_forces_writer_revision() {
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
+                director_rejections: Vec::new(),
             })
         })))),
         audit_inputs: Arc::new(Mutex::new(Vec::new())),
@@ -858,7 +1023,7 @@ async fn director_roll_is_persisted_and_forces_writer_revision() {
 
     assert_eq!(turn.narrative, "时雨公布了小鸭号码。");
     let decision = storage
-        .director_decision(&session.id, "director-roll#director:contingency")
+        .director_decision(&session.id, "director-roll#director:contingency:duck_draw")
         .await
         .unwrap()
         .unwrap();
@@ -871,12 +1036,27 @@ async fn director_roll_is_persisted_and_forces_writer_revision() {
     {
         let inputs = write_inputs.lock().unwrap();
         assert_eq!(inputs.len(), 2);
-        assert!(inputs[1].contains("## [director]"));
+        assert!(inputs[1].contains("## [director decision_id="));
         assert!(inputs[1].contains(&selected));
     }
     let context = storage.load_context(&session.id).await.unwrap();
     assert_eq!(context.director_facts.len(), 1);
     assert_eq!(context.director_facts[0].fact, selected);
+    let latest_decisions = storage
+        .latest_director_decisions(&session.id)
+        .await
+        .unwrap();
+    assert_eq!(latest_decisions.len(), 2);
+    assert!(
+        latest_decisions
+            .iter()
+            .any(|decision| decision.result.kind == DirectorKind::RandomMechanism)
+    );
+    assert!(
+        latest_decisions
+            .iter()
+            .any(|decision| decision.result.social_metadata.is_some())
+    );
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     let stages = storage.stages(&attempt.id).await.unwrap();
     assert!(stages.iter().any(|stage| stage.stage == "director_plan"));
@@ -905,6 +1085,7 @@ async fn hidden_contingency_is_applied_and_persisted() {
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(20),
+                director_rejections: Vec::new(),
             })
         })))),
         audit_inputs: audit_inputs.clone(),
@@ -932,9 +1113,12 @@ async fn hidden_contingency_is_applied_and_persisted() {
         .unwrap();
 
     assert_eq!(turn.narrative, "时雨保留了自己的判断，准备向店员确认。");
-    assert!(director_inputs.lock().unwrap()[0].contains("contingency_check = true"));
+    assert!(director_inputs.lock().unwrap()[0].contains("plan_version = 2"));
     let decision = storage
-        .director_decision(&session.id, "hidden-contingency#director:contingency")
+        .director_decision(
+            &session.id,
+            "hidden-contingency#director:contingency:delivery_slot",
+        )
         .await
         .unwrap()
         .unwrap();
@@ -958,6 +1142,73 @@ async fn hidden_contingency_is_applied_and_persisted() {
 }
 
 #[tokio::test]
+async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "时雨提出一个待确认的配送判断。")),
+        Ok(draft(1, "时雨保留判断并等待店员确认。")),
+    ]);
+    let mut audits = VecDeque::new();
+    audits.push_back(Ok(AuditResult {
+        requires_revision: false,
+        review: "Director 事实本身越权。".into(),
+        elapsed_minutes: Some(1),
+        director_rejections: vec![DirectorRejection {
+            lane: DirectorLane::Contingency,
+            decision_id: "$current".into(),
+            reason: "该事实无合法实现方式。".into(),
+        }],
+    }));
+    for _ in 0..7 {
+        audits.push_back(Ok(AuditResult {
+            requires_revision: false,
+            review: "通过。".into(),
+            elapsed_minutes: Some(1),
+            director_rejections: Vec::new(),
+        }));
+    }
+    let director_inputs = Arc::new(Mutex::new(Vec::new()));
+    let corrector = FakeDirectorCorrector {
+        audits: Arc::new(Mutex::new(audits)),
+        audit_inputs: Arc::new(Mutex::new(Vec::new())),
+        director: Arc::new(Mutex::new(VecDeque::from([
+            Ok(invalid_contingency()),
+            Ok(hidden_contingency()),
+        ]))),
+        director_inputs: director_inputs.clone(),
+        verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
+            passed: true,
+            review: "通过。".into(),
+            elapsed_minutes: 1,
+        })]))),
+        verification_inputs: Arc::new(Mutex::new(Vec::new())),
+    };
+    let mut config = prompts();
+    config.director.enabled = true;
+    config.director.instructions = "director".into();
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config);
+    runtime
+        .run_turn(&session.id, "嘉祥：请确认配送。", Some("director-reject"))
+        .await
+        .unwrap();
+
+    assert_eq!(director_inputs.lock().unwrap().len(), 2);
+    assert!(director_inputs.lock().unwrap()[1].contains("不得再次提供被拒绝的事实"));
+    let context = storage.load_context(&session.id).await.unwrap();
+    assert_eq!(context.director_facts.len(), 1);
+    assert!(
+        !context.director_facts[0]
+            .fact
+            .contains("非法 Director 事实")
+    );
+    assert!(context.director_facts[0].fact.contains("配送"));
+}
+
+#[tokio::test]
 async fn failed_verification_gets_another_targeted_revision() {
     let (_directory, storage) = database().await;
     let session = storage
@@ -970,17 +1221,20 @@ async fn failed_verification_gets_another_targeted_revision() {
         Ok(draft(3, "香草：最终修订稿。")),
     ]);
     let write_inputs = writer.writes.clone();
+    let histories = writer.histories.clone();
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
         requires_revision: true,
         review: "删除职责表达。".into(),
         elapsed_minutes: Some(4),
+        director_rejections: Vec::new(),
     }));
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
+            director_rejections: Vec::new(),
         }));
     }
     let corrector = FakeCorrector {
@@ -1019,6 +1273,17 @@ async fn failed_verification_gets_another_targeted_revision() {
             .any(|stage| stage.stage == "writer_revision_2")
     );
     assert!(stages.iter().any(|stage| stage.stage == "verification_2"));
+    let histories = histories.lock().unwrap();
+    assert_eq!(histories[1].len(), 2);
+    assert_eq!(histories[2].len(), 4);
+    assert_eq!(
+        histories[2][1].parts[0]["thoughtSignature"],
+        "signature:香草：初稿。"
+    );
+    assert_eq!(
+        histories[2][3].parts[0]["thoughtSignature"],
+        "signature:香草：仍有残留。"
+    );
 }
 
 #[tokio::test]
@@ -1133,7 +1398,12 @@ async fn fork_reuses_compatible_writer_cache_from_root_family() {
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
-    let writer = FakeWriter::successful(3);
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "香草：第一轮。")),
+        Ok(draft(1, "香草：第二轮。")),
+        Ok(draft(1, "香草：分支轮。")),
+    ]);
+    let histories = writer.histories.clone();
     let runtime = Orchestrator::new(
         storage.clone(),
         writer.clone(),
@@ -1164,6 +1434,12 @@ async fn fork_reuses_compatible_writer_cache_from_root_family() {
             .turn
             .id,
         first.turn_id
+    );
+    let histories = histories.lock().unwrap();
+    assert_eq!(histories[2].len(), 2);
+    assert_eq!(
+        histories[2][1].parts[0]["thoughtSignature"],
+        "signature:香草：第一轮。"
     );
 }
 
@@ -1219,6 +1495,27 @@ async fn scene_supplies_context_canon_and_time_without_synthetic_turn() {
     assert!(context.scene_context.contains("嘉祥回到店里"));
     assert_eq!(context.character_canon, "巧克力很活泼。");
     assert!(context.transcript.is_empty());
+}
+
+#[test]
+fn production_director_v2_config_loads_with_valid_priors() {
+    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    assert!(config.director.enabled);
+    assert_eq!(config.director.max_contingency_nodes, 3);
+    assert_eq!(config.director.max_plan_attempts, 3);
+    assert_eq!(config.director.social_hazard, [35, 55, 75, 90]);
+    assert_eq!(
+        config.director.player_npc_weight
+            + config.director.npc_npc_weight
+            + config.director.group_weight,
+        100
+    );
+    assert!(config.director.instructions.contains("NPC→NPC"));
+    assert!(
+        config.corrector.audits[0]
+            .question
+            .contains("director_rejections")
+    );
 }
 
 #[tokio::test]

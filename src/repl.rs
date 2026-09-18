@@ -6,7 +6,7 @@ use std::{
 
 use nekos::{
     Error, Result,
-    model_client::{GeminiWriterClient, OpenAiCorrectorClient},
+    model_client::{CorrectorClient, GeminiWriterClient},
     orchestrator::Orchestrator,
     runtime_types::{
         AuditResult, GenerationStage, TurnDraft, Usage, VerificationResult, WriterCache,
@@ -15,8 +15,6 @@ use nekos::{
 };
 use rustyline::{DefaultEditor, error::ReadlineError};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-
-type Runtime = Orchestrator<GeminiWriterClient, OpenAiCorrectorClient>;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
@@ -92,15 +90,15 @@ enum ReplAction {
     Quit,
 }
 
-struct Repl<'a> {
-    runtime: &'a Runtime,
+struct Repl<'a, C> {
+    runtime: &'a Orchestrator<GeminiWriterClient, C>,
     initial_canon: &'a str,
     configured_player_character: &'a str,
     current: Option<String>,
 }
 
-pub async fn run(
-    runtime: &Runtime,
+pub async fn run<C: CorrectorClient>(
+    runtime: &Orchestrator<GeminiWriterClient, C>,
     initial_canon: &str,
     configured_player_character: &str,
 ) -> Result<()> {
@@ -164,7 +162,7 @@ fn read_line(editor: &mut Option<DefaultEditor>, current: Option<&str>) -> Resul
     }
 }
 
-impl Repl<'_> {
+impl<C: CorrectorClient> Repl<'_, C> {
     fn print_banner(&self) {
         println!("NEKOS persistent RP runtime");
         match &self.current {
@@ -562,58 +560,95 @@ impl Repl<'_> {
 
     async fn debug_director(&self) -> Result<()> {
         let session_id = self.current_session_id()?;
-        let Some(decision) = self
+        let decisions = self
             .runtime
             .storage()
-            .latest_director_decision(session_id)
-            .await?
-        else {
+            .latest_director_decisions(session_id)
+            .await?;
+        if decisions.is_empty() {
             println!("(no director decisions)");
             return Ok(());
-        };
+        }
         println!(
-            "decision={} request={} attempt={} linked_turn={} outcome={:?} kind={:?}",
-            decision.id,
-            decision.request_id,
-            decision.attempt_id,
-            decision.linked_turn_id.as_deref().unwrap_or("-"),
-            decision.result.outcome,
-            decision.result.kind
+            "linked_turn={} decisions={}",
+            decisions[0].linked_turn_id.as_deref().unwrap_or("-"),
+            decisions.len()
         );
-        println!(
-            "question={}\nreason={}\nresolution={:?}\nvisibility={:?}\nknown_by={}\nreveal_condition={}",
-            empty_label(&decision.result.question),
-            empty_label(&decision.result.reason),
-            decision.result.resolution,
-            decision.result.visibility,
-            if decision.result.known_by.is_empty() {
-                "-".to_owned()
-            } else {
-                decision.result.known_by.join(",")
-            },
-            empty_label(&decision.result.reveal_condition)
-        );
-        for option in &decision.result.options {
-            let selected = decision.selected_option_id.as_deref() == Some(option.id.as_str());
+        for (index, decision) in decisions.iter().enumerate() {
             println!(
-                "{}{} weight={} family={:?} fact={}",
-                if selected { "* " } else { "  " },
-                option.id,
-                option.weight,
-                option.family,
-                option.fact
+                "\n[{}] decision={} lane={} outcome={:?} resolution={:?}",
+                index + 1,
+                decision.id,
+                if decision.result.social_metadata.is_some() {
+                    "social"
+                } else {
+                    "contingency"
+                },
+                decision.result.outcome,
+                decision.result.resolution
             );
-        }
-        for item in &decision.result.permutation_items {
-            println!("  {} fact={}", item.id, item.fact);
-        }
-        if let Some(raw_roll) = decision.raw_roll {
             println!(
-                "raw_roll={} selected={} fact={}",
-                raw_roll,
+                "kind={:?}\nquestion={}\nreason={}\nvisibility={:?}\nknown_by={}\nreveal_condition={}",
+                decision.result.kind,
+                empty_label(&decision.result.question),
+                empty_label(&decision.result.reason),
+                decision.result.visibility,
+                if decision.result.known_by.is_empty() {
+                    "-".to_owned()
+                } else {
+                    decision.result.known_by.join(",")
+                },
+                empty_label(&decision.result.reveal_condition)
+            );
+            for option in &decision.result.options {
+                let selected = decision.selected_option_id.as_deref() == Some(option.id.as_str());
+                println!(
+                    "{}option={} weight={} family={:?} fact={}",
+                    if selected { "* " } else { "  " },
+                    option.id,
+                    option.weight,
+                    option.family,
+                    option.fact
+                );
+            }
+            for item in &decision.result.permutation_items {
+                let selected = decision
+                    .selected_option_id
+                    .as_deref()
+                    .is_some_and(|ids| ids.split(',').any(|id| id == item.id));
+                println!(
+                    "{}item={} fact={}",
+                    if selected { "* " } else { "  " },
+                    item.id,
+                    item.fact
+                );
+            }
+            println!(
+                "selection raw_roll={} selected={} fact={}",
+                decision
+                    .raw_roll
+                    .map_or_else(|| "-".to_owned(), |roll| roll.to_string()),
                 decision.selected_option_id.as_deref().unwrap_or("-"),
                 decision.selected_fact.as_deref().unwrap_or("-")
             );
+            if let Some(metadata) = &decision.result.social_metadata {
+                println!(
+                    "social_status={:?} hazard={}→{} selected_beat={}",
+                    metadata.proposal_status,
+                    metadata.hazard_before,
+                    metadata.hazard_after,
+                    metadata
+                        .selected_beat
+                        .as_ref()
+                        .map_or("-", |beat| beat.id.as_str())
+                );
+                for step in &metadata.roll_trace {
+                    println!(
+                        "  roll stage={} available={:?} weights={:?} raw={} selected={}",
+                        step.stage, step.available, step.weights, step.raw_roll, step.selected
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -717,6 +752,7 @@ fn sum_usage<'a>(usages: impl Iterator<Item = &'a Usage>) -> Usage {
     usages.fold(Usage::ZERO, |mut total, usage| {
         total.input_tokens += usage.input_tokens;
         total.cached_input_tokens += usage.cached_input_tokens;
+        total.cache_write_input_tokens += usage.cache_write_input_tokens;
         total.output_tokens += usage.output_tokens;
         total.visible_output_tokens += usage.visible_output_tokens;
         total.reasoning_tokens += usage.reasoning_tokens;
@@ -854,6 +890,7 @@ mod tests {
             Usage {
                 input_tokens: 10,
                 cached_input_tokens: 6,
+                cache_write_input_tokens: 0,
                 output_tokens: 3,
                 visible_output_tokens: 2,
                 reasoning_tokens: 1,
@@ -862,6 +899,7 @@ mod tests {
             Usage {
                 input_tokens: 20,
                 cached_input_tokens: 15,
+                cache_write_input_tokens: 0,
                 output_tokens: 4,
                 visible_output_tokens: 1,
                 reasoning_tokens: 3,

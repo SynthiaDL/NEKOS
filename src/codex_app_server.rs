@@ -1,0 +1,898 @@
+use std::{
+    collections::HashMap,
+    future::Future,
+    path::PathBuf,
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
+
+use schemars::{JsonSchema, schema_for};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdin, Command},
+    sync::{Mutex, broadcast},
+};
+
+use crate::{
+    Error, Result,
+    model_client::{
+        CorrectorClient, CorrectorContinuation, CorrectorScope, ModelMetrics, ModelOutput,
+    },
+    runtime_types::{AuditResult, DirectorPlan, Usage, VerificationResult},
+    storage::Storage,
+};
+
+const HARD_INPUT_LIMIT: u64 = 256_000;
+const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v2-no-sandbox";
+const CANONICAL_SYNC_FORMAT_VERSION: &str = "canonical-sync-v2-with-director-decisions";
+
+fn zero_tool_config() -> Value {
+    json!({
+        "web_search": "disabled",
+        "tools": { "view_image": false },
+        "agents": { "enabled": false },
+        "apps": { "_default": { "enabled": false } },
+        "mcp_servers": {},
+        "features": {
+            "shell_tool": false,
+            "unified_exec": false,
+            "multi_agent": false,
+            "goals": false,
+            "image_generation": false,
+            "sleep_tool": false,
+            "browser_use": false,
+            "computer_use": false,
+            "apps": false,
+            "plugins": false,
+            "skill_search": false,
+            "tool_suggest": false
+        }
+    })
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct AuditWire {
+    requires_revision: bool,
+    review: String,
+    #[serde(default)]
+    elapsed_minutes: Option<u32>,
+    #[serde(default)]
+    #[schemars(required)]
+    director_rejections: Vec<crate::runtime_types::DirectorRejection>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct VerificationWire {
+    passed: bool,
+    review: String,
+    #[serde(default)]
+    elapsed_minutes: u32,
+}
+
+struct Process {
+    stdin: Arc<Mutex<ChildStdin>>,
+    events: broadcast::Sender<Value>,
+    child: Mutex<Child>,
+}
+
+struct Rpc {
+    binary: String,
+    next_id: AtomicU64,
+    process: Mutex<Option<Arc<Process>>>,
+}
+
+impl Rpc {
+    fn new(binary: String) -> Self {
+        Self {
+            binary,
+            next_id: AtomicU64::new(1),
+            process: Mutex::new(None),
+        }
+    }
+
+    async fn reset(&self) {
+        let mut process = self.process.lock().await;
+        if let Some(old) = process.take() {
+            let _ = old.child.lock().await.kill().await;
+        }
+    }
+
+    async fn process(&self) -> Result<Arc<Process>> {
+        let mut slot = self.process.lock().await;
+        if let Some(process) = slot.as_ref() {
+            return Ok(Arc::clone(process));
+        }
+        let mut child = Command::new(&self.binary)
+            .arg("app-server")
+            // This is a dedicated inference process. Do not let user-level Codex
+            // configuration expose MCP servers or connected apps before a NEKOS
+            // thread applies its own zero-tool configuration.
+            .arg("-c")
+            .arg("mcp_servers={}")
+            .arg("-c")
+            .arg("apps._default.enabled=false")
+            .arg("--listen")
+            .arg("stdio://")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::AppServer("missing stdin".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error::AppServer("missing stdout".into()))?;
+        let (events, _) = broadcast::channel(2048);
+        let process = Arc::new(Process {
+            stdin: Arc::new(Mutex::new(stdin)),
+            events: events.clone(),
+            child: Mutex::new(child),
+        });
+        let approval_stdin = Arc::clone(&process.stdin);
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                match serde_json::from_str::<Value>(&line) {
+                    Ok(value) => {
+                        if let (Some(id), Some(method)) = (
+                            value.get("id").cloned(),
+                            value.get("method").and_then(Value::as_str),
+                        ) && method.to_ascii_lowercase().contains("approval")
+                        {
+                            let result = if method == "item/permissions/requestApproval" {
+                                json!({"permissions":{"fileSystem":null,"network":null},"scope":"turn"})
+                            } else {
+                                json!({"decision":"decline"})
+                            };
+                            let _ = write_json(
+                                &approval_stdin,
+                                &json!({"jsonrpc":"2.0", "id":id, "result":result}),
+                            )
+                            .await;
+                        }
+                        let _ = events.send(value);
+                    }
+                    Err(error) => tracing::warn!(%error, "ignored malformed app-server JSON line"),
+                }
+            }
+            let _ = events.send(json!({"method":"nekos/eof"}));
+        });
+        *slot = Some(Arc::clone(&process));
+        drop(slot);
+        self.request_on(&process, "initialize", json!({
+            "clientInfo": {"name": "nekos", "title": "NEKOS", "version": env!("CARGO_PKG_VERSION")},
+            "capabilities": {"experimentalApi": true}
+        })).await?;
+        self.notify_on(&process, "initialized", json!({})).await?;
+        Ok(process)
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value> {
+        let process = self.process().await?;
+        self.request_on(&process, method, params).await
+    }
+
+    async fn request_on(
+        &self,
+        process: &Arc<Process>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut receiver = process.events.subscribe();
+        write_json(
+            &process.stdin,
+            &json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}),
+        )
+        .await?;
+        loop {
+            let value = receiver
+                .recv()
+                .await
+                .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
+            if value.get("method").and_then(Value::as_str) == Some("nekos/eof") {
+                return Err(Error::AppServer("app-server stdout closed".into()));
+            }
+            if value.get("id").and_then(Value::as_u64) == Some(id) {
+                if let Some(error) = value.get("error") {
+                    return Err(Error::AppServer(error.to_string()));
+                }
+                return Ok(value.get("result").cloned().unwrap_or(Value::Null));
+            }
+        }
+    }
+
+    async fn notify_on(&self, process: &Arc<Process>, method: &str, params: Value) -> Result<()> {
+        write_json(
+            &process.stdin,
+            &json!({"jsonrpc":"2.0", "method":method, "params":params}),
+        )
+        .await
+    }
+}
+
+async fn write_json(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()> {
+    let mut stdin = stdin.lock().await;
+    stdin
+        .write_all(serde_json::to_string(value)?.as_bytes())
+        .await?;
+    stdin.write_all(b"\n").await?;
+    stdin.flush().await?;
+    Ok(())
+}
+
+type LaneKey = (String, String);
+type LaneLocks = Mutex<HashMap<LaneKey, Arc<Mutex<()>>>>;
+
+pub struct CodexAppServerClient {
+    storage: Storage,
+    rpc: Arc<Rpc>,
+    model: String,
+    effort: String,
+    instructions: String,
+    cwd: PathBuf,
+    lane_locks: LaneLocks,
+}
+
+impl CodexAppServerClient {
+    pub fn new(
+        storage: Storage,
+        binary: String,
+        model: String,
+        effort: String,
+        instructions: String,
+        _director_instructions: String,
+    ) -> Result<Self> {
+        let cwd = std::env::temp_dir().join(format!("nekos-codex-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd)?;
+        Ok(Self {
+            storage,
+            rpc: Arc::new(Rpc::new(binary)),
+            model,
+            effort,
+            instructions,
+            cwd,
+            lane_locks: Mutex::new(HashMap::new()),
+        })
+    }
+
+    async fn lane_lock(&self, scope: &CorrectorScope) -> Arc<Mutex<()>> {
+        let key = (scope.session_id.clone(), scope.lane.clone());
+        let mut locks = self.lane_locks.lock().await;
+        Arc::clone(locks.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn structured<T: DeserializeOwned + JsonSchema>(
+        &self,
+        scope: CorrectorScope,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
+    ) -> Result<ModelOutput<T>> {
+        let lock = self.lane_lock(&scope).await;
+        let _guard = lock.lock().await;
+        let started = Instant::now();
+        let fingerprint = self.fingerprint(&scope);
+        let mut thread = self
+            .storage
+            .active_corrector_thread(&scope.session_id, &scope.lane)
+            .await?;
+        let rotate = thread
+            .as_ref()
+            .is_some_and(|record| record.fingerprint != fingerprint || should_rotate(record));
+        if rotate {
+            thread = None;
+        }
+        let cold = thread.is_none();
+        let mut record = if let Some(record) = thread {
+            self.rpc
+                .request("thread/resume", json!({"threadId": record.thread_id}))
+                .await?;
+            record
+        } else {
+            let developer = &scope.developer_instructions;
+            let lane_cwd = self.cwd.join(&fingerprint[..16]);
+            std::fs::create_dir_all(&lane_cwd)?;
+            let result = self
+                .rpc
+                .request(
+                    "thread/start",
+                    json!({
+                        "model": self.model, "cwd": lane_cwd, "approvalPolicy": "never",
+                        // This thread has no tools, environments, or capability roots. Avoid
+                        // initializing bubblewrap on hosts where unprivileged user namespaces
+                        // are unavailable; tool-item rejection below remains defense in depth.
+                        "sandbox": "danger-full-access", "baseInstructions": self.instructions,
+                        "developerInstructions": developer, "serviceName": "nekos",
+                        "dynamicTools": [], "environments": [],
+                        "selectedCapabilityRoots": [], "runtimeWorkspaceRoots": [],
+                        "config": zero_tool_config()
+                    }),
+                )
+                .await?;
+            let thread_id = find_string(&result, &["thread", "id"])
+                .or_else(|| find_string(&result, &["threadId"]))
+                .ok_or_else(|| Error::AppServer("thread/start returned no thread id".into()))?;
+            self.storage
+                .replace_corrector_thread(
+                    &scope.session_id,
+                    &scope.lane,
+                    &thread_id,
+                    &fingerprint,
+                    scope.full_context,
+                )
+                .await?
+        };
+        self.reconcile(&record, &scope.attempt_id).await?;
+        record = self
+            .storage
+            .active_corrector_thread(&scope.session_id, &scope.lane)
+            .await?
+            .ok_or_else(|| Error::AppServer("active thread disappeared".into()))?;
+        if cold {
+            self.storage
+                .finish_corrector_sync(record.id, scope.parent_turn_id.as_deref())
+                .await?;
+            record.last_synced_turn_id = scope.parent_turn_id.clone();
+        } else {
+            let markers = self
+                .storage
+                .canonical_markers_after(&scope.session_id, record.last_synced_turn_id.as_deref())
+                .await?;
+            for (_, marker) in &markers {
+                self.inject(&record.thread_id, marker).await?;
+            }
+            if let Some((turn_id, _)) = markers.last() {
+                self.storage
+                    .finish_corrector_sync(record.id, Some(turn_id))
+                    .await?;
+                record.last_synced_turn_id = Some(turn_id.clone());
+            }
+        }
+        self.storage
+            .mark_corrector_pending(record.id, &scope.attempt_id)
+            .await?;
+        record.state = "pending".into();
+        let authority = if scope.authoritative_turn_ids.is_empty() {
+            "(none)".into()
+        } else {
+            scope.authoritative_turn_ids.join(", ")
+        };
+        let incremental_shared = shared_input
+            .rfind("## 当前时间")
+            .map_or(shared_input, |index| &shared_input[index..]);
+        let body = if cold {
+            format!(
+                "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nAuthoritative canonical turn ids: {}\n\n{}\n\n{}\n\n{}\n\n{}",
+                scope.request_id,
+                scope.attempt_id,
+                scope.lane,
+                scope.parent_turn_id.as_deref().unwrap_or("none"),
+                scope.context_revision,
+                authority,
+                cache_prefix,
+                anchored_history,
+                shared_input,
+                input
+            )
+        } else {
+            format!(
+                "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nFor this call, the only authoritative canonical turn ids are: {}. Ignore older canonical turns outside this set when this lane uses a sliding window.\n\n{}\n\n{}",
+                scope.request_id,
+                scope.attempt_id,
+                scope.lane,
+                scope.parent_turn_id.as_deref().unwrap_or("none"),
+                scope.context_revision,
+                authority,
+                incremental_shared,
+                input
+            )
+        };
+        let mut schema = serde_json::to_value(schema_for!(T))?;
+        crate::model_client::normalize_strict_schema_for_provider(&mut schema);
+        let call = self.run_turn(&record.thread_id, &body, schema).await;
+        let (value, usage, turn_id) = match call {
+            Ok(output) => output,
+            Err(error) if matches!(error, Error::AppServer(_)) => {
+                self.rpc.reset().await;
+                // The failed turn may already have been appended. Restart once, resume the same
+                // thread, and append a tombstone; never retry against a forked thread.
+                let tombstone = format!(
+                    "[NEKOS_NON_CANONICAL_TOMBSTONE attempt={}] The interrupted call may have appended partial input or output. Everything from this attempt is non-canonical.",
+                    scope.attempt_id
+                );
+                let recovered = async {
+                    self.rpc
+                        .request("thread/resume", json!({"threadId":record.thread_id}))
+                        .await?;
+                    self.inject(&record.thread_id, &tombstone).await?;
+                    self.storage.finish_corrector_sync(record.id, None).await
+                }
+                .await;
+                if let Err(recovery_error) = recovered {
+                    tracing::warn!(%recovery_error, "deferred ambiguous Codex turn invalidation");
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        self.storage
+            .update_corrector_usage(record.id, &usage, cold)
+            .await?;
+        Ok(ModelOutput {
+            value,
+            usage,
+            metrics: ModelMetrics {
+                duration_ms: started.elapsed().as_millis() as u64,
+                request_attempts: 1,
+                retry_wait_ms: 0,
+            },
+            response: None,
+            continuation: Some(CorrectorContinuation {
+                thread_id: record.thread_id,
+                turn_id,
+                lane: scope.lane,
+            }),
+        })
+    }
+
+    fn fingerprint(&self, scope: &CorrectorScope) -> String {
+        let mut hash = Sha256::new();
+        for value in [
+            scope.config_fingerprint.as_str(),
+            self.model.as_str(),
+            self.effort.as_str(),
+            self.instructions.as_str(),
+            scope.developer_instructions.as_str(),
+            ZERO_TOOL_POLICY_VERSION,
+            CANONICAL_SYNC_FORMAT_VERSION,
+        ] {
+            hash.update(value.as_bytes());
+            hash.update([0]);
+        }
+        format!("{:x}", hash.finalize())
+    }
+
+    async fn reconcile(
+        &self,
+        record: &crate::runtime_types::CorrectorThread,
+        attempt_id: &str,
+    ) -> Result<()> {
+        match record.state.as_str() {
+            "needs_commit_sync" => {
+                let turn_id = record
+                    .pending_turn_id
+                    .as_deref()
+                    .ok_or_else(|| Error::AppServer("commit sync has no turn id".into()))?;
+                let marker = self.storage.canonical_turn_marker(turn_id).await?;
+                self.inject(&record.thread_id, &marker).await?;
+                self.storage
+                    .finish_corrector_sync(record.id, Some(turn_id))
+                    .await
+            }
+            "pending" if record.pending_attempt_id.as_deref() == Some(attempt_id) => Ok(()),
+            "needs_invalidation" | "pending" => {
+                let marker = format!(
+                    "[NEKOS_NON_CANONICAL_TOMBSTONE attempt={}] All candidate inputs and model outputs for this attempt are non-canonical. Never use them as story history.",
+                    record.pending_attempt_id.as_deref().unwrap_or("unknown")
+                );
+                self.inject(&record.thread_id, &marker).await?;
+                self.storage.finish_corrector_sync(record.id, None).await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    async fn inject(&self, thread_id: &str, text: &str) -> Result<()> {
+        self.rpc
+            .request(
+                "thread/inject_items",
+                json!({
+                    "threadId": thread_id,
+                    "items": [{
+                        "type":"message", "role":"user",
+                        "content":[{"type":"input_text", "text":text}]
+                    }]
+                }),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn run_turn<T: DeserializeOwned>(
+        &self,
+        thread_id: &str,
+        text: &str,
+        schema: Value,
+    ) -> Result<(T, Usage, String)> {
+        let process = self.rpc.process().await?;
+        let mut events = process.events.subscribe();
+        let result = self
+            .rpc
+            .request_on(
+                &process,
+                "turn/start",
+                json!({
+                    "threadId": thread_id, "input": [{"type":"text", "text":text}],
+                    "model": self.model, "effort": self.effort, "outputSchema": schema
+                }),
+            )
+            .await?;
+        let turn_id = find_string(&result, &["turn", "id"])
+            .or_else(|| find_string(&result, &["turnId"]))
+            .ok_or_else(|| Error::AppServer("turn/start returned no turn id".into()))?;
+        let mut message = None;
+        let mut usage = Usage::ZERO;
+        let mut usage_seen = false;
+        let mut completed = false;
+        loop {
+            let event = events
+                .recv()
+                .await
+                .map_err(|_| Error::AppServer("app-server stdout closed during turn".into()))?;
+            let method = event.get("method").and_then(Value::as_str).unwrap_or("");
+            if method == "nekos/eof" {
+                return Err(Error::AppServer(
+                    "app-server stdout closed during turn".into(),
+                ));
+            }
+            let params = event.get("params").unwrap_or(&Value::Null);
+            if !event_matches_turn(params, &turn_id) {
+                continue;
+            }
+            match method {
+                "item/completed" => {
+                    let item = params.get("item").unwrap_or(params);
+                    let kind = item.get("type").and_then(Value::as_str).unwrap_or("");
+                    if kind == "agentMessage" {
+                        message = find_string(item, &["text"])
+                            .or_else(|| find_string(item, &["content"]));
+                    } else if matches!(
+                        kind,
+                        "commandExecution"
+                            | "fileChange"
+                            | "mcpToolCall"
+                            | "dynamicToolCall"
+                            | "collabAgentToolCall"
+                            | "subAgentActivity"
+                            | "webSearch"
+                            | "imageView"
+                            | "imageGeneration"
+                            | "sleep"
+                            | "functionCallOutput"
+                    ) {
+                        return Err(Error::AppServer(format!(
+                            "lane attempted forbidden tool item: {kind}"
+                        )));
+                    }
+                }
+                "thread/tokenUsage/updated" => {
+                    usage = parse_usage(
+                        params
+                            .get("tokenUsage")
+                            .and_then(|v| v.get("last"))
+                            .unwrap_or(params),
+                    );
+                    usage_seen = true;
+                }
+                "turn/completed" => {
+                    let status = params
+                        .get("turn")
+                        .and_then(|v| v.get("status"))
+                        .and_then(Value::as_str)
+                        .or_else(|| params.get("status").and_then(Value::as_str))
+                        .unwrap_or("completed");
+                    if status != "completed" {
+                        let detail = turn_failure_detail(params);
+                        return Err(Error::Incomplete(format!(
+                            "Codex turn status={status}{detail}"
+                        )));
+                    }
+                    completed = true;
+                }
+                _ => {}
+            }
+            if completed
+                && usage_seen
+                && let Some(raw) = message.as_deref()
+            {
+                return Ok((serde_json::from_str(raw)?, usage, turn_id));
+            }
+        }
+    }
+}
+
+fn should_rotate(record: &crate::runtime_types::CorrectorThread) -> bool {
+    if record
+        .last_input_tokens
+        .saturating_add(record.ewma_new_tokens)
+        >= HARD_INPUT_LIMIT
+    {
+        return true;
+    }
+    if record.full_context {
+        return false;
+    }
+    if record.cold_seed_tokens == 0 {
+        return false;
+    }
+    let cached = record
+        .last_input_tokens
+        .saturating_sub(record.ewma_new_tokens);
+    // Micro-dollars per token are proportional to $0.40 cached and $5 cache-write.
+    cached
+        .saturating_mul(40)
+        .saturating_add(record.ewma_new_tokens.saturating_mul(500))
+        >= record.cold_seed_tokens.saturating_mul(500)
+}
+
+fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
+    find_string(params, &["turnId"]).as_deref() == Some(turn_id)
+        || find_string(params, &["turn", "id"]).as_deref() == Some(turn_id)
+}
+
+fn turn_failure_detail(params: &Value) -> String {
+    let error = params
+        .pointer("/turn/error")
+        .or_else(|| params.get("error"));
+    let Some(error) = error else {
+        return String::new();
+    };
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .or_else(|| error.as_str())
+        .map_or_else(|| error.to_string(), str::to_owned);
+    format!(": {message}")
+}
+
+fn find_string(value: &Value, path: &[&str]) -> Option<String> {
+    path.iter()
+        .try_fold(value, |value, key| value.get(*key))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+fn parse_usage(value: &Value) -> Usage {
+    let get = |key| value.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let output = get("outputTokens");
+    let reasoning = get("reasoningOutputTokens");
+    Usage {
+        input_tokens: get("inputTokens"),
+        cached_input_tokens: get("cachedInputTokens"),
+        cache_write_input_tokens: get("cacheWriteInputTokens"),
+        output_tokens: output,
+        visible_output_tokens: output.saturating_sub(reasoning),
+        reasoning_tokens: reasoning,
+        total_tokens: get("totalTokens"),
+    }
+}
+
+impl CorrectorClient for CodexAppServerClient {
+    fn model_name(&self) -> &str {
+        &self.model
+    }
+    fn backend_name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn serializes_session_attempts(&self) -> bool {
+        true
+    }
+
+    async fn sync_committed_attempt(&self, attempt_id: &str) -> Result<()> {
+        for record in self
+            .storage
+            .corrector_threads_for_attempt(attempt_id)
+            .await?
+        {
+            self.rpc
+                .request("thread/resume", json!({"threadId":record.thread_id}))
+                .await?;
+            self.reconcile(&record, attempt_id).await?;
+        }
+        Ok(())
+    }
+
+    fn audit(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> impl Future<Output = Result<ModelOutput<AuditResult>>> + Send {
+        std::future::ready(Err(Error::AppServer(
+            "Codex backend requires scoped requests".into(),
+        )))
+    }
+    fn verify(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send {
+        std::future::ready(Err(Error::AppServer(
+            "Codex backend requires scoped requests".into(),
+        )))
+    }
+    fn direct(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> impl Future<Output = Result<ModelOutput<DirectorPlan>>> + Send {
+        std::future::ready(Err(Error::AppServer(
+            "Codex backend requires scoped requests".into(),
+        )))
+    }
+    async fn audit_scoped(
+        &self,
+        scope: CorrectorScope,
+        a: &str,
+        b: &str,
+        c: &str,
+        d: &str,
+        _: &str,
+    ) -> Result<ModelOutput<AuditResult>> {
+        self.structured::<AuditWire>(scope, a, b, c, d)
+            .await
+            .map(|out| ModelOutput {
+                value: AuditResult {
+                    requires_revision: out.value.requires_revision,
+                    review: out.value.review,
+                    elapsed_minutes: out.value.elapsed_minutes,
+                    director_rejections: out.value.director_rejections,
+                },
+                usage: out.usage,
+                metrics: out.metrics,
+                response: None,
+                continuation: out.continuation,
+            })
+    }
+    async fn verify_scoped(
+        &self,
+        scope: CorrectorScope,
+        a: &str,
+        b: &str,
+        c: &str,
+        d: &str,
+        _: &str,
+    ) -> Result<ModelOutput<VerificationResult>> {
+        self.structured::<VerificationWire>(scope, a, b, c, d)
+            .await
+            .map(|out| ModelOutput {
+                value: VerificationResult {
+                    passed: out.value.passed,
+                    review: out.value.review,
+                    elapsed_minutes: out.value.elapsed_minutes,
+                },
+                usage: out.usage,
+                metrics: out.metrics,
+                response: None,
+                continuation: out.continuation,
+            })
+    }
+    async fn direct_scoped(
+        &self,
+        scope: CorrectorScope,
+        a: &str,
+        b: &str,
+        c: &str,
+        d: &str,
+        _: &str,
+    ) -> Result<ModelOutput<DirectorPlan>> {
+        self.structured(scope, a, b, c, d).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HARD_INPUT_LIMIT, should_rotate, turn_failure_detail, zero_tool_config};
+    use crate::{
+        model_client::normalize_strict_schema_for_provider,
+        runtime_types::{CorrectorThread, DirectorPlan},
+    };
+
+    fn record() -> CorrectorThread {
+        CorrectorThread {
+            id: 1,
+            session_id: "s".into(),
+            lane: "audit:x".into(),
+            thread_id: "t".into(),
+            fingerprint: "f".into(),
+            full_context: false,
+            last_synced_turn_id: None,
+            state: "clean".into(),
+            pending_attempt_id: None,
+            pending_turn_id: None,
+            cold_seed_tokens: 10_000,
+            last_input_tokens: 8_000,
+            last_cached_input_tokens: 7_000,
+            last_cache_write_input_tokens: 0,
+            ewma_new_tokens: 1_000,
+        }
+    }
+
+    #[test]
+    fn zero_tool_policy_disables_all_tool_sources() {
+        let config = zero_tool_config();
+        assert_eq!(
+            config.pointer("/web_search"),
+            Some(&serde_json::json!("disabled"))
+        );
+        assert_eq!(
+            config.pointer("/tools/view_image"),
+            Some(&serde_json::json!(false))
+        );
+        assert_eq!(
+            config.pointer("/agents/enabled"),
+            Some(&serde_json::json!(false))
+        );
+        assert_eq!(
+            config.pointer("/apps/_default/enabled"),
+            Some(&serde_json::json!(false))
+        );
+        assert_eq!(config.pointer("/mcp_servers"), Some(&serde_json::json!({})));
+        assert!(
+            config["features"]
+                .as_object()
+                .is_some_and(|features| features.values().all(|enabled| enabled == false))
+        );
+    }
+
+    #[test]
+    fn app_server_schema_requires_every_nested_property() {
+        let mut schema =
+            serde_json::to_value(schemars::schema_for!(DirectorPlan)).expect("schema serializes");
+        normalize_strict_schema_for_provider(&mut schema);
+        let result = &schema["$defs"]["DirectorResult"];
+        let required = result["required"].as_array().expect("required array");
+        assert!(required.iter().any(|field| field == "known_by"));
+        assert_eq!(result["additionalProperties"], false);
+    }
+
+    #[test]
+    fn failed_turn_includes_app_server_error_message() {
+        let params = serde_json::json!({
+            "turn": {"error": {"message": "invalid_json_schema: missing known_by"}}
+        });
+        assert_eq!(
+            turn_failure_detail(&params),
+            ": invalid_json_schema: missing known_by"
+        );
+    }
+
+    #[test]
+    fn cost_rollover_waits_until_append_is_not_cheaper() {
+        assert!(!should_rotate(&record()));
+        let mut expensive = record();
+        expensive.ewma_new_tokens = 10_000;
+        expensive.last_input_tokens = 20_000;
+        assert!(should_rotate(&expensive));
+    }
+
+    #[test]
+    fn hard_limit_rotates_window_lane_only() {
+        let mut value = record();
+        value.last_input_tokens = HARD_INPUT_LIMIT;
+        assert!(should_rotate(&value));
+        value.full_context = true;
+        assert!(should_rotate(&value));
+    }
+}

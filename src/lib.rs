@@ -1,3 +1,4 @@
+pub mod codex_app_server;
 pub mod error;
 pub mod model_client;
 pub mod model_input;

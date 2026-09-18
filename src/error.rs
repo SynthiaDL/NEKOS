@@ -14,6 +14,8 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("Codex app-server error: {0}")]
+    AppServer(String),
     #[error("terminal input error: {0}")]
     Readline(#[from] rustyline::error::ReadlineError),
     #[error("model refused the request: {0}")]

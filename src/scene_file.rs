@@ -76,7 +76,7 @@ mod tests {
     #[test]
     fn invariant_bundled_example_scene_has_supported_complete_schema() {
         let scene: SceneFile =
-            toml::from_str(include_str!("../scenes/la-soleil-noon.toml")).unwrap();
+            toml::from_str(include_str!("../scenes/eval-small-group-splitting.toml")).unwrap();
         scene.validate().unwrap();
     }
 }

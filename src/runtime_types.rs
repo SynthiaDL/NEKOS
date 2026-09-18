@@ -110,6 +110,23 @@ pub struct AuditResult {
     pub review: String,
     #[serde(default)]
     pub elapsed_minutes: Option<u32>,
+    #[serde(default)]
+    pub director_rejections: Vec<DirectorRejection>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DirectorRejection {
+    pub lane: DirectorLane,
+    pub decision_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DirectorLane {
+    Contingency,
+    Social,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -209,6 +226,9 @@ pub struct DirectorResult {
     #[serde(default)]
     #[schemars(required)]
     pub permutation_length: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub social_metadata: Option<SocialDecisionMetadata>,
 }
 
 fn default_director_resolution() -> DirectorResolution {
@@ -217,9 +237,132 @@ fn default_director_resolution() -> DirectorResolution {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct DirectorDependency {
+    pub node_id: String,
+    pub selected_option_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ContingencyNode {
+    pub id: String,
+    pub depends_on: Vec<DirectorDependency>,
+    pub result: DirectorResult,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SocialProposalStatus {
+    NoOpportunity,
+    AdoptWriter,
+    Propose,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SocialEdgeKind {
+    PlayerNpc,
+    NpcNpc,
+    Group,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SocialNovelty {
+    Everyday,
+    CharacterRevealing,
+    Escalation,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SocialShape {
+    Moment,
+    Thread,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SocialThreadAction {
+    None,
+    Open,
+    Advance,
+    Modify,
+    Resolve,
+    Withdraw,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SocialBeat {
+    pub id: String,
+    pub fact: String,
+    pub initiators: Vec<String>,
+    pub targets: Vec<String>,
+    pub edge_kind: SocialEdgeKind,
+    pub novelty: SocialNovelty,
+    pub shape: SocialShape,
+    pub thread_action: SocialThreadAction,
+    /// Empty for a moment or a newly opened thread. Existing decision id otherwise.
+    pub thread_id: String,
+    pub character_basis: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SocialProposal {
+    pub status: SocialProposalStatus,
+    pub reason: String,
+    pub observed_beat: NullableSocialBeat,
+    pub candidates: Vec<SocialBeat>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum NullableSocialBeat {
+    None,
+    Beat(SocialBeat),
+}
+
+impl NullableSocialBeat {
+    #[must_use]
+    pub const fn as_ref(&self) -> Option<&SocialBeat> {
+        match self {
+            Self::None => None,
+            Self::Beat(beat) => Some(beat),
+        }
+    }
+
+    #[must_use]
+    pub fn cloned(&self) -> Option<SocialBeat> {
+        self.as_ref().cloned()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct DirectorPlan {
-    pub contingency: DirectorResult,
-    pub relationship_initiative: DirectorResult,
+    pub version: u32,
+    pub contingencies: Vec<ContingencyNode>,
+    pub social: SocialProposal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DirectorRollStep {
+    pub stage: String,
+    pub available: Vec<String>,
+    pub weights: Vec<u32>,
+    pub raw_roll: u32,
+    pub selected: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SocialDecisionMetadata {
+    pub proposal_status: SocialProposalStatus,
+    pub selected_beat: Option<SocialBeat>,
+    pub roll_trace: Vec<DirectorRollStep>,
+    pub hazard_before: u32,
+    pub hazard_after: u32,
 }
 
 impl DirectorResult {
@@ -238,6 +381,7 @@ impl DirectorResult {
             options: Vec::new(),
             permutation_items: Vec::new(),
             permutation_length: 0,
+            social_metadata: None,
         }
     }
 
@@ -414,57 +558,186 @@ impl DirectorPlan {
     pub fn no_roll(reason: impl Into<String>) -> Self {
         let reason = reason.into();
         Self {
-            contingency: DirectorResult::no_roll(reason.clone()),
-            relationship_initiative: DirectorResult::no_roll(reason),
+            version: 2,
+            contingencies: Vec::new(),
+            social: SocialProposal {
+                status: SocialProposalStatus::NoOpportunity,
+                reason,
+                observed_beat: NullableSocialBeat::None,
+                candidates: Vec::new(),
+            },
         }
     }
 
     #[must_use]
     pub fn normalized(mut self) -> Self {
-        self.contingency = self.contingency.normalized();
-        self.relationship_initiative = self.relationship_initiative.normalized();
+        for node in &mut self.contingencies {
+            node.result = node.result.clone().normalized();
+        }
         self
     }
 
-    pub fn validate(&self, max_options: usize) -> crate::Result<()> {
-        self.contingency.validate(max_options)?;
-        self.relationship_initiative.validate(max_options)?;
-        if self.contingency.outcome == DirectorOutcome::Roll
-            && !matches!(
-                self.contingency.kind,
-                DirectorKind::RandomMechanism
-                    | DirectorKind::ActionResolution
-                    | DirectorKind::HiddenFact
-                    | DirectorKind::ExternalContingency
-            )
-        {
+    pub fn validate(&self, max_options: usize, max_contingency_nodes: usize) -> crate::Result<()> {
+        use std::collections::{HashMap, HashSet};
+
+        if self.version != 2 {
             return Err(crate::Error::InvalidModelOutput(
-                "contingency lane used a non-contingency kind".into(),
+                "director plan version must be 2".into(),
             ));
         }
-        if self.relationship_initiative.outcome == DirectorOutcome::Roll
-            && (self.relationship_initiative.kind != DirectorKind::RelationshipInitiative
-                || self.relationship_initiative.resolution != DirectorResolution::WeightedChoice
-                || self.relationship_initiative.visibility != DirectorVisibility::PublicImmediately
-                || !self.relationship_initiative.surface_fact.is_empty()
-                || !self.relationship_initiative.known_by.is_empty()
-                || !self
-                    .relationship_initiative
+        if self.contingencies.len() > max_contingency_nodes {
+            return Err(crate::Error::InvalidModelOutput(format!(
+                "director returned more than {max_contingency_nodes} contingency nodes"
+            )));
+        }
+        let mut prior_options: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for node in &self.contingencies {
+            if !valid_director_id(&node.id) || prior_options.contains_key(node.id.as_str()) {
+                return Err(crate::Error::InvalidModelOutput(
+                    "contingency node ids must be unique nonempty ASCII identifiers".into(),
+                ));
+            }
+            node.result.validate(max_options)?;
+            if node.result.outcome != DirectorOutcome::Roll
+                || !matches!(
+                    node.result.kind,
+                    DirectorKind::RandomMechanism
+                        | DirectorKind::ActionResolution
+                        | DirectorKind::HiddenFact
+                        | DirectorKind::ExternalContingency
+                )
+            {
+                return Err(crate::Error::InvalidModelOutput(
+                    "contingency nodes must be concrete contingency rolls".into(),
+                ));
+            }
+            for dependency in &node.depends_on {
+                let Some(ids) = prior_options.get(dependency.node_id.as_str()) else {
+                    return Err(crate::Error::InvalidModelOutput(format!(
+                        "contingency {} depends on a missing or later node {}",
+                        node.id, dependency.node_id
+                    )));
+                };
+                if dependency.selected_option_ids.is_empty()
+                    || dependency
+                        .selected_option_ids
+                        .iter()
+                        .any(|id| !ids.contains(id.as_str()))
+                {
+                    return Err(crate::Error::InvalidModelOutput(format!(
+                        "contingency {} has an invalid dependency option",
+                        node.id
+                    )));
+                }
+            }
+            let ids = match node.result.resolution {
+                DirectorResolution::WeightedChoice => node
+                    .result
                     .options
                     .iter()
-                    .any(|option| option.id == "no_new_intent")
-                || self
-                    .relationship_initiative
-                    .options
+                    .map(|option| option.id.as_str())
+                    .collect(),
+                DirectorResolution::UniformPermutation => node
+                    .result
+                    .permutation_items
                     .iter()
-                    .filter(|option| option.id != "no_new_intent")
-                    .count()
-                    < 2)
-        {
+                    .map(|item| item.id.as_str())
+                    .collect(),
+                DirectorResolution::None => HashSet::new(),
+            };
+            prior_options.insert(node.id.as_str(), ids);
+        }
+        self.social.validate()?;
+        Ok(())
+    }
+}
+
+fn valid_director_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.is_ascii()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+impl SocialProposal {
+    fn validate(&self) -> crate::Result<()> {
+        if self.reason.trim().is_empty() {
             return Err(crate::Error::InvalidModelOutput(
-                "relationship initiative requires an immediate weighted choice containing no_new_intent and at least two actual intents"
-                    .into(),
+                "social proposal requires a reason".into(),
             ));
+        }
+        match self.status {
+            SocialProposalStatus::NoOpportunity
+                if self.observed_beat.as_ref().is_none() && self.candidates.is_empty() => {}
+            SocialProposalStatus::AdoptWriter
+                if self.observed_beat.as_ref().is_some() && self.candidates.is_empty() => {}
+            SocialProposalStatus::Propose
+                if self.observed_beat.as_ref().is_none()
+                    && (2..=8).contains(&self.candidates.len()) => {}
+            SocialProposalStatus::NoOpportunity => {
+                return Err(crate::Error::InvalidModelOutput(
+                    "no_opportunity social proposal cannot contain beats".into(),
+                ));
+            }
+            SocialProposalStatus::AdoptWriter => {
+                return Err(crate::Error::InvalidModelOutput(
+                    "adopt_writer requires exactly one observed beat".into(),
+                ));
+            }
+            SocialProposalStatus::Propose => {
+                return Err(crate::Error::InvalidModelOutput(
+                    "propose requires 2 to 8 candidates and no observed beat".into(),
+                ));
+            }
+        }
+        let mut ids = std::collections::HashSet::new();
+        for beat in self
+            .observed_beat
+            .as_ref()
+            .into_iter()
+            .chain(&self.candidates)
+        {
+            if !valid_director_id(&beat.id)
+                || !ids.insert(beat.id.as_str())
+                || beat.fact.trim().is_empty()
+                || beat.initiators.is_empty()
+                || beat.targets.is_empty()
+                || beat.character_basis.is_empty()
+            {
+                return Err(crate::Error::InvalidModelOutput(
+                    "social beats require unique ids, a fact, actors, targets, and character basis"
+                        .into(),
+                ));
+            }
+            let needs_thread = beat.thread_action != SocialThreadAction::None;
+            if (beat.thread_action == SocialThreadAction::Open && !beat.thread_id.is_empty())
+                || (matches!(
+                    beat.thread_action,
+                    SocialThreadAction::Advance
+                        | SocialThreadAction::Modify
+                        | SocialThreadAction::Resolve
+                        | SocialThreadAction::Withdraw
+                ) && beat.thread_id.trim().is_empty())
+                || (needs_thread && beat.shape != SocialShape::Thread)
+                || (!needs_thread && !beat.thread_id.is_empty())
+            {
+                return Err(crate::Error::InvalidModelOutput(
+                    "social beat has inconsistent shape, thread_action, or thread_id".into(),
+                ));
+            }
+            if beat.edge_kind == SocialEdgeKind::Group {
+                let people = beat
+                    .initiators
+                    .iter()
+                    .chain(&beat.targets)
+                    .collect::<std::collections::HashSet<_>>();
+                if people.len() < 3 {
+                    return Err(crate::Error::InvalidModelOutput(
+                        "group social beats require at least three distinct people".into(),
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -494,12 +767,16 @@ pub struct DirectorFact {
     #[serde(default)]
     pub known_by: Vec<String>,
     pub reveal_condition: String,
+    #[serde(default)]
+    pub social_metadata: Option<SocialDecisionMetadata>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Usage {
     pub input_tokens: u64,
     pub cached_input_tokens: u64,
+    #[serde(default)]
+    pub cache_write_input_tokens: u64,
     /// Provider-reported total output, including hidden reasoning tokens.
     pub output_tokens: u64,
     /// Output tokens represented by the returned candidate/text rather than hidden reasoning.
@@ -511,10 +788,47 @@ pub struct Usage {
     pub total_tokens: u64,
 }
 
+/// A provider-native writer message. Parts are intentionally opaque so fields such as
+/// Gemini's `thoughtSignature` survive storage and replay without being interpreted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WriterContent {
+    pub role: String,
+    pub parts: Vec<serde_json::Value>,
+}
+
+impl WriterContent {
+    pub fn text(role: &str, text: impl Into<String>) -> Self {
+        Self {
+            role: role.to_owned(),
+            parts: vec![serde_json::json!({ "text": text.into() })],
+        }
+    }
+
+    pub fn user_text(text: impl Into<String>) -> Self {
+        Self::text("user", text)
+    }
+
+    pub fn model_text(text: impl Into<String>) -> Self {
+        Self::text("model", text)
+    }
+
+    #[must_use]
+    pub fn without_thought_signatures(mut self) -> Self {
+        for part in &mut self.parts {
+            if let Some(object) = part.as_object_mut() {
+                object.remove("thoughtSignature");
+                object.remove("thought_signature");
+            }
+        }
+        self
+    }
+}
+
 impl Usage {
     pub const ZERO: Self = Self {
         input_tokens: 0,
         cached_input_tokens: 0,
+        cache_write_input_tokens: 0,
         output_tokens: 0,
         visible_output_tokens: 0,
         reasoning_tokens: 0,
@@ -530,6 +844,7 @@ pub struct Session {
     pub parent_session_id: Option<String>,
     pub parent_session_last_turn_id: Option<String>,
     pub last_turn_id: Option<String>,
+    pub context_revision: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -584,6 +899,29 @@ pub struct PendingTurn {
     pub result: TurnDraft,
     pub usage: Vec<Usage>,
     pub attempt_id: String,
+    pub writer_model: String,
+    pub writer_response: WriterContent,
+    pub context_revision: u64,
+    pub director_decisions: Vec<DirectorDecision>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CorrectorThread {
+    pub id: i64,
+    pub session_id: String,
+    pub lane: String,
+    pub thread_id: String,
+    pub fingerprint: String,
+    pub full_context: bool,
+    pub last_synced_turn_id: Option<String>,
+    pub state: String,
+    pub pending_attempt_id: Option<String>,
+    pub pending_turn_id: Option<String>,
+    pub cold_seed_tokens: u64,
+    pub last_input_tokens: u64,
+    pub last_cached_input_tokens: u64,
+    pub last_cache_write_input_tokens: u64,
+    pub ewma_new_tokens: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -682,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn director_validates_weighted_relationship_lane() {
+    fn director_validates_weighted_results() {
         let mut result = DirectorResult {
             outcome: DirectorOutcome::Roll,
             kind: DirectorKind::RelationshipInitiative,
@@ -716,12 +1054,9 @@ mod tests {
             ],
             permutation_items: Vec::new(),
             permutation_length: 0,
+            social_metadata: None,
         };
-        let plan = DirectorPlan {
-            contingency: DirectorResult::no_roll("没有未定外部结果"),
-            relationship_initiative: result.clone(),
-        };
-        assert!(plan.validate(5).is_ok());
+        assert!(result.validate(5).is_ok());
         result.options[1].weight = 34;
         assert!(result.validate(5).is_err());
     }
@@ -750,6 +1085,7 @@ mod tests {
                 fact: "不会采用".into(),
             }],
             permutation_length: 1,
+            social_metadata: None,
         }
         .normalized();
 
@@ -789,12 +1125,105 @@ mod tests {
                 },
             ],
             permutation_length: 2,
+            social_metadata: None,
         };
         let plan = DirectorPlan {
-            contingency: result,
-            relationship_initiative: DirectorResult::no_roll("没有关系机会"),
+            version: 2,
+            contingencies: vec![ContingencyNode {
+                id: "draw_order".into(),
+                depends_on: Vec::new(),
+                result,
+            }],
+            social: SocialProposal {
+                status: SocialProposalStatus::NoOpportunity,
+                reason: "没有关系机会".into(),
+                observed_beat: NullableSocialBeat::None,
+                candidates: Vec::new(),
+            },
         };
-        assert!(plan.validate(5).is_ok());
+        assert!(plan.validate(5, 3).is_ok());
+    }
+
+    #[test]
+    fn director_rejects_forward_contingency_dependencies() {
+        let result = DirectorResult {
+            outcome: DirectorOutcome::Roll,
+            kind: DirectorKind::RandomMechanism,
+            resolution: DirectorResolution::WeightedChoice,
+            question: "结果是什么".into(),
+            surface_fact: String::new(),
+            reveal_condition: "immediate".into(),
+            visibility: DirectorVisibility::PublicImmediately,
+            known_by: Vec::new(),
+            policy_basis: Vec::new(),
+            reason: "测试".into(),
+            options: vec![
+                DirectorOption {
+                    id: "a".into(),
+                    fact: "A".into(),
+                    family: DirectorOptionFamily::Ordinary,
+                    weight: 50,
+                },
+                DirectorOption {
+                    id: "b".into(),
+                    fact: "B".into(),
+                    family: DirectorOptionFamily::Ordinary,
+                    weight: 50,
+                },
+            ],
+            permutation_items: Vec::new(),
+            permutation_length: 0,
+            social_metadata: None,
+        };
+        let plan = DirectorPlan {
+            version: 2,
+            contingencies: vec![ContingencyNode {
+                id: "first".into(),
+                depends_on: vec![DirectorDependency {
+                    node_id: "later".into(),
+                    selected_option_ids: vec!["a".into()],
+                }],
+                result,
+            }],
+            social: SocialProposal {
+                status: SocialProposalStatus::NoOpportunity,
+                reason: "无".into(),
+                observed_beat: NullableSocialBeat::None,
+                candidates: Vec::new(),
+            },
+        };
+        assert!(plan.validate(5, 3).is_err());
+    }
+
+    #[test]
+    fn social_thread_shape_and_reference_are_strict() {
+        let mut beat = SocialBeat {
+            id: "invite".into(),
+            fact: "枫提出之后一起听唱片".into(),
+            initiators: vec!["枫".into()],
+            targets: vec!["嘉祥".into()],
+            edge_kind: SocialEdgeKind::PlayerNpc,
+            novelty: SocialNovelty::Everyday,
+            shape: SocialShape::Thread,
+            thread_action: SocialThreadAction::Open,
+            thread_id: String::new(),
+            character_basis: vec!["分享音乐兴趣".into()],
+        };
+        let proposal = SocialProposal {
+            status: SocialProposalStatus::AdoptWriter,
+            reason: "初稿已有邀请".into(),
+            observed_beat: NullableSocialBeat::Beat(beat.clone()),
+            candidates: Vec::new(),
+        };
+        assert!(proposal.validate().is_ok());
+        beat.thread_id = "premature".into();
+        let invalid = SocialProposal {
+            status: SocialProposalStatus::AdoptWriter,
+            reason: "错误引用".into(),
+            observed_beat: NullableSocialBeat::Beat(beat),
+            candidates: Vec::new(),
+        };
+        assert!(invalid.validate().is_err());
     }
 
     #[test]

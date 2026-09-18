@@ -2,15 +2,22 @@ mod repl;
 
 use std::{net::IpAddr, path::PathBuf};
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use nekos::{
     Result,
+    codex_app_server::CodexAppServerClient,
     model_client::{GeminiWriterClient, OpenAiCorrectorClient},
     orchestrator::Orchestrator,
     prompt_config::PromptConfig,
     storage::Storage,
 };
 use tracing_subscriber::EnvFilter;
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CorrectorBackend {
+    Openai,
+    CodexAppServer,
+}
 
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -33,6 +40,15 @@ struct Args {
         default_value = ""
     )]
     openai_api_key: String,
+    #[arg(
+        long,
+        env = "NEKOS_CORRECTOR_BACKEND",
+        value_enum,
+        default_value = "openai"
+    )]
+    corrector_backend: CorrectorBackend,
+    #[arg(long, env = "NEKOS_CODEX_BIN", default_value = "codex")]
+    codex_bin: String,
     #[arg(
         long,
         env = "NEKOS_GEMINI_API_BASE",
@@ -79,7 +95,9 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let prompts = PromptConfig::load(&args.prompt_config)?;
     require_runtime_setting("GEMINI_API_KEY", &args.gemini_api_key)?;
-    require_runtime_setting("OPENAI_API_KEY", &args.openai_api_key)?;
+    if matches!(args.corrector_backend, CorrectorBackend::Openai) {
+        require_runtime_setting("OPENAI_API_KEY", &args.openai_api_key)?;
+    }
     require_runtime_setting("NEKOS_WRITER_MODEL", &args.writer_model)?;
     require_runtime_setting("NEKOS_CORRECTOR_MODEL", &args.corrector_model)?;
     if let Some(parent) = args
@@ -98,17 +116,33 @@ async fn main() -> Result<()> {
         args.gemini_proxy.as_deref(),
         args.gemini_bind_address,
     )?;
-    let corrector = OpenAiCorrectorClient::new(
-        args.openai_api_key,
-        &args.openai_api_base,
-        args.corrector_model,
-        args.max_attempts,
-        prompts.corrector.instructions.clone(),
-        args.corrector_reasoning_effort,
-    )?
-    .with_director_instructions(prompts.director.instructions.clone());
-    let runtime = Orchestrator::new(storage, writer, corrector, prompts);
-    repl::run(&runtime, &args.character_canon, &args.player_character).await
+    match args.corrector_backend {
+        CorrectorBackend::Openai => {
+            let corrector = OpenAiCorrectorClient::new(
+                args.openai_api_key,
+                &args.openai_api_base,
+                args.corrector_model,
+                args.max_attempts,
+                prompts.corrector.instructions.clone(),
+                args.corrector_reasoning_effort,
+            )?
+            .with_director_instructions(prompts.director.instructions.clone());
+            let runtime = Orchestrator::new(storage, writer, corrector, prompts);
+            repl::run(&runtime, &args.character_canon, &args.player_character).await
+        }
+        CorrectorBackend::CodexAppServer => {
+            let corrector = CodexAppServerClient::new(
+                storage.clone(),
+                args.codex_bin,
+                args.corrector_model,
+                args.corrector_reasoning_effort,
+                prompts.corrector.instructions.clone(),
+                prompts.director.instructions.clone(),
+            )?;
+            let runtime = Orchestrator::new(storage, writer, corrector, prompts);
+            repl::run(&runtime, &args.character_canon, &args.player_character).await
+        }
+    }
 }
 
 fn require_runtime_setting(name: &str, value: &str) -> Result<()> {

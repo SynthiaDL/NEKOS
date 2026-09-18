@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use crate::{
     Error, Result,
     runtime_types::{
-        AuditResult, DirectorPlan, TurnDraft, Usage, VerificationResult, WriterResult,
-        WriterResultWithOptions,
+        AuditResult, DirectorPlan, TurnDraft, Usage, VerificationResult, WriterContent,
+        WriterResult, WriterResultWithOptions,
     },
 };
 
@@ -23,6 +23,29 @@ pub struct ModelOutput<T> {
     pub value: T,
     pub usage: Usage,
     pub metrics: ModelMetrics,
+    pub response: Option<WriterContent>,
+    pub continuation: Option<CorrectorContinuation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CorrectorContinuation {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub lane: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CorrectorScope {
+    pub session_id: String,
+    pub attempt_id: String,
+    pub request_id: String,
+    pub lane: String,
+    pub parent_turn_id: Option<String>,
+    pub context_revision: u64,
+    pub config_fingerprint: String,
+    pub full_context: bool,
+    pub authoritative_turn_ids: Vec<String>,
+    pub developer_instructions: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -44,7 +67,7 @@ pub trait WriterClient: Send + Sync {
     fn create_cache(
         &self,
         system_instruction: &str,
-        prefix: &str,
+        contents: &[WriterContent],
         display_name: &str,
         ttl_seconds: u64,
     ) -> impl Future<Output = Result<CacheOutput>> + Send;
@@ -53,18 +76,29 @@ pub trait WriterClient: Send + Sync {
         cache_name: &str,
         ttl_seconds: u64,
     ) -> impl Future<Output = Result<CacheOutput>> + Send;
-    fn count_tokens(&self, text: &str) -> impl Future<Output = Result<u64>> + Send;
+    fn count_tokens(&self, contents: &[WriterContent]) -> impl Future<Output = Result<u64>> + Send;
     fn write(
         &self,
         system_instruction: &str,
+        history: &[WriterContent],
         input: &str,
         cache_name: Option<&str>,
         options_enabled: bool,
+        thinking_enabled: bool,
     ) -> impl Future<Output = Result<ModelOutput<TurnDraft>>> + Send;
 }
 
 pub trait CorrectorClient: Send + Sync {
     fn model_name(&self) -> &str;
+    fn backend_name(&self) -> &'static str {
+        "openai"
+    }
+    fn serializes_session_attempts(&self) -> bool {
+        false
+    }
+    fn sync_committed_attempt(&self, _attempt_id: &str) -> impl Future<Output = Result<()>> + Send {
+        std::future::ready(Ok(()))
+    }
     fn audit(
         &self,
         cache_prefix: &str,
@@ -100,7 +134,63 @@ pub trait CorrectorClient: Send + Sync {
             value: DirectorPlan::no_roll("director client is disabled"),
             usage: Usage::ZERO,
             metrics: ModelMetrics::default(),
+            response: None,
+            continuation: None,
         }))
+    }
+
+    fn audit_scoped(
+        &self,
+        _scope: CorrectorScope,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
+        cache_key: &str,
+    ) -> impl Future<Output = Result<ModelOutput<AuditResult>>> + Send {
+        self.audit(
+            cache_prefix,
+            anchored_history,
+            shared_input,
+            input,
+            cache_key,
+        )
+    }
+
+    fn verify_scoped(
+        &self,
+        _scope: CorrectorScope,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
+        cache_key: &str,
+    ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send {
+        self.verify(
+            cache_prefix,
+            anchored_history,
+            shared_input,
+            input,
+            cache_key,
+        )
+    }
+
+    fn direct_scoped(
+        &self,
+        _scope: CorrectorScope,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
+        cache_key: &str,
+    ) -> impl Future<Output = Result<ModelOutput<DirectorPlan>>> + Send {
+        self.direct(
+            cache_prefix,
+            anchored_history,
+            shared_input,
+            input,
+            cache_key,
+        )
     }
 }
 
@@ -137,21 +227,27 @@ impl GeminiWriterClient {
     async fn generate<T>(
         &self,
         system_instruction: &str,
+        history: &[WriterContent],
         input: &str,
         cache_name: Option<&str>,
+        thinking_enabled: bool,
     ) -> Result<ModelOutput<T>>
     where
         T: DeserializeOwned + Serialize + JsonSchema,
     {
         let mut schema = serde_json::to_value(schema_for!(T))?;
         normalize_schema(&mut schema);
+        let mut contents = history.to_vec();
+        contents.push(WriterContent::user_text(input));
         let mut body = json!({
-            "contents": [{"role": "user", "parts": [{"text": input}]}],
+            "contents": contents,
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseJsonSchema": schema
             }
         });
+        body["generationConfig"]["thinkingConfig"] =
+            gemini_thinking_config(&self.model, thinking_enabled);
         if let Some(cache_name) = cache_name {
             body["cachedContent"] = json!(cache_name);
         } else {
@@ -163,11 +259,23 @@ impl GeminiWriterClient {
             .request_json("writer", reqwest::Method::POST, &url, &body)
             .await?;
         let usage = response.usage_metadata.unwrap_or_default().into();
-        if let Some(block) = response
-            .prompt_feedback
-            .and_then(|feedback| feedback.block_reason)
+        if let Some(feedback) = response.prompt_feedback
+            && let Some(block) = feedback.block_reason
         {
-            return Err(Error::Refusal(block));
+            let mut detail = block;
+            if let Some(message) = feedback.block_reason_message
+                && !message.trim().is_empty()
+            {
+                detail.push_str(": ");
+                detail.push_str(message.trim());
+            }
+            if !feedback.safety_ratings.is_empty()
+                && let Ok(ratings) = serde_json::to_string(&feedback.safety_ratings)
+            {
+                detail.push_str("; safety_ratings=");
+                detail.push_str(&ratings);
+            }
+            return Err(Error::Refusal(detail));
         }
         let candidate = response.candidates.into_iter().next().ok_or_else(|| {
             Error::InvalidModelOutput("Gemini response contained no candidates".into())
@@ -177,14 +285,10 @@ impl GeminiWriterClient {
         {
             return Err(Error::Incomplete(format!("Gemini finishReason={reason}")));
         }
-        let text = candidate
-            .content
-            .and_then(|content| content.parts.into_iter().find_map(|part| part.text))
-            .ok_or_else(|| {
-                Error::InvalidModelOutput("Gemini response contained no text part".into())
-            })?;
-        let value = serde_json::from_str(&text)
-            .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
+        let content = candidate.content.ok_or_else(|| {
+            Error::InvalidModelOutput("Gemini response contained no content".into())
+        })?;
+        let value = parse_gemini_content(&content)?;
         Ok(ModelOutput {
             value,
             usage,
@@ -193,6 +297,8 @@ impl GeminiWriterClient {
                 request_attempts,
                 retry_wait_ms,
             },
+            response: Some(content),
+            continuation: None,
         })
     }
 
@@ -244,7 +350,7 @@ impl WriterClient for GeminiWriterClient {
     async fn create_cache(
         &self,
         system_instruction: &str,
-        prefix: &str,
+        contents: &[WriterContent],
         display_name: &str,
         ttl_seconds: u64,
     ) -> Result<CacheOutput> {
@@ -252,7 +358,7 @@ impl WriterClient for GeminiWriterClient {
             "model": self.model_resource(),
             "displayName": display_name,
             "systemInstruction": {"parts": [{"text": system_instruction}]},
-            "contents": [{"role": "user", "parts": [{"text": prefix}]}],
+            "contents": contents,
             "ttl": format!("{ttl_seconds}s")
         });
         let url = format!("{}/cachedContents", self.api_base);
@@ -271,8 +377,8 @@ impl WriterClient for GeminiWriterClient {
         response.into_cache_output()
     }
 
-    async fn count_tokens(&self, text: &str) -> Result<u64> {
-        let body = json!({"contents": [{"role": "user", "parts": [{"text": text}]}]});
+    async fn count_tokens(&self, contents: &[WriterContent]) -> Result<u64> {
+        let body = json!({"contents": contents});
         let url = format!("{}/models/{}:countTokens", self.api_base, self.model);
         let (response, _, _): (GeminiCountTokensResponse, _, _) = self
             .request_json("count_tokens", reqwest::Method::POST, &url, &body)
@@ -283,14 +389,17 @@ impl WriterClient for GeminiWriterClient {
     async fn write(
         &self,
         system_instruction: &str,
+        history: &[WriterContent],
         input: &str,
         cache_name: Option<&str>,
         options_enabled: bool,
+        thinking_enabled: bool,
     ) -> Result<ModelOutput<TurnDraft>> {
         tracing::debug!(
             stage = "writer",
             model = self.model,
             options_enabled,
+            thinking_enabled,
             cache_mode = if cache_name.is_some() {
                 "explicit"
             } else {
@@ -300,21 +409,37 @@ impl WriterClient for GeminiWriterClient {
         );
         if options_enabled {
             let output = self
-                .generate::<WriterResultWithOptions>(system_instruction, input, cache_name)
+                .generate::<WriterResultWithOptions>(
+                    system_instruction,
+                    history,
+                    input,
+                    cache_name,
+                    thinking_enabled,
+                )
                 .await?;
             Ok(ModelOutput {
                 value: output.value.into(),
                 usage: output.usage,
                 metrics: output.metrics,
+                response: output.response,
+                continuation: output.continuation,
             })
         } else {
             let output = self
-                .generate::<WriterResult>(system_instruction, input, cache_name)
+                .generate::<WriterResult>(
+                    system_instruction,
+                    history,
+                    input,
+                    cache_name,
+                    thinking_enabled,
+                )
                 .await?;
             Ok(ModelOutput {
                 value: output.value.into(),
                 usage: output.usage,
                 metrics: output.metrics,
+                response: output.response,
+                continuation: output.continuation,
             })
         }
     }
@@ -344,6 +469,9 @@ struct CorrectorAuditWireResult {
     content: String,
     #[schemars(required)]
     elapsed_minutes: Option<u32>,
+    #[serde(default)]
+    #[schemars(required)]
+    director_rejections: Vec<crate::runtime_types::DirectorRejection>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -532,9 +660,12 @@ impl CorrectorClient for OpenAiCorrectorClient {
                 requires_revision,
                 review: output.value.content,
                 elapsed_minutes: output.value.elapsed_minutes,
+                director_rejections: output.value.director_rejections,
             },
             usage: output.usage,
             metrics: output.metrics,
+            response: None,
+            continuation: None,
         })
     }
 
@@ -569,6 +700,8 @@ impl CorrectorClient for OpenAiCorrectorClient {
             },
             usage: output.usage,
             metrics: output.metrics,
+            response: None,
+            continuation: None,
         })
     }
 
@@ -706,6 +839,8 @@ async fn decode_openai_response<T: DeserializeOwned>(
         value,
         usage: envelope.usage.unwrap_or_default().into(),
         metrics: ModelMetrics::default(),
+        response: None,
+        continuation: None,
     })
 }
 
@@ -736,6 +871,8 @@ async fn decode_chat_completion_response<T: DeserializeOwned>(
         value,
         usage: envelope.usage.unwrap_or_default().into(),
         metrics: ModelMetrics::default(),
+        response: None,
+        continuation: None,
     })
 }
 
@@ -747,7 +884,7 @@ fn duration_ms(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn normalize_schema(value: &mut Value) {
+pub(crate) fn normalize_schema_for_provider(value: &mut Value) {
     match value {
         Value::Object(object) => {
             object.remove("$schema");
@@ -755,16 +892,25 @@ fn normalize_schema(value: &mut Value) {
                 object.insert("anyOf".into(), variants);
             }
             for child in object.values_mut() {
-                normalize_schema(child);
+                normalize_schema_for_provider(child);
             }
         }
         Value::Array(items) => {
             for item in items {
-                normalize_schema(item);
+                normalize_schema_for_provider(item);
             }
         }
         _ => {}
     }
+}
+
+pub(crate) fn normalize_strict_schema_for_provider(value: &mut Value) {
+    normalize_schema_for_provider(value);
+    close_object_schemas(value);
+}
+
+fn normalize_schema(value: &mut Value) {
+    normalize_schema_for_provider(value);
 }
 
 fn close_object_schemas(value: &mut Value) {
@@ -829,6 +975,7 @@ impl From<GeminiUsage> for Usage {
         Self {
             input_tokens: value.prompt_token_count,
             cached_input_tokens: value.cached_content_token_count,
+            cache_write_input_tokens: 0,
             output_tokens: value.candidates_token_count + value.thoughts_token_count,
             visible_output_tokens: value.candidates_token_count,
             reasoning_tokens: value.thoughts_token_count,
@@ -849,25 +996,53 @@ struct GeminiGenerateResponse {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GeminiCandidate {
-    content: Option<GeminiContent>,
+    content: Option<WriterContent>,
     finish_reason: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct GeminiContent {
-    #[serde(default)]
-    parts: Vec<GeminiPart>,
+fn gemini_thinking_config(model: &str, enabled: bool) -> Value {
+    if enabled {
+        return json!({"includeThoughts": false});
+    }
+    if model.starts_with("gemini-2.5") {
+        json!({"includeThoughts": false, "thinkingBudget": 0})
+    } else {
+        // Gemini 3.8 cannot fully disable thinking; `low` is its minimum supported level.
+        json!({"includeThoughts": false, "thinkingLevel": "low"})
+    }
 }
 
-#[derive(Deserialize)]
-struct GeminiPart {
-    text: Option<String>,
+fn parse_gemini_content<T: DeserializeOwned>(content: &WriterContent) -> Result<T> {
+    let mut last_error = None;
+    for part in &content.parts {
+        if part.get("thought").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let Some(text) = part.get("text").and_then(Value::as_str) else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str(text) {
+            Ok(value) => return Ok(value),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(Error::InvalidModelOutput(last_error.map_or_else(
+        || "Gemini response contained no non-thought JSON text part".into(),
+        |error| format!("Gemini response contained no valid JSON text part: {error}"),
+    )))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GeminiPromptFeedback {
     block_reason: Option<String>,
+    #[serde(default)]
+    block_reason_message: Option<String>,
+    #[serde(default)]
+    safety_ratings: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -979,6 +1154,7 @@ impl From<ChatCompletionUsage> for Usage {
         Self {
             input_tokens: value.prompt_tokens,
             cached_input_tokens: value.prompt_tokens_details.cached_tokens,
+            cache_write_input_tokens: 0,
             output_tokens: value.completion_tokens,
             visible_output_tokens: value.completion_tokens.saturating_sub(reasoning_tokens),
             reasoning_tokens,
@@ -1019,6 +1195,7 @@ impl From<OpenAiUsage> for Usage {
         Self {
             input_tokens: value.input_tokens,
             cached_input_tokens: value.input_tokens_details.cached_tokens,
+            cache_write_input_tokens: 0,
             output_tokens: value.output_tokens,
             visible_output_tokens: value.output_tokens.saturating_sub(reasoning_tokens),
             reasoning_tokens,
@@ -1031,9 +1208,10 @@ impl From<OpenAiUsage> for Usage {
 mod tests {
     use super::{
         ChatCompletionUsage, CorrectorAuditWireResult, GeminiUsage, OpenAiUsage,
-        close_object_schemas, corrector_content, normalize_schema,
+        close_object_schemas, corrector_content, gemini_thinking_config, normalize_schema,
+        parse_gemini_content,
     };
-    use crate::runtime_types::{DirectorPlan, Usage};
+    use crate::runtime_types::{DirectorPlan, TurnDraft, Usage, WriterContent};
 
     fn assert_strict_objects(value: &serde_json::Value) {
         match value {
@@ -1078,6 +1256,65 @@ mod tests {
         assert_eq!(usage.output_tokens, 100);
         assert_eq!(usage.visible_output_tokens, 30);
         assert_eq!(usage.reasoning_tokens, 70);
+    }
+
+    #[test]
+    fn gemini_content_skips_thought_and_empty_parts_without_losing_signatures() {
+        let raw = serde_json::json!({
+            "role": "model",
+            "parts": [
+                {
+                    "thought": true,
+                    "text": "not JSON",
+                    "thoughtSignature": "thought-signature"
+                },
+                {
+                    "text": "",
+                    "thoughtSignature": "empty-signature"
+                },
+                {
+                    "text": "{\"elapsed_minutes\":1,\"narrative\":\"香草：完成。\",\"options\":[]}",
+                    "thoughtSignature": "result-signature",
+                    "providerExtension": {"kept": true}
+                }
+            ]
+        });
+        let content: WriterContent = serde_json::from_value(raw.clone()).unwrap();
+        let draft: TurnDraft = parse_gemini_content(&content).unwrap();
+
+        assert_eq!(draft.narrative, "香草：完成。");
+        assert_eq!(serde_json::to_value(&content).unwrap(), raw);
+    }
+
+    #[test]
+    fn gemini_content_rejects_thought_only_text() {
+        let content: WriterContent = serde_json::from_value(serde_json::json!({
+            "role": "model",
+            "parts": [{
+                "thought": true,
+                "text": "{\"elapsed_minutes\":1}",
+                "thoughtSignature": "opaque"
+            }]
+        }))
+        .unwrap();
+
+        assert!(parse_gemini_content::<TurnDraft>(&content).is_err());
+    }
+
+    #[test]
+    fn gemini_thinking_toggle_uses_model_supported_minimum() {
+        assert_eq!(
+            gemini_thinking_config("gemini-3.8-flash", true),
+            serde_json::json!({"includeThoughts": false})
+        );
+        assert_eq!(
+            gemini_thinking_config("gemini-3.8-flash", false),
+            serde_json::json!({"includeThoughts": false, "thinkingLevel": "low"})
+        );
+        assert_eq!(
+            gemini_thinking_config("gemini-2.5-flash", false),
+            serde_json::json!({"includeThoughts": false, "thinkingBudget": 0})
+        );
     }
 
     #[test]
@@ -1147,6 +1384,13 @@ mod tests {
                 .iter()
                 .any(|field| field == "elapsed_minutes")
         );
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|field| field == "director_rejections")
+        );
     }
 
     #[test]
@@ -1155,6 +1399,12 @@ mod tests {
         normalize_schema(&mut schema);
         close_object_schemas(&mut schema);
         assert_strict_objects(&schema);
+        let observed = &schema["$defs"]["NullableSocialBeat"];
+        assert!(
+            observed["anyOf"].as_array().is_some_and(|variants| {
+                variants.iter().any(|variant| variant["type"] == "null")
+            })
+        );
     }
 
     #[test]

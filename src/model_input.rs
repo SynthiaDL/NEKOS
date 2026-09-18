@@ -1,10 +1,23 @@
 use std::fmt::Write as _;
 
+use crate::prompt_config::DirectorPrompt;
 use crate::runtime_types::{
     AuditResult, ContextDraft, DirectorDecision, DirectorVisibility, TranscriptTurn, TurnDraft,
 };
 
 pub fn context_cache_prefix(context: &ContextDraft) -> String {
+    context_cache_prefix_with_facts(context, true)
+}
+
+/// Writer context omits social Director records because their visible content is already
+/// present in the role-preserving transcript. Repeating those narrative summaries as user
+/// supplied world state both biases the Writer and can make provider safety classifiers treat
+/// prior model output as a fresh user request. Objective contingency facts remain canonical.
+pub fn writer_context_cache_prefix(context: &ContextDraft) -> String {
+    context_cache_prefix_with_facts(context, false)
+}
+
+fn context_cache_prefix_with_facts(context: &ContextDraft, include_social: bool) -> String {
     let mut output = String::new();
     output.push_str("## 主控人物\n\n");
     output.push_str(&context.session.player_character);
@@ -13,10 +26,15 @@ pub fn context_cache_prefix(context: &ContextDraft) -> String {
     output.push_str("\n\n## 场景前情\n\n");
     output.push_str(or_none(&context.scene_context));
     output.push_str("\n\n## 已提交 Director 世界状态\n\n");
-    if context.director_facts.is_empty() {
+    let facts = context
+        .director_facts
+        .iter()
+        .filter(|fact| include_social || fact.social_metadata.is_none())
+        .collect::<Vec<_>>();
+    if facts.is_empty() {
         output.push_str("（无）");
     } else {
-        for fact in &context.director_facts {
+        for fact in facts {
             let visibility = match fact.visibility {
                 DirectorVisibility::None => "none",
                 DirectorVisibility::PublicImmediately => "public_immediately",
@@ -38,6 +56,20 @@ pub fn context_cache_prefix(context: &ContextDraft) -> String {
                 fact.fact,
                 or_none(&fact.reveal_condition)
             );
+            if let Some(metadata) = &fact.social_metadata
+                && let Some(beat) = &metadata.selected_beat
+            {
+                let _ = writeln!(
+                    output,
+                    "  social edge={:?} shape={:?} thread_action={:?} thread_id={} initiators={} targets={}",
+                    beat.edge_kind,
+                    beat.shape,
+                    beat.thread_action,
+                    or_none(&beat.thread_id),
+                    beat.initiators.join("、"),
+                    beat.targets.join("、")
+                );
+            }
         }
         output.push_str(
             "\nhidden_until_reveal 的事实只用于维持世界因果，只有 known_by 中的人物可以据此行动；progressive 的排列只能随实际机制逐项揭晓。不得让其他人物无来源地知道，也不得向用户提前泄露。",
@@ -61,23 +93,21 @@ pub fn recent_transcript_input(context: &ContextDraft, turns: usize) -> String {
 }
 
 pub fn writer_cache_prefix(context: &ContextDraft, through: usize) -> String {
-    let mut output = context_cache_prefix(context);
+    let mut output = writer_context_cache_prefix(context);
     output.push_str(&anchored_transcript_input(context, through));
     output
 }
 
 pub fn writer_tail(
     context: &ContextDraft,
-    after: usize,
+    _after: usize,
     user_input: &str,
     options_enabled: bool,
 ) -> String {
     let mut output = String::new();
-    output.push_str("## 缓存锚点后的对话记录\n");
-    append_transcript(&mut output, &context.transcript[after..]);
     let _ = write!(
         output,
-        "\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n继续场景，返回经过分钟数与正文。",
+        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n若本轮输入只延续已有动作且没有实际改变人物处境，不要重置互动焦点，继续上一拍的局部往返；同一人物可以再次发言。写完这一互动拍并在稳定交接点结束，不要追加只用于概括现场、指导嘉祥或交还控制权的收尾块。返回经过分钟数与正文。",
         context.current_time, user_input
     );
     if options_enabled {
@@ -136,11 +166,35 @@ pub fn audit_input(question: &str) -> String {
     format!("## 本次唯一审查问题\n\n{question}")
 }
 
-pub fn director_input() -> String {
-    "## Director Runtime 状态\n\ncontingency_check = true\nrelationship_initiative_check = true\npending_initiative_limit_per_character = 2\n\n两个通道都必须执行，并返回结构化结果。".into()
+pub fn director_input(config: &DirectorPrompt, retry: Option<&str>) -> String {
+    let mut output = format!(
+        "## Director Runtime 状态\n\nplan_version = 2\nmax_contingency_nodes = {}\npending_initiative_limit_per_character = {}\nsocial_hazard = {:?}\nsocial_edge_prior = player_npc:{}, npc_npc:{}, group:{}\nsocial_novelty_prior = everyday:{}, character_revealing:{}, escalation:{}\n\n返回 v2 的 contingencies 与 social 结构。社会候选不要自行填写概率；Runtime 负责分层抽取。",
+        config.max_contingency_nodes,
+        config.pending_limit_per_character,
+        config.social_hazard,
+        config.player_npc_weight,
+        config.npc_npc_weight,
+        config.group_weight,
+        config.everyday_weight,
+        config.character_revealing_weight,
+        config.escalation_weight,
+    );
+    if let Some(retry) = retry {
+        output.push_str("\n\n## Director 重做要求\n\n只重做下面列出的非法 lane；没有列出的 lane 已锁定，返回空的对应 lane，不得提出替代结果。不得再次提供被拒绝的事实。\n\n");
+        output.push_str(retry);
+    }
+    output
 }
 
 pub fn director_repair_instructions(decision: &DirectorDecision) -> String {
+    director_constraint_instructions(decision, true)
+}
+
+pub fn director_audit_instructions(decision: &DirectorDecision) -> String {
+    director_constraint_instructions(decision, false)
+}
+
+fn director_constraint_instructions(decision: &DirectorDecision, canonical: bool) -> String {
     let Some(fact) = decision.selected_fact.as_deref() else {
         return String::new();
     };
@@ -155,8 +209,15 @@ pub fn director_repair_instructions(decision: &DirectorDecision) -> String {
     } else {
         decision.result.known_by.join("、")
     };
+    let authority = if canonical {
+        "此结果已经通过审查并成为不可重掷的 canonical 判定。"
+    } else {
+        "此结果仍是 provisional。先判断事实本身是否无论怎样表达都必然违反你的专项规则；若是，在 director_rejections 中按 decision_id 否决。若可通过正文实现方式修复，则不得否决，只按普通返修处理。"
+    };
     let mut output = format!(
-        "## [director]\n\n外部随机数已经完成一次不可重掷的 canonical 判定。\n类型：{:?}\n问题：{}\n抽中事实：{}\n披露方式：{}\n当前知情者：{}\n揭晓条件：{}\n\n",
+        "## [director decision_id={}]\n\n{}\n类型：{:?}\n问题：{}\n抽中事实：{}\n披露方式：{}\n当前知情者：{}\n揭晓条件：{}\n\n",
+        decision.id,
+        authority,
         decision.result.kind,
         decision.result.question,
         fact,
@@ -165,9 +226,28 @@ pub fn director_repair_instructions(decision: &DirectorDecision) -> String {
         or_none(&decision.result.reveal_condition)
     );
     if decision.result.kind == crate::runtime_types::DirectorKind::RelationshipInitiative {
-        output.push_str(
-            "抽中事实只建立 NPC 本人的一个新关系意图。让当事人本轮通过邀请、争取、占位、准备或明确表达使意图可见成立；不得直接满足该意图，不得替嘉祥回应、同意、改变路线或作出承诺。该意图在满足、明确受阻、被本人修改或撤回前保持 pending。\n",
-        );
+        if let Some(metadata) = &decision.result.social_metadata
+            && let Some(beat) = &metadata.selected_beat
+        {
+            let _ = writeln!(
+                output,
+                "社会动作：edge={:?} novelty={:?} shape={:?} thread_action={:?} thread_id={}。moment 可在本轮完成；thread 必须按其动作开启、推进、修改或结束。不得替嘉祥回应、同意、移动、改变路线或作出承诺。",
+                beat.edge_kind,
+                beat.novelty,
+                beat.shape,
+                beat.thread_action,
+                or_none(&beat.thread_id)
+            );
+            if canonical {
+                if metadata.proposal_status
+                    == crate::runtime_types::SocialProposalStatus::AdoptWriter
+                {
+                    output.push_str("该动作来自已通过审查的 Writer 初稿；若本轮因其他问题返修，保留其实质关系功能，不要重复再写一次。\n");
+                } else {
+                    output.push_str("让当事人本轮实际完成该 moment，或使该 thread 动作公开可见成立；不得只在旁白中说明存在此计划。\n");
+                }
+            }
+        }
     } else if decision.result.visibility == DirectorVisibility::HiddenUntilReveal {
         output.push_str(
             "当前事实只作为隐藏世界状态。只有“当前知情者”可以据此行动；除非本轮实际满足揭晓条件，否则不得直接向用户公开答案、让其他人物无来源地知道答案，或加入只有公开答案才能给出的确定线索。人物此前的预测仍只是预测，可以正确也可以错误。\n",
@@ -271,6 +351,7 @@ mod tests {
                 parent_session_id: None,
                 parent_session_last_turn_id: None,
                 last_turn_id: Some("turn-1".into()),
+                context_revision: 0,
             },
             current_time: "2026-09-03T12:01:00+09:00".into(),
             scene_context: "店内很安静。".into(),
@@ -319,6 +400,7 @@ mod tests {
             visibility: DirectorVisibility::HiddenUntilReveal,
             known_by: vec!["红豆".into(), "枫".into()],
             reveal_condition: "嘉祥来到露台时".into(),
+            social_metadata: None,
         });
 
         let prefix = context_cache_prefix(&context);
@@ -333,16 +415,19 @@ mod tests {
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: None,
+            director_rejections: Vec::new(),
         };
         let first = AuditResult {
             requires_revision: true,
             review: "修复连续性。".into(),
             elapsed_minutes: Some(8),
+            director_rejections: Vec::new(),
         };
         let second = AuditResult {
             requires_revision: true,
             review: "降低触发频率。".into(),
             elapsed_minutes: None,
+            director_rejections: Vec::new(),
         };
         let repair = repair_instructions(&[
             ("continuity", &first),

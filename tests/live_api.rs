@@ -37,11 +37,12 @@ async fn live_corrector_writer_turn() {
         .map(|value| value.parse::<IpAddr>())
         .transpose()
         .unwrap();
+    let writer_model = required("NEKOS_WRITER_MODEL");
     let writer = GeminiWriterClient::new_with_network(
         required("GEMINI_API_KEY"),
         &env::var("NEKOS_GEMINI_API_BASE")
             .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into()),
-        &required("NEKOS_WRITER_MODEL"),
+        &writer_model,
         3,
         env::var("NEKOS_GEMINI_PROXY").ok().as_deref(),
         bind_address,
@@ -67,6 +68,27 @@ async fn live_corrector_writer_turn() {
         .await
         .unwrap();
     println!("{}\n\n[end_time={}]", turn.narrative, turn.end_time);
+    let first_response = storage
+        .writer_response(&turn.turn_id, writer_model.trim_start_matches("models/"))
+        .await
+        .unwrap()
+        .unwrap();
+    let returned_signature = first_response
+        .parts
+        .iter()
+        .any(|part| part.get("thoughtSignature").is_some());
+    let follow_up = runtime
+        .run_turn(
+            &session.id,
+            "嘉祥：那就按大家刚才说的继续吧。",
+            Some("live-eval-turn-2"),
+        )
+        .await
+        .unwrap();
+    println!(
+        "{}\n\n[end_time={} replayed_signature={returned_signature}]",
+        follow_up.narrative, follow_up.end_time
+    );
     for attempt in storage.attempts(&session.id).await.unwrap() {
         println!("attempt={} status={}", attempt.id, attempt.status);
         for stage in storage.stages(&attempt.id).await.unwrap() {

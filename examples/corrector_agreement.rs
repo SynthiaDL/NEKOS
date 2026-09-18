@@ -968,6 +968,7 @@ fn load_context_at(
                 parent_session_id: row.get(3)?,
                 parent_session_last_turn_id: row.get(4)?,
                 last_turn_id: last_turn_id.clone(),
+                context_revision: 0,
             })
         },
     )?;
@@ -1087,6 +1088,7 @@ fn load_director_facts(
                 visibility: result.visibility,
                 known_by: result.known_by,
                 reveal_condition: result.reveal_condition,
+                social_metadata: result.social_metadata,
             })
         })
         .collect()

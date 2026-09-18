@@ -6,9 +6,10 @@ use uuid::Uuid;
 use crate::{
     Error, Result,
     runtime_types::{
-        ArchivedTurn, CompletedTurn, ContextDraft, DirectorDecision, DirectorFact, DirectorKind,
-        DirectorResult, DirectorVisibility, GenerationAttempt, GenerationStage, NarrativeOutput,
-        PendingTurn, Scene, Session, SuggestedOption, TranscriptTurn, WriterCache,
+        ArchivedTurn, CompletedTurn, ContextDraft, CorrectorThread, DirectorDecision, DirectorFact,
+        DirectorKind, DirectorResult, DirectorVisibility, GenerationAttempt, GenerationStage,
+        NarrativeOutput, PendingTurn, Scene, Session, SuggestedOption, TranscriptTurn, WriterCache,
+        WriterContent,
     },
     scene_file::SceneFile,
 };
@@ -51,6 +52,28 @@ impl Storage {
                          parent_session_last_turn_id TEXT REFERENCES turns(id),
                          created_at INTEGER NOT NULL DEFAULT (unixepoch())
                      );
+                     CREATE TABLE IF NOT EXISTS corrector_threads (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         session_id TEXT NOT NULL REFERENCES sessions(id),
+                         lane TEXT NOT NULL,
+                         thread_id TEXT NOT NULL,
+                         fingerprint TEXT NOT NULL,
+                         full_context INTEGER NOT NULL,
+                         last_synced_turn_id TEXT REFERENCES turns(id),
+                         state TEXT NOT NULL DEFAULT 'clean',
+                         pending_attempt_id TEXT,
+                         pending_turn_id TEXT REFERENCES turns(id),
+                         cold_seed_tokens INTEGER NOT NULL DEFAULT 0,
+                         last_input_tokens INTEGER NOT NULL DEFAULT 0,
+                         last_cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+                         last_cache_write_input_tokens INTEGER NOT NULL DEFAULT 0,
+                         ewma_new_tokens INTEGER NOT NULL DEFAULT 0,
+                         active INTEGER NOT NULL DEFAULT 1,
+                         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+                         updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+                     );
+                     CREATE UNIQUE INDEX IF NOT EXISTS idx_corrector_threads_active
+                       ON corrector_threads(session_id, lane) WHERE active = 1;
                      CREATE TABLE IF NOT EXISTS turns (
                          id TEXT PRIMARY KEY,
                          session_id TEXT NOT NULL REFERENCES sessions(id),
@@ -113,6 +136,11 @@ impl Storage {
                          expires_at TEXT NOT NULL,
                          cached_tokens INTEGER NOT NULL,
                          created_at INTEGER NOT NULL DEFAULT (unixepoch())
+                     );
+                     CREATE TABLE IF NOT EXISTS writer_responses (
+                         turn_id TEXT PRIMARY KEY REFERENCES turns(id),
+                         model TEXT NOT NULL,
+                         content_json TEXT NOT NULL
                      );
                      CREATE TABLE IF NOT EXISTS director_decisions (
                          id TEXT PRIMARY KEY,
@@ -306,7 +334,7 @@ impl Storage {
             .call(move |db| {
                 db.query_row(
                     "SELECT s.id, s.player_character, s.scene_id, s.parent_session_id,
-                            s.parent_session_last_turn_id, h.last_turn_id
+                            s.parent_session_last_turn_id, h.last_turn_id, s.context_revision
                      FROM sessions s JOIN session_last_turns h ON h.session_id = s.id
                      WHERE s.id = ?1",
                     [id_for_query],
@@ -346,7 +374,7 @@ impl Storage {
             .call(|db| {
                 let mut statement = db.prepare(
                     "SELECT s.id, s.player_character, s.scene_id, s.parent_session_id,
-                            s.parent_session_last_turn_id, h.last_turn_id
+                            s.parent_session_last_turn_id, h.last_turn_id, s.context_revision
                      FROM sessions s JOIN session_last_turns h ON h.session_id = s.id
                      ORDER BY s.created_at DESC, s.id DESC",
                 )?;
@@ -472,12 +500,20 @@ impl Storage {
         let values = (attempt_id.to_owned(), error.to_owned());
         self.connection
             .call(move |db| {
-                db.execute(
+                let tx = db.transaction()?;
+                tx.execute(
                     "UPDATE generation_attempts
                      SET status = 'failed', error = ?2, finished_at = unixepoch()
                      WHERE id = ?1",
                     rusqlite::params![values.0, values.1],
                 )?;
+                tx.execute(
+                    "UPDATE corrector_threads
+                     SET state = 'needs_invalidation', updated_at = unixepoch()
+                     WHERE active = 1 AND pending_attempt_id = ?1",
+                    [&values.0],
+                )?;
+                tx.commit()?;
                 Ok(())
             })
             .await?;
@@ -691,6 +727,43 @@ impl Storage {
         Ok(raw)
     }
 
+    pub async fn latest_director_decisions(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<DirectorDecision>> {
+        let session_id = session_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                let latest_turn = db
+                    .query_row(
+                        "SELECT linked_turn_id FROM director_decisions
+                         WHERE session_id = ?1 AND linked_turn_id IS NOT NULL
+                         ORDER BY created_at DESC, id DESC LIMIT 1",
+                        [&session_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?;
+                let Some(turn_id) = latest_turn else {
+                    return Ok(Vec::new());
+                };
+                let mut statement = db.prepare(
+                    "SELECT id, session_id, request_id, attempt_id, linked_turn_id, result_json,
+                            raw_roll, selected_option_id, selected_fact
+                     FROM director_decisions
+                     WHERE session_id = ?1 AND linked_turn_id = ?2
+                     ORDER BY created_at, id",
+                )?;
+                statement
+                    .query_map(
+                        rusqlite::params![session_id, turn_id],
+                        director_decision_from_row,
+                    )?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await?)
+    }
+
     async fn director_facts_from_last(
         &self,
         last_turn_id: Option<String>,
@@ -744,9 +817,43 @@ impl Storage {
                     visibility: result.visibility,
                     known_by,
                     reveal_condition: result.reveal_condition,
+                    social_metadata: result.social_metadata,
                 })
             })
             .collect()
+    }
+
+    pub async fn social_hazard_misses(&self, last_turn_id: Option<String>) -> Result<u32> {
+        let Some(last_turn_id) = last_turn_id else {
+            return Ok(0);
+        };
+        let rows = self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "WITH RECURSIVE chain(id, parent_turn_id, turn_sequence) AS (
+                         SELECT id, parent_turn_id, turn_sequence FROM turns WHERE id = ?1
+                         UNION ALL
+                         SELECT t.id, t.parent_turn_id, t.turn_sequence
+                         FROM turns t JOIN chain c ON c.parent_turn_id = t.id
+                     )
+                     SELECT d.result_json
+                     FROM chain c JOIN director_decisions d ON d.linked_turn_id = c.id
+                     WHERE d.kind = 'relationship_initiative'
+                     ORDER BY c.turn_sequence DESC",
+                )?;
+                statement
+                    .query_map([last_turn_id], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await?;
+        for row in rows {
+            let result: DirectorResult = serde_json::from_str(&row)?;
+            if let Some(metadata) = result.social_metadata {
+                return Ok(metadata.hazard_after);
+            }
+        }
+        Ok(0)
     }
 
     pub async fn latest_compatible_writer_cache(
@@ -843,10 +950,34 @@ impl Storage {
         Ok(())
     }
 
+    pub async fn writer_response(
+        &self,
+        turn_id: &str,
+        model: &str,
+    ) -> Result<Option<WriterContent>> {
+        let values = (turn_id.to_owned(), model.to_owned());
+        let raw = self
+            .connection
+            .call(move |db| {
+                db.query_row(
+                    "SELECT content_json FROM writer_responses
+                     WHERE turn_id = ?1 AND model = ?2",
+                    rusqlite::params![values.0, values.1],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+            })
+            .await?;
+        raw.map(|content| serde_json::from_str(&content).map_err(Into::into))
+            .transpose()
+    }
+
+    #[allow(clippy::too_many_lines)]
     pub async fn commit_turn(&self, pending: PendingTurn) -> Result<CompletedTurn> {
         let expected_parent = pending.parent_turn_id.clone();
         let options_json = serde_json::to_string(&pending.result.options)?;
         let usage_json = serde_json::to_string(&pending.usage)?;
+        let writer_response_json = serde_json::to_string(&pending.writer_response)?;
         let completed = CompletedTurn {
             turn_id: pending.turn_id.clone(),
             request_id: pending.request_id.clone(),
@@ -855,21 +986,38 @@ impl Storage {
             end_time: pending.end_time.clone(),
         };
         let request_id = pending.request_id.clone();
-        let contingency_request_id = format!("{}#director:contingency", pending.request_id);
-        let relationship_request_id =
-            format!("{}#director:relationship_initiative", pending.request_id);
+        let mut director_values = Vec::with_capacity(pending.director_decisions.len());
+        for decision in &pending.director_decisions {
+            director_values.push((
+                decision.id.clone(),
+                decision.session_id.clone(),
+                decision.request_id.clone(),
+                decision.attempt_id.clone(),
+                serde_json::to_string(&decision.result)?,
+                decision.raw_roll.map(i64::from),
+                decision.selected_option_id.clone(),
+                decision.selected_fact.clone(),
+                director_kind_name(&decision.result.kind).to_owned(),
+                director_visibility_name(&decision.result.visibility).to_owned(),
+                decision.result.reveal_condition.clone(),
+            ));
+        }
         let session_id = pending.session_id.clone();
         let attempt_id = pending.attempt_id.clone();
         let result = self
             .connection
             .call(move |db| {
                 let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let current_last = tx.query_row(
-                    "SELECT last_turn_id FROM session_last_turns WHERE session_id = ?1",
+                let (current_last, current_revision) = tx.query_row(
+                    "SELECT h.last_turn_id, s.context_revision
+                     FROM session_last_turns h JOIN sessions s ON s.id = h.session_id
+                     WHERE h.session_id = ?1",
                     [&pending.session_id],
-                    |row| row.get::<_, Option<String>>(0),
+                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)),
                 )?;
-                if current_last != expected_parent {
+                if current_last != expected_parent
+                    || u64::try_from(current_revision).unwrap_or(0) != pending.context_revision
+                {
                     return Ok(false);
                 }
                 tx.execute(
@@ -893,6 +1041,38 @@ impl Storage {
                     rusqlite::params![pending.turn_id, pending.result.narrative, options_json],
                 )?;
                 tx.execute(
+                    "INSERT INTO writer_responses(turn_id, model, content_json)
+                     VALUES (?1, ?2, ?3)",
+                    rusqlite::params![
+                        pending.turn_id,
+                        pending.writer_model,
+                        writer_response_json
+                    ],
+                )?;
+                for value in &director_values {
+                    tx.execute(
+                        "INSERT INTO director_decisions
+                         (id, session_id, request_id, attempt_id, linked_turn_id, result_json,
+                          raw_roll, selected_option_id, selected_fact, kind, visibility,
+                          reveal_condition)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                        rusqlite::params![
+                            value.0,
+                            value.1,
+                            value.2,
+                            value.3,
+                            pending.turn_id,
+                            value.4,
+                            value.5,
+                            value.6,
+                            value.7,
+                            value.8,
+                            value.9,
+                            value.10
+                        ],
+                    )?;
+                }
+                tx.execute(
                     "UPDATE session_last_turns SET last_turn_id = ?2 WHERE session_id = ?1",
                     rusqlite::params![pending.session_id, pending.turn_id],
                 )?;
@@ -903,16 +1083,11 @@ impl Storage {
                     rusqlite::params![pending.attempt_id, pending.turn_id],
                 )?;
                 tx.execute(
-                    "UPDATE director_decisions SET linked_turn_id = ?5
-                     WHERE session_id = ?1
-                       AND request_id IN (?2, ?3, ?4)",
-                    rusqlite::params![
-                        pending.session_id,
-                        pending.request_id,
-                        contingency_request_id,
-                        relationship_request_id,
-                        pending.turn_id
-                    ],
+                    "UPDATE corrector_threads
+                     SET state = 'needs_commit_sync', pending_turn_id = ?2,
+                         updated_at = unixepoch()
+                     WHERE active = 1 AND pending_attempt_id = ?1",
+                    rusqlite::params![pending.attempt_id, pending.turn_id],
                 )?;
                 tx.commit()?;
                 Ok(true)
@@ -1072,7 +1247,13 @@ impl Storage {
         let values = (session_id.to_owned(), canon.to_owned());
         self.connection
             .call(move |db| {
-                db.execute(
+                let tx = db.transaction()?;
+                let current: String = tx.query_row(
+                    "SELECT natural_language_text FROM character_canon WHERE session_id = ?1",
+                    [&values.0],
+                    |row| row.get(0),
+                )?;
+                tx.execute(
                     "INSERT INTO character_canon(session_id, natural_language_text, updated_at)
                      VALUES (?1, ?2, unixepoch())
                      ON CONFLICT(session_id) DO UPDATE SET
@@ -1080,6 +1261,13 @@ impl Storage {
                        updated_at = excluded.updated_at",
                     rusqlite::params![values.0, values.1],
                 )?;
+                if current != values.1 {
+                    tx.execute(
+                        "UPDATE sessions SET context_revision = context_revision + 1 WHERE id = ?1",
+                        [&values.0],
+                    )?;
+                }
+                tx.commit()?;
                 Ok(())
             })
             .await?;
@@ -1097,7 +1285,10 @@ impl Storage {
         self.connection
             .call(move |db| {
                 db.execute(
-                    "UPDATE sessions SET player_character = ?2 WHERE id = ?1",
+                    "UPDATE sessions
+                     SET context_revision = context_revision + (player_character <> ?2),
+                         player_character = ?2
+                     WHERE id = ?1",
                     rusqlite::params![values.0, values.1],
                 )?;
                 Ok(())
@@ -1222,6 +1413,233 @@ impl Storage {
             })
             .await?)
     }
+
+    pub async fn active_corrector_thread(
+        &self,
+        session_id: &str,
+        lane: &str,
+    ) -> Result<Option<CorrectorThread>> {
+        let values = (session_id.to_owned(), lane.to_owned());
+        Ok(self
+            .connection
+            .call(move |db| {
+                db.query_row(
+                    "SELECT id, session_id, lane, thread_id, fingerprint, full_context,
+                        last_synced_turn_id, state, pending_attempt_id, pending_turn_id,
+                        cold_seed_tokens, last_input_tokens, last_cached_input_tokens,
+                        last_cache_write_input_tokens, ewma_new_tokens
+                 FROM corrector_threads
+                 WHERE session_id = ?1 AND lane = ?2 AND active = 1",
+                    rusqlite::params![values.0, values.1],
+                    corrector_thread_from_row,
+                )
+                .optional()
+            })
+            .await?)
+    }
+
+    pub async fn corrector_threads_for_attempt(
+        &self,
+        attempt_id: &str,
+    ) -> Result<Vec<CorrectorThread>> {
+        let attempt_id = attempt_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT id, session_id, lane, thread_id, fingerprint, full_context,
+                        last_synced_turn_id, state, pending_attempt_id, pending_turn_id,
+                        cold_seed_tokens, last_input_tokens, last_cached_input_tokens,
+                        last_cache_write_input_tokens, ewma_new_tokens
+                 FROM corrector_threads WHERE active = 1 AND pending_attempt_id = ?1",
+                )?;
+                statement
+                    .query_map([attempt_id], corrector_thread_from_row)?
+                    .collect()
+            })
+            .await?)
+    }
+
+    pub async fn replace_corrector_thread(
+        &self,
+        session_id: &str,
+        lane: &str,
+        thread_id: &str,
+        fingerprint: &str,
+        full_context: bool,
+    ) -> Result<CorrectorThread> {
+        let values = (
+            session_id.to_owned(),
+            lane.to_owned(),
+            thread_id.to_owned(),
+            fingerprint.to_owned(),
+            full_context,
+        );
+        self.connection
+            .call(move |db| {
+                let tx = db.transaction()?;
+                tx.execute(
+                "UPDATE corrector_threads SET active = 0, state = 'stale', updated_at = unixepoch()
+                 WHERE session_id = ?1 AND lane = ?2 AND active = 1",
+                rusqlite::params![values.0, values.1],
+            )?;
+                tx.execute(
+                    "INSERT INTO corrector_threads
+                 (session_id, lane, thread_id, fingerprint, full_context)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                    rusqlite::params![values.0, values.1, values.2, values.3, values.4],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await?;
+        self.active_corrector_thread(session_id, lane)
+            .await?
+            .ok_or_else(|| Error::InvalidModelOutput("failed to persist Codex thread".into()))
+    }
+
+    pub async fn mark_corrector_pending(&self, id: i64, attempt_id: &str) -> Result<()> {
+        let attempt_id = attempt_id.to_owned();
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE corrector_threads SET state = 'pending', pending_attempt_id = ?2,
+                        pending_turn_id = NULL, updated_at = unixepoch() WHERE id = ?1",
+                    rusqlite::params![id, attempt_id],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn finish_corrector_sync(&self, id: i64, turn_id: Option<&str>) -> Result<()> {
+        let turn_id = turn_id.map(str::to_owned);
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE corrector_threads SET state = 'clean', pending_attempt_id = NULL,
+                        pending_turn_id = NULL,
+                        last_synced_turn_id = COALESCE(?2, last_synced_turn_id),
+                        updated_at = unixepoch() WHERE id = ?1",
+                    rusqlite::params![id, turn_id],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn update_corrector_usage(
+        &self,
+        id: i64,
+        usage: &crate::runtime_types::Usage,
+        cold_seed: bool,
+    ) -> Result<()> {
+        let input = usage.input_tokens;
+        let cached = usage.cached_input_tokens;
+        let cache_write = usage.cache_write_input_tokens;
+        let fresh = input.saturating_sub(cached);
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE corrector_threads SET
+                   cold_seed_tokens = CASE WHEN ?5 THEN ?2 ELSE cold_seed_tokens END,
+                   last_input_tokens = ?2, last_cached_input_tokens = ?3,
+                   last_cache_write_input_tokens = ?6,
+                   ewma_new_tokens = CASE WHEN ?5 THEN 0
+                     WHEN ewma_new_tokens = 0 THEN ?4
+                     ELSE (ewma_new_tokens * 3 + ?4) / 4 END,
+                   updated_at = unixepoch() WHERE id = ?1",
+                    rusqlite::params![id, input, cached, fresh, cold_seed, cache_write],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn canonical_turn_marker(&self, turn_id: &str) -> Result<String> {
+        let turn_id = turn_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| canonical_turn_marker_from_db(db, &turn_id))
+            .await?)
+    }
+
+    pub async fn canonical_markers_after(
+        &self,
+        session_id: &str,
+        after_turn_id: Option<&str>,
+    ) -> Result<Vec<(String, String)>> {
+        let transcript = self.transcript(session_id).await?;
+        let start = after_turn_id.map_or(0, |turn_id| {
+            transcript
+                .iter()
+                .position(|entry| entry.turn.id == turn_id)
+                .map_or(0, |index| index + 1)
+        });
+        let mut markers = Vec::with_capacity(transcript.len().saturating_sub(start));
+        for entry in &transcript[start..] {
+            markers.push((
+                entry.turn.id.clone(),
+                self.canonical_turn_marker(&entry.turn.id).await?,
+            ));
+        }
+        Ok(markers)
+    }
+}
+
+fn canonical_turn_marker_from_db(
+    db: &rusqlite::Connection,
+    turn_id: &str,
+) -> rusqlite::Result<String> {
+    let (id, user_input, narrative, end_time) = db.query_row(
+        "SELECT t.id, t.user_input, n.natural_language_text, t.end_time
+         FROM turns t JOIN narrative_outputs n ON n.turn_id = t.id WHERE t.id = ?1",
+        [turn_id],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        },
+    )?;
+    let mut statement = db.prepare(
+        "SELECT id, session_id, request_id, attempt_id, linked_turn_id, result_json,
+                raw_roll, selected_option_id, selected_fact
+         FROM director_decisions WHERE linked_turn_id = ?1 ORDER BY created_at, id",
+    )?;
+    let decisions = statement
+        .query_map([turn_id], director_decision_from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let decisions_json = serde_json::to_string_pretty(&decisions)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    Ok(format!(
+        "[NEKOS_CANONICAL_TURN id={id}] Repeated markers with this id denote the same canonical turn and must not be counted twice. Earlier candidates and audit reviews for this turn are revision-process records only. FINAL replaces those candidates; issues resolved in FINAL must not be treated as defects in later turns. DIRECTOR_DECISIONS are committed canonical results, including hidden results selected by Runtime; later plans and audits must preserve them even before narrative reveal.\nUSER:\n{user_input}\nFINAL:\n{narrative}\nEND_TIME:{end_time}\nDIRECTOR_DECISIONS:\n{decisions_json}"
+    ))
+}
+
+fn corrector_thread_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CorrectorThread> {
+    Ok(CorrectorThread {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        lane: row.get(2)?,
+        thread_id: row.get(3)?,
+        fingerprint: row.get(4)?,
+        full_context: row.get(5)?,
+        last_synced_turn_id: row.get(6)?,
+        state: row.get(7)?,
+        pending_attempt_id: row.get(8)?,
+        pending_turn_id: row.get(9)?,
+        cold_seed_tokens: row.get::<_, i64>(10)? as u64,
+        last_input_tokens: row.get::<_, i64>(11)? as u64,
+        last_cached_input_tokens: row.get::<_, i64>(12)? as u64,
+        last_cache_write_input_tokens: row.get::<_, i64>(13)? as u64,
+        ewma_new_tokens: row.get::<_, i64>(14)? as u64,
+    })
 }
 
 fn migrate_legacy_columns(db: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -1252,6 +1670,12 @@ fn migrate_legacy_columns(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     if !table_has_column(db, "sessions", "initial_time")? {
         db.execute(
             "ALTER TABLE sessions ADD COLUMN initial_time TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    if !table_has_column(db, "sessions", "context_revision")? {
+        db.execute(
+            "ALTER TABLE sessions ADD COLUMN context_revision INTEGER NOT NULL DEFAULT 0",
             [],
         )?;
     }
@@ -1445,6 +1869,7 @@ fn session_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
         parent_session_id: row.get(3)?,
         parent_session_last_turn_id: row.get(4)?,
         last_turn_id: row.get(5)?,
+        context_revision: row.get::<_, i64>(6)? as u64,
     })
 }
 

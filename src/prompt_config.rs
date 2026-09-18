@@ -15,6 +15,8 @@ pub struct PromptConfig {
 pub struct WriterPrompt {
     pub instructions: String,
     pub options_enabled: bool,
+    pub thinking_enabled: bool,
+    pub replay_thought_signatures: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +32,18 @@ pub struct DirectorPrompt {
     pub enabled: bool,
     pub instructions: String,
     pub max_options: usize,
+    pub max_contingency_nodes: usize,
+    pub max_plan_attempts: usize,
+    pub social_hazard: Vec<u32>,
+    pub continue_weight: u32,
+    pub new_weight: u32,
+    pub player_npc_weight: u32,
+    pub npc_npc_weight: u32,
+    pub group_weight: u32,
+    pub everyday_weight: u32,
+    pub character_revealing_weight: u32,
+    pub escalation_weight: u32,
+    pub pending_limit_per_character: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -58,6 +72,10 @@ struct RawWriterPrompt {
     instructions_file: PathBuf,
     #[serde(default)]
     options_enabled: bool,
+    #[serde(default = "default_true")]
+    thinking_enabled: bool,
+    #[serde(default = "default_true")]
+    replay_thought_signatures: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,6 +96,30 @@ struct RawDirectorPrompt {
     instructions_file: PathBuf,
     #[serde(default = "default_director_max_options")]
     max_options: usize,
+    #[serde(default = "default_max_contingency_nodes")]
+    max_contingency_nodes: usize,
+    #[serde(default = "default_max_plan_attempts")]
+    max_plan_attempts: usize,
+    #[serde(default = "default_social_hazard")]
+    social_hazard: Vec<u32>,
+    #[serde(default = "default_continue_weight")]
+    continue_weight: u32,
+    #[serde(default = "default_new_weight")]
+    new_weight: u32,
+    #[serde(default = "default_player_npc_weight")]
+    player_npc_weight: u32,
+    #[serde(default = "default_npc_npc_weight")]
+    npc_npc_weight: u32,
+    #[serde(default = "default_group_weight")]
+    group_weight: u32,
+    #[serde(default = "default_everyday_weight")]
+    everyday_weight: u32,
+    #[serde(default = "default_character_revealing_weight")]
+    character_revealing_weight: u32,
+    #[serde(default = "default_escalation_weight")]
+    escalation_weight: u32,
+    #[serde(default = "default_pending_limit")]
+    pending_limit_per_character: usize,
 }
 
 const fn default_sliding_window_turns() -> usize {
@@ -86,6 +128,47 @@ const fn default_sliding_window_turns() -> usize {
 
 const fn default_director_max_options() -> usize {
     5
+}
+
+const fn default_max_contingency_nodes() -> usize {
+    3
+}
+const fn default_max_plan_attempts() -> usize {
+    3
+}
+fn default_social_hazard() -> Vec<u32> {
+    vec![35, 55, 75, 90]
+}
+const fn default_continue_weight() -> u32 {
+    60
+}
+const fn default_new_weight() -> u32 {
+    40
+}
+const fn default_player_npc_weight() -> u32 {
+    45
+}
+const fn default_npc_npc_weight() -> u32 {
+    40
+}
+const fn default_group_weight() -> u32 {
+    15
+}
+const fn default_everyday_weight() -> u32 {
+    55
+}
+const fn default_character_revealing_weight() -> u32 {
+    35
+}
+const fn default_escalation_weight() -> u32 {
+    10
+}
+const fn default_pending_limit() -> usize {
+    2
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 const REQUIRED_AUDITS: [&str; 6] = [
@@ -112,6 +195,8 @@ impl PromptConfig {
         let writer = WriterPrompt {
             instructions: combine(&shared, &read_prompt(base, &raw.writer.instructions_file)?),
             options_enabled: raw.writer.options_enabled,
+            thinking_enabled: raw.writer.thinking_enabled,
+            replay_thought_signatures: raw.writer.replay_thought_signatures,
         };
         let corrector = CorrectorPrompt {
             instructions: combine(
@@ -127,11 +212,35 @@ impl PromptConfig {
                 enabled: director.enabled,
                 instructions: combine(&shared, &read_prompt(base, &director.instructions_file)?),
                 max_options: director.max_options,
+                max_contingency_nodes: director.max_contingency_nodes,
+                max_plan_attempts: director.max_plan_attempts,
+                social_hazard: director.social_hazard,
+                continue_weight: director.continue_weight,
+                new_weight: director.new_weight,
+                player_npc_weight: director.player_npc_weight,
+                npc_npc_weight: director.npc_npc_weight,
+                group_weight: director.group_weight,
+                everyday_weight: director.everyday_weight,
+                character_revealing_weight: director.character_revealing_weight,
+                escalation_weight: director.escalation_weight,
+                pending_limit_per_character: director.pending_limit_per_character,
             },
             None => DirectorPrompt {
                 enabled: false,
                 instructions: String::new(),
                 max_options: default_director_max_options(),
+                max_contingency_nodes: default_max_contingency_nodes(),
+                max_plan_attempts: default_max_plan_attempts(),
+                social_hazard: default_social_hazard(),
+                continue_weight: default_continue_weight(),
+                new_weight: default_new_weight(),
+                player_npc_weight: default_player_npc_weight(),
+                npc_npc_weight: default_npc_npc_weight(),
+                group_weight: default_group_weight(),
+                everyday_weight: default_everyday_weight(),
+                character_revealing_weight: default_character_revealing_weight(),
+                escalation_weight: default_escalation_weight(),
+                pending_limit_per_character: default_pending_limit(),
             },
         };
         let config = Self {
@@ -154,6 +263,50 @@ impl PromptConfig {
             return Err(Error::InvalidPromptConfig(
                 "director.max_options must be between 2 and 10".into(),
             ));
+        }
+        if !(1..=3).contains(&self.director.max_contingency_nodes)
+            || !(1..=5).contains(&self.director.max_plan_attempts)
+            || self.director.pending_limit_per_character == 0
+        {
+            return Err(Error::InvalidPromptConfig(
+                "director node/attempt/pending limits are invalid".into(),
+            ));
+        }
+        if self.director.social_hazard.is_empty()
+            || self.director.social_hazard.iter().any(|value| *value > 100)
+            || self
+                .director
+                .social_hazard
+                .windows(2)
+                .any(|pair| pair[0] > pair[1])
+        {
+            return Err(Error::InvalidPromptConfig(
+                "director.social_hazard must be nonempty, nondecreasing, and within 0..=100".into(),
+            ));
+        }
+        for (name, total) in [
+            (
+                "continue/new",
+                self.director.continue_weight + self.director.new_weight,
+            ),
+            (
+                "social edges",
+                self.director.player_npc_weight
+                    + self.director.npc_npc_weight
+                    + self.director.group_weight,
+            ),
+            (
+                "social novelty",
+                self.director.everyday_weight
+                    + self.director.character_revealing_weight
+                    + self.director.escalation_weight,
+            ),
+        ] {
+            if total != 100 {
+                return Err(Error::InvalidPromptConfig(format!(
+                    "director {name} weights must total 100, got {total}"
+                )));
+            }
         }
         let audit_names = self
             .corrector
@@ -207,7 +360,7 @@ fn combine(shared: &str, role_specific: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{AuditPrompt, PromptConfig, RawCorrectorPrompt};
+    use super::{AuditPrompt, PromptConfig, RawCorrectorPrompt, RawWriterPrompt};
 
     #[test]
     fn corrector_window_defaults_to_five_turns() {
@@ -232,7 +385,20 @@ mod tests {
     }
 
     #[test]
-    fn bundled_prompt_config_is_complete_v4() {
+    fn writer_thinking_controls_default_to_enabled() {
+        let raw: RawWriterPrompt = toml::from_str(
+            r#"
+                instructions_file = "writer.md"
+            "#,
+        )
+        .unwrap();
+
+        assert!(raw.thinking_enabled);
+        assert!(raw.replay_thought_signatures);
+    }
+
+    #[test]
+    fn bundled_prompt_config_is_complete_v4_with_director_v2() {
         let prompts = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
         let shared_marker = "时雨是人类女性，是嘉祥有血缘关系的亲妹妹";
         assert!(prompts.writer.instructions.contains(shared_marker));
@@ -250,6 +416,8 @@ mod tests {
                 .starts_with("# NEKOPARA Post-Vol. 4 Shared")
         );
         assert_eq!(prompts.corrector.sliding_window_turns, 5);
+        assert!(prompts.writer.thinking_enabled);
+        assert!(prompts.writer.replay_thought_signatures);
         assert_eq!(
             prompts
                 .corrector
@@ -269,18 +437,8 @@ mod tests {
         );
         assert!(prompts.director.enabled);
         assert_eq!(prompts.director.max_options, 10);
-        assert!(
-            prompts
-                .director
-                .instructions
-                .contains("Contingency and Relationship Director")
-        );
-        assert!(
-            prompts
-                .director
-                .instructions
-                .contains("pending_initiative_limit_per_character = 2")
-        );
+        assert!(prompts.director.instructions.contains("Director v2"));
+        assert!(prompts.director.instructions.contains("NPC→NPC"));
         assert!(
             prompts
                 .director
@@ -288,6 +446,9 @@ mod tests {
                 .contains("uniform_permutation")
         );
         assert!(!prompts.director.instructions.contains("ambient_event`"));
+        assert_eq!(prompts.director.social_hazard, [35, 55, 75, 90]);
+        assert_eq!(prompts.director.player_npc_weight, 45);
+        assert_eq!(prompts.director.npc_npc_weight, 40);
     }
 
     #[test]
@@ -305,7 +466,19 @@ mod tests {
             prompts
                 .writer
                 .instructions
-                .contains("关系意图，该意图在得到满足、明确受阻、被修改或主动撤回前持续有效")
+                .contains("明确的关系意图在得到满足、受阻、修改或撤回前持续有效")
+        );
+        assert!(
+            prompts
+                .writer
+                .instructions
+                .contains("本轮输入不重置当前互动焦点")
+        );
+        assert!(
+            prompts
+                .writer
+                .instructions
+                .contains("同一人物可以在一轮中再次发言")
         );
         assert!(!prompts.writer.instructions.contains("反事实检查"));
         assert!(
@@ -330,7 +503,8 @@ mod tests {
         assert!(audits[0].question.contains("一般情况下自然完成"));
         assert!(audits[0].question.contains("elapsed_minutes"));
         assert!(audits[0].question.contains("感官结果"));
-        assert!(audits[0].question.contains("Director 已经抽取"));
+        assert!(audits[0].question.contains("provisional"));
+        assert!(audits[0].question.contains("director_rejections"));
         assert!(audits[0].question.contains("对同一声明只报告一次"));
         assert!(audits[1].question.contains("信息与决定的来源"));
         assert!(audits[1].question.contains("嘉祥的发言、回应、自愿配合"));
@@ -359,6 +533,14 @@ mod tests {
         );
         assert!(audits[4].question.contains("紧邻动作中明确结束"));
         assert!(audits[4].question.contains("一次非排他的普通触碰"));
+        assert!(audits[4].question.contains("最低语义响应"));
+        assert!(
+            audits[4]
+                .question
+                .contains("若删去关键刺激后同一反应几乎仍可原样成立")
+        );
+        assert!(audits[4].question.contains("不要把最低响应扩张成全员反应"));
+        assert!(audits[4].question.contains("不要求提高音量、增加篇幅"));
         assert!(audits[4].question.contains("不因候选没有写吃醋而要求补写"));
         assert!(
             audits[5]
