@@ -162,7 +162,19 @@ impl Storage {
                 )?;
                 migrate_legacy_columns(db)?;
                 migrate_request_id_scope(db)?;
+                db.execute_batch("CREATE TABLE IF NOT EXISTS turn_facet_observations (
+                    turn_id TEXT PRIMARY KEY REFERENCES turns(id),
+                    performed_json TEXT NOT NULL
+                );")?;
+                if !table_has_column(db, "turn_facet_observations", "misses_after_json")? {
+                    db.execute("ALTER TABLE turn_facet_observations ADD COLUMN misses_after_json TEXT", [])?;
+                }
                 migrate_generation_stage_metrics(db)?;
+                for column in ["usage_calls", "seed_input_chars", "ewma_growth_tokens"] {
+                    if !table_has_column(db, "corrector_threads", column)? {
+                        db.execute(&format!("ALTER TABLE corrector_threads ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"), [])?;
+                    }
+                }
                 migrate_legacy_scene_context(db)?;
                 migrate_legacy_session_times(db)?;
                 normalize_escaped_narrative_newlines(db)?;
@@ -737,13 +749,12 @@ impl Storage {
             .call(move |db| {
                 let latest_turn = db
                     .query_row(
-                        "SELECT linked_turn_id FROM director_decisions
-                         WHERE session_id = ?1 AND linked_turn_id IS NOT NULL
-                         ORDER BY created_at DESC, id DESC LIMIT 1",
+                        "SELECT last_turn_id FROM session_last_turns WHERE session_id = ?1",
                         [&session_id],
-                        |row| row.get::<_, String>(0),
+                        |row| row.get::<_, Option<String>>(0),
                     )
-                    .optional()?;
+                    .optional()?
+                    .flatten();
                 let Some(turn_id) = latest_turn else {
                     return Ok(Vec::new());
                 };
@@ -751,14 +762,11 @@ impl Storage {
                     "SELECT id, session_id, request_id, attempt_id, linked_turn_id, result_json,
                             raw_roll, selected_option_id, selected_fact
                      FROM director_decisions
-                     WHERE session_id = ?1 AND linked_turn_id = ?2
+                     WHERE linked_turn_id = ?1
                      ORDER BY created_at, id",
                 )?;
                 statement
-                    .query_map(
-                        rusqlite::params![session_id, turn_id],
-                        director_decision_from_row,
-                    )?
+                    .query_map(rusqlite::params![turn_id], director_decision_from_row)?
                     .collect::<rusqlite::Result<Vec<_>>>()
             })
             .await?)
@@ -854,6 +862,66 @@ impl Storage {
             }
         }
         Ok(0)
+    }
+
+    pub async fn latest_facet_observations(&self, session_id: &str) -> Result<Vec<String>> {
+        let session_id = session_id.to_owned();
+        let raw = self
+            .connection
+            .call(move |db| {
+                db.query_row(
+                    "SELECT o.performed_json FROM session_last_turns s
+                JOIN turn_facet_observations o ON o.turn_id=s.last_turn_id WHERE s.session_id=?1",
+                    [session_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+            })
+            .await?;
+        Ok(raw
+            .map(|r| serde_json::from_str(&r))
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    /// Rebuild only committed ancestors; failed attempts and the other fork branch are absent.
+    pub async fn facet_misses(
+        &self,
+        last_turn_id: Option<String>,
+    ) -> Result<std::collections::BTreeMap<String, u32>> {
+        let Some(last) = last_turn_id else {
+            return Ok(std::collections::BTreeMap::new());
+        };
+        let rows = self.connection.call(move |db| {
+            let mut stmt = db.prepare("WITH RECURSIVE chain(id, parent_turn_id, turn_sequence) AS (
+                SELECT id, parent_turn_id, turn_sequence FROM turns WHERE id = ?1
+                UNION ALL SELECT t.id, t.parent_turn_id, t.turn_sequence FROM turns t JOIN chain c ON c.parent_turn_id = t.id)
+                SELECT d.result_json, o.performed_json, o.misses_after_json FROM chain c
+                LEFT JOIN director_decisions d ON d.linked_turn_id = c.id
+                LEFT JOIN turn_facet_observations o ON o.turn_id = c.id
+                ORDER BY c.turn_sequence, d.id")?;
+            stmt.query_map([last], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()
+        }).await?;
+        let mut state = std::collections::BTreeMap::new();
+        for (decision, observed, effects) in rows {
+            if let Some(row) = decision {
+                let result: DirectorResult = serde_json::from_str(&row)?;
+                if let Some(facet) = result.social_metadata.and_then(|m| m.facet) {
+                    state.extend(facet.misses_after);
+                }
+            }
+            if let Some(row) = effects {
+                // Absolute values are idempotent even when multiple decisions join this turn.
+                state.extend(serde_json::from_str::<
+                    std::collections::BTreeMap<String, u32>,
+                >(&row)?);
+            } else if let Some(row) = observed {
+                for id in serde_json::from_str::<Vec<String>>(&row)? {
+                    state.insert(id, 0);
+                }
+            }
+        }
+        Ok(state)
     }
 
     pub async fn latest_compatible_writer_cache(
@@ -974,6 +1042,29 @@ impl Storage {
 
     #[allow(clippy::too_many_lines)]
     pub async fn commit_turn(&self, pending: PendingTurn) -> Result<CompletedTurn> {
+        crate::facets::validate_observations(&pending.performed_directions)?;
+        if let Some(effects) = &pending.observed_misses_after {
+            let observed = pending
+                .performed_directions
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>();
+            if effects.keys().collect::<std::collections::BTreeSet<_>>() != observed {
+                return Err(Error::InvalidModelOutput(
+                    "observation effects must match performed directions".into(),
+                ));
+            }
+        }
+        let observed_effects_json = pending
+            .observed_misses_after
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let performed_json = serde_json::to_string(
+            &pending
+                .performed_directions
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>(),
+        )?;
         let expected_parent = pending.parent_turn_id.clone();
         let options_json = serde_json::to_string(&pending.result.options)?;
         let usage_json = serde_json::to_string(&pending.usage)?;
@@ -1034,6 +1125,10 @@ impl Storage {
                         pending.end_time,
                         usage_json
                     ],
+                )?;
+                tx.execute(
+                    "INSERT INTO turn_facet_observations(turn_id, performed_json, misses_after_json) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![pending.turn_id, performed_json, observed_effects_json],
                 )?;
                 tx.execute(
                     "INSERT INTO narrative_outputs(turn_id, natural_language_text, options_json)
@@ -1427,7 +1522,7 @@ impl Storage {
                     "SELECT id, session_id, lane, thread_id, fingerprint, full_context,
                         last_synced_turn_id, state, pending_attempt_id, pending_turn_id,
                         cold_seed_tokens, last_input_tokens, last_cached_input_tokens,
-                        last_cache_write_input_tokens, ewma_new_tokens
+                        last_cache_write_input_tokens, ewma_new_tokens, usage_calls, seed_input_chars, ewma_growth_tokens
                  FROM corrector_threads
                  WHERE session_id = ?1 AND lane = ?2 AND active = 1",
                     rusqlite::params![values.0, values.1],
@@ -1450,7 +1545,7 @@ impl Storage {
                     "SELECT id, session_id, lane, thread_id, fingerprint, full_context,
                         last_synced_turn_id, state, pending_attempt_id, pending_turn_id,
                         cold_seed_tokens, last_input_tokens, last_cached_input_tokens,
-                        last_cache_write_input_tokens, ewma_new_tokens
+                        last_cache_write_input_tokens, ewma_new_tokens, usage_calls, seed_input_chars, ewma_growth_tokens
                  FROM corrector_threads WHERE active = 1 AND pending_attempt_id = ?1",
                 )?;
                 statement
@@ -1535,6 +1630,7 @@ impl Storage {
         id: i64,
         usage: &crate::runtime_types::Usage,
         cold_seed: bool,
+        clean_input_chars: u64,
     ) -> Result<()> {
         let input = usage.input_tokens;
         let cached = usage.cached_input_tokens;
@@ -1545,13 +1641,19 @@ impl Storage {
                 db.execute(
                     "UPDATE corrector_threads SET
                    cold_seed_tokens = CASE WHEN ?5 THEN ?2 ELSE cold_seed_tokens END,
+                   seed_input_chars = CASE WHEN ?5 THEN ?7 ELSE seed_input_chars END,
+                   usage_calls = CASE WHEN ?5 THEN 1 ELSE usage_calls + 1 END,
+                   ewma_growth_tokens = CASE WHEN ?5 THEN 0
+                     WHEN ?2 <= last_input_tokens THEN ewma_growth_tokens
+                     WHEN ewma_growth_tokens = 0 THEN ?2 - last_input_tokens
+                     ELSE (ewma_growth_tokens * 3 + MIN(?2 - last_input_tokens, ewma_growth_tokens * 3)) / 4 END,
                    last_input_tokens = ?2, last_cached_input_tokens = ?3,
                    last_cache_write_input_tokens = ?6,
                    ewma_new_tokens = CASE WHEN ?5 THEN 0
                      WHEN ewma_new_tokens = 0 THEN ?4
                      ELSE (ewma_new_tokens * 3 + ?4) / 4 END,
                    updated_at = unixepoch() WHERE id = ?1",
-                    rusqlite::params![id, input, cached, fresh, cold_seed, cache_write],
+                    rusqlite::params![id, input, cached, fresh, cold_seed, cache_write, clean_input_chars],
                 )?;
                 Ok(())
             })
@@ -1639,6 +1741,9 @@ fn corrector_thread_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Correc
         last_cached_input_tokens: row.get::<_, i64>(12)? as u64,
         last_cache_write_input_tokens: row.get::<_, i64>(13)? as u64,
         ewma_new_tokens: row.get::<_, i64>(14)? as u64,
+        usage_calls: row.get::<_, i64>(15)? as u64,
+        seed_input_chars: row.get::<_, i64>(16)? as u64,
+        ewma_growth_tokens: row.get::<_, i64>(17)? as u64,
     })
 }
 

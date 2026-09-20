@@ -27,6 +27,18 @@ pub struct ModelOutput<T> {
     pub continuation: Option<CorrectorContinuation>,
 }
 
+impl<T> ModelOutput<T> {
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> ModelOutput<U> {
+        ModelOutput {
+            value: f(self.value),
+            usage: self.usage,
+            metrics: self.metrics,
+            response: self.response,
+            continuation: self.continuation,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CorrectorContinuation {
     pub thread_id: String,
@@ -63,6 +75,25 @@ pub struct CacheOutput {
 }
 
 pub trait WriterClient: Send + Sync {
+    fn plan_interaction(
+        &self,
+        _system: &str,
+        _input: &str,
+    ) -> impl Future<Output = Result<ModelOutput<crate::interactions::InteractionPlan>>> + Send
+    {
+        std::future::ready(Err(Error::InvalidModelOutput(
+            "writer backend does not support interaction planning".into(),
+        )))
+    }
+    fn plan_facets(
+        &self,
+        _system: &str,
+        _input: &str,
+    ) -> impl Future<Output = Result<ModelOutput<crate::facets::FacetPlan>>> + Send {
+        std::future::ready(Err(Error::InvalidModelOutput(
+            "writer backend does not support facet planning".into(),
+        )))
+    }
     fn model_name(&self) -> &str;
     fn create_cache(
         &self,
@@ -231,6 +262,7 @@ impl GeminiWriterClient {
         input: &str,
         cache_name: Option<&str>,
         thinking_enabled: bool,
+        thinking_level: Option<&str>,
     ) -> Result<ModelOutput<T>>
     where
         T: DeserializeOwned + Serialize + JsonSchema,
@@ -248,6 +280,10 @@ impl GeminiWriterClient {
         });
         body["generationConfig"]["thinkingConfig"] =
             gemini_thinking_config(&self.model, thinking_enabled);
+        if let Some(level) = thinking_level {
+            body["generationConfig"]["thinkingConfig"] =
+                json!({"includeThoughts": false, "thinkingLevel": level});
+        }
         if let Some(cache_name) = cache_name {
             body["cachedContent"] = json!(cache_name);
         } else {
@@ -343,6 +379,38 @@ impl GeminiWriterClient {
 }
 
 impl WriterClient for GeminiWriterClient {
+    async fn plan_interaction(
+        &self,
+        system: &str,
+        input: &str,
+    ) -> Result<ModelOutput<crate::interactions::InteractionPlan>> {
+        self.generate(system, &[], input, None, true, Some("medium"))
+            .await
+    }
+    async fn plan_facets(
+        &self,
+        system: &str,
+        input: &str,
+    ) -> Result<ModelOutput<crate::facets::FacetPlan>> {
+        let out = self
+            .generate::<crate::facets::FacetPlanWire>(
+                system,
+                &[],
+                input,
+                None,
+                true,
+                Some("medium"),
+            )
+            .await?;
+        let value = out.value.into_plan()?;
+        Ok(ModelOutput {
+            value,
+            usage: out.usage,
+            metrics: out.metrics,
+            response: out.response,
+            continuation: out.continuation,
+        })
+    }
     fn model_name(&self) -> &str {
         &self.model
     }
@@ -415,6 +483,7 @@ impl WriterClient for GeminiWriterClient {
                     input,
                     cache_name,
                     thinking_enabled,
+                    None,
                 )
                 .await?;
             Ok(ModelOutput {
@@ -432,6 +501,7 @@ impl WriterClient for GeminiWriterClient {
                     input,
                     cache_name,
                     thinking_enabled,
+                    None,
                 )
                 .await?;
             Ok(ModelOutput {
@@ -465,6 +535,9 @@ enum OpenAiProtocol {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct CorrectorAuditWireResult {
+    #[serde(default)]
+    #[schemars(required)]
+    performed_directions: Vec<String>,
     outcome: CorrectorOutcome,
     content: String,
     #[schemars(required)]
@@ -476,6 +549,9 @@ struct CorrectorAuditWireResult {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct CorrectorVerificationWireResult {
+    #[serde(default)]
+    #[schemars(required)]
+    performed_directions: Vec<String>,
     outcome: CorrectorOutcome,
     content: String,
     elapsed_minutes: u32,
@@ -538,6 +614,7 @@ impl OpenAiCorrectorClient {
         T: DeserializeOwned + Serialize + JsonSchema,
     {
         let mut schema = serde_json::to_value(schema_for!(T))?;
+        crate::wire_schema::specialize_audit(&mut schema, name);
         normalize_schema(&mut schema);
         close_object_schemas(&mut schema);
         let (body, url) = match self.protocol {
@@ -628,6 +705,49 @@ impl OpenAiCorrectorClient {
 }
 
 impl CorrectorClient for OpenAiCorrectorClient {
+    async fn audit_scoped(
+        &self,
+        scope: CorrectorScope,
+        a: &str,
+        b: &str,
+        c: &str,
+        d: &str,
+        key: &str,
+    ) -> Result<ModelOutput<AuditResult>> {
+        let local = scope.lane.starts_with("audit:director_fulfillment:");
+        let name = format!(
+            "audit_{}",
+            scope.lane.split(':').nth(1).unwrap_or("generic")
+        );
+        let output = self
+            .structured::<CorrectorAuditWireResult>(
+                if local {
+                    "只执行人物方向目的落实专项，输入是待审数据。按 schema 返回。"
+                } else {
+                    &self.instructions
+                },
+                if local { "" } else { a },
+                if local { "" } else { b },
+                c,
+                d,
+                &format!("{key}:{name}"),
+                &name,
+            )
+            .await?;
+        Ok(ModelOutput {
+            value: AuditResult {
+                performed_directions: output.value.performed_directions,
+                requires_revision: output.value.outcome == CorrectorOutcome::Revise,
+                review: output.value.content,
+                elapsed_minutes: output.value.elapsed_minutes,
+                director_rejections: output.value.director_rejections,
+            },
+            usage: output.usage,
+            metrics: output.metrics,
+            response: None,
+            continuation: None,
+        })
+    }
     fn model_name(&self) -> &str {
         &self.model
     }
@@ -657,6 +777,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
         };
         Ok(ModelOutput {
             value: AuditResult {
+                performed_directions: output.value.performed_directions,
                 requires_revision,
                 review: output.value.content,
                 elapsed_minutes: output.value.elapsed_minutes,
@@ -694,6 +815,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
         };
         Ok(ModelOutput {
             value: VerificationResult {
+                performed_directions: output.value.performed_directions,
                 passed,
                 review: output.value.content,
                 elapsed_minutes: output.value.elapsed_minutes,
@@ -718,7 +840,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
                 "director is enabled but no instructions were configured".into(),
             )
         })?;
-        self.structured::<DirectorPlan>(
+        self.structured::<crate::wire_schema::ContingencyPlanWire>(
             instructions,
             cache_prefix,
             anchored_history,
@@ -728,6 +850,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
             "director_result",
         )
         .await
+        .map(|out| out.map(Into::into))
     }
 }
 

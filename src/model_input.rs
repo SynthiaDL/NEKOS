@@ -175,21 +175,14 @@ pub fn audit_input(question: &str) -> String {
 
 pub fn director_input(config: &DirectorPrompt, retry: Option<&str>) -> String {
     let mut output = format!(
-        "## Director Runtime 状态\n\nplan_version = 2\nmax_contingency_nodes = {}\npending_initiative_limit_per_character = {}\nsocial_hazard = {:?}\nsocial_edge_prior = player_npc:{}, npc_npc:{}, group:{}\nsocial_novelty_prior = everyday:{}, character_revealing:{}, escalation:{}\n\n返回 v2 的 contingencies 与 social 结构。社会候选不要自行填写概率；Runtime 负责分层抽取。",
-        config.max_contingency_nodes,
-        config.pending_limit_per_character,
-        config.social_hazard,
-        config.player_npc_weight,
-        config.npc_npc_weight,
-        config.group_weight,
-        config.everyday_weight,
-        config.character_revealing_weight,
-        config.escalation_weight,
+        "## Contingency Runtime 状态\n\nplan_version = 2\nmax_contingency_nodes = {}\nmax_options = {}\n\n只规划初稿中真实未定的外部条件、随机机制或行动结果。",
+        config.max_contingency_nodes, config.max_options,
     );
     if let Some(retry) = retry {
         output.push_str("\n\n## Director 重做要求\n\n只重做“本轮仅重做”指定的 lane；其余 lane 已保留，返回空的对应 lane。累计拒绝记录仅作为黑名单，不用于扩大重做范围。不得再次提供被拒绝的事实。\n\n");
         output.push_str(retry);
     }
+    output.push_str("\n本次顶层只输出 contingencies，不输出 version 或 social。前置人物侧面选择不属于本次重新规划范围。\n");
     output
 }
 
@@ -202,6 +195,22 @@ pub fn director_audit_instructions(decision: &DirectorDecision) -> String {
 }
 
 fn director_constraint_instructions(decision: &DirectorDecision, canonical: bool) -> String {
+    if let Some(mut packet) = crate::facets::packet(decision) {
+        // Writer and other specialists need only the selected purpose, not a menu of alternatives.
+        packet
+            .as_object_mut()
+            .unwrap()
+            .remove("observation_catalog");
+        let status = if canonical {
+            "已通过审查；只检查实现，不重新评价或取消选择。"
+        } else {
+            "provisional；审查权限以专项为准。director_fulfillment 可否决方向与计划的语义错配；其他专项维持原否决门槛，drift 不得否决。"
+        };
+        return format!(
+            "## 人物方向选择包\n{status}\n{}\n自然实现 goal；action 可以改写。若 need_stance 与 other_stance 非空，它们是本轮选中的演出态度：正文采用该关系行动时，在自然对白或动作中保留人物对自身驱动及他人的处理方式，不能只完成相似活动；不逐字解释字段，也不为证明落实而夸张表演。允许混合动机、害羞、逞强、强势邀请及旁人自然接话，但不能让这些覆盖选中态度。不替嘉祥决定；未选中方向不要求补齐。若有 selected_interaction，沿用其焦点与主要互动对象，不把NPC关系转写成争取嘉祥。规划中的回应依据是待核对摘要，不是新增历史事实。",
+            serde_json::to_string(&packet).unwrap()
+        );
+    }
     let Some(fact) = decision.selected_fact.as_deref() else {
         return String::new();
     };
@@ -423,18 +432,21 @@ mod tests {
     #[test]
     fn repair_instructions_preserve_only_failing_audits_in_order() {
         let pass = AuditResult {
+            performed_directions: Vec::new(),
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: None,
             director_rejections: Vec::new(),
         };
         let first = AuditResult {
+            performed_directions: Vec::new(),
             requires_revision: true,
             review: "修复连续性。".into(),
             elapsed_minutes: Some(8),
             director_rejections: Vec::new(),
         };
         let second = AuditResult {
+            performed_directions: Vec::new(),
             requires_revision: true,
             review: "降低触发频率。".into(),
             elapsed_minutes: None,
@@ -496,6 +508,7 @@ mod tests {
             options: Vec::new(),
         };
         let audit = AuditResult {
+            performed_directions: Vec::new(),
             requires_revision: true,
             review: "补足拿回手机的动作，保留合照笑点。".into(),
             elapsed_minutes: None,
@@ -543,12 +556,28 @@ mod tests {
             assert!(input.contains("否决权限及允许的 lane 以本次专项为准"));
             assert!(input.contains("response_selection_drift 始终不得否决"));
             if audit.name == "response_selection_drift" {
-                assert!(input.contains("director_rejections` 必须始终返回空数组"));
+                assert!(input.contains("不输出 director_rejections"));
             }
         }
         let accepted = super::director_repair_instructions(&decision);
         assert!(accepted.contains("不可重掷的 canonical 判定"));
         assert!(!accepted.contains("此结果仍是 provisional"));
+    }
+
+    #[test]
+    fn fulfillment_keeps_plan_veto_separate_from_optional_performance() {
+        let prompts =
+            crate::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+        let question = &prompts
+            .corrector
+            .audits
+            .iter()
+            .find(|a| a.name == "director_fulfillment")
+            .unwrap()
+            .question;
+        assert!(question.contains("只有 goal、非空 stance 或 action 的计划本身违反 definition"));
+        assert!(question.contains("只要求 Writer 局部返修，director_rejections 必须为 []"));
+        assert!(question.contains("正文未采用方向则允许通过"));
     }
 
     #[test]
@@ -594,6 +623,30 @@ mod tests {
         }
         // Committed social summaries still stay out of the Writer history prefix.
         assert!(!super::writer_context_cache_prefix(&context).contains("character_basis"));
+        // The accepted purpose must survive both initial and follow-up verification inputs.
+        let prompts =
+            crate::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+        let repair = super::director_repair_instructions(&decision);
+        let followup = super::verification_repair_instructions(&repair, "保留枫分享音乐的目的。");
+        let draft = TurnDraft {
+            elapsed_minutes: 1,
+            narrative: "枫：想让你听听我喜欢的这首歌。".into(),
+            options: Vec::new(),
+        };
+        for instructions in [&repair, &followup] {
+            let input = verification_input(
+                &prompts.corrector.verification,
+                instructions,
+                &draft,
+                &draft,
+                &draft,
+            );
+            assert!(input.contains("枫希望分享自己的音乐审美"));
+            assert!(input.contains("旧版已接受的社会事实仍按事实连续性保留"));
+            assert!(input.contains("不重评计划合法性或重新选择方向"));
+            assert!(input.contains("未采用不构成返修理由，也不重抽"));
+            assert!(!input.contains("通过时必须包含选中方向"));
+        }
     }
 
     #[test]

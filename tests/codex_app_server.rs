@@ -23,6 +23,60 @@ fn scope(session: &str, attempt: &str, lane: &str, fingerprint: &str) -> Correct
     }
 }
 
+#[tokio::test]
+async fn rolling_cost_metrics_survive_reload_and_ignore_cache_eviction() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db.sqlite");
+    let storage = Storage::open(&path).await.unwrap();
+    let session = storage
+        .create_session("2026-01-01T00:00:00Z", "", "player")
+        .await
+        .unwrap();
+    let thread = storage
+        .replace_corrector_thread(&session.id, "audit:test", "t", "f", true)
+        .await
+        .unwrap();
+    let mut usage = Usage::ZERO;
+    usage.input_tokens = 10_000;
+    storage
+        .update_corrector_usage(thread.id, &usage, true, 12_000)
+        .await
+        .unwrap();
+    usage.input_tokens = 11_000;
+    usage.cached_input_tokens = 0; // complete cache eviction is not 11K of new context
+    storage
+        .update_corrector_usage(thread.id, &usage, false, 13_000)
+        .await
+        .unwrap();
+    let record = storage
+        .active_corrector_thread(&session.id, "audit:test")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.ewma_growth_tokens, 1_000);
+    usage.input_tokens = 19_000; // one unusually large repair, clipped to 3x growth
+    storage
+        .update_corrector_usage(thread.id, &usage, false, 14_000)
+        .await
+        .unwrap();
+    let reopened = Storage::open(&path).await.unwrap();
+    let record = reopened
+        .active_corrector_thread(&session.id, "audit:test")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.ewma_growth_tokens, 1_500);
+    assert_eq!(record.usage_calls, 3);
+    assert_eq!(record.seed_input_chars, 12_000);
+    assert_eq!(record.cold_seed_tokens, 10_000);
+    let fresh = reopened
+        .replace_corrector_thread(&session.id, "audit:test", "next", "f", true)
+        .await
+        .unwrap();
+    assert_eq!(fresh.usage_calls, 0);
+    assert_eq!(fresh.seed_input_chars, 0);
+}
+
 fn hidden_director_decision(session_id: &str) -> DirectorDecision {
     DirectorDecision {
         id: "director-hidden".into(),
@@ -345,6 +399,8 @@ async fn committed_attempt_syncs_a_canonical_marker() {
         .unwrap();
     storage
         .commit_turn(PendingTurn {
+            observed_misses_after: None,
+            performed_directions: Vec::new(),
             turn_id: "turn-final".into(),
             request_id: "request".into(),
             session_id: session.id.clone(),

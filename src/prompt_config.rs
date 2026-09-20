@@ -4,6 +4,10 @@ use serde::Deserialize;
 
 use crate::{Error, Result};
 
+fn default_facet_cap() -> u32 {
+    7
+}
+
 #[derive(Debug, Clone)]
 pub struct PromptConfig {
     pub writer: WriterPrompt,
@@ -29,6 +33,9 @@ pub struct CorrectorPrompt {
 
 #[derive(Debug, Clone)]
 pub struct DirectorPrompt {
+    pub interaction_instructions: String,
+    pub facet_instructions: String,
+    pub facet_compensation_cap: u32,
     pub enabled: bool,
     pub instructions: String,
     pub max_options: usize,
@@ -91,6 +98,12 @@ struct RawCorrectorPrompt {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawDirectorPrompt {
+    #[serde(default)]
+    interaction_instructions_file: Option<PathBuf>,
+    #[serde(default)]
+    facet_instructions_file: Option<PathBuf>,
+    #[serde(default = "default_facet_cap")]
+    facet_compensation_cap: u32,
     #[serde(default)]
     enabled: bool,
     instructions_file: PathBuf,
@@ -171,13 +184,14 @@ const fn default_true() -> bool {
     true
 }
 
-const REQUIRED_AUDITS: [&str; 6] = [
+const REQUIRED_AUDITS: [&str; 7] = [
     "continuity_reality",
     "provenance_authority",
     "stable_character",
     "response_selection_drift",
     "conditional_performance",
     "interaction_continuity",
+    "director_fulfillment",
 ];
 
 impl PromptConfig {
@@ -209,6 +223,21 @@ impl PromptConfig {
         };
         let director = match raw.director {
             Some(director) => DirectorPrompt {
+                interaction_instructions: combine(
+                    &shared,
+                    &match &director.interaction_instructions_file {
+                        Some(path) => read_prompt(base, path)?,
+                        None => include_str!("../prompts/director-interaction-runtime.md").into(),
+                    },
+                ),
+                facet_instructions: combine(
+                    &shared,
+                    &match &director.facet_instructions_file {
+                        Some(path) => read_prompt(base, path)?,
+                        None => include_str!("../prompts/director-facet-runtime.md").into(),
+                    },
+                ),
+                facet_compensation_cap: director.facet_compensation_cap,
                 enabled: director.enabled,
                 instructions: combine(&shared, &read_prompt(base, &director.instructions_file)?),
                 max_options: director.max_options,
@@ -226,6 +255,15 @@ impl PromptConfig {
                 pending_limit_per_character: director.pending_limit_per_character,
             },
             None => DirectorPrompt {
+                interaction_instructions: combine(
+                    &shared,
+                    include_str!("../prompts/director-interaction-runtime.md"),
+                ),
+                facet_instructions: combine(
+                    &shared,
+                    include_str!("../prompts/director-facet-runtime.md"),
+                ),
+                facet_compensation_cap: default_facet_cap(),
                 enabled: false,
                 instructions: String::new(),
                 max_options: default_director_max_options(),
@@ -253,6 +291,11 @@ impl PromptConfig {
     }
 
     fn validate(&self) -> Result<()> {
+        if self.director.facet_compensation_cap > 1000 {
+            return Err(Error::InvalidPromptConfig(
+                "facet_compensation_cap must be <= 1000".into(),
+            ));
+        }
         require("writer.instructions", &self.writer.instructions)?;
         require("corrector.instructions", &self.corrector.instructions)?;
         require("corrector.verification", &self.corrector.verification)?;
@@ -326,6 +369,11 @@ impl PromptConfig {
             ));
         }
         for audit in &self.corrector.audits {
+            if audit.name == "director_fulfillment" && audit.full_context {
+                return Err(Error::InvalidPromptConfig(
+                    "director_fulfillment must use local context".into(),
+                ));
+            }
             require("corrector.audit.name", &audit.name)?;
             require("corrector.audit.question", &audit.question)?;
         }
@@ -437,8 +485,20 @@ mod tests {
         );
         assert!(prompts.director.enabled);
         assert_eq!(prompts.director.max_options, 10);
-        assert!(prompts.director.instructions.contains("Director v2"));
-        assert!(prompts.director.instructions.contains("NPC→NPC"));
+        assert!(
+            prompts
+                .director
+                .instructions
+                .contains("Contingency Director")
+        );
+        assert!(
+            prompts
+                .director
+                .facet_instructions
+                .contains("不看本轮 Writer 初稿")
+        );
+        assert_eq!(prompts.director.facet_compensation_cap, 7);
+        assert!(!prompts.corrector.audits[6].full_context);
         assert!(
             prompts
                 .director
@@ -452,6 +512,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn bundled_specialist_prompts_keep_hard_audit_procedures() {
         let prompts = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
         let audits = &prompts.corrector.audits;

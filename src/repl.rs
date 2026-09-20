@@ -44,6 +44,7 @@ impl Command {
     fn parse(input: &str) -> Self {
         match input {
             ":quit" => Self::Quit,
+            ":continue" => Self::Turn(String::new()),
             ":new" => Self::New(None),
             ":scene list" => Self::SceneList,
             ":load" => Self::SessionList,
@@ -170,7 +171,7 @@ impl<C: CorrectorClient> Repl<'_, C> {
             None => println!("No sessions yet. Use :new to create one."),
         }
         println!(
-            "Commands: :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :debug director, :canon [text], :canon load <path>, :quit"
+            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :debug director, :canon [text], :canon load <path>, :quit"
         );
     }
 
@@ -558,8 +559,15 @@ impl<C: CorrectorClient> Repl<'_, C> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn debug_director(&self) -> Result<()> {
         let session_id = self.current_session_id()?;
+        let observed = self
+            .runtime
+            .storage()
+            .latest_facet_observations(session_id)
+            .await?;
+        println!("observed_directions={observed:?}");
         let decisions = self
             .runtime
             .storage()
@@ -632,6 +640,57 @@ impl<C: CorrectorClient> Repl<'_, C> {
                 decision.selected_fact.as_deref().unwrap_or("-")
             );
             if let Some(metadata) = &decision.result.social_metadata {
+                if let Some(facet) = &metadata.facet {
+                    if let Some(route) = &facet.interaction {
+                        println!(
+                            "interaction mode={:?} focus={} kind={:?} targets={:?}\nresponse_anchor={}\nbasis={}\nkind_roll={:?} available_kinds={:?} target_roll={:?} available_options={:?}",
+                            route.plan.mode,
+                            route.plan.focus_character,
+                            route.selected.kind,
+                            route.selected.targets,
+                            route.plan.response_anchor,
+                            route.selected.basis,
+                            route.kind_roll,
+                            route.available_kinds,
+                            route.target_roll,
+                            route.available_option_indices
+                        );
+                    }
+                    println!(
+                        "facet_adoption={}",
+                        if facet.performed_directions.contains(&facet.selected.id) {
+                            "performed"
+                        } else {
+                            "not_observed"
+                        }
+                    );
+                    println!(
+                        "facet focus={} selected={} goal={} action={} raw={}/{} performed={:?}",
+                        facet.plan.focus_character,
+                        facet.selected.id,
+                        facet.selected.goal,
+                        facet.selected.action,
+                        facet.raw_roll,
+                        facet.total_weight,
+                        facet.performed_directions
+                    );
+                    for weight in &facet.weights {
+                        println!(
+                            "  {} rating={} base={} misses={}→{} weight={}",
+                            weight.id,
+                            weight.rating,
+                            weight.base_weight,
+                            weight.misses_before,
+                            facet
+                                .misses_after
+                                .get(&weight.id)
+                                .copied()
+                                .unwrap_or(weight.misses_before),
+                            weight.effective_weight
+                        );
+                    }
+                    continue;
+                }
                 println!(
                     "social_status={:?} hazard={}→{} selected_beat={}",
                     metadata.proposal_status,
@@ -846,6 +905,15 @@ mod tests {
     #[test]
     fn command_parser_distinguishes_commands_and_turns() {
         assert_eq!(Command::parse(":quit"), Command::Quit);
+        assert_eq!(Command::parse(":continue"), Command::Turn(String::new()));
+        assert_eq!(
+            Command::parse(":continue extra"),
+            Command::Invalid(":continue extra".into())
+        );
+        assert_eq!(
+            Command::parse("嘉祥：*沉默*"),
+            Command::Turn("嘉祥：*沉默*".into())
+        );
         assert_eq!(Command::parse(":new"), Command::New(None));
         assert_eq!(
             Command::parse(":new bakery"),

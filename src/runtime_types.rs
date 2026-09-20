@@ -106,6 +106,8 @@ impl TurnDraft {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AuditResult {
+    #[serde(default)]
+    pub performed_directions: Vec<String>,
     pub requires_revision: bool,
     pub review: String,
     #[serde(default)]
@@ -132,6 +134,8 @@ pub enum DirectorLane {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationResult {
+    #[serde(default)]
+    pub performed_directions: Vec<String>,
     pub passed: bool,
     pub review: String,
     #[serde(default)]
@@ -358,6 +362,8 @@ pub struct DirectorRollStep {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SocialDecisionMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facet: Option<crate::facets::FacetMetadata>,
     pub proposal_status: SocialProposalStatus,
     pub selected_beat: Option<SocialBeat>,
     pub roll_trace: Vec<DirectorRollStep>,
@@ -889,6 +895,9 @@ pub struct ContextDraft {
 
 #[derive(Debug, Clone)]
 pub struct PendingTurn {
+    pub performed_directions: Vec<String>,
+    /// Absolute observation effects; None denotes legacy reset-to-zero semantics.
+    pub observed_misses_after: Option<std::collections::BTreeMap<String, u32>>,
     pub turn_id: String,
     pub request_id: String,
     pub session_id: String,
@@ -922,6 +931,9 @@ pub struct CorrectorThread {
     pub last_cached_input_tokens: u64,
     pub last_cache_write_input_tokens: u64,
     pub ewma_new_tokens: u64,
+    pub usage_calls: u64,
+    pub seed_input_chars: u64,
+    pub ewma_growth_tokens: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

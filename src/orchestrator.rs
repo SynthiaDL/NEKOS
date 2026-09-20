@@ -19,10 +19,8 @@ use crate::{
     prompt_config::PromptConfig,
     runtime_types::{
         AuditResult, CompletedTurn, ContextDraft, DirectorDecision, DirectorKind, DirectorLane,
-        DirectorOutcome, DirectorResolution, DirectorResult, DirectorRollStep, DirectorVisibility,
-        GenerationAttempt, GenerationStage, PendingTurn, SocialBeat, SocialDecisionMetadata,
-        SocialEdgeKind, SocialNovelty, SocialProposal, SocialProposalStatus, SocialThreadAction,
-        Usage, WriterCache, WriterContent,
+        DirectorOutcome, DirectorResolution, DirectorResult, GenerationAttempt, GenerationStage,
+        PendingTurn, SocialProposalStatus, Usage, WriterCache, WriterContent,
     },
     storage::Storage,
 };
@@ -32,6 +30,12 @@ const CACHE_RENEW_BEFORE_MINUTES: i64 = 15;
 const CACHE_TAIL_TOKEN_THRESHOLD: u64 = 8192;
 const CACHE_ESTIMATE_CHECK_THRESHOLD: u64 = 6144;
 const MAX_REVISION_ROUNDS: usize = 3;
+
+#[cfg(test)]
+use crate::runtime_types::{
+    DirectorRollStep, DirectorVisibility, SocialBeat, SocialDecisionMetadata, SocialEdgeKind,
+    SocialNovelty, SocialProposal, SocialThreadAction,
+};
 
 fn corrector_scope(
     context: &ContextDraft,
@@ -198,6 +202,27 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             self.ensure_writer_cache(context).await?;
         let cache_duration_ms = elapsed_ms(cache_started_at);
         let mut stage_index = 0;
+        let mut usage = Vec::new();
+        let facet_state = self
+            .storage
+            .facet_misses(context.session.last_turn_id.clone())
+            .await?;
+        let mut facet_decision = if self.prompts.director.enabled {
+            self.plan_facet(
+                context,
+                input,
+                request_id,
+                attempt_id,
+                &facet_state,
+                None,
+                1,
+                &mut stage_index,
+                &mut usage,
+            )
+            .await?
+        } else {
+            None
+        };
         if let Some(event) = cache_event {
             self.record_stage(
                 attempt_id,
@@ -228,7 +253,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         }
         let cache_name = cache.as_ref().map(|cache| cache.cache_name.as_str());
         let mut writer_history = self.writer_history(context, anchor_index).await?;
-        let draft_input = if cache_name.is_some() {
+        let mut draft_input = if cache_name.is_some() {
             writer_tail(
                 context,
                 anchor_index,
@@ -247,6 +272,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 )
             )
         };
+        if let Some(decision) = &facet_decision {
+            draft_input.push_str("\n\n");
+            draft_input.push_str(&director_audit_instructions(decision));
+        }
         let draft_output = self
             .writer
             .write(
@@ -288,7 +317,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         );
         writer_history.push(WriterContent::user_text(draft_input.clone()));
         writer_history.push(draft_response.clone());
-        let mut usage = vec![draft_output.usage.clone()];
+        usage.push(draft_output.usage.clone());
         let corrector_cache_prefix = context_cache_prefix(context);
         let corrector_anchored_history = anchored_transcript_input(context, anchor_index);
         let root_session_id = self.storage.root_session_id(&context.session.id).await?;
@@ -303,10 +332,6 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let recent_history =
             recent_transcript_input(context, self.prompts.corrector.sliding_window_turns);
         let base_recent_shared = corrector_candidate_input(context, input, &draft_output.value);
-        let hazard_misses = self
-            .storage
-            .social_hazard_misses(context.session.last_turn_id.clone())
-            .await?;
         let mut locked_contingencies: Option<Vec<DirectorDecision>> = None;
         let mut locked_social: Option<Vec<DirectorDecision>> = None;
         let mut retry_feedback: Option<String> = None;
@@ -320,79 +345,92 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         for plan_round in 1..=max_plan_rounds {
             let mut director_decisions = Vec::new();
             if self.prompts.director.enabled {
-                let mut director_output = self
-                    .corrector
-                    .direct_scoped(
-                        corrector_scope(
+                if plan_round > 1 && locked_social.is_none() {
+                    facet_decision = self
+                        .plan_facet(
                             context,
-                            attempt_id,
+                            input,
                             request_id,
-                            &format!("director:{plan_round}"),
-                            true,
-                            &cache_key,
-                            &self.prompts.director.instructions,
-                        ),
-                        &corrector_cache_prefix,
-                        &corrector_anchored_history,
-                        &base_full_shared,
-                        &director_input(&self.prompts.director, retry_feedback.as_deref()),
-                        &format!("{}:director", context.session.id),
+                            attempt_id,
+                            &facet_state,
+                            retry_feedback.as_deref(),
+                            plan_round,
+                            &mut stage_index,
+                            &mut usage,
+                        )
+                        .await?;
+                }
+                // A social-only rejection must not rerun the accepted contingency planner.
+                if locked_contingencies.is_none() {
+                    let mut director_output = self
+                        .corrector
+                        .direct_scoped(
+                            corrector_scope(
+                                context,
+                                attempt_id,
+                                request_id,
+                                &format!("director:{plan_round}"),
+                                true,
+                                &cache_key,
+                                &self.prompts.director.instructions,
+                            ),
+                            &corrector_cache_prefix,
+                            &corrector_anchored_history,
+                            &base_full_shared,
+                            &director_input(&self.prompts.director, retry_feedback.as_deref()),
+                            &format!("{}:director", context.session.id),
+                        )
+                        .await?;
+                    director_output.value = director_output.value.normalized();
+                    // Social is now owned by the pre-Writer facet scheduler, never adopted from this draft.
+                    director_output.value.social =
+                        crate::runtime_types::DirectorPlan::no_roll("facet scheduler owns social")
+                            .social;
+                    let plan_stage = if plan_round == 1 {
+                        "director_plan".to_owned()
+                    } else {
+                        format!("director_plan_{plan_round}")
+                    };
+                    self.record_model_stage(
+                        attempt_id,
+                        &mut stage_index,
+                        &plan_stage,
+                        self.corrector.backend_name(),
+                        self.corrector.model_name(),
+                        &director_output,
                     )
                     .await?;
-                director_output.value = director_output.value.normalized();
-                let plan_stage = if plan_round == 1 {
-                    "director_plan".to_owned()
-                } else {
-                    format!("director_plan_{plan_round}")
-                };
-                self.record_model_stage(
-                    attempt_id,
-                    &mut stage_index,
-                    &plan_stage,
-                    self.corrector.backend_name(),
-                    self.corrector.model_name(),
-                    &director_output,
-                )
-                .await?;
-                usage.push(director_output.usage.clone());
-                director_output.value.validate(
-                    self.prompts.director.max_options,
-                    self.prompts.director.max_contingency_nodes,
-                )?;
-                tracing::info!(
-                    attempt_id = %attempt_id,
-                    plan_round,
-                    duration_ms = director_output.metrics.duration_ms,
-                    request_attempts = director_output.metrics.request_attempts,
-                    retry_wait_ms = director_output.metrics.retry_wait_ms,
-                    input_tokens = director_output.usage.input_tokens,
-                    cached_input_tokens = director_output.usage.cached_input_tokens,
-                    output_tokens = director_output.usage.output_tokens,
-                    contingency_nodes = director_output.value.contingencies.len(),
-                    social_status = ?director_output.value.social.status,
-                    "director plan completed"
-                );
-                let mut contingencies = if let Some(locked) = &locked_contingencies {
-                    locked.clone()
-                } else {
-                    roll_contingency_nodes(
+                    usage.push(director_output.usage.clone());
+                    director_output.value.validate(
+                        self.prompts.director.max_options,
+                        self.prompts.director.max_contingency_nodes,
+                    )?;
+                    tracing::info!(
+                        attempt_id = %attempt_id,
+                        plan_round,
+                        duration_ms = director_output.metrics.duration_ms,
+                        request_attempts = director_output.metrics.request_attempts,
+                        retry_wait_ms = director_output.metrics.retry_wait_ms,
+                        input_tokens = director_output.usage.input_tokens,
+                        cached_input_tokens = director_output.usage.cached_input_tokens,
+                        output_tokens = director_output.usage.output_tokens,
+                        contingency_nodes = director_output.value.contingencies.len(),
+                        social_status = ?director_output.value.social.status,
+                        "director plan completed"
+                    );
+                    let contingencies = roll_contingency_nodes(
                         &context.session.id,
                         request_id,
                         attempt_id,
                         director_output.value.contingencies,
-                    )?
-                };
+                    )?;
+                    locked_contingencies = Some(contingencies);
+                }
+                let mut contingencies = locked_contingencies.clone().unwrap_or_default();
                 let mut social = if let Some(locked) = &locked_social {
                     locked.clone()
                 } else {
-                    vec![roll_social_proposal(
-                        &context.session.id,
-                        request_id,
-                        attempt_id,
-                        director_output.value.social,
-                        hazard_misses,
-                        &self.prompts.director,
-                    )?]
+                    facet_decision.clone().into_iter().collect()
                 };
                 director_decisions.append(&mut contingencies);
                 director_decisions.append(&mut social);
@@ -413,6 +451,13 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 )
                 .await?;
                 for decision in &director_decisions {
+                    if let Some(facet) = crate::facets::metadata(decision) {
+                        tracing::info!(attempt_id = %attempt_id, plan_round, lane = "social_facet",
+                            decision_id = %decision.id, focus = %facet.plan.focus_character,
+                            selected = %facet.selected.id, raw_roll = facet.raw_roll,
+                            total_weight = facet.total_weight, "director result resolved");
+                        continue;
+                    }
                     if let Some(metadata) = &decision.result.social_metadata {
                         tracing::info!(
                             attempt_id = %attempt_id,
@@ -456,6 +501,12 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 .join("\n\n");
             let mut audit_full_shared = base_full_shared.clone();
             let mut audit_recent_shared = base_recent_shared.clone();
+            let mut facet_shared = corrector_candidate_input(context, input, &draft_output.value);
+            facet_shared.push_str(&crate::facets::observation_input(
+                &director_decisions,
+                &draft_output.value.narrative,
+                true,
+            ));
             if !provisional.is_empty() {
                 audit_full_shared.push_str("\n\n");
                 audit_full_shared.push_str(&provisional);
@@ -473,6 +524,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     &recent_history,
                     &audit_full_shared,
                     &audit_recent_shared,
+                    &facet_shared,
                     plan_round,
                     &mut stage_index,
                     &mut usage,
@@ -491,6 +543,13 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     ));
                 }
                 for rejection in &output.value.director_rejections {
+                    if prompt.name == "director_fulfillment"
+                        && rejection.lane != DirectorLane::Social
+                    {
+                        return Err(Error::InvalidModelOutput(
+                            "director_fulfillment may reject only social".into(),
+                        ));
+                    }
                     let decision = director_decisions
                         .iter()
                         .find(|decision| decision.id == rejection.decision_id)
@@ -541,7 +600,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     feedback.join(" | ")
                 )));
             }
-            if !rejected_contingency {
+            if rejected_contingency {
+                locked_contingencies = None;
+            } else {
                 locked_contingencies = Some(
                     director_decisions
                         .iter()
@@ -551,10 +612,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         .cloned()
                         .collect(),
                 );
-            } else {
-                locked_contingencies = None;
             }
-            if !rejected_social {
+            if rejected_social {
+                locked_social = None;
+            } else {
                 locked_social = Some(
                     director_decisions
                         .iter()
@@ -564,8 +625,6 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         .cloned()
                         .collect(),
                 );
-            } else {
-                locked_social = None;
             }
             rejection_history.extend(feedback);
             retry_feedback = Some(format!(
@@ -581,7 +640,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 serde_json::to_string_pretty(&locked_social)?,
             ));
         }
-        let (director_decisions, audit_outputs, parallel_wall_ms) =
+        let (mut director_decisions, audit_outputs, parallel_wall_ms) =
             accepted_bundle.expect("bounded Director loop accepts or returns an error");
         let current_director_constraint = director_decisions
             .iter()
@@ -602,6 +661,11 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .zip(&audit_outputs)
             .map(|(prompt, output)| (&prompt.name[..], &output.value))
             .collect::<Vec<_>>();
+        let mut performed = audits
+            .iter()
+            .find(|(name, _)| *name == "director_fulfillment")
+            .map(|(_, audit)| audit.performed_directions.clone())
+            .unwrap_or_default();
         let audited_elapsed_minutes = audits
             .first()
             .and_then(|(_, audit)| audit.elapsed_minutes)
@@ -711,6 +775,15 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     "writer revision completed"
                 );
 
+                let verification_shared = format!(
+                    "{}{}",
+                    full_shared,
+                    crate::facets::observation_input(
+                        &director_decisions,
+                        &revised.value.narrative,
+                        false
+                    )
+                );
                 let verification = self
                     .corrector
                     .verify_scoped(
@@ -725,7 +798,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         ),
                         &corrector_cache_prefix,
                         &corrector_anchored_history,
-                        &full_shared,
+                        &verification_shared,
                         &verification_input(
                             &self.prompts.corrector.verification,
                             &active_repair,
@@ -760,6 +833,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     "corrector verification result"
                 );
                 if verification.value.passed {
+                    performed = verification.value.performed_directions.clone();
                     tracing::info!(
                         attempt_id = %attempt_id,
                         revision_round = round,
@@ -795,6 +869,19 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             (draft, draft_response)
         };
 
+        for decision in &mut director_decisions {
+            crate::facets::finalize(
+                decision,
+                &performed,
+                self.prompts.director.facet_compensation_cap,
+                &facet_state,
+            )?;
+            if let Some(meta) = crate::facets::metadata(decision) {
+                tracing::info!(attempt_id = %attempt_id, focus = %meta.plan.focus_character,
+                    selected = %meta.selected.id, performed = ?meta.performed_directions,
+                    misses_after = ?meta.misses_after, "director facet committed state prepared");
+            }
+        }
         let parent_turn_id = context.session.last_turn_id.clone();
         let turn_sequence = context
             .transcript
@@ -804,6 +891,12 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let completed = self
             .storage
             .commit_turn(PendingTurn {
+                observed_misses_after: Some(crate::facets::observation_misses_after(
+                    &facet_state,
+                    &performed,
+                    self.prompts.director.facet_compensation_cap,
+                )?),
+                performed_directions: performed,
                 turn_id: Uuid::now_v7().to_string(),
                 request_id: request_id.to_owned(),
                 session_id: context.session.id.clone(),
@@ -826,6 +919,139 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         Ok(completed)
     }
 
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn plan_facet(
+        &self,
+        context: &ContextDraft,
+        input: &str,
+        request: &str,
+        attempt: &str,
+        state: &std::collections::BTreeMap<String, u32>,
+        feedback: Option<&str>,
+        round: usize,
+        stage_index: &mut u32,
+        usage: &mut Vec<Usage>,
+    ) -> Result<Option<DirectorDecision>> {
+        let mut text = format!(
+            "{}\n{}\n## 当前时间\n{}\n## 本轮用户输入\n{}\n## 全人物方向目录\n{}",
+            context_cache_prefix(context),
+            anchored_transcript_input(context, context.transcript.len()),
+            context.current_time,
+            input,
+            serde_json::to_string(&crate::facets::catalog())?
+        );
+        if let Some(feedback) = feedback {
+            text.push_str("\n## 被否决的计划反馈（不得照抄为事实；只修人物侧面）\n");
+            text.push_str(feedback);
+        }
+        let player = if context.session.player_character.is_empty() {
+            "嘉祥"
+        } else {
+            &context.session.player_character
+        };
+        text.push_str("\n## 当前玩家角色\n");
+        text.push_str(player);
+        text.push('\n');
+        let mut routing = self
+            .writer
+            .plan_interaction(&self.prompts.director.interaction_instructions, &text)
+            .await?;
+        self.record_model_stage(
+            attempt,
+            stage_index,
+            &format!("director_interaction_{round}"),
+            "gemini",
+            self.writer.model_name(),
+            &routing,
+        )
+        .await?;
+        usage.push(routing.usage.clone());
+        routing.value.validate(player)?;
+        let Some(interaction) = crate::interactions::select(routing.value) else {
+            tracing::info!(attempt_id = %attempt, plan_round = round, "director interaction no opportunity");
+            return Ok(None);
+        };
+        tracing::info!(attempt_id = %attempt, plan_round = round, focus = %interaction.plan.focus_character,
+            mode = ?interaction.plan.mode, kind = ?interaction.selected.kind, targets = ?interaction.selected.targets,
+            kind_roll = ?interaction.kind_roll, target_roll = ?interaction.target_roll,
+            "director interaction selected");
+        self.record_stage(
+            attempt,
+            stage_index,
+            &format!("director_interaction_roll_{round}"),
+            "local",
+            "local_rng",
+            &serde_json::to_string(&interaction)?,
+            Usage::ZERO,
+            ModelMetrics::default(),
+        )
+        .await?;
+        text.push_str("\n## Runtime 已锁定互动指向（不得重选；未选候选不是事实）\n");
+        text.push_str(&serde_json::to_string(&interaction.packet())?);
+        let mut out = self
+            .writer
+            .plan_facets(&self.prompts.director.facet_instructions, &text)
+            .await?;
+        self.record_model_stage(
+            attempt,
+            stage_index,
+            &format!("director_facets_{round}"),
+            "gemini",
+            self.writer.model_name(),
+            &out,
+        )
+        .await?;
+        usage.push(out.usage.clone());
+        out.value.validate()?;
+        if out.value.status == crate::facets::FacetStatus::Ready
+            && out.value.focus_character != interaction.plan.focus_character
+        {
+            return Err(Error::InvalidModelOutput(
+                "facet planner changed locked interaction focus".into(),
+            ));
+        }
+        let mut decision = crate::facets::roll(
+            out.value,
+            state,
+            self.prompts.director.facet_compensation_cap,
+            &context.session.id,
+            request,
+            attempt,
+        );
+        if let Some(d) = &mut decision {
+            d.result
+                .social_metadata
+                .as_mut()
+                .and_then(|m| m.facet.as_mut())
+                .expect("facet decision has metadata")
+                .interaction = Some(interaction);
+        }
+        if let Some(d) = &decision {
+            let m = crate::facets::metadata(d).unwrap();
+            tracing::info!(attempt_id = %attempt, plan_round = round, focus = %m.plan.focus_character,
+                selected = %m.selected.id, goal = %m.selected.goal, need_stance = %m.selected.need_stance,
+                other_stance = %m.selected.other_stance, action = %m.selected.action,
+                weights = ?m.weights, raw_roll = m.raw_roll, total_weight = m.total_weight,
+                duration_ms = out.metrics.duration_ms, input_tokens = out.usage.input_tokens,
+                output_tokens = out.usage.output_tokens, "director facet resolved");
+            self.record_stage(
+                attempt,
+                stage_index,
+                &format!("director_facet_roll_{round}"),
+                "local",
+                "local_rng",
+                &serde_json::to_string(d)?,
+                Usage::ZERO,
+                ModelMetrics::default(),
+            )
+            .await?;
+        } else {
+            tracing::info!(attempt_id = %attempt, plan_round = round, duration_ms = out.metrics.duration_ms,
+                "director facet no opportunity");
+        }
+        Ok(decision)
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_audits(
         &self,
@@ -838,36 +1064,47 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         recent_history: &str,
         full_shared: &str,
         recent_shared: &str,
+        facet_shared: &str,
         plan_round: usize,
         stage_index: &mut u32,
         usage: &mut Vec<Usage>,
     ) -> Result<(Vec<ModelOutput<AuditResult>>, u64)> {
         let started_at = Instant::now();
         let requests = self.prompts.corrector.audits.iter().map(|prompt| {
-            let history = if prompt.full_context {
+            let local = prompt.name == "director_fulfillment";
+            let history = if local {
+                ""
+            } else if prompt.full_context {
                 anchored_history
             } else {
                 recent_history
             };
-            let shared = if prompt.full_context {
+            let shared = if local {
+                facet_shared
+            } else if prompt.full_context {
                 full_shared
             } else {
                 recent_shared
             };
             let input = audit_input(&prompt.question);
             async move {
+                let mut scope = corrector_scope(
+                    context,
+                    attempt_id,
+                    request_id,
+                    &format!("audit:{}:plan{plan_round}", prompt.name),
+                    prompt.full_context,
+                    cache_key,
+                    &prompt.question,
+                );
+                if local {
+                    scope.authoritative_turn_ids.clear();
+                    scope.config_fingerprint.push_str(attempt_id);
+                }
                 self.corrector
                     .audit_scoped(
-                        corrector_scope(
-                            context,
-                            attempt_id,
-                            request_id,
-                            &format!("audit:{}:plan{plan_round}", prompt.name),
-                            prompt.full_context,
-                            cache_key,
-                            &prompt.question,
-                        ),
-                        cache_prefix,
+                        scope,
+                        if local { "" } else { cache_prefix },
                         history,
                         shared,
                         &input,
@@ -1323,6 +1560,7 @@ fn roll_contingency_nodes(
     Ok(decisions)
 }
 
+#[cfg(test)] // Legacy sampler retained only for compatibility regression tests.
 fn roll_social_proposal(
     session_id: &str,
     request_id: &str,
@@ -1408,6 +1646,7 @@ fn roll_social_proposal(
         permutation_items: Vec::new(),
         permutation_length: 0,
         social_metadata: Some(SocialDecisionMetadata {
+            facet: None,
             proposal_status: proposal.status,
             selected_beat: selected,
             roll_trace: trace,
@@ -1428,6 +1667,7 @@ fn roll_social_proposal(
     })
 }
 
+#[cfg(test)]
 fn select_social_candidate(
     candidates: &[SocialBeat],
     config: &crate::prompt_config::DirectorPrompt,
@@ -1534,6 +1774,7 @@ fn select_social_candidate(
     Ok(selected)
 }
 
+#[cfg(test)]
 fn choose_named<const N: usize>(
     stage: &str,
     choices: [(&str, u32, bool); N],
@@ -1571,6 +1812,7 @@ fn choose_named<const N: usize>(
     Ok(selected)
 }
 
+#[cfg(test)]
 const fn social_edge_name(value: SocialEdgeKind) -> &'static str {
     match value {
         SocialEdgeKind::PlayerNpc => "player_npc",
@@ -1579,6 +1821,7 @@ const fn social_edge_name(value: SocialEdgeKind) -> &'static str {
     }
 }
 
+#[cfg(test)]
 const fn social_novelty_name(value: SocialNovelty) -> &'static str {
     match value {
         SocialNovelty::Everyday => "everyday",
@@ -1588,6 +1831,9 @@ const fn social_novelty_name(value: SocialNovelty) -> &'static str {
 }
 
 fn director_requires_injection(decision: &DirectorDecision) -> bool {
+    if crate::facets::metadata(decision).is_some() {
+        return false;
+    }
     if decision.selected_fact.is_none() {
         return false;
     }
@@ -1679,6 +1925,7 @@ fn roll_director_result(
     }
 }
 
+#[cfg(test)]
 fn director_lane_request_id(request_id: &str, lane: &str) -> String {
     format!("{request_id}#director:{lane}")
 }
@@ -1825,6 +2072,9 @@ mod tests {
 
     fn director_config_for_test() -> DirectorPrompt {
         DirectorPrompt {
+            interaction_instructions: String::new(),
+            facet_instructions: String::new(),
+            facet_compensation_cap: 15,
             enabled: true,
             instructions: "director".into(),
             max_options: 10,
@@ -1978,6 +2228,7 @@ mod tests {
             known_by: Vec::new(),
             reveal_condition: "immediate".into(),
             social_metadata: Some(SocialDecisionMetadata {
+                facet: None,
                 proposal_status: SocialProposalStatus::AdoptWriter,
                 selected_beat: Some(social_beat(
                     "adopted",

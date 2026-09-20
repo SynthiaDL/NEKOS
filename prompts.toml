@@ -11,26 +11,24 @@ replay_thought_signatures = true
 
 [director]
 enabled = true
+facet_compensation_cap = 7
+facet_instructions_file = "prompts/director-facet-runtime.md"
+interaction_instructions_file = "prompts/director-interaction-runtime.md"
 instructions_file = "prompts/nekopara-director-grounded-daily.md"
 max_options = 10
 max_contingency_nodes = 3
 max_plan_attempts = 3
-social_hazard = [35, 55, 75, 90]
-continue_weight = 60
-new_weight = 40
-player_npc_weight = 45
-npc_npc_weight = 40
-group_weight = 15
-everyday_weight = 55
-character_revealing_weight = 35
-escalation_weight = 10
-pending_limit_per_character = 2
+# Legacy social knobs remain readable but are no longer used by the facet scheduler.
 
 [corrector]
 instructions_file = "prompts/nekopara-continuity-critic-natural-language-gpt-lite.md"
 sliding_window_turns = 5
 verification = """
+在 performed_directions 返回当前修订稿确实表现过的 observation_catalog 中的 ID，覆盖焦点与非焦点人物；即使没有选中方向也照常观察。目录只供识别，不代表人物在场或必须表现。只计本人当前可见的言语、行动和意图，不计提名、过去回忆、未来建议、他人猜测或仅动作形似；不确定则不标记。不要因计划曾评0而忽略实际表现。选中方向允许未采用，不得为通过终验补演任何方向。
+若存在 selected_interaction，已采用的主要关系行动在修订中不得无关地更换对象或把NPC互动改为争取嘉祥；不重评已接受的选人及抽签，旁人自然接话不算更换对象，未采用不强迫补演。
 只验证当前修订稿是否完成“原修复说明”或“最新终验残留”中的要求，并检查返修是否造成实质越界。比较“最初 Writer 候选”“本轮返修前稿”和“修订稿”时检查语义与人物功能，不做逐字或逐句 diff：为自然整合修复而换词、概括、重组相邻句段、调整句序或段落结构，只要保留了原内容的实质信息和戏剧功能，就不构成问题。只有无关地新增、删除或实质改变事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现或必要结果，才属于返修新引入的问题。不要因为同义措辞变化、非关键修饰变化、等价细节取舍、语序或分段不同而要求恢复原文；尤其不要输出逐句复原清单。另检查修订是否新增嘉祥发言块、硬性事实冲突或严重 OOC。不要重新执行六项专项审校，不要寻找原修复范围之外的改进。全部实质问题解决且没有上述回归错误则通过；否则只指出仍未解决或由修订新引入的实质问题。
+
+人物方向选择包是可选机会，不是已发生事实，action 只是可替换建议。未采用不构成返修理由，也不重抽；普通舔净食物不必升级成追猎游戏。若 need_stance 与 other_stance 非空，正文明确采用关系行动后还应保留人物面对自身驱动及他人的实质处理方式；可以更换措辞、动作、语气强度并混合正常动机，强势邀请或催答复本身不等于替对方同意。只有明确反转选中态度或关系对象才算替换，例如分享变争宠、个人偏好变维护高雅形象、承认愿望变成仅靠明确排除的借口。最初已经真实表现的意图仍受无关内容保护，不能借可选性任意删除。旧版没有 stance 字段的选择包仍只按 goal/action 检查；旧版已接受的社会事实仍按事实连续性保留；不重评计划合法性或重新选择方向。
 
 无论通过或退回，都必须在 `elapsed_minutes` 返回一般情况下自然完成修订稿全部显式与隐含过程所需的单一墙钟分钟数。不要采用理论最快速度；顺序过程累加，并行过程按最长路径计算，并计入对白、查看、取放、移动、等待、试用、结算，以及用户概括完成的完整活动。时间数字与 Writer 不同本身不导致退回；运行时会采用你的数值。只有修订稿正文内部存在无法仅靠覆盖该数字解决的时间或过程矛盾时，才按允许的回归错误处理。
 """
@@ -90,7 +88,7 @@ question = """
 
 此项不重新判断单次触发、稳定性格或事实连续性，不追求人物侧面和前景配额，也不要求改写成恋爱行动、更有趣的表现或另一项人物特色。修复只能删除或压缩无增量的重复块，或保留候选中已经存在的对本轮新变化的响应；不得凭空创造替代事件。
 
-此项没有 Director 否决权，`director_rejections` 必须始终返回空数组。
+此项没有 Director 否决权，不输出 director_rejections；运行时按空数组处理。
 """
 
 [[corrector.audits]]
@@ -128,4 +126,17 @@ question = """
 此项不判断谁应该进入前景、谁值得拥有完整发言块、多人是否只是并列评论，也不要求稳定欲望在现场生成新意图。不检查能力展示、文风、群像选角、人物侧面配额或近期反应是否重复，不负责创造新意图或替代剧情。客观物件与物理过程交给 `continuity_reality`，信息来源交给 `provenance_authority`，人物表现交给对应人物专项。
 
 对 provisional social Director 结果，只有保留该事实就必然静默取消既有位置、公开立场或仍有效的具体意图，且无法通过交涉、延后、修改或显式受阻来兼容时，才以 `lane = social` 和原 decision_id 加入 `director_rejections`。只需让相关人物可见承接即可解决时不得否决，只要求普通返修。没有否决时返回空数组。
+"""
+
+[[corrector.audits]]
+name = "director_fulfillment"
+full_context = false
+question = """
+检查本轮选中方向的目的落实，并观察所有实际参与人物的自然表现，不重建完整历史。选择包中的 locked_facts 是待核对的 Director 摘要，不是独立事实证据。没有选择包时跳过计划与目的替换检查，但仍按 observation_catalog 返回实际表现；不得为自然表现统计要求补演或新增剧情。
+用户输入可以为空，仅表示没有新增玩家言行；不据此认定嘉祥沉默、同意或拒绝，不要求人物必须回应嘉祥的新动作。
+若选择包有 selected_interaction，计划的主要关系行动必须符合该对象及关系边：不能把NPC互动偷换为争取嘉祥，也不能将独立活动改为私人邀请。对象与回应依据是待核对的provisional规划，不是历史事实。goal、非空的 need_stance/other_stance 与 action 偏离锁定对象时按计划语义错配处理；正文已采用却替换主要对象时按落实返修处理。未采用仍不强迫补演；旁人自然接话不等于更换主要对象。
+先以 definition 为准检查 goal、非空的 need_stance/other_stance 与 action：若把目录目的替换为相邻动机，或 action 明确反转 stance 已选定的关系处理方式，要求返修并在 director_rejections 否决该 social decision_id；不能让 Writer 硬凑来替错误计划过关。两个 stance 只保护候选实际选定的意义，不把 action 的所有修饰提升成约束，也不因你偏好另一种演法而否决。本项仅有方向与计划语义错配否决权。
+严格分开计划与正文：只有 goal、非空 stance 或 action 的计划本身违反 definition、锁定对象或彼此明确冲突时才能填 director_rejections。若计划合格、只是 Writer 正文发生目的或 stance 替换，只要求 Writer 局部返修，director_rejections 必须为 []。否决理由必须指出计划本身的错配，不能用正文错误反推计划非法。正文未采用方向则允许通过；旧版没有 stance 字段时继续只按 goal/action 判断。
+计划成立时区分未采用与语义替换。选中方向是可尝试的机会，action 只是建议，允许本轮未采用；正文没有体现方向时直接按实际表现记录，不要求补演或重抽。不能仅凭动作相似认定采用。正文明确承接关系行动后，检查 goal 及非空的两个 stance 是否被实质替换：个人兴趣不能只剩嫌弃后怕落单而同行，陪伴不能只剩汇报成绩换夸奖，NPC分享不能只剩借对方争宠；明确选择忽略介入者却直接转而斥责，也属于替换。允许混合动机、害羞、逞强、强硬措辞和催答复；只要没有写成对方已同意、移动或服从，不把强势邀请本身判为取消回应空间。返修可以更换实现方式，不得为证明标签而增强夸张、重复或心理自述；不承担其它专项的事实、人设和条件判断。
+performed_directions 只列 observation_catalog 内确实在本轮正文表现过的 ID，包括非焦点人物与规划时评0但实际发生的方向。只计本人当前可见的言语、行动和意图，不计仅被提名、过去回忆、未来建议或他人猜测；不确定则不标记。目录是识别范围，不证明人物在场，不要求补齐。不凭动作形似、标签或计划认定目的成立。通过时可以不含选中方向或为空；未采用不会清零该方向的补偿。不输出 elapsed_minutes。
 """

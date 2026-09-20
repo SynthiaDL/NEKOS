@@ -24,6 +24,10 @@ use nekos::{
 
 #[derive(Clone)]
 struct FakeWriter {
+    interaction_plans: Arc<Mutex<VecDeque<nekos::interactions::InteractionPlan>>>,
+    interaction_inputs: Arc<Mutex<Vec<String>>>,
+    facet_plans: Arc<Mutex<VecDeque<nekos::facets::FacetPlan>>>,
+    facet_inputs: Arc<Mutex<Vec<String>>>,
     drafts: Arc<Mutex<VecDeque<Result<TurnDraft>>>>,
     writes: Arc<Mutex<Vec<String>>>,
     histories: Arc<Mutex<Vec<Vec<WriterContent>>>>,
@@ -35,6 +39,10 @@ struct FakeWriter {
 impl FakeWriter {
     fn new(drafts: Vec<Result<TurnDraft>>) -> Self {
         Self {
+            interaction_plans: Arc::default(),
+            interaction_inputs: Arc::default(),
+            facet_plans: Arc::new(Mutex::new(VecDeque::new())),
+            facet_inputs: Arc::new(Mutex::new(Vec::new())),
             drafts: Arc::new(Mutex::new(drafts.into())),
             writes: Arc::new(Mutex::new(Vec::new())),
             histories: Arc::new(Mutex::new(Vec::new())),
@@ -65,6 +73,53 @@ impl FakeWriter {
 }
 
 impl WriterClient for FakeWriter {
+    fn plan_interaction(
+        &self,
+        _: &str,
+        input: &str,
+    ) -> impl Future<Output = Result<ModelOutput<nekos::interactions::InteractionPlan>>> + Send
+    {
+        use nekos::interactions::*;
+        self.interaction_inputs.lock().unwrap().push(input.into());
+        let explicit = self.interaction_plans.lock().unwrap().pop_front();
+        let plan = explicit.unwrap_or_else(|| {
+            self.facet_plans.lock().unwrap().front().map_or_else(
+                || InteractionPlan::none("no test opportunity"),
+                |p| {
+                    if p.status == nekos::facets::FacetStatus::NoOpportunity {
+                        InteractionPlan::none("no test opportunity")
+                    } else {
+                        InteractionPlan {
+                            mode: InteractionMode::Response,
+                            focus_character: p.focus_character.clone(),
+                            reason: "test response".into(),
+                            response_anchor: "player spoke to focus".into(),
+                            options: vec![InteractionOption {
+                                kind: InteractionKind::Player,
+                                targets: vec!["嘉祥".into()],
+                                basis: "test opportunity".into(),
+                            }],
+                        }
+                    }
+                },
+            )
+        });
+        std::future::ready(Ok(output(plan)))
+    }
+    fn plan_facets(
+        &self,
+        _: &str,
+        input: &str,
+    ) -> impl Future<Output = Result<ModelOutput<nekos::facets::FacetPlan>>> + Send {
+        self.facet_inputs.lock().unwrap().push(input.into());
+        std::future::ready(Ok(output(
+            self.facet_plans
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| nekos::facets::FacetPlan::none("no test opportunity")),
+        )))
+    }
     fn model_name(&self) -> &'static str {
         "fake-writer"
     }
@@ -167,6 +222,7 @@ impl FakeCorrector {
                 (0..turns * 4)
                     .map(|_| {
                         Ok(AuditResult {
+                            performed_directions: Vec::new(),
                             requires_revision: false,
                             review: "通过。".into(),
                             elapsed_minutes: Some(1),
@@ -342,6 +398,9 @@ fn prompts() -> PromptConfig {
             verification: "verify".into(),
         },
         director: DirectorPrompt {
+            interaction_instructions: String::new(),
+            facet_instructions: String::new(),
+            facet_compensation_cap: 15,
             enabled: false,
             instructions: String::new(),
             max_options: 5,
@@ -799,6 +858,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
         FakeCorrector {
             audits: Arc::new(Mutex::new(VecDeque::from_iter((0..5).map(|_| {
                 Ok(AuditResult {
+                    performed_directions: Vec::new(),
                     requires_revision: false,
                     review: "通过。".into(),
                     elapsed_minutes: Some(1),
@@ -842,18 +902,21 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
         audits: Arc::new(Mutex::new(VecDeque::from([
             Err(Error::InvalidModelOutput("audit failed".into())),
             Ok(AuditResult {
+                performed_directions: Vec::new(),
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
                 director_rejections: Vec::new(),
             }),
             Ok(AuditResult {
+                performed_directions: Vec::new(),
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
                 director_rejections: Vec::new(),
             }),
             Ok(AuditResult {
+                performed_directions: Vec::new(),
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -885,6 +948,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
         .unwrap();
     let pass = || {
         Ok(AuditResult {
+            performed_directions: Vec::new(),
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -928,6 +992,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     let histories = writer.histories.clone();
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
+        performed_directions: Vec::new(),
         requires_revision: true,
         review: "需要修复。".into(),
         elapsed_minutes: Some(4),
@@ -935,6 +1000,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     }));
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
+            performed_directions: Vec::new(),
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -944,6 +1010,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     let corrector = FakeCorrector {
         audits: Arc::new(Mutex::new(audits)),
         verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
+            performed_directions: Vec::new(),
             passed: true,
             review: "通过。".into(),
             elapsed_minutes: 7,
@@ -995,6 +1062,7 @@ async fn director_roll_is_persisted_and_forces_writer_revision() {
     let corrector = FakeDirectorCorrector {
         audits: Arc::new(Mutex::new(VecDeque::from_iter((0..4).map(|_| {
             Ok(AuditResult {
+                performed_directions: Vec::new(),
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -1005,6 +1073,7 @@ async fn director_roll_is_persisted_and_forces_writer_revision() {
         director: Arc::new(Mutex::new(VecDeque::from([Ok(random_mechanism())]))),
         director_inputs: Arc::new(Mutex::new(Vec::new())),
         verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
+            performed_directions: Vec::new(),
             passed: true,
             review: "通过。".into(),
             elapsed_minutes: 1,
@@ -1046,7 +1115,7 @@ async fn director_roll_is_persisted_and_forces_writer_revision() {
         .latest_director_decisions(&session.id)
         .await
         .unwrap();
-    assert_eq!(latest_decisions.len(), 2);
+    assert_eq!(latest_decisions.len(), 1);
     assert!(
         latest_decisions
             .iter()
@@ -1055,7 +1124,7 @@ async fn director_roll_is_persisted_and_forces_writer_revision() {
     assert!(
         latest_decisions
             .iter()
-            .any(|decision| decision.result.social_metadata.is_some())
+            .all(|decision| decision.result.social_metadata.is_none())
     );
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     let stages = storage.stages(&attempt.id).await.unwrap();
@@ -1082,6 +1151,7 @@ async fn hidden_contingency_is_applied_and_persisted() {
     let corrector = FakeDirectorCorrector {
         audits: Arc::new(Mutex::new(VecDeque::from_iter((0..4).map(|_| {
             Ok(AuditResult {
+                performed_directions: Vec::new(),
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(20),
@@ -1092,6 +1162,7 @@ async fn hidden_contingency_is_applied_and_persisted() {
         director: Arc::new(Mutex::new(VecDeque::from([Ok(hidden_contingency())]))),
         director_inputs: director_inputs.clone(),
         verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
+            performed_directions: Vec::new(),
             passed: true,
             review: "通过。".into(),
             elapsed_minutes: 20,
@@ -1154,6 +1225,7 @@ async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll()
     ]);
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
+        performed_directions: Vec::new(),
         requires_revision: false,
         review: "Director 事实本身越权。".into(),
         elapsed_minutes: Some(1),
@@ -1165,6 +1237,7 @@ async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll()
     }));
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
+            performed_directions: Vec::new(),
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -1172,6 +1245,7 @@ async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll()
         }));
     }
     audits.push_back(Ok(AuditResult {
+        performed_directions: Vec::new(),
         requires_revision: false,
         review: "第二个事实也非法。".into(),
         elapsed_minutes: Some(1),
@@ -1183,6 +1257,7 @@ async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll()
     }));
     for _ in 0..7 {
         audits.push_back(Ok(AuditResult {
+            performed_directions: Vec::new(),
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -1204,6 +1279,7 @@ async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll()
         ]))),
         director_inputs: director_inputs.clone(),
         verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
+            performed_directions: Vec::new(),
             passed: true,
             review: "通过。".into(),
             elapsed_minutes: 1,
@@ -1227,7 +1303,7 @@ async fn rejected_director_lane_is_regenerated_without_persisting_the_bad_roll()
         assert!(inputs[2].contains("第二轮非法事实"));
         assert!(inputs[2].contains("本轮仅重做：contingency"));
         assert!(inputs[2].contains("已保留 social lane 结果"));
-        assert!(inputs[2].contains("no_opportunity"));
+        assert!(inputs[2].contains("只输出 contingencies，不输出 version 或 social"));
     }
     let context = storage.load_context(&session.id).await.unwrap();
     assert_eq!(context.director_facts.len(), 1);
@@ -1255,6 +1331,7 @@ async fn failed_verification_gets_another_targeted_revision() {
     let histories = writer.histories.clone();
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
+        performed_directions: Vec::new(),
         requires_revision: true,
         review: "删除职责表达。".into(),
         elapsed_minutes: Some(4),
@@ -1262,6 +1339,7 @@ async fn failed_verification_gets_another_targeted_revision() {
     }));
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
+            performed_directions: Vec::new(),
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -1272,11 +1350,13 @@ async fn failed_verification_gets_another_targeted_revision() {
         audits: Arc::new(Mutex::new(audits)),
         verification: Arc::new(Mutex::new(VecDeque::from([
             Ok(VerificationResult {
+                performed_directions: Vec::new(),
                 passed: false,
                 review: "仍有一句职责残留。".into(),
                 elapsed_minutes: 6,
             }),
             Ok(VerificationResult {
+                performed_directions: Vec::new(),
                 passed: true,
                 review: "通过。".into(),
                 elapsed_minutes: 9,
@@ -1528,6 +1608,868 @@ async fn scene_supplies_context_canon_and_time_without_synthetic_turn() {
     assert!(context.transcript.is_empty());
 }
 
+fn facet_test_plan() -> nekos::facets::FacetPlan {
+    use nekos::facets::*;
+    FacetPlan {
+        status: FacetStatus::Ready,
+        focus_character: "香草".into(),
+        focus_reason: "current interaction".into(),
+        locked_facts: vec!["香草在场".into()],
+        directions: catalog()
+            .into_iter()
+            .filter(|d| d.character == "香草")
+            .map(|d| {
+                let active = d.id == "香草.curiosity" || d.id == "香草.personal_want";
+                FacetCandidate {
+                    id: d.id,
+                    rating: if active { 3 } else { 0 },
+                    goal: if active {
+                        "test purpose".into()
+                    } else {
+                        String::new()
+                    },
+                    need_stance: if active {
+                        "self stance".into()
+                    } else {
+                        String::new()
+                    },
+                    other_stance: if active {
+                        "other stance".into()
+                    } else {
+                        String::new()
+                    },
+                    action: if active {
+                        "test action".into()
+                    } else {
+                        String::new()
+                    },
+                    reason: "test".into(),
+                }
+            })
+            .collect(),
+    }
+}
+
+#[derive(Clone, Default)]
+struct FacetCorrector {
+    natural_performed: Vec<String>,
+    rejected: Arc<Mutex<usize>>,
+    reject_rounds: usize,
+    needs_repair: bool,
+    omit_performed: bool,
+    contingency_calls: Arc<Mutex<usize>>,
+    local_inputs: Arc<Mutex<Vec<String>>>,
+    verification_calls: Arc<Mutex<usize>>,
+}
+
+fn packet_in(text: &str) -> serde_json::Value {
+    text.lines()
+        .filter_map(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .find(|v| v.get("selected_direction").is_some() && v.get("observation_catalog").is_some())
+        .expect("selection packet missing")
+}
+
+#[allow(clippy::unused_async_trait_impl)] // Deterministic, no-I/O stand-in for async model calls.
+impl CorrectorClient for FacetCorrector {
+    fn model_name(&self) -> &'static str {
+        "fake-facet-corrector"
+    }
+    async fn audit(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<ModelOutput<AuditResult>> {
+        panic!("must use scoped audit")
+    }
+    async fn audit_scoped(
+        &self,
+        scope: nekos::model_client::CorrectorScope,
+        prefix: &str,
+        history: &str,
+        shared: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<ModelOutput<AuditResult>> {
+        let local = scope.lane.starts_with("audit:director_fulfillment:");
+        let mut value = AuditResult {
+            performed_directions: Vec::new(),
+            requires_revision: false,
+            review: "pass".into(),
+            elapsed_minutes: if scope.lane.contains("continuity_reality") {
+                Some(1)
+            } else {
+                None
+            },
+            director_rejections: Vec::new(),
+        };
+        if local {
+            value
+                .performed_directions
+                .clone_from(&self.natural_performed);
+            assert!(prefix.is_empty() && history.is_empty());
+            assert!(scope.authoritative_turn_ids.is_empty() && !scope.full_context);
+            assert!(!shared.contains("HISTORY_SENTINEL"));
+            self.local_inputs.lock().unwrap().push(shared.into());
+            if !shared.contains("## Provisional 人物方向选择包") {
+                return Ok(output(value));
+            }
+            let packet = packet_in(shared);
+            let mut count = self.rejected.lock().unwrap();
+            if *count < self.reject_rounds {
+                *count += 1;
+                value.requires_revision = true;
+                value.director_rejections.push(DirectorRejection {
+                    lane: DirectorLane::Social,
+                    decision_id: packet["decision_id"].as_str().unwrap().into(),
+                    reason: "purpose mismatch".into(),
+                });
+            } else {
+                value.requires_revision = self.needs_repair;
+                if !self.omit_performed {
+                    value
+                        .performed_directions
+                        .push(packet["selected_direction"].as_str().unwrap().into());
+                }
+            }
+        }
+        Ok(output(value))
+    }
+    async fn direct(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<ModelOutput<DirectorPlan>> {
+        *self.contingency_calls.lock().unwrap() += 1;
+        Ok(output(DirectorPlan::no_roll("no external variable")))
+    }
+    async fn verify(
+        &self,
+        _: &str,
+        _: &str,
+        shared: &str,
+        input: &str,
+        _: &str,
+    ) -> Result<ModelOutput<VerificationResult>> {
+        *self.verification_calls.lock().unwrap() += 1;
+        assert!(input.contains("performed_directions"));
+        let packet = packet_in(shared);
+        // Both selected and spontaneously realized eligible directions are reset by final verification.
+        let performed = packet["observation_catalog"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| {
+                matches!(
+                    v["id"].as_str(),
+                    Some("香草.curiosity" | "香草.personal_want" | "桂.own_enjoyment")
+                )
+            })
+            .map(|v| v["id"].as_str().unwrap().into())
+            .collect();
+        Ok(output(VerificationResult {
+            performed_directions: performed,
+            passed: true,
+            review: "pass".into(),
+            elapsed_minutes: 2,
+        }))
+    }
+}
+
+#[tokio::test]
+async fn interaction_is_selected_before_facets_and_committed_with_the_turn() {
+    use nekos::interactions::*;
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(1);
+    writer
+        .facet_plans
+        .lock()
+        .unwrap()
+        .push_back(facet_test_plan());
+    writer
+        .interaction_plans
+        .lock()
+        .unwrap()
+        .push_back(InteractionPlan {
+            mode: InteractionMode::Response,
+            focus_character: "香草".into(),
+            reason: "respond".into(),
+            response_anchor: "红豆和巧克力问香草".into(),
+            options: vec![InteractionOption {
+                kind: InteractionKind::Group,
+                targets: vec!["红豆".into(), "巧克力".into()],
+                basis: "direct question".into(),
+            }],
+        });
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer.clone(),
+        FacetCorrector::default(),
+        PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap(),
+    );
+    let turn = runtime
+        .run_turn(&session.id, "", Some("two-stage"))
+        .await
+        .unwrap();
+    assert_eq!(writer.interaction_inputs.lock().unwrap().len(), 1);
+    assert_eq!(writer.facet_inputs.lock().unwrap().len(), 1);
+    assert!(writer.facet_inputs.lock().unwrap()[0].contains("Runtime 已锁定互动指向"));
+    assert!(!writer.interaction_inputs.lock().unwrap()[0].contains("Writer 候选"));
+    let decisions = storage
+        .latest_director_decisions(&session.id)
+        .await
+        .unwrap();
+    let meta = decisions.iter().find_map(nekos::facets::metadata).unwrap();
+    let route = meta.interaction.as_ref().unwrap();
+    assert_eq!(route.selected.kind, InteractionKind::Group);
+    assert!(route.kind_roll.is_none() && route.target_roll.is_none());
+    let packet = nekos::facets::packet(
+        decisions
+            .iter()
+            .find(|d| nekos::facets::metadata(d).is_some())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        packet["selected_interaction"]["targets"],
+        serde_json::json!(["巧克力", "红豆"])
+    );
+    assert!(writer.writes.lock().unwrap()[0].contains("selected_interaction"));
+    let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    let index = |name: &str| stages.iter().position(|s| s.stage == name).unwrap();
+    assert!(index("director_interaction_1") < index("director_interaction_roll_1"));
+    assert!(index("director_interaction_roll_1") < index("director_facets_1"));
+    assert!(index("director_facets_1") < index("writer_draft"));
+    let fork = storage
+        .fork_before(&session.id, &turn.turn_id)
+        .await
+        .unwrap();
+    assert!(
+        storage
+            .latest_director_decisions(&fork.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn facet_cannot_change_interaction_focus_and_failure_keeps_no_canonical_route() {
+    use nekos::interactions::*;
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(1);
+    writer
+        .facet_plans
+        .lock()
+        .unwrap()
+        .push_back(facet_test_plan()); // 香草, not 红豆
+    writer
+        .interaction_plans
+        .lock()
+        .unwrap()
+        .push_back(InteractionPlan {
+            mode: InteractionMode::Initiative,
+            focus_character: "红豆".into(),
+            reason: "test".into(),
+            response_anchor: String::new(),
+            options: vec![InteractionOption {
+                kind: InteractionKind::Npc,
+                targets: vec!["椰子".into()],
+                basis: "current opportunity".into(),
+            }],
+        });
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer.clone(),
+        FacetCorrector::default(),
+        PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap(),
+    );
+    assert!(
+        runtime
+            .run_turn(&session.id, "", Some("wrong-focus"))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("changed locked interaction focus")
+    );
+    assert!(writer.writes.lock().unwrap().is_empty());
+    assert!(
+        storage
+            .latest_director_decisions(&session.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        storage
+            .load_context(&session.id)
+            .await
+            .unwrap()
+            .transcript
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn empty_input_continues_normal_pipeline_without_inventing_player_action() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(3);
+    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    for instructions in [
+        &config.writer.instructions,
+        &config.director.facet_instructions,
+        &config.corrector.instructions,
+    ] {
+        assert!(instructions.contains("用户输入可以为空"));
+        assert!(instructions.contains("不表示嘉祥沉默"));
+    }
+    assert!(
+        config
+            .corrector
+            .audits
+            .iter()
+            .find(|a| a.name == "director_fulfillment")
+            .unwrap()
+            .question
+            .contains("用户输入可以为空")
+    );
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer.clone(),
+        FacetCorrector::default(),
+        config,
+    );
+    let first = runtime
+        .run_turn(&session.id, "", Some("continue-1"))
+        .await
+        .unwrap();
+    let duplicate = runtime
+        .run_turn(&session.id, "", Some("continue-1"))
+        .await
+        .unwrap();
+    assert_eq!(first.turn_id, duplicate.turn_id);
+    let second = runtime
+        .run_turn(&session.id, "", Some("continue-2"))
+        .await
+        .unwrap();
+    assert_ne!(first.turn_id, second.turn_id);
+    assert_eq!(second.end_time, "2026-09-03T12:02:00+09:00");
+    let context = storage.load_context(&session.id).await.unwrap();
+    assert_eq!(context.transcript.len(), 2);
+    assert!(
+        context
+            .transcript
+            .iter()
+            .all(|e| e.turn.user_input.is_empty())
+    );
+    for input in writer.writes.lock().unwrap().iter() {
+        assert!(input.contains("## 本轮用户输入\n\n\n\n## 任务"));
+        assert!(!input.contains(":continue"));
+    }
+    assert_eq!(writer.interaction_inputs.lock().unwrap().len(), 2);
+    assert!(writer.facet_inputs.lock().unwrap().is_empty()); // no opportunity skips stage two
+    runtime
+        .run_turn(&session.id, "嘉祥：*沉默*", Some("explicit-silence"))
+        .await
+        .unwrap();
+    assert_eq!(
+        storage
+            .load_context(&session.id)
+            .await
+            .unwrap()
+            .transcript
+            .last()
+            .unwrap()
+            .turn
+            .user_input,
+        "嘉祥：*沉默*"
+    );
+}
+
+#[tokio::test]
+async fn observation_decay_without_focus_is_once_per_turn_and_branch_local() {
+    let (dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(11);
+    writer
+        .facet_plans
+        .lock()
+        .unwrap()
+        .extend((0..8).map(|_| facet_test_plan()));
+    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    assert_eq!(config.director.facet_compensation_cap, 7);
+    let accumulating = Orchestrator::new(
+        storage.clone(),
+        writer.clone(),
+        FacetCorrector {
+            omit_performed: true,
+            ..Default::default()
+        },
+        config.clone(),
+    );
+    for _ in 0..8 {
+        accumulating
+            .run_turn(&session.id, "opportunity", None)
+            .await
+            .unwrap();
+    }
+    let before = storage.get_session(&session.id).await.unwrap().last_turn_id;
+    assert_eq!(
+        storage.facet_misses(before.clone()).await.unwrap()["香草.curiosity"],
+        7
+    );
+    let observing = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FacetCorrector {
+            natural_performed: vec!["香草.curiosity".into(), "香草.curiosity".into()],
+            ..Default::default()
+        },
+        config,
+    );
+    let mut first = None;
+    for expected in [3, 1, 0] {
+        let turn = observing
+            .run_turn(&session.id, "observe", None)
+            .await
+            .unwrap();
+        first.get_or_insert(turn.turn_id.clone());
+        let state = storage.facet_misses(Some(turn.turn_id)).await.unwrap();
+        assert_eq!(state["香草.curiosity"], expected);
+        assert_eq!(state["香草.personal_want"], 7);
+    }
+    let fork = storage
+        .fork_before(&session.id, &first.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(fork.last_turn_id, before);
+    assert_eq!(
+        storage.facet_misses(fork.last_turn_id).await.unwrap()["香草.curiosity"],
+        7
+    );
+    let reopened = Storage::open(dir.path().join("world.sqlite3"))
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened
+            .facet_misses(
+                reopened
+                    .get_session(&session.id)
+                    .await
+                    .unwrap()
+                    .last_turn_id
+            )
+            .await
+            .unwrap()["香草.curiosity"],
+        0
+    );
+}
+
+#[tokio::test]
+async fn invalid_facet_content_is_recorded_before_failure_without_committing() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(1);
+    let mut plan = facet_test_plan();
+    let bad = plan.directions.iter_mut().find(|d| d.rating > 0).unwrap();
+    bad.action.clear();
+    writer.facet_plans.lock().unwrap().push_back(plan);
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FacetCorrector::default(),
+        PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap(),
+    );
+    let error = runtime
+        .run_turn(&session.id, "test", Some("bad-facet"))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("action_empty=true"));
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    let stages = storage.stages(&attempts[0].id).await.unwrap();
+    let stage = stages
+        .iter()
+        .find(|s| s.stage == "director_facets_1")
+        .unwrap();
+    let recorded: nekos::facets::FacetPlan = serde_json::from_str(&stage.output).unwrap();
+    assert!(
+        recorded
+            .directions
+            .iter()
+            .any(|d| d.rating > 0 && d.action.is_empty())
+    );
+    let context = storage.load_context(&session.id).await.unwrap();
+    assert!(context.transcript.is_empty());
+    assert!(context.director_facts.is_empty());
+}
+
+#[tokio::test]
+async fn natural_nonfocus_and_no_opportunity_observations_are_atomic_and_branch_local() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(3);
+    writer
+        .facet_plans
+        .lock()
+        .unwrap()
+        .push_back(facet_test_plan());
+    let first_runtime = Orchestrator::new(
+        storage.clone(),
+        writer.clone(),
+        FacetCorrector {
+            natural_performed: vec!["巧克力.cat_play".into()],
+            ..Default::default()
+        },
+        PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap(),
+    );
+    let first = first_runtime
+        .run_turn(&session.id, "first", Some("obs-first"))
+        .await
+        .unwrap();
+    let state = storage
+        .facet_misses(Some(first.turn_id.clone()))
+        .await
+        .unwrap();
+    assert_eq!(state["巧克力.cat_play"], 0);
+    assert!(!state.contains_key("巧克力.cat_food"));
+    let missed = state
+        .iter()
+        .find(|(_, count)| **count == 1)
+        .unwrap()
+        .0
+        .clone();
+    writer.drafts.lock().unwrap()[0] = Ok(draft(1, "香草：我想再休息一会儿。巧克力：来玩吧！"));
+    let local_corrector = FacetCorrector {
+        natural_performed: vec![missed.clone()],
+        ..Default::default()
+    };
+    let captured = local_corrector.local_inputs.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer.clone(),
+        local_corrector,
+        PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap(),
+    );
+    // No new facet plan: observations must still persist and reset an old miss.
+    let second = runtime
+        .run_turn(&session.id, "second", Some("obs-second"))
+        .await
+        .unwrap();
+    let after = storage
+        .facet_misses(Some(second.turn_id.clone()))
+        .await
+        .unwrap();
+    assert_eq!(after[&missed], 0);
+    assert!(captured.lock().unwrap()[0].contains("香草.personal_want"));
+    assert!(
+        storage
+            .latest_director_decisions(&session.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let fork = storage
+        .fork_before(&session.id, &second.turn_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        storage
+            .facet_misses(fork.last_turn_id.clone())
+            .await
+            .unwrap(),
+        state
+    );
+    // Invalid observation IDs fail before atomic commit, even without a selected direction.
+    let invalid = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FacetCorrector {
+            natural_performed: vec!["unknown.direction".into()],
+            ..Default::default()
+        },
+        PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap(),
+    );
+    assert!(
+        invalid
+            .run_turn(&fork.id, "invalid", Some("obs-invalid"))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        storage.get_session(&fork.id).await.unwrap().last_turn_id,
+        fork.last_turn_id
+    );
+    assert_eq!(
+        storage.facet_misses(fork.last_turn_id).await.unwrap(),
+        state
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn facets_full_pipeline_commits_only_ancestors_and_short_audit_inputs() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "HISTORY_SENTINEL", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(4);
+    writer.facet_plans.lock().unwrap().extend([
+        facet_test_plan(),
+        facet_test_plan(),
+        facet_test_plan(),
+    ]);
+    let captured = writer.facet_inputs.clone();
+    let corrector = FacetCorrector::default();
+    let local = corrector.local_inputs.clone();
+    let calls = corrector.contingency_calls.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer.clone(),
+        corrector,
+        PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap(),
+    );
+    let first = runtime
+        .run_turn(&session.id, "CURRENT_SENTINEL", Some("facet-first"))
+        .await
+        .unwrap();
+    let first_state = storage
+        .facet_misses(Some(first.turn_id.clone()))
+        .await
+        .unwrap();
+    assert_eq!(first_state.values().filter(|v| **v == 1).count(), 1);
+    let second = runtime
+        .run_turn(&session.id, "second", Some("facet-second"))
+        .await
+        .unwrap();
+    let fork = storage
+        .fork_before(&session.id, &second.turn_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        storage
+            .facet_misses(fork.last_turn_id.clone())
+            .await
+            .unwrap(),
+        first_state
+    );
+    runtime
+        .run_turn(&fork.id, "branch", Some("facet-branch"))
+        .await
+        .unwrap();
+    assert_eq!(captured.lock().unwrap().len(), 3);
+    assert!(captured.lock().unwrap()[0].contains("CURRENT_SENTINEL"));
+    assert!(!captured.lock().unwrap()[0].contains("Writer 候选"));
+    assert_eq!(*calls.lock().unwrap(), 3);
+    assert_eq!(local.lock().unwrap().len(), 3);
+    assert_eq!(writer.writes.lock().unwrap().len(), 3); // No unconditional revision for a pre-injected facet.
+    assert!(
+        writer
+            .writes
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|s| !s.contains("observation_catalog"))
+    );
+    let decisions = storage.latest_director_decisions(&fork.id).await.unwrap();
+    let m = nekos::facets::metadata(&decisions[0]).unwrap();
+    for w in &m.weights {
+        assert_eq!(w.misses_before, first_state[&w.id]);
+    }
+    assert!(m.performed_directions.contains(&m.selected.id));
+    let stages = storage
+        .stages(&storage.attempts(&fork.id).await.unwrap()[0].id)
+        .await
+        .unwrap();
+    assert!(stages.iter().any(|s| s.stage == "director_facets_1"));
+    assert_eq!(
+        stages
+            .iter()
+            .filter(|s| s.stage.starts_with("audit_"))
+            .count(),
+        7
+    );
+    let previous = storage
+        .facet_misses(storage.get_session(&fork.id).await.unwrap().last_turn_id)
+        .await
+        .unwrap();
+    runtime
+        .run_turn(&fork.id, "no opportunity", Some("facet-none"))
+        .await
+        .unwrap();
+    assert!(
+        storage
+            .latest_director_decisions(&fork.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        storage
+            .facet_misses(storage.get_session(&fork.id).await.unwrap().last_turn_id)
+            .await
+            .unwrap(),
+        previous
+    );
+}
+
+#[tokio::test]
+async fn facet_rejection_replans_only_social_then_verification_accounts_natural_performance() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "巧克力：一起玩吧！")),
+        Ok(draft(1, "桂：我也想尝尝这杯红茶。")),
+    ]);
+    writer
+        .facet_plans
+        .lock()
+        .unwrap()
+        .extend([facet_test_plan(), facet_test_plan()]);
+    let planning = writer.facet_inputs.clone();
+    let corrector = FacetCorrector {
+        natural_performed: vec!["巧克力.cat_play".into()],
+        reject_rounds: 1,
+        needs_repair: true,
+        ..Default::default()
+    };
+    let calls = corrector.contingency_calls.clone();
+    let verifies = corrector.verification_calls.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        corrector,
+        PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap(),
+    );
+    runtime
+        .run_turn(&session.id, "hello", Some("facet-retry"))
+        .await
+        .unwrap();
+    assert_eq!(*calls.lock().unwrap(), 1);
+    assert_eq!(*verifies.lock().unwrap(), 1);
+    assert_eq!(planning.lock().unwrap().len(), 2);
+    assert!(planning.lock().unwrap()[1].contains("purpose mismatch"));
+    assert!(!planning.lock().unwrap()[1].contains("Writer 候选"));
+    let decisions = storage
+        .latest_director_decisions(&session.id)
+        .await
+        .unwrap();
+    assert_eq!(decisions.len(), 1);
+    let m = nekos::facets::metadata(&decisions[0]).unwrap();
+    assert_eq!(m.performed_directions.len(), 3);
+    assert!(m.performed_directions.contains(&"桂.own_enjoyment".into()));
+    assert!(!m.performed_directions.contains(&"巧克力.cat_play".into()));
+    let observed = storage
+        .latest_facet_observations(&session.id)
+        .await
+        .unwrap();
+    assert!(observed.contains(&"桂.own_enjoyment".into()));
+    assert!(!observed.contains(&"巧克力.cat_play".into()));
+    assert!(m.misses_after.values().all(|v| *v == 0));
+}
+
+#[tokio::test]
+async fn rejected_facets_fail_but_unadopted_facets_commit_compensation() {
+    for reject_all in [true, false] {
+        let (_dir, storage) = database().await;
+        let session = storage
+            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .await
+            .unwrap();
+        let writer = FakeWriter::successful(1);
+        writer.facet_plans.lock().unwrap().extend([
+            facet_test_plan(),
+            facet_test_plan(),
+            facet_test_plan(),
+        ]);
+        let corrector = FacetCorrector {
+            reject_rounds: if reject_all { 3 } else { 0 },
+            omit_performed: !reject_all,
+            ..Default::default()
+        };
+        let calls = corrector.contingency_calls.clone();
+        let runtime = Orchestrator::new(
+            storage.clone(),
+            writer,
+            corrector,
+            PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap(),
+        );
+        let result = runtime
+            .run_turn(&session.id, "hello", Some("facet-fail"))
+            .await;
+        assert_eq!(result.is_err(), reject_all);
+        assert_eq!(*calls.lock().unwrap(), 1);
+        if !reject_all {
+            let decisions = storage
+                .latest_director_decisions(&session.id)
+                .await
+                .unwrap();
+            assert_eq!(decisions.len(), 1);
+            let m = nekos::facets::metadata(&decisions[0]).unwrap();
+            assert!(m.performed_directions.is_empty());
+            assert_eq!(m.misses_after[&m.selected.id], 1);
+            assert!(decisions[0].selected_fact.is_none());
+            let context = storage.load_context(&session.id).await.unwrap();
+            assert_eq!(context.transcript.len(), 1);
+            assert!(context.director_facts.is_empty());
+            assert_eq!(
+                storage
+                    .facet_misses(context.session.last_turn_id)
+                    .await
+                    .unwrap()[&m.selected.id],
+                1
+            );
+            continue;
+        }
+        assert!(
+            storage
+                .latest_director_decisions(&session.id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let context = storage.load_context(&session.id).await.unwrap();
+        assert!(context.transcript.is_empty());
+        assert!(
+            storage
+                .facet_misses(context.session.last_turn_id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
 #[test]
 fn production_director_v2_config_loads_with_valid_priors() {
     let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
@@ -1541,7 +2483,13 @@ fn production_director_v2_config_loads_with_valid_priors() {
             + config.director.group_weight,
         100
     );
-    assert!(config.director.instructions.contains("NPC→NPC"));
+    assert!(
+        config
+            .director
+            .instructions
+            .contains("Contingency Director")
+    );
+    assert!(config.director.facet_instructions.contains("时序补偿"));
     assert!(
         config.corrector.audits[0]
             .question

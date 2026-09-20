@@ -28,5 +28,7 @@
 - 没有必须修复的问题时，`outcome` 使用 `pass`，`content` 以“通过。”开头，不附带修改建议。
 - 存在问题时，`outcome` 使用 `revise`，`content` 以“需要修复。”开头，按影响由高到低给出范围明确的修复项，并说明未涉及部分保持不变。
 - `content` 只写自然语言审校意见，不输出修改后正文、续写、评分表、JSON、YAML 或思维过程。
-- 执行 `continuity_reality` 专项时，`elapsed_minutes` 必须是一般情况下自然完成候选全部显式与隐含过程所需的单一墙钟分钟整数；其他专项的 `elapsed_minutes` 必须是 `null`。
+- 执行 `continuity_reality` 专项时，`elapsed_minutes` 必须是一般情况下自然完成候选全部显式与隐含过程所需的单一墙钟分钟整数；其他专项不输出此字段，由运行时补 null。
+- `performed_directions` 仅由人物方向目的落实专项和终验按 observation_catalog 识别实际表现，覆盖非焦点人物；没有选中方向也照常观察。其它专项不输出此字段，由运行时补空数组。response_selection_drift 同样不输出 director_rejections。
+- 输出字段以本次 JSON schema 为准。不同后端的 outcome/content 或 requires_revision/review 表示同一判断与审查意见，不同时输出两组。
 - 执行终验时，`elapsed_minutes` 必须是按同一标准重新核定修订稿所得的单一墙钟分钟整数，无论 `outcome` 是 `pass` 还是 `revise` 都要返回。
