@@ -1,10 +1,7 @@
 use nekos::{
     codex_app_server::CodexAppServerClient,
     model_client::{CorrectorClient, CorrectorScope},
-    runtime_types::{
-        DirectorDecision, DirectorKind, DirectorOutcome, DirectorResolution, DirectorResult,
-        DirectorVisibility, GenerationAttempt, PendingTurn, TurnDraft, Usage, WriterContent,
-    },
+    runtime_types::{GenerationAttempt, PendingTurn, TurnDraft, Usage, WriterContent},
     storage::Storage,
 };
 
@@ -77,35 +74,6 @@ async fn rolling_cost_metrics_survive_reload_and_ignore_cache_eviction() {
     assert_eq!(fresh.seed_input_chars, 0);
 }
 
-fn hidden_director_decision(session_id: &str) -> DirectorDecision {
-    DirectorDecision {
-        id: "director-hidden".into(),
-        session_id: session_id.into(),
-        request_id: "request#director:contingency:stock".into(),
-        attempt_id: "commit-attempt".into(),
-        linked_turn_id: None,
-        result: DirectorResult {
-            outcome: DirectorOutcome::Roll,
-            kind: DirectorKind::HiddenFact,
-            resolution: DirectorResolution::WeightedChoice,
-            question: "今天的库存是什么？".into(),
-            surface_fact: "尚未查看库存。".into(),
-            reveal_condition: "进入商店时".into(),
-            visibility: DirectorVisibility::HiddenUntilReveal,
-            known_by: vec!["店员".into()],
-            policy_basis: vec!["库存不受玩家控制。".into()],
-            reason: "固定隐藏库存。".into(),
-            options: Vec::new(),
-            permutation_items: Vec::new(),
-            permutation_length: 0,
-            social_metadata: None,
-        },
-        raw_roll: Some(17),
-        selected_option_id: Some("in_stock".into()),
-        selected_fact: Some("今天有货。".into()),
-    }
-}
-
 #[tokio::test]
 async fn resumes_lane_uses_cache_and_isolates_other_lanes() {
     let temp = tempfile::tempdir().unwrap();
@@ -120,7 +88,6 @@ async fn resumes_lane_uses_cache_and_isolates_other_lanes() {
         "gpt-5.6-sol".into(),
         "medium".into(),
         "base".into(),
-        "director".into(),
     )
     .unwrap();
     let first = client
@@ -188,7 +155,6 @@ async fn fingerprint_change_cold_starts_without_fork() {
         "gpt-5.6-sol".into(),
         "medium".into(),
         "base".into(),
-        "director".into(),
     )
     .unwrap();
     let first = client
@@ -237,7 +203,6 @@ async fn a_new_session_never_reuses_the_parent_sessions_thread() {
         "gpt-5.6-sol".into(),
         "medium".into(),
         "base".into(),
-        "director".into(),
     )
     .unwrap();
     let parent_output = client
@@ -282,7 +247,6 @@ async fn eof_restarts_and_invalidates_the_ambiguous_attempt() {
         "gpt-5.6-sol".into(),
         "medium".into(),
         "base".into(),
-        "director".into(),
     )
     .unwrap();
     let failed = client
@@ -383,7 +347,6 @@ async fn committed_attempt_syncs_a_canonical_marker() {
         "gpt-5.6-sol".into(),
         "medium".into(),
         "base".into(),
-        "director".into(),
     )
     .unwrap();
     client
@@ -399,8 +362,6 @@ async fn committed_attempt_syncs_a_canonical_marker() {
         .unwrap();
     storage
         .commit_turn(PendingTurn {
-            observed_misses_after: None,
-            performed_directions: Vec::new(),
             turn_id: "turn-final".into(),
             request_id: "request".into(),
             session_id: session.id.clone(),
@@ -418,7 +379,6 @@ async fn committed_attempt_syncs_a_canonical_marker() {
             writer_model: "fake".into(),
             writer_response: WriterContent::model_text("final narrative"),
             context_revision: 0,
-            director_decisions: vec![hidden_director_decision(&session.id)],
         })
         .await
         .unwrap();
@@ -436,9 +396,7 @@ async fn committed_attempt_syncs_a_canonical_marker() {
     let marker = storage.canonical_turn_marker("turn-final").await.unwrap();
     assert!(marker.contains("audit reviews for this turn are revision-process records only"));
     assert!(marker.contains("issues resolved in FINAL must not be treated as defects"));
-    assert!(marker.contains("DIRECTOR_DECISIONS"));
-    assert!(marker.contains("今天有货。"));
-    assert!(marker.contains("hidden_until_reveal"));
+    assert!(!marker.contains("DIRECTOR_DECISIONS"));
 }
 
 #[tokio::test]
@@ -456,7 +414,6 @@ async fn live_codex_two_turn_cache_invalidation_and_cold_session() {
         std::env::var("NEKOS_CORRECTOR_MODEL").unwrap_or_else(|_| "gpt-5.6-sol".into()),
         "medium".into(),
         "Return only JSON matching the supplied output schema. Never use tools.".into(),
-        "Never use tools.".into(),
     )
     .unwrap();
     let first = client

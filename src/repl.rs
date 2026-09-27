@@ -32,7 +32,6 @@ enum Command {
     DebugHistory,
     DebugAttempts,
     DebugAttempt(Option<String>),
-    DebugDirector,
     CanonShow,
     CanonLoad(PathBuf),
     CanonSet(String),
@@ -54,7 +53,6 @@ impl Command {
             ":debug history" => Self::DebugHistory,
             ":debug attempts" => Self::DebugAttempts,
             ":debug attempt" => Self::DebugAttempt(None),
-            ":debug director" => Self::DebugDirector,
             ":canon" => Self::CanonShow,
             _ => Self::parse_with_argument(input),
         }
@@ -171,7 +169,7 @@ impl<C: CorrectorClient> Repl<'_, C> {
             None => println!("No sessions yet. Use :new to create one."),
         }
         println!(
-            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :debug director, :canon [text], :canon load <path>, :quit"
+            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
         );
     }
 
@@ -191,7 +189,6 @@ impl<C: CorrectorClient> Repl<'_, C> {
             Command::DebugHistory => self.debug_history().await?,
             Command::DebugAttempts => self.debug_attempts().await?,
             Command::DebugAttempt(selector) => self.debug_attempt(selector.as_deref()).await?,
-            Command::DebugDirector => self.debug_director().await?,
             Command::CanonShow => self.show_canon().await?,
             Command::CanonLoad(path) => self.load_canon(&path).await?,
             Command::CanonSet(canon) => self.set_canon(&canon).await?,
@@ -403,15 +400,14 @@ impl<C: CorrectorClient> Repl<'_, C> {
                 .map_or("-", short_id)
         );
         println!(
-            "context: canon={} chars, scene={} chars, transcript={} chars, director_facts={}",
+            "context: canon={} chars, scene={} chars, transcript={} chars",
             context.character_canon.chars().count(),
             context.scene_context.chars().count(),
             context
                 .transcript
                 .iter()
                 .map(|entry| entry.turn.user_input.chars().count() + entry.narrative.chars().count())
-                .sum::<usize>(),
-            context.director_facts.len()
+                .sum::<usize>()
         );
         Ok(())
     }
@@ -423,31 +419,6 @@ impl<C: CorrectorClient> Repl<'_, C> {
             empty_label(&context.character_canon)
         );
         println!("\n[scene context]\n{}", empty_label(&context.scene_context));
-        println!("\n[director facts]");
-        if context.director_facts.is_empty() {
-            println!("(none)");
-        }
-        for fact in &context.director_facts {
-            println!(
-                "{} kind={:?} visibility={:?} question={} fact={} reveal={}",
-                fact.decision_id,
-                fact.kind,
-                fact.visibility,
-                fact.question,
-                fact.fact,
-                empty_label(&fact.reveal_condition)
-            );
-        }
-        println!("\n[transcript]");
-        for entry in context.transcript {
-            println!(
-                "\n[{} · {}]\nuser: {}\nscene: {}",
-                short_id(&entry.turn.id),
-                entry.turn.end_time,
-                entry.turn.user_input,
-                entry.narrative
-            );
-        }
         Ok(())
     }
 
@@ -555,159 +526,6 @@ impl<C: CorrectorClient> Repl<'_, C> {
         );
         for stage in &stages {
             print_stage_detail(stage);
-        }
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_lines)]
-    async fn debug_director(&self) -> Result<()> {
-        let session_id = self.current_session_id()?;
-        let observed = self
-            .runtime
-            .storage()
-            .latest_facet_observations(session_id)
-            .await?;
-        println!("observed_directions={observed:?}");
-        let decisions = self
-            .runtime
-            .storage()
-            .latest_director_decisions(session_id)
-            .await?;
-        if decisions.is_empty() {
-            println!("(no director decisions)");
-            return Ok(());
-        }
-        println!(
-            "linked_turn={} decisions={}",
-            decisions[0].linked_turn_id.as_deref().unwrap_or("-"),
-            decisions.len()
-        );
-        for (index, decision) in decisions.iter().enumerate() {
-            println!(
-                "\n[{}] decision={} lane={} outcome={:?} resolution={:?}",
-                index + 1,
-                decision.id,
-                if decision.result.social_metadata.is_some() {
-                    "social"
-                } else {
-                    "contingency"
-                },
-                decision.result.outcome,
-                decision.result.resolution
-            );
-            println!(
-                "kind={:?}\nquestion={}\nreason={}\nvisibility={:?}\nknown_by={}\nreveal_condition={}",
-                decision.result.kind,
-                empty_label(&decision.result.question),
-                empty_label(&decision.result.reason),
-                decision.result.visibility,
-                if decision.result.known_by.is_empty() {
-                    "-".to_owned()
-                } else {
-                    decision.result.known_by.join(",")
-                },
-                empty_label(&decision.result.reveal_condition)
-            );
-            for option in &decision.result.options {
-                let selected = decision.selected_option_id.as_deref() == Some(option.id.as_str());
-                println!(
-                    "{}option={} weight={} family={:?} fact={}",
-                    if selected { "* " } else { "  " },
-                    option.id,
-                    option.weight,
-                    option.family,
-                    option.fact
-                );
-            }
-            for item in &decision.result.permutation_items {
-                let selected = decision
-                    .selected_option_id
-                    .as_deref()
-                    .is_some_and(|ids| ids.split(',').any(|id| id == item.id));
-                println!(
-                    "{}item={} fact={}",
-                    if selected { "* " } else { "  " },
-                    item.id,
-                    item.fact
-                );
-            }
-            println!(
-                "selection raw_roll={} selected={} fact={}",
-                decision
-                    .raw_roll
-                    .map_or_else(|| "-".to_owned(), |roll| roll.to_string()),
-                decision.selected_option_id.as_deref().unwrap_or("-"),
-                decision.selected_fact.as_deref().unwrap_or("-")
-            );
-            if let Some(metadata) = &decision.result.social_metadata {
-                if let Some(facet) = &metadata.facet {
-                    if let Some(route) = &facet.interaction {
-                        println!(
-                            "interaction mode={:?} focus={} kind={:?} targets={:?}\nresponse_anchor={}\nbasis={}\nkind_roll={:?} available_kinds={:?} target_roll={:?} available_options={:?}",
-                            route.plan.mode,
-                            route.plan.focus_character,
-                            route.selected.kind,
-                            route.selected.targets,
-                            route.plan.response_anchor,
-                            route.selected.basis,
-                            route.kind_roll,
-                            route.available_kinds,
-                            route.target_roll,
-                            route.available_option_indices
-                        );
-                    }
-                    println!(
-                        "facet_adoption={}",
-                        if facet.performed_directions.contains(&facet.selected.id) {
-                            "performed"
-                        } else {
-                            "not_observed"
-                        }
-                    );
-                    println!(
-                        "facet focus={} selected={} goal={} action={} raw={}/{} performed={:?}",
-                        facet.plan.focus_character,
-                        facet.selected.id,
-                        facet.selected.goal,
-                        facet.selected.action,
-                        facet.raw_roll,
-                        facet.total_weight,
-                        facet.performed_directions
-                    );
-                    for weight in &facet.weights {
-                        println!(
-                            "  {} rating={} base={} misses={}→{} weight={}",
-                            weight.id,
-                            weight.rating,
-                            weight.base_weight,
-                            weight.misses_before,
-                            facet
-                                .misses_after
-                                .get(&weight.id)
-                                .copied()
-                                .unwrap_or(weight.misses_before),
-                            weight.effective_weight
-                        );
-                    }
-                    continue;
-                }
-                println!(
-                    "social_status={:?} hazard={}→{} selected_beat={}",
-                    metadata.proposal_status,
-                    metadata.hazard_before,
-                    metadata.hazard_after,
-                    metadata
-                        .selected_beat
-                        .as_ref()
-                        .map_or("-", |beat| beat.id.as_str())
-                );
-                for step in &metadata.roll_trace {
-                    println!(
-                        "  roll stage={} available={:?} weights={:?} raw={} selected={}",
-                        step.stage, step.available, step.weights, step.raw_roll, step.selected
-                    );
-                }
-            }
         }
         Ok(())
     }

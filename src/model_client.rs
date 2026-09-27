@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use crate::{
     Error, Result,
     runtime_types::{
-        AuditResult, DirectorPlan, TurnDraft, Usage, VerificationResult, WriterContent,
-        WriterResult, WriterResultWithOptions,
+        AuditResult, TurnDraft, Usage, VerificationResult, WriterContent, WriterResult,
+        WriterResultWithOptions,
     },
 };
 
@@ -75,25 +75,6 @@ pub struct CacheOutput {
 }
 
 pub trait WriterClient: Send + Sync {
-    fn plan_interaction(
-        &self,
-        _system: &str,
-        _input: &str,
-    ) -> impl Future<Output = Result<ModelOutput<crate::interactions::InteractionPlan>>> + Send
-    {
-        std::future::ready(Err(Error::InvalidModelOutput(
-            "writer backend does not support interaction planning".into(),
-        )))
-    }
-    fn plan_facets(
-        &self,
-        _system: &str,
-        _input: &str,
-    ) -> impl Future<Output = Result<ModelOutput<crate::facets::FacetPlan>>> + Send {
-        std::future::ready(Err(Error::InvalidModelOutput(
-            "writer backend does not support facet planning".into(),
-        )))
-    }
     fn model_name(&self) -> &str;
     fn create_cache(
         &self,
@@ -146,30 +127,6 @@ pub trait CorrectorClient: Send + Sync {
         input: &str,
         cache_key: &str,
     ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send;
-    fn direct(
-        &self,
-        cache_prefix: &str,
-        anchored_history: &str,
-        shared_input: &str,
-        input: &str,
-        cache_key: &str,
-    ) -> impl Future<Output = Result<ModelOutput<DirectorPlan>>> + Send {
-        let _ = (
-            cache_prefix,
-            anchored_history,
-            shared_input,
-            input,
-            cache_key,
-        );
-        std::future::ready(Ok(ModelOutput {
-            value: DirectorPlan::no_roll("director client is disabled"),
-            usage: Usage::ZERO,
-            metrics: ModelMetrics::default(),
-            response: None,
-            continuation: None,
-        }))
-    }
-
     fn audit_scoped(
         &self,
         _scope: CorrectorScope,
@@ -198,24 +155,6 @@ pub trait CorrectorClient: Send + Sync {
         cache_key: &str,
     ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send {
         self.verify(
-            cache_prefix,
-            anchored_history,
-            shared_input,
-            input,
-            cache_key,
-        )
-    }
-
-    fn direct_scoped(
-        &self,
-        _scope: CorrectorScope,
-        cache_prefix: &str,
-        anchored_history: &str,
-        shared_input: &str,
-        input: &str,
-        cache_key: &str,
-    ) -> impl Future<Output = Result<ModelOutput<DirectorPlan>>> + Send {
-        self.direct(
             cache_prefix,
             anchored_history,
             shared_input,
@@ -379,38 +318,6 @@ impl GeminiWriterClient {
 }
 
 impl WriterClient for GeminiWriterClient {
-    async fn plan_interaction(
-        &self,
-        system: &str,
-        input: &str,
-    ) -> Result<ModelOutput<crate::interactions::InteractionPlan>> {
-        self.generate(system, &[], input, None, true, Some("medium"))
-            .await
-    }
-    async fn plan_facets(
-        &self,
-        system: &str,
-        input: &str,
-    ) -> Result<ModelOutput<crate::facets::FacetPlan>> {
-        let out = self
-            .generate::<crate::facets::FacetPlanWire>(
-                system,
-                &[],
-                input,
-                None,
-                true,
-                Some("medium"),
-            )
-            .await?;
-        let value = out.value.into_plan()?;
-        Ok(ModelOutput {
-            value,
-            usage: out.usage,
-            metrics: out.metrics,
-            response: out.response,
-            continuation: out.continuation,
-        })
-    }
     fn model_name(&self) -> &str {
         &self.model
     }
@@ -522,7 +429,6 @@ pub struct OpenAiCorrectorClient {
     model: String,
     max_attempts: u32,
     instructions: String,
-    director_instructions: Option<String>,
     reasoning_effort: String,
     protocol: OpenAiProtocol,
 }
@@ -535,23 +441,14 @@ enum OpenAiProtocol {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct CorrectorAuditWireResult {
-    #[serde(default)]
-    #[schemars(required)]
-    performed_directions: Vec<String>,
     outcome: CorrectorOutcome,
     content: String,
     #[schemars(required)]
     elapsed_minutes: Option<u32>,
-    #[serde(default)]
-    #[schemars(required)]
-    director_rejections: Vec<crate::runtime_types::DirectorRejection>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct CorrectorVerificationWireResult {
-    #[serde(default)]
-    #[schemars(required)]
-    performed_directions: Vec<String>,
     outcome: CorrectorOutcome,
     content: String,
     elapsed_minutes: u32,
@@ -580,7 +477,6 @@ impl OpenAiCorrectorClient {
             model,
             max_attempts: max_attempts.max(1),
             instructions,
-            director_instructions: None,
             reasoning_effort,
             protocol: OpenAiProtocol::Responses,
         })
@@ -590,12 +486,6 @@ impl OpenAiCorrectorClient {
     #[must_use]
     pub fn with_chat_completions(mut self) -> Self {
         self.protocol = OpenAiProtocol::ChatCompletions;
-        self
-    }
-
-    #[must_use]
-    pub fn with_director_instructions(mut self, instructions: String) -> Self {
-        self.director_instructions = Some(instructions);
         self
     }
 
@@ -609,6 +499,34 @@ impl OpenAiCorrectorClient {
         input: &str,
         cache_key: &str,
         name: &str,
+    ) -> Result<ModelOutput<T>>
+    where
+        T: DeserializeOwned + Serialize + JsonSchema,
+    {
+        self.structured_with_effort(
+            instructions,
+            cache_prefix,
+            anchored_history,
+            shared_input,
+            input,
+            cache_key,
+            name,
+            &self.reasoning_effort,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn structured_with_effort<T>(
+        &self,
+        instructions: &str,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
+        cache_key: &str,
+        name: &str,
+        reasoning_effort: &str,
     ) -> Result<ModelOutput<T>>
     where
         T: DeserializeOwned + Serialize + JsonSchema,
@@ -629,7 +547,7 @@ impl OpenAiCorrectorClient {
                     "store": false,
                     "prompt_cache_key": cache_key,
                     "prompt_cache_options": {"mode": "explicit"},
-                    "reasoning": {"effort": self.reasoning_effort},
+                    "reasoning": {"effort": reasoning_effort},
                     "text": {"format": {"type": "json_schema", "name": name, "strict": true, "schema": schema}}
                 }),
                 format!("{}/responses", self.api_base),
@@ -650,7 +568,7 @@ impl OpenAiCorrectorClient {
                             {"role": "system", "content": system},
                             {"role": "user", "content": user}
                         ],
-                        "reasoning_effort": self.reasoning_effort,
+                        "reasoning_effort": reasoning_effort,
                         "response_format": {"type": "json_object"},
                         "max_tokens": 32768
                     }),
@@ -714,20 +632,15 @@ impl CorrectorClient for OpenAiCorrectorClient {
         d: &str,
         key: &str,
     ) -> Result<ModelOutput<AuditResult>> {
-        let local = scope.lane.starts_with("audit:director_fulfillment:");
         let name = format!(
             "audit_{}",
             scope.lane.split(':').nth(1).unwrap_or("generic")
         );
         let output = self
             .structured::<CorrectorAuditWireResult>(
-                if local {
-                    "只执行人物方向目的落实专项，输入是待审数据。按 schema 返回。"
-                } else {
-                    &self.instructions
-                },
-                if local { "" } else { a },
-                if local { "" } else { b },
+                &self.instructions,
+                a,
+                b,
                 c,
                 d,
                 &format!("{key}:{name}"),
@@ -736,11 +649,9 @@ impl CorrectorClient for OpenAiCorrectorClient {
             .await?;
         Ok(ModelOutput {
             value: AuditResult {
-                performed_directions: output.value.performed_directions,
                 requires_revision: output.value.outcome == CorrectorOutcome::Revise,
                 review: output.value.content,
                 elapsed_minutes: output.value.elapsed_minutes,
-                director_rejections: output.value.director_rejections,
             },
             usage: output.usage,
             metrics: output.metrics,
@@ -777,11 +688,9 @@ impl CorrectorClient for OpenAiCorrectorClient {
         };
         Ok(ModelOutput {
             value: AuditResult {
-                performed_directions: output.value.performed_directions,
                 requires_revision,
                 review: output.value.content,
                 elapsed_minutes: output.value.elapsed_minutes,
-                director_rejections: output.value.director_rejections,
             },
             usage: output.usage,
             metrics: output.metrics,
@@ -815,7 +724,6 @@ impl CorrectorClient for OpenAiCorrectorClient {
         };
         Ok(ModelOutput {
             value: VerificationResult {
-                performed_directions: output.value.performed_directions,
                 passed,
                 review: output.value.content,
                 elapsed_minutes: output.value.elapsed_minutes,
@@ -826,32 +734,61 @@ impl CorrectorClient for OpenAiCorrectorClient {
             continuation: None,
         })
     }
+}
 
-    async fn direct(
-        &self,
-        cache_prefix: &str,
-        anchored_history: &str,
-        shared_input: &str,
-        input: &str,
-        cache_key: &str,
-    ) -> Result<ModelOutput<DirectorPlan>> {
-        let instructions = self.director_instructions.as_deref().ok_or_else(|| {
-            Error::InvalidPromptConfig(
-                "director is enabled but no instructions were configured".into(),
-            )
-        })?;
-        self.structured::<crate::wire_schema::ContingencyPlanWire>(
-            instructions,
-            cache_prefix,
-            anchored_history,
-            shared_input,
-            input,
-            cache_key,
-            "director_result",
-        )
-        .await
-        .map(|out| out.map(Into::into))
+#[derive(Deserialize)]
+struct ApiErrorEnvelope {
+    error: ApiError,
+}
+
+#[derive(Deserialize)]
+struct ApiError {
+    message: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiUsage {
+    #[serde(default)]
+    prompt_token_count: u64,
+    #[serde(default)]
+    cached_content_token_count: u64,
+    #[serde(default)]
+    candidates_token_count: u64,
+    #[serde(default)]
+    thoughts_token_count: u64,
+    #[serde(default)]
+    total_token_count: u64,
+}
+
+impl From<GeminiUsage> for Usage {
+    fn from(value: GeminiUsage) -> Self {
+        Self {
+            input_tokens: value.prompt_token_count,
+            cached_input_tokens: value.cached_content_token_count,
+            cache_write_input_tokens: 0,
+            output_tokens: value.candidates_token_count + value.thoughts_token_count,
+            visible_output_tokens: value.candidates_token_count,
+            reasoning_tokens: value.thoughts_token_count,
+            total_tokens: value.total_token_count,
+        }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiGenerateResponse {
+    #[serde(default)]
+    candidates: Vec<GeminiCandidate>,
+    prompt_feedback: Option<GeminiPromptFeedback>,
+    usage_metadata: Option<GeminiUsage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiCandidate {
+    content: Option<WriterContent>,
+    finish_reason: Option<String>,
 }
 
 fn corrector_content(
@@ -1068,61 +1005,6 @@ fn retry_after(value: Option<&reqwest::header::HeaderValue>) -> Option<Duration>
         .map(Duration::from_secs)
 }
 
-#[derive(Deserialize)]
-struct ApiErrorEnvelope {
-    error: ApiError,
-}
-
-#[derive(Deserialize)]
-struct ApiError {
-    message: String,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GeminiUsage {
-    #[serde(default)]
-    prompt_token_count: u64,
-    #[serde(default)]
-    cached_content_token_count: u64,
-    #[serde(default)]
-    candidates_token_count: u64,
-    #[serde(default)]
-    thoughts_token_count: u64,
-    #[serde(default)]
-    total_token_count: u64,
-}
-
-impl From<GeminiUsage> for Usage {
-    fn from(value: GeminiUsage) -> Self {
-        Self {
-            input_tokens: value.prompt_token_count,
-            cached_input_tokens: value.cached_content_token_count,
-            cache_write_input_tokens: 0,
-            output_tokens: value.candidates_token_count + value.thoughts_token_count,
-            visible_output_tokens: value.candidates_token_count,
-            reasoning_tokens: value.thoughts_token_count,
-            total_tokens: value.total_token_count,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GeminiGenerateResponse {
-    #[serde(default)]
-    candidates: Vec<GeminiCandidate>,
-    prompt_feedback: Option<GeminiPromptFeedback>,
-    usage_metadata: Option<GeminiUsage>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GeminiCandidate {
-    content: Option<WriterContent>,
-    finish_reason: Option<String>,
-}
-
 fn gemini_thinking_config(model: &str, enabled: bool) -> Value {
     if enabled {
         return json!({"includeThoughts": false});
@@ -1334,33 +1216,7 @@ mod tests {
         close_object_schemas, corrector_content, gemini_thinking_config, normalize_schema,
         parse_gemini_content,
     };
-    use crate::runtime_types::{DirectorPlan, TurnDraft, Usage, WriterContent};
-
-    fn assert_strict_objects(value: &serde_json::Value) {
-        match value {
-            serde_json::Value::Object(object) => {
-                if object.get("type").and_then(serde_json::Value::as_str) == Some("object") {
-                    assert_eq!(
-                        object.get("additionalProperties"),
-                        Some(&serde_json::json!(false))
-                    );
-                    if let Some(properties) = object
-                        .get("properties")
-                        .and_then(serde_json::Value::as_object)
-                    {
-                        let required = object
-                            .get("required")
-                            .and_then(serde_json::Value::as_array)
-                            .expect("strict object schema must list every property as required");
-                        assert_eq!(required.len(), properties.len());
-                    }
-                }
-                object.values().for_each(assert_strict_objects);
-            }
-            serde_json::Value::Array(items) => items.iter().for_each(assert_strict_objects),
-            _ => {}
-        }
-    }
+    use crate::runtime_types::{TurnDraft, Usage, WriterContent};
 
     #[test]
     fn gemini_usage_preserves_visible_and_reasoning_split() {
@@ -1506,27 +1362,6 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|field| field == "elapsed_minutes")
-        );
-        assert!(
-            schema["required"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|field| field == "director_rejections")
-        );
-    }
-
-    #[test]
-    fn director_plan_schema_is_strict_at_every_object_level() {
-        let mut schema = serde_json::to_value(schemars::schema_for!(DirectorPlan)).unwrap();
-        normalize_schema(&mut schema);
-        close_object_schemas(&mut schema);
-        assert_strict_objects(&schema);
-        let observed = &schema["$defs"]["NullableSocialBeat"];
-        assert!(
-            observed["anyOf"].as_array().is_some_and(|variants| {
-                variants.iter().any(|variant| variant["type"] == "null")
-            })
         );
     }
 

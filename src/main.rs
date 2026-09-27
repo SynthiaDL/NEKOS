@@ -125,8 +125,7 @@ async fn main() -> Result<()> {
                 args.max_attempts,
                 prompts.corrector.instructions.clone(),
                 args.corrector_reasoning_effort,
-            )?
-            .with_director_instructions(prompts.director.instructions.clone());
+            )?;
             let runtime = Orchestrator::new(storage, writer, corrector, prompts);
             repl::run(&runtime, &args.character_canon, &args.player_character).await
         }
@@ -137,7 +136,6 @@ async fn main() -> Result<()> {
                 args.corrector_model,
                 args.corrector_reasoning_effort,
                 prompts.corrector.instructions.clone(),
-                prompts.director.instructions.clone(),
             )?;
             let runtime = Orchestrator::new(storage, writer, corrector, prompts);
             repl::run(&runtime, &args.character_canon, &args.player_character).await

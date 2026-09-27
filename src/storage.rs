@@ -6,10 +6,9 @@ use uuid::Uuid;
 use crate::{
     Error, Result,
     runtime_types::{
-        ArchivedTurn, CompletedTurn, ContextDraft, CorrectorThread, DirectorDecision, DirectorFact,
-        DirectorKind, DirectorResult, DirectorVisibility, GenerationAttempt, GenerationStage,
-        NarrativeOutput, PendingTurn, Scene, Session, SuggestedOption, TranscriptTurn, WriterCache,
-        WriterContent,
+        ArchivedTurn, CompletedTurn, ContextDraft, CorrectorThread, GenerationAttempt,
+        GenerationStage, NarrativeOutput, PendingTurn, Scene, Session, SuggestedOption,
+        TranscriptTurn, WriterCache, WriterContent,
     },
     scene_file::SceneFile,
 };
@@ -22,6 +21,14 @@ pub struct Storage {
 impl Storage {
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
         let connection = Connection::open(path).await?;
+        let legacy_director = connection
+            .call(|db| table_exists(db, "director_decisions"))
+            .await?;
+        if legacy_director {
+            return Err(Error::IncompatibleDatabaseSchema(
+                "this database uses the removed Director schema; use --database with a new path (the old file was not modified)".into(),
+            ));
+        }
         let storage = Self { connection };
         storage.migrate().await?;
         Ok(storage)
@@ -142,33 +149,10 @@ impl Storage {
                          model TEXT NOT NULL,
                          content_json TEXT NOT NULL
                      );
-                     CREATE TABLE IF NOT EXISTS director_decisions (
-                         id TEXT PRIMARY KEY,
-                         session_id TEXT NOT NULL REFERENCES sessions(id),
-                         request_id TEXT NOT NULL,
-                         attempt_id TEXT NOT NULL REFERENCES generation_attempts(id),
-                         linked_turn_id TEXT REFERENCES turns(id),
-                         result_json TEXT NOT NULL,
-                         raw_roll INTEGER,
-                         selected_option_id TEXT,
-                         selected_fact TEXT,
-                         kind TEXT NOT NULL,
-                         visibility TEXT NOT NULL,
-                         reveal_condition TEXT NOT NULL,
-                         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                         UNIQUE(session_id, request_id)
-                     );
                      CREATE INDEX IF NOT EXISTS idx_turns_parent ON turns(parent_turn_id);",
                 )?;
                 migrate_legacy_columns(db)?;
                 migrate_request_id_scope(db)?;
-                db.execute_batch("CREATE TABLE IF NOT EXISTS turn_facet_observations (
-                    turn_id TEXT PRIMARY KEY REFERENCES turns(id),
-                    performed_json TEXT NOT NULL
-                );")?;
-                if !table_has_column(db, "turn_facet_observations", "misses_after_json")? {
-                    db.execute("ALTER TABLE turn_facet_observations ADD COLUMN misses_after_json TEXT", [])?;
-                }
                 migrate_generation_stage_metrics(db)?;
                 for column in ["usage_calls", "seed_input_chars", "ewma_growth_tokens"] {
                     if !table_has_column(db, "corrector_threads", column)? {
@@ -407,16 +391,13 @@ impl Storage {
             })
             .collect::<Vec<_>>();
         let character_canon = self.character_canon(session_id).await?;
-        let director_facts = self
-            .director_facts_from_last(session.last_turn_id.clone())
-            .await?;
+        let current_time = self.session_initial_time(session_id).await?;
+        let current_time = transcript
+            .last()
+            .map_or(current_time, |entry| entry.turn.end_time.clone());
         let scene_context = match &session.scene_id {
-            Some(scene_id) => self.scene_context(scene_id).await?,
+            Some(id) => self.scene_context(id).await?,
             None => String::new(),
-        };
-        let current_time = match transcript.last() {
-            Some(entry) => entry.turn.end_time.clone(),
-            None => self.session_initial_time(session_id).await?,
         };
         Ok(ContextDraft {
             session,
@@ -424,7 +405,6 @@ impl Storage {
             scene_context,
             transcript,
             character_canon,
-            director_facts,
         })
     }
 
@@ -619,311 +599,6 @@ impl Storage {
             .collect()
     }
 
-    pub async fn save_or_get_director_decision(
-        &self,
-        decision: DirectorDecision,
-    ) -> Result<DirectorDecision> {
-        let result_json = serde_json::to_string(&decision.result)?;
-        let kind = director_kind_name(&decision.result.kind).to_owned();
-        let visibility = director_visibility_name(&decision.result.visibility).to_owned();
-        let values = (
-            decision.id,
-            decision.session_id.clone(),
-            decision.request_id.clone(),
-            decision.attempt_id,
-            result_json,
-            decision.raw_roll.map(i64::from),
-            decision.selected_option_id,
-            decision.selected_fact,
-            kind,
-            visibility,
-            decision.result.reveal_condition,
-        );
-        let stored = self
-            .connection
-            .call(move |db| {
-                db.execute(
-                    "INSERT OR IGNORE INTO director_decisions
-                     (id, session_id, request_id, attempt_id, result_json, raw_roll,
-                      selected_option_id, selected_fact, kind, visibility, reveal_condition)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                    rusqlite::params![
-                        values.0, values.1, values.2, values.3, values.4, values.5, values.6,
-                        values.7, values.8, values.9, values.10
-                    ],
-                )?;
-                director_decision_query(db, &values.1, &values.2)
-            })
-            .await?;
-        Ok(stored)
-    }
-
-    pub async fn save_or_get_director_decisions(
-        &self,
-        decisions: Vec<DirectorDecision>,
-    ) -> Result<Vec<DirectorDecision>> {
-        let mut values = Vec::with_capacity(decisions.len());
-        for decision in decisions {
-            let result_json = serde_json::to_string(&decision.result)?;
-            values.push((
-                decision.id,
-                decision.session_id,
-                decision.request_id,
-                decision.attempt_id,
-                result_json,
-                decision.raw_roll.map(i64::from),
-                decision.selected_option_id,
-                decision.selected_fact,
-                director_kind_name(&decision.result.kind).to_owned(),
-                director_visibility_name(&decision.result.visibility).to_owned(),
-                decision.result.reveal_condition,
-            ));
-        }
-        self.connection
-            .call(move |db| {
-                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                for value in &values {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO director_decisions
-                         (id, session_id, request_id, attempt_id, result_json, raw_roll,
-                          selected_option_id, selected_fact, kind, visibility, reveal_condition)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                        rusqlite::params![
-                            value.0, value.1, value.2, value.3, value.4, value.5, value.6, value.7,
-                            value.8, value.9, value.10
-                        ],
-                    )?;
-                }
-                let stored = values
-                    .iter()
-                    .map(|value| director_decision_query(&tx, &value.1, &value.2))
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                tx.commit()?;
-                Ok(stored)
-            })
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn director_decision(
-        &self,
-        session_id: &str,
-        request_id: &str,
-    ) -> Result<Option<DirectorDecision>> {
-        let values = (session_id.to_owned(), request_id.to_owned());
-        Ok(self
-            .connection
-            .call(move |db| director_decision_query(db, &values.0, &values.1).optional())
-            .await?)
-    }
-
-    pub async fn latest_director_decision(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<DirectorDecision>> {
-        let session_id = session_id.to_owned();
-        let raw = self
-            .connection
-            .call(move |db| {
-                db.query_row(
-                    "SELECT id, session_id, request_id, attempt_id, linked_turn_id, result_json,
-                            raw_roll, selected_option_id, selected_fact
-                     FROM director_decisions WHERE session_id = ?1
-                     ORDER BY created_at DESC, id DESC LIMIT 1",
-                    [session_id],
-                    director_decision_from_row,
-                )
-                .optional()
-            })
-            .await?;
-        Ok(raw)
-    }
-
-    pub async fn latest_director_decisions(
-        &self,
-        session_id: &str,
-    ) -> Result<Vec<DirectorDecision>> {
-        let session_id = session_id.to_owned();
-        Ok(self
-            .connection
-            .call(move |db| {
-                let latest_turn = db
-                    .query_row(
-                        "SELECT last_turn_id FROM session_last_turns WHERE session_id = ?1",
-                        [&session_id],
-                        |row| row.get::<_, Option<String>>(0),
-                    )
-                    .optional()?
-                    .flatten();
-                let Some(turn_id) = latest_turn else {
-                    return Ok(Vec::new());
-                };
-                let mut statement = db.prepare(
-                    "SELECT id, session_id, request_id, attempt_id, linked_turn_id, result_json,
-                            raw_roll, selected_option_id, selected_fact
-                     FROM director_decisions
-                     WHERE linked_turn_id = ?1
-                     ORDER BY created_at, id",
-                )?;
-                statement
-                    .query_map(rusqlite::params![turn_id], director_decision_from_row)?
-                    .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .await?)
-    }
-
-    async fn director_facts_from_last(
-        &self,
-        last_turn_id: Option<String>,
-    ) -> Result<Vec<DirectorFact>> {
-        let Some(last_turn_id) = last_turn_id else {
-            return Ok(Vec::new());
-        };
-        let rows = self
-            .connection
-            .call(move |db| {
-                let mut statement = db.prepare(
-                    "WITH RECURSIVE chain(id, parent_turn_id, turn_sequence) AS (
-                         SELECT id, parent_turn_id, turn_sequence FROM turns WHERE id = ?1
-                         UNION ALL
-                         SELECT t.id, t.parent_turn_id, t.turn_sequence
-                         FROM turns t JOIN chain c ON c.parent_turn_id = t.id
-                     )
-                     SELECT d.id, d.linked_turn_id, d.result_json, d.selected_fact
-                     FROM chain c JOIN director_decisions d ON d.linked_turn_id = c.id
-                     WHERE d.selected_fact IS NOT NULL
-                       AND d.selected_option_id <> 'no_material_change'
-                     ORDER BY c.turn_sequence",
-                )?;
-                statement
-                    .query_map([last_turn_id], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                            row.get::<_, String>(3)?,
-                        ))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .await?;
-        rows.into_iter()
-            .map(|row| {
-                let result: DirectorResult = serde_json::from_str(&row.2)?;
-                let known_by =
-                    if result.known_by.is_empty() && result.kind == DirectorKind::BehaviorChoice {
-                        vec!["该选择的当事 NPC（legacy behavior_choice）".into()]
-                    } else {
-                        result.known_by
-                    };
-                Ok(DirectorFact {
-                    decision_id: row.0,
-                    turn_id: row.1,
-                    kind: result.kind,
-                    question: result.question,
-                    fact: row.3,
-                    visibility: result.visibility,
-                    known_by,
-                    reveal_condition: result.reveal_condition,
-                    social_metadata: result.social_metadata,
-                })
-            })
-            .collect()
-    }
-
-    pub async fn social_hazard_misses(&self, last_turn_id: Option<String>) -> Result<u32> {
-        let Some(last_turn_id) = last_turn_id else {
-            return Ok(0);
-        };
-        let rows = self
-            .connection
-            .call(move |db| {
-                let mut statement = db.prepare(
-                    "WITH RECURSIVE chain(id, parent_turn_id, turn_sequence) AS (
-                         SELECT id, parent_turn_id, turn_sequence FROM turns WHERE id = ?1
-                         UNION ALL
-                         SELECT t.id, t.parent_turn_id, t.turn_sequence
-                         FROM turns t JOIN chain c ON c.parent_turn_id = t.id
-                     )
-                     SELECT d.result_json
-                     FROM chain c JOIN director_decisions d ON d.linked_turn_id = c.id
-                     WHERE d.kind = 'relationship_initiative'
-                     ORDER BY c.turn_sequence DESC",
-                )?;
-                statement
-                    .query_map([last_turn_id], |row| row.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .await?;
-        for row in rows {
-            let result: DirectorResult = serde_json::from_str(&row)?;
-            if let Some(metadata) = result.social_metadata {
-                return Ok(metadata.hazard_after);
-            }
-        }
-        Ok(0)
-    }
-
-    pub async fn latest_facet_observations(&self, session_id: &str) -> Result<Vec<String>> {
-        let session_id = session_id.to_owned();
-        let raw = self
-            .connection
-            .call(move |db| {
-                db.query_row(
-                    "SELECT o.performed_json FROM session_last_turns s
-                JOIN turn_facet_observations o ON o.turn_id=s.last_turn_id WHERE s.session_id=?1",
-                    [session_id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()
-            })
-            .await?;
-        Ok(raw
-            .map(|r| serde_json::from_str(&r))
-            .transpose()?
-            .unwrap_or_default())
-    }
-
-    /// Rebuild only committed ancestors; failed attempts and the other fork branch are absent.
-    pub async fn facet_misses(
-        &self,
-        last_turn_id: Option<String>,
-    ) -> Result<std::collections::BTreeMap<String, u32>> {
-        let Some(last) = last_turn_id else {
-            return Ok(std::collections::BTreeMap::new());
-        };
-        let rows = self.connection.call(move |db| {
-            let mut stmt = db.prepare("WITH RECURSIVE chain(id, parent_turn_id, turn_sequence) AS (
-                SELECT id, parent_turn_id, turn_sequence FROM turns WHERE id = ?1
-                UNION ALL SELECT t.id, t.parent_turn_id, t.turn_sequence FROM turns t JOIN chain c ON c.parent_turn_id = t.id)
-                SELECT d.result_json, o.performed_json, o.misses_after_json FROM chain c
-                LEFT JOIN director_decisions d ON d.linked_turn_id = c.id
-                LEFT JOIN turn_facet_observations o ON o.turn_id = c.id
-                ORDER BY c.turn_sequence, d.id")?;
-            stmt.query_map([last], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()
-        }).await?;
-        let mut state = std::collections::BTreeMap::new();
-        for (decision, observed, effects) in rows {
-            if let Some(row) = decision {
-                let result: DirectorResult = serde_json::from_str(&row)?;
-                if let Some(facet) = result.social_metadata.and_then(|m| m.facet) {
-                    state.extend(facet.misses_after);
-                }
-            }
-            if let Some(row) = effects {
-                // Absolute values are idempotent even when multiple decisions join this turn.
-                state.extend(serde_json::from_str::<
-                    std::collections::BTreeMap<String, u32>,
-                >(&row)?);
-            } else if let Some(row) = observed {
-                for id in serde_json::from_str::<Vec<String>>(&row)? {
-                    state.insert(id, 0);
-                }
-            }
-        }
-        Ok(state)
-    }
-
     pub async fn latest_compatible_writer_cache(
         &self,
         root_session_id: &str,
@@ -1042,29 +717,6 @@ impl Storage {
 
     #[allow(clippy::too_many_lines)]
     pub async fn commit_turn(&self, pending: PendingTurn) -> Result<CompletedTurn> {
-        crate::facets::validate_observations(&pending.performed_directions)?;
-        if let Some(effects) = &pending.observed_misses_after {
-            let observed = pending
-                .performed_directions
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>();
-            if effects.keys().collect::<std::collections::BTreeSet<_>>() != observed {
-                return Err(Error::InvalidModelOutput(
-                    "observation effects must match performed directions".into(),
-                ));
-            }
-        }
-        let observed_effects_json = pending
-            .observed_misses_after
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        let performed_json = serde_json::to_string(
-            &pending
-                .performed_directions
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>(),
-        )?;
         let expected_parent = pending.parent_turn_id.clone();
         let options_json = serde_json::to_string(&pending.result.options)?;
         let usage_json = serde_json::to_string(&pending.usage)?;
@@ -1077,22 +729,6 @@ impl Storage {
             end_time: pending.end_time.clone(),
         };
         let request_id = pending.request_id.clone();
-        let mut director_values = Vec::with_capacity(pending.director_decisions.len());
-        for decision in &pending.director_decisions {
-            director_values.push((
-                decision.id.clone(),
-                decision.session_id.clone(),
-                decision.request_id.clone(),
-                decision.attempt_id.clone(),
-                serde_json::to_string(&decision.result)?,
-                decision.raw_roll.map(i64::from),
-                decision.selected_option_id.clone(),
-                decision.selected_fact.clone(),
-                director_kind_name(&decision.result.kind).to_owned(),
-                director_visibility_name(&decision.result.visibility).to_owned(),
-                decision.result.reveal_condition.clone(),
-            ));
-        }
         let session_id = pending.session_id.clone();
         let attempt_id = pending.attempt_id.clone();
         let result = self
@@ -1127,10 +763,6 @@ impl Storage {
                     ],
                 )?;
                 tx.execute(
-                    "INSERT INTO turn_facet_observations(turn_id, performed_json, misses_after_json) VALUES (?1, ?2, ?3)",
-                    rusqlite::params![pending.turn_id, performed_json, observed_effects_json],
-                )?;
-                tx.execute(
                     "INSERT INTO narrative_outputs(turn_id, natural_language_text, options_json)
                      VALUES (?1, ?2, ?3)",
                     rusqlite::params![pending.turn_id, pending.result.narrative, options_json],
@@ -1144,29 +776,6 @@ impl Storage {
                         writer_response_json
                     ],
                 )?;
-                for value in &director_values {
-                    tx.execute(
-                        "INSERT INTO director_decisions
-                         (id, session_id, request_id, attempt_id, linked_turn_id, result_json,
-                          raw_roll, selected_option_id, selected_fact, kind, visibility,
-                          reveal_condition)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                        rusqlite::params![
-                            value.0,
-                            value.1,
-                            value.2,
-                            value.3,
-                            pending.turn_id,
-                            value.4,
-                            value.5,
-                            value.6,
-                            value.7,
-                            value.8,
-                            value.9,
-                            value.10
-                        ],
-                    )?;
-                }
                 tx.execute(
                     "UPDATE session_last_turns SET last_turn_id = ?2 WHERE session_id = ?1",
                     rusqlite::params![pending.session_id, pending.turn_id],
@@ -1709,18 +1318,8 @@ fn canonical_turn_marker_from_db(
             ))
         },
     )?;
-    let mut statement = db.prepare(
-        "SELECT id, session_id, request_id, attempt_id, linked_turn_id, result_json,
-                raw_roll, selected_option_id, selected_fact
-         FROM director_decisions WHERE linked_turn_id = ?1 ORDER BY created_at, id",
-    )?;
-    let decisions = statement
-        .query_map([turn_id], director_decision_from_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let decisions_json = serde_json::to_string_pretty(&decisions)
-        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     Ok(format!(
-        "[NEKOS_CANONICAL_TURN id={id}] Repeated markers with this id denote the same canonical turn and must not be counted twice. Earlier candidates and audit reviews for this turn are revision-process records only. FINAL replaces those candidates; issues resolved in FINAL must not be treated as defects in later turns. DIRECTOR_DECISIONS are committed canonical results, including hidden results selected by Runtime; later plans and audits must preserve them even before narrative reveal.\nUSER:\n{user_input}\nFINAL:\n{narrative}\nEND_TIME:{end_time}\nDIRECTOR_DECISIONS:\n{decisions_json}"
+        "[NEKOS_CANONICAL_TURN id={id}] Repeated markers with this id denote the same canonical turn and must not be counted twice. Earlier candidates and audit reviews for this turn are revision-process records only. FINAL replaces those candidates; issues resolved in FINAL must not be treated as defects in later turns. Only FINAL is canonical.\nUSER:\n{user_input}\nFINAL:\n{narrative}\nEND_TIME:{end_time}"
     ))
 }
 
@@ -1986,64 +1585,6 @@ fn completed_from_raw(raw: (String, String, String, String, String)) -> Result<C
         options: serde_json::from_str(&raw.3)?,
         end_time: raw.4,
     })
-}
-
-fn director_decision_query(
-    db: &rusqlite::Connection,
-    session_id: &str,
-    request_id: &str,
-) -> rusqlite::Result<DirectorDecision> {
-    db.query_row(
-        "SELECT id, session_id, request_id, attempt_id, linked_turn_id, result_json,
-                raw_roll, selected_option_id, selected_fact
-         FROM director_decisions WHERE session_id = ?1 AND request_id = ?2",
-        rusqlite::params![session_id, request_id],
-        director_decision_from_row,
-    )
-}
-
-fn director_decision_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DirectorDecision> {
-    let result_json = row.get::<_, String>(5)?;
-    let result = serde_json::from_str(&result_json).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(
-            result_json.len(),
-            rusqlite::types::Type::Text,
-            Box::new(error),
-        )
-    })?;
-    Ok(DirectorDecision {
-        id: row.get(0)?,
-        session_id: row.get(1)?,
-        request_id: row.get(2)?,
-        attempt_id: row.get(3)?,
-        linked_turn_id: row.get(4)?,
-        result,
-        raw_roll: row.get::<_, Option<i64>>(6)?.map(|value| value as u32),
-        selected_option_id: row.get(7)?,
-        selected_fact: row.get(8)?,
-    })
-}
-
-fn director_kind_name(kind: &DirectorKind) -> &'static str {
-    match kind {
-        DirectorKind::None => "none",
-        DirectorKind::RandomMechanism => "random_mechanism",
-        DirectorKind::ActionResolution => "action_resolution",
-        DirectorKind::HiddenFact => "hidden_fact",
-        DirectorKind::ExternalContingency => "external_contingency",
-        DirectorKind::RelationshipInitiative => "relationship_initiative",
-        DirectorKind::BehaviorChoice => "behavior_choice",
-        DirectorKind::AmbientEvent => "ambient_event",
-    }
-}
-
-fn director_visibility_name(visibility: &DirectorVisibility) -> &'static str {
-    match visibility {
-        DirectorVisibility::None => "none",
-        DirectorVisibility::PublicImmediately => "public_immediately",
-        DirectorVisibility::HiddenUntilReveal => "hidden_until_reveal",
-        DirectorVisibility::Progressive => "progressive",
-    }
 }
 
 fn deserialize_options(json: &str) -> rusqlite::Result<Vec<SuggestedOption>> {

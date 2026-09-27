@@ -48,6 +48,8 @@ pub enum Error {
     InvalidCommand(String),
     #[error("invalid prompt configuration: {0}")]
     InvalidPromptConfig(String),
+    #[error("incompatible database schema: {0}")]
+    IncompatibleDatabaseSchema(String),
     #[error("invalid in-world time: {0}")]
     InvalidWorldTime(String),
     #[error("invalid scene: {0}")]

@@ -17,7 +17,6 @@ fn live_corrector(prompts: &PromptConfig) -> OpenAiCorrectorClient {
         env::var("NEKOS_CORRECTOR_REASONING_EFFORT").unwrap_or_else(|_| "medium".into()),
     )
     .unwrap()
-    .with_director_instructions(prompts.director.instructions.clone())
 }
 
 fn required(name: &str) -> String {

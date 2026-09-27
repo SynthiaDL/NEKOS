@@ -50,16 +50,12 @@ fn main() {
                 emit(
                     json!({"jsonrpc":"2.0","method":"future/unknown","params":{"turnId":turn_id}}),
                 );
-                let output = if text.contains("lane=director") {
-                    json!({
-                        "version":2,
-                        "contingencies":[],
-                        "social":{"status":"no_opportunity","reason":"fake","observed_beat":null,"candidates":[]}
-                    })
-                } else if text.contains("lane=verification") {
+                let output = if text.contains("lane=verification") {
                     json!({"passed":true,"review":"ok","elapsed_minutes":1})
+                } else if text.contains("continuity_reality") {
+                    json!({"requires_revision":false,"review":if injected {"injected"} else {"ok"},"elapsed_minutes":1})
                 } else {
-                    json!({"requires_revision":false,"review":if injected {"injected"} else {"ok"},"elapsed_minutes":1,"director_rejections":[]})
+                    json!({"requires_revision":false,"review":if injected {"injected"} else {"ok"}})
                 };
                 emit(
                     json!({"jsonrpc":"2.0","method":"item/completed","params":{"turnId":turn_id,"item":{"type":"agentMessage","text":output.to_string()}}}),
