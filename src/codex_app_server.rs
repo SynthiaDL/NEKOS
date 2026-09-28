@@ -71,8 +71,6 @@ struct AuditWire {
 struct VerificationWire {
     passed: bool,
     review: String,
-    #[serde(default)]
-    elapsed_minutes: u32,
 }
 
 struct Process {
@@ -238,7 +236,6 @@ pub struct CodexAppServerClient {
     rpc: Arc<Rpc>,
     model: String,
     effort: String,
-    instructions: String,
     cwd: PathBuf,
     lane_locks: LaneLocks,
 }
@@ -249,7 +246,7 @@ impl CodexAppServerClient {
         binary: String,
         model: String,
         effort: String,
-        instructions: String,
+        _instructions: String,
     ) -> Result<Self> {
         let cwd = std::env::temp_dir().join(format!("nekos-codex-{}", std::process::id()));
         std::fs::create_dir_all(&cwd)?;
@@ -258,7 +255,6 @@ impl CodexAppServerClient {
             rpc: Arc::new(Rpc::new(binary)),
             model,
             effort,
-            instructions,
             cwd,
             lane_locks: Mutex::new(HashMap::new()),
         })
@@ -476,8 +472,8 @@ impl CodexAppServerClient {
         })
     }
 
-    fn base_instructions(&self, _scope: &CorrectorScope) -> &str {
-        &self.instructions
+    fn base_instructions<'a>(&'a self, scope: &'a CorrectorScope) -> &'a str {
+        &scope.base_instructions
     }
 
     fn effort_for<'a>(&'a self, scope: &CorrectorScope) -> &'a str {
@@ -824,7 +820,6 @@ impl CorrectorClient for CodexAppServerClient {
                 value: VerificationResult {
                     passed: out.value.passed,
                     review: out.value.review,
-                    elapsed_minutes: out.value.elapsed_minutes,
                 },
                 usage: out.usage,
                 metrics: out.metrics,

@@ -7,30 +7,22 @@ pub struct SuggestedOption {
     pub label: String,
     pub input: String,
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WriterResult {
-    /// 从本轮提供的“当前时间”到本轮正文结尾，在故事世界中真实经过的分钟数。
-    /// 按正文实际完成的整个过程估算，而不是按对白数量估算；用户以旁白概括的
-    /// 吃完、做完、到达、等待或“过了一会儿”等过程也计入。
-    pub elapsed_minutes: u32,
     pub narrative: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WriterResultWithOptions {
-    /// 从本轮提供的“当前时间”到本轮正文结尾，在故事世界中真实经过的分钟数。
-    /// 按正文实际完成的整个过程估算，而不是按对白数量估算；用户以旁白概括的
-    /// 吃完、做完、到达、等待或“过了一会儿”等过程也计入。
-    pub elapsed_minutes: u32,
     pub narrative: String,
     pub options: Vec<SuggestedOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TurnDraft {
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub elapsed_minutes: u32,
     pub narrative: String,
     #[serde(default)]
@@ -40,7 +32,7 @@ pub struct TurnDraft {
 impl From<WriterResult> for TurnDraft {
     fn from(value: WriterResult) -> Self {
         Self {
-            elapsed_minutes: value.elapsed_minutes,
+            elapsed_minutes: 0,
             narrative: normalize_writer_text(&value.narrative),
             options: Vec::new(),
         }
@@ -50,7 +42,7 @@ impl From<WriterResult> for TurnDraft {
 impl From<WriterResultWithOptions> for TurnDraft {
     fn from(value: WriterResultWithOptions) -> Self {
         Self {
-            elapsed_minutes: value.elapsed_minutes,
+            elapsed_minutes: 0,
             narrative: normalize_writer_text(&value.narrative),
             options: value
                 .options
@@ -62,6 +54,10 @@ impl From<WriterResultWithOptions> for TurnDraft {
                 .collect(),
         }
     }
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 fn normalize_writer_text(value: &str) -> String {
@@ -117,8 +113,6 @@ pub struct AuditResult {
 pub struct VerificationResult {
     pub passed: bool,
     pub review: String,
-    #[serde(default)]
-    pub elapsed_minutes: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -341,14 +335,9 @@ mod tests {
     }
 
     #[test]
-    fn writer_schema_explains_story_time_elapsed() {
+    fn writer_schema_leaves_story_time_to_corrector() {
         let schema = serde_json::to_value(schemars::schema_for!(WriterResult)).unwrap();
-        let description = schema["properties"]["elapsed_minutes"]["description"]
-            .as_str()
-            .unwrap();
-        assert!(description.contains("真实经过的分钟数"));
-        assert!(description.contains("不是按对白数量估算"));
-        assert!(description.contains("吃完"));
+        assert!(schema["properties"].get("elapsed_minutes").is_none());
     }
 
     #[test]
@@ -373,14 +362,12 @@ mod tests {
     #[test]
     fn writer_decodes_double_escaped_line_breaks() {
         let draft: TurnDraft = WriterResult {
-            elapsed_minutes: 1,
             narrative: "巧克力：第一句。\\n\\n香草：第二句。".into(),
         }
         .into();
         assert_eq!(draft.narrative, "巧克力：第一句。\n\n香草：第二句。");
 
         let draft: TurnDraft = WriterResultWithOptions {
-            elapsed_minutes: 1,
             narrative: "巧克力：第一句。\\r\\n香草：第二句。".into(),
             options: vec![SuggestedOption {
                 label: "回应".into(),

@@ -10,11 +10,11 @@ use crate::{
     model_client::{CorrectorClient, CorrectorScope, ModelMetrics, ModelOutput, WriterClient},
     model_input::{
         anchored_transcript_input, audit_input, context_cache_prefix, corrector_candidate_input,
-        corrector_shared_input, recent_transcript_input, repair_instructions, verification_input,
-        verification_repair_instructions, writer_cache_prefix, writer_context_cache_prefix,
-        writer_revision_input, writer_tail,
+        corrector_context_input, corrector_shared_input, recent_transcript_input,
+        repair_instructions, verification_input, verification_repair_instructions,
+        writer_context_cache_prefix, writer_revision_input, writer_tail,
     },
-    prompt_config::PromptConfig,
+    prompt_config::{PromptConfig, render_player_character},
     runtime_types::{
         AuditResult, CompletedTurn, ContextDraft, GenerationAttempt, GenerationStage, PendingTurn,
         Usage, WriterCache, WriterContent,
@@ -34,7 +34,9 @@ fn corrector_scope(
     request_id: &str,
     lane: &str,
     full_context: bool,
+    sliding_window_turns: usize,
     cache_key: &str,
+    base_instructions: &str,
     lane_instructions: &str,
 ) -> CorrectorScope {
     let mut hasher = Sha256::new();
@@ -42,11 +44,15 @@ fn corrector_scope(
     hasher.update(lane.as_bytes());
     hasher.update(lane_instructions.as_bytes());
     hasher.update([u8::from(full_context)]);
+    hasher.update(sliding_window_turns.to_le_bytes());
     hasher.update(context.session.context_revision.to_le_bytes());
     let start = if full_context {
         0
     } else {
-        context.transcript.len().saturating_sub(5)
+        context
+            .transcript
+            .len()
+            .saturating_sub(sliding_window_turns)
     };
     CorrectorScope {
         session_id: context.session.id.clone(),
@@ -57,6 +63,7 @@ fn corrector_scope(
         context_revision: context.session.context_revision,
         config_fingerprint: format!("{:x}", hasher.finalize()),
         full_context,
+        base_instructions: base_instructions.to_owned(),
         authoritative_turn_ids: context.transcript[start..]
             .iter()
             .map(|entry| entry.turn.id.clone())
@@ -188,9 +195,22 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         request_id: &str,
         attempt_id: &str,
     ) -> Result<CompletedTurn> {
+        let writer_instructions = render_player_character(
+            &self.prompts.writer.instructions,
+            &context.session.player_character,
+        );
+        let corrector_instructions = render_player_character(
+            &self.prompts.corrector.instructions,
+            &context.session.player_character,
+        );
+        let verification_instructions = render_player_character(
+            &self.prompts.corrector.verification,
+            &context.session.player_character,
+        );
         let cache_started_at = Instant::now();
-        let (cache, anchor_index, cache_event, cache_detail) =
-            self.ensure_writer_cache(context).await?;
+        let (cache, anchor_index, cache_event, cache_detail) = self
+            .ensure_writer_cache(context, &writer_instructions)
+            .await?;
         let cache_duration_ms = elapsed_ms(cache_started_at);
         let mut stage_index = 0;
         let mut usage = Vec::new();
@@ -225,29 +245,20 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         }
         let cache_name = cache.as_ref().map(|cache| cache.cache_name.as_str());
         let mut writer_history = self.writer_history(context, anchor_index).await?;
-        let draft_input = if cache_name.is_some() {
-            writer_tail(
-                context,
-                anchor_index,
-                input,
-                self.prompts.writer.options_enabled,
-            )
-        } else {
-            format!(
-                "{}\n\n{}",
-                writer_cache_prefix(context, anchor_index),
-                writer_tail(
-                    context,
-                    anchor_index,
-                    input,
-                    self.prompts.writer.options_enabled,
-                )
-            )
-        };
+        if cache_name.is_none() {
+            writer_history =
+                writer_cache_contents(writer_context_cache_prefix(context), writer_history);
+        }
+        let draft_input = writer_tail(
+            context,
+            anchor_index,
+            input,
+            self.prompts.writer.options_enabled,
+        );
         let draft_output = self
             .writer
             .write(
-                &self.prompts.writer.instructions,
+                &writer_instructions,
                 &writer_history,
                 &draft_input,
                 cache_name,
@@ -279,7 +290,6 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             duration_ms = draft_output.metrics.duration_ms,
             request_attempts = draft_output.metrics.request_attempts,
             retry_wait_ms = draft_output.metrics.retry_wait_ms,
-            story_elapsed_minutes = draft_output.value.elapsed_minutes,
             input_tokens = draft_output.usage.input_tokens,
             cached_input_tokens = draft_output.usage.cached_input_tokens,
             output_tokens = draft_output.usage.output_tokens,
@@ -296,7 +306,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let cache_key = corrector_cache_key(
             &root_session_id,
             self.corrector.model_name(),
-            &self.prompts.corrector.instructions,
+            &corrector_instructions,
             context,
         );
         let full_shared = corrector_shared_input(context, anchor_index, input, &draft_output.value);
@@ -306,6 +316,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let (audit_outputs, parallel_wall_ms) = self
             .run_audits(
                 context,
+                &corrector_instructions,
                 attempt_id,
                 request_id,
                 &cache_key,
@@ -352,35 +363,19 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             let mut active_repair = original_repair.clone();
             let mut candidate = draft_output.value.clone();
             let mut accepted = None;
-
             for round in 1..=MAX_REVISION_ROUNDS {
-                let revision_input = if cache_name.is_some() {
-                    writer_revision_input(
-                        context,
-                        anchor_index,
-                        input,
-                        &candidate,
-                        &active_repair,
-                        self.prompts.writer.options_enabled,
-                    )
-                } else {
-                    format!(
-                        "{}\n\n{}",
-                        writer_cache_prefix(context, anchor_index),
-                        writer_revision_input(
-                            context,
-                            anchor_index,
-                            input,
-                            &candidate,
-                            &active_repair,
-                            self.prompts.writer.options_enabled,
-                        )
-                    )
-                };
+                let revision_input = writer_revision_input(
+                    context,
+                    anchor_index,
+                    input,
+                    &candidate,
+                    &active_repair,
+                    self.prompts.writer.options_enabled,
+                );
                 let revised = self
                     .writer
                     .write(
-                        &self.prompts.writer.instructions,
+                        &writer_instructions,
                         &writer_history,
                         &revision_input,
                         cache_name,
@@ -417,7 +412,6 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     duration_ms = revised.metrics.duration_ms,
                     request_attempts = revised.metrics.request_attempts,
                     retry_wait_ms = revised.metrics.retry_wait_ms,
-                    story_elapsed_minutes = revised.value.elapsed_minutes,
                     input_tokens = revised.usage.input_tokens,
                     cached_input_tokens = revised.usage.cached_input_tokens,
                     output_tokens = revised.usage.output_tokens,
@@ -426,7 +420,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     "writer revision completed"
                 );
 
-                let verification_shared = full_shared.clone();
+                let verification_shared = corrector_context_input(context, anchor_index, input);
                 let verification = self
                     .corrector
                     .verify_scoped(
@@ -436,14 +430,15 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                             request_id,
                             "verification",
                             true,
+                            self.prompts.corrector.sliding_window_turns,
                             &cache_key,
-                            &self.prompts.corrector.verification,
+                            &corrector_instructions,
+                            &verification_instructions,
                         ),
                         &corrector_cache_prefix,
                         &corrector_anchored_history,
                         &verification_shared,
                         &verification_input(
-                            &self.prompts.corrector.verification,
                             &active_repair,
                             &draft_output.value,
                             &candidate,
@@ -471,28 +466,73 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     attempt_id = %attempt_id,
                     revision_round = round,
                     passed = verification.value.passed,
-                    elapsed_minutes = verification.value.elapsed_minutes,
                     review = %verification.value.review,
                     "corrector verification result"
                 );
                 if verification.value.passed {
-                    tracing::info!(
-                        attempt_id = %attempt_id,
-                        revision_round = round,
-                        duration_ms = verification.metrics.duration_ms,
-                        request_attempts = verification.metrics.request_attempts,
-                        retry_wait_ms = verification.metrics.retry_wait_ms,
-                        input_tokens = verification.usage.input_tokens,
-                        cached_input_tokens = verification.usage.cached_input_tokens,
-                        output_tokens = verification.usage.output_tokens,
-                        visible_output_tokens = verification.usage.visible_output_tokens,
-                        reasoning_tokens = verification.usage.reasoning_tokens,
-                        "corrector verification passed"
+                    let continuity_prompt = &self.prompts.corrector.audits[0];
+                    let continuity_question = render_player_character(
+                        &continuity_prompt.question,
+                        &context.session.player_character,
                     );
-                    let mut revised = revised.value;
-                    revised.elapsed_minutes = verification.value.elapsed_minutes;
-                    accepted = Some((revised, revised_response));
-                    break;
+                    let revised_shared =
+                        corrector_shared_input(context, anchor_index, input, &revised.value);
+                    let continuity = self
+                        .corrector
+                        .audit_scoped(
+                            corrector_scope(
+                                context,
+                                attempt_id,
+                                request_id,
+                                "audit:continuity_reality",
+                                true,
+                                self.prompts.corrector.sliding_window_turns,
+                                &cache_key,
+                                &corrector_instructions,
+                                &continuity_question,
+                            ),
+                            &corrector_cache_prefix,
+                            &corrector_anchored_history,
+                            &revised_shared,
+                            audit_input(),
+                            &cache_key,
+                        )
+                        .await?;
+                    let continuity_stage = format!("revision_continuity_{round}");
+                    self.record_model_stage(
+                        attempt_id,
+                        &mut stage_index,
+                        &continuity_stage,
+                        self.corrector.backend_name(),
+                        self.corrector.model_name(),
+                        &continuity,
+                    )
+                    .await?;
+                    usage.push(continuity.usage.clone());
+                    if !continuity.value.requires_revision {
+                        let mut revised = revised.value;
+                        revised.elapsed_minutes =
+                            continuity.value.elapsed_minutes.ok_or_else(|| {
+                                Error::InvalidModelOutput(
+                                    "revised continuity audit did not return elapsed_minutes"
+                                        .into(),
+                                )
+                            })?;
+                        accepted = Some((revised, revised_response));
+                        break;
+                    }
+                    if round == MAX_REVISION_ROUNDS {
+                        return Err(Error::InvalidModelOutput(format!(
+                            "revised continuity audit failed after {MAX_REVISION_ROUNDS} revision rounds: {}",
+                            continuity.value.review
+                        )));
+                    }
+                    active_repair = verification_repair_instructions(
+                        &original_repair,
+                        &continuity.value.review,
+                    );
+                    candidate = revised.value;
+                    continue;
                 }
                 if round == MAX_REVISION_ROUNDS {
                     return Err(Error::InvalidModelOutput(format!(
@@ -547,9 +587,11 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     async fn run_audits(
         &self,
         context: &ContextDraft,
+        corrector_instructions: &str,
         attempt_id: &str,
         request_id: &str,
         cache_key: &str,
+
         cache_prefix: &str,
         anchored_history: &str,
         recent_history: &str,
@@ -560,6 +602,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     ) -> Result<(Vec<ModelOutput<AuditResult>>, u64)> {
         let started_at = Instant::now();
         let requests = self.prompts.corrector.audits.iter().map(|prompt| {
+            let question =
+                render_player_character(&prompt.question, &context.session.player_character);
             let history = if prompt.full_context {
                 anchored_history
             } else {
@@ -570,7 +614,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             } else {
                 recent_shared
             };
-            let input = audit_input(&prompt.question);
+            let input = audit_input();
             async move {
                 self.corrector
                     .audit_scoped(
@@ -580,8 +624,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                             request_id,
                             &format!("audit:{}", prompt.name),
                             prompt.full_context,
+                            self.prompts.corrector.sliding_window_turns,
                             cache_key,
-                            &prompt.question,
+                            corrector_instructions,
+                            &question,
                         ),
                         cache_prefix,
                         history,
@@ -630,8 +676,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     async fn ensure_writer_cache(
         &self,
         context: &ContextDraft,
+        writer_instructions: &str,
     ) -> Result<(Option<WriterCache>, usize, Option<String>, String)> {
-        let fingerprint = cache_fingerprint(context, &self.prompts.writer.instructions);
+        let fingerprint = cache_fingerprint(context, writer_instructions);
         let root_session_id = self.storage.root_session_id(&context.session.id).await?;
         let existing = self
             .storage
@@ -713,7 +760,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 }
             }
         }
-        match self.create_writer_cache(context, &fingerprint).await {
+        match self
+            .create_writer_cache(context, writer_instructions, &fingerprint)
+            .await
+        {
             Ok((cache, anchor_index, event)) => Ok((
                 Some(cache.clone()),
                 anchor_index,
@@ -744,6 +794,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     async fn create_writer_cache(
         &self,
         context: &ContextDraft,
+        writer_instructions: &str,
         fingerprint: &str,
     ) -> Result<(WriterCache, usize, Option<String>)> {
         let anchor_index = context.transcript.len();
@@ -754,7 +805,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let created = self
             .writer
             .create_cache(
-                &self.prompts.writer.instructions,
+                &writer_instructions,
                 &contents,
                 &format!("nekos-{}", context.session.id),
                 CACHE_TTL_SECONDS,

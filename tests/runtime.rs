@@ -445,14 +445,25 @@ async fn cache_creation_failure_falls_back_to_inline_writer_context() {
     assert_eq!(turn.narrative, "巧克力：主人，欢迎回来！");
     {
         let inputs = captured_inputs.lock().unwrap();
-        assert!(inputs[0].contains("## 主控人物"));
-        assert!(inputs[0].contains("## 已提交对话记录"));
         assert!(inputs[0].contains("## 本轮用户输入"));
+        assert!(!inputs[0].contains("## 已提交对话记录"));
     }
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     let stages = storage.stages(&attempt.id).await.unwrap();
     assert!(stages.iter().any(|stage| stage.stage == "cache_fallback"));
     let histories = histories.lock().unwrap();
+    assert!(
+        histories[0][0].parts[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("## 主控人物")
+    );
+    assert!(
+        !histories[1][0].parts[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("已提交对话记录\n\n（无）")
+    );
     assert_eq!(histories[1].len(), 2);
     assert!(histories[1][1].parts[0].get("thoughtSignature").is_none());
 }
@@ -712,12 +723,16 @@ async fn revision_is_written_once_and_verified_before_commit() {
             elapsed_minutes: Some(1),
         }));
     }
+    audits.push_back(Ok(AuditResult {
+        requires_revision: false,
+        review: "通过。".into(),
+        elapsed_minutes: Some(7),
+    }));
     let corrector = FakeCorrector {
         audits: Arc::new(Mutex::new(audits)),
         verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
             passed: true,
             review: "通过。".into(),
-            elapsed_minutes: 7,
         })]))),
     };
     let runtime = Orchestrator::new(storage.clone(), writer, corrector, prompts());
@@ -775,18 +790,21 @@ async fn failed_verification_gets_another_targeted_revision() {
             elapsed_minutes: Some(1),
         }));
     }
+    audits.push_back(Ok(AuditResult {
+        requires_revision: false,
+        review: "通过。".into(),
+        elapsed_minutes: Some(9),
+    }));
     let corrector = FakeCorrector {
         audits: Arc::new(Mutex::new(audits)),
         verification: Arc::new(Mutex::new(VecDeque::from([
             Ok(VerificationResult {
                 passed: false,
                 review: "仍有一句职责残留。".into(),
-                elapsed_minutes: 6,
             }),
             Ok(VerificationResult {
                 passed: true,
                 review: "通过。".into(),
-                elapsed_minutes: 9,
             }),
         ]))),
     };
@@ -811,6 +829,11 @@ async fn failed_verification_gets_another_targeted_revision() {
             .any(|stage| stage.stage == "writer_revision_2")
     );
     assert!(stages.iter().any(|stage| stage.stage == "verification_2"));
+    assert!(
+        stages
+            .iter()
+            .any(|stage| stage.stage == "revision_continuity_2")
+    );
     let histories = histories.lock().unwrap();
     assert_eq!(histories[1].len(), 2);
     assert_eq!(histories[2].len(), 4);

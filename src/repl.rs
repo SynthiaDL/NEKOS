@@ -688,13 +688,12 @@ fn print_stage_detail(stage: &GenerationStage) {
     } else if stage.stage.starts_with("verification") {
         if let Ok(verification) = serde_json::from_str::<VerificationResult>(&stage.output) {
             println!(
-                "outcome: {}\nelapsed_minutes: {}\n{}",
+                "outcome: {}\n{}",
                 if verification.passed {
                     "pass"
                 } else {
                     "revise"
                 },
-                verification.elapsed_minutes,
                 verification.review
             );
             return;

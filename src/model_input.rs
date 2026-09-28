@@ -41,20 +41,12 @@ pub fn writer_tail(
     context: &ContextDraft,
     _after: usize,
     user_input: &str,
-    options_enabled: bool,
+    _options_enabled: bool,
 ) -> String {
-    let mut output = String::new();
-    let _ = write!(
-        output,
-        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n若本轮输入只延续已有动作且没有实际改变人物处境，不要重置互动焦点，继续上一拍的局部往返；同一人物可以再次发言。写完这一互动拍并在稳定交接点结束，不要追加只用于概括现场、指导嘉祥或交还控制权的收尾块。返回经过分钟数与正文。",
+    format!(
+        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n依系统指令生成下一互动拍。",
         context.current_time, user_input
-    );
-    if options_enabled {
-        output.push_str("另可提供自然、具体的后续用户输入候选及其短标签。");
-    } else {
-        output.push_str("不要生成候选选项。");
-    }
-    output
+    )
 }
 
 pub fn writer_revision_input(
@@ -66,10 +58,21 @@ pub fn writer_revision_input(
     options_enabled: bool,
 ) -> String {
     let mut output = writer_tail(context, after, user_input, options_enabled);
-    let draft = serde_json::to_string_pretty(draft).expect("turn draft is serializable");
+    let draft = serialize_writer_draft(draft);
     let _ = write!(
         output,
         "\n\n## 返修模式\n\n下面是待修订稿和必须执行的修复说明。执行范围受控的返修：解决修复说明指出的问题，并允许为自然整合修复而改写相邻句段、调整句序或段落结构。不得无关地新增、删除或实质改变原稿中的事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现及必要结果；但不要求逐句或逐字复原，语义与人物功能等价的换词、概括、重组和衔接调整不算改坏。为彻底消除被指出的同一问题模式，可以删除、合并或重写直接相关的完整句段。返回连贯自然的完整修订结果。\n\n### 待修订稿\n\n<draft>\n{draft}\n</draft>\n\n### 修复说明\n\n{instructions}"
+    );
+    output
+}
+
+pub fn corrector_context_input(context: &ContextDraft, after: usize, user_input: &str) -> String {
+    let mut output = String::from("## 缓存锚点后的对话记录\n");
+    append_transcript(&mut output, &context.transcript[after..]);
+    let _ = write!(
+        output,
+        "\n\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}",
+        context.current_time, user_input
     );
     output
 }
@@ -92,7 +95,7 @@ pub fn corrector_candidate_input(
     draft: &TurnDraft,
 ) -> String {
     let mut output = String::new();
-    let draft = serde_json::to_string_pretty(draft).expect("turn draft is serializable");
+    let draft = serialize_writer_draft(draft);
     let _ = write!(
         output,
         "\n\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## Writer 候选\n\n<draft>\n{draft}\n</draft>",
@@ -101,8 +104,8 @@ pub fn corrector_candidate_input(
     output
 }
 
-pub fn audit_input(question: &str) -> String {
-    format!("## 本次唯一审查问题\n\n{question}")
+pub fn audit_input() -> &'static str {
+    ""
 }
 
 pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
@@ -124,18 +127,25 @@ pub fn verification_repair_instructions(original: &str, review: &str) -> String 
 }
 
 pub fn verification_input(
-    instruction: &str,
     repair_instructions: &str,
     original: &TurnDraft,
     previous: &TurnDraft,
     revised: &TurnDraft,
 ) -> String {
-    let original = serde_json::to_string_pretty(original).expect("turn draft is serializable");
-    let previous = serde_json::to_string_pretty(previous).expect("turn draft is serializable");
-    let revised = serde_json::to_string_pretty(revised).expect("turn draft is serializable");
+    let original = serialize_writer_draft(original);
+    let previous = serialize_writer_draft(previous);
+    let revised = serialize_writer_draft(revised);
     format!(
-        "## 终验任务\n\n{instruction}\n\n## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original}\n</original_draft>\n\n## 本轮返修前稿\n\n<previous_draft>\n{previous}\n</previous_draft>\n\n## 修订稿\n\n<draft>\n{revised}\n</draft>"
+        "## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original}\n</original_draft>\n\n## 本轮返修前稿\n\n<previous_draft>\n{previous}\n</previous_draft>\n\n## 修订稿\n\n<draft>\n{revised}\n</draft>"
     )
+}
+
+fn serialize_writer_draft(draft: &TurnDraft) -> String {
+    serde_json::to_string_pretty(&serde_json::json!({
+        "narrative": draft.narrative,
+        "options": draft.options,
+    }))
+    .expect("turn draft is serializable")
 }
 
 pub fn transcript_tail_text(entries: &[TranscriptTurn]) -> String {
@@ -219,7 +229,8 @@ mod tests {
         assert_eq!(prefix, format!("{base}{anchored}"));
         assert!(prefix.contains("嘉祥：我回来了。"));
         assert!(!tail.contains("嘉祥：我回来了。"));
-        assert!(tail.contains("不要生成候选选项"));
+        assert!(tail.contains("依系统指令生成下一互动拍"));
+        assert!(!tail.contains("不要重置互动焦点"));
     }
 
     #[test]
@@ -271,18 +282,14 @@ mod tests {
             options: Vec::new(),
         };
 
-        let input = verification_input(
-            "检查返修范围。",
-            "只修复手机位置。",
-            &original,
-            &previous,
-            &revised,
-        );
+        let input = verification_input("只修复手机位置。", &original, &previous, &revised);
 
         assert!(input.contains("## 最初 Writer 候选"));
         assert!(input.contains("时雨和哥哥的单人合照也像画一样呢"));
         assert!(input.contains("## 本轮返修前稿"));
         assert!(input.contains("## 修订稿"));
+        assert!(!input.contains("elapsed_minutes"));
+        assert!(!input.contains("终验任务"));
         assert!(input.contains("大家都拍得特别可爱呢"));
     }
 

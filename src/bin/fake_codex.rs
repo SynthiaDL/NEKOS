@@ -51,7 +51,7 @@ fn main() {
                     json!({"jsonrpc":"2.0","method":"future/unknown","params":{"turnId":turn_id}}),
                 );
                 let output = if text.contains("lane=verification") {
-                    json!({"passed":true,"review":"ok","elapsed_minutes":1})
+                    json!({"passed":true,"review":"ok"})
                 } else if text.contains("continuity_reality") {
                     json!({"requires_revision":false,"review":if injected {"injected"} else {"ok"},"elapsed_minutes":1})
                 } else {

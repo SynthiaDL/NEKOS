@@ -16,6 +16,7 @@ fn scope(session: &str, attempt: &str, lane: &str, fingerprint: &str) -> Correct
         config_fingerprint: fingerprint.into(),
         full_context: false,
         authoritative_turn_ids: Vec::new(),
+        base_instructions: "base".into(),
         developer_instructions: lane.into(),
     }
 }

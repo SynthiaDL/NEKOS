@@ -57,6 +57,7 @@ pub struct CorrectorScope {
     pub config_fingerprint: String,
     pub full_context: bool,
     pub authoritative_turn_ids: Vec<String>,
+    pub base_instructions: String,
     pub developer_instructions: String,
 }
 
@@ -451,7 +452,6 @@ struct CorrectorAuditWireResult {
 struct CorrectorVerificationWireResult {
     outcome: CorrectorOutcome,
     content: String,
-    elapsed_minutes: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -493,6 +493,7 @@ impl OpenAiCorrectorClient {
     async fn structured<T>(
         &self,
         instructions: &str,
+        developer_instructions: &str,
         cache_prefix: &str,
         anchored_history: &str,
         shared_input: &str,
@@ -505,6 +506,7 @@ impl OpenAiCorrectorClient {
     {
         self.structured_with_effort(
             instructions,
+            developer_instructions,
             cache_prefix,
             anchored_history,
             shared_input,
@@ -520,6 +522,7 @@ impl OpenAiCorrectorClient {
     async fn structured_with_effort<T>(
         &self,
         instructions: &str,
+        developer_instructions: &str,
         cache_prefix: &str,
         anchored_history: &str,
         shared_input: &str,
@@ -541,6 +544,9 @@ impl OpenAiCorrectorClient {
                     "model": self.model,
                     "instructions": instructions,
                     "input": [{
+                        "role": "developer",
+                        "content": [{"type": "input_text", "text": developer_instructions}]
+                    }, {
                         "role": "user",
                         "content": corrector_content(cache_prefix, anchored_history, shared_input, input)
                     }],
@@ -566,6 +572,7 @@ impl OpenAiCorrectorClient {
                         "model": self.model,
                         "messages": [
                             {"role": "system", "content": system},
+                            {"role": "developer", "content": developer_instructions},
                             {"role": "user", "content": user}
                         ],
                         "reasoning_effort": reasoning_effort,
@@ -623,13 +630,17 @@ impl OpenAiCorrectorClient {
 }
 
 impl CorrectorClient for OpenAiCorrectorClient {
+    fn model_name(&self) -> &str {
+        &self.model
+    }
+
     async fn audit_scoped(
         &self,
         scope: CorrectorScope,
-        a: &str,
-        b: &str,
-        c: &str,
-        d: &str,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
         key: &str,
     ) -> Result<ModelOutput<AuditResult>> {
         let name = format!(
@@ -638,11 +649,12 @@ impl CorrectorClient for OpenAiCorrectorClient {
         );
         let output = self
             .structured::<CorrectorAuditWireResult>(
-                &self.instructions,
-                a,
-                b,
-                c,
-                d,
+                &scope.base_instructions,
+                &scope.developer_instructions,
+                cache_prefix,
+                anchored_history,
+                shared_input,
+                input,
                 &format!("{key}:{name}"),
                 &name,
             )
@@ -659,8 +671,38 @@ impl CorrectorClient for OpenAiCorrectorClient {
             continuation: None,
         })
     }
-    fn model_name(&self) -> &str {
-        &self.model
+
+    async fn verify_scoped(
+        &self,
+        scope: CorrectorScope,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
+        key: &str,
+    ) -> Result<ModelOutput<VerificationResult>> {
+        let output = self
+            .structured::<CorrectorVerificationWireResult>(
+                &scope.base_instructions,
+                &scope.developer_instructions,
+                cache_prefix,
+                anchored_history,
+                shared_input,
+                input,
+                &format!("{key}:verification"),
+                "verification_result",
+            )
+            .await?;
+        Ok(ModelOutput {
+            value: VerificationResult {
+                passed: output.value.outcome == CorrectorOutcome::Pass,
+                review: output.value.content,
+            },
+            usage: output.usage,
+            metrics: output.metrics,
+            response: None,
+            continuation: None,
+        })
     }
 
     async fn audit(
@@ -674,6 +716,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
         let output = self
             .structured::<CorrectorAuditWireResult>(
                 &self.instructions,
+                "",
                 cache_prefix,
                 anchored_history,
                 shared_input,
@@ -682,13 +725,9 @@ impl CorrectorClient for OpenAiCorrectorClient {
                 "corrector_result",
             )
             .await?;
-        let requires_revision = match output.value.outcome {
-            CorrectorOutcome::Pass => false,
-            CorrectorOutcome::Revise => true,
-        };
         Ok(ModelOutput {
             value: AuditResult {
-                requires_revision,
+                requires_revision: output.value.outcome == CorrectorOutcome::Revise,
                 review: output.value.content,
                 elapsed_minutes: output.value.elapsed_minutes,
             },
@@ -710,6 +749,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
         let output = self
             .structured::<CorrectorVerificationWireResult>(
                 &self.instructions,
+                "",
                 cache_prefix,
                 anchored_history,
                 shared_input,
@@ -718,15 +758,10 @@ impl CorrectorClient for OpenAiCorrectorClient {
                 "corrector_result",
             )
             .await?;
-        let passed = match output.value.outcome {
-            CorrectorOutcome::Pass => true,
-            CorrectorOutcome::Revise => false,
-        };
         Ok(ModelOutput {
             value: VerificationResult {
-                passed,
+                passed: output.value.outcome == CorrectorOutcome::Pass,
                 review: output.value.content,
-                elapsed_minutes: output.value.elapsed_minutes,
             },
             usage: output.usage,
             metrics: output.metrics,
@@ -1216,7 +1251,7 @@ mod tests {
         close_object_schemas, corrector_content, gemini_thinking_config, normalize_schema,
         parse_gemini_content,
     };
-    use crate::runtime_types::{TurnDraft, Usage, WriterContent};
+    use crate::runtime_types::{TurnDraft, Usage, WriterContent, WriterResult};
 
     #[test]
     fn gemini_usage_preserves_visible_and_reasoning_split() {
@@ -1252,14 +1287,14 @@ mod tests {
                     "thoughtSignature": "empty-signature"
                 },
                 {
-                    "text": "{\"elapsed_minutes\":1,\"narrative\":\"香草：完成。\",\"options\":[]}",
+                    "text": "{\"narrative\":\"香草：完成。\"}",
                     "thoughtSignature": "result-signature",
                     "providerExtension": {"kept": true}
                 }
             ]
         });
         let content: WriterContent = serde_json::from_value(raw.clone()).unwrap();
-        let draft: TurnDraft = parse_gemini_content(&content).unwrap();
+        let draft: WriterResult = parse_gemini_content(&content).unwrap();
 
         assert_eq!(draft.narrative, "香草：完成。");
         assert_eq!(serde_json::to_value(&content).unwrap(), raw);
@@ -1271,7 +1306,7 @@ mod tests {
             "role": "model",
             "parts": [{
                 "thought": true,
-                "text": "{\"elapsed_minutes\":1}",
+                "text": "{\"narrative\":\"香草：完成。\"}",
                 "thoughtSignature": "opaque"
             }]
         }))

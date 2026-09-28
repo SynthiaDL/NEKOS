@@ -168,6 +168,10 @@ fn combine(shared: &str, role_specific: &str) -> String {
     format!("{}\n\n{}", shared.trim_end(), role_specific.trim_start())
 }
 
+pub fn render_player_character(instructions: &str, player_character: &str) -> String {
+    instructions.replace("{{PLAYER_CHARACTER}}", player_character.trim())
+}
+
 #[cfg(test)]
 mod tests {
     use super::PromptConfig;
@@ -177,6 +181,15 @@ mod tests {
     fn bundled_config_has_six_audits() {
         let config = PromptConfig::load(Path::new("prompts.toml")).unwrap();
         assert_eq!(config.corrector.audits.len(), 6);
+    }
+    #[test]
+    fn player_control_placeholders_are_rendered() {
+        let rendered = super::render_player_character(
+            "{{PLAYER_CHARACTER}} 是主控；不创建 {{PLAYER_CHARACTER}}：发言块。",
+            "枫",
+        );
+        assert_eq!(rendered, "枫 是主控；不创建 枫：发言块。");
+        assert!(!rendered.contains("PLAYER_CHARACTER"));
     }
 
     #[test]
