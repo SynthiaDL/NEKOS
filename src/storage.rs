@@ -42,6 +42,25 @@ impl Storage {
                     "PRAGMA journal_mode = WAL;
                      PRAGMA synchronous = FULL;
                      PRAGMA foreign_keys = ON;
+                     CREATE TABLE IF NOT EXISTS activity_initial_states (
+                         session_id TEXT PRIMARY KEY REFERENCES sessions(id), state_json TEXT NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS activity_snapshots (
+                         turn_id TEXT PRIMARY KEY REFERENCES turns(id), state_json TEXT NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS activity_planner_steps (
+                         run_key TEXT NOT NULL, step_index INTEGER NOT NULL,
+                         request_json TEXT NOT NULL, output_json TEXT NOT NULL,
+                         PRIMARY KEY(run_key, step_index)
+                     );
+                     CREATE TABLE IF NOT EXISTS sequence_initial_states (
+                         session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+                         state_json TEXT NOT NULL
+                     );
+                     CREATE TABLE IF NOT EXISTS sequence_snapshots (
+                         turn_id TEXT PRIMARY KEY REFERENCES turns(id),
+                         state_json TEXT NOT NULL
+                     );
                      CREATE TABLE IF NOT EXISTS scenes (
                          id TEXT PRIMARY KEY,
                          title TEXT NOT NULL CHECK (length(trim(title)) > 0),
@@ -180,6 +199,8 @@ impl Storage {
         player_character: &str,
     ) -> Result<Session> {
         validate_player_character(player_character)?;
+        let sequence_json = serde_json::to_string(&crate::sequence::SequenceState::default())?;
+        let activity_json = serde_json::to_string(&crate::activities::ActivityState::default())?;
         let id = Uuid::now_v7().to_string();
         let values = (
             id.clone(),
@@ -202,6 +223,10 @@ impl Storage {
                     "INSERT INTO character_canon(session_id, natural_language_text) VALUES (?1, ?2)",
                     rusqlite::params![values.0, values.3],
                 )?;
+                tx.execute("INSERT INTO sequence_initial_states(session_id, state_json) VALUES (?1, ?2)",
+                    rusqlite::params![values.0, sequence_json])?;
+                tx.execute("INSERT INTO activity_initial_states(session_id, state_json) VALUES (?1, ?2)",
+                    rusqlite::params![values.0, activity_json])?;
                 tx.commit()?;
                 Ok(())
             })
@@ -280,6 +305,8 @@ impl Storage {
         player_character: &str,
     ) -> Result<Session> {
         validate_player_character(player_character)?;
+        let sequence_json = serde_json::to_string(&crate::sequence::SequenceState::default())?;
+        let activity_json = serde_json::to_string(&crate::activities::ActivityState::default())?;
         let id = Uuid::now_v7().to_string();
         let values = (
             id.clone(),
@@ -313,6 +340,10 @@ impl Storage {
                     "INSERT INTO character_canon(session_id, natural_language_text) VALUES (?1, ?2)",
                     rusqlite::params![values.0, canon],
                 )?;
+                tx.execute("INSERT INTO sequence_initial_states(session_id, state_json) VALUES (?1, ?2)",
+                    rusqlite::params![values.0, sequence_json])?;
+                tx.execute("INSERT INTO activity_initial_states(session_id, state_json) VALUES (?1, ?2)",
+                    rusqlite::params![values.0, activity_json])?;
                 tx.commit()?;
                 Ok(true)
             })
@@ -717,6 +748,16 @@ impl Storage {
 
     #[allow(clippy::too_many_lines)]
     pub async fn commit_turn(&self, pending: PendingTurn) -> Result<CompletedTurn> {
+        let activity_json = pending
+            .activity_snapshot
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let sequence_json = pending
+            .sequence_snapshot
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
         let expected_parent = pending.parent_turn_id.clone();
         let options_json = serde_json::to_string(&pending.result.options)?;
         let usage_json = serde_json::to_string(&pending.usage)?;
@@ -780,6 +821,14 @@ impl Storage {
                     "UPDATE session_last_turns SET last_turn_id = ?2 WHERE session_id = ?1",
                     rusqlite::params![pending.session_id, pending.turn_id],
                 )?;
+                if let Some(state) = &sequence_json {
+                    tx.execute("INSERT INTO sequence_snapshots(turn_id, state_json) VALUES (?1, ?2)",
+                        rusqlite::params![pending.turn_id, state])?;
+                }
+                if let Some(state) = &activity_json {
+                    tx.execute("INSERT INTO activity_snapshots(turn_id, state_json) VALUES (?1, ?2)",
+                        rusqlite::params![pending.turn_id, state])?;
+                }
                 tx.execute(
                     "UPDATE generation_attempts
                      SET status = 'completed', linked_turn_id = ?2, finished_at = unixepoch()
@@ -819,6 +868,136 @@ impl Storage {
             }
             Err(error) => Err(error.into()),
         }
+    }
+
+    pub async fn sequence_state(
+        &self,
+        session: &Session,
+    ) -> Result<crate::sequence::SequenceState> {
+        let session_id = session.id.clone();
+        let turn_id = session.last_turn_id.clone();
+        let raw: Option<String> = self
+            .connection
+            .call(move |db| {
+                if let Some(turn_id) = turn_id {
+                    db.query_row(
+                        "SELECT state_json FROM sequence_snapshots WHERE turn_id = ?1",
+                        [turn_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                } else {
+                    db.query_row(
+                        "SELECT state_json FROM sequence_initial_states WHERE session_id = ?1",
+                        [session_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                }
+            })
+            .await?;
+        let value: serde_json::Value =
+            serde_json::from_str(&raw.ok_or(Error::IncompatibleSequenceState)?)?;
+        if value.get("version").and_then(serde_json::Value::as_u64) != Some(2) {
+            return Err(Error::IncompatibleSequenceState);
+        }
+        let state: crate::sequence::SequenceState = serde_json::from_value(value)?;
+        Ok(state)
+    }
+
+    pub async fn activity_state(
+        &self,
+        session: &Session,
+    ) -> Result<crate::activities::ActivityState> {
+        let session_id = session.id.clone();
+        let turn_id = session.last_turn_id.clone();
+        let raw: Option<String> = self
+            .connection
+            .call(move |db| {
+                if let Some(id) = turn_id {
+                    db.query_row(
+                        "SELECT state_json FROM activity_snapshots WHERE turn_id=?1",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                } else {
+                    db.query_row(
+                        "SELECT state_json FROM activity_initial_states WHERE session_id=?1",
+                        [session_id],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                }
+            })
+            .await?;
+        let value: serde_json::Value =
+            serde_json::from_str(&raw.ok_or(Error::IncompatibleActivityState)?)?;
+        if value.get("version").and_then(serde_json::Value::as_u64) != Some(1) {
+            return Err(Error::IncompatibleActivityState);
+        }
+        Ok(serde_json::from_value(value)?)
+    }
+
+    pub async fn activity_step(
+        &self,
+        run_key: &str,
+        index: usize,
+        request: &str,
+        candidate: Option<&crate::activity_planner::PlannerOutput>,
+    ) -> Result<Option<crate::activity_planner::PlannerOutput>> {
+        let key = run_key.to_owned();
+        let request_copy = request.to_owned();
+        let output = candidate.map(serde_json::to_string).transpose()?;
+        let row: Option<(String, String)> = self.connection.call(move |db| {
+            if let Some(output) = output {
+                db.execute("INSERT OR IGNORE INTO activity_planner_steps(run_key, step_index, request_json, output_json) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![key, index as i64, request_copy, output])?;
+            }
+            db.query_row("SELECT request_json, output_json FROM activity_planner_steps WHERE run_key=?1 AND step_index=?2",
+                rusqlite::params![key, index as i64], |r| Ok((r.get(0)?, r.get(1)?))).optional()
+        }).await?;
+        row.map(|(saved_request, output)| {
+            if saved_request != request {
+                return Err(Error::InvalidModelOutput(
+                    "activity replay request mismatch; refusing to redraw".into(),
+                ));
+            }
+            Ok(serde_json::from_str(&output)?)
+        })
+        .transpose()
+    }
+
+    pub async fn fork_before_with_activities(
+        &self,
+        session_id: &str,
+        target_turn_id: &str,
+    ) -> Result<Session> {
+        let mut boundary = self.get_session(session_id).await?;
+        let history = self.history(session_id).await?;
+        let target = history
+            .iter()
+            .find(|t| t.id == target_turn_id)
+            .ok_or_else(|| Error::TurnNotFound(target_turn_id.into()))?;
+        boundary.last_turn_id.clone_from(&target.parent_turn_id);
+        self.activity_state(&boundary).await?;
+        self.fork_before(session_id, target_turn_id).await
+    }
+
+    pub async fn fork_before_with_sequence(
+        &self,
+        session_id: &str,
+        target_turn_id: &str,
+    ) -> Result<Session> {
+        let mut boundary = self.get_session(session_id).await?;
+        let history = self.history(session_id).await?;
+        let turn = history
+            .iter()
+            .find(|t| t.id == target_turn_id)
+            .ok_or_else(|| Error::TurnNotFound(target_turn_id.to_owned()))?;
+        boundary.last_turn_id = turn.parent_turn_id.clone();
+        self.sequence_state(&boundary).await?;
+        self.fork_before(session_id, target_turn_id).await
     }
 
     pub async fn fork_before(&self, session_id: &str, target_turn_id: &str) -> Result<Session> {
@@ -861,6 +1040,13 @@ impl Storage {
                     "INSERT INTO character_canon(session_id, natural_language_text) VALUES (?1, ?2)",
                     rusqlite::params![values.0, values.6],
                 )?;
+                // For an empty fork inherit the source's initial state, never its future.
+                tx.execute("INSERT INTO sequence_initial_states(session_id, state_json)
+                    SELECT ?1, state_json FROM sequence_initial_states WHERE session_id = ?2",
+                    rusqlite::params![values.0, values.4])?;
+                tx.execute("INSERT INTO activity_initial_states(session_id, state_json)
+                    SELECT ?1, state_json FROM activity_initial_states WHERE session_id = ?2",
+                    rusqlite::params![values.0, values.4])?;
                 tx.commit()?;
                 Ok(())
             })

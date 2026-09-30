@@ -1,6 +1,6 @@
 mod repl;
 
-use std::{net::IpAddr, path::PathBuf};
+use std::{net::IpAddr, path::PathBuf, sync::Arc};
 
 use clap::{Parser, ValueEnum};
 use nekos::{
@@ -19,9 +19,33 @@ enum CorrectorBackend {
     CodexAppServer,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum DirectorBackend {
+    Gemini,
+    Openai,
+    CodexAppServer,
+}
+
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Args {
+    #[arg(
+        long,
+        env = "NEKOS_DIRECTOR_BACKEND",
+        value_enum,
+        default_value = "openai"
+    )]
+    director_backend: DirectorBackend,
+    #[arg(long, env = "NEKOS_DIRECTOR_MODEL", default_value = "")]
+    director_model: String,
+    #[arg(
+        long,
+        env = "NEKOS_DIRECTOR_REASONING_EFFORT",
+        default_value = "medium"
+    )]
+    director_reasoning_effort: String,
+    #[arg(long, env = "NEKOS_DIRECTOR_THINKING_ENABLED", default_value_t = true, action = clap::ArgAction::Set)]
+    director_thinking_enabled: bool,
     #[arg(long, env = "NEKOS_PROMPT_CONFIG", default_value = "prompts.toml")]
     prompt_config: PathBuf,
     #[arg(long, env = "NEKOS_DATABASE", default_value = ".nekos/nekos.sqlite3")]
@@ -84,6 +108,7 @@ struct Args {
 }
 
 #[tokio::main]
+#[allow(clippy::too_many_lines)]
 async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
@@ -95,7 +120,9 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let prompts = PromptConfig::load(&args.prompt_config)?;
     require_runtime_setting("GEMINI_API_KEY", &args.gemini_api_key)?;
-    if matches!(args.corrector_backend, CorrectorBackend::Openai) {
+    if matches!(args.corrector_backend, CorrectorBackend::Openai)
+        || (prompts.director.is_some() && matches!(args.director_backend, DirectorBackend::Openai))
+    {
         require_runtime_setting("OPENAI_API_KEY", &args.openai_api_key)?;
     }
     require_runtime_setting("NEKOS_WRITER_MODEL", &args.writer_model)?;
@@ -108,6 +135,39 @@ async fn main() -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let storage = Storage::open(&args.database).await?;
+    let director: Option<DirectorClients> = if prompts.director.is_some() {
+        require_runtime_setting("NEKOS_DIRECTOR_MODEL", &args.director_model)?;
+        Some(match args.director_backend {
+            DirectorBackend::Gemini => director_clients(nekos::sequence::GeminiDirector {
+                client: GeminiWriterClient::new_with_network(
+                    args.gemini_api_key.clone(),
+                    &args.gemini_api_base,
+                    &args.director_model,
+                    args.max_attempts,
+                    args.gemini_proxy.as_deref(),
+                    args.gemini_bind_address,
+                )?,
+                thinking_enabled: args.director_thinking_enabled,
+            }),
+            DirectorBackend::Openai => director_clients(OpenAiCorrectorClient::new(
+                args.openai_api_key.clone(),
+                &args.openai_api_base,
+                args.director_model.clone(),
+                args.max_attempts,
+                String::new(),
+                args.director_reasoning_effort.clone(),
+            )?),
+            DirectorBackend::CodexAppServer => director_clients(CodexAppServerClient::new(
+                storage.clone(),
+                args.codex_bin.clone(),
+                args.director_model.clone(),
+                args.director_reasoning_effort.clone(),
+                String::new(),
+            )?),
+        })
+    } else {
+        None
+    };
     let writer = GeminiWriterClient::new_with_network(
         args.gemini_api_key,
         &args.gemini_api_base,
@@ -126,7 +186,12 @@ async fn main() -> Result<()> {
                 prompts.corrector.instructions.clone(),
                 args.corrector_reasoning_effort,
             )?;
-            let runtime = Orchestrator::new(storage, writer, corrector, prompts);
+            let mut runtime = Orchestrator::new(storage, writer, corrector, prompts);
+            if let Some(director) = director {
+                runtime = runtime
+                    .with_director(director.0)
+                    .with_activity_planner(director.1);
+            }
             repl::run(&runtime, &args.character_canon, &args.player_character).await
         }
         CorrectorBackend::CodexAppServer => {
@@ -137,10 +202,31 @@ async fn main() -> Result<()> {
                 args.corrector_reasoning_effort,
                 prompts.corrector.instructions.clone(),
             )?;
-            let runtime = Orchestrator::new(storage, writer, corrector, prompts);
+            let mut runtime = Orchestrator::new(storage, writer, corrector, prompts);
+            if let Some(director) = director {
+                runtime = runtime
+                    .with_director(director.0)
+                    .with_activity_planner(director.1);
+            }
             repl::run(&runtime, &args.character_canon, &args.player_character).await
         }
     }
+}
+
+type DirectorClients = (
+    Arc<dyn nekos::sequence::SequenceDirectorClient>,
+    Arc<dyn nekos::activity_planner::ActivityPlannerClient>,
+);
+
+fn director_clients<
+    T: nekos::sequence::SequenceDirectorClient
+        + nekos::activity_planner::ActivityPlannerClient
+        + 'static,
+>(
+    client: T,
+) -> DirectorClients {
+    let client = Arc::new(client);
+    (client.clone(), client)
 }
 
 fn require_runtime_setting(name: &str, value: &str) -> Result<()> {

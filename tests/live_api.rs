@@ -27,10 +27,12 @@ fn required(name: &str) -> String {
 #[ignore = "uses paid Gemini and OpenAI APIs"]
 async fn live_corrector_writer_turn() {
     dotenvy::dotenv().ok();
-    let prompts = PromptConfig::load(Path::new(
+    let mut prompts = PromptConfig::load(Path::new(
         &env::var("NEKOS_PROMPT_CONFIG").unwrap_or_else(|_| "prompts.toml".into()),
     ))
     .unwrap();
+    // This existing eval is the director-free baseline.
+    prompts.director = None;
     let bind_address = env::var("NEKOS_GEMINI_BIND_ADDRESS")
         .ok()
         .map(|value| value.parse::<IpAddr>())

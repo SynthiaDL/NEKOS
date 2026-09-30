@@ -56,6 +56,7 @@ impl From<WriterResultWithOptions> for TurnDraft {
     }
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if requires a reference.
 fn is_zero(value: &u32) -> bool {
     *value == 0
 }
@@ -232,6 +233,8 @@ pub struct ContextDraft {
 
 #[derive(Debug, Clone)]
 pub struct PendingTurn {
+    pub activity_snapshot: Option<crate::activities::ActivityState>,
+    pub sequence_snapshot: Option<crate::sequence::SequenceState>,
     pub turn_id: String,
     pub request_id: String,
     pub session_id: String,

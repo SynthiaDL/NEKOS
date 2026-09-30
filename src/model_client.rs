@@ -195,7 +195,7 @@ impl GeminiWriterClient {
         format!("models/{}", self.model)
     }
 
-    async fn generate<T>(
+    pub(crate) async fn generate<T>(
         &self,
         system_instruction: &str,
         history: &[WriterContent],
@@ -208,6 +208,7 @@ impl GeminiWriterClient {
         T: DeserializeOwned + Serialize + JsonSchema,
     {
         let mut schema = serde_json::to_value(schema_for!(T))?;
+        crate::activity_planner::specialize_schema(&mut schema, input);
         normalize_schema(&mut schema);
         let mut contents = history.to_vec();
         contents.push(WriterContent::user_text(input));
@@ -490,7 +491,7 @@ impl OpenAiCorrectorClient {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn structured<T>(
+    pub(crate) async fn structured<T>(
         &self,
         instructions: &str,
         developer_instructions: &str,
@@ -536,6 +537,7 @@ impl OpenAiCorrectorClient {
     {
         let mut schema = serde_json::to_value(schema_for!(T))?;
         crate::wire_schema::specialize_audit(&mut schema, name);
+        crate::activity_planner::specialize_schema(&mut schema, input);
         normalize_schema(&mut schema);
         close_object_schemas(&mut schema);
         let (body, url) = match self.protocol {

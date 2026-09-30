@@ -28,6 +28,7 @@ const CACHE_TAIL_TOKEN_THRESHOLD: u64 = 8192;
 const CACHE_ESTIMATE_CHECK_THRESHOLD: u64 = 6144;
 const MAX_REVISION_ROUNDS: usize = 3;
 
+#[allow(clippy::too_many_arguments)]
 fn corrector_scope(
     context: &ContextDraft,
     attempt_id: &str,
@@ -73,6 +74,8 @@ fn corrector_scope(
 }
 
 pub struct Orchestrator<W, C> {
+    activity_planner: Option<Arc<dyn crate::activity_planner::ActivityPlannerClient>>,
+    director: Option<Arc<dyn crate::sequence::SequenceDirectorClient>>,
     storage: Storage,
     writer: W,
     corrector: C,
@@ -83,6 +86,8 @@ pub struct Orchestrator<W, C> {
 impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     pub fn new(storage: Storage, writer: W, corrector: C, prompts: PromptConfig) -> Self {
         Self {
+            activity_planner: None,
+            director: None,
             storage,
             writer,
             corrector,
@@ -91,6 +96,36 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         }
     }
 
+    #[must_use]
+    pub fn with_director(
+        mut self,
+        director: Arc<dyn crate::sequence::SequenceDirectorClient>,
+    ) -> Self {
+        self.director = Some(director);
+        self
+    }
+
+    pub fn director_enabled(&self) -> bool {
+        self.prompts.director.is_some()
+    }
+
+    #[must_use]
+    pub fn with_activity_planner(
+        mut self,
+        planner: Arc<dyn crate::activity_planner::ActivityPlannerClient>,
+    ) -> Self {
+        self.activity_planner = Some(planner);
+        self
+    }
+
+    pub fn activities_enabled(&self) -> bool {
+        self.prompts
+            .director
+            .as_ref()
+            .is_some_and(|p| p.activity_catalog.is_some())
+    }
+
+    #[allow(clippy::too_many_lines)]
     pub async fn run_turn(
         &self,
         session_id: &str,
@@ -107,6 +142,25 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             return Ok(existing);
         }
         let initial_context = self.storage.load_context(session_id).await?;
+        if self.activities_enabled() {
+            self.storage
+                .activity_state(&initial_context.session)
+                .await?;
+            if self.activity_planner.is_none() {
+                return Err(Error::InvalidPromptConfig(
+                    "activity planner is enabled but no client is configured".into(),
+                ));
+            }
+        } else if self.director_enabled() {
+            self.storage
+                .sequence_state(&initial_context.session)
+                .await?;
+            if self.director.is_none() {
+                return Err(Error::InvalidPromptConfig(
+                    "director is enabled but no client is configured".into(),
+                ));
+            }
+        }
         let _session_guard = if self.corrector.serializes_session_attempts() {
             let lock = {
                 let mut locks = self.session_locks.lock().await;
@@ -207,13 +261,209 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             &self.prompts.corrector.verification,
             &context.session.player_character,
         );
+        let mut stage_index = 0;
+        let mut usage = Vec::new();
+        let mut activity_snapshot = None;
+        let mut activity_writer = String::new();
+        let mut activity_authority = String::new();
+        if self.activities_enabled() {
+            let prompt = self.prompts.director.as_ref().unwrap();
+            let client = self.activity_planner.as_ref().unwrap();
+            let instructions =
+                render_player_character(&prompt.instructions, &context.session.player_character);
+            let activity_state = self.storage.activity_state(&context.session).await?;
+            let seed = format!(
+                "{}:{}",
+                self.storage.root_session_id(&context.session.id).await?,
+                context.session.last_turn_id.as_deref().unwrap_or("initial")
+            );
+            let mut planner = crate::activity_planner::PlannerMachine::new_bounded(
+                activity_state,
+                prompt.activity_catalog.as_ref().unwrap().clone(),
+                context.clone(),
+                input.into(),
+                seed,
+            )?;
+            if let Some(config) = &self.prompts.drama_designer {
+                planner.configure_drama(config.clone())?;
+            }
+            let key = format!(
+                "{:x}",
+                Sha256::digest(
+                    format!(
+                        "{}\n{}\n{}\n{}",
+                        instructions,
+                        client.backend_name(),
+                        client.model_name(),
+                        planner.request()?.unwrap_or_default()
+                    )
+                    .as_bytes()
+                )
+            );
+            let mut phase_index = 0;
+            while let Some(request) = planner.request()? {
+                let cached = self
+                    .storage
+                    .activity_step(&key, phase_index, &request, None)
+                    .await?;
+                let output = if let Some(value) = cached {
+                    ModelOutput {
+                        value,
+                        usage: Usage::ZERO,
+                        metrics: ModelMetrics::default(),
+                        response: None,
+                        continuation: None,
+                    }
+                } else {
+                    let mut repair_request = request.clone();
+                    let mut repairs = 0;
+                    let mut output = loop {
+                        let candidate = client.plan(&instructions, &repair_request).await?;
+                        match planner.clone().accept(&candidate.value) {
+                            Ok(_) => break candidate,
+                            Err(error) => {
+                                self.record_model_stage(
+                                    attempt_id,
+                                    &mut stage_index,
+                                    "activity_invalid",
+                                    client.backend_name(),
+                                    client.model_name(),
+                                    &candidate,
+                                )
+                                .await?;
+                                usage.push(candidate.usage.clone());
+                                self.record_stage(
+                                    attempt_id,
+                                    &mut stage_index,
+                                    "activity_validation_error",
+                                    "local",
+                                    "validator",
+                                    &error.to_string(),
+                                    Usage::ZERO,
+                                    ModelMetrics::default(),
+                                )
+                                .await?;
+                                if repairs >= 2 {
+                                    return Err(error);
+                                }
+                                repairs += 1;
+                                let mut correction: serde_json::Value =
+                                    serde_json::from_str(&request)?;
+                                correction["protocol_correction"] = serde_json::json!({
+                                    "error": error.to_string(),
+                                    "rejected_output": candidate.value,
+                                    "instruction": "Repair this rejected output for the SAME phase and state. Nothing was applied. Preserve pending draws and valid decisions. Update/reconcile MUST explicitly return target_time (committed_time if no explicit time advance); never null. Other phases require null target_time. Return the complete corrected object including view when required."
+                                });
+                                repair_request = serde_json::to_string(&correction)?;
+                            }
+                        }
+                    };
+                    output.value = self
+                        .storage
+                        .activity_step(&key, phase_index, &request, Some(&output.value))
+                        .await?
+                        .unwrap();
+                    output
+                };
+                let stage = format!(
+                    "activity_{}",
+                    serde_json::to_value(planner.phase())?.as_str().unwrap()
+                );
+                self.record_model_stage(
+                    attempt_id,
+                    &mut stage_index,
+                    &stage,
+                    client.backend_name(),
+                    client.model_name(),
+                    &output,
+                )
+                .await?;
+                usage.push(output.usage.clone());
+                let draws = planner.accept(&output.value)?;
+                phase_index += 1;
+                if !draws.is_empty() {
+                    self.record_stage(
+                        attempt_id,
+                        &mut stage_index,
+                        "activity_draw",
+                        "local",
+                        "weighted_rng",
+                        &serde_json::to_string(&draws)?,
+                        Usage::ZERO,
+                        ModelMetrics::default(),
+                    )
+                    .await?;
+                }
+            }
+            self.record_stage(
+                attempt_id,
+                &mut stage_index,
+                if self.prompts.drama_designer.is_some() {
+                    "drama_draw"
+                } else {
+                    "activity_focus"
+                },
+                "local",
+                "recency_weighted_rng",
+                &if self.prompts.drama_designer.is_some() {
+                    serde_json::to_string(&planner.state.drama)?
+                } else {
+                    serde_json::to_string(&planner.selected_foreground())?
+                },
+                Usage::ZERO,
+                ModelMetrics::default(),
+            )
+            .await?;
+            activity_writer = planner.writer_input()?;
+            activity_authority = planner.authoritative_input()?;
+            let narrative_start = planner.state.through_time.as_deref().ok_or_else(|| {
+                Error::InvalidModelOutput("activity planner omitted settled time".into())
+            })?;
+            let clock_contract = format!(
+                "\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校的 elapsed_minutes 仅表示从正文计时起点起、完成候选正文新增过程所需的分钟数；修订后的审校也使用同一起点。结束时间由程序计算为 narrative_start_time + elapsed_minutes。不能据此省略尚未结算的正文动作耗时，也不能把正文放回已结算时间之前。\n",
+                context.current_time, narrative_start, narrative_start,
+            );
+            activity_writer.push_str(&clock_contract);
+            activity_authority.push_str(&clock_contract);
+            activity_snapshot = Some(planner.state);
+        }
+        let (director_result, sequence_snapshot) = if let Some(prompt) = self
+            .prompts
+            .director
+            .as_ref()
+            .filter(|p| p.activity_catalog.is_none())
+        {
+            let client = self
+                .director
+                .as_ref()
+                .ok_or_else(|| Error::InvalidPromptConfig("missing director client".into()))?;
+            let state = self.storage.sequence_state(&context.session).await?;
+            let instructions =
+                render_player_character(&prompt.instructions, &context.session.player_character);
+            let fingerprint = crate::sequence::fingerprint(context, &instructions);
+            let director_input =
+                crate::sequence::director_input(context, &state, input, &fingerprint)?;
+            let output = client.direct(&instructions, &director_input).await?;
+            self.record_model_stage(
+                attempt_id,
+                &mut stage_index,
+                "director",
+                client.backend_name(),
+                client.model_name(),
+                &output,
+            )
+            .await?;
+            let next = output.value.apply(&state, context, fingerprint)?;
+            usage.push(output.usage);
+            (Some(output.value), Some(next))
+        } else {
+            (None, None)
+        };
         let cache_started_at = Instant::now();
         let (cache, anchor_index, cache_event, cache_detail) = self
             .ensure_writer_cache(context, &writer_instructions)
             .await?;
         let cache_duration_ms = elapsed_ms(cache_started_at);
-        let mut stage_index = 0;
-        let mut usage = Vec::new();
         let pending_turn_id = Uuid::now_v7().to_string();
         if let Some(event) = cache_event {
             self.record_stage(
@@ -249,12 +499,16 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             writer_history =
                 writer_cache_contents(writer_context_cache_prefix(context), writer_history);
         }
-        let draft_input = writer_tail(
+        let mut draft_input = writer_tail(
             context,
             anchor_index,
             input,
             self.prompts.writer.options_enabled,
         );
+        if let Some(result) = &director_result {
+            crate::sequence::append_brief(&mut draft_input, result)?;
+        }
+        draft_input.push_str(&activity_writer);
         let draft_output = self
             .writer
             .write(
@@ -309,8 +563,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             &corrector_instructions,
             context,
         );
-        let full_shared = corrector_shared_input(context, anchor_index, input, &draft_output.value);
-        let recent_shared = corrector_candidate_input(context, input, &draft_output.value);
+        let full_shared = corrector_shared_input(context, anchor_index, input, &draft_output.value)
+            + &activity_authority;
+        let recent_shared =
+            corrector_candidate_input(context, input, &draft_output.value) + &activity_authority;
         let recent_history =
             recent_transcript_input(context, self.prompts.corrector.sliding_window_turns);
         let (audit_outputs, parallel_wall_ms) = self
@@ -364,7 +620,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             let mut candidate = draft_output.value.clone();
             let mut accepted = None;
             for round in 1..=MAX_REVISION_ROUNDS {
-                let revision_input = writer_revision_input(
+                let mut revision_input = writer_revision_input(
                     context,
                     anchor_index,
                     input,
@@ -372,6 +628,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     &active_repair,
                     self.prompts.writer.options_enabled,
                 );
+                if let Some(result) = &director_result {
+                    crate::sequence::append_brief(&mut revision_input, result)?;
+                }
+                revision_input.push_str(&activity_writer);
                 let revised = self
                     .writer
                     .write(
@@ -420,7 +680,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     "writer revision completed"
                 );
 
-                let verification_shared = corrector_context_input(context, anchor_index, input);
+                let verification_shared =
+                    corrector_context_input(context, anchor_index, input) + &activity_authority;
                 let verification = self
                     .corrector
                     .verify_scoped(
@@ -476,7 +737,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         &context.session.player_character,
                     );
                     let revised_shared =
-                        corrector_shared_input(context, anchor_index, input, &revised.value);
+                        corrector_shared_input(context, anchor_index, input, &revised.value)
+                            + &activity_authority;
                     let continuity = self
                         .corrector
                         .audit_scoped(
@@ -556,10 +818,32 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .transcript
             .last()
             .map_or(1, |entry| entry.turn.turn_sequence + 1);
-        let end_time = advance_time(&context.current_time, final_result.elapsed_minutes)?;
+        let narrative_start = activity_snapshot
+            .as_ref()
+            .and_then(|s| s.through_time.as_deref())
+            .unwrap_or(&context.current_time);
+        if crate::activities::timestamp(narrative_start)?
+            < crate::activities::timestamp(&context.current_time)?
+        {
+            return Err(Error::InvalidModelOutput(
+                "narrative start precedes committed time; nothing committed".into(),
+            ));
+        }
+        let end_time = advance_time(narrative_start, final_result.elapsed_minutes)?;
+        if let Some(at) = activity_snapshot
+            .as_ref()
+            .and_then(|s| s.through_time.as_ref())
+            && crate::activities::timestamp(at)? > crate::activities::timestamp(&end_time)?
+        {
+            return Err(Error::InvalidModelOutput(
+                "audited turn time precedes activity timeline; nothing committed".into(),
+            ));
+        }
         let completed = self
             .storage
             .commit_turn(PendingTurn {
+                activity_snapshot,
+                sequence_snapshot,
                 turn_id: pending_turn_id,
                 request_id: request_id.to_owned(),
                 session_id: context.session.id.clone(),
@@ -632,7 +916,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         cache_prefix,
                         history,
                         shared,
-                        &input,
+                        input,
                         cache_key,
                     )
                     .await
@@ -805,7 +1089,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let created = self
             .writer
             .create_cache(
-                &writer_instructions,
+                writer_instructions,
                 &contents,
                 &format!("nekos-{}", context.session.id),
                 CACHE_TTL_SECONDS,

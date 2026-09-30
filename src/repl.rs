@@ -28,6 +28,8 @@ enum Command {
     PlayerSet(String),
     Fork(String),
     DebugState,
+    DebugSequence,
+    DebugDrama,
     DebugContext,
     DebugHistory,
     DebugAttempts,
@@ -49,6 +51,8 @@ impl Command {
             ":load" => Self::SessionList,
             ":player" => Self::PlayerShow,
             ":debug state" => Self::DebugState,
+            ":debug sequence" | ":debug activities" => Self::DebugSequence,
+            ":debug drama" => Self::DebugDrama,
             ":debug context" => Self::DebugContext,
             ":debug history" => Self::DebugHistory,
             ":debug attempts" => Self::DebugAttempts,
@@ -169,7 +173,7 @@ impl<C: CorrectorClient> Repl<'_, C> {
             None => println!("No sessions yet. Use :new to create one."),
         }
         println!(
-            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
+            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug drama, :debug activities, :debug sequence (legacy alias), :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
         );
     }
 
@@ -185,6 +189,43 @@ impl<C: CorrectorClient> Repl<'_, C> {
             Command::PlayerSet(player) => self.set_player(&player).await?,
             Command::Fork(turn) => self.fork(&turn).await?,
             Command::DebugState => self.debug_state().await?,
+            Command::DebugSequence => {
+                let session = self
+                    .runtime
+                    .storage()
+                    .get_session(self.current_session_id()?)
+                    .await?;
+                if self.runtime.activities_enabled() {
+                    let state = self.runtime.storage().activity_state(&session).await?;
+                    println!("Activity state:\n{}", serde_json::to_string_pretty(&state)?);
+                    return Ok(ReplAction::Continue);
+                }
+                let state = self.runtime.storage().sequence_state(&session).await?;
+                println!(
+                    "Sequence state (observed through {:?}; latest {:?}):\n{}",
+                    state.observed_through_turn_id,
+                    session.last_turn_id,
+                    serde_json::to_string_pretty(&state)?
+                );
+            }
+            Command::DebugDrama => {
+                let session = self
+                    .runtime
+                    .storage()
+                    .get_session(self.current_session_id()?)
+                    .await?;
+                let state = self.runtime.storage().activity_state(&session).await?;
+                let context = self.runtime.storage().load_context(&session.id).await?;
+                let age = state
+                    .drama
+                    .as_ref()
+                    .and_then(|s| s.current.as_ref())
+                    .map(|e| (context.transcript.len() + 1).saturating_sub(e.created_turn));
+                println!(
+                    "Drama state (committed rounds since allocation: {age:?}):\n{}",
+                    serde_json::to_string_pretty(&state.drama)?
+                );
+            }
             Command::DebugContext => self.debug_context().await?,
             Command::DebugHistory => self.debug_history().await?,
             Command::DebugAttempts => self.debug_attempts().await?,
@@ -342,7 +383,13 @@ impl<C: CorrectorClient> Repl<'_, C> {
     }
 
     async fn load_session(&mut self, id: &str) -> Result<()> {
-        self.current = Some(self.runtime.storage().get_session(id).await?.id);
+        let session = self.runtime.storage().get_session(id).await?;
+        if self.runtime.activities_enabled() {
+            self.runtime.storage().activity_state(&session).await?;
+        } else if self.runtime.director_enabled() {
+            self.runtime.storage().sequence_state(&session).await?;
+        }
+        self.current = Some(session.id);
         println!("Loaded session {id}");
         Ok(())
     }
@@ -374,11 +421,22 @@ impl<C: CorrectorClient> Repl<'_, C> {
     }
 
     async fn fork(&mut self, turn: &str) -> Result<()> {
-        let session = self
-            .runtime
-            .storage()
-            .fork_before(self.current_session_id()?, turn)
-            .await?;
+        let session = if self.runtime.activities_enabled() {
+            self.runtime
+                .storage()
+                .fork_before_with_activities(self.current_session_id()?, turn)
+                .await?
+        } else if self.runtime.director_enabled() {
+            self.runtime
+                .storage()
+                .fork_before_with_sequence(self.current_session_id()?, turn)
+                .await?
+        } else {
+            self.runtime
+                .storage()
+                .fork_before(self.current_session_id()?, turn)
+                .await?
+        };
         println!("Forked session {} before turn {turn}", session.id);
         self.current = Some(session.id);
         Ok(())

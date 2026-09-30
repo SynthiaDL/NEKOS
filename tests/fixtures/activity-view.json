@@ -1,0 +1,16 @@
+{
+  "phase": "view",
+  "reason": "当前没有新的可见变化，不重演离屏活动",
+  "target_time": null,
+  "delta": null,
+  "eligibility": [],
+  "view": {
+    "current_time": "2026-09-06T06:00:00+09:00",
+    "visible_activities": [],
+    "visible_event_ids": [],
+    "opportunities": [],
+    "player_boundary": "不替玩家选择或行动",
+    "response_obligations": [],
+    "foreground_candidates": []
+  }
+}

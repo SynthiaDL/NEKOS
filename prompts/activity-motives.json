@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "characters": ["巧克力", "香草", "红豆", "椰子", "枫", "桂", "水无月时雨"],
+  "motives": [
+    {"id":"ordinary_life","characters":[],"weight":1,"description":"普通生活，无需突出某个人物专属侧面：睡觉、洗漱、休息、进食、整理或随手做自己的事。不是无执行者，也不是无事可做。","eligibility":"始终允许；具体活动必须符合当前状态。已有睡眠等活动先继承，不为抽签强行中断。"},
+    {"id":"sensory_play","characters":["巧克力","香草","红豆","椰子","枫","桂"],"weight":2,"description":"猫科感官享受、玩耍与探索；活动可独自或与他人进行，不要求追逐玩具或固定动作。","eligibility":"存在可感知或可自行寻找的适当机会，不捏造强烈本能；NPC 可以联合玩耍，不代写玩家配合。"},
+    {"id":"chocola_closeness","characters":["巧克力"],"weight":2,"description":"主动追求与主人的亲近和陪伴。","eligibility":"允许提出或寻找共处机会；不能把未回应的邀请写成已被接受。"},
+    {"id":"chocola_share","characters":["巧克力"],"weight":2,"description":"与香草分享发现、感受或共同活动。","eligibility":"能联系或接近香草；若对方暂不可参与，允许等待或调整，不默认她醒着。"},
+    {"id":"chocola_explore","characters":["巧克力"],"weight":2,"description":"基于好奇主动探索新鲜事物。","eligibility":"当前有探索机会或可合理开始探索，不预设结果。"},
+    {"id":"chocola_care","characters":["巧克力"],"weight":1,"description":"认真投入一个清楚目标，或直接关心家人。","eligibility":"有具体任务或真实关切；不为了表现可靠而制造事故。"},
+    {"id":"vanilla_comfort","characters":["香草"],"weight":2,"description":"按自己的偏好争取舒适、休息、食物或亲近。","eligibility":"有可实施的个人选择；不是评价别人效率或做技术报告。"},
+    {"id":"vanilla_share","characters":["香草"],"weight":2,"description":"与巧克力共同活动、分享感受或主动亲近。","eligibility":"有接触机会或可以寻找她，可按两人的人设和实际状态规划共同参与。"},
+    {"id":"vanilla_curiosity","characters":["香草"],"weight":1,"description":"观察或尝试自己尚不熟悉的内容。","eligibility":"确有未知；目的是了解或体验，不是担任解说员。"},
+    {"id":"vanilla_support","characters":["香草"],"weight":1,"description":"在巧克力确实需要时提供实际帮助。","eligibility":"巧克力已遇到困难、慌乱或后果风险；不得为了启用本项补造问题。"},
+    {"id":"azuki_private","characters":["红豆"],"weight":2,"description":"争取私人陪伴、喜欢的东西或属于自己的休闲时间。","eligibility":"有现实机会，可以请求但不能强定玩家答应。"},
+    {"id":"azuki_play","characters":["红豆"],"weight":2,"description":"以玩心参与活动、提出交换或与家人交锋。","eligibility":"存在相容互动机会，不以持续点评或无关挑衅代替实际参与。"},
+    {"id":"azuki_help","characters":["红豆"],"weight":1,"description":"在实际需要时帮忙或照料家人。","eligibility":"已有任务或需要，不强造管理职责和训斥对象。"},
+    {"id":"coconut_try","characters":["椰子"],"weight":2,"description":"尝试自己愿意承担的事情，发挥能力并获得切实完成感。","eligibility":"有可承担的具体活动，不强造笨拙事故或只能由她解决的问题。"},
+    {"id":"coconut_closeness","characters":["椰子"],"weight":2,"description":"坦率争取家人的陪伴和亲近。","eligibility":"有接触机会；允许规划 NPC 的接受或回应，不代为决定玩家接受。"},
+    {"id":"coconut_enjoy","characters":["椰子"],"weight":2,"description":"主动享受喜欢的食物、运动或玩耍。","eligibility":"当前环境允许实施或寻找机会，不把偏好写成全员义务。"},
+    {"id":"maple_interest","characters":["枫"],"weight":2,"description":"投入自己的音乐兴趣、练习或休闲偏好。","eligibility":"条件允许，尊重时间、空间和其他人的活动；不强造演出舞台或成功结果。"},
+    {"id":"maple_personal","characters":["枫"],"weight":2,"description":"为自己的喜好作选择、争取独立空间或与喜欢的人共处。","eligibility":"有现实选择，不把她固定成品味评审。"},
+    {"id":"maple_share","characters":["枫"],"weight":1,"description":"和桂或其他家人共同体验、交换感受。","eligibility":"有联系与分享机会，不保证共同兴趣或一致意见。"},
+    {"id":"cinnamon_interest","characters":["桂"],"weight":2,"description":"投入自己的兴趣或与枫一起活动。","eligibility":"环境允许；可以按枫的实际状态和兴趣规划共同活动。"},
+    {"id":"cinnamon_closeness","characters":["桂"],"weight":2,"description":"争取喜欢的陪伴、舒适和亲近。","eligibility":"有相容机会，不将所有普通活动升级为性幻想或越过玩家选择。"},
+    {"id":"shigure_closeness","characters":["水无月时雨"],"weight":2,"description":"主动争取与哥哥共处，保留愿望性的浪漫想象。","eligibility":"可以提议或安排自己的行动；不误认双方已确认恋爱，不把事实纠正自动理解为放弃愿望。"},
+    {"id":"shigure_family","characters":["水无月时雨"],"weight":2,"description":"作为家庭成员参与猫娘们的生活、玩耍和相互照料。","eligibility":"普通参与不要求管理问题；照料需要实际依据，不替家人决定全部行程。"},
+    {"id":"shigure_prepare","characters":["水无月时雨"],"weight":1,"description":"为实际目标学习、准备或协调资源。","eligibility":"已有明确目标或协调需求，不把所有闲谈和休息日都转成组织任务。"}
+  ]
+}

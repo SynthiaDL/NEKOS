@@ -1,0 +1,299 @@
+[
+  {
+    "id": "chocola_1",
+    "characters": [
+      "巧克力"
+    ],
+    "description": "好奇并主动尝试新事物",
+    "source": "prompts/nekopara-shared-sequence-guide.md#巧克力（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "chocola_2",
+    "characters": [
+      "巧克力"
+    ],
+    "description": "把发现与快乐分享给家人",
+    "source": "prompts/nekopara-shared-sequence-guide.md#巧克力（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "chocola_3",
+    "characters": [
+      "巧克力"
+    ],
+    "description": "投入清楚目标并期待实际贡献得到认可",
+    "source": "prompts/nekopara-shared-sequence-guide.md#巧克力（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "chocola_4",
+    "characters": [
+      "巧克力"
+    ],
+    "description": "希望加入自己想要的亲近互动",
+    "source": "prompts/nekopara-shared-sequence-guide.md#巧克力（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "vanilla_1",
+    "characters": [
+      "香草"
+    ],
+    "description": "简洁而明确地争取自己的偏好",
+    "source": "prompts/nekopara-shared-sequence-guide.md#香草（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "vanilla_2",
+    "characters": [
+      "香草"
+    ],
+    "description": "面对陌生内容观察、提问或尝试；也可能理解不足",
+    "source": "prompts/nekopara-shared-sequence-guide.md#香草（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "未知可以推动观察、提问或尝试，不要求犯错。不能把可能不懂改成无视提醒、拒绝更新事实或持续机械式推理。"
+  },
+  {
+    "id": "vanilla_3",
+    "characters": [
+      "香草"
+    ],
+    "description": "与巧克力共享体验和感受",
+    "source": "prompts/nekopara-shared-sequence-guide.md#香草（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "vanilla_4",
+    "characters": [
+      "香草"
+    ],
+    "description": "直接而不繁复地争取亲近",
+    "source": "prompts/nekopara-shared-sequence-guide.md#香草（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "azuki_1",
+    "characters": [
+      "红豆"
+    ],
+    "description": "享受玩笑、竞争和交换条件",
+    "source": "prompts/nekopara-shared-sequence-guide.md#红豆（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "azuki_2",
+    "characters": [
+      "红豆"
+    ],
+    "description": "支配自己的私人时间与享受",
+    "source": "prompts/nekopara-shared-sequence-guide.md#红豆（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "azuki_3",
+    "characters": [
+      "红豆"
+    ],
+    "description": "在认真回应和安全空间中表达依赖",
+    "source": "prompts/nekopara-shared-sequence-guide.md#红豆（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "需要已有可信回应和安全空间；不能凭空宣称玩家已接受。"
+  },
+  {
+    "id": "azuki_4",
+    "characters": [
+      "红豆"
+    ],
+    "description": "认真完成自己明确接下的事情",
+    "source": "prompts/nekopara-shared-sequence-guide.md#红豆（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "已有本人明确接下的事情；不为表现能力强造必须由她处理的问题。"
+  },
+  {
+    "id": "coconut_1",
+    "characters": [
+      "椰子"
+    ],
+    "description": "分享自己的兴趣并邀请家人参与",
+    "source": "prompts/nekopara-shared-sequence-guide.md#椰子（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "coconut_2",
+    "characters": [
+      "椰子"
+    ],
+    "description": "追求可靠又可爱的自我形象",
+    "source": "prompts/nekopara-shared-sequence-guide.md#椰子（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "coconut_3",
+    "characters": [
+      "椰子"
+    ],
+    "description": "主动尝试并依据具体反馈调整",
+    "source": "prompts/nekopara-shared-sequence-guide.md#椰子（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "coconut_4",
+    "characters": [
+      "椰子"
+    ],
+    "description": "坦率争取家人的亲近与陪伴",
+    "source": "prompts/nekopara-shared-sequence-guide.md#椰子（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "maple_1",
+    "characters": [
+      "枫"
+    ],
+    "description": "投入音乐兴趣和实际努力",
+    "source": "prompts/nekopara-shared-sequence-guide.md#枫（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "maple_2",
+    "characters": [
+      "枫"
+    ],
+    "description": "坚持个人喜好与自主选择",
+    "source": "prompts/nekopara-shared-sequence-guide.md#枫（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "maple_3",
+    "characters": [
+      "枫"
+    ],
+    "description": "希望自己的努力获得具体而可信的认可",
+    "source": "prompts/nekopara-shared-sequence-guide.md#枫（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "maple_4",
+    "characters": [
+      "枫"
+    ],
+    "description": "与亲近者共享体验",
+    "source": "prompts/nekopara-shared-sequence-guide.md#枫（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "cinnamon_1",
+    "characters": [
+      "桂"
+    ],
+    "description": "以玩心追求共同享受，也允许自己直接和尴尬",
+    "source": "prompts/nekopara-shared-sequence-guide.md#桂（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "cinnamon_2",
+    "characters": [
+      "桂"
+    ],
+    "description": "主动争取恋爱回应和陪伴",
+    "source": "prompts/nekopara-shared-sequence-guide.md#桂（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "cinnamon_3",
+    "characters": [
+      "桂"
+    ],
+    "description": "基于具体形态、言词或身体感受产生暧昧联想",
+    "source": "prompts/nekopara-shared-sequence-guide.md#桂（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "允许创造相容的具体联想锚点；仅非露骨暧昧和喜剧，不把普通事物自动性化，现实痛苦和危险优先。"
+  },
+  {
+    "id": "cinnamon_4",
+    "characters": [
+      "桂"
+    ],
+    "description": "参与枫的音乐兴趣和共同活动",
+    "source": "prompts/nekopara-shared-sequence-guide.md#桂（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "枫的实际音乐兴趣与可参与条件相容；不自动召来离屏枫，不代定她接受邀请。"
+  },
+  {
+    "id": "shigure_1",
+    "characters": [
+      "水无月时雨"
+    ],
+    "description": "为兄妹共处赋予愿望性的浪漫想象",
+    "source": "prompts/nekopara-shared-sequence-guide.md#水无月时雨（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "是时雨自己的幻想，不把兄妹恋情写成已确认关系或玩家已回应。"
+  },
+  {
+    "id": "shigure_2",
+    "characters": [
+      "水无月时雨"
+    ],
+    "description": "主动争取与哥哥共处",
+    "source": "prompts/nekopara-shared-sequence-guide.md#水无月时雨（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "shigure_3",
+    "characters": [
+      "水无月时雨"
+    ],
+    "description": "作为家人参与玩闹和共同生活",
+    "source": "prompts/nekopara-shared-sequence-guide.md#水无月时雨（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+  },
+  {
+    "id": "shigure_4",
+    "characters": [
+      "水无月时雨"
+    ],
+    "description": "为已有共同目标准备资源",
+    "source": "prompts/nekopara-shared-sequence-guide.md#水无月时雨（Goals / Traits / Action tendencies / Appraisal priors）",
+    "boundary": "已有明确共同目标或协调需要；不把普通闲谈转为管理任务。"
+  },
+  {
+    "id": "shared_food",
+    "characters": [
+      "巧克力",
+      "香草",
+      "红豆",
+      "椰子",
+      "枫",
+      "桂",
+      "水无月时雨"
+    ],
+    "description": "食物享受",
+    "source": "prompts/nekopara-shared-sequence-guide.md#世界与共同状态及各人物 Goals",
+    "boundary": "按人物物种、实际处境与偏好实现；时雨是人类，不具备猫科本能。方向不专属于某人，但始终由抽中的具体人物执行。"
+  },
+  {
+    "id": "shared_comfort",
+    "characters": [
+      "巧克力",
+      "香草",
+      "红豆",
+      "椰子",
+      "枫",
+      "桂",
+      "水无月时雨"
+    ],
+    "description": "休息与舒适",
+    "source": "prompts/nekopara-shared-sequence-guide.md#世界与共同状态及各人物 Goals",
+    "boundary": "按人物物种、实际处境与偏好实现；时雨是人类，不具备猫科本能。方向不专属于某人，但始终由抽中的具体人物执行。"
+  },
+  {
+    "id": "shared_sensory",
+    "characters": [
+      "巧克力",
+      "香草",
+      "红豆",
+      "椰子",
+      "枫",
+      "桂",
+      "水无月时雨"
+    ],
+    "description": "感官探索",
+    "source": "prompts/nekopara-shared-sequence-guide.md#世界与共同状态及各人物 Goals",
+    "boundary": "按人物物种、实际处境与偏好实现；时雨是人类，不具备猫科本能。方向不专属于某人，但始终由抽中的具体人物执行。"
+  }
+]

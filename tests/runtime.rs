@@ -220,6 +220,8 @@ impl CorrectorClient for FakeCorrector {
 
 fn prompts() -> PromptConfig {
     PromptConfig {
+        drama_designer: None,
+        director: None,
         writer: WriterPrompt {
             instructions: "writer style".into(),
             options_enabled: false,
@@ -251,6 +253,834 @@ fn prompts_with_audit_count(count: usize) -> PromptConfig {
         })
         .collect();
     prompts
+}
+
+#[derive(Clone, Default)]
+struct FakeDirector {
+    inputs: Arc<Mutex<Vec<String>>>,
+    fail: bool,
+}
+
+impl nekos::sequence::SequenceDirectorClient for FakeDirector {
+    fn model_name(&self) -> &'static str {
+        "fake-director"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fake"
+    }
+    fn direct<'a>(
+        &'a self,
+        _: &'a str,
+        input: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn Future<Output = Result<ModelOutput<nekos::sequence::DirectorResult>>> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            self.inputs.lock().unwrap().push(input.to_owned());
+            if self.fail {
+                return Err(Error::InvalidModelOutput("director failed".into()));
+            }
+            let data: serde_json::Value = serde_json::from_str(input).unwrap();
+            let state: nekos::sequence::SequenceState =
+                serde_json::from_value(data["sequence_state"].clone()).unwrap();
+            let mut result: nekos::sequence::DirectorResult =
+                serde_json::from_str(include_str!("fixtures/sequence-start.json")).unwrap();
+            if let Some(mut proposal) = state.active {
+                proposal.revision += 1;
+                result.decision = nekos::sequence::Decision::Continue;
+                result.sequence_proposal = Some(proposal);
+            }
+            Ok(output(result))
+        })
+    }
+}
+
+fn sequence_prompts() -> PromptConfig {
+    let mut p = prompts();
+    p.director = Some(nekos::prompt_config::DirectorPrompt {
+        instructions: "director".into(),
+        activity_catalog: None,
+    });
+    p
+}
+
+#[derive(Clone, Default)]
+struct FakeActivityPlanner {
+    calls: Arc<Mutex<Vec<String>>>,
+    invalid_remaining: Arc<Mutex<usize>>,
+    jump_minutes: i64,
+    focus: bool,
+}
+
+impl nekos::activity_planner::ActivityPlannerClient for FakeActivityPlanner {
+    fn model_name(&self) -> &'static str {
+        "fake-activities"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fake"
+    }
+    #[allow(clippy::too_many_lines)]
+    fn plan<'a>(
+        &'a self,
+        _: &'a str,
+        input: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = Result<ModelOutput<nekos::activity_planner::PlannerOutput>>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            use nekos::{activities::*, activity_planner::*};
+            self.calls.lock().unwrap().push(input.into());
+            let request: serde_json::Value = serde_json::from_str(input).unwrap();
+            let phase: Phase = serde_json::from_value(request["phase"].clone()).unwrap();
+            let at = request["at"].as_str().unwrap().to_owned();
+            let state: ActivityState = serde_json::from_value(request["state"].clone()).unwrap();
+            let next = (nekos::activities::timestamp(&at).unwrap()
+                + Duration::hours(1)
+                + Duration::minutes(self.jump_minutes))
+            .format(&Rfc3339)
+            .unwrap();
+            let mut changes = vec![];
+            if request["initializing"] == true {
+                for actor in request["catalog"]["characters"].as_array().unwrap() {
+                    let actor = actor.as_str().unwrap();
+                    changes.push(ActivityChange {
+                        activity: Activity {
+                            id: format!("sleep-{actor}"),
+                            participants: vec![Participation {
+                                actor: actor.into(),
+                                draw_id: None,
+                                released_at: None,
+                            }],
+                            status: ActivityStatus::Active,
+                            location: "卧室".into(),
+                            goal: "睡觉".into(),
+                            phase: "睡眠".into(),
+                            started_at: at.clone(),
+                            next_check_at: next.clone(),
+                            completion_condition: "睡醒".into(),
+                            interruption_condition: "被叫醒".into(),
+                            player_dependency: None,
+                            continuation: "醒来后再选".into(),
+                        },
+                        reason: "继承睡眠".into(),
+                    });
+                }
+            }
+            if phase == Phase::Tick {
+                for mut activity in state.due(&at).unwrap().into_iter().cloned() {
+                    activity.next_check_at.clone_from(&next);
+                    changes.push(ActivityChange {
+                        activity,
+                        reason: "继续睡".into(),
+                    });
+                }
+            }
+            let mut value = PlannerOutput {
+                observed_activities: vec![],
+                phase: phase.clone(),
+                reason: "test".into(),
+                target_time: (matches!(phase, Phase::Reconcile | Phase::Update)).then(|| {
+                    (nekos::activities::timestamp(request["committed_time"].as_str().unwrap())
+                        .unwrap()
+                        + Duration::minutes(self.jump_minutes))
+                    .format(&Rfc3339)
+                    .unwrap()
+                }),
+                delta: (phase != Phase::View).then(|| ActivityDelta {
+                    at: at.clone(),
+                    changes,
+                    events: vec![],
+                }),
+                eligibility: vec![],
+                view: (phase == Phase::View
+                    || phase == Phase::Arrive
+                    || (phase == Phase::Update && self.jump_minutes == 0))
+                    .then(|| WriterView {
+                        drama: None,
+                        current_time: at,
+                        visible_activities: vec![],
+                        visible_event_ids: vec![],
+                        opportunities: vec![],
+                        player_boundary: "不代写玩家".into(),
+                        response_obligations: vec![],
+                        foreground_candidates: if self.focus {
+                            vec![ForegroundCandidate {
+                                actor: "香草".into(),
+                                targets: vec![],
+                                activity_id: Some("sleep-香草".into()),
+                                intent: "翻身睡舒服一点".into(),
+                                appraisal: "当前姿势不舒服".into(),
+                                action: "翻身调整睡姿".into(),
+                                topology_change: "自己的行动而非点评".into(),
+                                perception_basis: "当前就在卧室".into(),
+                            }]
+                        } else {
+                            vec![]
+                        },
+                    }),
+            };
+            if request["drama_designer"]["enabled"] == true
+                && let Some(view) = value.view.as_mut()
+            {
+                use nekos::drama::{Assessment, Eligibility, Evidence, Review};
+                view.foreground_candidates.clear();
+                view.drama = Some(Assessment {
+                    review: state
+                        .drama
+                        .as_ref()
+                        .and_then(|s| s.current.as_ref())
+                        .map(|e| Review {
+                            episode_id: e.id.clone(),
+                            status: e.status.clone(),
+                            evidence: e
+                                .selections
+                                .iter()
+                                .map(|s| Evidence {
+                                    actor: s.actor.clone(),
+                                    facet_id: s.facet.id.clone(),
+                                    realized: false,
+                                    turn: None,
+                                    observation: "尚未演出".into(),
+                                })
+                                .collect(),
+                            established_interaction: String::new(),
+                            reason: "继续未演出方向".into(),
+                        }),
+                    eligibility: request["catalog"]["characters"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|a| Eligibility {
+                            actor: a.as_str().unwrap().into(),
+                            available: a == "香草",
+                            perception_basis: "测试现场".into(),
+                            exclusions: vec![],
+                        })
+                        .collect(),
+                    block_new_reason: None,
+                });
+            }
+            let mut remaining = self.invalid_remaining.lock().unwrap();
+            if *remaining > 0 {
+                *remaining -= 1;
+                value.target_time = None;
+            }
+            Ok(output(value))
+        })
+    }
+}
+
+fn activity_prompts() -> PromptConfig {
+    let mut p = prompts();
+    p.director = Some(nekos::prompt_config::DirectorPrompt {
+        instructions: "activities".into(),
+        activity_catalog: Some(
+            serde_json::from_str(include_str!("../prompts/activity-motives.json")).unwrap(),
+        ),
+    });
+    p
+}
+
+fn drama_prompts() -> PromptConfig {
+    let mut p = activity_prompts();
+    let mut d = PromptConfig::load(std::path::Path::new("prompts.toml"))
+        .unwrap()
+        .drama_designer
+        .unwrap();
+    d.max_probability = 1.0;
+    d.turn_pressure = 10.0;
+    p.drama_designer = Some(d);
+    p
+}
+
+#[tokio::test]
+#[allow(clippy::similar_names)]
+async fn drama_failure_replay_atomic_snapshot_and_fork() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "大家在卧室", "嘉祥")
+        .await
+        .unwrap();
+    let planner = FakeActivityPlanner::default();
+    let calls = planner.calls.clone();
+    let writer = FakeWriter::new(vec![Err(Error::InvalidModelOutput("fail".into()))]);
+    let writes = writer.writes.clone();
+    let failing = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FakeCorrector::passing(0),
+        drama_prompts(),
+    )
+    .with_activity_planner(Arc::new(planner.clone()));
+    let initial = storage.activity_state(&session).await.unwrap();
+    assert!(
+        failing
+            .run_turn(&session.id, "", Some("retry"))
+            .await
+            .is_err()
+    );
+    assert_eq!(storage.activity_state(&session).await.unwrap(), initial);
+    let before = calls.lock().unwrap().len();
+    assert_eq!(before, 1);
+    let first_input = writes.lock().unwrap()[0].clone();
+    let writer = FakeWriter::successful(2);
+    let writes = writer.writes.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FakeCorrector::passing(2),
+        drama_prompts(),
+    )
+    .with_activity_planner(Arc::new(planner));
+    runtime
+        .run_turn(&session.id, "", Some("retry"))
+        .await
+        .unwrap();
+    assert_eq!(calls.lock().unwrap().len(), before);
+    assert_eq!(writes.lock().unwrap()[0], first_input);
+    assert!(!format!("{first_input:?}").contains("selected_foreground"));
+    let state = storage
+        .activity_state(&storage.get_session(&session.id).await.unwrap())
+        .await
+        .unwrap();
+    assert!(state.focus_history.is_empty());
+    assert!(state.drama.as_ref().unwrap().current.is_some());
+    let second = runtime
+        .run_turn(&session.id, "继续", Some("next"))
+        .await
+        .unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    let fork = storage
+        .fork_before_with_activities(&session.id, &second.turn_id)
+        .await
+        .unwrap();
+    assert_eq!(storage.activity_state(&fork).await.unwrap(), state);
+}
+
+#[tokio::test]
+async fn activity_jump_audits_measure_from_settled_time_including_revisions() {
+    for revise in [false, true] {
+        let (_dir, storage) = database().await;
+        let session = storage
+            .create_session("2026-09-06T06:10:00+09:00", "大家在休息", "嘉祥")
+            .await
+            .unwrap();
+        let writer = if revise {
+            FakeWriter::new(vec![
+                Ok(draft(999, "初稿。")),
+                Ok(draft(999, "修订后的三分钟正文。")),
+            ])
+        } else {
+            FakeWriter::new(vec![Ok(draft(999, "三分钟正文。"))])
+        };
+        let inputs = writer.writes.clone();
+        let corrector = FakeCorrector::passing(1);
+        {
+            let mut audits = corrector.audits.lock().unwrap();
+            audits.truncate(activity_prompts().corrector.audits.len());
+            audits[0] = Ok(AuditResult {
+                requires_revision: revise,
+                review: "检查正文新增过程".into(),
+                elapsed_minutes: Some(if revise { 7 } else { 3 }),
+            });
+            if revise {
+                audits.push_back(Ok(AuditResult {
+                    requires_revision: false,
+                    review: "修订正文三分钟".into(),
+                    elapsed_minutes: Some(3),
+                }));
+            }
+        }
+        if revise {
+            corrector
+                .verification
+                .lock()
+                .unwrap()
+                .push_back(Ok(VerificationResult {
+                    passed: true,
+                    review: "通过".into(),
+                }));
+        }
+        let runtime = Orchestrator::new(storage.clone(), writer, corrector, activity_prompts())
+            .with_activity_planner(Arc::new(FakeActivityPlanner {
+                jump_minutes: 120,
+                ..Default::default()
+            }));
+        let turn = runtime
+            .run_turn(&session.id, "两小时后", None)
+            .await
+            .unwrap();
+        assert_eq!(turn.end_time, "2026-09-06T08:13:00+09:00");
+        let session = storage.get_session(&session.id).await.unwrap();
+        assert_eq!(
+            storage
+                .activity_state(&session)
+                .await
+                .unwrap()
+                .through_time
+                .as_deref(),
+            Some("2026-09-06T08:10:00+09:00")
+        );
+        let inputs = inputs.lock().unwrap();
+        assert_eq!(inputs.len(), if revise { 2 } else { 1 });
+        assert!(
+            inputs
+                .iter()
+                .all(|i| i.contains("narrative_start_time")
+                    && i.contains("2026-09-06T08:10:00+09:00"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn activity_protocol_repair_is_bounded_logged_and_atomic() {
+    for failures in [1, 3] {
+        let (_dir, storage) = database().await;
+        let session = storage
+            .create_session("2026-09-03T12:00:00+09:00", "大家在睡觉", "嘉祥")
+            .await
+            .unwrap();
+        let planner = FakeActivityPlanner::default();
+        *planner.invalid_remaining.lock().unwrap() = failures;
+        let calls = planner.calls.clone();
+        let initial = storage.activity_state(&session).await.unwrap();
+        let runtime = Orchestrator::new(
+            storage.clone(),
+            FakeWriter::successful(1),
+            FakeCorrector::passing(1),
+            activity_prompts(),
+        )
+        .with_activity_planner(Arc::new(planner));
+        let result = runtime.run_turn(&session.id, "", Some("repair")).await;
+        assert_eq!(result.is_ok(), failures == 1);
+        let attempts = storage.attempts(&session.id).await.unwrap();
+        let stages = storage.stages(&attempts[0].id).await.unwrap();
+        assert_eq!(
+            stages
+                .iter()
+                .filter(|s| s.stage == "activity_invalid")
+                .count(),
+            failures
+        );
+        assert_eq!(
+            stages
+                .iter()
+                .filter(|s| s.stage == "activity_validation_error")
+                .count(),
+            failures
+        );
+        let requests = calls.lock().unwrap().clone();
+        assert_eq!(requests.len(), if failures == 1 { 2 } else { 3 });
+        let original: serde_json::Value = serde_json::from_str(&requests[0]).unwrap();
+        let correction: serde_json::Value = serde_json::from_str(&requests[1]).unwrap();
+        assert_eq!(original["state"], correction["state"]);
+        assert_eq!(original["pending_draws"], correction["pending_draws"]);
+        assert!(
+            correction["protocol_correction"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("target time")
+        );
+        drop(requests);
+        if failures == 3 {
+            assert_eq!(storage.activity_state(&session).await.unwrap(), initial);
+            // Exhausted bad outputs are not cached: a fresh retry can succeed.
+            assert!(
+                runtime
+                    .run_turn(&session.id, "", Some("repair"))
+                    .await
+                    .is_ok()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn activities_commit_atomically_replay_after_writer_failure_and_fork() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "大家在睡觉", "嘉祥")
+        .await
+        .unwrap();
+    let planner = FakeActivityPlanner {
+        focus: true,
+        ..Default::default()
+    };
+    let calls = planner.calls.clone();
+    let failing = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::new(vec![Err(Error::InvalidModelOutput("fail".into()))]),
+        FakeCorrector::passing(0),
+        activity_prompts(),
+    )
+    .with_activity_planner(Arc::new(planner.clone()));
+    let initial = storage.activity_state(&session).await.unwrap();
+    assert!(
+        failing
+            .run_turn(&session.id, "", Some("retry"))
+            .await
+            .is_err()
+    );
+    assert_eq!(storage.activity_state(&session).await.unwrap(), initial);
+    let calls_before = calls.lock().unwrap().len();
+    assert_eq!(calls_before, 1);
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(2),
+        FakeCorrector::passing(2),
+        activity_prompts(),
+    )
+    .with_activity_planner(Arc::new(planner));
+    let first = runtime
+        .run_turn(&session.id, "", Some("retry"))
+        .await
+        .unwrap();
+    assert_eq!(calls.lock().unwrap().len(), calls_before); // replayed full preparation, no model resampling
+    let loaded = storage.get_session(&session.id).await.unwrap();
+    let first_state = storage.activity_state(&loaded).await.unwrap();
+    assert_eq!(first_state.activities.len(), 7);
+    assert_eq!(first_state.focus_history.len(), 1);
+    assert_eq!(first_state.focus_history[0].actor, "香草");
+    assert_eq!(
+        runtime
+            .run_turn(&session.id, "", Some("retry"))
+            .await
+            .unwrap(),
+        first
+    );
+    let second = runtime
+        .run_turn(&session.id, "继续", Some("second"))
+        .await
+        .unwrap();
+    let fork = storage
+        .fork_before_with_activities(&session.id, &second.turn_id)
+        .await
+        .unwrap();
+    assert_eq!(storage.activity_state(&fork).await.unwrap(), first_state);
+}
+
+#[tokio::test]
+async fn sequence_observes_only_revised_final_and_preserves_brief_during_repair() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "香草：未通过的初稿。")),
+        Ok(draft(1, "香草：修复后的唯一终稿。")),
+        Ok(draft(1, "巧克力：下一轮。")),
+    ]);
+    let captured_inputs = writer.writes.clone();
+    let corrector = FakeCorrector::passing(2);
+    corrector.audits.lock().unwrap()[0] = Ok(AuditResult {
+        requires_revision: true,
+        review: "修复事实".into(),
+        elapsed_minutes: Some(1),
+    });
+    corrector
+        .verification
+        .lock()
+        .unwrap()
+        .push_back(Ok(VerificationResult {
+            passed: true,
+            review: "ok".into(),
+        }));
+    let director = FakeDirector::default();
+    let inputs = director.inputs.clone();
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, sequence_prompts())
+        .with_director(Arc::new(director));
+    runtime
+        .run_turn(&session.id, "", Some("repair"))
+        .await
+        .unwrap();
+    runtime
+        .run_turn(&session.id, "", Some("after-repair"))
+        .await
+        .unwrap();
+    assert!(captured_inputs.lock().unwrap()[1].contains("Sequence Director"));
+    let inputs = inputs.lock().unwrap();
+    assert!(inputs[1].contains("修复后的唯一终稿"));
+    assert!(!inputs[1].contains("未通过的初稿"));
+    assert_eq!(inputs.len(), 2);
+}
+
+#[tokio::test]
+async fn concurrent_sequence_attempts_commit_only_one_snapshot() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let ready = Arc::new(Barrier::new(2));
+    let first = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::concurrent(ready.clone()),
+        FakeCorrector::passing(1),
+        sequence_prompts(),
+    )
+    .with_director(Arc::new(FakeDirector::default()));
+    let second = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::concurrent(ready),
+        FakeCorrector::passing(1),
+        sequence_prompts(),
+    )
+    .with_director(Arc::new(FakeDirector::default()));
+    let (left, right) = tokio::join!(
+        first.run_turn(&session.id, "left", Some("seq-left")),
+        second.run_turn(&session.id, "right", Some("seq-right"))
+    );
+    assert_ne!(left.is_ok(), right.is_ok());
+    let session = storage.get_session(&session.id).await.unwrap();
+    assert_eq!(
+        storage
+            .sequence_state(&session)
+            .await
+            .unwrap()
+            .active
+            .unwrap()
+            .revision,
+        1
+    );
+    assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn concurrent_activity_attempts_commit_only_one_snapshot() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let barrier = Arc::new(Barrier::new(2));
+    let first = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::concurrent(barrier.clone()),
+        FakeCorrector::passing(1),
+        activity_prompts(),
+    )
+    .with_activity_planner(Arc::new(FakeActivityPlanner::default()));
+    let second = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::concurrent(barrier),
+        FakeCorrector::passing(1),
+        activity_prompts(),
+    )
+    .with_activity_planner(Arc::new(FakeActivityPlanner::default()));
+    let (left, right) = tokio::join!(
+        first.run_turn(&session.id, "left", Some("a")),
+        second.run_turn(&session.id, "right", Some("b"))
+    );
+    assert_ne!(left.is_ok(), right.is_ok());
+    assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
+    let current = storage.get_session(&session.id).await.unwrap();
+    assert_eq!(
+        storage
+            .activity_state(&current)
+            .await
+            .unwrap()
+            .activities
+            .len(),
+        7
+    );
+}
+
+#[tokio::test]
+async fn activity_state_is_not_backfilled_for_preexisting_session() {
+    let (dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
+    db.execute_batch("DROP TABLE activity_initial_states; DROP TABLE activity_snapshots;")
+        .unwrap();
+    let reopened = Storage::open(dir.path().join("world.sqlite3"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        reopened.activity_state(&session).await,
+        Err(Error::IncompatibleActivityState)
+    ));
+    assert!(reopened.get_session(&session.id).await.is_ok());
+}
+
+#[tokio::test]
+async fn pre_sequence_sessions_remain_incompatible_after_database_migration() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old.sqlite");
+    let storage = Storage::open(&path).await.unwrap();
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    // Model an existing database before the sequence tables were introduced.
+    let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("DROP TABLE sequence_snapshots; DROP TABLE sequence_initial_states;")
+        .unwrap();
+    drop(db);
+    let reopened = Storage::open(&path).await.unwrap();
+    assert!(matches!(
+        reopened.sequence_state(&session).await,
+        Err(Error::IncompatibleSequenceState)
+    ));
+    assert_eq!(reopened.get_session(&session.id).await.unwrap(), session);
+}
+
+#[tokio::test]
+async fn sequence_state_commits_with_lag_is_idempotent_and_forks_at_boundary() {
+    let (directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .await
+        .unwrap();
+    let director = FakeDirector::default();
+    let inputs = director.inputs.clone();
+    let writer = FakeWriter::successful(3);
+    let captured_inputs = writer.writes.clone();
+    let histories = writer.histories.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FakeCorrector::passing(3),
+        sequence_prompts(),
+    )
+    .with_director(Arc::new(director));
+    let first = runtime
+        .run_turn(&session.id, "大家去游乐园", Some("s1"))
+        .await
+        .unwrap();
+    let duplicate = runtime
+        .run_turn(&session.id, "ignored", Some("s1"))
+        .await
+        .unwrap();
+    assert_eq!(first.turn_id, duplicate.turn_id);
+    assert_eq!(inputs.lock().unwrap().len(), 1);
+    let second = runtime.run_turn(&session.id, "", Some("s2")).await.unwrap();
+    let context = storage.load_context(&session.id).await.unwrap();
+    let state = storage.sequence_state(&context.session).await.unwrap();
+    assert_eq!(
+        state.observed_through_turn_id.as_deref(),
+        Some(first.turn_id.as_str())
+    );
+    assert_eq!(state.active.as_ref().unwrap().revision, 2);
+    assert!(state.setups.is_empty()); // planned developments did not become setups
+    assert!(captured_inputs.lock().unwrap()[0].contains("Sequence Director"));
+    assert!(!format!("{:?}", histories.lock().unwrap()[1]).contains("Sequence Director"));
+    let reopened = Storage::open(directory.path().join("world.sqlite3"))
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.sequence_state(&context.session).await.unwrap(),
+        state
+    );
+    let fork = storage
+        .fork_before_with_sequence(&session.id, &second.turn_id)
+        .await
+        .unwrap();
+    let fork_state = storage.sequence_state(&fork).await.unwrap();
+    assert_eq!(fork_state.active.unwrap().revision, 1);
+    assert_eq!(fork_state.observed_through_turn_id, None);
+    runtime
+        .run_turn(&fork.id, "不看地图，聊点别的", Some("fork"))
+        .await
+        .unwrap();
+    let calls = inputs.lock().unwrap();
+    assert!(!calls[2].contains(&second.turn_id));
+    assert!(calls[2].contains("不看地图"));
+}
+
+#[tokio::test]
+async fn sequence_failures_do_not_advance_and_old_sessions_are_not_backfilled() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let initial = storage.sequence_state(&session).await.unwrap();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(0),
+        FakeCorrector::passing(0),
+        sequence_prompts(),
+    )
+    .with_director(Arc::new(FakeDirector {
+        fail: true,
+        ..FakeDirector::default()
+    }));
+    assert!(
+        runtime
+            .run_turn(&session.id, "", Some("fail"))
+            .await
+            .is_err()
+    );
+    assert_eq!(storage.sequence_state(&session).await.unwrap(), initial);
+    let failed_writer =
+        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]);
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        failed_writer,
+        FakeCorrector::passing(0),
+        sequence_prompts(),
+    )
+    .with_director(Arc::new(FakeDirector::default()));
+    assert!(
+        runtime
+            .run_turn(&session.id, "", Some("writer-fail"))
+            .await
+            .is_err()
+    );
+    assert_eq!(storage.sequence_state(&session).await.unwrap(), initial);
+    // A legacy (director-disabled) turn has no sequence snapshot.
+    let legacy = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        prompts(),
+    );
+    legacy
+        .run_turn(&session.id, "old", Some("legacy"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        runtime.run_turn(&session.id, "", Some("no-backfill")).await,
+        Err(Error::IncompatibleSequenceState)
+    ));
+    assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn v1_sequence_state_is_rejected_without_rewriting_data() {
+    let (dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
+    // The old shape must be rejected by version before deserializing the new beat schema.
+    let old = r#"{"version":1,"active":{"developments":[]}}"#;
+    db.execute(
+        "UPDATE sequence_initial_states SET state_json=?1 WHERE session_id=?2",
+        [old, &session.id],
+    )
+    .unwrap();
+    assert!(matches!(
+        storage.sequence_state(&session).await,
+        Err(Error::IncompatibleSequenceState)
+    ));
+    let retained: String = db
+        .query_row(
+            "SELECT state_json FROM sequence_initial_states WHERE session_id=?1",
+            [&session.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(retained, old);
 }
 
 fn draft(elapsed_minutes: u32, narrative: &str) -> TurnDraft {
@@ -1107,9 +1937,8 @@ async fn legacy_director_database_is_rejected_without_modification() {
             .unwrap();
     }
     let before = std::fs::read(&path).unwrap();
-    let error = match Storage::open(&path).await {
-        Ok(_) => panic!("legacy database unexpectedly opened"),
-        Err(error) => error,
+    let Err(error) = Storage::open(&path).await else {
+        panic!("legacy database unexpectedly opened");
     };
     assert!(matches!(error, Error::IncompatibleDatabaseSchema(_)));
     assert!(error.to_string().contains("use --database with a new path"));

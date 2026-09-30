@@ -2,6 +2,14 @@ use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(
+        "session has no compatible activity state; create a new session with :new (old data is preserved)"
+    )]
+    IncompatibleActivityState,
+    #[error(
+        "session has no compatible sequence state; create a new session with :new (old data is preserved)"
+    )]
+    IncompatibleSequenceState,
     #[error("database error: {0}")]
     Database(#[from] tokio_rusqlite::Error),
     #[error("SQLite error: {0}")]

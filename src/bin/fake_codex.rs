@@ -50,7 +50,24 @@ fn main() {
                 emit(
                     json!({"jsonrpc":"2.0","method":"future/unknown","params":{"turnId":turn_id}}),
                 );
-                let output = if text.contains("lane=verification") {
+                let output = if params
+                    .pointer("/outputSchema/properties/sequence_proposal")
+                    .is_some()
+                {
+                    assert_eq!(
+                        next_turn, next_thread,
+                        "director must use a fresh thread for every request"
+                    );
+                    serde_json::from_str(include_str!("../../tests/fixtures/sequence-start.json"))
+                        .unwrap()
+                } else if params.pointer("/outputSchema/properties/phase").is_some() {
+                    assert_eq!(
+                        next_turn, next_thread,
+                        "planner uses isolated tool-free calls"
+                    );
+                    serde_json::from_str(include_str!("../../tests/fixtures/activity-view.json"))
+                        .unwrap()
+                } else if text.contains("lane=verification") {
                     json!({"passed":true,"review":"ok"})
                 } else if text.contains("continuity_reality") {
                     json!({"requires_revision":false,"review":if injected {"injected"} else {"ok"},"elapsed_minutes":1})

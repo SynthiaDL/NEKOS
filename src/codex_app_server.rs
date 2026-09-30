@@ -266,6 +266,56 @@ impl CodexAppServerClient {
         Arc::clone(locks.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
     }
 
+    /// A director request has explicit state. Never reuse an audit or previous proposal thread.
+    pub(crate) async fn direct_once(
+        &self,
+        instructions: &str,
+        input: &str,
+    ) -> Result<ModelOutput<crate::sequence::DirectorResult>> {
+        self.direct_structured(instructions, input).await
+    }
+
+    pub(crate) async fn direct_structured<T: DeserializeOwned + JsonSchema>(
+        &self,
+        instructions: &str,
+        input: &str,
+    ) -> Result<ModelOutput<T>> {
+        let started = Instant::now();
+        let result = self.rpc.request("thread/start", json!({
+            "model":self.model,"cwd":self.cwd,"approvalPolicy":"never",
+            "sandbox":"danger-full-access","baseInstructions":instructions,
+            "developerInstructions":"Return only the structured sequence director result. No tools.",
+            "serviceName":"nekos-sequence-director","dynamicTools":[],"environments":[],
+            "selectedCapabilityRoots":[],"runtimeWorkspaceRoots":[],"config":zero_tool_config()
+        })).await?;
+        let thread = find_string(&result, &["thread", "id"])
+            .or_else(|| find_string(&result, &["threadId"]))
+            .ok_or_else(|| Error::AppServer("director thread/start returned no id".into()))?;
+        let mut schema = serde_json::to_value(schema_for!(T))?;
+        crate::activity_planner::specialize_schema(&mut schema, input);
+        crate::model_client::normalize_strict_schema_for_provider(&mut schema);
+        let output = self.run_turn(&thread, input, schema, &self.effort).await;
+        if let Err(error) = self
+            .rpc
+            .request("thread/archive", json!({"threadId":thread}))
+            .await
+        {
+            tracing::warn!(%error, "director thread cleanup failed; thread will not be reused");
+        }
+        let (value, usage, _) = output?;
+        Ok(ModelOutput {
+            value,
+            usage,
+            metrics: ModelMetrics {
+                duration_ms: started.elapsed().as_millis() as u64,
+                request_attempts: 1,
+                retry_wait_ms: 0,
+            },
+            response: None,
+            continuation: None,
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     async fn structured<T: DeserializeOwned + JsonSchema>(
         &self,
@@ -472,6 +522,7 @@ impl CodexAppServerClient {
         })
     }
 
+    #[allow(clippy::unused_self)]
     fn base_instructions<'a>(&'a self, scope: &'a CorrectorScope) -> &'a str {
         &scope.base_instructions
     }
