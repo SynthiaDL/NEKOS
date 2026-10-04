@@ -229,6 +229,10 @@ pub struct ActivityDelta {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ActivityState {
+    #[serde(default)]
+    pub background: Option<crate::background::BackgroundState>,
+    #[serde(default)]
+    pub drama_v2: Option<crate::drama::InterventionState>,
     /// Missing in legacy snapshots; never reconstructed from old prose.
     #[serde(default)]
     pub drama: Option<crate::drama::DramaState>,
@@ -252,6 +256,8 @@ pub struct FocusAllocation {
 impl Default for ActivityState {
     fn default() -> Self {
         Self {
+            background: Some(crate::background::BackgroundState::default()),
+            drama_v2: Some(crate::drama::InterventionState::default()),
             drama: Some(crate::drama::DramaState::default()),
             version: 1,
             through_time: None,

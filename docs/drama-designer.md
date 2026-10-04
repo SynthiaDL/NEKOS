@@ -1,4 +1,100 @@
-# Drama Designer v1
+# Drama Designer / 人设介入 Planner
+
+## 当前默认：v10 独立 Drama + Background Activity Planner
+
+`prompts.toml` 已切到 v10，必须 `:new` 创建新 session。旧 v9 配置保存为 `prompts-v9.toml`，旧 v8 配置及已有数据保留。Writer 仍直连 Gemini；后台和 Drama 使用 6sol，共用一次状态请求，不新增串行调用。本次不跑真实模型验收。
+
+### 后台不是前景登记机
+
+- 普通轮：`BackgroundState` 保存离屏人物的地点、正在做的事和必要约束；模型只返回变化项。可以根据时间、欲望、既有事实自主写出醒来、整理、出门或抵达，不要求正文先写过才允许发生。前景人物不维护完整活动条目。
+- 跳时：一次生成到达时的后台状态，完整覆盖后台人物。不逐检查点模拟、不逐活动重抽动机，不把一整天写成同一项活动。
+- 角色到场须有可感知的依据。Writer 只接收现场人物及可见变化，不接收离屏私有状态。Corrector 仍能看到后台事实，但这些事实不赋予玩家或人物全知。
+- 后台不再使用活动动机随机池。旧目录仅保留人物名单和旧配置兼容用途；新版模型请求不包含动机池、检查点、旧前景候选或完整前景活动登记。
+
+### 人设分配与实际表现分账
+
+Drama 继续管理四维指标、两槽创作方向和生命周期，并新增：
+
+1. `appearances`：读取上次尚未处理的**已提交终稿**，按目录识别实际展现的人物—侧面，包含没有抽中的侧面。逐轮保存原文证据；程序验证出处、人物资格、唯一性，不把模型的语义识别当成已经得到人工验证。
+2. `missed_facets`：某人物入选时，其合格但没抽中的侧面增加一次落选计数；抽中归零。不因离屏时间增长，也不为不适用侧面积累补偿。
+3. 原有分配历史保留，不能冒充实际表现。
+
+侧面权重为：
+
+```text
+base = max(1, floor(1000 / (1 + 最近该人物8次分配中该侧面次数)))
+bonus = 1000 + min(落选次数 × 250, 2000)
+weight = max(1, floor(base × bonus / (1000 × (1 + 最近8轮实际出现次数 × 2))))
+```
+
+参数位于 `[drama_designer.intervention.diversity]`，都是待验证的工程默认值。人物抽取规则不变；仍是先选人物，再独立选侧面。当前方向中的相同人物—侧面对仍排除。`:debug drama` 中可查看实际表现证据、落选计数与最终权重。
+
+终稿识别在**下一轮准备阶段**执行，先刷新再抽样；当前未提交候选不计入。失败不提交新计数或后台事实；重试复用准备结果。fork 继承实际边界快照，下一轮补识别该边界尚未处理的终稿，不带入分叉后的表现。
+
+方向结束以“侧面产生作用的具体局部互动已收束”为界，不以整顿早餐、整个休息日结束为界。已经说过一句相关话也不自动算结束；仍存在具体未决回应时保留。结束创作方向不撤销人物已有愿望、事实或承诺。
+
+### 接线与验收范围
+
+新版协议仅返回 `background_pipeline`，内部 `background`、`drama`、`appearances` 分工独立；复用原有模型传输、准备缓存、事务及 fork 快照。仅关闭 drama 时仍执行后台更新，不恢复旧焦点抽取。旧配置继续走旧协议。
+
+离线测试覆盖稀疏后台更新、自主变化、可感知到场、跳时终点覆盖、单次调用、终稿出处验证、权重计算、失败重试和 fork。真实剧情质量、延迟改善幅度及识别人设的准确性尚未用新链路实测。
+
+## v9 四维反馈驱动（保留兼容）
+
+`prompts-v9.toml` 使用 `nekopara-intervention-state-planner.md` 和 `nekopara-intervention-writer.md`。旧 v8 配置保存在根目录 `prompts-v8.toml`，旧 prompt 和数据不改写。不同版本的 session 不推断指标或抽样历史。
+
+部署分工：Writer 直连 Gemini（`gemini-3.8-flash`）；Activity Planner 与 Corrector 使用 codex app-server 的 `gpt-6-sol`。v9 不使用 `NEKOS_DIRECTOR_*`，而使用 `NEKOS_ACTIVITY_PLANNER_*`；不再初始化未使用的旧 Director 或要求其 API 凭据。Writer 需要环境提供 `GEMINI_API_KEY`，不使用 OpenRouter。兼容客户端仍保留。
+
+### 指标与调度
+
+最终 Activity Planner view 返回 `drama_v2`，不增加普通轮模型调用。`metrics` 只含 expression、persona_facets、interaction_topology、scene_focus 四个二分类，不输出解释。每项为 `mostly_repeating` / `mostly_changing`。模型依据完整共享指南及最近八个**已提交正文**判断；少于三轮时为 null。当前输入只影响事实、资格和玩家边界，不进入指标窗口。拓扑指跨轮功能分配，不是对象换名或局部步骤改变。
+
+每轮增量为 `1 + min(已结算分钟,30)/5 + 2×人设重复 + 1×拓扑重复 + 0.5×焦点重复`；表达指标仅记录。已有方向也累计。概率 `min(1,pressure/12)`；成功分配清零，随后两个成功提交轮不累计、不触发。无候选保留压力，明确拒绝新介入不触发且保留压力，跳时只在最终视图尝试一次。失败不提交状态，重试复用缓存和确定性抽样。
+
+在 `[drama_designer]` 配置基础压力、分钟上限、分钟换算、概率分母和历史窗口；v9 概率上限固定为 1（`max_probability` 仅供 v8 算法使用）。新增配置：
+
+```toml
+[drama_designer.intervention]
+window = 8
+minimum_samples = 3
+persona_pressure = 2.0
+topology_pressure = 1.0
+focus_pressure = 0.5
+cooldown_turns = 2
+mode_weights = [4, 3, 1, 2] # branch, insert, interrupt, natural_transition
+# sampling_seed = "isolated-eval" # 可选；默认使用真实 session 分支边界
+```
+
+拓扑重复使 branch ×2，人设重复使 insert ×2，焦点重复使 interrupt/natural_transition ×2。不可用方式权重为零。模型只排除真实不相容方式，不排名戏剧潜力；未决互动不自动禁用分支或插入。自然转场仍需真实收束条件，不替玩家移动或接受安排。
+
+人物与侧面沿用两级独立抽样和最近八次分配降权；排除当前两个有效方向中已有的同一人物—侧面对。抽到新侧面不规定具体事件；共享侧面也由具体人物执行。每轮最多新增一个组合。
+
+### 两个创作槽位
+
+| 许可 | 新方向 | 旧方向 |
+| --- | --- | --- |
+| branch | 并行槽 | 主方向保留，旧并行退出 |
+| insert | 主槽 | 旧主降到并行，旧并行退出 |
+| interrupt | 主槽 | 旧主在并行槽暂停强调，旧并行退出 |
+| natural_transition | 主槽 | 两个旧方向均退出创作要求 |
+
+没有旧主时，新方向直接进入主槽。真正结束后，仍有效的并行方向提升为主方向。替换退出记录 `superseded`，与实际 `completed` / `interrupted` 分开；它不取消实际活动、愿望、承诺或后果。不按轮数超时，pending/waiting 可以被替换，但不得伪造完成；未兑现项如实归档，不补抽。
+
+Writer 只收到两个方向、已发生进度及本轮新增方向的许可，不收到指标、压力、池或权重。先承接玩家输入；新 roll 当轮至少让一个选中侧面产生可辨认的行动/互动，不要求全部兑现或完成。相容并行互动允许，离屏全知和代写玩家禁止；事实、人设优先。
+
+v9 状态存在活动快照的 `drama_v2`，v8 的 `drama` 保留兼容读取。快照与正文在同一事务提交，fork 继承实际边界。准备请求及缓存指纹包含完整配置、目录、两个方向、指标窗口及完整指南。`:debug drama` 显示轮号、指标、压力、冷却、方式资格/权重/骰点、方向、未兑现项和退出记录。
+
+关闭 `[drama_designer] enabled=false` 只保留活动与普通 Writer，不恢复旧焦点；关闭后提交会清除有效前景状态，重新开启要新 session。
+
+### 验证状态
+
+本地自动化覆盖指标 schema/窗口、压力和权重、冷却、槽位、玩家拒绝、有效侧面排除、跳时单次抽样、普通轮调用数、失败重试、事务快照、fork、关闭及旧配置。
+
+真实验收入口为 `tests/intervention_live.rs`（默认 ignored）：五个隔离四轮场景，四种强制方式用于检查接线，另一组保留默认概率；固定种子、部署中的 Writer 和 6sol 审校。可用 `NEKOS_INTERVENTION_CASE=branch|insert|interrupt|natural_transition|default` 过滤。强制权重不能绕过模型排除。
+
+2026-10-01 首次尝试的 6sol 状态更新已返回；Writer 因缺少 OpenRouter 认证失败，没有提交剧情。随后按用户要求改为直连 Gemini，**暂停真实调用**。因此尚未验证新系统的四轮节奏、人设多样性或审校后质量，不能用结构测试通过宣称剧情改善。
+
+## 历史 v8：Drama Designer v1
 
 默认 `prompts.toml` v8 使用本地人物—侧面抽样替代 v7 的前景行动候选。6sol 维护后台活动、资格和已发生剧情的生命周期；Gemini Writer 创造事件；Corrector 检查事实与人设，不负责恢复抽签结果。
 

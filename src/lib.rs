@@ -1,3 +1,4 @@
+pub mod antigravity;
 pub mod codex_app_server;
 pub mod error;
 pub mod model_client;
@@ -13,4 +14,5 @@ pub mod wire_schema;
 pub use error::{Error, Result};
 pub mod activities;
 pub mod activity_planner;
+pub mod background;
 pub mod drama;

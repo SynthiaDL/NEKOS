@@ -57,13 +57,14 @@ struct RawPromptConfig {
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawDrama {
+    intervention: Option<crate::drama::InterventionConfig>,
     enabled: bool,
     catalog_file: PathBuf,
     turn_pressure: f64,
     minute_cap: f64,
     minutes_per_pressure: f64,
-    probability_divisor: f64,
-    max_probability: f64,
+    probability_divisor: Option<f64>,
+    max_probability: Option<f64>,
     history_window: usize,
     cast_weights: [u32; 3],
 }
@@ -71,13 +72,14 @@ struct RawDrama {
 impl Default for RawDrama {
     fn default() -> Self {
         Self {
+            intervention: None,
             enabled: true,
             catalog_file: PathBuf::new(),
             turn_pressure: 1.0,
             minute_cap: 30.0,
             minutes_per_pressure: 5.0,
-            probability_divisor: 10.0,
-            max_probability: 0.8,
+            probability_divisor: None,
+            max_probability: None,
             history_window: 8,
             cast_weights: [1, 2, 1],
         }
@@ -132,12 +134,13 @@ const fn default_true() -> bool {
 }
 
 impl PromptConfig {
+    #[allow(clippy::too_many_lines)]
     pub fn load(path: &Path) -> Result<Self> {
         let source = std::fs::read_to_string(path)?;
         let raw: RawPromptConfig = toml::from_str(&source)?;
-        if !matches!(raw.version, 5..=8) || (raw.version == 5 && raw.director.is_some()) {
+        if !matches!(raw.version, 5..=10) || (raw.version == 5 && raw.director.is_some()) {
             return Err(Error::InvalidPromptConfig(format!(
-                "unsupported version {}; expected 5 (without director), 6 (legacy sequence), 7 (activities), or 8 (drama designer)",
+                "unsupported version {}; expected 5 (without director), 6 (legacy sequence), 7 (activities), 8 (drama designer), 9 (interventions), or 10 (background + independent drama)",
                 raw.version
             )));
         }
@@ -164,7 +167,7 @@ impl PromptConfig {
             .map(|d| {
                 if (raw.version >= 7) != d.activity_catalog_file.is_some() {
                     return Err(Error::InvalidPromptConfig(
-                        "v7/v8 require activity_catalog_file; older versions must omit it".into(),
+                        "v7-v10 require activity_catalog_file; older versions must omit it".into(),
                     ));
                 }
                 Ok::<_, Error>(DirectorPrompt {
@@ -176,38 +179,62 @@ impl PromptConfig {
                 })
             })
             .transpose()?;
-        if (raw.version == 8) != raw.drama_designer.is_some() {
+        if (raw.version >= 8) != raw.drama_designer.is_some() {
             return Err(Error::InvalidPromptConfig(
-                "v8 requires drama_designer; legacy versions must omit it".into(),
+                "v8-v10 require drama_designer; legacy versions must omit it".into(),
             ));
         }
-        let drama_designer = raw
-            .drama_designer
-            .map(|d| -> Result<_> {
-                let catalog = director
-                    .as_ref()
-                    .and_then(|d| d.activity_catalog.as_ref())
-                    .ok_or_else(|| {
-                        Error::InvalidPromptConfig(
-                            "drama_designer requires activity planner".into(),
-                        )
-                    })?;
-                let facets = serde_json::from_str(&read_prompt(base, &d.catalog_file)?)?;
-                let config = crate::drama::DramaConfig {
-                    enabled: d.enabled,
-                    facets,
-                    turn_pressure: d.turn_pressure,
-                    minute_cap: d.minute_cap,
-                    minutes_per_pressure: d.minutes_per_pressure,
-                    probability_divisor: d.probability_divisor,
-                    max_probability: d.max_probability,
-                    history_window: d.history_window,
-                    cast_weights: d.cast_weights,
-                };
-                config.validate(&catalog.characters)?;
-                Ok(config)
-            })
-            .transpose()?;
+        let drama_designer =
+            raw.drama_designer
+                .map(|d| -> Result<_> {
+                    let catalog = director
+                        .as_ref()
+                        .and_then(|d| d.activity_catalog.as_ref())
+                        .ok_or_else(|| {
+                            Error::InvalidPromptConfig(
+                                "drama_designer requires activity planner".into(),
+                            )
+                        })?;
+                    let facets = serde_json::from_str(&read_prompt(base, &d.catalog_file)?)?;
+                    let config =
+                        crate::drama::DramaConfig {
+                            intervention: if raw.version >= 9 {
+                                let mut v = d.intervention.unwrap_or_default();
+                                if raw.version == 10 {
+                                    v.diversity.get_or_insert_with(Default::default);
+                                } else if v.diversity.is_some() {
+                                    return Err(Error::InvalidPromptConfig(
+                                        "diversity/background requires v10".into(),
+                                    ));
+                                }
+                                Some(v)
+                            } else if d.intervention.is_some() {
+                                return Err(Error::InvalidPromptConfig(
+                                    "intervention requires v9".into(),
+                                ));
+                            } else {
+                                None
+                            },
+                            enabled: d.enabled,
+                            facets,
+                            turn_pressure: d.turn_pressure,
+                            minute_cap: d.minute_cap,
+                            minutes_per_pressure: d.minutes_per_pressure,
+                            probability_divisor: d
+                                .probability_divisor
+                                .unwrap_or(if raw.version >= 9 { 12.0 } else { 10.0 }),
+                            max_probability: d.max_probability.unwrap_or(if raw.version >= 9 {
+                                1.0
+                            } else {
+                                0.8
+                            }),
+                            history_window: d.history_window,
+                            cast_weights: d.cast_weights,
+                        };
+                    config.validate(&catalog.characters)?;
+                    Ok(config)
+                })
+                .transpose()?;
         if drama_designer.is_some() {
             corrector.instructions.push_str("\n\nDrama 组合只是假设性的创作方向，不是世界事实、玩家承诺或人设响应义务。不为兑现侧面而创造事故、强迫误解、恢复被修掉的失真或补写未选人物的戏份。只按实际正文、历史和完整人设审校。Writer 合理改变自主活动时，以实际终稿为准，不因缺少后台抽签否认已发生的行动。");
         }
@@ -304,7 +331,7 @@ mod tests {
     fn legacy_v5_config_keeps_director_disabled() {
         let temp = tempfile::tempdir().unwrap();
         let root = std::env::current_dir().unwrap();
-        let source = std::fs::read_to_string("prompts.toml").unwrap();
+        let source = std::fs::read_to_string("prompts-v8.toml").unwrap();
         let source = source.replacen("version = 8", "version = 5", 1);
         let start = source.find("[director]").unwrap();
         let end = source.find("[writer]").unwrap();

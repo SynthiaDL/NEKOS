@@ -8,6 +8,98 @@ fn at(hour: u8) -> String {
     format!("2026-09-06T{hour:02}:00:00+09:00")
 }
 
+#[test]
+fn v10_single_endpoint_call_atomic_retry_and_private_writer_view() {
+    use nekos::background::*;
+    use nekos::drama::DiversityConfig;
+    let mut c = intervention_config();
+    c.intervention.as_mut().unwrap().diversity = Some(DiversityConfig::default());
+    c.turn_pressure = 12.0;
+    let mut m = PlannerMachine::new_bounded(
+        ActivityState::default(),
+        catalog(),
+        context(6),
+        "两小时后".into(),
+        "seed".into(),
+    )
+    .unwrap();
+    m.configure_drama(c.clone()).unwrap();
+    let request = m.request().unwrap().unwrap();
+    assert!(request.contains("background-v10"));
+    assert!(!request.contains("next_check_at"));
+    assert!(!request.contains("ordinary_life"));
+    let assessment = intervention_view().drama_v2.unwrap();
+    let mut result:PlannerOutput=serde_json::from_value(serde_json::json!({"background_pipeline":BackgroundOutput {
+        background: BackgroundUpdate {target_time:at(8),foreground:vec!["香草".into()],updates:vec![],visible:vec![]},
+        drama:Some(assessment),appearances:vec![]
+    }})).unwrap();
+    // Incomplete endpoint is rejected without advancing state/pressure/call count.
+    assert!(m.accept(&result).is_err());
+    assert_eq!(m.request().unwrap().unwrap(), request);
+    result
+        .background_pipeline
+        .as_mut()
+        .unwrap()
+        .background
+        .updates
+        .push(BackgroundAction {
+            actor: "巧克力".into(),
+            location: "厨房".into(),
+            action: "PRIVATE 正在为自己的新点心挑配料".into(),
+        });
+    let mut retry = m.clone();
+    assert!(m.accept(&result).unwrap().is_empty());
+    retry.accept(&result).unwrap();
+    assert_eq!(
+        serde_json::to_value(&m.state).unwrap(),
+        serde_json::to_value(&retry.state).unwrap()
+    );
+    assert!(m.request().unwrap().is_none());
+    assert!(m.state.draws.is_empty());
+    assert!(m.state.activities.is_empty());
+    assert_eq!(m.state.drama_v2.as_ref().unwrap().history.len(), 1);
+    let writer = m.writer_input().unwrap();
+    assert!(writer.contains("drama_directions"));
+    assert!(!writer.contains("PRIVATE"));
+    assert!(!writer.contains("diversity_weights"));
+    assert!(!writer.contains("foreground_candidates"));
+
+    let legacy = ActivityState {
+        background: None,
+        ..Default::default()
+    };
+    let mut old =
+        PlannerMachine::new_bounded(legacy, catalog(), context(6), String::new(), "s".into())
+            .unwrap();
+    assert!(old.configure_drama(c).is_err());
+}
+
+#[test]
+fn v10_disabled_drama_still_authors_background_without_focus() {
+    use nekos::drama::DiversityConfig;
+    let mut c = intervention_config();
+    c.enabled = false;
+    c.intervention.as_mut().unwrap().diversity = Some(DiversityConfig::default());
+    let mut m = PlannerMachine::new_bounded(
+        ActivityState::default(),
+        catalog(),
+        context(6),
+        String::new(),
+        "s".into(),
+    )
+    .unwrap();
+    m.configure_drama(c).unwrap();
+    let output: PlannerOutput = serde_json::from_value(serde_json::json!({"background_pipeline":{
+        "background":{"target_time":at(6),"foreground":["香草","巧克力"],"updates":[],"visible":[]},
+        "drama":null,"appearances":[]
+    }}))
+    .unwrap();
+    m.accept(&output).unwrap();
+    assert!(m.state.drama_v2.is_none());
+    assert!(m.selected_foreground().is_none());
+    assert!(m.request().unwrap().is_none());
+}
+
 fn drama_config() -> nekos::drama::DramaConfig {
     let mut c = nekos::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml"))
         .unwrap()
@@ -19,6 +111,8 @@ fn drama_config() -> nekos::drama::DramaConfig {
     }
     c.facets.retain(|f| !f.characters.is_empty());
     c.turn_pressure = 10.0;
+    c.intervention = None;
+    c.probability_divisor = 10.0;
     c.max_probability = 1.0;
     c
 }
@@ -41,6 +135,180 @@ fn drama_view() -> WriterView {
         block_new_reason: None,
     });
     v
+}
+
+fn intervention_config() -> nekos::drama::DramaConfig {
+    let mut c = drama_config();
+    c.intervention = Some(nekos::drama::InterventionConfig::default());
+    c
+}
+
+fn intervention_view() -> WriterView {
+    use nekos::drama::{InterventionAssessment, Mode, ModeEligibility};
+    let mut v = drama_view();
+    let old = v.drama.take().unwrap();
+    v.drama_v2 = Some(InterventionAssessment {
+        metrics: None,
+        reviews: vec![],
+        eligibility: old.eligibility,
+        modes: [
+            Mode::Branch,
+            Mode::Insert,
+            Mode::Interrupt,
+            Mode::NaturalTransition,
+        ]
+        .map(|mode| ModeEligibility {
+            mode,
+            available: mode != Mode::NaturalTransition,
+            exclusion_reason: (mode == Mode::NaturalTransition)
+                .then(|| "unresolved player choice".into()),
+        })
+        .to_vec(),
+        block_new_reason: None,
+    });
+    v
+}
+
+#[test]
+fn v9_one_update_writer_privacy_direct_reply_and_disabled_compatibility() {
+    let state = ActivityState {
+        through_time: Some(at(6)),
+        activities: vec![activity("巧克力", "c", 9), activity("香草", "v", 9)],
+        ..Default::default()
+    };
+    for enabled in [true, false] {
+        let mut c = intervention_config();
+        c.enabled = enabled;
+        let mut m = PlannerMachine::new_bounded(
+            state.clone(),
+            catalog(),
+            context(6),
+            "巧克力？".into(),
+            "seed".into(),
+        )
+        .unwrap();
+        m.configure_drama(c).unwrap();
+        let request: serde_json::Value =
+            serde_json::from_str(&m.request().unwrap().unwrap()).unwrap();
+        assert_eq!(request["drama_designer"]["metrics_ready"], false);
+        assert_eq!(
+            request["drama_designer"]["metric_window"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            request["drama_designer"]["config"]["intervention"]["window"],
+            8
+        );
+        let mut o = output(Phase::Update, 6, vec![], &[]);
+        o.target_time = Some(at(6));
+        o.view = Some(intervention_view());
+        if !enabled {
+            o.view.as_mut().unwrap().drama_v2 = None;
+        }
+        m.accept(&o).unwrap();
+        assert!(m.request().unwrap().is_none());
+        let input = m.writer_input().unwrap();
+        for excluded in [
+            "mostly_repeating",
+            "filtered_eligibility",
+            "mode_weights",
+            "metrics",
+            "foreground_candidates",
+            "selected_foreground",
+            "pressure",
+        ] {
+            assert!(!input.contains(excluded), "{excluded}");
+        }
+        assert!(input.contains("先回应嘉祥对巧克力"));
+        assert!(m.state.drama.is_none());
+        assert!(m.selected_foreground().is_none());
+        if enabled {
+            assert_eq!(m.state.drama_v2.as_ref().unwrap().history.len(), 1);
+            assert!(input.contains("new_direction"));
+        } else {
+            assert!(m.state.drama_v2.is_none());
+        }
+    }
+    let mut legacy = state;
+    legacy.drama_v2 = None;
+    let mut m =
+        PlannerMachine::new_bounded(legacy, catalog(), context(6), String::new(), "s".into())
+            .unwrap();
+    assert!(m.configure_drama(intervention_config()).is_err());
+}
+
+#[test]
+fn v9_jump_samples_only_at_final_view() {
+    let state = ActivityState {
+        through_time: Some(at(6)),
+        activities: vec![activity("巧克力", "c", 7), activity("香草", "v", 7)],
+        ..Default::default()
+    };
+    let mut m =
+        PlannerMachine::new_bounded(state, catalog(), context(6), "两小时后".into(), "s".into())
+            .unwrap();
+    m.configure_drama(intervention_config()).unwrap();
+    let mut update = output(Phase::Update, 6, vec![], &[]);
+    update.target_time = Some(at(8));
+    m.accept(&update).unwrap();
+    assert!(m.state.drama_v2.as_ref().unwrap().history.is_empty());
+    m.accept(&output(
+        Phase::Tick,
+        7,
+        vec![activity("巧克力", "c", 9), activity("香草", "v", 9)],
+        &[],
+    ))
+    .unwrap();
+    assert!(m.state.drama_v2.as_ref().unwrap().history.is_empty());
+    let mut arrival = output(Phase::Arrive, 8, vec![], &[]);
+    let mut view = intervention_view();
+    view.current_time = at(8);
+    arrival.view = Some(view);
+    m.accept(&arrival).unwrap();
+    let state = m.state.drama_v2.as_ref().unwrap();
+    assert_eq!(state.history.len(), 1);
+    assert_eq!(state.last_trace.as_ref().unwrap()["increment"], 16.0);
+}
+
+#[test]
+fn v9_metric_window_only_last_eight_committed_narratives_and_fingerprint() {
+    use nekos::runtime_types::{ArchivedTurn, TranscriptTurn};
+    let mut context = context(6);
+    context.transcript = (1..=12)
+        .map(|n| TranscriptTurn {
+            turn: ArchivedTurn {
+                id: format!("turn-{n}"),
+                session_id: context.session.id.clone(),
+                parent_turn_id: None,
+                request_id: format!("r{n}"),
+                turn_sequence: n,
+                user_input: "old input".into(),
+                end_time: at(6),
+            },
+            narrative: format!("committed-{n}"),
+        })
+        .collect();
+    let mut m = PlannerMachine::new_bounded(
+        ActivityState::default(),
+        catalog(),
+        context,
+        "UNCOMMITTED".into(),
+        "s".into(),
+    )
+    .unwrap();
+    let mut c = intervention_config();
+    m.configure_drama(c.clone()).unwrap();
+    let first = m.request().unwrap().unwrap();
+    let request: serde_json::Value = serde_json::from_str(&first).unwrap();
+    let window = &request["drama_designer"]["metric_window"];
+    assert_eq!(window.as_array().unwrap().len(), 8);
+    assert_eq!(window[0]["turn"], 5);
+    assert_eq!(window[7]["turn"], 12);
+    assert!(!window.to_string().contains("UNCOMMITTED"));
+    assert_eq!(request["drama_designer"]["metrics_ready"], true);
+    c.intervention.as_mut().unwrap().cooldown_turns = 3;
+    m.configure_drama(c).unwrap();
+    assert_ne!(m.request().unwrap().unwrap(), first);
 }
 
 #[test]
@@ -187,6 +455,7 @@ fn v8_jump_only_allocates_at_final_arrival() {
 
 fn view(hour: u8) -> WriterView {
     WriterView {
+        drama_v2: None,
         drama: None,
         current_time: at(hour),
         visible_activities: vec![],
@@ -635,6 +904,7 @@ fn activity(actor: &str, id: &str, due: u8) -> Activity {
 }
 fn output(phase: Phase, hour: u8, actions: Vec<Activity>, free: &[&str]) -> PlannerOutput {
     PlannerOutput {
+        background_pipeline: None,
         observed_activities: vec![],
         phase,
         reason: "按当前事实推进".into(),
@@ -714,6 +984,7 @@ fn time_jump_wakes_one_npc_and_plans_offscreen_activity_without_waking_everyone(
     let mut view = output(Phase::View, 8, vec![], &[]);
     view.delta = None;
     view.view = Some(WriterView {
+        drama_v2: None,
         drama: None,
         current_time: at(8),
         visible_activities: vec![VisibleActivity {

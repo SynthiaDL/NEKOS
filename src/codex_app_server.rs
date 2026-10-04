@@ -7,7 +7,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use schemars::{JsonSchema, schema_for};
@@ -30,11 +30,36 @@ use crate::{
 };
 
 const HARD_INPUT_LIMIT: u64 = 256_000;
-const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v3-no-host-skills";
+const RPC_TIMEOUT: Duration = Duration::from_secs(30);
+const TURN_TIMEOUT: Duration = Duration::from_secs(120);
+const CALL_TIMEOUT: Duration = Duration::from_secs(180);
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+const USAGE_GRACE: Duration = Duration::from_secs(2);
+
+async fn bounded<T>(
+    label: &str,
+    limit: Duration,
+    future: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(limit, future).await.map_err(|_| {
+        tracing::error!(
+            operation = label,
+            timeout_ms = limit.as_millis(),
+            "Codex operation timed out"
+        );
+        Error::RequestTimeout(format!("{label} after {} ms", limit.as_millis()))
+    })?
+}
+const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v4-no-host-context";
 const CANONICAL_SYNC_FORMAT_VERSION: &str = "canonical-sync-v3";
 
 fn zero_tool_config() -> Value {
     json!({
+        // Dedicated inference threads receive their context from NEKOS prompts.
+        "include_collaboration_mode_instructions": false,
+        "include_permissions_instructions": false,
+        "include_environment_context": false,
+        "include_apps_instructions": false,
         "web_search": "disabled",
         "tools": { "view_image": false },
         "agents": { "enabled": false },
@@ -106,21 +131,7 @@ impl Rpc {
         if let Some(process) = slot.as_ref() {
             return Ok(Arc::clone(process));
         }
-        let mut child = Command::new(&self.binary)
-            .arg("app-server")
-            // This is a dedicated inference process. Do not let user-level Codex
-            // configuration expose MCP servers or connected apps before a NEKOS
-            // thread applies its own zero-tool configuration.
-            .arg("-c")
-            .arg("mcp_servers={}")
-            .arg("-c")
-            .arg("apps._default.enabled=false")
-            .arg("--listen")
-            .arg("stdio://")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
+        let mut child = app_server_command(&self.binary).spawn()?;
         let stdin = child
             .stdin
             .take()
@@ -185,6 +196,26 @@ impl Rpc {
         method: &str,
         params: Value,
     ) -> Result<Value> {
+        let limit = if matches!(method, "thread/archive" | "turn/interrupt") {
+            CLEANUP_TIMEOUT
+        } else {
+            RPC_TIMEOUT
+        };
+        bounded(
+            method,
+            limit,
+            self.request_on_inner(process, method, params),
+        )
+        .await
+    }
+
+    async fn request_on_inner(
+        &self,
+        process: &Arc<Process>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        tracing::info!(rpc_method = method, "Codex RPC started");
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut receiver = process.events.subscribe();
         write_json(
@@ -204,6 +235,7 @@ impl Rpc {
                 if let Some(error) = value.get("error") {
                     return Err(Error::AppServer(error.to_string()));
                 }
+                tracing::info!(rpc_method = method, "Codex RPC completed");
                 return Ok(value.get("result").cloned().unwrap_or(Value::Null));
             }
         }
@@ -218,7 +250,35 @@ impl Rpc {
     }
 }
 
+fn app_server_command(binary: &str) -> Command {
+    let mut command = Command::new(binary);
+    command
+        .arg("app-server")
+        // dotenv may load OPENAI_API_KEY for an independently configured
+        // OpenAI backend. Codex app-server must instead use `codex login`
+        // or CODEX_ACCESS_TOKEN, so do not let that unrelated key override
+        // its persisted authentication.
+        .env_remove("OPENAI_API_KEY")
+        // This is a dedicated inference process. Do not let user-level Codex
+        // configuration expose MCP servers or connected apps before a NEKOS
+        // thread applies its own zero-tool configuration.
+        .arg("-c")
+        .arg("mcp_servers={}")
+        .arg("-c")
+        .arg("apps._default.enabled=false")
+        .arg("--listen")
+        .arg("stdio://")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    command
+}
+
 async fn write_json(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()> {
+    bounded("stdio write", RPC_TIMEOUT, write_json_inner(stdin, value)).await
+}
+
+async fn write_json_inner(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()> {
     let mut stdin = stdin.lock().await;
     stdin
         .write_all(serde_json::to_string(value)?.as_bytes())
@@ -280,6 +340,19 @@ impl CodexAppServerClient {
         instructions: &str,
         input: &str,
     ) -> Result<ModelOutput<T>> {
+        bounded(
+            "planner call",
+            CALL_TIMEOUT,
+            self.direct_structured_inner(instructions, input),
+        )
+        .await
+    }
+
+    async fn direct_structured_inner<T: DeserializeOwned + JsonSchema>(
+        &self,
+        instructions: &str,
+        input: &str,
+    ) -> Result<ModelOutput<T>> {
         let started = Instant::now();
         let result = self.rpc.request("thread/start", json!({
             "model":self.model,"cwd":self.cwd,"approvalPolicy":"never",
@@ -318,6 +391,24 @@ impl CodexAppServerClient {
 
     #[allow(clippy::too_many_lines)]
     async fn structured<T: DeserializeOwned + JsonSchema>(
+        &self,
+        scope: CorrectorScope,
+        cache_prefix: &str,
+        anchored_history: &str,
+        shared_input: &str,
+        input: &str,
+    ) -> Result<ModelOutput<T>> {
+        let label = format!("corrector {}", scope.lane);
+        bounded(
+            &label,
+            CALL_TIMEOUT,
+            self.structured_inner(scope, cache_prefix, anchored_history, shared_input, input),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn structured_inner<T: DeserializeOwned + JsonSchema>(
         &self,
         scope: CorrectorScope,
         cache_prefix: &str,
@@ -603,7 +694,7 @@ impl CodexAppServerClient {
         effort: &str,
     ) -> Result<(T, Usage, String)> {
         let process = self.rpc.process().await?;
-        let mut events = process.events.subscribe();
+        let events = process.events.subscribe();
         let result = self
             .rpc
             .request_on(
@@ -618,14 +709,47 @@ impl CodexAppServerClient {
         let turn_id = find_string(&result, &["turn", "id"])
             .or_else(|| find_string(&result, &["turnId"]))
             .ok_or_else(|| Error::AppServer("turn/start returned no turn id".into()))?;
+        let result = Self::read_turn(events, thread_id, &turn_id, TURN_TIMEOUT, USAGE_GRACE).await;
+        if matches!(result, Err(Error::RequestTimeout(_))) {
+            let _ = self
+                .rpc
+                .request(
+                    "turn/interrupt",
+                    json!({"threadId":thread_id,"turnId":turn_id}),
+                )
+                .await;
+        }
+        result
+    }
+
+    async fn read_turn<T: DeserializeOwned>(
+        mut events: broadcast::Receiver<Value>,
+        thread_id: &str,
+        turn_id: &str,
+        limit: Duration,
+        grace: Duration,
+    ) -> Result<(T, Usage, String)> {
         let mut message = None;
         let mut usage = Usage::ZERO;
         let mut usage_seen = false;
         let mut completed = false;
+        tracing::info!(%thread_id,%turn_id,"Codex turn started");
+        let deadline = tokio::time::Instant::now() + limit;
+        let mut completion_deadline = None;
         loop {
-            let event = events
-                .recv()
-                .await
+            let next =
+                tokio::time::timeout_at(completion_deadline.unwrap_or(deadline), events.recv())
+                    .await;
+            let event = match next {
+                Ok(event) => event,
+                Err(_) if completed && message.is_some() => {
+                    tracing::warn!(%thread_id,%turn_id,"Codex completed without usage; retaining available usage only");
+                    return Ok((serde_json::from_str(message.as_deref().unwrap())?,usage,turn_id.to_owned()));
+                }
+                Err(_) => {
+                    return Err(Error::RequestTimeout(format!("Codex turn {turn_id} (completed={completed}, message={}, usage={usage_seen})",message.is_some())));
+                }
+            }
                 .map_err(|_| Error::AppServer("app-server stdout closed during turn".into()))?;
             let method = event.get("method").and_then(Value::as_str).unwrap_or("");
             if method == "nekos/eof" {
@@ -634,7 +758,7 @@ impl CodexAppServerClient {
                 ));
             }
             let params = event.get("params").unwrap_or(&Value::Null);
-            if !event_matches_turn(params, &turn_id) {
+            if !event_matches_turn(params, turn_id) {
                 continue;
             }
             match method {
@@ -686,6 +810,8 @@ impl CodexAppServerClient {
                         )));
                     }
                     completed = true;
+                    completion_deadline = Some((tokio::time::Instant::now() + grace).min(deadline));
+                    tracing::info!(%thread_id,%turn_id,usage_seen,message_seen=message.is_some(),"Codex turn completed notification");
                 }
                 _ => {}
             }
@@ -693,7 +819,7 @@ impl CodexAppServerClient {
                 && usage_seen
                 && let Some(raw) = message.as_deref()
             {
-                return Ok((serde_json::from_str(raw)?, usage, turn_id));
+                return Ok((serde_json::from_str(raw)?, usage, turn_id.to_owned()));
             }
         }
     }
@@ -724,7 +850,7 @@ fn economic_period(record: &crate::runtime_types::CorrectorThread, chars: u64) -
     Some(if cost(high) < cost(low) { high } else { low })
 }
 
-fn should_rotate(record: &crate::runtime_types::CorrectorThread, clean_chars: u64) -> bool {
+pub(crate) fn should_rotate(record: &crate::runtime_types::CorrectorThread, clean_chars: u64) -> bool {
     if record
         .last_input_tokens
         .saturating_add(if record.ewma_growth_tokens > 0 {
@@ -882,7 +1008,109 @@ impl CorrectorClient for CodexAppServerClient {
 
 #[cfg(test)]
 mod tests {
-    use super::{HARD_INPUT_LIMIT, should_rotate, turn_failure_detail, zero_tool_config};
+    use super::{CodexAppServerClient, bounded};
+    use serde_json::{Value, json};
+    use std::time::Duration;
+    use tokio::sync::broadcast;
+
+    #[tokio::test]
+    async fn pending_rpc_has_a_deadline() {
+        let result: crate::Result<()> =
+            bounded("test RPC", Duration::from_millis(5), std::future::pending()).await;
+        assert!(matches!(result, Err(crate::Error::RequestTimeout(_))));
+    }
+
+    fn event_channel(
+        completed: bool,
+        usage: bool,
+        message: bool,
+    ) -> (broadcast::Sender<Value>, broadcast::Receiver<Value>) {
+        let (tx, rx) = broadcast::channel(16);
+        if message {
+            tx.send(json!({"method":"item/completed","params":{"turnId":"t","item":{"type":"agentMessage","text":"{\"ok\":true}"}}})).unwrap();
+        }
+        if completed {
+            tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}})).unwrap();
+        }
+        if usage {
+            tx.send(json!({"method":"thread/tokenUsage/updated","params":{"turnId":"t","tokenUsage":{"last":{"inputTokens":10,"outputTokens":3}}}})).unwrap();
+        }
+        (tx, rx)
+    }
+
+    #[tokio::test]
+    async fn completed_message_does_not_require_usage_notification() {
+        for usage in [false, true] {
+            let (_tx, rx) = event_channel(true, usage, true);
+            let (value, _, id) = CodexAppServerClient::read_turn::<Value>(
+                rx,
+                "thread",
+                "t",
+                Duration::from_millis(100),
+                Duration::from_millis(5),
+            )
+            .await
+            .unwrap();
+            assert_eq!(value["ok"], true);
+            assert_eq!(id, "t");
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_completion_or_body_times_out_instead_of_succeeding() {
+        for (completed, message) in [(false, true), (true, false), (false, false)] {
+            let (_tx, rx) = event_channel(completed, false, message);
+            let result = CodexAppServerClient::read_turn::<Value>(
+                rx,
+                "thread",
+                "t",
+                Duration::from_millis(15),
+                Duration::from_millis(5),
+            )
+            .await;
+            assert!(matches!(result, Err(crate::Error::RequestTimeout(_))));
+        }
+    }
+
+    #[tokio::test]
+    async fn unrelated_events_do_not_reset_the_deadline() {
+        let (tx, rx) = event_channel(false, false, false);
+        for _ in 0..8 {
+            tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"other","status":"completed"}}})).unwrap();
+        }
+        assert!(matches!(
+            CodexAppServerClient::read_turn::<Value>(
+                rx,
+                "thread",
+                "t",
+                Duration::from_millis(5),
+                Duration::from_millis(2)
+            )
+            .await,
+            Err(crate::Error::RequestTimeout(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn explicit_failed_completion_is_not_accepted_as_missing_usage() {
+        let (tx, rx) = event_channel(false, false, true);
+        tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"failed"}}}))
+            .unwrap();
+        assert!(matches!(
+            CodexAppServerClient::read_turn::<Value>(
+                rx,
+                "thread",
+                "t",
+                Duration::from_millis(20),
+                Duration::from_millis(5)
+            )
+            .await,
+            Err(crate::Error::Incomplete(_))
+        ));
+    }
+    use super::{
+        HARD_INPUT_LIMIT, app_server_command, should_rotate, turn_failure_detail, zero_tool_config,
+    };
     use crate::{
         model_client::normalize_strict_schema_for_provider, runtime_types::CorrectorThread,
     };
@@ -943,6 +1171,14 @@ mod tests {
                 .as_object()
                 .is_some_and(|features| features.values().all(|enabled| enabled == false))
         );
+    }
+
+    #[test]
+    fn app_server_uses_codex_auth_instead_of_openai_backend_key() {
+        let command = app_server_command("codex");
+        assert!(command.as_std().get_envs().any(|(key, value)| {
+            key == std::ffi::OsStr::new("OPENAI_API_KEY") && value.is_none()
+        }));
     }
 
     #[test]

@@ -22,14 +22,22 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("Antigravity conversation unavailable: {0}")]
+    AntigravityConversationMissing(String),
+    #[error("Antigravity CLI error: {0}")]
+    Antigravity(String),
     #[error("Codex app-server error: {0}")]
     AppServer(String),
+    #[error("request timed out: {0}")]
+    RequestTimeout(String),
     #[error("terminal input error: {0}")]
     Readline(#[from] rustyline::error::ReadlineError),
     #[error("model refused the request: {0}")]
     Refusal(String),
     #[error("model response was incomplete: {0}")]
     Incomplete(String),
+    #[error("model output token limit reached: {0}")]
+    OutputLimit(String),
     #[error("invalid model output: {0}")]
     InvalidModelOutput(String),
     #[error("API request failed ({status}): {message}")]

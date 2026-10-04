@@ -18,6 +18,9 @@ use crate::{
     },
 };
 
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const OPENROUTER_REQUEST_TIMEOUT: Duration = DEFAULT_REQUEST_TIMEOUT;
+
 #[derive(Debug, Clone)]
 pub struct ModelOutput<T> {
     pub value: T,
@@ -75,8 +78,20 @@ pub struct CacheOutput {
     pub cached_tokens: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriterCacheMode {
+    Explicit,
+    Inline,
+}
+
 pub trait WriterClient: Send + Sync {
     fn model_name(&self) -> &str;
+    fn backend_name(&self) -> &'static str {
+        "gemini"
+    }
+    fn cache_mode(&self) -> WriterCacheMode {
+        WriterCacheMode::Explicit
+    }
     fn create_cache(
         &self,
         system_instruction: &str,
@@ -302,7 +317,9 @@ impl GeminiWriterClient {
             };
             match result {
                 Ok(value) => return Ok((value, attempt, retry_wait_ms)),
-                Err(error) if attempt < self.max_attempts && error.is_retryable() => {
+                Err(error)
+                    if attempt < self.max_attempts && retryable_model_error(&error, false) =>
+                {
                     let wait = error
                         .retry_after()
                         .unwrap_or(delay)
@@ -424,6 +441,197 @@ impl WriterClient for GeminiWriterClient {
     }
 }
 
+#[cfg(test)]
+#[path = "opus_outline_probe.rs"]
+mod opus_outline_probe;
+
+pub struct OpenRouterWriterClient {
+    http: reqwest::Client,
+    api_key: SecretString,
+    api_base: String,
+    model: String,
+    provider: String,
+    reasoning_effort: String,
+    max_attempts: u32,
+}
+
+impl OpenRouterWriterClient {
+    pub fn new(
+        api_key: String,
+        api_base: &str,
+        model: String,
+        provider: String,
+        reasoning_effort: String,
+        max_attempts: u32,
+    ) -> Result<Self> {
+        Ok(Self {
+            http: http_client_with_timeout(None, None, OPENROUTER_REQUEST_TIMEOUT)?,
+            api_key: SecretString::from(api_key),
+            api_base: api_base.trim_end_matches('/').to_owned(),
+            model,
+            provider,
+            reasoning_effort,
+            max_attempts: max_attempts.max(1),
+        })
+    }
+
+    async fn generate<T>(
+        &self,
+        system_instruction: &str,
+        history: &[WriterContent],
+        input: &str,
+        thinking_enabled: bool,
+        schema_name: &str,
+    ) -> Result<ModelOutput<T>>
+    where
+        T: DeserializeOwned + Serialize + JsonSchema,
+    {
+        let mut schema = serde_json::to_value(schema_for!(T))?;
+        normalize_strict_schema_for_provider(&mut schema);
+        let schema_text = serde_json::to_string(&schema)?;
+        let system = format!(
+            "OUTPUT CONTRACT ({schema_name}, mandatory): return exactly one JSON object matching the schema below. Do not use Markdown or wrapper fields. The only top-level fields allowed are the fields in this schema.\nSchema: {schema_text}\n\n{system_instruction}"
+        );
+        let mut messages = Vec::with_capacity(history.len() + 2);
+        messages.push(json!({"role": "system", "content": system}));
+        messages.extend(history.iter().map(openrouter_message));
+        messages.push(json!({"role": "user", "content": input}));
+        let reasoning = openrouter_reasoning(thinking_enabled, &self.reasoning_effort);
+        let mut body = json!({
+            "model": self.model,
+            "messages": messages,
+            "reasoning": reasoning,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema_name,
+                    "strict": true,
+                    "schema": schema
+                }
+            },
+            "provider": openrouter_provider(&self.provider),
+            "max_tokens": 16_384
+        });
+        if self.model.starts_with("anthropic/") {
+            // Anthropic prompt caching is opt-in on OpenRouter. A top-level breakpoint lets
+            // OpenRouter advance the cached prefix as the conversation grows while preserving
+            // the complete inline history used by this client.
+            body["cache_control"] = json!({"type": "ephemeral"});
+        }
+        let url = format!("{}/chat/completions", self.api_base);
+        let started_at = Instant::now();
+        let mut delay = Duration::from_millis(400);
+        let mut retry_wait_ms = 0_u64;
+        for attempt in 1..=self.max_attempts {
+            let response = self
+                .http
+                .post(&url)
+                .bearer_auth(self.api_key.expose_secret())
+                .json(&body)
+                .send()
+                .await;
+            let result = match response {
+                Ok(response) => decode_openrouter_writer_response::<T>(response).await,
+                Err(error) => Err(Error::Http(error)),
+            };
+            match result {
+                Ok(mut output) => {
+                    output.metrics = ModelMetrics {
+                        duration_ms: elapsed_ms(started_at),
+                        request_attempts: attempt,
+                        retry_wait_ms,
+                    };
+                    return Ok(output);
+                }
+                Err(error)
+                    if attempt < self.max_attempts && retryable_model_error(&error, false) =>
+                {
+                    let wait = error
+                        .retry_after()
+                        .unwrap_or(delay)
+                        .min(Duration::from_secs(20));
+                    tracing::warn!(stage = "writer", attempt, wait_ms = wait.as_millis(), error = %error, "retrying OpenRouter request");
+                    retry_wait_ms = retry_wait_ms.saturating_add(duration_ms(wait));
+                    tokio::time::sleep(wait).await;
+                    delay = delay.saturating_mul(2);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("bounded retry loop returns")
+    }
+}
+
+impl WriterClient for OpenRouterWriterClient {
+    fn model_name(&self) -> &str {
+        &self.model
+    }
+
+    fn backend_name(&self) -> &'static str {
+        "openrouter"
+    }
+
+    fn cache_mode(&self) -> WriterCacheMode {
+        WriterCacheMode::Inline
+    }
+
+    fn create_cache(
+        &self,
+        _: &str,
+        _: &[WriterContent],
+        _: &str,
+        _: u64,
+    ) -> impl Future<Output = Result<CacheOutput>> + Send {
+        std::future::ready(Err(Error::InvalidPromptConfig(
+            "OpenRouter Writer does not support explicit cache creation".into(),
+        )))
+    }
+
+    fn renew_cache(&self, _: &str, _: u64) -> impl Future<Output = Result<CacheOutput>> + Send {
+        std::future::ready(Err(Error::InvalidPromptConfig(
+            "OpenRouter Writer does not support explicit cache renewal".into(),
+        )))
+    }
+
+    fn count_tokens(&self, _: &[WriterContent]) -> impl Future<Output = Result<u64>> + Send {
+        std::future::ready(Err(Error::InvalidPromptConfig(
+            "OpenRouter Writer does not expose a token-count endpoint".into(),
+        )))
+    }
+
+    async fn write(
+        &self,
+        system_instruction: &str,
+        history: &[WriterContent],
+        input: &str,
+        _: Option<&str>,
+        options_enabled: bool,
+        thinking_enabled: bool,
+    ) -> Result<ModelOutput<TurnDraft>> {
+        if options_enabled {
+            self.generate::<WriterResultWithOptions>(
+                system_instruction,
+                history,
+                input,
+                thinking_enabled,
+                "writer_result_with_options",
+            )
+            .await
+            .map(|output| output.map(Into::into))
+        } else {
+            self.generate::<WriterResult>(
+                system_instruction,
+                history,
+                input,
+                thinking_enabled,
+                "writer_result",
+            )
+            .await
+            .map(|output| output.map(Into::into))
+        }
+    }
+}
+
 pub struct OpenAiCorrectorClient {
     http: reqwest::Client,
     api_key: SecretString,
@@ -433,6 +641,7 @@ pub struct OpenAiCorrectorClient {
     instructions: String,
     reasoning_effort: String,
     protocol: OpenAiProtocol,
+    openrouter_provider: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -480,6 +689,7 @@ impl OpenAiCorrectorClient {
             instructions,
             reasoning_effort,
             protocol: OpenAiProtocol::Responses,
+            openrouter_provider: None,
         })
     }
 
@@ -488,6 +698,14 @@ impl OpenAiCorrectorClient {
     pub fn with_chat_completions(mut self) -> Self {
         self.protocol = OpenAiProtocol::ChatCompletions;
         self
+    }
+
+    /// Route OpenAI-compatible chat requests through one pinned `OpenRouter` provider.
+    pub fn with_openrouter_provider(mut self, provider: String) -> Result<Self> {
+        self.http = http_client_with_timeout(None, None, OPENROUTER_REQUEST_TIMEOUT)?;
+        self.protocol = OpenAiProtocol::ChatCompletions;
+        self.openrouter_provider = Some(provider);
+        Ok(self)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -519,7 +737,7 @@ impl OpenAiCorrectorClient {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn structured_with_effort<T>(
         &self,
         instructions: &str,
@@ -561,28 +779,36 @@ impl OpenAiCorrectorClient {
                 format!("{}/responses", self.api_base),
             ),
             OpenAiProtocol::ChatCompletions => {
-                let schema = serde_json::to_string(&schema)?;
+                let schema_text = serde_json::to_string(&schema)?;
                 let system = format!(
-                    "OUTPUT CONTRACT (mandatory): return exactly one JSON object matching the schema below. Do not use `answer`, `review`, Markdown, or wrapper fields. The only top-level fields allowed are the fields in this schema.\nSchema: {schema}\n\n{instructions}"
+                    "OUTPUT CONTRACT (mandatory): return exactly one JSON object matching the schema below. Do not use `answer`, `review`, Markdown, or wrapper fields. The only top-level fields allowed are the fields in this schema.\nSchema: {schema_text}\n\n{instructions}"
                 );
                 let user = format!(
                     "{}\n\nReminder: output only the required JSON object with the exact schema fields.",
                     corrector_text(cache_prefix, anchored_history, shared_input, input)
                 );
-                (
-                    json!({
+                let mut messages = vec![json!({"role": "system", "content": system})];
+                if !developer_instructions.trim().is_empty() {
+                    messages.push(json!({"role": "developer", "content": developer_instructions}));
+                }
+                messages.push(json!({"role": "user", "content": user}));
+                let mut body = json!({
                         "model": self.model,
-                        "messages": [
-                            {"role": "system", "content": system},
-                            {"role": "developer", "content": developer_instructions},
-                            {"role": "user", "content": user}
-                        ],
-                        "reasoning_effort": reasoning_effort,
-                        "response_format": {"type": "json_object"},
-                        "max_tokens": 32768
-                    }),
-                    format!("{}/chat/completions", self.api_base),
-                )
+                        "messages": messages,
+                    "reasoning_effort": reasoning_effort,
+                    "response_format": {"type": "json_object"},
+                    "max_tokens": 32768
+                });
+                if let Some(provider) = &self.openrouter_provider {
+                    body.as_object_mut().unwrap().remove("reasoning_effort");
+                    body["reasoning"] = openrouter_reasoning(true, reasoning_effort);
+                    // Keep JSON mode portable across pinned OpenRouter endpoints; the full
+                    // schema remains in the system contract and local validation.
+                    body["response_format"] = json!({"type": "json_object"});
+                    body["provider"] = openrouter_provider(provider);
+                    body["max_tokens"] = json!(openrouter_max_tokens(name));
+                }
+                (body, format!("{}/chat/completions", self.api_base))
             }
         };
         let started_at = Instant::now();
@@ -614,12 +840,19 @@ impl OpenAiCorrectorClient {
                     };
                     return Ok(value);
                 }
-                Err(error) if attempt < self.max_attempts && error.is_retryable() => {
+                Err(error)
+                    if attempt < self.max_attempts && retryable_model_error(&error, false) =>
+                {
                     let wait = error
                         .retry_after()
                         .unwrap_or(delay)
                         .min(Duration::from_secs(20));
-                    tracing::warn!(stage = name, attempt, wait_ms = wait.as_millis(), error = %error, "retrying OpenAI request");
+                    let backend = if self.openrouter_provider.is_some() {
+                        "OpenRouter"
+                    } else {
+                        "OpenAI"
+                    };
+                    tracing::warn!(stage = name, backend, attempt, wait_ms = wait.as_millis(), error = %error, "retrying model request");
                     retry_wait_ms = retry_wait_ms.saturating_add(duration_ms(wait));
                     tokio::time::sleep(wait).await;
                     delay = delay.saturating_mul(2);
@@ -634,6 +867,14 @@ impl OpenAiCorrectorClient {
 impl CorrectorClient for OpenAiCorrectorClient {
     fn model_name(&self) -> &str {
         &self.model
+    }
+
+    fn backend_name(&self) -> &'static str {
+        if self.openrouter_provider.is_some() {
+            "openrouter"
+        } else {
+            "openai"
+        }
     }
 
     async fn audit_scoped(
@@ -864,9 +1105,17 @@ fn corrector_text(
 }
 
 fn http_client(proxy: Option<&str>, bind_address: Option<IpAddr>) -> Result<reqwest::Client> {
+    http_client_with_timeout(proxy, bind_address, DEFAULT_REQUEST_TIMEOUT)
+}
+
+fn http_client_with_timeout(
+    proxy: Option<&str>,
+    bind_address: Option<IpAddr>,
+    timeout: Duration,
+) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(120))
+        .timeout(timeout)
         .user_agent(concat!(
             env!("CARGO_PKG_NAME"),
             "/",
@@ -945,10 +1194,49 @@ async fn decode_chat_completion_response<T: DeserializeOwned>(
     response: reqwest::Response,
 ) -> Result<ModelOutput<T>> {
     let envelope: ChatCompletionEnvelope = decode_api_response(response).await?;
+    let (text, usage) = chat_completion_text(envelope)?;
+    let value = serde_json::from_str(&text)
+        .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
+    Ok(ModelOutput {
+        value,
+        usage,
+        metrics: ModelMetrics::default(),
+        response: None,
+        continuation: None,
+    })
+}
+
+async fn decode_openrouter_writer_response<T: DeserializeOwned>(
+    response: reqwest::Response,
+) -> Result<ModelOutput<T>> {
+    let envelope: ChatCompletionEnvelope = decode_api_response(response).await?;
+    let (text, usage) = chat_completion_text(envelope)?;
+    let value = serde_json::from_str(&text)
+        .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
+    Ok(ModelOutput {
+        value,
+        usage,
+        metrics: ModelMetrics::default(),
+        response: Some(WriterContent::model_text(text)),
+        continuation: None,
+    })
+}
+
+fn chat_completion_text(envelope: ChatCompletionEnvelope) -> Result<(String, Usage)> {
+    let usage: Usage = envelope.usage.unwrap_or_default().into();
     let choice =
         envelope.choices.into_iter().next().ok_or_else(|| {
             Error::InvalidModelOutput("chat completion contained no choices".into())
         })?;
+    if choice.finish_reason.as_deref() == Some("length") {
+        return Err(Error::OutputLimit(format!(
+            "finish_reason=length; completion_tokens={}; reasoning_tokens={}; visible_output_tokens={}; content_chars={}",
+            usage.output_tokens,
+            usage.reasoning_tokens,
+            usage.visible_output_tokens,
+            choice.message.content.as_deref().map_or(0, str::len)
+        )));
+    }
     if choice
         .finish_reason
         .as_deref()
@@ -959,18 +1247,56 @@ async fn decode_chat_completion_response<T: DeserializeOwned>(
             choice.finish_reason.unwrap_or_default()
         )));
     }
+    if let Some(refusal) = choice.message.refusal {
+        return Err(Error::Refusal(refusal));
+    }
     let text = choice.message.content.ok_or_else(|| {
         Error::InvalidModelOutput("chat completion contained no message content".into())
     })?;
-    let value = serde_json::from_str(&text)
-        .map_err(|error| Error::InvalidModelOutput(error.to_string()))?;
-    Ok(ModelOutput {
-        value,
-        usage: envelope.usage.unwrap_or_default().into(),
-        metrics: ModelMetrics::default(),
-        response: None,
-        continuation: None,
+    Ok((text, usage))
+}
+
+fn openrouter_provider(provider: &str) -> Value {
+    json!({
+        "only": [provider],
+        "allow_fallbacks": false,
+        "require_parameters": true
     })
+}
+
+fn openrouter_reasoning(enabled: bool, effort: &str) -> Value {
+    if !enabled || matches!(effort, "none" | "nothink") {
+        json!({"enabled": false, "exclude": true})
+    } else {
+        json!({"effort": effort, "exclude": true})
+    }
+}
+
+fn openrouter_max_tokens(_task: &str) -> u64 {
+    8_192
+}
+
+fn retryable_model_error(error: &Error, retry_timeouts: bool) -> bool {
+    if !retry_timeouts && matches!(error, Error::Http(http_error) if http_error.is_timeout()) {
+        return false;
+    }
+    error.is_retryable()
+}
+
+fn openrouter_message(content: &WriterContent) -> Value {
+    let role = if content.role == "model" {
+        "assistant"
+    } else {
+        "user"
+    };
+    let text = content
+        .parts
+        .iter()
+        .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n");
+    json!({"role": role, "content": text})
 }
 
 fn elapsed_ms(started_at: Instant) -> u64 {
@@ -1162,6 +1488,7 @@ struct ChatCompletionChoice {
 #[derive(Deserialize)]
 struct ChatCompletionMessage {
     content: Option<String>,
+    refusal: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -1182,6 +1509,8 @@ struct ChatCompletionUsage {
 struct ChatCompletionInputDetails {
     #[serde(default)]
     cached_tokens: u64,
+    #[serde(default)]
+    cache_write_tokens: u64,
 }
 
 #[derive(Default, Deserialize)]
@@ -1196,7 +1525,7 @@ impl From<ChatCompletionUsage> for Usage {
         Self {
             input_tokens: value.prompt_tokens,
             cached_input_tokens: value.prompt_tokens_details.cached_tokens,
-            cache_write_input_tokens: 0,
+            cache_write_input_tokens: value.prompt_tokens_details.cache_write_tokens,
             output_tokens: value.completion_tokens,
             visible_output_tokens: value.completion_tokens.saturating_sub(reasoning_tokens),
             reasoning_tokens,
@@ -1248,8 +1577,32 @@ impl From<OpenAiUsage> for Usage {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn http_deadline_includes_waiting_for_response_and_is_not_retried() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (_stream, _) = listener.accept().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        });
+        let client =
+            super::http_client_with_timeout(None, None, std::time::Duration::from_millis(20))
+                .unwrap();
+        let error = client
+            .get(format!("http://{address}"))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(error.is_timeout());
+        assert!(!super::retryable_model_error(
+            &crate::Error::Http(error),
+            false
+        ));
+        server.join().unwrap();
+    }
     use super::{
-        ChatCompletionUsage, CorrectorAuditWireResult, GeminiUsage, OpenAiUsage,
+        ChatCompletionChoice, ChatCompletionEnvelope, ChatCompletionMessage, ChatCompletionUsage,
+        CorrectorAuditWireResult, GeminiUsage, OpenAiUsage, chat_completion_text,
         close_object_schemas, corrector_content, gemini_thinking_config, normalize_schema,
         parse_gemini_content,
     };
@@ -1357,7 +1710,7 @@ mod tests {
         let provider: ChatCompletionUsage = serde_json::from_str(
             r#"{
                 "prompt_tokens": 100,
-                "prompt_tokens_details": { "cached_tokens": 80 },
+                "prompt_tokens_details": { "cached_tokens": 80, "cache_write_tokens": 15 },
                 "completion_tokens": 100,
                 "completion_tokens_details": { "reasoning_tokens": 70 },
                 "total_tokens": 200
@@ -1368,9 +1721,37 @@ mod tests {
 
         assert_eq!(usage.input_tokens, 100);
         assert_eq!(usage.cached_input_tokens, 80);
+        assert_eq!(usage.cache_write_input_tokens, 15);
         assert_eq!(usage.output_tokens, 100);
         assert_eq!(usage.visible_output_tokens, 30);
         assert_eq!(usage.reasoning_tokens, 70);
+    }
+
+    #[test]
+    fn chat_completion_rejects_missing_truncated_and_refused_output() {
+        let empty = ChatCompletionEnvelope {
+            choices: Vec::new(),
+            usage: None,
+        };
+        assert!(chat_completion_text(empty).is_err());
+
+        let choice = |finish_reason: Option<&str>, content: Option<&str>, refusal: Option<&str>| {
+            ChatCompletionEnvelope {
+                choices: vec![ChatCompletionChoice {
+                    message: ChatCompletionMessage {
+                        content: content.map(str::to_owned),
+                        refusal: refusal.map(str::to_owned),
+                    },
+                    finish_reason: finish_reason.map(str::to_owned),
+                }],
+                usage: None,
+            }
+        };
+        let length = chat_completion_text(choice(Some("length"), Some("{}"), None)).unwrap_err();
+        assert!(matches!(length, crate::Error::OutputLimit(_)));
+        assert!(!length.is_retryable());
+        assert!(chat_completion_text(choice(Some("stop"), None, None)).is_err());
+        assert!(chat_completion_text(choice(Some("stop"), None, Some("policy refusal"))).is_err());
     }
 
     #[test]

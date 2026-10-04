@@ -330,6 +330,32 @@ async fn activity_planner_http_adapters_use_activity_schema() {
             .pointer("/generationConfig/responseJsonSchema/properties/phase")
             .is_some()
     );
+
+    let (url, request) = mock_http(json!({
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"content": serde_json::to_string(&fixture).unwrap()}
+        }],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    }));
+    let openrouter = OpenAiCorrectorClient::new(
+        "fake".into(),
+        &url,
+        "deepseek/deepseek-v4.1-flash".into(),
+        1,
+        String::new(),
+        "none".into(),
+    )
+    .unwrap()
+    .with_openrouter_provider("io-net".into())
+    .unwrap();
+    assert_eq!(
+        openrouter.plan("activities", "view").await.unwrap().value,
+        fixture
+    );
+    let request = request.join().unwrap();
+    assert_eq!(request["max_tokens"], 8_192);
+    assert_eq!(request["reasoning"]["enabled"], false);
 }
 
 #[tokio::test]
@@ -394,5 +420,50 @@ async fn openai_director_uses_independent_instructions_and_schema() {
         request
             .pointer("/text/format/schema/properties/sequence_proposal")
             .is_some()
+    );
+}
+
+#[tokio::test]
+async fn openrouter_director_pins_provider_and_injects_schema_contract() {
+    let (url, request) = mock_http(json!({
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"content": serde_json::to_string(&proposal()).unwrap()}
+        }],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    }));
+    let director = OpenAiCorrectorClient::new(
+        "fake-key".into(),
+        &url,
+        "deepseek/deepseek-v4.1-flash".into(),
+        1,
+        String::new(),
+        "none".into(),
+    )
+    .unwrap()
+    .with_openrouter_provider("io-net".into())
+    .unwrap();
+
+    assert_eq!(
+        director
+            .direct("director-only", "scene")
+            .await
+            .unwrap()
+            .value,
+        proposal()
+    );
+    assert_eq!(director.backend_name(), "openrouter");
+    let request = request.join().unwrap();
+    assert_eq!(request["provider"]["only"], json!(["io-net"]));
+    assert_eq!(request["provider"]["allow_fallbacks"], false);
+    assert_eq!(request["provider"]["require_parameters"], true);
+    assert_eq!(request["reasoning"]["enabled"], false);
+    assert_eq!(request["max_tokens"], 8_192);
+    assert_eq!(request["response_format"]["type"], "json_object");
+    assert!(
+        request["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("sequence_proposal")
     );
 }

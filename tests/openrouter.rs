@@ -1,0 +1,242 @@
+use std::io::{Read, Write};
+
+use nekos::{
+    model_client::{OpenAiCorrectorClient, OpenRouterWriterClient, WriterClient},
+    runtime_types::WriterContent,
+    sequence::SequenceDirectorClient,
+};
+use serde_json::{Value, json};
+
+fn mock_http(response: Value) -> (String, std::thread::JoinHandle<(String, Value)>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut chunk = [0; 4096];
+        let (offset, length) = loop {
+            let n = socket.read(&mut chunk).unwrap();
+            assert!(n > 0);
+            bytes.extend_from_slice(&chunk[..n]);
+            if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&bytes[..end]);
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|value| value.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap();
+                break (end + 4, length);
+            }
+        };
+        while bytes.len() < offset + length {
+            let n = socket.read(&mut chunk).unwrap();
+            assert!(n > 0);
+            bytes.extend_from_slice(&chunk[..n]);
+        }
+        let head = String::from_utf8_lossy(&bytes[..offset]).into_owned();
+        let request = serde_json::from_slice(&bytes[offset..offset + length]).unwrap();
+        let body = response.to_string();
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+        (head, request)
+    });
+    (url, handle)
+}
+
+fn response(content: &str) -> Value {
+    json!({
+        "choices": [{
+            "finish_reason": "stop",
+            "message": {"content": content}
+        }],
+        "usage": {
+            "prompt_tokens": 100,
+            "prompt_tokens_details": {"cached_tokens": 80, "cache_write_tokens": 15},
+            "completion_tokens": 30,
+            "completion_tokens_details": {"reasoning_tokens": 20},
+            "total_tokens": 130
+        }
+    })
+}
+
+#[tokio::test]
+async fn writer_pins_io_net_and_converts_history() {
+    let (url, request) = mock_http(response(r#"{"narrative":"巧克力：欢迎回来！"}"#));
+    let writer = OpenRouterWriterClient::new(
+        "secret-key".into(),
+        &url,
+        "deepseek/deepseek-v4.1-flash".into(),
+        "io-net".into(),
+        "none".into(),
+        1,
+    )
+    .unwrap();
+    let output = writer
+        .write(
+            "writer instructions",
+            &[
+                WriterContent::user_text("old input"),
+                WriterContent::model_text(r#"{"narrative":"old output"}"#),
+            ],
+            "new input",
+            None,
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(output.value.narrative, "巧克力：欢迎回来！");
+    assert_eq!(output.usage.cached_input_tokens, 80);
+    assert_eq!(output.usage.cache_write_input_tokens, 15);
+    assert_eq!(output.usage.reasoning_tokens, 20);
+    assert_eq!(output.usage.visible_output_tokens, 10);
+    assert_eq!(
+        output.response.unwrap().parts[0]["text"],
+        r#"{"narrative":"巧克力：欢迎回来！"}"#
+    );
+    let (head, request) = request.join().unwrap();
+    assert!(head.starts_with("POST /chat/completions HTTP/1.1"));
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("authorization: bearer secret-key")
+    );
+    assert_eq!(request["model"], "deepseek/deepseek-v4.1-flash");
+    assert_eq!(request["provider"]["only"], json!(["io-net"]));
+    assert_eq!(request["provider"]["allow_fallbacks"], false);
+    assert_eq!(request["provider"]["require_parameters"], true);
+    assert_eq!(request["reasoning"]["enabled"], false);
+    assert_eq!(request["reasoning"]["exclude"], true);
+    assert!(request.get("cache_control").is_none());
+    assert_eq!(request["messages"][0]["role"], "system");
+    assert_eq!(request["messages"][1]["role"], "user");
+    assert_eq!(request["messages"][2]["role"], "assistant");
+    assert_eq!(request["messages"][3]["content"], "new input");
+    assert_eq!(request["response_format"]["type"], "json_schema");
+    assert_eq!(request["response_format"]["json_schema"]["strict"], true);
+    assert_eq!(
+        request["response_format"]["json_schema"]["name"],
+        "writer_result"
+    );
+    assert!(
+        request
+            .pointer("/response_format/json_schema/schema/properties/narrative")
+            .is_some()
+    );
+    assert!(
+        request["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Schema:")
+    );
+    assert_eq!(request["max_tokens"], 16_384);
+}
+
+#[tokio::test]
+async fn anthropic_writer_enables_automatic_prompt_caching() {
+    let (url, request) = mock_http(response(r#"{"narrative":"时雨：嗯。"}"#));
+    let writer = OpenRouterWriterClient::new(
+        "key".into(),
+        &url,
+        "anthropic/claude-opus-4.6".into(),
+        "anthropic".into(),
+        "none".into(),
+        1,
+    )
+    .unwrap();
+
+    let output = writer
+        .write("instructions", &[], "input", None, false, false)
+        .await
+        .unwrap();
+    let (_, request) = request.join().unwrap();
+
+    assert_eq!(request["cache_control"]["type"], "ephemeral");
+    assert_eq!(output.usage.cached_input_tokens, 80);
+    assert_eq!(output.usage.cache_write_input_tokens, 15);
+}
+
+#[tokio::test]
+async fn writer_can_disable_reasoning() {
+    let (url, request) = mock_http(response(r#"{"narrative":"香草：完成。"}"#));
+    let writer = OpenRouterWriterClient::new(
+        "key".into(),
+        &url,
+        "deepseek/deepseek-v4.1-flash".into(),
+        "io-net".into(),
+        "none".into(),
+        1,
+    )
+    .unwrap();
+    writer
+        .write("instructions", &[], "input", None, false, false)
+        .await
+        .unwrap();
+    let (_, request) = request.join().unwrap();
+    assert_eq!(request["reasoning"]["enabled"], false);
+    assert!(request["reasoning"].get("effort").is_none());
+}
+
+#[tokio::test]
+#[ignore = "uses paid OpenRouter API"]
+async fn live_deepseek_writer_and_director_conform_to_schemas() {
+    dotenvy::dotenv().ok();
+    let api_key = std::env::var("OPENROUTER_API_KEY")
+        .expect("OPENROUTER_API_KEY must be set for the live smoke test");
+    let api_base = std::env::var("NEKOS_OPENROUTER_API_BASE")
+        .unwrap_or_else(|_| "https://openrouter.ai/api/v1".into());
+    let provider = std::env::var("NEKOS_OPENROUTER_PROVIDER").unwrap_or_else(|_| "io-net".into());
+    let model = "deepseek/deepseek-v4.1-flash";
+    let writer = OpenRouterWriterClient::new(
+        api_key.clone(),
+        &api_base,
+        model.into(),
+        provider.clone(),
+        "none".into(),
+        1,
+    )
+    .unwrap();
+    let draft = writer
+        .write(
+            "只写一句简短的中文角色对白。输出必须符合给定 schema。",
+            &[],
+            "角色巧克力向客人问好。",
+            None,
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(!draft.value.narrative.trim().is_empty());
+
+    let director = OpenAiCorrectorClient::new(
+        api_key,
+        &api_base,
+        model.into(),
+        1,
+        String::new(),
+        "none".into(),
+    )
+    .unwrap()
+    .with_openrouter_provider(provider)
+    .unwrap();
+    let result = director
+        .direct(
+            "根据输入生成结构化故事导演决策；严格满足 schema。",
+            "当前没有活跃剧情线。请保持 hold，并给 Writer 一个简短提示。",
+        )
+        .await
+        .unwrap();
+    assert!(!result.value.writer_brief.action_direction.trim().is_empty());
+}

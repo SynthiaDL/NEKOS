@@ -6,7 +6,7 @@ use std::{
 
 use nekos::{
     Error, Result,
-    model_client::{CorrectorClient, GeminiWriterClient},
+    model_client::{CorrectorClient, WriterClient},
     orchestrator::Orchestrator,
     runtime_types::{
         AuditResult, GenerationStage, TurnDraft, Usage, VerificationResult, WriterCache,
@@ -93,15 +93,15 @@ enum ReplAction {
     Quit,
 }
 
-struct Repl<'a, C> {
-    runtime: &'a Orchestrator<GeminiWriterClient, C>,
+struct Repl<'a, W, C> {
+    runtime: &'a Orchestrator<W, C>,
     initial_canon: &'a str,
     configured_player_character: &'a str,
     current: Option<String>,
 }
 
-pub async fn run<C: CorrectorClient>(
-    runtime: &Orchestrator<GeminiWriterClient, C>,
+pub async fn run<W: WriterClient, C: CorrectorClient>(
+    runtime: &Orchestrator<W, C>,
     initial_canon: &str,
     configured_player_character: &str,
 ) -> Result<()> {
@@ -165,7 +165,7 @@ fn read_line(editor: &mut Option<DefaultEditor>, current: Option<&str>) -> Resul
     }
 }
 
-impl<C: CorrectorClient> Repl<'_, C> {
+impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
     fn print_banner(&self) {
         println!("NEKOS persistent RP runtime");
         match &self.current {
@@ -216,6 +216,20 @@ impl<C: CorrectorClient> Repl<'_, C> {
                     .await?;
                 let state = self.runtime.storage().activity_state(&session).await?;
                 let context = self.runtime.storage().load_context(&session.id).await?;
+                if let Some(v9) = &state.drama_v2 {
+                    let ages: Vec<_> = v9.directions().map(|d| serde_json::json!({
+                        "id":d.episode.id,"committed_rounds":(context.transcript.len() + 1).saturating_sub(d.episode.created_turn),
+                        "unrealized":d.episode.selections.iter().filter(|s| !d.episode.evidence.iter().any(|e|
+                            e.actor == s.actor && e.facet_id == s.facet.id && e.realized)).collect::<Vec<_>>()
+                    })).collect();
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &serde_json::json!({"v9":v9,"direction_debug":ages})
+                        )?
+                    );
+                    return Ok(ReplAction::Continue);
+                }
                 let age = state
                     .drama
                     .as_ref()

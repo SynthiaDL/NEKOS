@@ -178,6 +178,11 @@ impl Storage {
                         db.execute(&format!("ALTER TABLE corrector_threads ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"), [])?;
                     }
                 }
+                if !table_has_column(db, "corrector_threads", "backend")? {
+                    db.execute("ALTER TABLE corrector_threads ADD COLUMN backend TEXT NOT NULL DEFAULT 'codex-app-server'", [])?;
+                }
+                db.execute_batch("DROP INDEX IF EXISTS idx_corrector_threads_active;
+                    CREATE UNIQUE INDEX idx_corrector_threads_active ON corrector_threads(session_id, lane, backend) WHERE active = 1;")?;
                 migrate_legacy_scene_context(db)?;
                 migrate_legacy_session_times(db)?;
                 normalize_escaped_narrative_newlines(db)?;
@@ -1309,7 +1314,17 @@ impl Storage {
         session_id: &str,
         lane: &str,
     ) -> Result<Option<CorrectorThread>> {
-        let values = (session_id.to_owned(), lane.to_owned());
+        self.active_corrector_thread_for_backend(session_id, lane, "codex-app-server")
+            .await
+    }
+
+    pub async fn active_corrector_thread_for_backend(
+        &self,
+        session_id: &str,
+        lane: &str,
+        backend: &str,
+    ) -> Result<Option<CorrectorThread>> {
+        let values = (session_id.to_owned(), lane.to_owned(), backend.to_owned());
         Ok(self
             .connection
             .call(move |db| {
@@ -1319,8 +1334,8 @@ impl Storage {
                         cold_seed_tokens, last_input_tokens, last_cached_input_tokens,
                         last_cache_write_input_tokens, ewma_new_tokens, usage_calls, seed_input_chars, ewma_growth_tokens
                  FROM corrector_threads
-                 WHERE session_id = ?1 AND lane = ?2 AND active = 1",
-                    rusqlite::params![values.0, values.1],
+                 WHERE session_id = ?1 AND lane = ?2 AND backend = ?3 AND active = 1",
+                    rusqlite::params![values.0, values.1, values.2],
                     corrector_thread_from_row,
                 )
                 .optional()
@@ -1332,7 +1347,17 @@ impl Storage {
         &self,
         attempt_id: &str,
     ) -> Result<Vec<CorrectorThread>> {
+        self.corrector_threads_for_attempt_and_backend(attempt_id, "codex-app-server")
+            .await
+    }
+
+    pub async fn corrector_threads_for_attempt_and_backend(
+        &self,
+        attempt_id: &str,
+        backend: &str,
+    ) -> Result<Vec<CorrectorThread>> {
         let attempt_id = attempt_id.to_owned();
+        let backend = backend.to_owned();
         Ok(self
             .connection
             .call(move |db| {
@@ -1341,10 +1366,10 @@ impl Storage {
                         last_synced_turn_id, state, pending_attempt_id, pending_turn_id,
                         cold_seed_tokens, last_input_tokens, last_cached_input_tokens,
                         last_cache_write_input_tokens, ewma_new_tokens, usage_calls, seed_input_chars, ewma_growth_tokens
-                 FROM corrector_threads WHERE active = 1 AND pending_attempt_id = ?1",
+                 FROM corrector_threads WHERE active = 1 AND pending_attempt_id = ?1 AND backend = ?2",
                 )?;
                 statement
-                    .query_map([attempt_id], corrector_thread_from_row)?
+                    .query_map(rusqlite::params![attempt_id, backend], corrector_thread_from_row)?
                     .collect()
             })
             .await?)
@@ -1358,34 +1383,78 @@ impl Storage {
         fingerprint: &str,
         full_context: bool,
     ) -> Result<CorrectorThread> {
+        self.replace_corrector_thread_for_backend(
+            session_id,
+            lane,
+            thread_id,
+            fingerprint,
+            full_context,
+            "codex-app-server",
+        )
+        .await
+    }
+
+    pub async fn replace_corrector_thread_for_backend(
+        &self,
+        session_id: &str,
+        lane: &str,
+        thread_id: &str,
+        fingerprint: &str,
+        full_context: bool,
+        backend: &str,
+    ) -> Result<CorrectorThread> {
         let values = (
             session_id.to_owned(),
             lane.to_owned(),
             thread_id.to_owned(),
             fingerprint.to_owned(),
             full_context,
+            backend.to_owned(),
         );
         self.connection
             .call(move |db| {
                 let tx = db.transaction()?;
                 tx.execute(
                 "UPDATE corrector_threads SET active = 0, state = 'stale', updated_at = unixepoch()
-                 WHERE session_id = ?1 AND lane = ?2 AND active = 1",
-                rusqlite::params![values.0, values.1],
+                 WHERE session_id = ?1 AND lane = ?2 AND backend = ?3 AND active = 1",
+                rusqlite::params![values.0, values.1, values.5],
             )?;
                 tx.execute(
                     "INSERT INTO corrector_threads
-                 (session_id, lane, thread_id, fingerprint, full_context)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                    rusqlite::params![values.0, values.1, values.2, values.3, values.4],
+                 (session_id, lane, thread_id, fingerprint, full_context, backend)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    rusqlite::params![values.0, values.1, values.2, values.3, values.4, values.5],
                 )?;
                 tx.commit()?;
                 Ok(())
             })
             .await?;
-        self.active_corrector_thread(session_id, lane)
+        self.active_corrector_thread_for_backend(session_id, lane, backend)
             .await?
             .ok_or_else(|| Error::InvalidModelOutput("failed to persist Codex thread".into()))
+    }
+
+    pub async fn invalidate_corrector_thread(&self, id: i64) -> Result<()> {
+        self.connection.call(move |db| {
+            db.execute("UPDATE corrector_threads SET active = 0, state = 'stale', updated_at = unixepoch() WHERE id = ?1", [id])?;
+            Ok(())
+        }).await?;
+        Ok(())
+    }
+
+    pub async fn begin_corrector_call(&self, id: i64, attempt_id: &str) -> Result<()> {
+        let attempt_id = attempt_id.to_owned();
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE corrector_threads SET state = 'in_flight', pending_attempt_id = ?2,
+                pending_turn_id = NULL, updated_at = unixepoch() WHERE id = ?1",
+                    rusqlite::params![id, attempt_id],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
     }
 
     pub async fn mark_corrector_pending(&self, id: i64, attempt_id: &str) -> Result<()> {
@@ -1413,6 +1482,29 @@ impl Storage {
                         last_synced_turn_id = COALESCE(?2, last_synced_turn_id),
                         updated_at = unixepoch() WHERE id = ?1",
                     rusqlite::params![id, turn_id],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Advance synchronization and retain the current attempt atomically.
+    pub async fn finish_corrector_call(
+        &self,
+        id: i64,
+        attempt_id: &str,
+        turn_id: Option<&str>,
+    ) -> Result<()> {
+        let attempt_id = attempt_id.to_owned();
+        let turn_id = turn_id.map(str::to_owned);
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE corrector_threads SET state = 'pending', pending_attempt_id = ?2,
+                pending_turn_id = NULL, last_synced_turn_id = COALESCE(?3, last_synced_turn_id),
+                updated_at = unixepoch() WHERE id = ?1",
+                    rusqlite::params![id, attempt_id, turn_id],
                 )?;
                 Ok(())
             })

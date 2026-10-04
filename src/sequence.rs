@@ -47,7 +47,7 @@ impl SequenceDirectorClient for crate::model_client::OpenAiCorrectorClient {
         crate::model_client::CorrectorClient::model_name(self)
     }
     fn backend_name(&self) -> &'static str {
-        "openai"
+        crate::model_client::CorrectorClient::backend_name(self)
     }
     fn direct<'a>(
         &'a self,

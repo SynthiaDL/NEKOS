@@ -1,4 +1,4 @@
-use futures::future::join_all;
+use futures::{StreamExt, stream::FuturesUnordered};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc, time::Instant};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
@@ -7,7 +7,9 @@ use uuid::Uuid;
 
 use crate::{
     Error, Result,
-    model_client::{CorrectorClient, CorrectorScope, ModelMetrics, ModelOutput, WriterClient},
+    model_client::{
+        CorrectorClient, CorrectorScope, ModelMetrics, ModelOutput, WriterCacheMode, WriterClient,
+    },
     model_input::{
         anchored_transcript_input, audit_input, context_cache_prefix, corrector_candidate_input,
         corrector_context_input, corrector_shared_input, recent_transcript_input,
@@ -212,9 +214,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             turn_sequence = context.transcript.len() + 1,
             "turn started"
         );
-        let result = self
-            .run_attempt(&context, &input, &request_id, &attempt_id)
-            .await;
+        // Activity + intervention snapshots are sizeable; keep them out of every caller's future.
+        let result = Box::pin(self.run_attempt(&context, &input, &request_id, &attempt_id)).await;
         match &result {
             Ok(turn) => tracing::info!(
                 attempt_id = %attempt_id,
@@ -352,7 +353,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                                 correction["protocol_correction"] = serde_json::json!({
                                     "error": error.to_string(),
                                     "rejected_output": candidate.value,
-                                    "instruction": "Repair this rejected output for the SAME phase and state. Nothing was applied. Preserve pending draws and valid decisions. Update/reconcile MUST explicitly return target_time (committed_time if no explicit time advance); never null. Other phases require null target_time. Return the complete corrected object including view when required."
+                                    "instruction": "Repair for the SAME protocol and state; nothing applied. v10 returns ONLY background_pipeline; target_time belongs inside background. Do not return legacy delta/view/draws. For legacy update/reconcile explicitly return target_time, other phases null. Preserve valid decisions."
                                 });
                                 repair_request = serde_json::to_string(&correction)?;
                             }
@@ -369,6 +370,11 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     "activity_{}",
                     serde_json::to_value(planner.phase())?.as_str().unwrap()
                 );
+                let stage = if planner.is_background() {
+                    "background_update".to_owned()
+                } else {
+                    stage
+                };
                 self.record_model_stage(
                     attempt_id,
                     &mut stage_index,
@@ -406,7 +412,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 "local",
                 "recency_weighted_rng",
                 &if self.prompts.drama_designer.is_some() {
-                    serde_json::to_string(&planner.state.drama)?
+                    serde_json::to_string(
+                        &serde_json::json!({"v8":planner.state.drama,"v9":planner.state.drama_v2}),
+                    )?
                 } else {
                     serde_json::to_string(&planner.selected_foreground())?
                 },
@@ -470,7 +478,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 attempt_id,
                 &mut stage_index,
                 &event,
-                "gemini",
+                self.writer.backend_name(),
                 self.writer.model_name(),
                 &cache_detail,
                 Usage::ZERO,
@@ -534,7 +542,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             attempt_id,
             &mut stage_index,
             "writer_draft",
-            "gemini",
+            self.writer.backend_name(),
             self.writer.model_name(),
             &draft_output,
         )
@@ -546,6 +554,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             retry_wait_ms = draft_output.metrics.retry_wait_ms,
             input_tokens = draft_output.usage.input_tokens,
             cached_input_tokens = draft_output.usage.cached_input_tokens,
+            cache_write_input_tokens = draft_output.usage.cache_write_input_tokens,
             output_tokens = draft_output.usage.output_tokens,
             visible_output_tokens = draft_output.usage.visible_output_tokens,
             reasoning_tokens = draft_output.usage.reasoning_tokens,
@@ -660,7 +669,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     attempt_id,
                     &mut stage_index,
                     &revision_stage,
-                    "gemini",
+                    self.writer.backend_name(),
                     self.writer.model_name(),
                     &revised,
                 )
@@ -674,6 +683,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     retry_wait_ms = revised.metrics.retry_wait_ms,
                     input_tokens = revised.usage.input_tokens,
                     cached_input_tokens = revised.usage.cached_input_tokens,
+                    cache_write_input_tokens = revised.usage.cache_write_input_tokens,
                     output_tokens = revised.usage.output_tokens,
                     visible_output_tokens = revised.usage.visible_output_tokens,
                     reasoning_tokens = revised.usage.reasoning_tokens,
@@ -885,48 +895,56 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         usage: &mut Vec<Usage>,
     ) -> Result<(Vec<ModelOutput<AuditResult>>, u64)> {
         let started_at = Instant::now();
-        let requests = self.prompts.corrector.audits.iter().map(|prompt| {
-            let question =
-                render_player_character(&prompt.question, &context.session.player_character);
-            let history = if prompt.full_context {
-                anchored_history
-            } else {
-                recent_history
-            };
-            let shared = if prompt.full_context {
-                full_shared
-            } else {
-                recent_shared
-            };
-            let input = audit_input();
-            async move {
-                self.corrector
-                    .audit_scoped(
-                        corrector_scope(
-                            context,
-                            attempt_id,
-                            request_id,
-                            &format!("audit:{}", prompt.name),
-                            prompt.full_context,
-                            self.prompts.corrector.sliding_window_turns,
+        let requests = self
+            .prompts
+            .corrector
+            .audits
+            .iter()
+            .enumerate()
+            .map(|(index, prompt)| {
+                let question =
+                    render_player_character(&prompt.question, &context.session.player_character);
+                let history = if prompt.full_context {
+                    anchored_history
+                } else {
+                    recent_history
+                };
+                let shared = if prompt.full_context {
+                    full_shared
+                } else {
+                    recent_shared
+                };
+                let input = audit_input();
+                async move {
+                    tracing::info!(attempt_id, audit=%prompt.name,"corrector audit started");
+                    let result = self
+                        .corrector
+                        .audit_scoped(
+                            corrector_scope(
+                                context,
+                                attempt_id,
+                                request_id,
+                                &format!("audit:{}", prompt.name),
+                                prompt.full_context,
+                                self.prompts.corrector.sliding_window_turns,
+                                cache_key,
+                                corrector_instructions,
+                                &question,
+                            ),
+                            cache_prefix,
+                            history,
+                            shared,
+                            input,
                             cache_key,
-                            corrector_instructions,
-                            &question,
-                        ),
-                        cache_prefix,
-                        history,
-                        shared,
-                        input,
-                        cache_key,
-                    )
-                    .await
-            }
-        });
-        let results = join_all(requests).await;
-        let parallel_wall_ms = elapsed_ms(started_at);
-        let mut outputs = Vec::with_capacity(results.len());
+                        )
+                        .await;
+                    (index, result)
+                }
+            });
+        let mut results: FuturesUnordered<_> = requests.collect();
+        let mut outputs = Vec::with_capacity(self.prompts.corrector.audits.len());
         let mut first_error = None;
-        for (index, result) in results.into_iter().enumerate() {
+        while let Some((index, result)) = results.next().await {
             match result {
                 Ok(audit) => {
                     let name = &self.prompts.corrector.audits[index].name;
@@ -944,16 +962,36 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         duration_ms = audit.metrics.duration_ms,
                         requires_revision = audit.value.requires_revision,
                         "corrector audit completed");
-                    outputs.push(audit);
+                    outputs.push((index, audit));
                 }
-                Err(error) if first_error.is_none() => first_error = Some(error),
-                Err(_) => {}
+                Err(error) => {
+                    let name = &self.prompts.corrector.audits[index].name;
+                    tracing::error!(attempt_id,audit=%name,%error,"corrector audit failed");
+                    self.record_stage(
+                        attempt_id,
+                        stage_index,
+                        &format!("audit_{name}_error"),
+                        self.corrector.backend_name(),
+                        self.corrector.model_name(),
+                        &error.to_string(),
+                        Usage::ZERO,
+                        ModelMetrics::default(),
+                    )
+                    .await?;
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
             }
         }
         if let Some(error) = first_error {
             return Err(error);
         }
-        Ok((outputs, parallel_wall_ms))
+        outputs.sort_by_key(|(index, _)| *index);
+        Ok((
+            outputs.into_iter().map(|(_, audit)| audit).collect(),
+            elapsed_ms(started_at),
+        ))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -962,6 +1000,18 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         context: &ContextDraft,
         writer_instructions: &str,
     ) -> Result<(Option<WriterCache>, usize, Option<String>, String)> {
+        if self.writer.cache_mode() == WriterCacheMode::Inline {
+            return Ok((
+                None,
+                0,
+                Some("cache_inline".into()),
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "mode": "inline",
+                    "backend": self.writer.backend_name(),
+                    "reason": "backend does not use an explicit application-managed cache"
+                }))?,
+            ));
+        }
         let fingerprint = cache_fingerprint(context, writer_instructions);
         let root_session_id = self.storage.root_session_id(&context.session.id).await?;
         let existing = self
@@ -1322,6 +1372,7 @@ fn cache_provider_failure(error: &Error) -> bool {
             | Error::Json(_)
             | Error::Refusal(_)
             | Error::Incomplete(_)
+            | Error::OutputLimit(_)
             | Error::InvalidModelOutput(_)
             | Error::Api { .. }
     )

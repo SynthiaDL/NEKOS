@@ -9,7 +9,9 @@ use tokio::sync::Barrier;
 
 use nekos::{
     Error, Result,
-    model_client::{CacheOutput, CorrectorClient, ModelMetrics, ModelOutput, WriterClient},
+    model_client::{
+        CacheOutput, CorrectorClient, ModelMetrics, ModelOutput, WriterCacheMode, WriterClient,
+    },
     orchestrator::Orchestrator,
     prompt_config::{AuditPrompt, CorrectorPrompt, PromptConfig, WriterPrompt},
     runtime_types::{AuditResult, TurnDraft, Usage, VerificationResult, WriterContent},
@@ -24,6 +26,7 @@ struct FakeWriter {
     histories: Arc<Mutex<Vec<Vec<WriterContent>>>>,
     cache_creations: Arc<Mutex<usize>>,
     cache_failure: Arc<Mutex<Option<String>>>,
+    cache_mode: WriterCacheMode,
     ready: Option<Arc<Barrier>>,
 }
 
@@ -35,6 +38,7 @@ impl FakeWriter {
             histories: Arc::new(Mutex::new(Vec::new())),
             cache_creations: Arc::new(Mutex::new(0)),
             cache_failure: Arc::new(Mutex::new(None)),
+            cache_mode: WriterCacheMode::Explicit,
             ready: None,
         }
     }
@@ -57,11 +61,28 @@ impl FakeWriter {
         self.cache_failure = Arc::new(Mutex::new(Some(message.to_owned())));
         self
     }
+
+    fn inline(mut self) -> Self {
+        self.cache_mode = WriterCacheMode::Inline;
+        self
+    }
 }
 
 impl WriterClient for FakeWriter {
     fn model_name(&self) -> &'static str {
         "fake-writer"
+    }
+
+    fn backend_name(&self) -> &'static str {
+        if self.cache_mode == WriterCacheMode::Inline {
+            "openrouter"
+        } else {
+            "gemini"
+        }
+    }
+
+    fn cache_mode(&self) -> WriterCacheMode {
+        self.cache_mode
     }
 
     fn create_cache(
@@ -335,6 +356,78 @@ impl nekos::activity_planner::ActivityPlannerClient for FakeActivityPlanner {
             use nekos::{activities::*, activity_planner::*};
             self.calls.lock().unwrap().push(input.into());
             let request: serde_json::Value = serde_json::from_str(input).unwrap();
+            if request["protocol"] == "background-v10" {
+                use nekos::drama::*;
+                let state: InterventionState =
+                    serde_json::from_value(request["drama"]["state"].clone()).unwrap();
+                let assessment = InterventionAssessment {
+                    metrics: (request["drama"]["metrics_ready"] == true).then_some(Metrics {
+                        expression: Repetition::MostlyRepeating,
+                        persona_facets: Repetition::MostlyRepeating,
+                        interaction_topology: Repetition::MostlyRepeating,
+                        scene_focus: Repetition::MostlyRepeating,
+                    }),
+                    reviews: state
+                        .directions()
+                        .map(|d| Review {
+                            episode_id: d.episode.id.clone(),
+                            status: d.episode.status.clone(),
+                            evidence: d
+                                .episode
+                                .selections
+                                .iter()
+                                .map(|s| Evidence {
+                                    actor: s.actor.clone(),
+                                    facet_id: s.facet.id.clone(),
+                                    realized: false,
+                                    turn: None,
+                                    observation: "pending".into(),
+                                })
+                                .collect(),
+                            established_interaction: String::new(),
+                            reason: "pending".into(),
+                        })
+                        .collect(),
+                    eligibility: request["characters"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|a| Eligibility {
+                            actor: a.as_str().unwrap().into(),
+                            available: true,
+                            perception_basis: "present".into(),
+                            exclusions: vec![],
+                        })
+                        .collect(),
+                    modes: [
+                        Mode::Branch,
+                        Mode::Insert,
+                        Mode::Interrupt,
+                        Mode::NaturalTransition,
+                    ]
+                    .map(|mode| ModeEligibility {
+                        mode,
+                        available: true,
+                        exclusion_reason: None,
+                    })
+                    .to_vec(),
+                    block_new_reason: None,
+                };
+                let batches: Vec<_> = request["drama"]["appearance_turns"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| AppearanceBatch {
+                        turn: t["turn"].as_u64().unwrap() as usize,
+                        facets: vec![],
+                    })
+                    .collect();
+                let result=serde_json::from_value(serde_json::json!({"background_pipeline":{
+                    "background":{"target_time":request["committed_time"],"foreground":request["characters"],"updates":[],"visible":[]},
+                    "drama":assessment,"appearances":batches
+                }})).unwrap();
+                return Ok(output(result));
+            }
             let phase: Phase = serde_json::from_value(request["phase"].clone()).unwrap();
             let at = request["at"].as_str().unwrap().to_owned();
             let state: ActivityState = serde_json::from_value(request["state"].clone()).unwrap();
@@ -380,6 +473,7 @@ impl nekos::activity_planner::ActivityPlannerClient for FakeActivityPlanner {
                 }
             }
             let mut value = PlannerOutput {
+                background_pipeline: None,
                 observed_activities: vec![],
                 phase: phase.clone(),
                 reason: "test".into(),
@@ -400,6 +494,7 @@ impl nekos::activity_planner::ActivityPlannerClient for FakeActivityPlanner {
                     || phase == Phase::Arrive
                     || (phase == Phase::Update && self.jump_minutes == 0))
                     .then(|| WriterView {
+                        drama_v2: None,
                         drama: None,
                         current_time: at,
                         visible_activities: vec![],
@@ -464,6 +559,65 @@ impl nekos::activity_planner::ActivityPlannerClient for FakeActivityPlanner {
                     block_new_reason: None,
                 });
             }
+            if request["drama_designer"]["version"] == 9
+                && request["drama_designer"]["enabled"] == true
+                && let Some(view) = value.view.as_mut()
+            {
+                use nekos::drama::{
+                    Evidence, InterventionAssessment, Metrics, Mode, ModeEligibility, Repetition,
+                    Review,
+                };
+                let eligibility = view.drama.take().unwrap().eligibility;
+                view.drama_v2 = Some(InterventionAssessment {
+                    metrics: (request["drama_designer"]["metrics_ready"] == true).then_some(
+                        Metrics {
+                            expression: Repetition::MostlyRepeating,
+                            persona_facets: Repetition::MostlyRepeating,
+                            interaction_topology: Repetition::MostlyRepeating,
+                            scene_focus: Repetition::MostlyRepeating,
+                        },
+                    ),
+                    reviews: state
+                        .drama_v2
+                        .as_ref()
+                        .unwrap()
+                        .directions()
+                        .map(|d| Review {
+                            episode_id: d.episode.id.clone(),
+                            status: d.episode.status.clone(),
+                            evidence: d
+                                .episode
+                                .selections
+                                .iter()
+                                .map(|s| Evidence {
+                                    actor: s.actor.clone(),
+                                    facet_id: s.facet.id.clone(),
+                                    realized: false,
+                                    turn: None,
+                                    observation: "pending".into(),
+                                })
+                                .collect(),
+                            established_interaction: String::new(),
+                            reason: "pending".into(),
+                        })
+                        .collect(),
+                    eligibility,
+                    modes: [
+                        Mode::Branch,
+                        Mode::Insert,
+                        Mode::Interrupt,
+                        Mode::NaturalTransition,
+                    ]
+                    .map(|mode| ModeEligibility {
+                        mode,
+                        available: mode != Mode::NaturalTransition,
+                        exclusion_reason: (mode == Mode::NaturalTransition)
+                            .then(|| "player has an unresolved choice".into()),
+                    })
+                    .to_vec(),
+                    block_new_reason: None,
+                });
+            }
             let mut remaining = self.invalid_remaining.lock().unwrap();
             if *remaining > 0 {
                 *remaining -= 1;
@@ -492,6 +646,8 @@ fn drama_prompts() -> PromptConfig {
         .drama_designer
         .unwrap();
     d.max_probability = 1.0;
+    d.intervention = None;
+    d.probability_divisor = 10.0;
     d.turn_pressure = 10.0;
     p.drama_designer = Some(d);
     p
@@ -500,6 +656,80 @@ fn drama_prompts() -> PromptConfig {
 #[tokio::test]
 #[allow(clippy::similar_names)]
 async fn drama_failure_replay_atomic_snapshot_and_fork() {
+    drama_snapshot_replay(false).await;
+}
+
+#[tokio::test]
+async fn v9_failure_replay_atomic_snapshot_and_fork() {
+    drama_snapshot_replay(true).await;
+}
+
+#[tokio::test]
+async fn v10_failure_replay_atomic_snapshot_and_fork() {
+    let mut p = replay_prompts(true);
+    p.drama_designer
+        .as_mut()
+        .unwrap()
+        .intervention
+        .as_mut()
+        .unwrap()
+        .diversity = Some(nekos::drama::DiversityConfig::default());
+    drama_snapshot_replay_config(p, true).await;
+}
+
+#[tokio::test]
+async fn v9_four_commits_update_metrics_without_extra_calls_and_allow_pending_roll() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "大家在卧室", "嘉祥")
+        .await
+        .unwrap();
+    let planner = FakeActivityPlanner::default();
+    let calls = planner.calls.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(4),
+        FakeCorrector::passing(4),
+        replay_prompts(true),
+    )
+    .with_activity_planner(Arc::new(planner));
+    for n in 1..=4 {
+        runtime
+            .run_turn(&session.id, "", Some(&format!("v9-cooldown-{n}")))
+            .await
+            .unwrap();
+        let state = storage
+            .activity_state(&storage.get_session(&session.id).await.unwrap())
+            .await
+            .unwrap()
+            .drama_v2
+            .unwrap();
+        assert_eq!(state.history.len(), if n == 4 { 2 } else { 1 });
+        assert_eq!(state.metrics.is_some(), n == 4);
+        assert_eq!(
+            state.main.as_ref().unwrap().episode.status,
+            nekos::drama::Status::Pending
+        );
+        assert_eq!(calls.lock().unwrap().len(), n);
+    }
+}
+
+fn replay_prompts(v9: bool) -> PromptConfig {
+    let mut p = drama_prompts();
+    if v9 {
+        p.drama_designer.as_mut().unwrap().intervention =
+            Some(nekos::drama::InterventionConfig::default());
+    }
+    p
+}
+
+#[allow(clippy::similar_names)]
+async fn drama_snapshot_replay(v9: bool) {
+    drama_snapshot_replay_config(replay_prompts(v9), v9).await;
+}
+
+#[allow(clippy::similar_names)]
+async fn drama_snapshot_replay_config(config: PromptConfig, v9: bool) {
     let (_dir, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "大家在卧室", "嘉祥")
@@ -513,7 +743,7 @@ async fn drama_failure_replay_atomic_snapshot_and_fork() {
         storage.clone(),
         writer,
         FakeCorrector::passing(0),
-        drama_prompts(),
+        config.clone(),
     )
     .with_activity_planner(Arc::new(planner.clone()));
     let initial = storage.activity_state(&session).await.unwrap();
@@ -529,13 +759,8 @@ async fn drama_failure_replay_atomic_snapshot_and_fork() {
     let first_input = writes.lock().unwrap()[0].clone();
     let writer = FakeWriter::successful(2);
     let writes = writer.writes.clone();
-    let runtime = Orchestrator::new(
-        storage.clone(),
-        writer,
-        FakeCorrector::passing(2),
-        drama_prompts(),
-    )
-    .with_activity_planner(Arc::new(planner));
+    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
+        .with_activity_planner(Arc::new(planner));
     runtime
         .run_turn(&session.id, "", Some("retry"))
         .await
@@ -548,7 +773,11 @@ async fn drama_failure_replay_atomic_snapshot_and_fork() {
         .await
         .unwrap();
     assert!(state.focus_history.is_empty());
-    assert!(state.drama.as_ref().unwrap().current.is_some());
+    if v9 {
+        assert!(state.drama_v2.as_ref().unwrap().main.is_some());
+    } else {
+        assert!(state.drama.as_ref().unwrap().current.is_some());
+    }
     let second = runtime
         .run_turn(&session.id, "继续", Some("next"))
         .await
@@ -1192,6 +1421,54 @@ async fn successful_turn_atomically_commits_and_reuses_explicit_cache() {
 }
 
 #[tokio::test]
+async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::successful(2).inline();
+    let creations = writer.cache_creations.clone();
+    let histories = writer.histories.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FakeCorrector::passing(2),
+        prompts(),
+    );
+
+    runtime
+        .run_turn(&session.id, "第一轮", Some("inline-1"))
+        .await
+        .unwrap();
+    runtime
+        .run_turn(&session.id, "第二轮", Some("inline-2"))
+        .await
+        .unwrap();
+
+    assert_eq!(*creations.lock().unwrap(), 0);
+    {
+        let histories = histories.lock().unwrap();
+        assert!(!histories[0].is_empty());
+        assert_eq!(histories[1].len(), 2);
+    }
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    for attempt in attempts {
+        let stages = storage.stages(&attempt.id).await.unwrap();
+        assert!(
+            stages
+                .iter()
+                .any(|stage| { stage.stage == "cache_inline" && stage.provider == "openrouter" })
+        );
+        assert!(
+            stages
+                .iter()
+                .any(|stage| { stage.stage == "writer_draft" && stage.provider == "openrouter" })
+        );
+    }
+}
+
+#[tokio::test]
 async fn committed_signature_is_stripped_from_storage_and_later_history() {
     let (_directory, storage) = database().await;
     let session = storage
@@ -1523,7 +1800,97 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     assert!(runtime.run_turn(&session.id, "hello", None).await.is_err());
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     assert_eq!(attempt.status, "failed");
-    assert_eq!(storage.stages(&attempt.id).await.unwrap().len(), 5);
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    assert_eq!(stages.len(), 6);
+    assert_eq!(
+        stages
+            .iter()
+            .filter(|s| s.stage.ends_with("_error"))
+            .count(),
+        1
+    );
+    assert!(storage.history(&session.id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
+    struct Gated {
+        calls: std::sync::atomic::AtomicUsize,
+        release: Arc<tokio::sync::Notify>,
+    }
+    impl CorrectorClient for Gated {
+        fn model_name(&self) -> &'static str {
+            "gated"
+        }
+        async fn audit(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<ModelOutput<AuditResult>> {
+            if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                self.release.notified().await;
+                return Err(Error::RequestTimeout("slow audit".into()));
+            }
+            Ok(output(AuditResult {
+                requires_revision: false,
+                review: "pass".into(),
+                elapsed_minutes: Some(1),
+            }))
+        }
+        fn verify(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send {
+            std::future::ready(Err(Error::InvalidModelOutput(
+                "unexpected verification".into(),
+            )))
+        }
+    }
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        Gated {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            release: release.clone(),
+        },
+        prompts(),
+    );
+    let id = session.id.clone();
+    let task = tokio::spawn(async move { runtime.run_turn(&id, "hello", None).await });
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let Some(attempt) = storage.attempts(&session.id).await.unwrap().first() {
+                let stages = storage.stages(&attempt.id).await.unwrap();
+                if stages
+                    .iter()
+                    .filter(|s| s.stage.starts_with("audit_"))
+                    .count()
+                    == 3
+                {
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!task.is_finished());
+    release.notify_one();
+    assert!(matches!(task.await.unwrap(), Err(Error::RequestTimeout(_))));
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 

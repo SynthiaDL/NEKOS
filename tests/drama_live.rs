@@ -17,7 +17,7 @@ use std::{path::Path, sync::Arc};
 fn replay_drama_assessments() {
     use tokio_rusqlite::rusqlite::{Connection, OpenFlags};
     let root = std::env::var("NEKOS_DRAMA_REPLAY_DIR").expect("artifact directory");
-    let mut config = PromptConfig::load(Path::new("prompts.toml"))
+    let mut config = PromptConfig::load(Path::new("prompts-v8.toml"))
         .unwrap()
         .drama_designer
         .unwrap();
@@ -82,7 +82,7 @@ async fn live_drama_acceptance() {
         let root=&root;
         async move {
             let dir=root.join(format!("{name}-{sample}"));std::fs::create_dir(&dir).unwrap();
-            let mut prompts=PromptConfig::load(Path::new("prompts.toml")).unwrap();
+            let mut prompts=PromptConfig::load(Path::new("prompts-v8.toml")).unwrap();
             std::fs::write(dir.join("writer-instructions.txt"),&prompts.writer.instructions).unwrap();
             std::fs::write(dir.join("planner-instructions.txt"),&prompts.director.as_ref().unwrap().instructions).unwrap();
             let mut draw_config=prompts.drama_designer.clone().unwrap();

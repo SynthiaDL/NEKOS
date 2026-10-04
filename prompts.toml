@@ -1,9 +1,9 @@
-version = 8
+version = 10
 shared_instructions_file = "prompts/nekopara-shared-sequence-guide.md"
 
 [director]
 enabled = true
-instructions_file = "prompts/nekopara-drama-state-planner.md"
+instructions_file = "prompts/nekopara-background-drama-planner.md"
 activity_catalog_file = "prompts/activity-motives.json"
 
 [drama_designer]
@@ -12,13 +12,28 @@ catalog_file = "prompts/drama-facets.json"
 turn_pressure = 1.0
 minute_cap = 30.0
 minutes_per_pressure = 5.0
-probability_divisor = 10.0
-max_probability = 0.8
+probability_divisor = 12.0
+max_probability = 1.0
 history_window = 8
 cast_weights = [1, 2, 1]
 
+[drama_designer.intervention]
+window = 8
+minimum_samples = 3
+persona_pressure = 2.0
+topology_pressure = 1.0
+focus_pressure = 0.5
+cooldown_turns = 2
+mode_weights = [4, 3, 1, 2]
+
+[drama_designer.intervention.diversity]
+appearance_window = 8
+miss_bonus_step = 250
+miss_bonus_cap = 2000
+appearance_penalty = 2
+
 [writer]
-instructions_file = "prompts/nekopara-drama-writer.md"
+instructions_file = "prompts/nekopara-background-writer.md"
 options_enabled = false
 # Gemini 3.8 cannot fully disable thinking; false selects its minimum `low` level.
 thinking_enabled = true
