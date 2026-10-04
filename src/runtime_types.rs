@@ -1,3 +1,4 @@
+use crate::llm::ModelContent;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -133,42 +134,6 @@ pub struct Usage {
     pub total_tokens: u64,
 }
 
-/// A provider-native writer message. Parts are intentionally opaque so fields such as
-/// Gemini's `thoughtSignature` survive storage and replay without being interpreted.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct WriterContent {
-    pub role: String,
-    pub parts: Vec<serde_json::Value>,
-}
-
-impl WriterContent {
-    pub fn text(role: &str, text: impl Into<String>) -> Self {
-        Self {
-            role: role.to_owned(),
-            parts: vec![serde_json::json!({ "text": text.into() })],
-        }
-    }
-
-    pub fn user_text(text: impl Into<String>) -> Self {
-        Self::text("user", text)
-    }
-
-    pub fn model_text(text: impl Into<String>) -> Self {
-        Self::text("model", text)
-    }
-
-    #[must_use]
-    pub fn without_thought_signatures(mut self) -> Self {
-        for part in &mut self.parts {
-            if let Some(object) = part.as_object_mut() {
-                object.remove("thoughtSignature");
-                object.remove("thought_signature");
-            }
-        }
-        self
-    }
-}
-
 impl Usage {
     pub const ZERO: Self = Self {
         input_tokens: 0,
@@ -179,6 +144,26 @@ impl Usage {
         reasoning_tokens: 0,
         total_tokens: 0,
     };
+}
+
+impl std::ops::AddAssign<&Self> for Usage {
+    fn add_assign(&mut self, other: &Self) {
+        self.input_tokens += other.input_tokens;
+        self.cached_input_tokens += other.cached_input_tokens;
+        self.cache_write_input_tokens += other.cache_write_input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.visible_output_tokens += other.visible_output_tokens;
+        self.reasoning_tokens += other.reasoning_tokens;
+        self.total_tokens += other.total_tokens;
+    }
+}
+impl<'a> std::iter::Sum<&'a Self> for Usage {
+    fn sum<I: Iterator<Item = &'a Self>>(values: I) -> Self {
+        values.fold(Self::ZERO, |mut total, value| {
+            total += value;
+            total
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -233,8 +218,7 @@ pub struct ContextDraft {
 
 #[derive(Debug, Clone)]
 pub struct PendingTurn {
-    pub activity_snapshot: Option<crate::activities::ActivityState>,
-    pub sequence_snapshot: Option<crate::sequence::SequenceState>,
+    pub world_snapshot: Option<crate::world::WorldState>,
     pub turn_id: String,
     pub request_id: String,
     pub session_id: String,
@@ -246,7 +230,7 @@ pub struct PendingTurn {
     pub usage: Vec<Usage>,
     pub attempt_id: String,
     pub writer_model: String,
-    pub writer_response: WriterContent,
+    pub writer_response: ModelContent,
     pub context_revision: u64,
 }
 

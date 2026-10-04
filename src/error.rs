@@ -2,14 +2,14 @@ use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid LLM call options: {0}")]
+    InvalidCallOptions(String),
+    #[error("{backend} does not support LLM call option {option}")]
+    UnsupportedCallOption { backend: String, option: String },
     #[error(
-        "session has no compatible activity state; create a new session with :new (old data is preserved)"
+        "session has no compatible v11 world state; create a new session with :new (old data is preserved)"
     )]
-    IncompatibleActivityState,
-    #[error(
-        "session has no compatible sequence state; create a new session with :new (old data is preserved)"
-    )]
-    IncompatibleSequenceState,
+    IncompatibleWorldState,
     #[error("database error: {0}")]
     Database(#[from] tokio_rusqlite::Error),
     #[error("SQLite error: {0}")]

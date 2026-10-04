@@ -1,19 +1,19 @@
-version = 10
+version = 11
 shared_instructions_file = "prompts/nekopara-shared-sequence-guide.md"
 
-[director]
+[planner]
 enabled = true
 instructions_file = "prompts/nekopara-background-drama-planner.md"
-activity_catalog_file = "prompts/activity-motives.json"
+characters = ["巧克力", "香草", "红豆", "椰子", "枫", "桂", "水无月时雨", "草莓"]
 
 [drama_designer]
 enabled = true
 catalog_file = "prompts/drama-facets.json"
+event_instructions_file = "prompts/nekopara-event-designer.md"
 turn_pressure = 1.0
 minute_cap = 30.0
 minutes_per_pressure = 5.0
 probability_divisor = 12.0
-max_probability = 1.0
 history_window = 8
 cast_weights = [1, 2, 1]
 
@@ -22,9 +22,13 @@ window = 8
 minimum_samples = 3
 persona_pressure = 2.0
 topology_pressure = 1.0
-focus_pressure = 0.5
 cooldown_turns = 2
 mode_weights = [4, 3, 1, 2]
+
+[drama_designer.event_designer]
+candidate_count = 5
+recent_events = 8
+timeout_seconds = 180
 
 [drama_designer.intervention.diversity]
 appearance_window = 8

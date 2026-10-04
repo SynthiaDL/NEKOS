@@ -1,9 +1,9 @@
 use std::io::{Read, Write};
 
 use nekos::{
-    model_client::{OpenAiCorrectorClient, OpenRouterWriterClient, WriterClient},
-    runtime_types::WriterContent,
-    sequence::SequenceDirectorClient,
+    llm::ModelContent,
+    llm::{StructuredClient, StructuredRequest},
+    role_client::{OpenRouterWriterClient, WriterClient},
 };
 use serde_json::{Value, json};
 
@@ -86,8 +86,8 @@ async fn writer_pins_io_net_and_converts_history() {
         .write(
             "writer instructions",
             &[
-                WriterContent::user_text("old input"),
-                WriterContent::model_text(r#"{"narrative":"old output"}"#),
+                ModelContent::user_text("old input"),
+                ModelContent::model_text(r#"{"narrative":"old output"}"#),
             ],
             "new input",
             None,
@@ -103,7 +103,7 @@ async fn writer_pins_io_net_and_converts_history() {
     assert_eq!(output.usage.reasoning_tokens, 20);
     assert_eq!(output.usage.visible_output_tokens, 10);
     assert_eq!(
-        output.response.unwrap().parts[0]["text"],
+        output.context.unwrap().parts[0]["text"],
         r#"{"narrative":"巧克力：欢迎回来！"}"#
     );
     let (head, request) = request.join().unwrap();
@@ -190,7 +190,7 @@ async fn writer_can_disable_reasoning() {
 
 #[tokio::test]
 #[ignore = "uses paid OpenRouter API"]
-async fn live_deepseek_writer_and_director_conform_to_schemas() {
+async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
     dotenvy::dotenv().ok();
     let api_key = std::env::var("OPENROUTER_API_KEY")
         .expect("OPENROUTER_API_KEY must be set for the live smoke test");
@@ -220,23 +220,19 @@ async fn live_deepseek_writer_and_director_conform_to_schemas() {
         .unwrap();
     assert!(!draft.value.narrative.trim().is_empty());
 
-    let director = OpenAiCorrectorClient::new(
-        api_key,
-        &api_base,
-        model.into(),
-        1,
-        String::new(),
-        "none".into(),
-    )
-    .unwrap()
-    .with_openrouter_provider(provider)
-    .unwrap();
-    let result = director
-        .direct(
-            "根据输入生成结构化故事导演决策；严格满足 schema。",
-            "当前没有活跃剧情线。请保持 hold，并给 Writer 一个简短提示。",
-        )
-        .await
-        .unwrap();
-    assert!(!result.value.writer_brief.action_direction.trim().is_empty());
+    let director =
+        nekos::model_client::OpenAiClient::new(api_key, &api_base, model.into(), 1, "none".into())
+            .unwrap()
+            .with_openrouter_provider(provider)
+            .unwrap();
+    let request = StructuredRequest {
+        options: nekos::llm::CallOptions::default(),
+        developer_instructions: String::new(),
+        name: "smoke".into(),
+        instructions: "Return the required JSON object".into(),
+        input: "Say hello".into(),
+        schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
+    };
+    let result = director.complete(&request).await.unwrap();
+    assert!(result.value["greeting"].is_string());
 }

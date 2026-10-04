@@ -1,3 +1,5 @@
+use crate::role_client::CorrectorOutput;
+use crate::role_client::WriterOutput;
 use futures::{StreamExt, stream::FuturesUnordered};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::Arc, time::Instant};
@@ -7,9 +9,8 @@ use uuid::Uuid;
 
 use crate::{
     Error, Result,
-    model_client::{
-        CorrectorClient, CorrectorScope, ModelMetrics, ModelOutput, WriterCacheMode, WriterClient,
-    },
+    llm::ModelContent,
+    llm::{ModelMetrics, ModelOutput},
     model_input::{
         anchored_transcript_input, audit_input, context_cache_prefix, corrector_candidate_input,
         corrector_context_input, corrector_shared_input, recent_transcript_input,
@@ -17,9 +18,10 @@ use crate::{
         writer_context_cache_prefix, writer_revision_input, writer_tail,
     },
     prompt_config::{PromptConfig, render_player_character},
+    role_client::{CorrectorClient, CorrectorScope, WriterClient},
     runtime_types::{
         AuditResult, CompletedTurn, ContextDraft, GenerationAttempt, GenerationStage, PendingTurn,
-        Usage, WriterCache, WriterContent,
+        Usage, WriterCache,
     },
     storage::Storage,
 };
@@ -75,9 +77,16 @@ fn corrector_scope(
     }
 }
 
+#[derive(Default)]
+struct PlannedWorld {
+    snapshot: Option<crate::world::WorldState>,
+    writer_input: String,
+    authoritative_input: String,
+}
+
 pub struct Orchestrator<W, C> {
-    activity_planner: Option<Arc<dyn crate::activity_planner::ActivityPlannerClient>>,
-    director: Option<Arc<dyn crate::sequence::SequenceDirectorClient>>,
+    planner: Option<Arc<dyn crate::llm::StructuredClient>>,
+    event_designer: Option<Arc<dyn crate::llm::StructuredClient>>,
     storage: Storage,
     writer: W,
     corrector: C,
@@ -88,8 +97,8 @@ pub struct Orchestrator<W, C> {
 impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     pub fn new(storage: Storage, writer: W, corrector: C, prompts: PromptConfig) -> Self {
         Self {
-            activity_planner: None,
-            director: None,
+            planner: None,
+            event_designer: None,
             storage,
             writer,
             corrector,
@@ -99,34 +108,18 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     }
 
     #[must_use]
-    pub fn with_director(
-        mut self,
-        director: Arc<dyn crate::sequence::SequenceDirectorClient>,
-    ) -> Self {
-        self.director = Some(director);
+    pub fn with_planner(mut self, planner: Arc<dyn crate::llm::StructuredClient>) -> Self {
+        self.planner = Some(planner);
         self
     }
-
-    pub fn director_enabled(&self) -> bool {
-        self.prompts.director.is_some()
+    pub fn planner_enabled(&self) -> bool {
+        self.prompts.planner.is_some()
     }
-
     #[must_use]
-    pub fn with_activity_planner(
-        mut self,
-        planner: Arc<dyn crate::activity_planner::ActivityPlannerClient>,
-    ) -> Self {
-        self.activity_planner = Some(planner);
+    pub fn with_event_designer(mut self, client: Arc<dyn crate::llm::StructuredClient>) -> Self {
+        self.event_designer = Some(client);
         self
     }
-
-    pub fn activities_enabled(&self) -> bool {
-        self.prompts
-            .director
-            .as_ref()
-            .is_some_and(|p| p.activity_catalog.is_some())
-    }
-
     #[allow(clippy::too_many_lines)]
     pub async fn run_turn(
         &self,
@@ -144,22 +137,11 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             return Ok(existing);
         }
         let initial_context = self.storage.load_context(session_id).await?;
-        if self.activities_enabled() {
-            self.storage
-                .activity_state(&initial_context.session)
-                .await?;
-            if self.activity_planner.is_none() {
+        if self.planner_enabled() {
+            self.storage.world_state(&initial_context.session).await?;
+            if self.planner.is_none() {
                 return Err(Error::InvalidPromptConfig(
-                    "activity planner is enabled but no client is configured".into(),
-                ));
-            }
-        } else if self.director_enabled() {
-            self.storage
-                .sequence_state(&initial_context.session)
-                .await?;
-            if self.director.is_none() {
-                return Err(Error::InvalidPromptConfig(
-                    "director is enabled but no client is configured".into(),
+                    "planner is enabled but no client is configured".into(),
                 ));
             }
         }
@@ -214,7 +196,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             turn_sequence = context.transcript.len() + 1,
             "turn started"
         );
-        // Activity + intervention snapshots are sizeable; keep them out of every caller's future.
+        // Keep world snapshots out of every caller's future.
         let result = Box::pin(self.run_attempt(&context, &input, &request_id, &attempt_id)).await;
         match &result {
             Ok(turn) => tracing::info!(
@@ -243,6 +225,424 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     }
 
     #[allow(clippy::too_many_lines)]
+    async fn plan_world(
+        &self,
+        context: &ContextDraft,
+        input: &str,
+        attempt_id: &str,
+        stage_index: &mut u32,
+        usage: &mut Vec<Usage>,
+    ) -> Result<PlannedWorld> {
+        let Some(prompt) = &self.prompts.planner else {
+            return Ok(PlannedWorld::default());
+        };
+        let client = self.planner.as_ref().unwrap();
+        let instructions =
+            render_player_character(&prompt.instructions, &context.session.player_character);
+        let state = self.storage.world_state(&context.session).await?;
+        let config = self.prompts.drama_designer.clone().ok_or_else(|| {
+            Error::InvalidPromptConfig("planner requires drama configuration".into())
+        })?;
+        let seed = format!(
+            "{}:{}",
+            self.storage.root_session_id(&context.session.id).await?,
+            context.session.last_turn_id.as_deref().unwrap_or("initial")
+        );
+        let mut planner = crate::background_planner::BackgroundPlanner::new(
+            state,
+            prompt.characters.clone(),
+            config,
+            context.clone(),
+            input.into(),
+            seed,
+        )?;
+        let request = planner.request(&instructions)?;
+        let key = format!(
+            "{:x}",
+            Sha256::digest(
+                format!(
+                    "background-assessment-v11\n{}\n{}\n{}\n{}\n{}\n{}",
+                    serde_json::to_string(&request.schema)?,
+                    instructions,
+                    client.backend_name(),
+                    client.model_name(),
+                    request.input.text(),
+                    serde_json::to_string(self.prompts.drama_designer.as_ref().unwrap())?
+                )
+                .as_bytes()
+            )
+        );
+        let output = if let Some(value) = self
+            .storage
+            .planner_step(&key, &request.input.text(), None)
+            .await?
+        {
+            ModelOutput {
+                value,
+                usage: Usage::ZERO,
+                metrics: ModelMetrics::default(),
+                context: (),
+            }
+        } else {
+            let mut repair_request = request.clone();
+            let mut repairs = 0;
+            let mut output = loop {
+                let raw = client.complete(&repair_request).await?;
+                let validated = request
+                    .decode::<crate::background::BackgroundOutput>(raw.clone())
+                    .and_then(|candidate| {
+                        planner.clone().accept(&candidate.value)?;
+                        Ok(candidate)
+                    });
+                match validated {
+                    Ok(candidate) => break candidate,
+                    Err(error) => {
+                        self.record_model_stage(
+                            attempt_id,
+                            stage_index,
+                            "background_invalid",
+                            client.backend_name(),
+                            client.model_name(),
+                            &raw,
+                        )
+                        .await?;
+                        usage.push(raw.usage.clone());
+                        self.record_stage(
+                            attempt_id,
+                            stage_index,
+                            "background_validation_error",
+                            "local",
+                            "validator",
+                            &error.to_string(),
+                            Usage::ZERO,
+                            ModelMetrics::default(),
+                        )
+                        .await?;
+                        if repairs >= 2 {
+                            return Err(error);
+                        }
+                        repairs += 1;
+                        let mut correction: serde_json::Value =
+                            serde_json::from_str(&request.input.text())?;
+                        correction["protocol_correction"] = serde_json::json!({"error":error.to_string(),"rejected_output":raw.value,"instruction":"Repair the same v11 endpoint and independent drama assessment. Nothing was applied. Preserve valid decisions. Return only background, drama and appearances."});
+                        repair_request.input = serde_json::to_string(&correction)?.into();
+                    }
+                }
+            };
+            output.value = self
+                .storage
+                .planner_step(&key, &request.input.text(), Some(&output.value))
+                .await?
+                .unwrap();
+            output
+        };
+        planner.accept(&output.value)?;
+        self.record_model_stage(
+            attempt_id,
+            stage_index,
+            "background_update",
+            client.backend_name(),
+            client.model_name(),
+            &output,
+        )
+        .await?;
+        usage.push(output.usage.clone());
+        self.design_creative(&mut planner, context, input, attempt_id, stage_index, usage)
+            .await?;
+        self.record_stage(
+            attempt_id,
+            stage_index,
+            "drama_draw",
+            "local",
+            "recency_weighted_rng",
+            &serde_json::to_string(&planner.state.drama)?,
+            Usage::ZERO,
+            ModelMetrics::default(),
+        )
+        .await?;
+        let mut writer = planner.writer_input()?;
+        let mut authority = planner.authoritative_input()?;
+        let start = planner
+            .state
+            .through_time
+            .as_deref()
+            .ok_or_else(|| Error::InvalidModelOutput("planner omitted settled time".into()))?;
+        let clock = format!(
+            "\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。",
+            context.current_time, start, start
+        );
+        writer.push_str(&clock);
+        authority.push_str(&clock);
+        Ok(PlannedWorld {
+            snapshot: Some(planner.state),
+            writer_input: writer,
+            authoritative_input: authority,
+        })
+    }
+
+    /// Cache accepted creative preparations separately from committed gameplay.
+    #[allow(clippy::too_many_arguments)]
+    async fn creative_call<T: serde::de::DeserializeOwned>(
+        &self,
+        request: crate::llm::StructuredRequest,
+        timeout_seconds: u64,
+        attempt_id: &str,
+        stage_index: &mut u32,
+        usage: &mut Vec<Usage>,
+        validate: impl Fn(&T) -> Result<()>,
+    ) -> Result<T> {
+        let client = self.event_designer.as_ref().ok_or_else(|| {
+            Error::InvalidPromptConfig(
+                "event-level drama requires an independent event designer client".into(),
+            )
+        })?;
+        let original_input = request.input.text();
+        let key = format!(
+            "{:x}",
+            Sha256::digest(format!(
+                "creative-v11\n{}\n{}\n{}\n{}\n{}",
+                client.backend_name(),
+                client.model_name(),
+                request.instructions,
+                serde_json::to_string(&request.schema)?,
+                original_input
+            ))
+        );
+        if let Some(value) = self
+            .storage
+            .prepared_step(&key, &original_input, None)
+            .await?
+        {
+            let value: T = serde_json::from_value(value)?;
+            validate(&value)?;
+            self.record_stage(
+                attempt_id,
+                stage_index,
+                &format!("{}_replay", request.name),
+                "local",
+                "prepared_cache",
+                &key,
+                Usage::ZERO,
+                ModelMetrics::default(),
+            )
+            .await?;
+            return Ok(value);
+        }
+        let task = async {
+            let mut repair = request.clone();
+            for round in 0..=2 {
+                let raw = client.complete(&repair).await?;
+                self.record_model_stage(
+                    attempt_id,
+                    stage_index,
+                    &request.name,
+                    client.backend_name(),
+                    client.model_name(),
+                    &raw,
+                )
+                .await?;
+                usage.push(raw.usage.clone());
+                let decoded = request.decode::<T>(raw.clone()).and_then(|out| {
+                    validate(&out.value)?;
+                    Ok(out)
+                });
+                match decoded {
+                    Ok(_) => {
+                        let value = self
+                            .storage
+                            .prepared_step(&key, &original_input, Some(&raw.value))
+                            .await?
+                            .unwrap();
+                        return Ok(serde_json::from_value(value)?);
+                    }
+                    Err(error) if round < 2 => {
+                        let mut value: serde_json::Value = serde_json::from_str(&original_input)?;
+                        value["protocol_correction"] = serde_json::json!({"error":error.to_string(), "rejected_output":raw.value});
+                        repair.input = serde_json::to_string(&value)?.into();
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            unreachable!()
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(timeout_seconds), task)
+            .await
+            .map_err(|_| {
+                Error::RequestTimeout(format!("{} exceeded {timeout_seconds}s", request.name))
+            })?
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn design_creative(
+        &self,
+        planner: &mut crate::background_planner::BackgroundPlanner,
+        context: &ContextDraft,
+        input: &str,
+        attempt_id: &str,
+        stage_index: &mut u32,
+        usage: &mut Vec<Usage>,
+    ) -> Result<()> {
+        use crate::drama_events::{HookProposals, Openings};
+        let Some(config) = self.prompts.drama_designer.as_ref().filter(|c| c.enabled) else {
+            return Ok(());
+        };
+        let visible_changes = planner.visible_changes();
+        let Some(state) = planner.state.drama.as_mut() else {
+            return Ok(());
+        };
+        let turn = context.transcript.len() + 1;
+        let committed: Vec<_> = context
+            .transcript
+            .iter()
+            .map(|t| (t.turn.turn_sequence as usize, t.narrative.clone()))
+            .collect();
+        let mut foreground = planner.state.background.foreground.clone();
+        foreground.push(context.session.player_character.clone());
+        let dc = &config.event_designer;
+        let seed = serde_json::to_string(
+            &serde_json::json!({"boundary":context.session.last_turn_id,"input":input,"state":state,"config":config,"root":self.storage.root_session_id(&context.session.id).await?}),
+        )?;
+        let base = serde_json::json!({"scene":context.scene_context,"canon":context.character_canon,
+            "current_time":planner.state.through_time,"foreground":foreground,"visible_changes":visible_changes,
+            "player_character":context.session.player_character,"current_input":input,
+            "committed_turns":context.transcript.iter().map(|t| serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>(),"recent_events":state.creative.recent(dc.recent_events),
+            "candidate_count":dc.candidate_count});
+        let make_request = |phase: &str,
+                            extra: serde_json::Value,
+                            schema: serde_json::Value|
+         -> Result<crate::llm::StructuredRequest> {
+            let mut value = base.clone();
+            value["phase"] = phase.into();
+            value["task"] = extra;
+            Ok(crate::llm::StructuredRequest {
+                name: format!("drama_{phase}"),
+                instructions: render_player_character(
+                    &dc.instructions,
+                    &context.session.player_character,
+                ),
+                developer_instructions: String::new(),
+                options: crate::llm::CallOptions {
+                    thinking_enabled: Some(true),
+                    ..Default::default()
+                },
+                input: serde_json::to_string(&value)?.into(),
+                schema,
+            })
+        };
+        if !state.creative.closed_unattempted().is_empty() {
+            let request = make_request(
+                "setups",
+                serde_json::to_value(state.creative.closed_unattempted())?,
+                serde_json::to_value(schemars::schema_for!(HookProposals))?,
+            )?;
+            let result = self
+                .creative_call::<HookProposals>(
+                    request,
+                    dc.timeout_seconds,
+                    attempt_id,
+                    stage_index,
+                    usage,
+                    |p| {
+                        state.creative.clone().accept_hooks(
+                            p,
+                            &committed,
+                            dc.candidate_count,
+                            &seed,
+                            turn,
+                        )
+                    },
+                )
+                .await?;
+            state
+                .creative
+                .accept_hooks(&result, &committed, dc.candidate_count, &seed, turn)?;
+        }
+        let blocked = state
+            .last_trace
+            .as_ref()
+            .and_then(|t| t["assessment"]["block_new_reason"].as_str())
+            .is_some();
+        let ready = (!blocked)
+            .then(|| state.creative.ready_hook().cloned())
+            .flatten();
+        let pending = state.pending_allocation.clone();
+        let (phase, extra, required, counterparts) = if let Some(hook) = &ready {
+            ("payoff", serde_json::to_value(hook)?, vec![], vec![])
+        } else if let Some(p) = &pending {
+            let event_selections: Vec<_> = p
+                .direction
+                .episode
+                .selections
+                .iter()
+                .filter(|s| s.realization.scale == crate::drama_realization::Scale::EventOpening)
+                .collect();
+            let required: Vec<_> = event_selections.iter().map(|s| s.actor.clone()).collect();
+            let counterparts: Vec<_> = event_selections
+                .iter()
+                .filter(|s| s.realization.required)
+                .filter_map(|s| s.realization.counterpart.clone())
+                .collect();
+            ("opening", p.direction.brief(), required, counterparts)
+        } else {
+            return Ok(());
+        };
+        let request = make_request(
+            phase,
+            extra,
+            serde_json::to_value(schemars::schema_for!(Openings))?,
+        )?;
+        let result = self
+            .creative_call::<Openings>(
+                request,
+                dc.timeout_seconds,
+                attempt_id,
+                stage_index,
+                usage,
+                |p| {
+                    if !p.candidates.is_empty() && p.candidates.len() != dc.candidate_count {
+                        return Err(Error::InvalidModelOutput(
+                            "return configured candidate count or an empty list".into(),
+                        ));
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+        let mut beginnings = std::collections::BTreeSet::new();
+        let valid: Vec<_> = result
+            .candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                beginnings.insert(p.beginning.trim())
+                    && p.validate(&foreground, &required)
+                    && counterparts.iter().all(|a| p.actors.contains(a))
+            })
+            .collect();
+        let chosen = if valid.is_empty() {
+            state.creative.opening_trace = Some(
+                serde_json::json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate; allocation not consumed"}),
+            );
+            None
+        } else {
+            let (i, point) = crate::drama::pick(&seed, phase, &vec![1; valid.len()]);
+            state.creative.opening_trace = Some(
+                serde_json::json!({"phase":phase,"valid_indices":valid.iter().map(|(i,_)| i).collect::<Vec<_>>(),"point":point,"selected_index":valid[i].0}),
+            );
+            Some(valid[i].1.clone())
+        };
+        if let Some(hook) = ready {
+            if chosen.is_some() {
+                state.creative.selected_payoff = Some(hook.id);
+                state.creative.payoff_opening = chosen;
+            }
+        } else {
+            state.accept_opening(chosen, config, turn);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)]
     async fn run_attempt(
         &self,
         context: &ContextDraft,
@@ -250,6 +650,90 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         request_id: &str,
         attempt_id: &str,
     ) -> Result<CompletedTurn> {
+        let mut stage_index = 0;
+        let mut usage = Vec::new();
+        let plan = self
+            .plan_world(context, input, attempt_id, &mut stage_index, &mut usage)
+            .await?;
+        let (final_result, final_writer_response) = self
+            .generate_reviewed(
+                context,
+                input,
+                request_id,
+                attempt_id,
+                &plan,
+                &mut stage_index,
+                &mut usage,
+            )
+            .await?;
+        let world_snapshot = plan.snapshot;
+        let pending_turn_id = Uuid::now_v7().to_string();
+        let parent_turn_id = context.session.last_turn_id.clone();
+        let turn_sequence = context
+            .transcript
+            .last()
+            .map_or(1, |entry| entry.turn.turn_sequence + 1);
+        let narrative_start = world_snapshot
+            .as_ref()
+            .and_then(|s| s.through_time.as_deref())
+            .unwrap_or(&context.current_time);
+        if crate::world::timestamp(narrative_start)?
+            < crate::world::timestamp(&context.current_time)?
+        {
+            return Err(Error::InvalidModelOutput(
+                "narrative start precedes committed time; nothing committed".into(),
+            ));
+        }
+        let end_time = advance_time(narrative_start, final_result.elapsed_minutes)?;
+        if let Some(at) = world_snapshot
+            .as_ref()
+            .and_then(|s| s.through_time.as_ref())
+            && crate::world::timestamp(at)? > crate::world::timestamp(&end_time)?
+        {
+            return Err(Error::InvalidModelOutput(
+                "audited turn time precedes world timeline; nothing committed".into(),
+            ));
+        }
+        let completed = self
+            .storage
+            .commit_turn(PendingTurn {
+                world_snapshot,
+                turn_id: pending_turn_id,
+                request_id: request_id.to_owned(),
+                session_id: context.session.id.clone(),
+                parent_turn_id,
+                turn_sequence,
+                user_input: input.to_owned(),
+                end_time,
+                result: final_result,
+                usage,
+                attempt_id: attempt_id.to_owned(),
+                writer_model: self.writer.model_name().to_owned(),
+                // Persist visible model history, but not opaque reasoning state. Subsequent turns
+                // already receive the committed narrative and should reason afresh from it.
+                writer_response: final_writer_response.without_thought_signatures(),
+                context_revision: context.session.context_revision,
+            })
+            .await?;
+        if let Err(error) = self.corrector.sync_committed_attempt(attempt_id).await {
+            tracing::warn!(%attempt_id, %error, "deferred Codex canonical marker sync");
+        }
+        Ok(completed)
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn generate_reviewed(
+        &self,
+        context: &ContextDraft,
+        input: &str,
+        request_id: &str,
+        attempt_id: &str,
+        plan: &PlannedWorld,
+        stage_index: &mut u32,
+        usage: &mut Vec<Usage>,
+    ) -> Result<(crate::runtime_types::TurnDraft, ModelContent)> {
+        let world_writer = &plan.writer_input;
+        let world_authority = &plan.authoritative_input;
         let writer_instructions = render_player_character(
             &self.prompts.writer.instructions,
             &context.session.player_character,
@@ -262,221 +746,15 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             &self.prompts.corrector.verification,
             &context.session.player_character,
         );
-        let mut stage_index = 0;
-        let mut usage = Vec::new();
-        let mut activity_snapshot = None;
-        let mut activity_writer = String::new();
-        let mut activity_authority = String::new();
-        if self.activities_enabled() {
-            let prompt = self.prompts.director.as_ref().unwrap();
-            let client = self.activity_planner.as_ref().unwrap();
-            let instructions =
-                render_player_character(&prompt.instructions, &context.session.player_character);
-            let activity_state = self.storage.activity_state(&context.session).await?;
-            let seed = format!(
-                "{}:{}",
-                self.storage.root_session_id(&context.session.id).await?,
-                context.session.last_turn_id.as_deref().unwrap_or("initial")
-            );
-            let mut planner = crate::activity_planner::PlannerMachine::new_bounded(
-                activity_state,
-                prompt.activity_catalog.as_ref().unwrap().clone(),
-                context.clone(),
-                input.into(),
-                seed,
-            )?;
-            if let Some(config) = &self.prompts.drama_designer {
-                planner.configure_drama(config.clone())?;
-            }
-            let key = format!(
-                "{:x}",
-                Sha256::digest(
-                    format!(
-                        "{}\n{}\n{}\n{}",
-                        instructions,
-                        client.backend_name(),
-                        client.model_name(),
-                        planner.request()?.unwrap_or_default()
-                    )
-                    .as_bytes()
-                )
-            );
-            let mut phase_index = 0;
-            while let Some(request) = planner.request()? {
-                let cached = self
-                    .storage
-                    .activity_step(&key, phase_index, &request, None)
-                    .await?;
-                let output = if let Some(value) = cached {
-                    ModelOutput {
-                        value,
-                        usage: Usage::ZERO,
-                        metrics: ModelMetrics::default(),
-                        response: None,
-                        continuation: None,
-                    }
-                } else {
-                    let mut repair_request = request.clone();
-                    let mut repairs = 0;
-                    let mut output = loop {
-                        let candidate = client.plan(&instructions, &repair_request).await?;
-                        match planner.clone().accept(&candidate.value) {
-                            Ok(_) => break candidate,
-                            Err(error) => {
-                                self.record_model_stage(
-                                    attempt_id,
-                                    &mut stage_index,
-                                    "activity_invalid",
-                                    client.backend_name(),
-                                    client.model_name(),
-                                    &candidate,
-                                )
-                                .await?;
-                                usage.push(candidate.usage.clone());
-                                self.record_stage(
-                                    attempt_id,
-                                    &mut stage_index,
-                                    "activity_validation_error",
-                                    "local",
-                                    "validator",
-                                    &error.to_string(),
-                                    Usage::ZERO,
-                                    ModelMetrics::default(),
-                                )
-                                .await?;
-                                if repairs >= 2 {
-                                    return Err(error);
-                                }
-                                repairs += 1;
-                                let mut correction: serde_json::Value =
-                                    serde_json::from_str(&request)?;
-                                correction["protocol_correction"] = serde_json::json!({
-                                    "error": error.to_string(),
-                                    "rejected_output": candidate.value,
-                                    "instruction": "Repair for the SAME protocol and state; nothing applied. v10 returns ONLY background_pipeline; target_time belongs inside background. Do not return legacy delta/view/draws. For legacy update/reconcile explicitly return target_time, other phases null. Preserve valid decisions."
-                                });
-                                repair_request = serde_json::to_string(&correction)?;
-                            }
-                        }
-                    };
-                    output.value = self
-                        .storage
-                        .activity_step(&key, phase_index, &request, Some(&output.value))
-                        .await?
-                        .unwrap();
-                    output
-                };
-                let stage = format!(
-                    "activity_{}",
-                    serde_json::to_value(planner.phase())?.as_str().unwrap()
-                );
-                let stage = if planner.is_background() {
-                    "background_update".to_owned()
-                } else {
-                    stage
-                };
-                self.record_model_stage(
-                    attempt_id,
-                    &mut stage_index,
-                    &stage,
-                    client.backend_name(),
-                    client.model_name(),
-                    &output,
-                )
-                .await?;
-                usage.push(output.usage.clone());
-                let draws = planner.accept(&output.value)?;
-                phase_index += 1;
-                if !draws.is_empty() {
-                    self.record_stage(
-                        attempt_id,
-                        &mut stage_index,
-                        "activity_draw",
-                        "local",
-                        "weighted_rng",
-                        &serde_json::to_string(&draws)?,
-                        Usage::ZERO,
-                        ModelMetrics::default(),
-                    )
-                    .await?;
-                }
-            }
-            self.record_stage(
-                attempt_id,
-                &mut stage_index,
-                if self.prompts.drama_designer.is_some() {
-                    "drama_draw"
-                } else {
-                    "activity_focus"
-                },
-                "local",
-                "recency_weighted_rng",
-                &if self.prompts.drama_designer.is_some() {
-                    serde_json::to_string(
-                        &serde_json::json!({"v8":planner.state.drama,"v9":planner.state.drama_v2}),
-                    )?
-                } else {
-                    serde_json::to_string(&planner.selected_foreground())?
-                },
-                Usage::ZERO,
-                ModelMetrics::default(),
-            )
-            .await?;
-            activity_writer = planner.writer_input()?;
-            activity_authority = planner.authoritative_input()?;
-            let narrative_start = planner.state.through_time.as_deref().ok_or_else(|| {
-                Error::InvalidModelOutput("activity planner omitted settled time".into())
-            })?;
-            let clock_contract = format!(
-                "\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校的 elapsed_minutes 仅表示从正文计时起点起、完成候选正文新增过程所需的分钟数；修订后的审校也使用同一起点。结束时间由程序计算为 narrative_start_time + elapsed_minutes。不能据此省略尚未结算的正文动作耗时，也不能把正文放回已结算时间之前。\n",
-                context.current_time, narrative_start, narrative_start,
-            );
-            activity_writer.push_str(&clock_contract);
-            activity_authority.push_str(&clock_contract);
-            activity_snapshot = Some(planner.state);
-        }
-        let (director_result, sequence_snapshot) = if let Some(prompt) = self
-            .prompts
-            .director
-            .as_ref()
-            .filter(|p| p.activity_catalog.is_none())
-        {
-            let client = self
-                .director
-                .as_ref()
-                .ok_or_else(|| Error::InvalidPromptConfig("missing director client".into()))?;
-            let state = self.storage.sequence_state(&context.session).await?;
-            let instructions =
-                render_player_character(&prompt.instructions, &context.session.player_character);
-            let fingerprint = crate::sequence::fingerprint(context, &instructions);
-            let director_input =
-                crate::sequence::director_input(context, &state, input, &fingerprint)?;
-            let output = client.direct(&instructions, &director_input).await?;
-            self.record_model_stage(
-                attempt_id,
-                &mut stage_index,
-                "director",
-                client.backend_name(),
-                client.model_name(),
-                &output,
-            )
-            .await?;
-            let next = output.value.apply(&state, context, fingerprint)?;
-            usage.push(output.usage);
-            (Some(output.value), Some(next))
-        } else {
-            (None, None)
-        };
         let cache_started_at = Instant::now();
         let (cache, anchor_index, cache_event, cache_detail) = self
             .ensure_writer_cache(context, &writer_instructions)
             .await?;
         let cache_duration_ms = elapsed_ms(cache_started_at);
-        let pending_turn_id = Uuid::now_v7().to_string();
         if let Some(event) = cache_event {
             self.record_stage(
                 attempt_id,
-                &mut stage_index,
+                stage_index,
                 &event,
                 self.writer.backend_name(),
                 self.writer.model_name(),
@@ -513,10 +791,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             input,
             self.prompts.writer.options_enabled,
         );
-        if let Some(result) = &director_result {
-            crate::sequence::append_brief(&mut draft_input, result)?;
-        }
-        draft_input.push_str(&activity_writer);
+        draft_input.push_str(world_writer);
         let draft_output = self
             .writer
             .write(
@@ -540,7 +815,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         )?;
         self.record_model_stage(
             attempt_id,
-            &mut stage_index,
+            stage_index,
             "writer_draft",
             self.writer.backend_name(),
             self.writer.model_name(),
@@ -560,7 +835,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             reasoning_tokens = draft_output.usage.reasoning_tokens,
             "writer draft completed"
         );
-        writer_history.push(WriterContent::user_text(draft_input.clone()));
+        writer_history.push(ModelContent::user_text(draft_input.clone()));
         writer_history.push(draft_response.clone());
         usage.push(draft_output.usage.clone());
         let corrector_cache_prefix = context_cache_prefix(context);
@@ -573,9 +848,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             context,
         );
         let full_shared = corrector_shared_input(context, anchor_index, input, &draft_output.value)
-            + &activity_authority;
+            + world_authority;
         let recent_shared =
-            corrector_candidate_input(context, input, &draft_output.value) + &activity_authority;
+            corrector_candidate_input(context, input, &draft_output.value) + world_authority;
         let recent_history =
             recent_transcript_input(context, self.prompts.corrector.sliding_window_turns);
         let (audit_outputs, parallel_wall_ms) = self
@@ -590,8 +865,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 &recent_history,
                 &full_shared,
                 &recent_shared,
-                &mut stage_index,
-                &mut usage,
+                stage_index,
+                usage,
             )
             .await?;
         let audits = self
@@ -637,10 +912,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     &active_repair,
                     self.prompts.writer.options_enabled,
                 );
-                if let Some(result) = &director_result {
-                    crate::sequence::append_brief(&mut revision_input, result)?;
-                }
-                revision_input.push_str(&activity_writer);
+
+                revision_input.push_str(world_writer);
                 let revised = self
                     .writer
                     .write(
@@ -654,7 +927,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     .await?;
                 let revised_response =
                     writer_response(&revised, self.prompts.writer.revision_thought_signatures)?;
-                writer_history.push(WriterContent::user_text(revision_input));
+                writer_history.push(ModelContent::user_text(revision_input));
                 writer_history.push(revised_response.clone());
                 revised.value.validate(
                     self.prompts.writer.options_enabled,
@@ -667,7 +940,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 };
                 self.record_model_stage(
                     attempt_id,
-                    &mut stage_index,
+                    stage_index,
                     &revision_stage,
                     self.writer.backend_name(),
                     self.writer.model_name(),
@@ -691,7 +964,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 );
 
                 let verification_shared =
-                    corrector_context_input(context, anchor_index, input) + &activity_authority;
+                    corrector_context_input(context, anchor_index, input) + world_authority;
                 let verification = self
                     .corrector
                     .verify_scoped(
@@ -725,7 +998,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 };
                 self.record_model_stage(
                     attempt_id,
-                    &mut stage_index,
+                    stage_index,
                     &verification_stage,
                     self.corrector.backend_name(),
                     self.corrector.model_name(),
@@ -748,7 +1021,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     );
                     let revised_shared =
                         corrector_shared_input(context, anchor_index, input, &revised.value)
-                            + &activity_authority;
+                            + world_authority;
                     let continuity = self
                         .corrector
                         .audit_scoped(
@@ -773,7 +1046,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     let continuity_stage = format!("revision_continuity_{round}");
                     self.record_model_stage(
                         attempt_id,
-                        &mut stage_index,
+                        stage_index,
                         &continuity_stage,
                         self.corrector.backend_name(),
                         self.corrector.model_name(),
@@ -823,58 +1096,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             (draft, draft_response)
         };
 
-        let parent_turn_id = context.session.last_turn_id.clone();
-        let turn_sequence = context
-            .transcript
-            .last()
-            .map_or(1, |entry| entry.turn.turn_sequence + 1);
-        let narrative_start = activity_snapshot
-            .as_ref()
-            .and_then(|s| s.through_time.as_deref())
-            .unwrap_or(&context.current_time);
-        if crate::activities::timestamp(narrative_start)?
-            < crate::activities::timestamp(&context.current_time)?
-        {
-            return Err(Error::InvalidModelOutput(
-                "narrative start precedes committed time; nothing committed".into(),
-            ));
-        }
-        let end_time = advance_time(narrative_start, final_result.elapsed_minutes)?;
-        if let Some(at) = activity_snapshot
-            .as_ref()
-            .and_then(|s| s.through_time.as_ref())
-            && crate::activities::timestamp(at)? > crate::activities::timestamp(&end_time)?
-        {
-            return Err(Error::InvalidModelOutput(
-                "audited turn time precedes activity timeline; nothing committed".into(),
-            ));
-        }
-        let completed = self
-            .storage
-            .commit_turn(PendingTurn {
-                activity_snapshot,
-                sequence_snapshot,
-                turn_id: pending_turn_id,
-                request_id: request_id.to_owned(),
-                session_id: context.session.id.clone(),
-                parent_turn_id,
-                turn_sequence,
-                user_input: input.to_owned(),
-                end_time,
-                result: final_result,
-                usage,
-                attempt_id: attempt_id.to_owned(),
-                writer_model: self.writer.model_name().to_owned(),
-                // Persist visible model history, but not opaque reasoning state. Subsequent turns
-                // already receive the committed narrative and should reason afresh from it.
-                writer_response: final_writer_response.without_thought_signatures(),
-                context_revision: context.session.context_revision,
-            })
-            .await?;
-        if let Err(error) = self.corrector.sync_committed_attempt(attempt_id).await {
-            tracing::warn!(%attempt_id, %error, "deferred Codex canonical marker sync");
-        }
-        Ok(completed)
+        Ok((final_result, final_writer_response))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -893,7 +1115,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         recent_shared: &str,
         stage_index: &mut u32,
         usage: &mut Vec<Usage>,
-    ) -> Result<(Vec<ModelOutput<AuditResult>>, u64)> {
+    ) -> Result<(Vec<CorrectorOutput<AuditResult>>, u64)> {
         let started_at = Instant::now();
         let requests = self
             .prompts
@@ -1000,7 +1222,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         context: &ContextDraft,
         writer_instructions: &str,
     ) -> Result<(Option<WriterCache>, usize, Option<String>, String)> {
-        if self.writer.cache_mode() == WriterCacheMode::Inline {
+        let Some(cache_client) = self.writer.explicit_cache() else {
             return Ok((
                 None,
                 0,
@@ -1011,7 +1233,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     "reason": "backend does not use an explicit application-managed cache"
                 }))?,
             ));
-        }
+        };
         let fingerprint = cache_fingerprint(context, writer_instructions);
         let root_session_id = self.storage.root_session_id(&context.session.id).await?;
         let existing = self
@@ -1041,7 +1263,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 let tail_fits = if estimate < CACHE_ESTIMATE_CHECK_THRESHOLD {
                     true
                 } else {
-                    match self.writer.count_tokens(&tail).await {
+                    match cache_client.count_tokens(&tail).await {
                         Ok(tokens) => tokens < CACHE_TAIL_TOKEN_THRESHOLD,
                         Err(error) => {
                             tracing::warn!(
@@ -1054,8 +1276,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 };
                 if tail_fits {
                     if cache_needs_renewal(&cache.expires_at)? {
-                        match self
-                            .writer
+                        match cache_client
                             .renew_cache(&cache.cache_name, CACHE_TTL_SECONDS)
                             .await
                         {
@@ -1136,8 +1357,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             writer_context_cache_prefix(context),
             self.writer_history(context, 0).await?,
         );
-        let created = self
-            .writer
+        let cache_client = self.writer.explicit_cache().ok_or_else(|| {
+            Error::InvalidPromptConfig("explicit cache capability missing".into())
+        })?;
+        let created = cache_client
             .create_cache(
                 writer_instructions,
                 &contents,
@@ -1162,7 +1385,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         &self,
         context: &ContextDraft,
         after: usize,
-    ) -> Result<Vec<WriterContent>> {
+    ) -> Result<Vec<ModelContent>> {
         let mut history = Vec::with_capacity(
             context
                 .transcript
@@ -1171,7 +1394,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 .saturating_mul(2),
         );
         for entry in &context.transcript[after..] {
-            history.push(WriterContent::user_text(format!(
+            history.push(ModelContent::user_text(format!(
                 "## 已提交回合\n\n### 用户输入\n\n{}\n\n### 回合结束时间\n\n{}",
                 entry.turn.user_input, entry.turn.end_time
             )));
@@ -1179,7 +1402,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 .storage
                 .writer_response(&entry.turn.id, self.writer.model_name())
                 .await?
-                .unwrap_or_else(|| WriterContent::model_text(entry.narrative.clone()));
+                .unwrap_or_else(|| ModelContent::model_text(entry.narrative.clone()));
             // Thought signatures are scoped to draft/revision calls in the current attempt. Old
             // rows may still contain them, so strip defensively while rebuilding history/cache.
             history.push(response.without_thought_signatures());
@@ -1187,14 +1410,14 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         Ok(history)
     }
 
-    async fn record_model_stage<T: serde::Serialize>(
+    async fn record_model_stage<T: serde::Serialize, M>(
         &self,
         attempt_id: &str,
         stage_index: &mut u32,
         stage: &str,
         provider: &str,
         model: &str,
-        output: &ModelOutput<T>,
+        output: &ModelOutput<T, M>,
     ) -> Result<()> {
         self.record_stage(
             attempt_id,
@@ -1276,12 +1499,12 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
 }
 
 fn writer_response<T: serde::Serialize>(
-    output: &ModelOutput<T>,
+    output: &WriterOutput<T>,
     preserve_revision_thought_signature: bool,
-) -> Result<WriterContent> {
-    let response = match &output.response {
+) -> Result<ModelContent> {
+    let response = match &output.context {
         Some(response) => response.clone(),
-        None => WriterContent::model_text(serde_json::to_string(&output.value)?),
+        None => ModelContent::model_text(serde_json::to_string(&output.value)?),
     };
     Ok(if preserve_revision_thought_signature {
         response
@@ -1309,8 +1532,8 @@ fn cache_fingerprint(context: &ContextDraft, instructions: &str) -> String {
 
 fn writer_cache_contents(
     context_prefix: String,
-    mut history: Vec<WriterContent>,
-) -> Vec<WriterContent> {
+    mut history: Vec<ModelContent>,
+) -> Vec<ModelContent> {
     if let Some(first) = history.first_mut()
         && first.role == "user"
         && let Some(text) = first
@@ -1321,7 +1544,7 @@ fn writer_cache_contents(
     {
         *text = serde_json::Value::String(format!("{context_prefix}\n\n{turn_text}"));
     } else {
-        history.insert(0, WriterContent::user_text(context_prefix));
+        history.insert(0, ModelContent::user_text(context_prefix));
     }
     history
 }
@@ -1407,7 +1630,7 @@ fn advance_time(current: &str, elapsed_minutes: u32) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{advance_time, estimate_tokens, writer_cache_contents};
-    use crate::runtime_types::WriterContent;
+    use crate::llm::ModelContent;
 
     #[test]
     fn elapsed_minutes_advance_mechanically() {
@@ -1428,8 +1651,8 @@ mod tests {
         let contents = writer_cache_contents(
             "固定背景".into(),
             vec![
-                WriterContent::user_text("第一轮用户输入"),
-                WriterContent::model_text("第一轮模型正文"),
+                ModelContent::user_text("第一轮用户输入"),
+                ModelContent::model_text("第一轮模型正文"),
             ],
         );
         assert_eq!(contents.len(), 2);

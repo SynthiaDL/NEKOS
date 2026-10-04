@@ -1,7 +1,8 @@
 use nekos::{
     codex_app_server::CodexAppServerClient,
-    model_client::{CorrectorClient, CorrectorScope},
-    runtime_types::{GenerationAttempt, PendingTurn, TurnDraft, Usage, WriterContent},
+    llm::ModelContent,
+    role_client::{CorrectorClient, CorrectorScope},
+    runtime_types::{GenerationAttempt, PendingTurn, TurnDraft, Usage},
     storage::Storage,
 };
 
@@ -18,59 +19,6 @@ fn scope(session: &str, attempt: &str, lane: &str, fingerprint: &str) -> Correct
         authoritative_turn_ids: Vec::new(),
         base_instructions: "base".into(),
         developer_instructions: lane.into(),
-    }
-}
-
-#[tokio::test]
-async fn director_uses_fresh_tool_free_threads_and_no_audit_state() {
-    use nekos::sequence::SequenceDirectorClient;
-    let temp = tempfile::tempdir().unwrap();
-    let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
-    let client = CodexAppServerClient::new(
-        storage.clone(),
-        env!("CARGO_BIN_EXE_fake_codex").into(),
-        "director-model".into(),
-        "medium".into(),
-        "unused".into(),
-    )
-    .unwrap();
-    for _ in 0..2 {
-        let output = client.direct("director", "scene").await.unwrap();
-        assert!(output.value.sequence_proposal.is_some());
-        assert_eq!(output.usage.input_tokens, 100);
-        assert!(output.continuation.is_none());
-    }
-    let session = storage
-        .create_session("2026-01-01T00:00:00Z", "", "player")
-        .await
-        .unwrap();
-    assert!(
-        storage
-            .active_corrector_thread(&session.id, "director")
-            .await
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn activity_planner_uses_strict_schema_and_isolated_app_server_calls() {
-    use nekos::activity_planner::{ActivityPlannerClient, Phase};
-    let temp = tempfile::tempdir().unwrap();
-    let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
-    let client = CodexAppServerClient::new(
-        storage,
-        env!("CARGO_BIN_EXE_fake_codex").into(),
-        "gpt-5.6-sol".into(),
-        "medium".into(),
-        String::new(),
-    )
-    .unwrap();
-    for _ in 0..2 {
-        let output = client.plan("activity planner", "view").await.unwrap();
-        assert_eq!(output.value.phase, Phase::View);
-        assert_eq!(output.usage.input_tokens, 100);
-        assert!(output.continuation.is_none());
     }
 }
 
@@ -141,7 +89,6 @@ async fn resumes_lane_uses_cache_and_isolates_other_lanes() {
         env!("CARGO_BIN_EXE_fake_codex").into(),
         "gpt-5.6-sol".into(),
         "medium".into(),
-        "base".into(),
     )
     .unwrap();
     let first = client
@@ -172,8 +119,8 @@ async fn resumes_lane_uses_cache_and_isolates_other_lanes() {
         .await
         .unwrap();
     assert_eq!(
-        first.continuation.as_ref().unwrap().thread_id,
-        second.continuation.as_ref().unwrap().thread_id
+        first.context.as_ref().unwrap().thread_id,
+        second.context.as_ref().unwrap().thread_id
     );
     assert!(second.usage.cached_input_tokens > 0);
     assert_eq!(second.usage.cache_write_input_tokens, 20);
@@ -190,8 +137,8 @@ async fn resumes_lane_uses_cache_and_isolates_other_lanes() {
         .await
         .unwrap();
     assert_ne!(
-        second.continuation.unwrap().thread_id,
-        other.continuation.unwrap().thread_id
+        second.context.unwrap().thread_id,
+        other.context.unwrap().thread_id
     );
 }
 
@@ -208,7 +155,6 @@ async fn fingerprint_change_cold_starts_without_fork() {
         env!("CARGO_BIN_EXE_fake_codex").into(),
         "gpt-5.6-sol".into(),
         "medium".into(),
-        "base".into(),
     )
     .unwrap();
     let first = client
@@ -234,8 +180,8 @@ async fn fingerprint_change_cold_starts_without_fork() {
         .await
         .unwrap();
     assert_ne!(
-        first.continuation.unwrap().thread_id,
-        second.continuation.unwrap().thread_id
+        first.context.unwrap().thread_id,
+        second.context.unwrap().thread_id
     );
 }
 
@@ -256,7 +202,6 @@ async fn a_new_session_never_reuses_the_parent_sessions_thread() {
         env!("CARGO_BIN_EXE_fake_codex").into(),
         "gpt-5.6-sol".into(),
         "medium".into(),
-        "base".into(),
     )
     .unwrap();
     let parent_output = client
@@ -282,8 +227,8 @@ async fn a_new_session_never_reuses_the_parent_sessions_thread() {
         .await
         .unwrap();
     assert_ne!(
-        parent_output.continuation.unwrap().thread_id,
-        branch_output.continuation.unwrap().thread_id
+        parent_output.context.unwrap().thread_id,
+        branch_output.context.unwrap().thread_id
     );
 }
 
@@ -300,7 +245,6 @@ async fn eof_restarts_and_invalidates_the_ambiguous_attempt() {
         env!("CARGO_BIN_EXE_fake_codex").into(),
         "gpt-5.6-sol".into(),
         "medium".into(),
-        "base".into(),
     )
     .unwrap();
     let failed = client
@@ -400,7 +344,6 @@ async fn committed_attempt_syncs_a_canonical_marker() {
         env!("CARGO_BIN_EXE_fake_codex").into(),
         "gpt-5.6-sol".into(),
         "medium".into(),
-        "base".into(),
     )
     .unwrap();
     client
@@ -416,8 +359,7 @@ async fn committed_attempt_syncs_a_canonical_marker() {
         .unwrap();
     storage
         .commit_turn(PendingTurn {
-            activity_snapshot: None,
-            sequence_snapshot: None,
+            world_snapshot: None,
             turn_id: "turn-final".into(),
             request_id: "request".into(),
             session_id: session.id.clone(),
@@ -433,7 +375,7 @@ async fn committed_attempt_syncs_a_canonical_marker() {
             usage: vec![Usage::ZERO],
             attempt_id: "commit-attempt".into(),
             writer_model: "fake".into(),
-            writer_response: WriterContent::model_text("final narrative"),
+            writer_response: ModelContent::model_text("final narrative"),
             context_revision: 0,
         })
         .await
@@ -469,7 +411,6 @@ async fn live_codex_two_turn_cache_invalidation_and_cold_session() {
         std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
         std::env::var("NEKOS_CORRECTOR_MODEL").unwrap_or_else(|_| "gpt-5.6-sol".into()),
         "medium".into(),
-        "Return only JSON matching the supplied output schema. Never use tools.".into(),
     )
     .unwrap();
     let first = client
@@ -498,8 +439,8 @@ async fn live_codex_two_turn_cache_invalidation_and_cold_session() {
         )
         .await
         .unwrap();
-    let first_thread = first.continuation.as_ref().unwrap().thread_id.clone();
-    let second_thread = second.continuation.as_ref().unwrap().thread_id.clone();
+    let first_thread = first.context.as_ref().unwrap().thread_id.clone();
+    let second_thread = second.context.as_ref().unwrap().thread_id.clone();
     assert_eq!(first_thread, second_thread);
     assert!(second.usage.cached_input_tokens > 0);
 
@@ -525,5 +466,5 @@ async fn live_codex_two_turn_cache_invalidation_and_cold_session() {
         )
         .await
         .unwrap();
-    assert_ne!(second_thread, cold.continuation.unwrap().thread_id);
+    assert_ne!(second_thread, cold.context.unwrap().thread_id);
 }

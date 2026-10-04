@@ -4,45 +4,342 @@
     "characters": [
       "巧克力"
     ],
-    "description": "好奇并主动尝试新事物",
-    "source": "prompts/nekopara-shared-sequence-guide.md#巧克力（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "好奇并主动尝试新事物，与新事物玩闹",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "chocola_2",
     "characters": [
       "巧克力"
     ],
-    "description": "把发现与快乐分享给家人",
-    "source": "prompts/nekopara-shared-sequence-guide.md#巧克力（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "把发现、好玩的事与快乐分享给家人",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "chocola_3",
     "characters": [
       "巧克力"
     ],
-    "description": "投入清楚目标并期待实际贡献得到认可",
-    "source": "prompts/nekopara-shared-sequence-guide.md#巧克力（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "热情投入手头的任务，并开心期待表现能获得嘉祥与家人的夸奖认可",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      }
+    ]
   },
   {
     "id": "chocola_4",
     "characters": [
       "巧克力"
     ],
-    "description": "希望加入自己想要的亲近互动",
-    "source": "prompts/nekopara-shared-sequence-guide.md#巧克力（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "坦率热烈地凑上前撒娇，索取嘉祥的拥抱、抚摸与亲近",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      }
+    ]
   },
   {
-    "id": "vanilla_1",
+    "id": "vanilla_humor",
+    "characters": [
+      "香草"
+    ],
+    "description": "以冷静认真的面瘫神态，说出直击要害的冷面笑话或毒舌吐槽",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
+  },
+  {
+    "id": "vanilla_preference",
     "characters": [
       "香草"
     ],
     "description": "简洁而明确地争取自己的偏好",
-    "source": "prompts/nekopara-shared-sequence-guide.md#香草（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "vanilla_2",
@@ -50,206 +347,1683 @@
       "香草"
     ],
     "description": "面对陌生内容观察、提问或尝试；也可能理解不足",
-    "source": "prompts/nekopara-shared-sequence-guide.md#香草（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "未知可以推动观察、提问或尝试，不要求犯错。不能把可能不懂改成无视提醒、拒绝更新事实或持续机械式推理。"
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "vanilla_3",
     "characters": [
       "香草"
     ],
-    "description": "与巧克力共享体验和感受",
-    "source": "prompts/nekopara-shared-sequence-guide.md#香草（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "与巧克力亲密同步，共享体验和感受或表现自然默契",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "巧克力"
+        }
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "巧克力"
+        }
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "巧克力"
+        }
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "巧克力"
+        }
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "巧克力"
+        }
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "巧克力"
+        }
+      }
+    ]
   },
   {
     "id": "vanilla_4",
     "characters": [
       "香草"
     ],
-    "description": "直接而不繁复地争取亲近",
-    "source": "prompts/nekopara-shared-sequence-guide.md#香草（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "直接地靠近，以少言举动索取嘉祥的亲近",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      }
+    ]
   },
   {
     "id": "azuki_1",
     "characters": [
       "红豆"
     ],
-    "description": "享受玩笑、竞争和交换条件",
-    "source": "prompts/nekopara-shared-sequence-guide.md#红豆（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "以调侃、小较劲或谈条件的方式借机推进互动",
+    "boundary": "斗嘴与较劲止于家庭玩闹与傲娇情趣，不上升为真正敌意或刻薄攻击。",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "azuki_2",
     "characters": [
       "红豆"
     ],
-    "description": "支配自己的私人时间与享受",
-    "source": "prompts/nekopara-shared-sequence-guide.md#红豆（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "理直气壮地享受个人乐趣",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "azuki_3",
     "characters": [
       "红豆"
     ],
-    "description": "在认真回应和安全空间中表达依赖",
-    "source": "prompts/nekopara-shared-sequence-guide.md#红豆（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "需要已有可信回应和安全空间；不能凭空宣称玩家已接受。"
+    "description": "在和嘉祥独处或受嘉祥关照时放下傲娇防备，流露真实的依赖与爱意",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      }
+    ]
+  },
+  {
+    "id": "azuki_5",
+    "characters": [
+      "红豆"
+    ],
+    "description": "极其介意被当作小孩子对待，在身高、年龄或长女威严受挑战时迅速炸毛较劲",
+    "boundary": "止于家庭姐妹间的气急败坏与滑稽较劲（如踩脚、跳起来喊叫），不产生真正的恶意争吵。",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "azuki_4",
     "characters": [
       "红豆"
     ],
-    "description": "认真完成自己明确接下的事情",
-    "source": "prompts/nekopara-shared-sequence-guide.md#红豆（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "已有本人明确接下的事情；不为表现能力强造必须由她处理的问题。"
+    "description": "拿出长女的好强，利落完成手头事务",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "coconut_1",
     "characters": [
       "椰子"
     ],
-    "description": "分享自己的兴趣并邀请家人参与",
-    "source": "prompts/nekopara-shared-sequence-guide.md#椰子（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "兴致勃勃地分享新鲜事物或自己的兴趣，邀请家人共同参与",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "coconut_2",
     "characters": [
       "椰子"
     ],
-    "description": "追求可靠又可爱的自我形象",
-    "source": "prompts/nekopara-shared-sequence-guide.md#椰子（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "努力展现成熟能干的一面，同时暗暗渴望被嘉祥当作可爱妹妹疼爱",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "coconut_3",
     "characters": [
       "椰子"
     ],
-    "description": "主动尝试并依据具体反馈调整",
-    "source": "prompts/nekopara-shared-sequence-guide.md#椰子（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "充满干劲地主动动手做事，哪怕因用力过猛或冒失搞砸，也能虚心受教、坦率改正",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "coconut_4",
     "characters": [
       "椰子"
     ],
-    "description": "坦率争取家人的亲近与陪伴",
-    "source": "prompts/nekopara-shared-sequence-guide.md#椰子（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "坦率索取嘉祥的摸头、夸奖与陪伴",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      }
+    ]
   },
   {
     "id": "maple_1",
     "characters": [
       "枫"
     ],
-    "description": "投入音乐兴趣和实际努力",
-    "source": "prompts/nekopara-shared-sequence-guide.md#枫（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "认真投入声乐与乐器练习，展现对歌唱梦想的执着与专注",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "maple_2",
     "characters": [
       "枫"
     ],
-    "description": "坚持个人喜好与自主选择",
-    "source": "prompts/nekopara-shared-sequence-guide.md#枫（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "坚持个人喜好，不随波逐流也不委屈自我",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "maple_3",
     "characters": [
       "枫"
     ],
-    "description": "希望自己的努力获得具体而可信的认可",
-    "source": "prompts/nekopara-shared-sequence-guide.md#枫（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "渴望自身的心意与实力被认真看待，面对真诚称赞时傲娇害羞",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "maple_4",
     "characters": [
       "枫"
     ],
-    "description": "与亲近者共享体验",
-    "source": "prompts/nekopara-shared-sequence-guide.md#枫（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "与亲近者共同分享生活中的各种体验与乐趣",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
+  },
+  {
+    "id": "maple_5",
+    "characters": [
+      "枫"
+    ],
+    "description": "极力掩饰怕黑、怕烫等自身弱点，逞强维持从容体面却容易受惊破防",
+    "boundary": "不演变为真正的惊恐创伤或恶语伤人；破防出糗后常以傲娇嘴硬或找借口掩饰。",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "cinnamon_1",
     "characters": [
       "桂"
     ],
-    "description": "以玩心追求共同享受，也允许自己直接和尴尬",
-    "source": "prompts/nekopara-shared-sequence-guide.md#桂（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "以玩心追求共同享受，敢于直白表达，也不介意搞砸与出糗",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "cinnamon_2",
     "characters": [
       "桂"
     ],
-    "description": "主动争取恋爱回应和陪伴",
-    "source": "prompts/nekopara-shared-sequence-guide.md#桂（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "主动争取与嘉祥的恋爱回应和陪伴",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      }
+    ]
   },
   {
     "id": "cinnamon_3",
     "characters": [
       "桂"
     ],
-    "description": "基于具体形态、言词或身体感受产生暧昧联想",
-    "source": "prompts/nekopara-shared-sequence-guide.md#桂（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "允许创造相容的具体联想锚点；仅非露骨暧昧和喜剧，不把普通事物自动性化，现实痛苦和危险优先。"
+    "description": "基于具体形态、言词或身体感受产生色色又搞笑的联想",
+    "boundary": "需有现场实际字词或动作作为联想引子；保持废萌轻喜剧色气，不滑向露骨成人描写",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "cinnamon_4",
     "characters": [
       "桂"
     ],
-    "description": "参与枫的音乐兴趣和共同活动",
-    "source": "prompts/nekopara-shared-sequence-guide.md#桂（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "枫的实际音乐兴趣与可参与条件相容；不自动召来离屏枫，不代定她接受邀请。"
+    "description": "作为同行的搭档，与枫一同投入音乐与日常的共同乐趣",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "枫"
+        }
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "枫"
+        }
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "枫"
+        }
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "枫"
+        }
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "枫"
+        }
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "枫"
+        }
+      }
+    ]
   },
   {
     "id": "shigure_1",
     "characters": [
       "水无月时雨"
     ],
-    "description": "为兄妹共处赋予愿望性的浪漫想象",
-    "source": "prompts/nekopara-shared-sequence-guide.md#水无月时雨（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "是时雨自己的幻想，不把兄妹恋情写成已确认关系或玩家已回应。"
+    "description": "借由日常照料与兄妹共处寄托浪漫心意，常把普通相处脑补为心动时刻",
+    "boundary": "属于时雨单方面的强烈心愿与口头戏称；严禁坐实兄妹恋已确认",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      }
+    ]
   },
   {
     "id": "shigure_2",
     "characters": [
       "水无月时雨"
     ],
-    "description": "主动争取与哥哥共处",
-    "source": "prompts/nekopara-shared-sequence-guide.md#水无月时雨（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "积极创造机会或借由各种由头，大方黏在哥哥身边争取相处与陪伴",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      }
+    ]
   },
   {
     "id": "shigure_3",
     "characters": [
       "水无月时雨"
     ],
-    "description": "作为家人参与玩闹和共同生活",
-    "source": "prompts/nekopara-shared-sequence-guide.md#水无月时雨（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "普通愿望可寻找相容机会；真实危险、已知事实、玩家控制边界及完整人设优先。不是每轮必须重演的职责。"
+    "description": "热衷于照料猫娘和观赏或拍下猫娘们的可爱姿态，开心地融入全家玩闹",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "shigure_4",
     "characters": [
       "水无月时雨"
     ],
-    "description": "为已有共同目标准备资源",
-    "source": "prompts/nekopara-shared-sequence-guide.md#水无月时雨（Goals / Traits / Action tendencies / Appraisal priors）",
-    "boundary": "已有明确共同目标或协调需要；不把普通闲谈转为管理任务。"
+    "description": "发挥能干管家的行动力，利落张罗日常后勤，为家人未雨绸缪筹备条件",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
+  },
+  {
+    "id": "fraise_learning",
+    "characters": [
+      "草莓"
+    ],
+    "description": "对陌生的日本生活与和式糕点产生兴趣，认真探索并提出具体疑问。",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
+  },
+  {
+    "id": "fraise_companionship",
+    "characters": [
+      "草莓"
+    ],
+    "description": "珍惜有人共同做事的新鲜乐趣，主动发起或加入与同伴共享的活动。",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
+  },
+  {
+    "id": "fraise_closeness",
+    "characters": [
+      "草莓"
+    ],
+    "description": "珍惜与大哥哥重逢后的联系，带着羞涩表达自己的亲近愿望。",
+    "boundary": "对嘉祥的憧憬与亲近愿望尚未构成双方确认的恋爱关系。",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      }
+    ]
+  },
+  {
+    "id": "fraise_attention",
+    "characters": [
+      "草莓"
+    ],
+    "description": "面对突然集中的镜头与公开关注感到拘谨，礼貌表达自己的顾虑与选择。",
+    "boundary": "不自在主要针对被公开展示，不等于害怕普通接客或熟人交往；事先同意的拍摄可以配合。",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "shared_food",
@@ -260,11 +2034,61 @@
       "椰子",
       "枫",
       "桂",
-      "水无月时雨"
+      "水无月时雨",
+      "草莓"
     ],
-    "description": "食物享受",
-    "source": "prompts/nekopara-shared-sequence-guide.md#世界与共同状态及各人物 Goals",
-    "boundary": "按人物物种、实际处境与偏好实现；时雨是人类，不具备猫科本能。方向不专属于某人，但始终由抽中的具体人物执行。"
+    "description": "享受各色美食，沉浸于口腹满足并乐于分享或讨食",
+    "boundary": "结合具体角色的食性与偏好（如猫咪喜鱼类甜品、猫舌怕烫、椰子好大份、时雨为人类饮食）；不写成死板的美食鉴赏报告。",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
     "id": "shared_comfort",
@@ -275,14 +2099,63 @@
       "椰子",
       "枫",
       "桂",
-      "水无月时雨"
+      "水无月时雨",
+      "草莓"
     ],
-    "description": "休息与舒适",
-    "source": "prompts/nekopara-shared-sequence-guide.md#世界与共同状态及各人物 Goals",
-    "boundary": "按人物物种、实际处境与偏好实现；时雨是人类，不具备猫科本能。方向不专属于某人，但始终由抽中的具体人物执行。"
+    "description": "在舒适的环境中卸下疲劳、放松身心，惬意小憩或享受慵懒片刻",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   },
   {
-    "id": "shared_sensory",
+    "id": "shared_play",
     "characters": [
       "巧克力",
       "香草",
@@ -290,10 +2163,58 @@
       "椰子",
       "枫",
       "桂",
-      "水无月时雨"
+      "草莓"
     ],
-    "description": "感官探索",
-    "source": "prompts/nekopara-shared-sequence-guide.md#世界与共同状态及各人物 Goals",
-    "boundary": "按人物物种、实际处境与偏好实现；时雨是人类，不具备猫科本能。方向不专属于某人，但始终由抽中的具体人物执行。"
+    "description": "流露出猫咪的好奇与玩心，热衷于追弄动静、把玩小物件或探索新奇事物",
+    "profiles": [
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "moment",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "interaction",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_npc"
+      },
+      {
+        "scale": "event_opening",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_npc"
+      }
+    ]
   }
 ]

@@ -6,8 +6,8 @@ use std::{
 
 use nekos::{
     Error, Result,
-    model_client::{CorrectorClient, WriterClient},
     orchestrator::Orchestrator,
+    role_client::{CorrectorClient, WriterClient},
     runtime_types::{
         AuditResult, GenerationStage, TurnDraft, Usage, VerificationResult, WriterCache,
     },
@@ -28,7 +28,7 @@ enum Command {
     PlayerSet(String),
     Fork(String),
     DebugState,
-    DebugSequence,
+    DebugWorld,
     DebugDrama,
     DebugContext,
     DebugHistory,
@@ -51,7 +51,7 @@ impl Command {
             ":load" => Self::SessionList,
             ":player" => Self::PlayerShow,
             ":debug state" => Self::DebugState,
-            ":debug sequence" | ":debug activities" => Self::DebugSequence,
+            ":debug world" => Self::DebugWorld,
             ":debug drama" => Self::DebugDrama,
             ":debug context" => Self::DebugContext,
             ":debug history" => Self::DebugHistory,
@@ -173,7 +173,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             None => println!("No sessions yet. Use :new to create one."),
         }
         println!(
-            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug drama, :debug activities, :debug sequence (legacy alias), :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
+            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug drama, :debug world, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
         );
     }
 
@@ -189,24 +189,14 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             Command::PlayerSet(player) => self.set_player(&player).await?,
             Command::Fork(turn) => self.fork(&turn).await?,
             Command::DebugState => self.debug_state().await?,
-            Command::DebugSequence => {
+            Command::DebugWorld => {
                 let session = self
                     .runtime
                     .storage()
                     .get_session(self.current_session_id()?)
                     .await?;
-                if self.runtime.activities_enabled() {
-                    let state = self.runtime.storage().activity_state(&session).await?;
-                    println!("Activity state:\n{}", serde_json::to_string_pretty(&state)?);
-                    return Ok(ReplAction::Continue);
-                }
-                let state = self.runtime.storage().sequence_state(&session).await?;
-                println!(
-                    "Sequence state (observed through {:?}; latest {:?}):\n{}",
-                    state.observed_through_turn_id,
-                    session.last_turn_id,
-                    serde_json::to_string_pretty(&state)?
-                );
+                let state = self.runtime.storage().world_state(&session).await?;
+                println!("World state:\n{}", serde_json::to_string_pretty(&state)?);
             }
             Command::DebugDrama => {
                 let session = self
@@ -214,10 +204,10 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                     .storage()
                     .get_session(self.current_session_id()?)
                     .await?;
-                let state = self.runtime.storage().activity_state(&session).await?;
+                let state = self.runtime.storage().world_state(&session).await?;
                 let context = self.runtime.storage().load_context(&session.id).await?;
-                if let Some(v9) = &state.drama_v2 {
-                    let ages: Vec<_> = v9.directions().map(|d| serde_json::json!({
+                if let Some(drama) = &state.drama {
+                    let ages: Vec<_> = drama.directions().map(|d| serde_json::json!({
                         "id":d.episode.id,"committed_rounds":(context.transcript.len() + 1).saturating_sub(d.episode.created_turn),
                         "unrealized":d.episode.selections.iter().filter(|s| !d.episode.evidence.iter().any(|e|
                             e.actor == s.actor && e.facet_id == s.facet.id && e.realized)).collect::<Vec<_>>()
@@ -225,20 +215,12 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                     println!(
                         "{}",
                         serde_json::to_string_pretty(
-                            &serde_json::json!({"v9":v9,"direction_debug":ages})
+                            &serde_json::json!({"drama":drama,"direction_debug":ages})
                         )?
                     );
                     return Ok(ReplAction::Continue);
                 }
-                let age = state
-                    .drama
-                    .as_ref()
-                    .and_then(|s| s.current.as_ref())
-                    .map(|e| (context.transcript.len() + 1).saturating_sub(e.created_turn));
-                println!(
-                    "Drama state (committed rounds since allocation: {age:?}):\n{}",
-                    serde_json::to_string_pretty(&state.drama)?
-                );
+                println!("Drama disabled");
             }
             Command::DebugContext => self.debug_context().await?,
             Command::DebugHistory => self.debug_history().await?,
@@ -398,10 +380,8 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
 
     async fn load_session(&mut self, id: &str) -> Result<()> {
         let session = self.runtime.storage().get_session(id).await?;
-        if self.runtime.activities_enabled() {
-            self.runtime.storage().activity_state(&session).await?;
-        } else if self.runtime.director_enabled() {
-            self.runtime.storage().sequence_state(&session).await?;
+        if self.runtime.planner_enabled() {
+            self.runtime.storage().world_state(&session).await?;
         }
         self.current = Some(session.id);
         println!("Loaded session {id}");
@@ -435,15 +415,10 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
     }
 
     async fn fork(&mut self, turn: &str) -> Result<()> {
-        let session = if self.runtime.activities_enabled() {
+        let session = if self.runtime.planner_enabled() {
             self.runtime
                 .storage()
-                .fork_before_with_activities(self.current_session_id()?, turn)
-                .await?
-        } else if self.runtime.director_enabled() {
-            self.runtime
-                .storage()
-                .fork_before_with_sequence(self.current_session_id()?, turn)
+                .fork_before_with_world(self.current_session_id()?, turn)
                 .await?
         } else {
             self.runtime
@@ -528,7 +503,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
         }
         for attempt in attempts.into_iter().skip(skipped) {
             let stages = self.runtime.storage().stages(&attempt.id).await?;
-            let usage = sum_usage(stages.iter().map(|stage| &stage.usage));
+            let usage = stages.iter().map(|stage| &stage.usage).sum::<Usage>();
             println!(
                 "attempt={} status={} request={} parent={} stages={} tokens=in:{} cached:{} out:{} visible:{} reasoning:{} total:{}{}",
                 short_id(&attempt.id),
@@ -586,7 +561,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             println!("error: {error}");
         }
         let stages = self.runtime.storage().stages(&attempt.id).await?;
-        let usage = sum_usage(stages.iter().map(|stage| &stage.usage));
+        let usage = stages.iter().map(|stage| &stage.usage).sum::<Usage>();
         println!(
             "usage: input={} cached={} output={} visible={} reasoning={} total={}",
             usage.input_tokens,
@@ -697,19 +672,6 @@ fn empty_label(value: &str) -> &str {
     }
 }
 
-fn sum_usage<'a>(usages: impl Iterator<Item = &'a Usage>) -> Usage {
-    usages.fold(Usage::ZERO, |mut total, usage| {
-        total.input_tokens += usage.input_tokens;
-        total.cached_input_tokens += usage.cached_input_tokens;
-        total.cache_write_input_tokens += usage.cache_write_input_tokens;
-        total.output_tokens += usage.output_tokens;
-        total.visible_output_tokens += usage.visible_output_tokens;
-        total.reasoning_tokens += usage.reasoning_tokens;
-        total.total_tokens += usage.total_tokens;
-        total
-    })
-}
-
 fn print_stage_detail(stage: &GenerationStage) {
     println!(
         "\n[{} {}:{} model={}]\ntiming: duration_ms={} requests={} retry_wait_ms={}\nusage: input={} cached={} output={} visible={} reasoning={} total={}",
@@ -787,7 +749,7 @@ fn print_stage_detail(stage: &GenerationStage) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, find_scene_file, scene_files, sum_usage};
+    use super::{Command, find_scene_file, scene_files};
     use nekos::{runtime_types::Usage, scene_file::SceneFile};
     use std::{collections::HashSet, path::Path};
 
@@ -863,7 +825,7 @@ mod tests {
                 total_tokens: 24,
             },
         ];
-        let total = sum_usage(usages.iter());
+        let total: Usage = usages.iter().sum();
         assert_eq!(total.input_tokens, 30);
         assert_eq!(total.cached_input_tokens, 21);
         assert_eq!(total.output_tokens, 7);

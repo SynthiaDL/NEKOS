@@ -1,12 +1,12 @@
 # Antigravity CLI 后端
 
-Writer、Corrector、Activity Planner 和 Director 均可选择 `antigravity`。NEKOS 使用本机 `agy` 的已缓存登录身份，不需要 Python SDK 或 API key；子进程移除 `GEMINI_API_KEY` 和 `OPENAI_API_KEY`，避免项目 `.env` 中其他后端的 key 改变认证来源。用户全局配置和登录文件不作修改。现有默认后端不变。
+Writer、Corrector、Planner 和 Event Designer 均支持 `antigravity`；Writer／Event Designer 默认使用 Antigravity Flash Low，Planner 默认使用 Antigravity Flash Medium，Corrector 默认使用 Codex app-server 的 `gpt-6.1-sol`（medium）。Antigravity 使用本机 `agy` 的已缓存登录身份，不需要 Python SDK 或 API key；子进程移除 `GEMINI_API_KEY` 和 `OPENAI_API_KEY`，避免项目 `.env` 中其他后端的 key 改变认证来源。用户全局配置和登录文件不作修改。原 API 和 Codex 后端仍可显式选择。
 
 ## 配置
 
 首先在终端运行 `agy` 完成登录，通过 `agy models` 获取当前账号可用的模型 slug。最低实测版本为 **1.2.16**；更早版本未验证，后端依赖 stream-json stdin、自定义 Markdown Agent、`--json-schema` 及 conversation 恢复协议。
 
-下面可以只启用其中所需角色。Director 是否运行仍由项目原有功能配置决定。
+下面是显式将所有角色切至 Antigravity 的可选配置（Corrector 默认仍为 Codex app-server）。v11 的后台与 Drama 事实更新由 Planner 处理；新增事件、伏笔与回收创作由独立 Event Designer 处理，通过 NEKOS_EVENT_DESIGNER_BACKEND 选择 antigravity 或 gemini，不跟随 Writer 后端。
 
 ```dotenv
 NEKOS_ANTIGRAVITY_BIN=agy
@@ -14,14 +14,14 @@ NEKOS_WRITER_BACKEND=antigravity
 NEKOS_WRITER_MODEL=gemini-3.8-flash-low
 NEKOS_WRITER_REASONING_EFFORT=low
 NEKOS_CORRECTOR_BACKEND=antigravity
-NEKOS_CORRECTOR_MODEL=gemini-3.8-flash-low
-NEKOS_CORRECTOR_REASONING_EFFORT=low
-NEKOS_ACTIVITY_PLANNER_BACKEND=antigravity
-NEKOS_ACTIVITY_PLANNER_MODEL=gemini-3.8-flash-low
-NEKOS_ACTIVITY_PLANNER_REASONING_EFFORT=low
-NEKOS_DIRECTOR_BACKEND=antigravity
-NEKOS_DIRECTOR_MODEL=gemini-3.8-flash-low
-NEKOS_DIRECTOR_REASONING_EFFORT=low
+NEKOS_CORRECTOR_MODEL=gemini-3.8-flash-medium
+NEKOS_CORRECTOR_REASONING_EFFORT=medium
+NEKOS_PLANNER_BACKEND=antigravity
+NEKOS_PLANNER_MODEL=gemini-3.8-flash-medium
+NEKOS_PLANNER_REASONING_EFFORT=medium
+NEKOS_EVENT_DESIGNER_BACKEND=antigravity
+NEKOS_EVENT_DESIGNER_MODEL=gemini-3.8-flash-low
+NEKOS_EVENT_DESIGNER_REASONING_EFFORT=low
 ```
 
 也支持对应的 CLI 参数，如 `--writer-backend antigravity --writer-model gemini-3.8-flash-low --writer-reasoning-effort low` 和 `--antigravity-bin /absolute/path/to/agy`。model 必须明确给出；effort 接受 `low`、`medium`、`high`、`xhigh`、`max`，是否支持某个组合最终由 CLI 决定。`none` 不作隐式转换。应使用相匹配的模型 effort slug；启动事件的模型不匹配就失败，不作模型替换。现有 Gemini 专用 thinking 开关不会覆盖 Antigravity 的模型/effort 配置。
@@ -58,7 +58,7 @@ CLI 从 1.2.1 起支持 `excludeDefaultComponents: true`，用于关闭默认 pr
 
 ## 会话、提交和计量
 
-Planner、Director、Writer 每次建立新 conversation。Writer 按 Inline 模式携带 NEKOS 提供的文本历史和当前修订输入；保留返回消息供正常历史存储，不使用应用管理的显式缓存或额外 token-count 请求。
+Planner、Writer 和 Event Designer 每次建立新 conversation。Event Designer 的 opening/setups/payoff 不复用 Writer 或审校线程，仍沿用准备缓存、超时和事务边界。Writer 按 Inline 模式携带 NEKOS 提供的文本历史和当前修订输入；保留返回消息供正常历史存储，不使用应用管理的显式缓存或额外 token-count 请求。
 
 Corrector 按 session/lane 复用明确的 conversation ID，同一 lane 串行、不同专项并行；每次生成启动单独 CLI 进程，因此模型和 schema 逐次固定。SQLite 线程记录按后端隔离；已有记录迁移为 `codex-app-server`，切换后端不会把 Codex thread ID 交给 Antigravity，或反向恢复。
 

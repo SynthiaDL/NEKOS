@@ -148,12 +148,6 @@ fn serialize_writer_draft(draft: &TurnDraft) -> String {
     .expect("turn draft is serializable")
 }
 
-pub fn transcript_tail_text(entries: &[TranscriptTurn]) -> String {
-    let mut output = String::new();
-    append_transcript(&mut output, entries);
-    output
-}
-
 fn append_transcript(output: &mut String, entries: &[TranscriptTurn]) {
     if entries.is_empty() {
         output.push_str("\n（无）\n");

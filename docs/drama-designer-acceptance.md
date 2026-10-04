@@ -1,3 +1,5 @@
+> 当前运行时只支持 v11；配置、调用接口与测试入口以 [runtime-architecture.md](runtime-architecture.md) 为准。下文旧版本章节保留为设计演进记录。v11 仅做离线与 mock 接线测试，未运行付费剧情质量验收。
+
 # Drama Designer v1：真实链路验收
 
 日期：2026-09-29。实现说明见 [drama-designer.md](drama-designer.md)。

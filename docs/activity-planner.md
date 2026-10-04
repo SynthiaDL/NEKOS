@@ -1,3 +1,5 @@
+> 历史设计记录：对应运行协议已移除。当前实现见 [runtime-architecture.md](runtime-architecture.md)。
+
 # 持续行动 Planner
 
 > 当前默认已升级为 v8，前景职责见 [Drama Designer](drama-designer.md)。下文焦点候选和单焦点抽样描述的是仍保留的 v7 路径；后台活动、时间与快照机制继续复用。

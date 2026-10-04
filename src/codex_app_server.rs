@@ -1,5 +1,9 @@
+use crate::llm::ConversationContinuation;
+use crate::llm::{StructuredClient, StructuredRequest};
+use crate::role_client::CorrectorOutput;
+use crate::wire_schema::{AuditWire, VerificationWire};
+use std::pin::Pin;
 use std::{
-    collections::HashMap,
     future::Future,
     path::PathBuf,
     process::Stdio,
@@ -11,7 +15,7 @@ use std::{
 };
 
 use schemars::{JsonSchema, schema_for};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -22,14 +26,13 @@ use tokio::{
 
 use crate::{
     Error, Result,
-    model_client::{
-        CorrectorClient, CorrectorContinuation, CorrectorScope, ModelMetrics, ModelOutput,
-    },
+    llm::{ModelMetrics, ModelOutput},
+    role_client::{CorrectorClient, CorrectorScope},
     runtime_types::{AuditResult, Usage, VerificationResult},
     storage::Storage,
 };
 
-const HARD_INPUT_LIMIT: u64 = 256_000;
+use crate::conversation::{economic_period, estimate_clean_tokens, should_rotate};
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
@@ -82,20 +85,6 @@ fn zero_tool_config() -> Value {
             "tool_suggest": false
         }
     })
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-struct AuditWire {
-    requires_revision: bool,
-    review: String,
-    #[serde(default)]
-    elapsed_minutes: Option<u32>,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-struct VerificationWire {
-    passed: bool,
-    review: String,
 }
 
 struct Process {
@@ -288,104 +277,26 @@ async fn write_json_inner(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()
     Ok(())
 }
 
-type LaneKey = (String, String);
-type LaneLocks = Mutex<HashMap<LaneKey, Arc<Mutex<()>>>>;
+use crate::conversation::LaneLocks;
 
-pub struct CodexAppServerClient {
-    storage: Storage,
+pub struct CodexTransport {
     rpc: Arc<Rpc>,
     model: String,
     effort: String,
     cwd: PathBuf,
+}
+pub struct CodexAppServerClient {
+    storage: Storage,
+    transport: CodexTransport,
     lane_locks: LaneLocks,
 }
 
 impl CodexAppServerClient {
-    pub fn new(
-        storage: Storage,
-        binary: String,
-        model: String,
-        effort: String,
-        _instructions: String,
-    ) -> Result<Self> {
-        let cwd = std::env::temp_dir().join(format!("nekos-codex-{}", std::process::id()));
-        std::fs::create_dir_all(&cwd)?;
+    pub fn new(storage: Storage, binary: String, model: String, effort: String) -> Result<Self> {
         Ok(Self {
             storage,
-            rpc: Arc::new(Rpc::new(binary)),
-            model,
-            effort,
-            cwd,
-            lane_locks: Mutex::new(HashMap::new()),
-        })
-    }
-
-    async fn lane_lock(&self, scope: &CorrectorScope) -> Arc<Mutex<()>> {
-        let key = (scope.session_id.clone(), scope.lane.clone());
-        let mut locks = self.lane_locks.lock().await;
-        Arc::clone(locks.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
-    }
-
-    /// A director request has explicit state. Never reuse an audit or previous proposal thread.
-    pub(crate) async fn direct_once(
-        &self,
-        instructions: &str,
-        input: &str,
-    ) -> Result<ModelOutput<crate::sequence::DirectorResult>> {
-        self.direct_structured(instructions, input).await
-    }
-
-    pub(crate) async fn direct_structured<T: DeserializeOwned + JsonSchema>(
-        &self,
-        instructions: &str,
-        input: &str,
-    ) -> Result<ModelOutput<T>> {
-        bounded(
-            "planner call",
-            CALL_TIMEOUT,
-            self.direct_structured_inner(instructions, input),
-        )
-        .await
-    }
-
-    async fn direct_structured_inner<T: DeserializeOwned + JsonSchema>(
-        &self,
-        instructions: &str,
-        input: &str,
-    ) -> Result<ModelOutput<T>> {
-        let started = Instant::now();
-        let result = self.rpc.request("thread/start", json!({
-            "model":self.model,"cwd":self.cwd,"approvalPolicy":"never",
-            "sandbox":"danger-full-access","baseInstructions":instructions,
-            "developerInstructions":"Return only the structured sequence director result. No tools.",
-            "serviceName":"nekos-sequence-director","dynamicTools":[],"environments":[],
-            "selectedCapabilityRoots":[],"runtimeWorkspaceRoots":[],"config":zero_tool_config()
-        })).await?;
-        let thread = find_string(&result, &["thread", "id"])
-            .or_else(|| find_string(&result, &["threadId"]))
-            .ok_or_else(|| Error::AppServer("director thread/start returned no id".into()))?;
-        let mut schema = serde_json::to_value(schema_for!(T))?;
-        crate::activity_planner::specialize_schema(&mut schema, input);
-        crate::model_client::normalize_strict_schema_for_provider(&mut schema);
-        let output = self.run_turn(&thread, input, schema, &self.effort).await;
-        if let Err(error) = self
-            .rpc
-            .request("thread/archive", json!({"threadId":thread}))
-            .await
-        {
-            tracing::warn!(%error, "director thread cleanup failed; thread will not be reused");
-        }
-        let (value, usage, _) = output?;
-        Ok(ModelOutput {
-            value,
-            usage,
-            metrics: ModelMetrics {
-                duration_ms: started.elapsed().as_millis() as u64,
-                request_attempts: 1,
-                retry_wait_ms: 0,
-            },
-            response: None,
-            continuation: None,
+            transport: CodexTransport::new(binary, model, effort)?,
+            lane_locks: LaneLocks::default(),
         })
     }
 
@@ -397,7 +308,7 @@ impl CodexAppServerClient {
         anchored_history: &str,
         shared_input: &str,
         input: &str,
-    ) -> Result<ModelOutput<T>> {
+    ) -> Result<CorrectorOutput<T>> {
         let label = format!("corrector {}", scope.lane);
         bounded(
             &label,
@@ -415,8 +326,8 @@ impl CodexAppServerClient {
         anchored_history: &str,
         shared_input: &str,
         input: &str,
-    ) -> Result<ModelOutput<T>> {
-        let lock = self.lane_lock(&scope).await;
+    ) -> Result<CorrectorOutput<T>> {
+        let lock = self.lane_locks.get(&scope.session_id, &scope.lane).await;
         let _guard = lock.lock().await;
         let started = Instant::now();
         let effort = self.effort_for(&scope).to_owned();
@@ -462,34 +373,18 @@ impl CodexAppServerClient {
         }
         let cold = thread.is_none();
         let mut record = if let Some(record) = thread {
-            self.rpc
-                .request("thread/resume", json!({"threadId": record.thread_id}))
+            self.transport
+                .resume_conversation(&record.thread_id)
                 .await?;
             record
         } else {
             let developer = &scope.developer_instructions;
-            let lane_cwd = self.cwd.join(&fingerprint[..16]);
+            let lane_cwd = self.transport.cwd.join(&fingerprint[..16]);
             std::fs::create_dir_all(&lane_cwd)?;
-            let result = self
-                .rpc
-                .request(
-                    "thread/start",
-                    json!({
-                        "model": self.model, "cwd": lane_cwd, "approvalPolicy": "never",
-                        // This thread has no tools, environments, or capability roots. Avoid
-                        // initializing bubblewrap on hosts where unprivileged user namespaces
-                        // are unavailable; tool-item rejection below remains defense in depth.
-                        "sandbox": "danger-full-access", "baseInstructions": self.base_instructions(&scope),
-                        "developerInstructions": developer, "serviceName": "nekos",
-                        "dynamicTools": [], "environments": [],
-                        "selectedCapabilityRoots": [], "runtimeWorkspaceRoots": [],
-                        "config": zero_tool_config()
-                    }),
-                )
+            let thread_id = self
+                .transport
+                .start_conversation(self.base_instructions(&scope), developer, &lane_cwd)
                 .await?;
-            let thread_id = find_string(&result, &["thread", "id"])
-                .or_else(|| find_string(&result, &["threadId"]))
-                .ok_or_else(|| Error::AppServer("thread/start returned no thread id".into()))?;
             self.storage
                 .replace_corrector_thread(
                     &scope.session_id,
@@ -517,7 +412,7 @@ impl CodexAppServerClient {
                 .canonical_markers_after(&scope.session_id, record.last_synced_turn_id.as_deref())
                 .await?;
             for (_, marker) in &markers {
-                self.inject(&record.thread_id, marker).await?;
+                self.transport.inject(&record.thread_id, marker).await?;
             }
             if let Some((turn_id, _)) = markers.last() {
                 self.storage
@@ -566,12 +461,13 @@ impl CodexAppServerClient {
             )
         };
         let call = self
+            .transport
             .run_turn(&record.thread_id, &body, schema, &effort)
             .await;
         let (value, usage, turn_id) = match call {
             Ok(output) => output,
             Err(error) if matches!(error, Error::AppServer(_)) => {
-                self.rpc.reset().await;
+                self.transport.rpc.reset().await;
                 // The failed turn may already have been appended. Restart once, resume the same
                 // thread, and append a tombstone; never retry against a forked thread.
                 let tombstone = format!(
@@ -579,10 +475,10 @@ impl CodexAppServerClient {
                     scope.attempt_id
                 );
                 let recovered = async {
-                    self.rpc
-                        .request("thread/resume", json!({"threadId":record.thread_id}))
+                    self.transport
+                        .resume_conversation(&record.thread_id)
                         .await?;
-                    self.inject(&record.thread_id, &tombstone).await?;
+                    self.transport.inject(&record.thread_id, &tombstone).await?;
                     self.storage.finish_corrector_sync(record.id, None).await
                 }
                 .await;
@@ -604,11 +500,9 @@ impl CodexAppServerClient {
                 request_attempts: 1,
                 retry_wait_ms: 0,
             },
-            response: None,
-            continuation: Some(CorrectorContinuation {
+            context: Some(ConversationContinuation {
                 thread_id: record.thread_id,
                 turn_id,
-                lane: scope.lane,
             }),
         })
     }
@@ -620,14 +514,14 @@ impl CodexAppServerClient {
 
     fn effort_for<'a>(&'a self, scope: &CorrectorScope) -> &'a str {
         let _ = scope;
-        &self.effort
+        &self.transport.effort
     }
 
     fn fingerprint(&self, scope: &CorrectorScope) -> String {
         let mut hash = Sha256::new();
         for value in [
             scope.config_fingerprint.as_str(),
-            self.model.as_str(),
+            self.transport.model.as_str(),
             self.effort_for(scope),
             self.base_instructions(scope),
             scope.developer_instructions.as_str(),
@@ -652,7 +546,7 @@ impl CodexAppServerClient {
                     .as_deref()
                     .ok_or_else(|| Error::AppServer("commit sync has no turn id".into()))?;
                 let marker = self.storage.canonical_turn_marker(turn_id).await?;
-                self.inject(&record.thread_id, &marker).await?;
+                self.transport.inject(&record.thread_id, &marker).await?;
                 self.storage
                     .finish_corrector_sync(record.id, Some(turn_id))
                     .await
@@ -663,30 +557,236 @@ impl CodexAppServerClient {
                     "[NEKOS_NON_CANONICAL_TOMBSTONE attempt={}] All candidate inputs and model outputs for this attempt are non-canonical. Never use them as story history.",
                     record.pending_attempt_id.as_deref().unwrap_or("unknown")
                 );
-                self.inject(&record.thread_id, &marker).await?;
+                self.transport.inject(&record.thread_id, &marker).await?;
                 self.storage.finish_corrector_sync(record.id, None).await
             }
             _ => Ok(()),
         }
     }
+}
 
-    async fn inject(&self, thread_id: &str, text: &str) -> Result<()> {
-        self.rpc
-            .request(
-                "thread/inject_items",
-                json!({
-                    "threadId": thread_id,
-                    "items": [{
-                        "type":"message", "role":"user",
-                        "content":[{"type":"input_text", "text":text}]
-                    }]
-                }),
+fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
+    find_string(params, &["turnId"]).as_deref() == Some(turn_id)
+        || find_string(params, &["turn", "id"]).as_deref() == Some(turn_id)
+}
+
+fn turn_failure_detail(params: &Value) -> String {
+    let error = params
+        .pointer("/turn/error")
+        .or_else(|| params.get("error"));
+    let Some(error) = error else {
+        return String::new();
+    };
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .or_else(|| error.as_str())
+        .map_or_else(|| error.to_string(), str::to_owned);
+    format!(": {message}")
+}
+
+fn find_string(value: &Value, path: &[&str]) -> Option<String> {
+    path.iter()
+        .try_fold(value, |value, key| value.get(*key))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+fn parse_usage(value: &Value) -> Usage {
+    let get = |key| value.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let output = get("outputTokens");
+    let reasoning = get("reasoningOutputTokens");
+    Usage {
+        input_tokens: get("inputTokens"),
+        cached_input_tokens: get("cachedInputTokens"),
+        cache_write_input_tokens: get("cacheWriteInputTokens"),
+        output_tokens: output,
+        visible_output_tokens: output.saturating_sub(reasoning),
+        reasoning_tokens: reasoning,
+        total_tokens: get("totalTokens"),
+    }
+}
+
+impl CorrectorClient for CodexAppServerClient {
+    fn model_name(&self) -> &str {
+        &self.transport.model
+    }
+    fn backend_name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn serializes_session_attempts(&self) -> bool {
+        true
+    }
+
+    async fn sync_committed_attempt(&self, attempt_id: &str) -> Result<()> {
+        for record in self
+            .storage
+            .corrector_threads_for_attempt(attempt_id)
+            .await?
+        {
+            self.transport
+                .resume_conversation(&record.thread_id)
+                .await?;
+            self.reconcile(&record, attempt_id).await?;
+        }
+        Ok(())
+    }
+
+    async fn audit_scoped(
+        &self,
+        scope: CorrectorScope,
+        a: &str,
+        b: &str,
+        c: &str,
+        d: &str,
+        _: &str,
+    ) -> Result<CorrectorOutput<AuditResult>> {
+        self.structured::<AuditWire>(scope, a, b, c, d)
+            .await
+            .map(|out| ModelOutput {
+                value: out.value.into(),
+                usage: out.usage,
+                metrics: out.metrics,
+                context: out.context,
+            })
+    }
+    async fn verify_scoped(
+        &self,
+        scope: CorrectorScope,
+        a: &str,
+        b: &str,
+        c: &str,
+        d: &str,
+        _: &str,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        self.structured::<VerificationWire>(scope, a, b, c, d)
+            .await
+            .map(|out| ModelOutput {
+                value: out.value.into(),
+                usage: out.usage,
+                metrics: out.metrics,
+                context: out.context,
+            })
+    }
+}
+
+impl CodexTransport {
+    pub fn new(binary: String, model: String, effort: String) -> Result<Self> {
+        let cwd = std::env::temp_dir().join(format!("nekos-codex-{}", std::process::id()));
+        std::fs::create_dir_all(&cwd)?;
+        Ok(Self {
+            rpc: Arc::new(Rpc::new(binary)),
+            model,
+            effort,
+            cwd,
+        })
+    }
+    pub fn model_name(&self) -> &str {
+        &self.model
+    }
+    pub(crate) async fn complete_request(
+        &self,
+        request: &crate::llm::StructuredRequest,
+    ) -> Result<ModelOutput<Value>> {
+        request.options.validate()?;
+        if request.options.max_output_tokens.is_some() {
+            return Err(crate::llm::CallOptions::unsupported(
+                "codex-app-server",
+                "max_output_tokens",
+            ));
+        }
+        if request.options.cache_key.is_some() {
+            return Err(crate::llm::CallOptions::unsupported(
+                "codex-app-server",
+                "cache_key",
+            ));
+        }
+        if request.options.thinking_enabled == Some(false) {
+            return Err(crate::llm::CallOptions::unsupported(
+                "codex-app-server",
+                "thinking_enabled=false",
+            ));
+        }
+        bounded(
+            &format!("structured call {}", request.name),
+            CALL_TIMEOUT,
+            self.complete_request_inner(request),
+        )
+        .await
+    }
+    async fn complete_request_inner(
+        &self,
+        request: &crate::llm::StructuredRequest,
+    ) -> Result<ModelOutput<Value>> {
+        let instructions = &request.instructions;
+        let input = request.input.text();
+        let started = Instant::now();
+        let developer = format!(
+            "Return only the structured result. No tools.\n{}",
+            request.developer_instructions
+        );
+        let thread = self
+            .start_conversation(instructions, &developer, &self.cwd)
+            .await?;
+        let mut schema = request.schema.clone();
+        crate::model_client::normalize_strict_schema_for_provider(&mut schema);
+        let output = self
+            .run_turn(
+                &thread,
+                &input,
+                schema,
+                request
+                    .options
+                    .reasoning_effort
+                    .as_deref()
+                    .unwrap_or(&self.effort),
             )
+            .await;
+        if let Err(error) = self.archive_conversation(&thread).await {
+            tracing::warn!(%error, "structured thread cleanup failed; thread will not be reused");
+        }
+        let (value, usage, _) = output?;
+        Ok(ModelOutput {
+            value,
+            usage,
+            metrics: ModelMetrics {
+                duration_ms: started.elapsed().as_millis() as u64,
+                request_attempts: 1,
+                retry_wait_ms: 0,
+            },
+            context: (),
+        })
+    }
+    /// Native session lifecycle; canonical story synchronization belongs to the consumer.
+    pub(crate) async fn start_conversation(
+        &self,
+        instructions: &str,
+        developer: &str,
+        cwd: &std::path::Path,
+    ) -> Result<String> {
+        let result=self.rpc.request("thread/start",json!({
+            "model":self.model,"cwd":cwd,"approvalPolicy":"never",
+            "sandbox":"danger-full-access","baseInstructions":instructions,"developerInstructions":developer,
+            "serviceName":"nekos","dynamicTools":[],"environments":[],
+            "selectedCapabilityRoots":[],"runtimeWorkspaceRoots":[],"config":zero_tool_config()
+        })).await?;
+        find_string(&result, &["thread", "id"])
+            .or_else(|| find_string(&result, &["threadId"]))
+            .ok_or_else(|| Error::AppServer("thread/start returned no thread id".into()))
+    }
+    pub(crate) async fn resume_conversation(&self, id: &str) -> Result<()> {
+        self.rpc
+            .request("thread/resume", json!({"threadId":id}))
             .await
             .map(|_| ())
     }
-
-    async fn run_turn<T: DeserializeOwned>(
+    pub(crate) async fn archive_conversation(&self, id: &str) -> Result<()> {
+        self.rpc
+            .request("thread/archive", json!({"threadId":id}))
+            .await
+            .map(|_| ())
+    }
+    pub(crate) async fn run_turn<T: DeserializeOwned>(
         &self,
         thread_id: &str,
         text: &str,
@@ -721,7 +821,6 @@ impl CodexAppServerClient {
         }
         result
     }
-
     async fn read_turn<T: DeserializeOwned>(
         mut events: broadcast::Receiver<Value>,
         thread_id: &str,
@@ -823,192 +922,42 @@ impl CodexAppServerClient {
             }
         }
     }
-}
-
-fn estimate_clean_tokens(record: &crate::runtime_types::CorrectorThread, chars: u64) -> u64 {
-    record.cold_seed_tokens.saturating_mul(chars) / record.seed_input_chars.max(1)
-}
-
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
-fn economic_period(record: &crate::runtime_types::CorrectorThread, chars: u64) -> Option<u64> {
-    let g = record.ewma_growth_tokens;
-    if record.seed_input_chars == 0 || record.cold_seed_tokens == 0 || g == 0 {
-        return None;
-    }
-    let c = estimate_clean_tokens(record, chars);
-    // U ~= g: use physical prompt growth, not cache misses (eviction is not growth).
-    // Minimize A/L + B*(L-1), with A=.9*(C-U), B=.1*g/2.
-    let a = 0.9 * c.saturating_sub(g) as f64;
-    let b = 0.05 * g as f64;
-    let low = ((a / b).sqrt().floor() as u64).max(2);
-    let high = low.saturating_add(1);
-    let cost = |l: u64| a / l as f64 + b * (l - 1) as f64;
-    Some(if cost(high) < cost(low) { high } else { low })
-}
-
-pub(crate) fn should_rotate(record: &crate::runtime_types::CorrectorThread, clean_chars: u64) -> bool {
-    if record
-        .last_input_tokens
-        .saturating_add(if record.ewma_growth_tokens > 0 {
-            record.ewma_growth_tokens
-        } else {
-            record.ewma_new_tokens.min(8192)
-        })
-        >= HARD_INPUT_LIMIT
-    {
-        return true;
-    }
-    if record.last_input_tokens > 0 && record.seed_input_chars == 0 {
-        return true;
-    }
-    economic_period(record, clean_chars).is_some_and(|period| record.usage_calls >= period)
-}
-
-fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
-    find_string(params, &["turnId"]).as_deref() == Some(turn_id)
-        || find_string(params, &["turn", "id"]).as_deref() == Some(turn_id)
-}
-
-fn turn_failure_detail(params: &Value) -> String {
-    let error = params
-        .pointer("/turn/error")
-        .or_else(|| params.get("error"));
-    let Some(error) = error else {
-        return String::new();
-    };
-    let message = error
-        .get("message")
-        .and_then(Value::as_str)
-        .or_else(|| error.as_str())
-        .map_or_else(|| error.to_string(), str::to_owned);
-    format!(": {message}")
-}
-
-fn find_string(value: &Value, path: &[&str]) -> Option<String> {
-    path.iter()
-        .try_fold(value, |value, key| value.get(*key))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-}
-
-fn parse_usage(value: &Value) -> Usage {
-    let get = |key| value.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let output = get("outputTokens");
-    let reasoning = get("reasoningOutputTokens");
-    Usage {
-        input_tokens: get("inputTokens"),
-        cached_input_tokens: get("cachedInputTokens"),
-        cache_write_input_tokens: get("cacheWriteInputTokens"),
-        output_tokens: output,
-        visible_output_tokens: output.saturating_sub(reasoning),
-        reasoning_tokens: reasoning,
-        total_tokens: get("totalTokens"),
+    pub(crate) async fn inject(&self, thread_id: &str, text: &str) -> Result<()> {
+        self.rpc
+            .request(
+                "thread/inject_items",
+                json!({
+                    "threadId": thread_id,
+                    "items": [{
+                        "type":"message", "role":"user",
+                        "content":[{"type":"input_text", "text":text}]
+                    }]
+                }),
+            )
+            .await
+            .map(|_| ())
     }
 }
 
-impl CorrectorClient for CodexAppServerClient {
+impl StructuredClient for CodexTransport {
     fn model_name(&self) -> &str {
-        &self.model
+        self.model_name()
     }
     fn backend_name(&self) -> &'static str {
         "codex-app-server"
     }
-    fn serializes_session_attempts(&self) -> bool {
-        true
-    }
-
-    async fn sync_committed_attempt(&self, attempt_id: &str) -> Result<()> {
-        for record in self
-            .storage
-            .corrector_threads_for_attempt(attempt_id)
-            .await?
-        {
-            self.rpc
-                .request("thread/resume", json!({"threadId":record.thread_id}))
-                .await?;
-            self.reconcile(&record, attempt_id).await?;
-        }
-        Ok(())
-    }
-
-    fn audit(
-        &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-    ) -> impl Future<Output = Result<ModelOutput<AuditResult>>> + Send {
-        std::future::ready(Err(Error::AppServer(
-            "Codex backend requires scoped requests".into(),
-        )))
-    }
-    fn verify(
-        &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-    ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send {
-        std::future::ready(Err(Error::AppServer(
-            "Codex backend requires scoped requests".into(),
-        )))
-    }
-    async fn audit_scoped(
-        &self,
-        scope: CorrectorScope,
-        a: &str,
-        b: &str,
-        c: &str,
-        d: &str,
-        _: &str,
-    ) -> Result<ModelOutput<AuditResult>> {
-        self.structured::<AuditWire>(scope, a, b, c, d)
-            .await
-            .map(|out| ModelOutput {
-                value: AuditResult {
-                    requires_revision: out.value.requires_revision,
-                    review: out.value.review,
-                    elapsed_minutes: out.value.elapsed_minutes,
-                },
-                usage: out.usage,
-                metrics: out.metrics,
-                response: None,
-                continuation: out.continuation,
-            })
-    }
-    async fn verify_scoped(
-        &self,
-        scope: CorrectorScope,
-        a: &str,
-        b: &str,
-        c: &str,
-        d: &str,
-        _: &str,
-    ) -> Result<ModelOutput<VerificationResult>> {
-        self.structured::<VerificationWire>(scope, a, b, c, d)
-            .await
-            .map(|out| ModelOutput {
-                value: VerificationResult {
-                    passed: out.value.passed,
-                    review: out.value.review,
-                },
-                usage: out.usage,
-                metrics: out.metrics,
-                response: None,
-                continuation: out.continuation,
-            })
+    fn complete<'a>(
+        &'a self,
+        r: &'a StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+        Box::pin(self.complete_request(r))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CodexAppServerClient, bounded};
+    use super::{CodexTransport, bounded};
+    use crate::conversation::HARD_INPUT_LIMIT;
     use serde_json::{Value, json};
     use std::time::Duration;
     use tokio::sync::broadcast;
@@ -1042,7 +991,7 @@ mod tests {
     async fn completed_message_does_not_require_usage_notification() {
         for usage in [false, true] {
             let (_tx, rx) = event_channel(true, usage, true);
-            let (value, _, id) = CodexAppServerClient::read_turn::<Value>(
+            let (value, _, id) = CodexTransport::read_turn::<Value>(
                 rx,
                 "thread",
                 "t",
@@ -1060,7 +1009,7 @@ mod tests {
     async fn missing_completion_or_body_times_out_instead_of_succeeding() {
         for (completed, message) in [(false, true), (true, false), (false, false)] {
             let (_tx, rx) = event_channel(completed, false, message);
-            let result = CodexAppServerClient::read_turn::<Value>(
+            let result = CodexTransport::read_turn::<Value>(
                 rx,
                 "thread",
                 "t",
@@ -1079,7 +1028,7 @@ mod tests {
             tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"other","status":"completed"}}})).unwrap();
         }
         assert!(matches!(
-            CodexAppServerClient::read_turn::<Value>(
+            CodexTransport::read_turn::<Value>(
                 rx,
                 "thread",
                 "t",
@@ -1097,7 +1046,7 @@ mod tests {
         tx.send(json!({"method":"turn/completed","params":{"turn":{"id":"t","status":"failed"}}}))
             .unwrap();
         assert!(matches!(
-            CodexAppServerClient::read_turn::<Value>(
+            CodexTransport::read_turn::<Value>(
                 rx,
                 "thread",
                 "t",
@@ -1108,9 +1057,7 @@ mod tests {
             Err(crate::Error::Incomplete(_))
         ));
     }
-    use super::{
-        HARD_INPUT_LIMIT, app_server_command, should_rotate, turn_failure_detail, zero_tool_config,
-    };
+    use super::{app_server_command, should_rotate, turn_failure_detail, zero_tool_config};
     use crate::{
         model_client::normalize_strict_schema_for_provider, runtime_types::CorrectorThread,
     };

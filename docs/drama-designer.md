@@ -1,3 +1,5 @@
+> 当前运行时只支持 v11；展现规格、实际事件、伏笔回收、配置与隔离实验入口以 [runtime-architecture.md](runtime-architecture.md) 为准。下文 v10 及更早章节仅为设计演进记录，不描述当前运行路径。
+
 # Drama Designer / 人设介入 Planner
 
 ## 当前默认：v10 独立 Drama + Background Activity Planner
@@ -108,7 +110,7 @@ v9 状态存在活动快照的 `drama_v2`，v8 的 `drama` 保留兼容读取。
 
 ## 配置和抽样
 
-`prompts/drama-facets.json` 包含 28 个角色专属方向和 3 个共享方向。每项有 id、适用人物、description、共享指南 source 和 boundary。目录不是整段剧情，也不随机改变关系事实、称呼或基础声音。共享方向仍由具体人物执行；时雨的物种边界始终有效。
+`prompts/drama-facets.json` 包含 35 个角色专属方向和 3 个共享方向。每项有 id、适用人物、description，以及可选的特定 boundary；通用约束由完整共享指南与运行协议提供。目录不是整段剧情，也不随机改变关系事实、称呼或基础声音。共享方向仍由具体人物执行；时雨的物种边界始终有效。
 
 默认参数：
 

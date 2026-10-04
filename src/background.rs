@@ -1,8 +1,8 @@
 //! Sparse background authorship. No checkpoint simulation or foreground activity registry.
 use crate::{
     Error, Result,
-    activities::timestamp,
     drama::{AppearanceBatch, InterventionAssessment},
+    world::timestamp,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

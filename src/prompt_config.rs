@@ -7,15 +7,15 @@ use crate::{Error, Result};
 #[derive(Debug, Clone)]
 pub struct PromptConfig {
     pub drama_designer: Option<crate::drama::DramaConfig>,
-    pub director: Option<DirectorPrompt>,
+    pub planner: Option<PlannerPrompt>,
     pub writer: WriterPrompt,
     pub corrector: CorrectorPrompt,
 }
 
 #[derive(Debug, Clone)]
-pub struct DirectorPrompt {
+pub struct PlannerPrompt {
     pub instructions: String,
-    pub activity_catalog: Option<crate::activities::ActivityCatalog>,
+    pub characters: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -51,12 +51,14 @@ struct RawPromptConfig {
     shared_instructions_file: PathBuf,
     writer: RawWriterPrompt,
     corrector: RawCorrectorPrompt,
-    director: Option<RawDirectorPrompt>,
+    planner: Option<RawPlannerPrompt>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawDrama {
+    event_designer: crate::drama_events::DesignerConfig,
+    event_instructions_file: Option<PathBuf>,
     intervention: Option<crate::drama::InterventionConfig>,
     enabled: bool,
     catalog_file: PathBuf,
@@ -64,7 +66,6 @@ struct RawDrama {
     minute_cap: f64,
     minutes_per_pressure: f64,
     probability_divisor: Option<f64>,
-    max_probability: Option<f64>,
     history_window: usize,
     cast_weights: [u32; 3],
 }
@@ -72,6 +73,8 @@ struct RawDrama {
 impl Default for RawDrama {
     fn default() -> Self {
         Self {
+            event_designer: crate::drama_events::DesignerConfig::default(),
+            event_instructions_file: None,
             intervention: None,
             enabled: true,
             catalog_file: PathBuf::new(),
@@ -79,7 +82,6 @@ impl Default for RawDrama {
             minute_cap: 30.0,
             minutes_per_pressure: 5.0,
             probability_divisor: None,
-            max_probability: None,
             history_window: 8,
             cast_weights: [1, 2, 1],
         }
@@ -88,11 +90,11 @@ impl Default for RawDrama {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawDirectorPrompt {
+struct RawPlannerPrompt {
     #[serde(default = "default_true")]
     enabled: bool,
     instructions_file: PathBuf,
-    activity_catalog_file: Option<PathBuf>,
+    characters: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -138,9 +140,9 @@ impl PromptConfig {
     pub fn load(path: &Path) -> Result<Self> {
         let source = std::fs::read_to_string(path)?;
         let raw: RawPromptConfig = toml::from_str(&source)?;
-        if !matches!(raw.version, 5..=10) || (raw.version == 5 && raw.director.is_some()) {
+        if raw.version != 11 {
             return Err(Error::InvalidPromptConfig(format!(
-                "unsupported version {}; expected 5 (without director), 6 (legacy sequence), 7 (activities), 8 (drama designer), 9 (interventions), or 10 (background + independent drama)",
+                "unsupported version {}; only v11 is supported",
                 raw.version
             )));
         }
@@ -161,86 +163,68 @@ impl PromptConfig {
             sliding_window_turns: raw.corrector.sliding_window_turns,
             verification: raw.corrector.verification,
         };
-        let director = raw
-            .director
-            .filter(|d| d.enabled)
-            .map(|d| {
-                if (raw.version >= 7) != d.activity_catalog_file.is_some() {
+        let planner = raw
+            .planner
+            .filter(|p| p.enabled)
+            .map(|p| {
+                let unique: std::collections::BTreeSet<_> = p.characters.iter().collect();
+                if unique.is_empty()
+                    || unique.len() != p.characters.len()
+                    || unique.iter().any(|c| c.trim().is_empty())
+                {
                     return Err(Error::InvalidPromptConfig(
-                        "v7-v10 require activity_catalog_file; older versions must omit it".into(),
+                        "planner.characters requires unique nonempty names".into(),
                     ));
                 }
-                Ok::<_, Error>(DirectorPrompt {
-                    instructions: combine(&shared, &read_prompt(base, &d.instructions_file)?),
-                    activity_catalog: d
-                        .activity_catalog_file
-                        .map(|p| crate::activities::ActivityCatalog::load(&base.join(p)))
-                        .transpose()?,
+                Ok(PlannerPrompt {
+                    instructions: combine(&shared, &read_prompt(base, &p.instructions_file)?),
+                    characters: p.characters,
                 })
             })
             .transpose()?;
-        if (raw.version >= 8) != raw.drama_designer.is_some() {
+        let drama_designer = raw
+            .drama_designer
+            .map(|d| -> Result<_> {
+                let planner = planner.as_ref().ok_or_else(|| {
+                    Error::InvalidPromptConfig("drama_designer requires planner".into())
+                })?;
+                let config = crate::drama::DramaConfig {
+                    event_designer: crate::drama_events::DesignerConfig {
+                        instructions: combine(
+                            &shared,
+                            &match &d.event_instructions_file {
+                                Some(path) => read_prompt(base, path)?,
+                                None => d.event_designer.instructions.clone(),
+                            },
+                        ),
+                        ..d.event_designer
+                    },
+                    intervention: d.intervention.unwrap_or_default(),
+                    enabled: d.enabled,
+                    facets: serde_json::from_str(&read_prompt(base, &d.catalog_file)?)?,
+                    turn_pressure: d.turn_pressure,
+                    minute_cap: d.minute_cap,
+                    minutes_per_pressure: d.minutes_per_pressure,
+                    probability_divisor: d.probability_divisor.unwrap_or(12.0),
+                    history_window: d.history_window,
+                    cast_weights: d.cast_weights,
+                };
+                config.validate(&planner.characters)?;
+                Ok(config)
+            })
+            .transpose()?;
+        if planner.is_some() && drama_designer.is_none() {
             return Err(Error::InvalidPromptConfig(
-                "v8-v10 require drama_designer; legacy versions must omit it".into(),
+                "v11 planner requires drama_designer (use enabled=false to disable drama)".into(),
             ));
         }
-        let drama_designer =
-            raw.drama_designer
-                .map(|d| -> Result<_> {
-                    let catalog = director
-                        .as_ref()
-                        .and_then(|d| d.activity_catalog.as_ref())
-                        .ok_or_else(|| {
-                            Error::InvalidPromptConfig(
-                                "drama_designer requires activity planner".into(),
-                            )
-                        })?;
-                    let facets = serde_json::from_str(&read_prompt(base, &d.catalog_file)?)?;
-                    let config =
-                        crate::drama::DramaConfig {
-                            intervention: if raw.version >= 9 {
-                                let mut v = d.intervention.unwrap_or_default();
-                                if raw.version == 10 {
-                                    v.diversity.get_or_insert_with(Default::default);
-                                } else if v.diversity.is_some() {
-                                    return Err(Error::InvalidPromptConfig(
-                                        "diversity/background requires v10".into(),
-                                    ));
-                                }
-                                Some(v)
-                            } else if d.intervention.is_some() {
-                                return Err(Error::InvalidPromptConfig(
-                                    "intervention requires v9".into(),
-                                ));
-                            } else {
-                                None
-                            },
-                            enabled: d.enabled,
-                            facets,
-                            turn_pressure: d.turn_pressure,
-                            minute_cap: d.minute_cap,
-                            minutes_per_pressure: d.minutes_per_pressure,
-                            probability_divisor: d
-                                .probability_divisor
-                                .unwrap_or(if raw.version >= 9 { 12.0 } else { 10.0 }),
-                            max_probability: d.max_probability.unwrap_or(if raw.version >= 9 {
-                                1.0
-                            } else {
-                                0.8
-                            }),
-                            history_window: d.history_window,
-                            cast_weights: d.cast_weights,
-                        };
-                    config.validate(&catalog.characters)?;
-                    Ok(config)
-                })
-                .transpose()?;
         if drama_designer.is_some() {
             corrector.instructions.push_str("\n\nDrama 组合只是假设性的创作方向，不是世界事实、玩家承诺或人设响应义务。不为兑现侧面而创造事故、强迫误解、恢复被修掉的失真或补写未选人物的戏份。只按实际正文、历史和完整人设审校。Writer 合理改变自主活动时，以实际终稿为准，不因缺少后台抽签否认已发生的行动。");
+            corrector.instructions.push_str("\n事件 opening、optional_setups、payoff_opening 均为创作提议，不是已经发生的事实。伏笔的 future_direction 不是保证发生的结果。正文未落实或因真实冲突放弃这些提议时，不要求恢复；方向槽位退出不取消已发生事件、愿望或承诺。只有终稿证据支持的事件和已建立细节才用于事实连续性核查。");
         }
         let config = Self {
             drama_designer,
-            director,
+            planner,
             writer,
             corrector,
         };
@@ -308,16 +292,14 @@ pub fn render_player_character(instructions: &str, player_character: &str) -> St
 
 #[cfg(test)]
 mod tests {
-    use super::PromptConfig;
-    use std::path::Path;
-
+    use super::*;
     #[test]
-    fn bundled_config_has_six_audits() {
+    fn shared_character_guide_reaches_every_role() {
         let config = PromptConfig::load(Path::new("prompts.toml")).unwrap();
         assert_eq!(config.corrector.audits.len(), 6);
         assert!(
             config
-                .director
+                .planner
                 .as_ref()
                 .unwrap()
                 .instructions
@@ -326,45 +308,14 @@ mod tests {
         assert!(config.writer.instructions.contains("Appraisal priors"));
         assert!(config.corrector.instructions.contains("Appraisal priors"));
     }
-
-    #[test]
-    fn legacy_v5_config_keeps_director_disabled() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = std::env::current_dir().unwrap();
-        let source = std::fs::read_to_string("prompts-v8.toml").unwrap();
-        let source = source.replacen("version = 8", "version = 5", 1);
-        let start = source.find("[director]").unwrap();
-        let end = source.find("[writer]").unwrap();
-        let source = format!("{}{}", &source[..start], &source[end..]);
-        let source = source.replace("\"prompts/", &format!("\"{}/prompts/", root.display()));
-        let path = temp.path().join("prompts.toml");
-        std::fs::write(&path, source).unwrap();
-        assert!(PromptConfig::load(&path).unwrap().director.is_none());
-    }
     #[test]
     fn player_control_placeholders_are_rendered() {
-        let rendered = super::render_player_character(
-            "{{PLAYER_CHARACTER}} 是主控；不创建 {{PLAYER_CHARACTER}}：发言块。",
-            "枫",
-        );
-        assert_eq!(rendered, "枫 是主控；不创建 枫：发言块。");
-        assert!(!rendered.contains("PLAYER_CHARACTER"));
-    }
-
-    #[test]
-    fn version_four_is_rejected() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("prompts.toml");
-        std::fs::write(
-            &path,
-            "version = 4\nshared_instructions_file = 'shared.md'\n\n[writer]\ninstructions_file = 'writer.md'\n\n[corrector]\ninstructions_file = 'corrector.md'\naudits = []\nverification = 'verify'\n",
-        )
-        .unwrap();
-        assert!(
-            PromptConfig::load(&path)
-                .unwrap_err()
-                .to_string()
-                .contains("expected 5")
+        assert_eq!(
+            render_player_character(
+                "{{PLAYER_CHARACTER}} 是主控；不创建 {{PLAYER_CHARACTER}}：发言块。",
+                "枫"
+            ),
+            "枫 是主控；不创建 枫：发言块。"
         );
     }
 }

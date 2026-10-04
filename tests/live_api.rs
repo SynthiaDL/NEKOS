@@ -1,19 +1,18 @@
 use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
-    model_client::{CorrectorClient, GeminiWriterClient, OpenAiCorrectorClient},
     orchestrator::Orchestrator,
     prompt_config::PromptConfig,
+    role_client::{CorrectorClient, GeminiWriterClient, OpenAiCorrectorClient},
     storage::Storage,
 };
 
-fn live_corrector(prompts: &PromptConfig) -> OpenAiCorrectorClient {
+fn live_corrector(_prompts: &PromptConfig) -> OpenAiCorrectorClient {
     OpenAiCorrectorClient::new(
         required("OPENAI_API_KEY"),
         &env::var("NEKOS_OPENAI_API_BASE").unwrap_or_else(|_| "https://api.openai.com/v1".into()),
         required("NEKOS_CORRECTOR_MODEL"),
         3,
-        prompts.corrector.instructions.clone(),
         env::var("NEKOS_CORRECTOR_REASONING_EFFORT").unwrap_or_else(|_| "medium".into()),
     )
     .unwrap()
@@ -32,7 +31,7 @@ async fn live_corrector_writer_turn() {
     ))
     .unwrap();
     // This existing eval is the director-free baseline.
-    prompts.director = None;
+    prompts.planner = None;
     let bind_address = env::var("NEKOS_GEMINI_BIND_ADDRESS")
         .ok()
         .map(|value| value.parse::<IpAddr>())
@@ -113,7 +112,20 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
     let cache_key = "nekos-live-unified-corrector-schema-v1";
 
     let audit = corrector
-        .audit(
+        .audit_scoped(
+            nekos::role_client::CorrectorScope {
+                session_id: "live".into(),
+                attempt_id: "live".into(),
+                request_id: "live".into(),
+                lane: "audit:continuity_reality".into(),
+                parent_turn_id: None,
+                context_revision: 0,
+                config_fingerprint: "live".into(),
+                full_context: true,
+                authoritative_turn_ids: vec![],
+                base_instructions: "audit".into(),
+                developer_instructions: String::new(),
+            },
             "共享且足够长的审查上下文。",
             "已经提交的历史。",
             "本轮 Writer 候选。",
@@ -125,7 +137,20 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
     assert!(audit.value.requires_revision);
 
     let verification = corrector
-        .verify(
+        .verify_scoped(
+            nekos::role_client::CorrectorScope {
+                session_id: "live".into(),
+                attempt_id: "live".into(),
+                request_id: "live".into(),
+                lane: "verify".into(),
+                parent_turn_id: None,
+                context_revision: 0,
+                config_fingerprint: "live".into(),
+                full_context: true,
+                authoritative_turn_ids: vec![],
+                base_instructions: "verify".into(),
+                developer_instructions: String::new(),
+            },
             "共享且足够长的审查上下文。",
             "已经提交的历史。",
             "本轮 Writer 候选。",

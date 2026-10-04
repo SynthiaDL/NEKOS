@@ -1,3 +1,5 @@
+> 历史设计记录：对应运行协议已移除。当前实现见 [runtime-architecture.md](runtime-architecture.md)。
+
 # Sequence Director
 
 > 历史 v6 实现说明。当前默认配置已切换为 v7 持续行动 Planner，参见 [持续行动 Planner](activity-planner.md)。旧 sequence 快照不转换为持续行动；新建 session 后使用新机制。

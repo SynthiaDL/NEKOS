@@ -7,11 +7,11 @@ use nekos::{
     Result,
     antigravity::AntigravityClient,
     codex_app_server::CodexAppServerClient,
-    model_client::{
-        GeminiWriterClient, OpenAiCorrectorClient, OpenRouterWriterClient, WriterClient,
-    },
     orchestrator::Orchestrator,
     prompt_config::PromptConfig,
+    role_client::{
+        GeminiWriterClient, OpenAiCorrectorClient, OpenRouterWriterClient, WriterClient,
+    },
     storage::Storage,
 };
 use tracing_subscriber::EnvFilter;
@@ -24,7 +24,7 @@ enum CorrectorBackend {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
-enum DirectorBackend {
+enum PlannerBackend {
     Antigravity,
     Gemini,
     Openai,
@@ -39,47 +39,32 @@ enum WriterBackend {
     Openrouter,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum EventDesignerBackend {
+    Antigravity,
+    Gemini,
+}
+
 #[derive(Debug, Parser)]
 #[command(version, about)]
 struct Args {
     #[arg(
         long,
-        env = "NEKOS_ACTIVITY_PLANNER_BACKEND",
+        env = "NEKOS_PLANNER_BACKEND",
         value_enum,
-        default_value = "codex-app-server"
+        default_value = "antigravity"
     )]
-    activity_planner_backend: DirectorBackend,
+    planner_backend: PlannerBackend,
     #[arg(
         long,
-        env = "NEKOS_ACTIVITY_PLANNER_MODEL",
-        default_value = "gpt-6-sol"
+        env = "NEKOS_PLANNER_MODEL",
+        default_value = "gemini-3.8-flash-medium"
     )]
-    activity_planner_model: String,
-    #[arg(
-        long,
-        env = "NEKOS_ACTIVITY_PLANNER_REASONING_EFFORT",
-        default_value = "medium"
-    )]
-    activity_planner_reasoning_effort: String,
-    #[arg(long, env = "NEKOS_ACTIVITY_PLANNER_THINKING_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
-    activity_planner_thinking_enabled: bool,
-    #[arg(
-        long,
-        env = "NEKOS_DIRECTOR_BACKEND",
-        value_enum,
-        default_value = "openrouter"
-    )]
-    director_backend: DirectorBackend,
-    #[arg(
-        long,
-        env = "NEKOS_DIRECTOR_MODEL",
-        default_value = "deepseek/deepseek-v4.1-flash"
-    )]
-    director_model: String,
-    #[arg(long, env = "NEKOS_DIRECTOR_REASONING_EFFORT", default_value = "none")]
-    director_reasoning_effort: String,
-    #[arg(long, env = "NEKOS_DIRECTOR_THINKING_ENABLED", default_value_t = true, action = clap::ArgAction::Set)]
-    director_thinking_enabled: bool,
+    planner_model: String,
+    #[arg(long, env = "NEKOS_PLANNER_REASONING_EFFORT", default_value = "medium")]
+    planner_reasoning_effort: String,
+    #[arg(long, env = "NEKOS_PLANNER_THINKING_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
+    planner_thinking_enabled: bool,
     #[arg(long, env = "NEKOS_PROMPT_CONFIG", default_value = "prompts.toml")]
     prompt_config: PathBuf,
     #[arg(long, env = "NEKOS_DATABASE", default_value = ".nekos/nekos.sqlite3")]
@@ -109,14 +94,14 @@ struct Args {
         long,
         env = "NEKOS_WRITER_BACKEND",
         value_enum,
-        default_value = "gemini"
+        default_value = "antigravity"
     )]
     writer_backend: WriterBackend,
     #[arg(
         long,
         env = "NEKOS_CORRECTOR_BACKEND",
         value_enum,
-        default_value = "openai"
+        default_value = "codex-app-server"
     )]
     corrector_backend: CorrectorBackend,
     #[arg(long, env = "NEKOS_CODEX_BIN", default_value = "codex")]
@@ -149,11 +134,34 @@ struct Args {
     openrouter_provider: String,
     #[arg(long, env = "NEKOS_WRITER_OPENROUTER_PROVIDER", default_value = "")]
     writer_openrouter_provider: String,
-    #[arg(long, env = "NEKOS_WRITER_MODEL", default_value = "gemini-3.8-flash")]
+    #[arg(
+        long,
+        env = "NEKOS_WRITER_MODEL",
+        default_value = "gemini-3.8-flash-low"
+    )]
     writer_model: String,
-    #[arg(long, env = "NEKOS_WRITER_REASONING_EFFORT", default_value = "none")]
+    #[arg(
+        long,
+        env = "NEKOS_EVENT_DESIGNER_BACKEND",
+        value_enum,
+        default_value = "antigravity"
+    )]
+    event_designer_backend: EventDesignerBackend,
+    #[arg(
+        long,
+        env = "NEKOS_EVENT_DESIGNER_MODEL",
+        default_value = "gemini-3.8-flash-low"
+    )]
+    event_designer_model: String,
+    #[arg(
+        long,
+        env = "NEKOS_EVENT_DESIGNER_REASONING_EFFORT",
+        default_value = "low"
+    )]
+    event_designer_reasoning_effort: String,
+    #[arg(long, env = "NEKOS_WRITER_REASONING_EFFORT", default_value = "low")]
     writer_reasoning_effort: String,
-    #[arg(long, env = "NEKOS_CORRECTOR_MODEL", default_value = "")]
+    #[arg(long, env = "NEKOS_CORRECTOR_MODEL", default_value = "gpt-6.1-sol")]
     corrector_model: String,
     #[arg(
         long,
@@ -181,21 +189,16 @@ async fn main() -> Result<()> {
         .init();
     let args = Args::parse();
     let prompts = PromptConfig::load(&args.prompt_config)?;
-    let activity_enabled = prompts
-        .director
-        .as_ref()
-        .is_some_and(|d| d.activity_catalog.is_some());
-    let legacy_director_enabled = prompts.director.is_some() && !activity_enabled;
-    if matches!(args.writer_backend, WriterBackend::Gemini)
-        || (legacy_director_enabled && matches!(args.director_backend, DirectorBackend::Gemini))
-        || (activity_enabled && matches!(args.activity_planner_backend, DirectorBackend::Gemini))
-    {
+    let planner_enabled = prompts.planner.is_some();
+    if needs_gemini_key(
+        &args,
+        planner_enabled,
+        prompts.drama_designer.as_ref().is_some_and(|c| c.enabled),
+    ) {
         require_runtime_setting("GEMINI_API_KEY", &args.gemini_api_key)?;
     }
     if matches!(args.writer_backend, WriterBackend::Openrouter)
-        || (legacy_director_enabled && matches!(args.director_backend, DirectorBackend::Openrouter))
-        || (activity_enabled
-            && matches!(args.activity_planner_backend, DirectorBackend::Openrouter))
+        || (planner_enabled && matches!(args.planner_backend, PlannerBackend::Openrouter))
     {
         require_runtime_setting("OPENROUTER_API_KEY", &args.openrouter_api_key)?;
     }
@@ -205,15 +208,11 @@ async fn main() -> Result<()> {
             writer_openrouter_provider(&args),
         )?;
     }
-    if (legacy_director_enabled && matches!(args.director_backend, DirectorBackend::Openrouter))
-        || (activity_enabled
-            && matches!(args.activity_planner_backend, DirectorBackend::Openrouter))
-    {
+    if planner_enabled && matches!(args.planner_backend, PlannerBackend::Openrouter) {
         require_runtime_setting("NEKOS_OPENROUTER_PROVIDER", &args.openrouter_provider)?;
     }
     if matches!(args.corrector_backend, CorrectorBackend::Openai)
-        || (legacy_director_enabled && matches!(args.director_backend, DirectorBackend::Openai))
-        || (activity_enabled && matches!(args.activity_planner_backend, DirectorBackend::Openai))
+        || (planner_enabled && matches!(args.planner_backend, PlannerBackend::Openai))
     {
         require_runtime_setting("OPENAI_API_KEY", &args.openai_api_key)?;
     }
@@ -227,15 +226,9 @@ async fn main() -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let storage = Storage::open(&args.database).await?;
-    let director = if legacy_director_enabled {
-        require_runtime_setting("NEKOS_DIRECTOR_MODEL", &args.director_model)?;
-        Some(build_director(&args, &storage)?)
-    } else {
-        None
-    };
-    let activity_planner = if activity_enabled {
-        require_runtime_setting("NEKOS_ACTIVITY_PLANNER_MODEL", &args.activity_planner_model)?;
-        Some(build_activity_planner(&args, &storage)?)
+    let planner = if planner_enabled {
+        require_runtime_setting("NEKOS_PLANNER_MODEL", &args.planner_model)?;
+        Some(build_planner(&args)?)
     } else {
         None
     };
@@ -247,15 +240,7 @@ async fn main() -> Result<()> {
                 args.writer_model.clone(),
                 args.writer_reasoning_effort.clone(),
             )?;
-            Box::pin(run_with_writer(
-                args,
-                storage,
-                director,
-                activity_planner,
-                prompts,
-                writer,
-            ))
-            .await
+            Box::pin(run_with_writer(args, storage, planner, prompts, writer)).await
         }
         WriterBackend::Gemini => {
             let writer = GeminiWriterClient::new_with_network(
@@ -266,15 +251,7 @@ async fn main() -> Result<()> {
                 args.gemini_proxy.as_deref(),
                 args.gemini_bind_address,
             )?;
-            Box::pin(run_with_writer(
-                args,
-                storage,
-                director,
-                activity_planner,
-                prompts,
-                writer,
-            ))
-            .await
+            Box::pin(run_with_writer(args, storage, planner, prompts, writer)).await
         }
         WriterBackend::Openrouter => {
             let provider = writer_openrouter_provider(&args).to_owned();
@@ -286,15 +263,7 @@ async fn main() -> Result<()> {
                 args.writer_reasoning_effort.clone(),
                 args.max_attempts,
             )?;
-            Box::pin(run_with_writer(
-                args,
-                storage,
-                director,
-                activity_planner,
-                prompts,
-                writer,
-            ))
-            .await
+            Box::pin(run_with_writer(args, storage, planner, prompts, writer)).await
         }
     }
 }
@@ -302,11 +271,17 @@ async fn main() -> Result<()> {
 async fn run_with_writer<W: WriterClient>(
     args: Args,
     storage: Storage,
-    director: Option<Arc<dyn nekos::sequence::SequenceDirectorClient>>,
-    activity_planner: Option<Arc<dyn nekos::activity_planner::ActivityPlannerClient>>,
+    planner: Option<Arc<dyn nekos::llm::StructuredClient>>,
     prompts: PromptConfig,
     writer: W,
 ) -> Result<()> {
+    let event_designer: Option<Arc<dyn nekos::llm::StructuredClient>> =
+        if prompts.drama_designer.as_ref().is_some_and(|c| c.enabled) {
+            require_runtime_setting("NEKOS_EVENT_DESIGNER_MODEL", &args.event_designer_model)?;
+            Some(build_event_designer(&args)?)
+        } else {
+            None
+        };
     match args.corrector_backend {
         CorrectorBackend::Antigravity => {
             let corrector = AntigravityClient::new(
@@ -316,11 +291,11 @@ async fn run_with_writer<W: WriterClient>(
                 args.corrector_reasoning_effort.clone(),
             )?;
             let mut runtime = Orchestrator::new(storage, writer, corrector, prompts);
-            if let Some(director) = director {
-                runtime = runtime.with_director(director);
+            if let Some(planner) = planner {
+                runtime = runtime.with_planner(planner);
             }
-            if let Some(activity_planner) = activity_planner {
-                runtime = runtime.with_activity_planner(activity_planner);
+            if let Some(client) = event_designer {
+                runtime = runtime.with_event_designer(client);
             }
             repl::run(&runtime, &args.character_canon, &args.player_character).await
         }
@@ -330,15 +305,14 @@ async fn run_with_writer<W: WriterClient>(
                 &args.openai_api_base,
                 args.corrector_model,
                 args.max_attempts,
-                prompts.corrector.instructions.clone(),
                 args.corrector_reasoning_effort,
             )?;
             let mut runtime = Orchestrator::new(storage, writer, corrector, prompts);
-            if let Some(director) = director {
-                runtime = runtime.with_director(director);
+            if let Some(planner) = planner {
+                runtime = runtime.with_planner(planner);
             }
-            if let Some(activity_planner) = activity_planner {
-                runtime = runtime.with_activity_planner(activity_planner);
+            if let Some(client) = event_designer {
+                runtime = runtime.with_event_designer(client);
             }
             repl::run(&runtime, &args.character_canon, &args.player_character).await
         }
@@ -348,110 +322,75 @@ async fn run_with_writer<W: WriterClient>(
                 args.codex_bin,
                 args.corrector_model,
                 args.corrector_reasoning_effort,
-                prompts.corrector.instructions.clone(),
             )?;
             let mut runtime = Orchestrator::new(storage, writer, corrector, prompts);
-            if let Some(director) = director {
-                runtime = runtime.with_director(director);
+            if let Some(planner) = planner {
+                runtime = runtime.with_planner(planner);
             }
-            if let Some(activity_planner) = activity_planner {
-                runtime = runtime.with_activity_planner(activity_planner);
+            if let Some(client) = event_designer {
+                runtime = runtime.with_event_designer(client);
             }
             repl::run(&runtime, &args.character_canon, &args.player_character).await
         }
     }
 }
 
-fn build_director(
-    args: &Args,
-    storage: &Storage,
-) -> Result<Arc<dyn nekos::sequence::SequenceDirectorClient>> {
-    Ok(match args.director_backend {
-        DirectorBackend::Antigravity => Arc::new(AntigravityClient::new(
-            storage.clone(),
+fn build_planner(args: &Args) -> Result<Arc<dyn nekos::llm::StructuredClient>> {
+    Ok(match args.planner_backend {
+        PlannerBackend::Antigravity => Arc::new(nekos::antigravity::AntigravityTransport::new(
             args.antigravity_bin.clone(),
-            args.director_model.clone(),
-            args.director_reasoning_effort.clone(),
+            args.planner_model.clone(),
+            args.planner_reasoning_effort.clone(),
         )?),
-        DirectorBackend::Gemini => Arc::new(nekos::sequence::GeminiDirector {
-            client: gemini_client(args, &args.director_model)?,
-            thinking_enabled: args.director_thinking_enabled,
-        }),
-        DirectorBackend::Openai => Arc::new(OpenAiCorrectorClient::new(
+        PlannerBackend::Gemini => Arc::new(
+            gemini_client(args, &args.planner_model)?.with_thinking(args.planner_thinking_enabled),
+        ),
+        PlannerBackend::Openai => Arc::new(nekos::model_client::OpenAiClient::new(
             args.openai_api_key.clone(),
             &args.openai_api_base,
-            args.director_model.clone(),
+            args.planner_model.clone(),
             args.max_attempts,
-            String::new(),
-            args.director_reasoning_effort.clone(),
+            args.planner_reasoning_effort.clone(),
         )?),
-        DirectorBackend::Openrouter => Arc::new(
-            OpenAiCorrectorClient::new(
-                args.openrouter_api_key.clone(),
-                &args.openrouter_api_base,
-                args.director_model.clone(),
-                args.max_attempts,
-                String::new(),
-                args.director_reasoning_effort.clone(),
-            )?
-            .with_openrouter_provider(args.openrouter_provider.clone())?,
-        ),
-        DirectorBackend::CodexAppServer => Arc::new(CodexAppServerClient::new(
-            storage.clone(),
+        PlannerBackend::Openrouter => Arc::new(nekos::model_client::OpenRouterClient::new(
+            args.openrouter_api_key.clone(),
+            &args.openrouter_api_base,
+            args.planner_model.clone(),
+            args.openrouter_provider.clone(),
+            args.planner_reasoning_effort.clone(),
+            args.max_attempts,
+        )?),
+        PlannerBackend::CodexAppServer => Arc::new(nekos::codex_app_server::CodexTransport::new(
             args.codex_bin.clone(),
-            args.director_model.clone(),
-            args.director_reasoning_effort.clone(),
-            String::new(),
+            args.planner_model.clone(),
+            args.planner_reasoning_effort.clone(),
         )?),
     })
 }
 
-fn build_activity_planner(
-    args: &Args,
-    storage: &Storage,
-) -> Result<Arc<dyn nekos::activity_planner::ActivityPlannerClient>> {
-    Ok(match args.activity_planner_backend {
-        DirectorBackend::Antigravity => Arc::new(AntigravityClient::new(
-            storage.clone(),
-            args.antigravity_bin.clone(),
-            args.activity_planner_model.clone(),
-            args.activity_planner_reasoning_effort.clone(),
-        )?),
-        DirectorBackend::Gemini => Arc::new(nekos::sequence::GeminiDirector {
-            client: gemini_client(args, &args.activity_planner_model)?,
-            thinking_enabled: args.activity_planner_thinking_enabled,
-        }),
-        DirectorBackend::Openai => Arc::new(OpenAiCorrectorClient::new(
-            args.openai_api_key.clone(),
-            &args.openai_api_base,
-            args.activity_planner_model.clone(),
-            args.max_attempts,
-            String::new(),
-            args.activity_planner_reasoning_effort.clone(),
-        )?),
-        DirectorBackend::Openrouter => Arc::new(
-            OpenAiCorrectorClient::new(
-                args.openrouter_api_key.clone(),
-                &args.openrouter_api_base,
-                args.activity_planner_model.clone(),
-                args.max_attempts,
-                String::new(),
-                args.activity_planner_reasoning_effort.clone(),
-            )?
-            .with_openrouter_provider(args.openrouter_provider.clone())?,
-        ),
-        DirectorBackend::CodexAppServer => Arc::new(CodexAppServerClient::new(
-            storage.clone(),
-            args.codex_bin.clone(),
-            args.activity_planner_model.clone(),
-            args.activity_planner_reasoning_effort.clone(),
-            String::new(),
-        )?),
+fn build_event_designer(args: &Args) -> Result<Arc<dyn nekos::llm::StructuredClient>> {
+    Ok(match args.event_designer_backend {
+        EventDesignerBackend::Antigravity => {
+            Arc::new(nekos::antigravity::AntigravityTransport::new(
+                args.antigravity_bin.clone(),
+                args.event_designer_model.clone(),
+                args.event_designer_reasoning_effort.clone(),
+            )?)
+        }
+        EventDesignerBackend::Gemini => {
+            Arc::new(gemini_client(args, &args.event_designer_model)?.with_thinking(true))
+        }
     })
 }
 
-fn gemini_client(args: &Args, model: &str) -> Result<GeminiWriterClient> {
-    GeminiWriterClient::new_with_network(
+fn needs_gemini_key(args: &Args, planner_enabled: bool, drama_enabled: bool) -> bool {
+    matches!(args.writer_backend, WriterBackend::Gemini)
+        || (planner_enabled && matches!(args.planner_backend, PlannerBackend::Gemini))
+        || (drama_enabled && matches!(args.event_designer_backend, EventDesignerBackend::Gemini))
+}
+
+fn gemini_client(args: &Args, model: &str) -> Result<nekos::model_client::GeminiClient> {
+    nekos::model_client::GeminiClient::new_with_network(
         args.gemini_api_key.clone(),
         &args.gemini_api_base,
         model,
@@ -480,83 +419,49 @@ fn require_runtime_setting(name: &str, value: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-mod config_tests {
+mod tests {
     use super::*;
-
     #[test]
-    fn antigravity_is_available_for_all_roles() {
-        let args = Args::try_parse_from([
-            "nekos",
-            "--writer-backend",
-            "antigravity",
-            "--corrector-backend",
-            "antigravity",
-            "--director-backend",
-            "antigravity",
-            "--activity-planner-backend",
-            "antigravity",
-            "--antigravity-bin",
-            "/tmp/agy",
-        ])
-        .unwrap();
+    fn planner_defaults_and_backend_choices() {
+        let args = Args::try_parse_from(["nekos"]).unwrap();
+        assert!(matches!(args.planner_backend, PlannerBackend::Antigravity));
+        assert_eq!(args.planner_model, "gemini-3.8-flash-medium");
         assert!(matches!(args.writer_backend, WriterBackend::Antigravity));
         assert!(matches!(
             args.corrector_backend,
-            CorrectorBackend::Antigravity
+            CorrectorBackend::CodexAppServer
         ));
+        assert_eq!(args.corrector_model, "gpt-6.1-sol");
+        assert_eq!(args.corrector_reasoning_effort, "medium");
         assert!(matches!(
-            args.director_backend,
-            DirectorBackend::Antigravity
+            args.event_designer_backend,
+            EventDesignerBackend::Antigravity
         ));
-        assert!(matches!(
-            args.activity_planner_backend,
-            DirectorBackend::Antigravity
-        ));
-        assert_eq!(args.antigravity_bin, "/tmp/agy");
+        assert_eq!(args.writer_reasoning_effort, "low");
+        assert_eq!(args.event_designer_reasoning_effort, "low");
+        assert!(Args::try_parse_from(["nekos", "--director-backend", "gemini"]).is_err());
+        assert!(Args::try_parse_from(["nekos", "--planner-backend", "antigravity"]).is_ok());
     }
-
     #[test]
-    fn cli_defaults_to_gemini_writer_and_sol_activity_planner() {
+    fn event_designer_backend_selection_and_credentials_are_independent() {
         let args = Args::try_parse_from(["nekos"]).unwrap();
-        assert!(matches!(args.writer_backend, WriterBackend::Gemini));
-        assert!(matches!(args.director_backend, DirectorBackend::Openrouter));
-        assert!(matches!(
-            args.activity_planner_backend,
-            DirectorBackend::CodexAppServer
-        ));
-        assert_eq!(args.activity_planner_model, "gpt-6-sol");
-        assert!(!args.activity_planner_thinking_enabled);
-        assert_eq!(args.writer_model, "gemini-3.8-flash");
-        assert_eq!(args.director_model, "deepseek/deepseek-v4.1-flash");
-        assert_eq!(args.writer_reasoning_effort, "none");
-        assert_eq!(args.director_reasoning_effort, "none");
-        assert_eq!(args.openrouter_provider, "io-net");
-        assert_eq!(writer_openrouter_provider(&args), "io-net");
-    }
-
-    #[test]
-    fn cli_accepts_gemini_and_custom_openrouter_settings() {
-        let gemini = Args::try_parse_from(["nekos", "--writer-backend", "gemini"]).unwrap();
-        assert!(matches!(gemini.writer_backend, WriterBackend::Gemini));
-        let custom = Args::try_parse_from([
+        assert!(!needs_gemini_key(&args, true, true));
+        let client = build_event_designer(&args).unwrap();
+        assert_eq!(client.backend_name(), "antigravity");
+        assert_eq!(client.model_name(), "gemini-3.8-flash-low");
+        let args = Args::try_parse_from([
             "nekos",
-            "--openrouter-provider",
-            "OtherProvider",
-            "--openrouter-api-base",
-            "http://localhost:8080/v1",
-            "--writer-openrouter-provider",
-            "anthropic",
+            "--event-designer-backend",
+            "gemini",
+            "--event-designer-model",
+            "gemini-3.8-flash",
         ])
         .unwrap();
-        assert_eq!(custom.openrouter_provider, "OtherProvider");
-        assert_eq!(custom.openrouter_api_base, "http://localhost:8080/v1");
-        assert_eq!(writer_openrouter_provider(&custom), "anthropic");
-    }
-
-    #[test]
-    fn required_runtime_settings_reject_empty_values() {
-        assert!(require_runtime_setting("OPENROUTER_API_KEY", "").is_err());
-        assert!(require_runtime_setting("OPENROUTER_API_KEY", "  ").is_err());
-        assert!(require_runtime_setting("OPENROUTER_API_KEY", "secret").is_ok());
+        assert!(needs_gemini_key(&args, true, true));
+        assert!(!needs_gemini_key(&args, true, false));
+        assert_eq!(
+            build_event_designer(&args).unwrap().backend_name(),
+            "gemini"
+        );
     }
 }

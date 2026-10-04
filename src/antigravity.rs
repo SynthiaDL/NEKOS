@@ -1,19 +1,23 @@
-//! Subscription-backed, headless Antigravity inference. `finish` is the only
-//! enabled tool: it carries the JSON result, without workspace operations.
+use crate::llm::ConversationContinuation;
+use crate::llm::{StructuredClient, StructuredRequest};
+use crate::role_client::CorrectorOutput;
+use crate::role_client::WriterOutput;
+use std::pin::Pin;
+// Subscription-backed, headless Antigravity inference. `finish` is the only
+// enabled tool: it carries the JSON result, without workspace operations.
+use crate::wire_schema::{AuditWire, VerificationWire};
 use crate::{
     Error, Result,
-    model_client::{
-        CacheOutput, CorrectorClient, CorrectorContinuation, CorrectorScope, ModelMetrics,
-        ModelOutput, WriterCacheMode, WriterClient,
-    },
+    llm::ModelContent,
+    llm::{ModelMetrics, ModelOutput},
+    role_client::{CorrectorClient, CorrectorScope, WriterClient},
     runtime_types::{
-        AuditResult, TurnDraft, Usage, VerificationResult, WriterContent, WriterResult,
-        WriterResultWithOptions,
+        AuditResult, TurnDraft, Usage, VerificationResult, WriterResult, WriterResultWithOptions,
     },
     storage::Storage,
 };
 use schemars::{JsonSchema, schema_for};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,13 +26,11 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    sync::Mutex,
 };
 
 const BACKEND: &str = "antigravity";
@@ -36,29 +38,17 @@ const AGENT: &str = "nekos-inference";
 const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
-type LaneLocks = Mutex<HashMap<(String, String), Arc<Mutex<()>>>>;
+use crate::conversation::LaneLocks;
 
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct AuditWire {
-    requires_revision: bool,
-    review: String,
-    #[serde(default)]
-    elapsed_minutes: Option<u32>,
-}
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct VerificationWire {
-    passed: bool,
-    review: String,
-}
-
-pub struct AntigravityClient {
-    storage: Storage,
+pub struct AntigravityTransport {
     binary: String,
     model: String,
     effort: String,
     root: PathBuf,
+}
+pub struct AntigravityClient {
+    storage: Storage,
+    transport: AntigravityTransport,
     lane_locks: LaneLocks,
 }
 
@@ -70,13 +60,416 @@ struct Lane<'a> {
     clean_chars: u64,
 }
 
-struct Generated<T> {
-    output: ModelOutput<T>,
-    conversation_id: String,
+pub(crate) struct Generated<T> {
+    pub(crate) output: ModelOutput<T>,
+    pub(crate) conversation_id: String,
 }
 
 impl AntigravityClient {
     pub fn new(storage: Storage, binary: String, model: String, effort: String) -> Result<Self> {
+        Ok(Self {
+            storage,
+            transport: AntigravityTransport::new(binary, model, effort)?,
+            lane_locks: LaneLocks::default(),
+        })
+    }
+
+    fn fingerprint(&self, scope: &CorrectorScope) -> String {
+        let mut hash = Sha256::new();
+        for s in [
+            &scope.session_id,
+            &scope.lane,
+            &scope.config_fingerprint,
+            &self.transport.model,
+            &self.transport.effort,
+            &scope.base_instructions,
+            &scope.developer_instructions,
+            "antigravity-exclude-default-components-finish-only-v2",
+        ] {
+            hash.update(s.as_bytes());
+            hash.update([0]);
+        }
+        format!("{:x}", hash.finalize())
+    }
+
+    async fn write_structured<T: DeserializeOwned + JsonSchema>(
+        &self,
+        instructions: &str,
+        input: &str,
+    ) -> Result<ModelOutput<T>> {
+        let request = crate::llm::StructuredRequest {
+            options: crate::llm::CallOptions::default(),
+            developer_instructions: String::new(),
+            name: "writer".into(),
+            instructions: instructions.into(),
+            input: input.into(),
+            schema: serde_json::to_value(schema_for!(T))?,
+        };
+        request.decode(self.transport.complete_request(&request).await?)
+    }
+
+    async fn scoped<T: DeserializeOwned + JsonSchema>(
+        &self,
+        scope: CorrectorScope,
+        prefix: &str,
+        history: &str,
+        shared: &str,
+        input: &str,
+    ) -> Result<CorrectorOutput<T>> {
+        tokio::time::timeout(
+            CALL_TIMEOUT,
+            self.scoped_inner(scope, prefix, history, shared, input),
+        )
+        .await
+        .map_err(|_| Error::RequestTimeout("Antigravity scoped call after 180 seconds".into()))?
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn scoped_inner<T: DeserializeOwned + JsonSchema>(
+        &self,
+        scope: CorrectorScope,
+        prefix: &str,
+        history: &str,
+        shared: &str,
+        input: &str,
+    ) -> Result<CorrectorOutput<T>> {
+        let lock = self.lane_locks.get(&scope.session_id, &scope.lane).await;
+        let _guard = lock.lock().await;
+        let fingerprint = self.fingerprint(&scope);
+        let mut schema = serde_json::to_value(schema_for!(T))?;
+        crate::wire_schema::specialize_audit(&mut schema, &scope.lane);
+        crate::model_client::normalize_strict_schema_for_provider(&mut schema);
+        let instructions = format!(
+            "{}\n\n{}",
+            scope.base_instructions, scope.developer_instructions
+        );
+        let clean_chars = [
+            &instructions,
+            prefix,
+            history,
+            shared,
+            input,
+            &serde_json::to_string(&schema)?,
+        ]
+        .iter()
+        .map(|s| s.chars().count() as u64)
+        .sum();
+        let mut record = self
+            .storage
+            .active_corrector_thread_for_backend(&scope.session_id, &scope.lane, BACKEND)
+            .await?;
+        if let Some(r) = &record
+            && (r.fingerprint != fingerprint
+                || r.state == "in_flight"
+                || crate::conversation::should_rotate(r, clean_chars)
+                || r.state == "pending"
+                    && r.pending_attempt_id.as_deref() != Some(&scope.attempt_id))
+        {
+            self.storage.invalidate_corrector_thread(r.id).await?;
+            record = None;
+        }
+        let mut sync = String::new();
+        let mut synced_through = scope.parent_turn_id.clone();
+        if let Some(r) = &record {
+            if r.state == "needs_invalidation" {
+                let _ = writeln!(
+                    sync,
+                    "[NEKOS_NON_CANONICAL_TOMBSTONE attempt={}] All inputs and outputs of that attempt are non-canonical. Never use them as story history.",
+                    r.pending_attempt_id.as_deref().unwrap_or("unknown")
+                );
+            }
+            let markers = self
+                .storage
+                .canonical_markers_after(&scope.session_id, r.last_synced_turn_id.as_deref())
+                .await?;
+            for (_, marker) in &markers {
+                sync.push_str(marker);
+                sync.push('\n');
+            }
+            synced_through = markers
+                .last()
+                .map(|(id, _)| id.clone())
+                .or_else(|| r.last_synced_turn_id.clone());
+        }
+        let authority = scope.authoritative_turn_ids.join(", ");
+        let head = format!(
+            "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nFor this call, only these canonical turn ids are authoritative: {authority}. Ignore older turns outside this set in sliding-window lanes.\n",
+            scope.request_id,
+            scope.attempt_id,
+            scope.lane,
+            scope.parent_turn_id.as_deref().unwrap_or("none"),
+            scope.context_revision
+        );
+        let body = if record.is_none() {
+            format!("{head}\n{prefix}\n\n{history}\n\n{shared}\n\n{input}")
+        } else {
+            let tail = shared.rfind("## 当前时间").map_or(shared, |i| &shared[i..]);
+            format!("{sync}\n{head}\n{tail}\n\n{input}")
+        };
+        let cwd = self.transport.root.join(&fingerprint);
+        let lane = Lane {
+            scope: &scope,
+            fingerprint: &fingerprint,
+            existing: record,
+            synced_through,
+            clean_chars,
+        };
+        let generated = match self
+            .generate_scoped(&cwd, &instructions, &body, schema.clone(), lane)
+            .await
+        {
+            Err(Error::AntigravityConversationMissing(_)) => {
+                tracing::warn!(lane = %scope.lane, "missing Antigravity conversation; rebuilding from authoritative NEKOS context");
+                let body = format!("{head}\n{prefix}\n\n{history}\n\n{shared}\n\n{input}");
+                let lane = Lane {
+                    scope: &scope,
+                    fingerprint: &fingerprint,
+                    existing: None,
+                    synced_through: scope.parent_turn_id.clone(),
+                    clean_chars,
+                };
+                let mut generated = self
+                    .generate_scoped(&cwd, &instructions, &body, schema, lane)
+                    .await?;
+                generated.output.metrics.request_attempts = 2;
+                generated
+            }
+            other => other?,
+        };
+        tracing::debug!(conversation = %generated.conversation_id, lane = %scope.lane, "Antigravity scoped call completed");
+        let continuation = ConversationContinuation {
+            thread_id: generated.conversation_id,
+            turn_id: uuid::Uuid::now_v7().to_string(),
+        };
+        Ok(generated.output.with_context(Some(continuation)))
+    }
+}
+
+fn missing_conversation(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("conversation")
+        && (message.contains("not found") || message.contains("does not exist"))
+}
+
+fn parse_usage(v: &Value) -> Usage {
+    for field in [
+        "input_tokens",
+        "cache_read_tokens",
+        "output_tokens",
+        "thinking_tokens",
+        "total_tokens",
+    ] {
+        if v.get(field).and_then(Value::as_u64).is_none() {
+            tracing::warn!(
+                field,
+                "agy omitted a usage counter; keeping zero for that field"
+            );
+        }
+    }
+
+    let get = |key| v.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let cached = get("cache_read_tokens");
+    let output = get("output_tokens");
+    let reasoning = get("thinking_tokens");
+    Usage {
+        input_tokens: get("input_tokens").saturating_add(cached),
+        cached_input_tokens: cached,
+        cache_write_input_tokens: get("cache_write_tokens"),
+        output_tokens: output,
+        visible_output_tokens: output.saturating_sub(reasoning),
+        reasoning_tokens: reasoning,
+        total_tokens: get("total_tokens").saturating_add(cached),
+    }
+}
+
+// Do not rely solely on the CLI's finish schema enforcement.
+fn validate_schema(value: &Value, schema: &Value) -> Result<()> {
+    jsonschema::validate(schema, value)
+        .map_err(|e| Error::InvalidModelOutput(format!("Antigravity schema mismatch: {e}")))
+}
+
+impl CorrectorClient for AntigravityClient {
+    fn model_name(&self) -> &str {
+        &self.transport.model
+    }
+    fn backend_name(&self) -> &'static str {
+        BACKEND
+    }
+    fn serializes_session_attempts(&self) -> bool {
+        true
+    }
+    // Commit/invalidation states and last_synced_turn_id stay durable in SQLite.
+    // Their markers are consumed by the next call, without a billed sync turn.
+    fn sync_committed_attempt(&self, _: &str) -> impl Future<Output = Result<()>> + Send {
+        std::future::ready(Ok(()))
+    }
+
+    async fn audit_scoped(
+        &self,
+        scope: CorrectorScope,
+        a: &str,
+        b: &str,
+        c: &str,
+        d: &str,
+        _: &str,
+    ) -> Result<CorrectorOutput<AuditResult>> {
+        self.scoped::<AuditWire>(scope, a, b, c, d)
+            .await
+            .map(|r| r.map(Into::into))
+    }
+    async fn verify_scoped(
+        &self,
+        scope: CorrectorScope,
+        a: &str,
+        b: &str,
+        c: &str,
+        d: &str,
+        _: &str,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        self.scoped::<VerificationWire>(scope, a, b, c, d)
+            .await
+            .map(|r| r.map(Into::into))
+    }
+}
+impl WriterClient for AntigravityClient {
+    fn model_name(&self) -> &str {
+        &self.transport.model
+    }
+    fn backend_name(&self) -> &'static str {
+        BACKEND
+    }
+
+    async fn write(
+        &self,
+        instructions: &str,
+        history: &[ModelContent],
+        input: &str,
+        _: Option<&str>,
+        options: bool,
+        _: bool,
+    ) -> Result<WriterOutput<TurnDraft>> {
+        let mut body = String::new();
+        for message in history {
+            let texts: Vec<_> = message
+                .parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect();
+            if texts.len() != message.parts.len() {
+                return Err(Error::InvalidModelOutput(
+                    "Antigravity Writer only supports text history".into(),
+                ));
+            }
+            let _ = writeln!(
+                body,
+                "[NEKOS_HISTORY role={}]\n{}",
+                message.role,
+                texts.join("\n")
+            );
+        }
+        body.push_str("[NEKOS_CURRENT_INPUT]\n");
+        body.push_str(input);
+        let result = if options {
+            self.write_structured::<WriterResultWithOptions>(instructions, &body)
+                .await?
+                .map(Into::into)
+        } else {
+            self.write_structured::<WriterResult>(instructions, &body)
+                .await?
+                .map(Into::into)
+        };
+        let response = ModelContent::model_text(serde_json::to_string(&result.value)?);
+        Ok(result.with_context(Some(response)))
+    }
+}
+
+struct PersistedLane<'a> {
+    storage: &'a Storage,
+    lane: &'a Lane<'a>,
+    record_id: tokio::sync::Mutex<Option<i64>>,
+}
+impl crate::conversation::ConversationHooks for PersistedLane<'_> {
+    async fn initialized(&self, id: &str) -> Result<()> {
+        let mut record_id = self.record_id.lock().await;
+        if record_id.is_none() {
+            let l = self.lane;
+            let r = self
+                .storage
+                .replace_corrector_thread_for_backend(
+                    &l.scope.session_id,
+                    &l.scope.lane,
+                    id,
+                    l.fingerprint,
+                    l.scope.full_context,
+                    BACKEND,
+                )
+                .await?;
+            *record_id = Some(r.id);
+        }
+        self.storage
+            .begin_corrector_call(record_id.unwrap(), &self.lane.scope.attempt_id)
+            .await
+    }
+    async fn failed(&self) -> Result<()> {
+        if let Some(id) = *self.record_id.lock().await {
+            self.storage.invalidate_corrector_thread(id).await?;
+        }
+        Ok(())
+    }
+}
+impl AntigravityClient {
+    async fn generate_scoped<T: DeserializeOwned>(
+        &self,
+        cwd: &Path,
+        instructions: &str,
+        input: &str,
+        schema: Value,
+        lane: Lane<'_>,
+    ) -> Result<Generated<T>> {
+        let observer = PersistedLane {
+            storage: &self.storage,
+            lane: &lane,
+            record_id: tokio::sync::Mutex::new(lane.existing.as_ref().map(|r| r.id)),
+        };
+        let generated = self
+            .transport
+            .generate(
+                cwd,
+                instructions,
+                input,
+                schema,
+                lane.existing.as_ref().map(|r| r.thread_id.as_str()),
+                Some(&observer),
+                &self.transport.effort,
+            )
+            .await?;
+        let id = observer.record_id.lock().await.unwrap();
+        self.storage
+            .finish_corrector_call(id, &lane.scope.attempt_id, lane.synced_through.as_deref())
+            .await?;
+        self.storage
+            .update_corrector_usage(
+                id,
+                &generated.output.usage,
+                lane.existing.is_none(),
+                lane.clean_chars,
+            )
+            .await?;
+        Ok(generated)
+    }
+}
+
+fn validate_effort(effort: &str) -> Result<()> {
+    if matches!(effort, "low" | "medium" | "high" | "xhigh" | "max") {
+        Ok(())
+    } else {
+        Err(Error::InvalidCallOptions(format!(
+            "unsupported Antigravity effort {effort:?}"
+        )))
+    }
+}
+impl AntigravityTransport {
+    pub fn new(binary: String, model: String, effort: String) -> Result<Self> {
         if model.trim().is_empty() {
             return Err(Error::InvalidPromptConfig(
                 "Antigravity requires an explicit model slug (agy models)".into(),
@@ -94,33 +487,15 @@ impl AntigravityClient {
             "Antigravity CLI default prompt sections and tools are excluded; only finish is enabled. Runtime context and post-invocation hooks may remain. init.tools does not reflect the agent's active tools."
         );
         Ok(Self {
-            storage,
             binary,
             model,
             effort,
             root,
-            lane_locks: Mutex::new(HashMap::new()),
         })
     }
-
-    fn fingerprint(&self, scope: &CorrectorScope) -> String {
-        let mut hash = Sha256::new();
-        for s in [
-            &scope.session_id,
-            &scope.lane,
-            &scope.config_fingerprint,
-            &self.model,
-            &self.effort,
-            &scope.base_instructions,
-            &scope.developer_instructions,
-            "antigravity-exclude-default-components-finish-only-v2",
-        ] {
-            hash.update(s.as_bytes());
-            hash.update([0]);
-        }
-        format!("{:x}", hash.finalize())
+    pub fn model_name(&self) -> &str {
+        &self.model
     }
-
     fn prepare_agent(cwd: &Path, instructions: &str) -> Result<()> {
         let dir = cwd.join(".agents/agents");
         std::fs::create_dir_all(&dir)?;
@@ -132,15 +507,16 @@ impl AntigravityClient {
         )?;
         Ok(())
     }
-
-    #[allow(clippy::too_many_lines)]
-    async fn generate<T: DeserializeOwned>(
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub(crate) async fn generate<T: DeserializeOwned, H: crate::conversation::ConversationHooks>(
         &self,
         cwd: &Path,
         instructions: &str,
         input: &str,
         schema: Value,
-        mut lane: Option<Lane<'_>>,
+        conversation: Option<&str>,
+        hooks: Option<&H>,
+        effort: &str,
     ) -> Result<Generated<T>> {
         Self::prepare_agent(cwd, instructions)?;
         let started = Instant::now();
@@ -158,7 +534,7 @@ impl AntigravityClient {
                 "--model",
                 &self.model,
                 "--effort",
-                &self.effort,
+                effort,
                 "--print-timeout",
                 "120s",
                 "--json-schema",
@@ -170,8 +546,8 @@ impl AntigravityClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        if let Some(record) = lane.as_ref().and_then(|l| l.existing.as_ref()) {
-            command.arg("--conversation").arg(&record.thread_id);
+        if let Some(id) = conversation {
+            command.arg("--conversation").arg(id);
         }
         let mut child = command.spawn()?;
         let mut stdin = Some(
@@ -213,10 +589,6 @@ impl AntigravityClient {
         let mut initialized = false;
         let mut conversation_id = String::new();
         let mut step_usage = HashMap::<u64, Usage>::new();
-        let mut record_id = lane
-            .as_ref()
-            .and_then(|l| l.existing.as_ref())
-            .map(|r| r.id);
         let read = async {
             while let Some(line) = lines.next_line().await? {
                 let event: Value = serde_json::from_str(&line)
@@ -247,30 +619,13 @@ impl AntigravityClient {
                             ));
                         }
                         // Advertised tools do not reflect Markdown agent capabilities (1.2.16).
-                        if let Some(l) = lane.as_mut() {
-                            if let Some(r) = &l.existing {
-                                if conversation_id != r.thread_id {
-                                    return Err(Error::Antigravity(
-                                        "resumed a different conversation".into(),
-                                    ));
-                                }
-                            } else {
-                                let r = self
-                                    .storage
-                                    .replace_corrector_thread_for_backend(
-                                        &l.scope.session_id,
-                                        &l.scope.lane,
-                                        &conversation_id,
-                                        l.fingerprint,
-                                        l.scope.full_context,
-                                        BACKEND,
-                                    )
-                                    .await?;
-                                record_id = Some(r.id);
-                            }
-                            self.storage
-                                .begin_corrector_call(record_id.unwrap(), &l.scope.attempt_id)
-                                .await?;
+                        if conversation.is_some_and(|id| id != conversation_id) {
+                            return Err(Error::Antigravity(
+                                "resumed a different conversation".into(),
+                            ));
+                        }
+                        if let Some(hooks) = hooks {
+                            hooks.initialized(&conversation_id).await?;
                         }
                         initialized = true;
                         let message = json!({"event":"user","message":{"content":input}});
@@ -316,7 +671,22 @@ impl AntigravityClient {
                                 step.get("usage"),
                             )
                         {
-                            step_usage.insert(index, parse_usage(usage));
+                            let usage = parse_usage(usage);
+                            if !step_usage.contains_key(&index) {
+                                tracing::info!(
+                                    model = %self.model,
+                                    conversation_id = %conversation_id,
+                                    step_index = index,
+                                    step_type = kind,
+                                    elapsed_ms = started.elapsed().as_millis() as u64,
+                                    input_tokens = usage.input_tokens,
+                                    cached_input_tokens = usage.cached_input_tokens,
+                                    visible_output_tokens = usage.visible_output_tokens,
+                                    reasoning_tokens = usage.reasoning_tokens,
+                                    "Antigravity generation step completed"
+                                );
+                            }
+                            step_usage.insert(index, usage);
                         }
                     }
                     Some("result") => {
@@ -344,10 +714,14 @@ impl AntigravityClient {
                                     "Antigravity returned no structured_output".into(),
                                 )
                             })?;
-                        validate_schema(value, &schema, &schema)?;
+                        validate_schema(value, &schema)?;
                         let value: T = serde_json::from_value(value.clone())?;
+                        tracing::info!(model = %self.model, %conversation_id,
+                            measured_steps = step_usage.len(),
+                            elapsed_ms = started.elapsed().as_millis() as u64,
+                            "Antigravity structured result received");
                         let usage = if step_usage.is_empty() {
-                            if lane.as_ref().is_some_and(|l| l.existing.is_some()) {
+                            if conversation.is_some() {
                                 tracing::warn!(
                                     "agy omitted per-step usage on resume; cumulative counters are not charged again"
                                 );
@@ -356,7 +730,7 @@ impl AntigravityClient {
                                 result.get("usage").map_or(Usage::ZERO, parse_usage)
                             }
                         } else {
-                            sum_usage(step_usage.values())
+                            step_usage.values().sum()
                         };
                         return Ok((value, usage));
                     }
@@ -387,8 +761,8 @@ impl AntigravityClient {
         };
         if outcome.is_err() {
             let _ = tokio::time::timeout(CLEANUP_TIMEOUT, child.kill()).await;
-            if let Some(id) = record_id {
-                self.storage.invalidate_corrector_thread(id).await?;
+            if let Some(hooks) = hooks {
+                hooks.failed().await?;
             }
         }
         let diagnostic_tail =
@@ -402,31 +776,13 @@ impl AntigravityClient {
             tracing::warn!(%e, %diagnostic_tail, "Antigravity inference failed");
         }
         // A missing conversation is recoverable only before any user input was sent.
-        let outcome = if !initialized
-            && lane.as_ref().is_some_and(|l| l.existing.is_some())
-            && missing_conversation(&diagnostic_tail)
-        {
-            Err(Error::AntigravityConversationMissing(diagnostic_tail))
-        } else {
-            outcome
-        };
+        let outcome =
+            if !initialized && conversation.is_some() && missing_conversation(&diagnostic_tail) {
+                Err(Error::AntigravityConversationMissing(diagnostic_tail))
+            } else {
+                outcome
+            };
         let (value, usage) = outcome?;
-        let continuation = if let Some(l) = lane {
-            let id = record_id.unwrap();
-            self.storage
-                .finish_corrector_call(id, &l.scope.attempt_id, l.synced_through.as_deref())
-                .await?;
-            self.storage
-                .update_corrector_usage(id, &usage, l.existing.is_none(), l.clean_chars)
-                .await?;
-            Some(CorrectorContinuation {
-                thread_id: conversation_id.clone(),
-                turn_id: uuid::Uuid::now_v7().to_string(),
-                lane: l.scope.lane.clone(),
-            })
-        } else {
-            None
-        };
         Ok(Generated {
             output: ModelOutput {
                 value,
@@ -436,412 +792,74 @@ impl AntigravityClient {
                     request_attempts: 1,
                     retry_wait_ms: 0,
                 },
-                response: None,
-                continuation,
+                context: (),
             },
             conversation_id,
         })
     }
-
-    pub(crate) async fn direct_structured<T: DeserializeOwned + JsonSchema>(
+    pub(crate) async fn complete_request(
         &self,
-        instructions: &str,
-        input: &str,
-    ) -> Result<ModelOutput<T>> {
+        request: &crate::llm::StructuredRequest,
+    ) -> Result<ModelOutput<Value>> {
+        request.options.validate()?;
+        if request.options.max_output_tokens.is_some() {
+            return Err(crate::llm::CallOptions::unsupported(
+                BACKEND,
+                "max_output_tokens",
+            ));
+        }
+        if request.options.cache_key.is_some() {
+            return Err(crate::llm::CallOptions::unsupported(BACKEND, "cache_key"));
+        }
+        if request.options.thinking_enabled == Some(false) {
+            return Err(crate::llm::CallOptions::unsupported(
+                BACKEND,
+                "thinking_enabled=false",
+            ));
+        }
+        let effort = request
+            .options
+            .reasoning_effort
+            .as_deref()
+            .unwrap_or(&self.effort);
+        validate_effort(effort)?;
+        let instructions = format!(
+            "{}\n\n{}",
+            request.instructions, request.developer_instructions
+        );
         let cwd = self.root.join(uuid::Uuid::now_v7().to_string());
-        let mut schema = serde_json::to_value(schema_for!(T))?;
-        crate::activity_planner::specialize_schema(&mut schema, input);
+        let mut schema = request.schema.clone();
         crate::model_client::normalize_strict_schema_for_provider(&mut schema);
         let result = tokio::time::timeout(
             CALL_TIMEOUT,
-            self.generate(&cwd, instructions, input, schema, None),
+            self.generate::<Value, ()>(
+                &cwd,
+                &instructions,
+                &request.input.text(),
+                schema,
+                None,
+                None,
+                effort,
+            ),
         )
         .await
-        .map_err(|_| Error::RequestTimeout("Antigravity complete call after 180 seconds".into()))?;
+        .map_err(|_| Error::RequestTimeout("Antigravity complete call after 180 seconds".into()));
         let _ = std::fs::remove_dir_all(&cwd);
-        result.map(|r| r.output)
-    }
-
-    async fn scoped<T: DeserializeOwned + JsonSchema>(
-        &self,
-        scope: CorrectorScope,
-        prefix: &str,
-        history: &str,
-        shared: &str,
-        input: &str,
-    ) -> Result<ModelOutput<T>> {
-        tokio::time::timeout(
-            CALL_TIMEOUT,
-            self.scoped_inner(scope, prefix, history, shared, input),
-        )
-        .await
-        .map_err(|_| Error::RequestTimeout("Antigravity scoped call after 180 seconds".into()))?
-    }
-
-    #[allow(clippy::too_many_lines)]
-    async fn scoped_inner<T: DeserializeOwned + JsonSchema>(
-        &self,
-        scope: CorrectorScope,
-        prefix: &str,
-        history: &str,
-        shared: &str,
-        input: &str,
-    ) -> Result<ModelOutput<T>> {
-        let lock = {
-            let mut locks = self.lane_locks.lock().await;
-            Arc::clone(
-                locks
-                    .entry((scope.session_id.clone(), scope.lane.clone()))
-                    .or_insert_with(|| Arc::new(Mutex::new(()))),
-            )
-        };
-        let _guard = lock.lock().await;
-        let fingerprint = self.fingerprint(&scope);
-        let mut schema = serde_json::to_value(schema_for!(T))?;
-        crate::wire_schema::specialize_audit(&mut schema, &scope.lane);
-        crate::model_client::normalize_strict_schema_for_provider(&mut schema);
-        let instructions = format!(
-            "{}\n\n{}",
-            scope.base_instructions, scope.developer_instructions
-        );
-        let clean_chars = [
-            &instructions,
-            prefix,
-            history,
-            shared,
-            input,
-            &serde_json::to_string(&schema)?,
-        ]
-        .iter()
-        .map(|s| s.chars().count() as u64)
-        .sum();
-        let mut record = self
-            .storage
-            .active_corrector_thread_for_backend(&scope.session_id, &scope.lane, BACKEND)
-            .await?;
-        if let Some(r) = &record
-            && (r.fingerprint != fingerprint
-                || r.state == "in_flight"
-                || crate::codex_app_server::should_rotate(r, clean_chars)
-                || r.state == "pending"
-                    && r.pending_attempt_id.as_deref() != Some(&scope.attempt_id))
-        {
-            self.storage.invalidate_corrector_thread(r.id).await?;
-            record = None;
-        }
-        let mut sync = String::new();
-        let mut synced_through = scope.parent_turn_id.clone();
-        if let Some(r) = &record {
-            if r.state == "needs_invalidation" {
-                let _ = writeln!(
-                    sync,
-                    "[NEKOS_NON_CANONICAL_TOMBSTONE attempt={}] All inputs and outputs of that attempt are non-canonical. Never use them as story history.",
-                    r.pending_attempt_id.as_deref().unwrap_or("unknown")
-                );
-            }
-            let markers = self
-                .storage
-                .canonical_markers_after(&scope.session_id, r.last_synced_turn_id.as_deref())
-                .await?;
-            for (_, marker) in &markers {
-                sync.push_str(marker);
-                sync.push('\n');
-            }
-            synced_through = markers
-                .last()
-                .map(|(id, _)| id.clone())
-                .or_else(|| r.last_synced_turn_id.clone());
-        }
-        let authority = scope.authoritative_turn_ids.join(", ");
-        let head = format!(
-            "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nFor this call, only these canonical turn ids are authoritative: {authority}. Ignore older turns outside this set in sliding-window lanes.\n",
-            scope.request_id,
-            scope.attempt_id,
-            scope.lane,
-            scope.parent_turn_id.as_deref().unwrap_or("none"),
-            scope.context_revision
-        );
-        let body = if record.is_none() {
-            format!("{head}\n{prefix}\n\n{history}\n\n{shared}\n\n{input}")
-        } else {
-            let tail = shared.rfind("## 当前时间").map_or(shared, |i| &shared[i..]);
-            format!("{sync}\n{head}\n{tail}\n\n{input}")
-        };
-        let cwd = self.root.join(&fingerprint);
-        let lane = Lane {
-            scope: &scope,
-            fingerprint: &fingerprint,
-            existing: record,
-            synced_through,
-            clean_chars,
-        };
-        let generated = match self
-            .generate(&cwd, &instructions, &body, schema.clone(), Some(lane))
-            .await
-        {
-            Err(Error::AntigravityConversationMissing(_)) => {
-                tracing::warn!(lane = %scope.lane, "missing Antigravity conversation; rebuilding from authoritative NEKOS context");
-                let body = format!("{head}\n{prefix}\n\n{history}\n\n{shared}\n\n{input}");
-                let lane = Lane {
-                    scope: &scope,
-                    fingerprint: &fingerprint,
-                    existing: None,
-                    synced_through: scope.parent_turn_id.clone(),
-                    clean_chars,
-                };
-                let mut generated = self
-                    .generate(&cwd, &instructions, &body, schema, Some(lane))
-                    .await?;
-                generated.output.metrics.request_attempts = 2;
-                generated
-            }
-            other => other?,
-        };
-        tracing::debug!(conversation = %generated.conversation_id, lane = %scope.lane, "Antigravity scoped call completed");
-        Ok(generated.output)
+        result?.map(|r| r.output)
     }
 }
 
-fn missing_conversation(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    message.contains("conversation")
-        && (message.contains("not found") || message.contains("does not exist"))
-}
-
-fn parse_usage(v: &Value) -> Usage {
-    for field in [
-        "input_tokens",
-        "cache_read_tokens",
-        "output_tokens",
-        "thinking_tokens",
-        "total_tokens",
-    ] {
-        if v.get(field).and_then(Value::as_u64).is_none() {
-            tracing::warn!(
-                field,
-                "agy omitted a usage counter; keeping zero for that field"
-            );
-        }
-    }
-
-    let get = |key| v.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let cached = get("cache_read_tokens");
-    let output = get("output_tokens");
-    let reasoning = get("thinking_tokens");
-    Usage {
-        input_tokens: get("input_tokens").saturating_add(cached),
-        cached_input_tokens: cached,
-        cache_write_input_tokens: get("cache_write_tokens"),
-        output_tokens: output,
-        visible_output_tokens: output.saturating_sub(reasoning),
-        reasoning_tokens: reasoning,
-        total_tokens: get("total_tokens").saturating_add(cached),
-    }
-}
-fn sum_usage<'a>(values: impl Iterator<Item = &'a Usage>) -> Usage {
-    let mut sum = Usage::ZERO;
-    for v in values {
-        sum.input_tokens += v.input_tokens;
-        sum.cached_input_tokens += v.cached_input_tokens;
-        sum.cache_write_input_tokens += v.cache_write_input_tokens;
-        sum.output_tokens += v.output_tokens;
-        sum.visible_output_tokens += v.visible_output_tokens;
-        sum.reasoning_tokens += v.reasoning_tokens;
-        sum.total_tokens += v.total_tokens;
-    }
-    sum
-}
-
-// Do not rely solely on the CLI's finish schema enforcement.
-fn validate_schema(value: &Value, schema: &Value, _: &Value) -> Result<()> {
-    jsonschema::validate(schema, value)
-        .map_err(|e| Error::InvalidModelOutput(format!("Antigravity schema mismatch: {e}")))
-}
-
-impl CorrectorClient for AntigravityClient {
+impl StructuredClient for AntigravityTransport {
     fn model_name(&self) -> &str {
-        &self.model
+        self.model_name()
     }
     fn backend_name(&self) -> &'static str {
-        BACKEND
+        "antigravity"
     }
-    fn serializes_session_attempts(&self) -> bool {
-        true
-    }
-    // Commit/invalidation states and last_synced_turn_id stay durable in SQLite.
-    // Their markers are consumed by the next call, without a billed sync turn.
-    fn sync_committed_attempt(&self, _: &str) -> impl Future<Output = Result<()>> + Send {
-        std::future::ready(Ok(()))
-    }
-    fn audit(
-        &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-    ) -> impl Future<Output = Result<ModelOutput<AuditResult>>> + Send {
-        std::future::ready(Err(Error::Antigravity("scoped audit required".into())))
-    }
-    fn verify(
-        &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-    ) -> impl Future<Output = Result<ModelOutput<VerificationResult>>> + Send {
-        std::future::ready(Err(Error::Antigravity(
-            "scoped verification required".into(),
-        )))
-    }
-    async fn audit_scoped(
-        &self,
-        scope: CorrectorScope,
-        a: &str,
-        b: &str,
-        c: &str,
-        d: &str,
-        _: &str,
-    ) -> Result<ModelOutput<AuditResult>> {
-        self.scoped::<AuditWire>(scope, a, b, c, d).await.map(|r| {
-            r.map(|v| AuditResult {
-                requires_revision: v.requires_revision,
-                review: v.review,
-                elapsed_minutes: v.elapsed_minutes,
-            })
-        })
-    }
-    async fn verify_scoped(
-        &self,
-        scope: CorrectorScope,
-        a: &str,
-        b: &str,
-        c: &str,
-        d: &str,
-        _: &str,
-    ) -> Result<ModelOutput<VerificationResult>> {
-        self.scoped::<VerificationWire>(scope, a, b, c, d)
-            .await
-            .map(|r| {
-                r.map(|v| VerificationResult {
-                    passed: v.passed,
-                    review: v.review,
-                })
-            })
-    }
-}
-impl WriterClient for AntigravityClient {
-    fn model_name(&self) -> &str {
-        &self.model
-    }
-    fn backend_name(&self) -> &'static str {
-        BACKEND
-    }
-    fn cache_mode(&self) -> WriterCacheMode {
-        WriterCacheMode::Inline
-    }
-    fn create_cache(
-        &self,
-        _: &str,
-        _: &[WriterContent],
-        _: &str,
-        _: u64,
-    ) -> impl Future<Output = Result<CacheOutput>> + Send {
-        std::future::ready(Err(Error::InvalidPromptConfig(
-            "Antigravity uses inline history".into(),
-        )))
-    }
-    fn renew_cache(&self, _: &str, _: u64) -> impl Future<Output = Result<CacheOutput>> + Send {
-        std::future::ready(Err(Error::InvalidPromptConfig(
-            "Antigravity uses inline history".into(),
-        )))
-    }
-    fn count_tokens(&self, _: &[WriterContent]) -> impl Future<Output = Result<u64>> + Send {
-        std::future::ready(Err(Error::InvalidPromptConfig(
-            "Antigravity has no token-count endpoint".into(),
-        )))
-    }
-    async fn write(
-        &self,
-        instructions: &str,
-        history: &[WriterContent],
-        input: &str,
-        _: Option<&str>,
-        options: bool,
-        _: bool,
-    ) -> Result<ModelOutput<TurnDraft>> {
-        let mut body = String::new();
-        for message in history {
-            let texts: Vec<_> = message
-                .parts
-                .iter()
-                .filter_map(|p| p.get("text").and_then(Value::as_str))
-                .collect();
-            if texts.len() != message.parts.len() {
-                return Err(Error::InvalidModelOutput(
-                    "Antigravity Writer only supports text history".into(),
-                ));
-            }
-            let _ = writeln!(
-                body,
-                "[NEKOS_HISTORY role={}]\n{}",
-                message.role,
-                texts.join("\n")
-            );
-        }
-        body.push_str("[NEKOS_CURRENT_INPUT]\n");
-        body.push_str(input);
-        let mut result = if options {
-            self.direct_structured::<WriterResultWithOptions>(instructions, &body)
-                .await?
-                .map(Into::into)
-        } else {
-            self.direct_structured::<WriterResult>(instructions, &body)
-                .await?
-                .map(Into::into)
-        };
-        result.response = Some(WriterContent::model_text(serde_json::to_string(
-            &result.value,
-        )?));
-        Ok(result)
-    }
-}
-impl crate::activity_planner::ActivityPlannerClient for AntigravityClient {
-    fn model_name(&self) -> &str {
-        &self.model
-    }
-    fn backend_name(&self) -> &'static str {
-        BACKEND
-    }
-    fn plan<'a>(
+    fn complete<'a>(
         &'a self,
-        instructions: &'a str,
-        input: &'a str,
-    ) -> std::pin::Pin<
-        Box<
-            dyn Future<Output = Result<ModelOutput<crate::activity_planner::PlannerOutput>>>
-                + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(self.direct_structured(instructions, input))
-    }
-}
-impl crate::sequence::SequenceDirectorClient for AntigravityClient {
-    fn model_name(&self) -> &str {
-        &self.model
-    }
-    fn backend_name(&self) -> &'static str {
-        BACKEND
-    }
-    fn direct<'a>(
-        &'a self,
-        instructions: &'a str,
-        input: &'a str,
-    ) -> std::pin::Pin<
-        Box<dyn Future<Output = Result<ModelOutput<crate::sequence::DirectorResult>>> + Send + 'a>,
-    > {
-        Box::pin(self.direct_structured(instructions, input))
+        r: &'a StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+        Box::pin(self.complete_request(r))
     }
 }

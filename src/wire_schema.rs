@@ -18,3 +18,34 @@ pub fn specialize_audit(schema: &mut Value, lane: &str) {
         }
     }
 }
+
+/// Shared process-backend wire shape; provider strictness is enforced on its schema.
+#[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub(crate) struct AuditWire {
+    pub requires_revision: bool,
+    pub review: String,
+    #[serde(default)]
+    pub elapsed_minutes: Option<u32>,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub(crate) struct VerificationWire {
+    pub passed: bool,
+    pub review: String,
+}
+impl From<AuditWire> for crate::runtime_types::AuditResult {
+    fn from(value: AuditWire) -> Self {
+        Self {
+            requires_revision: value.requires_revision,
+            review: value.review,
+            elapsed_minutes: value.elapsed_minutes,
+        }
+    }
+}
+impl From<VerificationWire> for crate::runtime_types::VerificationResult {
+    fn from(value: VerificationWire) -> Self {
+        Self {
+            passed: value.passed,
+            review: value.review,
+        }
+    }
+}

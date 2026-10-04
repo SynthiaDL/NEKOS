@@ -7,6 +7,7 @@ fn main() {
     let mut next_thread = 0_u64;
     let mut next_turn = 0_u64;
     let mut injected = false;
+    let mut last_thread = Value::Null;
     for line in io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -21,6 +22,7 @@ fn main() {
             "initialize" => json!({"serverInfo":{"name":"fake","version":"1"}}),
             "thread/start" => {
                 assert_zero_tool_thread(&params);
+                last_thread = params.clone();
                 next_thread += 1;
                 json!({"thread":{"id":format!("thread-{next_thread}")}})
             }
@@ -44,6 +46,7 @@ fn main() {
                     .pointer("/input/0/text")
                     .and_then(Value::as_str)
                     .unwrap_or("");
+                capture_request(text, &last_thread, &params);
                 if text.contains("FAKE_EOF") {
                     return;
                 }
@@ -51,22 +54,14 @@ fn main() {
                     json!({"jsonrpc":"2.0","method":"future/unknown","params":{"turnId":turn_id}}),
                 );
                 let output = if params
-                    .pointer("/outputSchema/properties/sequence_proposal")
+                    .pointer("/outputSchema/properties/greeting")
                     .is_some()
                 {
                     assert_eq!(
                         next_turn, next_thread,
-                        "director must use a fresh thread for every request"
+                        "stateless calls must use fresh threads"
                     );
-                    serde_json::from_str(include_str!("../../tests/fixtures/sequence-start.json"))
-                        .unwrap()
-                } else if params.pointer("/outputSchema/properties/phase").is_some() {
-                    assert_eq!(
-                        next_turn, next_thread,
-                        "planner uses isolated tool-free calls"
-                    );
-                    serde_json::from_str(include_str!("../../tests/fixtures/activity-view.json"))
-                        .unwrap()
+                    json!({"greeting":"hello"})
                 } else if text.contains("lane=verification") {
                     json!({"passed":true,"review":"ok"})
                 } else if text.contains("continuity_reality") {
@@ -173,4 +168,20 @@ fn emit(value: Value) {
     serde_json::to_writer(&mut stdout, &value).unwrap();
     stdout.write_all(b"\n").unwrap();
     stdout.flush().unwrap();
+}
+
+fn capture_request(text: &str, start: &Value, turn: &Value) {
+    if let Some(dir) = text
+        .split("EVIDENCE=")
+        .nth(1)
+        .and_then(|s| s.lines().next())
+    {
+        let dir = std::path::Path::new(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join("request.json"),
+            json!({"start":start,"turn":turn}).to_string(),
+        )
+        .unwrap();
+    }
 }

@@ -88,30 +88,8 @@ fn main() {
             v["elapsed_minutes"] = Value::Null;
         }
         v
-    } else if properties.get("sequence_proposal").is_some() {
-        serde_json::from_str(include_str!("../../tests/fixtures/sequence-start.json")).unwrap()
     } else {
-        {
-            let mut v: Value =
-                serde_json::from_str(include_str!("../../tests/fixtures/activity-view.json"))
-                    .unwrap();
-            for field in ["drama", "drama_v2"] {
-                if schema
-                    .pointer("/$defs/WriterView/properties")
-                    .and_then(|p| p.get(field))
-                    .is_some()
-                {
-                    v["view"][field] = Value::Null;
-                }
-            }
-            if properties.get("observed_activities").is_some() {
-                v["observed_activities"] = json!([]);
-            }
-            if properties.get("background_pipeline").is_some() {
-                v["background_pipeline"] = Value::Null;
-            }
-            v
-        }
+        json!({"greeting":"hello"})
     };
     let result = if body.contains("PROBE_EXTRA_FIELD") {
         let mut v = result;

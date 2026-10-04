@@ -1,7 +1,8 @@
 use nekos::{
     antigravity::AntigravityClient,
-    model_client::{CorrectorClient, CorrectorScope, WriterCacheMode, WriterClient},
-    runtime_types::{GenerationAttempt, PendingTurn, TurnDraft, Usage, WriterContent},
+    llm::ModelContent,
+    role_client::{CorrectorClient, CorrectorScope, WriterClient},
+    runtime_types::{GenerationAttempt, PendingTurn, TurnDraft, Usage},
     storage::Storage,
 };
 use serde_json::Value;
@@ -50,10 +51,10 @@ fn evidence(dir: &std::path::Path) -> Vec<Value> {
 async fn writer_inline_options_history_and_per_step_usage() {
     let (dir, storage, _) = fixture().await;
     let c = client(&storage, "writer");
-    assert_eq!(c.cache_mode(), WriterCacheMode::Inline);
+    assert!(c.explicit_cache().is_none());
     let history = [
-        WriterContent::user_text("committed user"),
-        WriterContent::model_text("committed final"),
+        ModelContent::user_text("committed user"),
+        ModelContent::model_text("committed final"),
     ];
     let input = format!(
         "revision candidate\nEVIDENCE={}",
@@ -70,8 +71,7 @@ async fn writer_inline_options_history_and_per_step_usage() {
     assert_eq!(a.value.options.len(), 1);
     assert!(b.value.options.is_empty());
     assert_eq!(a.value.narrative, "fixture narrative");
-    assert!(a.response.is_some());
-    assert!(a.continuation.is_none());
+    assert!(a.context.is_some());
     assert_eq!(a.usage.input_tokens, 150);
     assert_eq!(a.usage.output_tokens, 20);
     assert_eq!(a.usage.cached_input_tokens, 50);
@@ -106,10 +106,7 @@ async fn audit_reuses_same_attempt_resumes_after_restart_and_isolates_lanes_and_
         .audit_scoped(sc, "prefix", "history", "shared", &input, "cache")
         .await
         .unwrap();
-    assert_eq!(
-        a.continuation.unwrap().thread_id,
-        b.continuation.unwrap().thread_id
-    );
+    assert_eq!(a.context.unwrap().thread_id, b.context.unwrap().thread_id);
     let record = storage
         .active_corrector_thread_for_backend(&session, "audit:persona", "antigravity")
         .await
@@ -160,7 +157,7 @@ async fn audit_reuses_same_attempt_resumes_after_restart_and_isolates_lanes_and_
         )
         .await
         .unwrap();
-    assert_ne!(other.continuation.unwrap().thread_id, record.thread_id);
+    assert_ne!(other.context.unwrap().thread_id, record.thread_id);
     let rows = evidence(&dir.path().join("evidence"));
     assert_eq!(
         rows.iter()
@@ -196,8 +193,8 @@ async fn unknown_pending_attempt_and_fingerprint_change_rebuild_clean() {
         .await
         .unwrap();
     assert_ne!(
-        a.continuation.unwrap().thread_id,
-        b.continuation.as_ref().unwrap().thread_id
+        a.context.unwrap().thread_id,
+        b.context.as_ref().unwrap().thread_id
     );
     let mut sc = scope(&session, "b", "audit:p");
     sc.base_instructions = "changed instructions".into();
@@ -205,10 +202,7 @@ async fn unknown_pending_attempt_and_fingerprint_change_rebuild_clean() {
         .audit_scoped(sc, "prefix", "history", "shared", "input", "k")
         .await
         .unwrap();
-    assert_ne!(
-        b.continuation.unwrap().thread_id,
-        d.continuation.unwrap().thread_id
-    );
+    assert_ne!(b.context.unwrap().thread_id, d.context.unwrap().thread_id);
 }
 #[tokio::test]
 async fn failure_invalidation_tombstone_is_carried_without_extra_model_call() {
@@ -249,10 +243,7 @@ async fn failure_invalidation_tombstone_is_carried_without_extra_model_call() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        a.continuation.unwrap().thread_id,
-        b.continuation.unwrap().thread_id
-    );
+    assert_eq!(a.context.unwrap().thread_id, b.context.unwrap().thread_id);
     let rows = evidence(&dir.path().join("evidence"));
     assert_eq!(rows.len(), 1);
     assert!(
@@ -290,8 +281,7 @@ async fn commit_marker_is_deferred_and_durable_until_next_generation() {
         .unwrap();
     storage
         .commit_turn(PendingTurn {
-            activity_snapshot: None,
-            sequence_snapshot: None,
+            world_snapshot: None,
             turn_id: "final".into(),
             request_id: "request".into(),
             session_id: session.clone(),
@@ -307,7 +297,7 @@ async fn commit_marker_is_deferred_and_durable_until_next_generation() {
             usage: vec![Usage::ZERO],
             attempt_id: "a".into(),
             writer_model: "fake".into(),
-            writer_response: WriterContent::model_text("canonical narrative"),
+            writer_response: ModelContent::model_text("canonical narrative"),
             context_revision: 0,
         })
         .await
@@ -331,10 +321,7 @@ async fn commit_marker_is_deferred_and_durable_until_next_generation() {
         .audit_scoped(sc, "prefix", "history", "shared", &input, "k")
         .await
         .unwrap();
-    assert_eq!(
-        a.continuation.unwrap().thread_id,
-        b.continuation.unwrap().thread_id
-    );
+    assert_eq!(a.context.unwrap().thread_id, b.context.unwrap().thread_id);
     let rows = evidence(&dir.path().join("evidence"));
     assert_eq!(rows.len(), 1);
     let input = rows[0]["input"].as_str().unwrap();
@@ -406,29 +393,8 @@ async fn restore_missing_rebuilds_once_before_sending_input() {
         .audit_scoped(scope(&session, "a", "audit:p"), "p", "h", "s", "q", "k")
         .await
         .unwrap();
-    assert_ne!(
-        a.continuation.unwrap().thread_id,
-        b.continuation.unwrap().thread_id
-    );
+    assert_ne!(a.context.unwrap().thread_id, b.context.unwrap().thread_id);
     assert_eq!(b.metrics.request_attempts, 2);
-}
-#[tokio::test]
-async fn director_and_planner_have_fresh_conversations_and_specialized_schemas() {
-    use nekos::{
-        activity_planner::{ActivityPlannerClient, Phase},
-        sequence::SequenceDirectorClient,
-    };
-    let (_, storage, _) = fixture().await;
-    let c = client(&storage, "planner");
-    for _ in 0..2 {
-        let output = c.plan("instructions", r#"{"phase":"view"}"#).await.unwrap();
-        assert_eq!(output.value.phase, Phase::View);
-        assert!(output.continuation.is_none());
-    }
-    let result = c.direct("instructions", "input").await.unwrap();
-    assert!(result.value.sequence_proposal.is_some());
-    assert!(result.continuation.is_none());
-    assert!(c.plan("instructions", r#"{"phase":"tick"}"#).await.is_err());
 }
 #[tokio::test]
 async fn configuration_is_explicit() {
@@ -463,10 +429,7 @@ async fn live_writer_and_corrector_resume() {
         .audit_scoped(sc, "", "", "", "Acknowledge again.", "")
         .await
         .unwrap();
-    assert_eq!(
-        a.continuation.unwrap().thread_id,
-        b.continuation.unwrap().thread_id
-    );
+    assert_eq!(a.context.unwrap().thread_id, b.context.unwrap().thread_id);
     assert!(!b.value.requires_revision);
     println!("live resumed Corrector usage: {:?}", b.usage);
 }
@@ -498,7 +461,7 @@ async fn cancellation_keeps_a_durable_in_flight_marker_and_rebuilds_same_attempt
         .audit_scoped(scope(&session, "a", "audit:p"), "p", "h", "s", "q", "k")
         .await
         .unwrap();
-    assert_ne!(old.thread_id, b.continuation.unwrap().thread_id);
+    assert_ne!(old.thread_id, b.context.unwrap().thread_id);
 }
 
 #[tokio::test]
@@ -518,8 +481,8 @@ async fn independent_audit_lanes_run_concurrently_and_verification_uses_own_sche
     );
     assert!(b.as_ref().unwrap().value.passed);
     assert_ne!(
-        a.unwrap().continuation.unwrap().thread_id,
-        b.unwrap().continuation.unwrap().thread_id
+        a.unwrap().context.unwrap().thread_id,
+        b.unwrap().context.unwrap().thread_id
     );
 }
 
@@ -546,10 +509,7 @@ async fn hard_limit_rotates_an_antigravity_lane_using_existing_cost_rule() {
         .audit_scoped(scope(&session, "a", "audit:p"), "p", "h", "s", "q", "k")
         .await
         .unwrap();
-    assert_ne!(
-        a.continuation.unwrap().thread_id,
-        b.continuation.unwrap().thread_id
-    );
+    assert_ne!(a.context.unwrap().thread_id, b.context.unwrap().thread_id);
 }
 
 #[tokio::test]
