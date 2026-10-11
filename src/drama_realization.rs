@@ -8,9 +8,8 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Scale {
-    Moment,
-    Interaction,
-    EventOpening,
+    SingleBeat,
+    MultiBeat,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -45,20 +44,25 @@ pub struct Realization {
     pub player_dependent: bool,
 }
 pub fn default_profiles() -> Vec<Profile> {
-    [Scale::Moment, Scale::Interaction, Scale::EventOpening]
+    [Scale::SingleBeat, Scale::MultiBeat]
         .into_iter()
         .map(|scale| Profile {
             scale,
             scale_weight: 1,
             relation_weight: 1,
-            required: scale == Scale::Interaction,
+            required: false,
             relation: Relation::Participation,
             target: Target::SceneNpc,
         })
         .collect()
 }
 impl Profile {
-    fn targets(&self, actor: &str, eligible: &[Eligibility], player: &str) -> Vec<String> {
+    pub(crate) fn targets(
+        &self,
+        actor: &str,
+        eligible: &[Eligibility],
+        player: &str,
+    ) -> Vec<String> {
         match &self.target {
             Target::Player => vec![player.into()],
             Target::SceneNpc => eligible
@@ -82,7 +86,10 @@ pub fn legal_profiles(
 ) -> Vec<Profile> {
     f.profiles
         .iter()
-        .filter(|p| !p.required || !p.targets(actor, eligible, player).is_empty())
+        .filter(|p| {
+            (f.impact != crate::drama::Impact::MultiBeatOnly || p.scale == Scale::MultiBeat)
+                && (!p.required || !p.targets(actor, eligible, player).is_empty())
+        })
         .cloned()
         .collect()
 }

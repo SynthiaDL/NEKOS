@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "character": "草莓",
+  "status": "initial_runtime_trial",
+  "base_voice": "轻柔、礼貌；可以直接说已有感受、喜欢、愿望与意见，不默认以感谢、解释或评价他人替代自己的意思。实际需要的感谢与赞美仍保留。",
+  "shared_styles_file": "nekomimi-expression-styles.json",
+  "allowed_shared_styles": ["direct", "repeat"],
+  "styles": [],
+  "evidence": {
+    "direct": ["v26052_zh_no_h.tsv:3196", "v26052_zh_no_h.tsv:3212", "v26052_zh_no_h.tsv:3401"],
+    "repeat": ["v26052_zh_no_h.tsv:3305", "v26052_zh_no_h.tsv:3316"]
+  },
+  "deferred_candidates": [
+    {
+      "id": "echo_question",
+      "name": "复述式短问",
+      "reason": "原文多处出现，但与通用重复重叠；只适用于已有疑问。先不抽取。",
+      "evidence": ["v26052_zh_no_h.tsv:2666", "v26052_zh_no_h.tsv:3224", "v26052_zh_no_h.tsv:3326", "v26052_zh_no_h.tsv:3588"]
+    }
+  ],
+  "excluded": "夸张量级缺乏当前原文支持；结巴、长停顿与惊呼由真实情绪和情境触发，不另设签。轻柔直说是通用直说在她声线下的用法，不设专属签。"
+}

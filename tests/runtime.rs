@@ -147,6 +147,7 @@ impl FakeCorrector {
                 (0..turns * 6)
                     .map(|_| {
                         Ok(AuditResult {
+                            voice_style: None,
                             requires_revision: false,
                             review: "通过。".into(),
                             elapsed_minutes: Some(1),
@@ -211,12 +212,14 @@ fn prompts() -> PromptConfig {
         planner: None,
         writer: WriterPrompt {
             instructions: "writer style".into(),
+            expression_styles: None,
             options_enabled: false,
             thinking_enabled: true,
             revision_thought_signatures: true,
         },
         corrector: CorrectorPrompt {
             instructions: "critic".into(),
+            voice_monitor: None,
             audits: (0..4)
                 .map(|index| AuditPrompt {
                     name: format!("audit_{index}"),
@@ -240,6 +243,71 @@ fn prompts_with_audit_count(count: usize) -> PromptConfig {
         })
         .collect();
     prompts
+}
+
+fn expression_config() -> nekos::expression::ExpressionConfig {
+    nekos::expression::ExpressionConfig::load(
+        std::path::Path::new("prompts/nekomimi-expression-styles.json"),
+        &["chocola", "vanilla", "azuki", "fraise"]
+            .map(|name| std::path::PathBuf::from(format!("prompts/{name}-expression-styles.json"))),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn expression_draw_reaches_writer_without_planner_and_replays_after_failure() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "桂")
+        .await
+        .unwrap();
+    let mut config = prompts();
+    config.writer.expression_styles = Some(expression_config());
+    let writer = FakeWriter::new(vec![
+        Err(Error::InvalidModelOutput("writer failed".into())),
+        Ok(draft(1, "草莓：我想尝尝。")),
+    ]);
+    let inputs = writer.writes.clone();
+    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config);
+    assert!(
+        runtime
+            .run_turn(&session.id, "大家想吃什么？", Some("expression-failure"))
+            .await
+            .is_err()
+    );
+    assert!(storage.history(&session.id).await.unwrap().is_empty());
+    runtime
+        .run_turn(&session.id, "大家想吃什么？", Some("expression-retry"))
+        .await
+        .unwrap();
+    let stages = storage.attempts(&session.id).await.unwrap();
+    let mut saved_draws = Vec::new();
+    for attempt in stages {
+        let stages = storage.stages(&attempt.id).await.unwrap();
+        assert!(!stages.iter().any(|s| s.stage == "drama_draw"));
+        let draws = stages
+            .iter()
+            .filter(|s| s.stage == "expression_draw")
+            .collect::<Vec<_>>();
+        assert_eq!(draws.len(), 1);
+        let value: serde_json::Value = serde_json::from_str(&draws[0].output).unwrap();
+        assert_eq!(value.as_array().unwrap().len(), 6);
+        assert!(!value.as_array().unwrap().iter().any(|v| v["actor"] == "桂"));
+        assert!(
+            value
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["actor"] == "草莓")
+        );
+        saved_draws.push(value);
+    }
+    assert_eq!(saved_draws.len(), 2);
+    assert_eq!(saved_draws[0], saved_draws[1]);
+    let inputs = inputs.lock().unwrap();
+    assert_eq!(inputs[0], inputs[1]);
+    assert!(inputs[0].contains("## 本轮独立表达签"));
+    assert!(inputs[0].contains("omit 与玩家控制边界优先"));
 }
 
 fn draft(elapsed_minutes: u32, narrative: &str) -> TurnDraft {
@@ -624,6 +692,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
         FakeCorrector {
             audits: Arc::new(Mutex::new(VecDeque::from_iter((0..5).map(|_| {
                 Ok(AuditResult {
+                    voice_style: None,
                     requires_revision: false,
                     review: "通过。".into(),
                     elapsed_minutes: Some(1),
@@ -666,16 +735,19 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
         audits: Arc::new(Mutex::new(VecDeque::from([
             Err(Error::InvalidModelOutput("audit failed".into())),
             Ok(AuditResult {
+                voice_style: None,
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
             }),
             Ok(AuditResult {
+                voice_style: None,
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
             }),
             Ok(AuditResult {
+                voice_style: None,
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -706,6 +778,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
         .unwrap();
     let pass = || {
         Ok(AuditResult {
+            voice_style: None,
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -765,6 +838,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
                 return Err(Error::RequestTimeout("slow audit".into()));
             }
             Ok(output(AuditResult {
+                voice_style: None,
                 requires_revision: false,
                 review: "pass".into(),
                 elapsed_minutes: Some(1),
@@ -840,18 +914,21 @@ async fn revision_is_written_once_and_verified_before_commit() {
     let histories = writer.histories.clone();
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
+        voice_style: None,
         requires_revision: true,
         review: "需要修复。".into(),
         elapsed_minutes: Some(4),
     }));
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
+            voice_style: None,
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
         }));
     }
     audits.push_back(Ok(AuditResult {
+        voice_style: None,
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(7),
@@ -863,7 +940,9 @@ async fn revision_is_written_once_and_verified_before_commit() {
             review: "通过。".into(),
         })]))),
     };
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector, prompts());
+    let mut config = prompts();
+    config.writer.expression_styles = Some(expression_config());
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config);
     let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
     assert_eq!(turn.narrative, "香草：修订稿。");
     assert_eq!(turn.end_time, "2026-09-03T12:07:00+09:00");
@@ -878,6 +957,12 @@ async fn revision_is_written_once_and_verified_before_commit() {
         let histories = histories.lock().unwrap();
         assert!(histories[0].is_empty());
         assert_eq!(histories[1].len(), 2);
+        assert!(
+            histories[1][0].parts[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("## 本轮独立表达签")
+        );
         assert_eq!(
             histories[1][1].parts[0]["thoughtSignature"],
             "signature:香草：初稿。"
@@ -889,6 +974,17 @@ async fn revision_is_written_once_and_verified_before_commit() {
         .unwrap()
         .unwrap();
     assert!(stored.parts[0].get("thoughtSignature").is_none());
+    let stages = storage
+        .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
+        .await
+        .unwrap();
+    assert_eq!(
+        stages
+            .iter()
+            .filter(|s| s.stage == "expression_draw")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -907,18 +1003,21 @@ async fn failed_verification_gets_another_targeted_revision() {
     let histories = writer.histories.clone();
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
+        voice_style: None,
         requires_revision: true,
         review: "删除职责表达。".into(),
         elapsed_minutes: Some(4),
     }));
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
+            voice_style: None,
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
         }));
     }
     audits.push_back(Ok(AuditResult {
+        voice_style: None,
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(9),
@@ -1336,16 +1435,21 @@ impl ExplicitCache for FakeWriter {
 }
 
 #[derive(Clone, Default)]
+#[allow(clippy::struct_excessive_bools)]
 struct EndpointClient {
+    model: Option<&'static str>,
+    ready: Option<Arc<Barrier>>,
     calls: Arc<Mutex<Vec<String>>>,
     invalid: bool,
     malformed: bool,
+    invalid_component: Option<&'static str>,
     persistent_invalid: bool,
+    repeat_topology: bool,
     facts: Arc<Mutex<nekos::drama_events::FactReview>>,
 }
 impl nekos::llm::StructuredClient for EndpointClient {
     fn model_name(&self) -> &'static str {
-        "endpoint-fixture"
+        self.model.unwrap_or("endpoint-fixture")
     }
     fn backend_name(&self) -> &'static str {
         "fixture"
@@ -1356,10 +1460,17 @@ impl nekos::llm::StructuredClient for EndpointClient {
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
     {
         Box::pin(async move {
+            if !r.input.text().contains("protocol_correction")
+                && let Some(ready) = &self.ready
+            {
+                ready.wait().await;
+            }
             let mut calls = self.calls.lock().unwrap();
             calls.push(r.input.text());
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
-            if self.malformed && input.get("protocol_correction").is_none() {
+            if (self.malformed || self.invalid_component == Some(r.name.as_str()))
+                && (self.persistent_invalid || input.get("protocol_correction").is_none())
+            {
                 return Ok(output(serde_json::json!({"background_pipeline":{}})));
             }
             let chars = input["characters"].as_array().unwrap();
@@ -1375,16 +1486,45 @@ impl nekos::llm::StructuredClient for EndpointClient {
             } else {
                 input["committed_time"].as_str().unwrap().into()
             };
+            if r.name == "background_update" {
+                return Ok(output(
+                    serde_json::json!({"target_time":time,"foreground":foreground,"updates":[],"visible":[]}),
+                ));
+            }
             let state = &input["drama"]["state"];
             let reviews = ["main", "parallel"].iter().filter_map(|slot| state[*slot].get("episode")).map(|e| {
-                serde_json::json!({"episode_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null,"observation":"not yet performed"})).collect::<Vec<_>>(),"established_interaction":"","reason":"pending"})
+                serde_json::json!({"episode_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null})).collect::<Vec<_>>()})
             }).collect::<Vec<_>>();
-            let assessment = serde_json::json!({"metrics": if input["drama"]["metrics_ready"] == true {serde_json::json!({"expression":"mostly_changing","persona_facets":"mostly_changing","interaction_topology":"mostly_changing"})} else {serde_json::Value::Null}, "reviews":reviews,
-                "eligibility":chars.iter().map(|a| serde_json::json!({"actor":a,"available":true,"perception_basis":"at scene","exclusions":[]})).collect::<Vec<_>>(),
-                "modes":(["branch","insert","interrupt","natural_transition"].iter().map(|m|serde_json::json!({"mode":m,"available":true,"exclusion_reason":null})).collect::<Vec<_>>()),"block_new_reason":null,"facts":*self.facts.lock().unwrap()});
-            Ok(output(
-                serde_json::json!({"background":{"target_time":time,"foreground":foreground,"updates":[],"visible":[]},"drama":assessment,"appearances":input["drama"]["appearance_turns"].as_array().unwrap().iter().map(|t|serde_json::json!({"turn":t["turn"],"facets":[]})).collect::<Vec<_>>()}),
-            ))
+            let metrics = if input["drama"]["metrics_ready"] == true {
+                let evidence: Vec<_> = input["drama"]["metric_window"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .take(2)
+                    .map(|t| serde_json::json!({"turn":t["turn"]}))
+                    .collect();
+                serde_json::json!({"actors":chars.iter().map(|a|serde_json::json!({"actor":a,
+                    "persona_facets":"mostly_repeating","evidence":evidence})).collect::<Vec<_>>()})
+            } else {
+                serde_json::Value::Null
+            };
+            let assessment = serde_json::json!({"metrics":metrics,"reviews":reviews,
+                "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
+                "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"topology_turns":input["drama"]["topology_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"structures":if self.repeat_topology {serde_json::json!([{"kind":"independent_environment","participants":["巧克力"],"initiators":["巧克力"],"matter":input["committed_turns"].as_array().unwrap().iter().find(|entry|entry["turn"] == t["turn"]).unwrap()["narrative"]}])} else {serde_json::json!([])}})).collect::<Vec<_>>()});
+            let mut fields = assessment.as_object().unwrap().clone();
+            fields.insert(
+                "appearances".into(),
+                serde_json::json!(
+                    input["drama"]["appearance_turns"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|t| serde_json::json!({"turn":t["turn"],"facets":[]}))
+                        .collect::<Vec<_>>()
+                ),
+            );
+            fields.retain(|key, _| r.schema["properties"].get(key).is_some());
+            Ok(output(serde_json::Value::Object(fields)))
         })
     }
 }
@@ -1393,17 +1533,62 @@ fn endpoint_prompts() -> PromptConfig {
     let production = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     p.planner = production.planner;
     p.drama_designer = production.drama_designer;
+    p.drama_designer
+        .as_mut()
+        .unwrap()
+        .intervention
+        .activity_coupling
+        .enabled = false;
     p.drama_designer.as_mut().unwrap().turn_pressure = 12.0;
     // These endpoint-only regressions deliberately avoid the opt-in creative call.
     for f in &mut p.drama_designer.as_mut().unwrap().facets {
+        f.impact = nekos::drama::Impact::SingleOrMultiBeat;
         f.profiles
-            .retain(|p| p.scale == nekos::drama_realization::Scale::Moment);
+            .retain(|p| p.scale == nekos::drama_realization::Scale::SingleBeat);
     }
+    p.drama_designer
+        .as_mut()
+        .unwrap()
+        .facets
+        .retain(|f| !f.profiles.is_empty());
     p
+}
+
+/// Repetition-triggered drama requires committed comparison turns, not a fresh session.
+async fn warmup_drama(
+    storage: &Storage,
+    session: &nekos::runtime_types::Session,
+) -> nekos::runtime_types::Session {
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(3),
+        FakeCorrector::passing(3),
+        endpoint_prompts(),
+    )
+    .with_planner(Arc::new(EndpointClient::default()));
+    for turn in 0..3 {
+        runtime
+            .run_turn(&session.id, "", Some(&format!("warmup-{turn}")))
+            .await
+            .unwrap();
+    }
+    let current = storage.get_session(&session.id).await.unwrap();
+    assert!(
+        storage
+            .world_state(&current)
+            .await
+            .unwrap()
+            .drama
+            .unwrap()
+            .history
+            .is_empty()
+    );
+    current
 }
 
 #[derive(Clone, Default)]
 struct CreativeClient {
+    ready: Option<Arc<Barrier>>,
     calls: Arc<Mutex<Vec<serde_json::Value>>>,
     empty: bool,
     slow: bool,
@@ -1421,6 +1606,9 @@ impl nekos::llm::StructuredClient for CreativeClient {
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
     {
         Box::pin(async move {
+            if let Some(ready) = &self.ready {
+                ready.wait().await;
+            }
             if self.slow {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
@@ -1432,13 +1620,16 @@ impl nekos::llm::StructuredClient for CreativeClient {
                     "required_conditions":["挂件已收好"], "invalidating_conditions":["挂件丢失"]
                 }]})).collect::<Vec<_>>()})
             } else {
-                let selected: Vec<_> = input["task"]["episode"]["selections"]
+                let mut selected: Vec<_> = input["task"]["episode"]["selections"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|s| s["realization"]["scale"] == "event_opening")
+                    .filter(|s| s["realization"]["scale"] == "multi_beat")
                     .map(|s| s["actor"].clone())
                     .collect();
+                if input["phase"] == "payoff" {
+                    selected = vec![serde_json::json!("巧克力")];
+                }
                 serde_json::json!({"candidates": if self.empty { vec![] } else {
                     (0..5).map(|n| serde_json::json!({"beginning":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),"new_details":[format!("相容细节{n}")],
                         "actors":input["foreground"],"selection_actors":selected,"unresolved":"尚待展开的行动"})).collect::<Vec<_>>()
@@ -1454,7 +1645,7 @@ fn event_prompts() -> PromptConfig {
     p.drama_designer.as_mut().unwrap().facets = original.drama_designer.unwrap().facets;
     for f in &mut p.drama_designer.as_mut().unwrap().facets {
         f.profiles
-            .retain(|p| p.scale == nekos::drama_realization::Scale::EventOpening);
+            .retain(|p| p.scale == nekos::drama_realization::Scale::MultiBeat);
     }
     p
 }
@@ -1465,9 +1656,17 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .create_session("2026-09-03T12:00:00+09:00", "海滩", "嘉祥")
         .await
         .unwrap();
+    let session = warmup_drama(&storage, &session).await;
     let planner = EndpointClient::default();
     let creator = CreativeClient::default();
-    let config = event_prompts();
+    let mut config = event_prompts();
+    // This replay fixture needs a quiet next turn; production cooldown is now zero.
+    config
+        .drama_designer
+        .as_mut()
+        .unwrap()
+        .intervention
+        .cooldown_turns = 2;
     let initial = storage.world_state(&session).await.unwrap();
     let runtime = Orchestrator::new(
         storage.clone(),
@@ -1499,7 +1698,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .await
         .unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
-    assert_eq!(planner.calls.lock().unwrap().len(), 2);
+    assert_eq!(planner.calls.lock().unwrap().len(), 8);
     let state = storage
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
@@ -1541,6 +1740,7 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
+    let session = warmup_drama(&storage, &session).await;
     let creator = CreativeClient {
         empty: true,
         ..Default::default()
@@ -1563,7 +1763,7 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
         .unwrap()
         .drama
         .unwrap();
-    assert!((state.pressure - 12.0).abs() < f64::EPSILON);
+    assert!((state.pressure - 14.2).abs() < f64::EPSILON);
     assert!(state.history.is_empty());
     assert!(state.facet_history.is_empty());
     assert!(state.missed_facets.is_empty());
@@ -1577,6 +1777,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
+    let session = warmup_drama(&storage, &session).await;
     let before = storage.world_state(&session).await.unwrap();
     let mut p = event_prompts();
     p.drama_designer
@@ -1600,7 +1801,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         Err(Error::RequestTimeout(_))
     ));
     assert_eq!(storage.world_state(&session).await.unwrap(), before);
-    assert!(storage.history(&session.id).await.unwrap().is_empty());
+    assert_eq!(storage.history(&session.id).await.unwrap().len(), 3);
 }
 
 #[tokio::test]
@@ -1657,7 +1858,8 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     actual.unresolved.clear();
     actual.changes.push("挂件做好".into());
     actual.evidence.push(cite(2, "挂件做好了。"));
-    planner.facts.lock().unwrap().events = vec![actual];
+    planner.facts.lock().unwrap().events.clear();
+    planner.facts.lock().unwrap().event_updates = vec![actual.into()];
     runtime
         .run_turn(&session.id, "", Some("setup"))
         .await
@@ -1674,6 +1876,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     assert!(received_inputs.lock().unwrap()[2].contains("optional_setups"));
     let id = state.creative.hooks[0].id.clone();
     planner.facts.lock().unwrap().events.clear();
+    planner.facts.lock().unwrap().event_updates.clear();
     planner.facts.lock().unwrap().hooks = vec![HookReview {
         id: id.clone(),
         status: HookStatus::Ready,
@@ -1693,6 +1896,16 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         .drama
         .unwrap();
     assert!(state.history.is_empty()); // Priority payoff is not a facet allocation.
+    assert_eq!(state.creative.selected_payoff.as_ref(), Some(&id));
+    assert_eq!(
+        state
+            .creative
+            .payoff_opening
+            .as_ref()
+            .unwrap()
+            .selection_actors,
+        vec!["巧克力"]
+    );
     assert_eq!(state.creative.hooks[0].status, HookStatus::Ready); // No uncommitted success.
     assert!(received_inputs.lock().unwrap()[3].contains("payoff_opening"));
     planner.facts.lock().unwrap().hooks = vec![HookReview {
@@ -1713,7 +1926,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         .unwrap();
     assert_eq!(state.creative.hooks[0].status, HookStatus::Recovered);
     assert_eq!(creator.calls.lock().unwrap().len(), 2);
-    assert_eq!(planner.calls.lock().unwrap().len(), 5);
+    assert_eq!(planner.calls.lock().unwrap().len(), 20);
 }
 #[tokio::test]
 async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
@@ -1722,9 +1935,17 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
+    let session = warmup_drama(&storage, &session).await;
     let initial = storage.world_state(&session).await.unwrap();
     let planner = EndpointClient::default();
-    let config = endpoint_prompts();
+    let mut config = endpoint_prompts();
+    // This replay fixture needs a quiet next turn; production cooldown is now zero.
+    config
+        .drama_designer
+        .as_mut()
+        .unwrap()
+        .intervention
+        .cooldown_turns = 2;
     let runtime = Orchestrator::new(
         storage.clone(),
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
@@ -1739,7 +1960,7 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
             .is_err()
     );
     assert_eq!(storage.world_state(&session).await.unwrap(), initial);
-    assert_eq!(planner.calls.lock().unwrap().len(), 1);
+    assert_eq!(planner.calls.lock().unwrap().len(), 4);
     let runtime = Orchestrator::new(
         storage.clone(),
         FakeWriter::successful(2),
@@ -1751,7 +1972,7 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         .run_turn(&session.id, "", Some("first"))
         .await
         .unwrap();
-    assert_eq!(planner.calls.lock().unwrap().len(), 1);
+    assert_eq!(planner.calls.lock().unwrap().len(), 4);
     let state = storage
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
@@ -1761,6 +1982,16 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         .run_turn(&session.id, "继续", Some("second"))
         .await
         .unwrap();
+    let next_state = storage
+        .world_state(&storage.get_session(&session.id).await.unwrap())
+        .await
+        .unwrap()
+        .drama
+        .unwrap();
+    assert!(next_state.main.is_none());
+    assert!(next_state.parallel.is_none());
+    assert_eq!(next_state.history.len(), 1);
+    assert_eq!(next_state.ended[0].exit, nekos::drama::ExitKind::Superseded);
     let markers = storage
         .canonical_markers_after(&session.id, Some(&first.turn_id))
         .await
@@ -1783,8 +2014,8 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         .canonical_markers_after(&fork.id, None)
         .await
         .unwrap();
-    assert_eq!(markers.len(), 1);
-    assert_eq!(markers[0].0, first.turn_id);
+    assert_eq!(markers.len(), 4);
+    assert_eq!(markers.last().unwrap().0, first.turn_id);
 }
 #[tokio::test]
 #[allow(clippy::similar_names)]
@@ -1808,7 +2039,7 @@ async fn v10_endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
     )
     .with_planner(Arc::new(planner.clone()));
     let turn = runtime.run_turn(&session.id, "跳时", None).await.unwrap();
-    assert_eq!(planner.calls.lock().unwrap().len(), 2);
+    assert_eq!(planner.calls.lock().unwrap().len(), 5);
     assert_eq!(
         nekos::world::timestamp(&turn.end_time).unwrap(),
         nekos::world::timestamp("2026-09-03T14:01:00+09:00").unwrap()
@@ -1818,7 +2049,11 @@ async fn v10_endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
         .await
         .unwrap();
-    assert!(stages.iter().any(|s| s.stage == "background_invalid"));
+    assert!(
+        stages
+            .iter()
+            .any(|s| s.stage == "background_update_invalid")
+    );
 }
 #[tokio::test]
 async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
@@ -1870,7 +2105,7 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
     )
     .with_planner(Arc::new(planner.clone()));
     runtime.run_turn(&session.id, "", None).await.unwrap();
-    assert_eq!(planner.calls.lock().unwrap().len(), 2);
+    assert_eq!(planner.calls.lock().unwrap().len(), 8);
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
         .await
@@ -1878,7 +2113,7 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
     assert!(
         stages
             .iter()
-            .any(|s| s.stage == "background_validation_error"
+            .any(|s| s.stage == "background_update_validation_error"
                 && s.output.contains("schema mismatch"))
     );
 }
@@ -1906,7 +2141,7 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     )
     .with_planner(Arc::new(planner.clone()));
     assert!(runtime.run_turn(&session.id, "", None).await.is_err());
-    assert_eq!(planner.calls.lock().unwrap().len(), 3);
+    assert_eq!(planner.calls.lock().unwrap().len(), 6);
     assert!(generated.lock().unwrap().is_empty());
     assert_eq!(
         storage
@@ -1930,8 +2165,790 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
             .await
             .unwrap()
             .iter()
-            .filter(|s| s.stage == "background_invalid")
+            .filter(|s| s.stage == "background_update_invalid")
             .count(),
         3
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary() {
+    let (dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let session = warmup_drama(&storage, &session).await;
+    let before = storage.world_state(&session).await.unwrap();
+    let planner = EndpointClient {
+        repeat_topology: true,
+        ..Default::default()
+    };
+    // Backfill identifies the existing committed comparison turns; no new facts are invented.
+    // Warmup saved empty recognitions, so make a branch-compatible initial recognition fixture.
+    let mut prepared = before.clone();
+    let committed = storage.load_context(&session.id).await.unwrap().transcript;
+    let topology = prepared.drama.as_mut().unwrap();
+    topology.topology.turns = committed
+        .iter()
+        .map(|t| nekos::drama_topology::Turn {
+            turn: t.turn.turn_sequence as usize,
+            structures: vec![nekos::drama_topology::Structure {
+                kind: nekos::drama_topology::Kind::IndependentEnvironment,
+                participants: vec!["巧克力".into()],
+                initiators: vec!["巧克力".into()],
+                matter: t.narrative.clone(),
+            }],
+        })
+        .collect();
+    // Exercise real storage/prepare/replay, using the actual snapshot table at this boundary.
+    let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
+    db.execute(
+        "UPDATE world_snapshots SET state_json=?1 WHERE turn_id=?2",
+        tokio_rusqlite::rusqlite::params![
+            serde_json::to_string(&prepared).unwrap(),
+            session.last_turn_id
+        ],
+    )
+    .unwrap();
+    let config = endpoint_prompts();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
+        FakeCorrector::passing(1),
+        config.clone(),
+    )
+    .with_planner(Arc::new(planner.clone()));
+    assert!(
+        runtime
+            .run_turn(&session.id, "", Some("topology-fail"))
+            .await
+            .is_err()
+    );
+    assert_eq!(storage.world_state(&session).await.unwrap(), prepared);
+    let writer = FakeWriter::successful(2);
+    let received_inputs = writer.writes.clone();
+    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
+        .with_planner(Arc::new(planner.clone()));
+    let first = runtime
+        .run_turn(&session.id, "", Some("topology-retry"))
+        .await
+        .unwrap();
+    assert_eq!(planner.calls.lock().unwrap().len(), 4);
+    assert!(received_inputs.lock().unwrap()[0].contains("topology_adjustments"));
+    let boundary = storage
+        .world_state(&storage.get_session(&session.id).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        boundary.background.foreground,
+        prepared.background.foreground
+    );
+    assert_eq!(
+        boundary.drama.as_ref().unwrap().topology.adjustments.len(),
+        1
+    );
+    let second = runtime
+        .run_turn(&session.id, "", Some("topology-next"))
+        .await
+        .unwrap();
+    let fork = storage
+        .fork_before_with_world(&session.id, &second.turn_id)
+        .await
+        .unwrap();
+    assert_eq!(storage.world_state(&fork).await.unwrap(), boundary);
+    assert_eq!(fork.last_turn_id.as_deref(), Some(first.turn_id.as_str()));
+}
+
+#[tokio::test]
+async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let planner = EndpointClient {
+        ready: Some(Arc::new(Barrier::new(4))),
+        invalid: true,
+        ..Default::default()
+    };
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        endpoint_prompts(),
+    )
+    .with_planner(Arc::new(planner.clone()));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        runtime.run_turn(&session.id, "", Some("parallel")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let calls = planner.calls.lock().unwrap();
+    assert_eq!(calls.len(), 5);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.contains("protocol_correction"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| {
+                serde_json::from_str::<serde_json::Value>(c).unwrap()["phase"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("drama_"))
+            })
+            .count(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let planner = EndpointClient {
+        ready: Some(Arc::new(Barrier::new(4))),
+        invalid_component: Some("drama_interaction"),
+        ..Default::default()
+    };
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        endpoint_prompts(),
+    )
+    .with_planner(Arc::new(planner.clone()));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        runtime.run_turn(&session.id, "", Some("recognition-repair")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let calls = planner.calls.lock().unwrap();
+    assert_eq!(calls.len(), 5);
+    let repairs: Vec<serde_json::Value> = calls
+        .iter()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .filter(|v: &serde_json::Value| v.get("protocol_correction").is_some())
+        .collect();
+    assert_eq!(repairs.len(), 1);
+    assert_eq!(repairs[0]["phase"], "drama_interaction");
+    assert!(repairs[0]["drama"].get("catalog").is_none());
+    drop(calls);
+    let stages = storage
+        .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
+        .await
+        .unwrap();
+    assert!(
+        stages
+            .iter()
+            .any(|s| s.stage == "drama_interaction_validation_error")
+    );
+    assert_eq!(
+        stages.iter().filter(|s| s.stage == "drama_persona").count(),
+        1
+    );
+    assert_eq!(
+        stages.iter().filter(|s| s.stage == "drama_events").count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn failed_recognition_keeps_sibling_preparations_without_committing_world() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let before = storage.world_state(&session).await.unwrap();
+    let planner = EndpointClient {
+        invalid_component: Some("drama_interaction"),
+        persistent_invalid: true,
+        ..Default::default()
+    };
+    let writer = FakeWriter::successful(1);
+    let writes = writer.writes.clone();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        FakeCorrector::passing(1),
+        endpoint_prompts(),
+    )
+    .with_planner(Arc::new(planner.clone()));
+    assert!(
+        runtime
+            .run_turn(&session.id, "", Some("bad-interaction"))
+            .await
+            .is_err()
+    );
+    assert_eq!(storage.world_state(&session).await.unwrap(), before);
+    assert!(writes.lock().unwrap().is_empty());
+    let stages = storage
+        .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
+        .await
+        .unwrap();
+    assert!(stages.iter().any(|s| s.stage == "drama_persona"));
+    assert!(stages.iter().any(|s| s.stage == "drama_events"));
+    let retry = EndpointClient::default();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        endpoint_prompts(),
+    )
+    .with_planner(Arc::new(retry.clone()));
+    runtime
+        .run_turn(&session.id, "", Some("retry-interaction"))
+        .await
+        .unwrap();
+    let calls = retry.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&calls[0]).unwrap()["phase"],
+        "drama_interaction"
+    );
+}
+
+#[tokio::test]
+async fn designer_setups_and_opening_run_concurrently() {
+    use nekos::drama_events::{ActualEvent, Citation, EventStatus};
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let session = warmup_drama(&storage, &session).await;
+    let planner = EndpointClient::default();
+    planner.facts.lock().unwrap().events = vec![ActualEvent {
+        id: "closed-shell".into(),
+        source_direction: None,
+        actors: vec!["巧克力".into()],
+        cause: "发现贝壳".into(),
+        matter: "收好贝壳".into(),
+        changes: vec!["挂件收好了".into()],
+        unresolved: vec![],
+        player_dependency: None,
+        status: EventStatus::Completed,
+        evidence: vec![Citation {
+            turn: 3,
+            quote: String::new(),
+        }],
+    }];
+    let creator = CreativeClient {
+        ready: Some(Arc::new(Barrier::new(2))),
+        ..Default::default()
+    };
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        event_prompts(),
+    )
+    .with_planner(Arc::new(planner))
+    .with_event_designer(Arc::new(creator.clone()));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        runtime.run_turn(&session.id, "", Some("parallel-designer")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let calls = creator.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().any(|c| c["phase"] == "setups"));
+    assert!(calls.iter().any(|c| c["phase"] == "opening"));
+}
+
+#[tokio::test]
+async fn background_override_routes_repairs_independently_from_drama() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "海滩", "嘉祥")
+        .await
+        .unwrap();
+    let background = EndpointClient {
+        invalid: true,
+        ..EndpointClient::default()
+    };
+    let recognition = EndpointClient::default();
+    let runtime = Orchestrator::new(
+        storage,
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        endpoint_prompts(),
+    )
+    .with_planner(Arc::new(recognition.clone()))
+    .with_background_planner(Arc::new(background.clone()));
+    runtime
+        .run_turn(&session.id, "继续", Some("split-planner"))
+        .await
+        .unwrap();
+    let background_calls = background.calls.lock().unwrap();
+    assert_eq!(background_calls.len(), 2);
+    assert!(
+        background_calls
+            .iter()
+            .all(|s| serde_json::from_str::<serde_json::Value>(s).unwrap()["phase"] == "update")
+    );
+    assert!(background_calls[1].contains("protocol_correction"));
+    let recognition_calls = recognition.calls.lock().unwrap();
+    assert_eq!(recognition_calls.len(), 3);
+    assert!(recognition_calls.iter().all(|call| {
+        serde_json::from_str::<serde_json::Value>(call).unwrap()["phase"]
+            .as_str()
+            .unwrap()
+            .starts_with("drama_")
+    }));
+}
+
+#[tokio::test]
+async fn assessment_override_routes_persona_events_and_repairs_to_selected_model() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let ready = Arc::new(Barrier::new(4));
+    let interaction = EndpointClient {
+        model: Some("interaction-model"),
+        ready: Some(ready.clone()),
+        ..Default::default()
+    };
+    let assessment = EndpointClient {
+        model: Some("assessment-model"),
+        ready: Some(ready),
+        invalid_component: Some("drama_persona"),
+        ..Default::default()
+    };
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        endpoint_prompts(),
+    )
+    .with_planner(Arc::new(interaction.clone()))
+    .with_drama_assessment(Arc::new(assessment.clone()));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        runtime.run_turn(&session.id, "继续", Some("assessment-routing")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let phases = |client: &EndpointClient| -> Vec<serde_json::Value> {
+        client
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| serde_json::from_str::<serde_json::Value>(call).unwrap())
+            .collect()
+    };
+    let calls = phases(&interaction);
+    assert_eq!(calls.len(), 2);
+    assert!(
+        calls
+            .iter()
+            .all(|call| matches!(call["phase"].as_str(), Some("update" | "drama_interaction")))
+    );
+    let calls = phases(&assessment);
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|call| matches!(
+        call["phase"].as_str(),
+        Some("drama_persona" | "drama_events")
+    )));
+    assert!(
+        calls
+            .iter()
+            .any(|call| call["phase"] == "drama_persona"
+                && call.get("protocol_correction").is_some())
+    );
+    let stages = storage
+        .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
+        .await
+        .unwrap();
+    for stage in stages.iter().filter(|s| {
+        matches!(
+            s.stage.as_str(),
+            "drama_persona" | "drama_events" | "drama_persona_repair"
+        )
+    }) {
+        assert_eq!(stage.model, "assessment-model");
+    }
+}
+
+/// Semantic recognition is stubbed here; production classification uses the audit model.
+struct VoiceCorrector {
+    inner: FakeCorrector,
+    stable_scopes: Arc<Mutex<Vec<CorrectorScope>>>,
+}
+impl CorrectorClient for VoiceCorrector {
+    fn model_name(&self) -> &'static str {
+        "voice-test-corrector"
+    }
+    async fn audit_scoped(
+        &self,
+        scope: CorrectorScope,
+        prefix: &str,
+        history: &str,
+        shared: &str,
+        input: &str,
+        key: &str,
+    ) -> Result<CorrectorOutput<AuditResult>> {
+        let mut output = self
+            .inner
+            .audit_scoped(scope.clone(), prefix, history, shared, input, key)
+            .await?;
+        if scope.lane.starts_with("audit:stable_character") {
+            self.stable_scopes.lock().unwrap().push(scope);
+            if let Some((_, data)) = shared.rsplit_once(nekos::voice_monitor::INPUT_MARKER) {
+                use nekos::voice_monitor::{Assessment, Detection, HistoricalDetection};
+                let value: serde_json::Value = serde_json::from_str(data).unwrap();
+                let detect = |text: &str| Detection {
+                    technical: text.contains("机能"),
+                    evidence: if text.contains("机能") {
+                        text.into()
+                    } else {
+                        String::new()
+                    },
+                };
+                output.value.voice_style = Some(Assessment {
+                    history: value["history"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| HistoricalDetection {
+                            turn: row["turn"].as_u64().unwrap(),
+                            utterance: row["utterance"].as_u64().unwrap() as usize,
+                            detection: detect(row["text"].as_str().unwrap()),
+                        })
+                        .collect(),
+                    candidate: detect(value["candidate"].as_str().unwrap()),
+                });
+            }
+        }
+        Ok(output)
+    }
+    async fn verify_scoped(
+        &self,
+        scope: CorrectorScope,
+        prefix: &str,
+        history: &str,
+        shared: &str,
+        input: &str,
+        key: &str,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        self.inner
+            .verify_scoped(scope, prefix, history, shared, input, key)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let mut config = prompts();
+    let production = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    assert!(production.writer.expression_styles.is_none());
+    config.corrector = production.corrector;
+    // Force the second draw to reject without relying on a random session ID.
+    config
+        .corrector
+        .voice_monitor
+        .as_mut()
+        .unwrap()
+        .rejection_step = 1.0;
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "香草：机能停止。")),
+        Ok(draft(1, "香草：机能停止。")),
+        Ok(draft(1, "香草：我想再待一会儿。")),
+        Ok(draft(1, "香草：暖和。")),
+    ]);
+    let captured_inputs = writer.writes.clone();
+    let corrector = FakeCorrector::passing(4);
+    corrector
+        .verification
+        .lock()
+        .unwrap()
+        .push_back(Ok(VerificationResult {
+            passed: true,
+            review: "通过。".into(),
+        }));
+    let stable_scopes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        VoiceCorrector {
+            inner: corrector,
+            stable_scopes: stable_scopes.clone(),
+        },
+        config,
+    );
+    for i in 0..3 {
+        runtime
+            .run_turn(&session.id, "摸摸头", Some(&format!("voice-{i}")))
+            .await
+            .unwrap();
+    }
+    let history = storage.history(&session.id).await.unwrap();
+    assert_eq!(history.len(), 3);
+    let scopes = stable_scopes.lock().unwrap().clone();
+    assert_eq!(scopes.len(), 3);
+    assert!(
+        scopes
+            .windows(2)
+            .all(|pair| pair[0].config_fingerprint == pair[1].config_fingerprint)
+    );
+    assert!(
+        scopes
+            .iter()
+            .all(|s| !s.developer_instructions.contains("机能停止。"))
+    );
+    let captured_inputs = captured_inputs.lock().unwrap().clone();
+    assert_eq!(captured_inputs.len(), 4);
+    assert!(captured_inputs[2].contains("runtime 本轮拒绝香草的技术腔"));
+    assert!(captured_inputs[2].contains("保留已有感受、愿望、请求"));
+    let mut decisions = Vec::new();
+    for attempt in storage.attempts(&session.id).await.unwrap() {
+        let stages = storage.stages(&attempt.id).await.unwrap();
+        assert!(!stages.iter().any(|s| s.stage == "expression_draw"));
+        let stage = stages
+            .iter()
+            .find(|s| s.stage == "voice_style_decision")
+            .unwrap();
+        decisions.push(serde_json::from_str::<serde_json::Value>(&stage.output).unwrap());
+    }
+    assert_eq!(
+        decisions
+            .iter()
+            .filter(|d| d["requires_revision"] == true)
+            .count(),
+        1
+    );
+    assert!(decisions.iter().any(|d| d["probability"] == 0.0));
+    let last = decisions
+        .iter()
+        .find(|d| d["assessment"]["history"].as_array().unwrap().len() == 2)
+        .unwrap();
+    assert_eq!(last["previous_occurrences"], 1);
+    assert_eq!(
+        last["assessment"]["history"][1]["detection"]["technical"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn missing_voice_assessment_does_not_commit_candidate() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let mut config = prompts();
+    config.corrector = PromptConfig::load(std::path::Path::new("prompts.toml"))
+        .unwrap()
+        .corrector;
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::new(vec![Ok(draft(1, "香草：机能停止。"))]),
+        FakeCorrector::passing(1),
+        config,
+    );
+    let error = runtime
+        .run_turn(&session.id, "摸摸头", Some("missing-voice"))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("required voice_style assessment")
+    );
+    assert!(storage.history(&session.id).await.unwrap().is_empty());
+}
+
+#[derive(Clone)]
+struct CouplingClient {
+    strong: Arc<std::sync::atomic::AtomicBool>,
+    barrier: Arc<Barrier>,
+    creative: CreativeClient,
+}
+impl nekos::llm::StructuredClient for CouplingClient {
+    fn model_name(&self) -> &'static str {
+        "gemini-coupling-fixture"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn complete<'a>(
+        &'a self,
+        request: &'a nekos::llm::StructuredRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            if request.name == "activity_coupling" {
+                self.barrier.wait().await;
+                let input: serde_json::Value = serde_json::from_str(&request.input.text())?;
+                assert!(input.get("current_input").is_some());
+                assert!(input.get("drama").is_none());
+                assert!(input["committed_turns"].as_array().unwrap().len() <= 8);
+                return Ok(output(serde_json::json!({
+                    "current_step":"协调共同操作", "strong_coupling":self.strong.load(std::sync::atomic::Ordering::SeqCst)
+                })));
+            }
+            self.creative.complete(request).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_turn() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let session = warmup_drama(&storage, &session).await;
+    // Four existing planner components plus the independent Gemini gate must start together.
+    let barrier = Arc::new(Barrier::new(5));
+    let planner = EndpointClient {
+        ready: Some(barrier.clone()),
+        ..Default::default()
+    };
+    planner.facts.lock().unwrap().events = vec![nekos::drama_events::ActualEvent {
+        id: "closed-shell".into(),
+        source_direction: None,
+        actors: vec!["巧克力".into()],
+        cause: "发现贝壳".into(),
+        matter: "收好贝壳".into(),
+        changes: vec!["挂件收好了".into()],
+        unresolved: vec![],
+        player_dependency: None,
+        status: nekos::drama_events::EventStatus::Completed,
+        evidence: vec![nekos::drama_events::Citation {
+            turn: 3,
+            quote: String::new(),
+        }],
+    }];
+    let strong = Arc::new(AtomicBool::new(true));
+    let creator = CreativeClient::default();
+    let client = CouplingClient {
+        strong: strong.clone(),
+        barrier,
+        creative: creator.clone(),
+    };
+    let mut config = endpoint_prompts();
+    let production = PromptConfig::load(std::path::Path::new("prompts.toml"))
+        .unwrap()
+        .drama_designer
+        .unwrap();
+    config.drama_designer.as_mut().unwrap().facets = production.facets;
+    config
+        .drama_designer
+        .as_mut()
+        .unwrap()
+        .intervention
+        .activity_coupling = production.intervention.activity_coupling;
+    let allowed = config
+        .drama_designer
+        .as_ref()
+        .unwrap()
+        .intervention
+        .activity_coupling
+        .verbal_facets
+        .clone();
+    let writer = FakeWriter::successful(2);
+    let inputs = writer.writes.clone();
+    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
+        .with_planner(Arc::new(planner.clone()))
+        .with_event_designer(Arc::new(client));
+    let _first = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        runtime.run_turn(&session.id, "共同操作", Some("strong")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(creator.calls.lock().unwrap().is_empty()); // Includes deferred setups, not only opening.
+    let current = storage.get_session(&session.id).await.unwrap();
+    let state = storage.world_state(&current).await.unwrap().drama.unwrap();
+    assert!(state.strongly_coupled());
+    assert!(state.pending_allocation.is_none());
+    assert!(!state.history.is_empty());
+    for direction in [state.main.as_ref(), state.parallel.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        for selection in &direction.episode.selections {
+            assert!(allowed.contains(&selection.facet.id));
+            assert_eq!(
+                selection.realization.scale,
+                nekos::drama_realization::Scale::SingleBeat
+            );
+        }
+        assert!(direction.opening.is_none());
+    }
+    assert_eq!(state.creative.closed_unattempted().len(), 1);
+    assert!(inputs.lock().unwrap()[0].contains("\"strong_coupling\":true"));
+    let attempt = storage
+        .attempts(&session.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.request_id == "strong")
+        .unwrap();
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    assert!(
+        stages
+            .iter()
+            .any(|s| s.stage == "activity_coupling" && s.model == "gemini-coupling-fixture")
+    );
+    assert!(!stages.iter().any(|s| matches!(
+        s.stage.as_str(),
+        "drama_opening" | "drama_setups" | "drama_payoff"
+    )));
+    strong.store(false, Ordering::SeqCst);
+    // Facts were already recognized on the first beat.
+    *planner.facts.lock().unwrap() = nekos::drama_events::FactReview::default();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        runtime.run_turn(&session.id, "共同操作结束", Some("weak")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let current = storage.get_session(&session.id).await.unwrap();
+    assert!(
+        !storage
+            .world_state(&current)
+            .await
+            .unwrap()
+            .drama
+            .unwrap()
+            .strongly_coupled()
+    );
+    assert!(
+        creator
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c["phase"] == "setups")
     );
 }

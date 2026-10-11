@@ -84,6 +84,9 @@ fn main() {
         json!({"passed":true,"review":"verified"})
     } else if properties.get("requires_revision").is_some() {
         let mut v = json!({"requires_revision":false,"review":"audited"});
+        if properties.get("voice_style").is_some() {
+            v["voice_style"] = Value::Null;
+        }
         if properties.get("elapsed_minutes").is_some() {
             v["elapsed_minutes"] = Value::Null;
         }

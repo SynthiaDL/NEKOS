@@ -7,7 +7,7 @@ pub enum Error {
     #[error("{backend} does not support LLM call option {option}")]
     UnsupportedCallOption { backend: String, option: String },
     #[error(
-        "session has no compatible v11 world state; create a new session with :new (old data is preserved)"
+        "session has no compatible v16 world state; create a new session with :new (old data is preserved)"
     )]
     IncompatibleWorldState,
     #[error("database error: {0}")]

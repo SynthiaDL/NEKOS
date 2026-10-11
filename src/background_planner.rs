@@ -1,4 +1,4 @@
-//! One v11 endpoint update; background, creative directions and actual events are independent.
+//! Parallel v16 background authorship and committed narrative recognition.
 use crate::{
     Error, Result,
     background::BackgroundOutput,
@@ -10,6 +10,36 @@ use crate::{
 fn invalid(message: &str) -> Error {
     Error::InvalidModelOutput(format!("background planner: {message}"))
 }
+
+fn validate_direction_events(
+    status: &crate::drama::Status,
+    events: &[&crate::drama_events::ActualEvent],
+) -> Result<()> {
+    use crate::{drama::Status, drama_events::EventStatus};
+    // Completed emphasis may have left no ongoing event. Active directions,
+    // however, must be grounded in the event ledger rather than summary text.
+    if matches!(status, Status::Active | Status::Waiting)
+        && !events.iter().any(|event| {
+            !event.unresolved.is_empty()
+                && match status {
+                    Status::Waiting => {
+                        event.status == EventStatus::Waiting
+                            && event
+                                .player_dependency
+                                .as_ref()
+                                .is_some_and(|s| !s.trim().is_empty())
+                    }
+                    _ => matches!(event.status, EventStatus::Active | EventStatus::Waiting),
+                }
+        })
+    {
+        return Err(invalid(
+            "active/waiting direction requires a related unresolved event; waiting also requires a waiting event with player dependency",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct BackgroundPlanner {
     pub state: WorldState,
@@ -23,7 +53,7 @@ pub struct BackgroundPlanner {
 }
 impl BackgroundPlanner {
     pub fn new(
-        state: WorldState,
+        mut state: WorldState,
         characters: Vec<String>,
         config: DramaConfig,
         context: ContextDraft,
@@ -31,7 +61,7 @@ impl BackgroundPlanner {
         seed_material: String,
     ) -> Result<Self> {
         config.validate(&characters)?;
-        if state.version != 11
+        if state.version != 16
             || state
                 .through_time
                 .as_ref()
@@ -44,6 +74,10 @@ impl BackgroundPlanner {
         timestamp(&context.current_time)?;
         if config.enabled && state.drama.is_none() {
             return Err(Error::IncompatibleWorldState);
+        }
+        if let Some(drama) = &mut state.drama {
+            drama.expire_single_beat(context.transcript.len() + 1);
+            drama.activity_coupling = None;
         }
         let drama_start_time = state
             .through_time
@@ -64,6 +98,24 @@ impl BackgroundPlanner {
         self.context.transcript.iter().skip(self.context.transcript.len().saturating_sub(limit))
             .map(|t| serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect()
     }
+    pub fn coupling_request(&self) -> Result<Option<StructuredRequest>> {
+        let gate = &self.config.intervention.activity_coupling;
+        if !self.config.enabled || !gate.enabled {
+            return Ok(None);
+        }
+        Ok(Some(StructuredRequest {
+            name: "activity_coupling".into(),
+            instructions: gate.instructions.clone(),
+            developer_instructions: String::new(),
+            options: crate::llm::CallOptions { thinking_enabled: Some(true), ..Default::default() },
+            schema: serde_json::to_value(schemars::schema_for!(crate::drama::ActivityCoupling))?,
+            input: serde_json::to_string(&serde_json::json!({
+                "scene":self.context.scene_context,"player_character":self.context.session.player_character,
+                "current_input":self.input,"committed_turns":self.metric_window(self.config.intervention.window)
+            }))?.into(),
+        }))
+    }
+
     pub fn request(&self, instructions: &str) -> Result<StructuredRequest> {
         let mut schema = serde_json::to_value(schemars::schema_for!(BackgroundOutput))?;
         schema["properties"]["drama"] = if self.config.enabled {
@@ -87,6 +139,348 @@ impl BackgroundPlanner {
             schema,
         })
     }
+    pub fn parallel_requests(
+        &self,
+        instructions: &str,
+    ) -> Result<(StructuredRequest, StructuredRequest)> {
+        let full = self.request(instructions)?;
+        let input: serde_json::Value = serde_json::from_str(&full.input.text())?;
+        let background_end = instructions.find("## 终稿侧面").ok_or_else(|| {
+            invalid("planner prompt needs separate background and recognition sections")
+        })?;
+        let mut input = input;
+        // Latest facts and the explicit unprocessed batches suffice; avoid sending
+        // the entire session again on both parallel lanes.
+        let recent = input["committed_turns"].as_array().unwrap();
+        input["committed_turns"] = serde_json::to_value(
+            recent
+                .iter()
+                .skip(recent.len().saturating_sub(self.config.intervention.window))
+                .cloned()
+                .collect::<Vec<_>>(),
+        )?;
+        if let Some(state) = input["drama"]["state"].as_object_mut() {
+            state.remove("topology");
+        }
+        let mut background_input = input.clone();
+        // Background authorship needs current constraints, not recognition windows/catalog.
+        let state = &input["drama"]["state"];
+        let active_events: Vec<_> = state["creative"]["events"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["status"] == "active" || e["status"] == "waiting")
+            .cloned()
+            .collect();
+        background_input["drama"] = serde_json::json!({"state":{
+            "protected_actors":state["protected_actors"], "main":state["main"],
+            "parallel":state["parallel"], "actual_events":active_events
+        }});
+        let background = StructuredRequest {
+            name: "background_update".into(),
+            instructions: format!(
+                "只返回后台现场对象 target_time/foreground/updates/visible。\n{}",
+                &instructions[instructions.find("## 后台行动").unwrap_or(0)..background_end]
+            ),
+            input: serde_json::to_string(&background_input)?.into(),
+            schema: serde_json::to_value(schemars::schema_for!(
+                crate::background::BackgroundUpdate
+            ))?,
+            ..full.clone()
+        };
+        let mut drama_schema = full.schema.clone();
+        drama_schema["properties"]
+            .as_object_mut()
+            .unwrap()
+            .remove("background");
+        drama_schema["required"] = serde_json::json!(["drama", "appearances"]);
+        drama_schema["title"] = "DramaOutput".into();
+        if let Some(defs) = drama_schema["$defs"].as_object_mut() {
+            for name in ["BackgroundUpdate", "BackgroundAction", "Perceptible"] {
+                defs.remove(name);
+            }
+        }
+        let mut recognition_input = input;
+        // Send each committed turn once; each recognition task keeps its own
+        // explicit scope, including unprocessed turns older than the metric window.
+        let mut referenced_turns = std::collections::BTreeSet::new();
+        for field in ["metric_window", "topology_turns", "appearance_turns"] {
+            let entries = recognition_input["drama"][field].as_array_mut().unwrap();
+            for entry in entries {
+                let turn = entry["turn"].as_u64().unwrap();
+                referenced_turns.insert(turn);
+                *entry = serde_json::json!({"turn": turn});
+            }
+        }
+        recognition_input["committed_turns"] = serde_json::to_value(
+            self.context
+                .transcript
+                .iter()
+                .filter(|t| referenced_turns.contains(&t.turn.turn_sequence))
+                .map(|t| {
+                    serde_json::json!({"turn": t.turn.turn_sequence,
+                    "user_input": t.turn.user_input, "narrative": t.narrative})
+                })
+                .collect::<Vec<_>>(),
+        )?;
+        recognition_input["phase"] = "recognition".into();
+        let recognition = StructuredRequest {
+            name: "drama_assessment".into(),
+            instructions: format!(
+                "只返回 {{drama,appearances}}。仅识别已提交事实；available 按已提交现场判断，后台更新后的可用人物由程序收紧。不可预测另一并行调用的结果。committed_turns 按轮次提供唯一的正文与用户输入；drama.metric_window、topology_turns、appearance_turns 仅用 {{turn}} 引用它，分别限定各项识别范围，不因共享正文扩大处理范围。\n{}",
+                &instructions[background_end..]
+            ),
+            input: serde_json::to_string(&recognition_input)?.into(),
+            schema: drama_schema,
+            ..full
+        };
+        Ok((background, recognition))
+    }
+
+    /// Three independent recognition tasks over the same committed boundary.
+    pub fn recognition_requests(&self, instructions: &str) -> Result<Vec<StructuredRequest>> {
+        let (_, full) = self.parallel_requests(instructions)?;
+        let section = |start: &str, end: Option<&str>| -> Result<&str> {
+            let begin = instructions
+                .find(start)
+                .ok_or_else(|| invalid("missing recognition prompt section"))?;
+            let rest = &instructions[begin..];
+            Ok(&rest[..end.and_then(|s| rest.find(s)).unwrap_or(rest.len())])
+        };
+        let specifications = [
+            (
+                "drama_persona",
+                vec!["appearances", "metrics", "eligibility"],
+                vec![
+                    "metric_window",
+                    "metrics_ready",
+                    "appearance_turns",
+                    "catalog",
+                ],
+                format!(
+                    "{}\n{}",
+                    section("## 终稿侧面", Some("## Drama 输出"))?,
+                    section("### 逐人物侧面重复", Some("### 方向反馈"))?
+                ),
+            ),
+            (
+                "drama_interaction",
+                vec!["topology_turns", "required_actors"],
+                vec!["topology_turns", "state"],
+                section("### 逐轮互动结构", Some("### 逐人物侧面重复"))?.into(),
+            ),
+            (
+                "drama_events",
+                vec!["reviews", "facts", "block_new_reason"],
+                vec!["state"],
+                section("### 方向反馈", None)?.into(),
+            ),
+        ];
+        let mut requests = Vec::new();
+        // The world observation boundary is independent of topology/appearance
+        // recognition. Never use the metric window as the event backlog.
+        let event_start = match &self.state.observed_through_turn_id {
+            Some(id) => {
+                self.context
+                    .transcript
+                    .iter()
+                    .position(|t| &t.turn.id == id)
+                    .ok_or_else(|| invalid("event observation boundary outside committed branch"))?
+                    + 1
+            }
+            None => 0,
+        };
+        for (name, fields, input_fields, rules) in specifications {
+            let mut input: serde_json::Value = serde_json::from_str(&full.input.text())?;
+            input["phase"] = name.into();
+            input["drama"]
+                .as_object_mut()
+                .unwrap()
+                .retain(|key, _| input_fields.contains(&key.as_str()) || key == "enabled");
+            let mut turns = std::collections::BTreeSet::new();
+            if name == "drama_persona" {
+                for field in ["metric_window", "appearance_turns"] {
+                    turns.extend(
+                        input["drama"][field]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .filter_map(|t| t["turn"].as_u64()),
+                    );
+                }
+            }
+            if name == "drama_interaction" {
+                input["drama"]["state"] = serde_json::json!({"creative": {
+                    "events": input["drama"]["state"]["creative"]["events"]
+                }});
+                turns.extend(
+                    input["drama"]["topology_turns"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|t| t["turn"].as_u64())
+                        .collect::<Vec<_>>(),
+                );
+                // Current required responders still need the latest scene when
+                // topology has already caught up.
+                if let Some(last) = self.context.transcript.last() {
+                    turns.insert(last.turn.turn_sequence);
+                }
+            }
+            if name == "drama_events" {
+                turns.extend(
+                    self.context.transcript[event_start..]
+                        .iter()
+                        .map(|t| t.turn.turn_sequence),
+                );
+                input["drama"]["event_turns"] = serde_json::json!(
+                    turns
+                        .iter()
+                        .map(|turn| serde_json::json!({"turn":turn}))
+                        .collect::<Vec<_>>()
+                );
+                input["drama"]["state"]
+                    .as_object_mut()
+                    .unwrap()
+                    .retain(|key, _| ["main", "parallel", "creative"].contains(&key.as_str()));
+                input["drama"]["state"]["creative"]
+                    .as_object_mut()
+                    .unwrap()
+                    .retain(|key, _| ["events", "hooks"].contains(&key.as_str()));
+            }
+            input["committed_turns"] = serde_json::json!(self.context.transcript.iter()
+                .filter(|t| turns.contains(&t.turn.turn_sequence))
+                .map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative}))
+                .collect::<Vec<_>>());
+            // All three recognize committed foreground, not offscreen action
+            // details or the parallel background author's future endpoint.
+            input["foreground"] = serde_json::json!(self.state.background.foreground);
+            input.as_object_mut().unwrap().retain(|key, _| {
+                [
+                    "protocol",
+                    "phase",
+                    "committed_time",
+                    "scene",
+                    "session_canon",
+                    "player_character",
+                    "characters",
+                    "current_input",
+                    "committed_turns",
+                    "drama",
+                    "foreground",
+                ]
+                .contains(&key.as_str())
+            });
+            if !self.context.transcript.is_empty() {
+                if name == "drama_persona" {
+                    input.as_object_mut().unwrap().remove("current_input");
+                }
+            }
+            let mut properties = serde_json::Map::new();
+            for field in &fields {
+                let schema = if *field == "appearances" {
+                    &full.schema["properties"][*field]
+                } else {
+                    &full.schema["$defs"]["InterventionAssessment"]["properties"][*field]
+                };
+                properties.insert((*field).into(), schema.clone());
+            }
+            let mut schema = serde_json::json!({"type":"object", "additionalProperties":false,
+                "properties":properties,"required":fields,"$defs":full.schema["$defs"]});
+            // Exclude unrelated definitions from provider input as well as properties.
+            let mut pending = vec![schema["properties"].clone()];
+            let mut used = std::collections::BTreeSet::new();
+            while let Some(value) = pending.pop() {
+                match value {
+                    serde_json::Value::Object(object) => {
+                        if let Some(reference) = object
+                            .get("$ref")
+                            .and_then(|r| r.as_str())
+                            .and_then(|r| r.strip_prefix("#/$defs/"))
+                        {
+                            if used.insert(reference.to_owned()) {
+                                pending.push(schema["$defs"][reference].clone());
+                            }
+                        }
+                        pending.extend(object.into_values());
+                    }
+                    serde_json::Value::Array(array) => pending.extend(array),
+                    _ => {}
+                }
+            }
+            schema["$defs"]
+                .as_object_mut()
+                .unwrap()
+                .retain(|key, _| used.contains(key));
+            requests.push(StructuredRequest {
+                name: name.into(), schema,
+                instructions: format!("只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。各任务与后台行动并行，仅读取同一已提交边界，不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {{turn}} 引用它并限定处理范围。foreground 是已提交现场。事件任务只识别 event_turns 中的新增已提交事实；较早事实沿用事件、方向与伏笔账本，不因省略旧正文重建、撤销或遗忘。current_input 尚未提交，不作已发生事实的证据。\n{rules}"),
+                input: serde_json::to_string(&input)?.into(), ..full.clone()
+            });
+        }
+        Ok(requests)
+    }
+
+    /// Reuse all production semantic checks on a disposable preview. Other tasks
+    /// contribute neutral placeholders, never invented facts or committed effects.
+    pub fn validate_recognition_component(
+        &self,
+        name: &str,
+        value: &serde_json::Value,
+        background: &crate::background::BackgroundUpdate,
+    ) -> Result<()> {
+        if name == "activity_coupling" {
+            return serde_json::from_value::<crate::drama::ActivityCoupling>(value.clone())?
+                .validate();
+        }
+        let mut preview = self.clone();
+        if name != "drama_events" {
+            let state = preview
+                .state
+                .drama
+                .as_mut()
+                .ok_or_else(|| invalid("missing drama state"))?;
+            state.main = None;
+            state.parallel = None;
+        }
+        let input: serde_json::Value = serde_json::from_str(&self.input()?)?;
+        let metrics = if input["drama"]["metrics_ready"] == true {
+            serde_json::json!({"actors":self.characters.iter().filter(|a| *a != &self.context.session.player_character)
+                .map(|actor|serde_json::json!({"actor":actor,"persona_facets":"mostly_changing","evidence":[]})).collect::<Vec<_>>()})
+        } else {
+            serde_json::Value::Null
+        };
+        let mut assessment = serde_json::json!({"metrics":metrics,"reviews":[],
+            "eligibility":self.characters.iter().filter(|a| *a != &self.context.session.player_character)
+                .map(|actor|serde_json::json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
+            "block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},
+            "topology_turns":input["drama"]["topology_turns"].as_array().unwrap().iter().map(|t|serde_json::json!({"turn":t["turn"],"structures":[]})).collect::<Vec<_>>(),
+            "required_actors":[]});
+        let appearances = value.get("appearances").cloned().unwrap_or_else(|| {
+            serde_json::json!(
+                input["drama"]["appearance_turns"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|t| serde_json::json!({"turn":t["turn"],"facets":[]}))
+                    .collect::<Vec<_>>()
+            )
+        });
+        for (key, field) in value
+            .as_object()
+            .ok_or_else(|| invalid("recognition component must be an object"))?
+        {
+            if key != "appearances" {
+                assessment[key] = field.clone();
+            }
+        }
+        preview.accept(&crate::background::BackgroundOutput {
+            background: background.clone(),
+            drama: Some(serde_json::from_value(assessment)?),
+            appearances: serde_json::from_value(appearances)?,
+        })
+    }
+
     fn input(&self) -> Result<String> {
         let c = &self.config;
         let v = &c.intervention;
@@ -98,22 +492,26 @@ impl BackgroundPlanner {
             .map_or(0, |s| s.appearances_through);
         // Assessment needs facet semantics, not local sampling weights or history.
         let catalog: Vec<_> = c.facets.iter().map(|f| serde_json::json!({
-            "id":f.id,"characters":f.characters,"description":f.description,"boundary":f.boundary
+            "id":f.id,"characters":f.characters,"description":f.description,"boundary":f.boundary,
+            "impact":f.impact,"planner_interruptible":f.planner_interruptible
         })).collect();
         let state_view = self.state.drama.as_ref().map(|s| {
             serde_json::json!({
                 "main":s.main.as_ref().map(crate::drama::Direction::brief),
                 "parallel":s.parallel.as_ref().map(crate::drama::Direction::brief),
+                "protected_actors":s.protected_actors,"topology":s.topology,
                 "creative": {
-                    "events":s.creative.events,
-                    "hooks":s.creative.hooks,
+                    "events":s.creative.events.iter().filter(|event| matches!(event.status,
+                        crate::drama_events::EventStatus::Active | crate::drama_events::EventStatus::Waiting)).collect::<Vec<_>>(),
+                    "hooks":s.creative.hooks.iter().filter(|hook| !matches!(hook.status,
+                        crate::drama_events::HookStatus::Recovered | crate::drama_events::HookStatus::Invalidated)).collect::<Vec<_>>(),
                     "selected_payoff":s.creative.selected_payoff,
                     "payoff_opening":s.creative.payoff_opening
                 }
             })
         });
         Ok(serde_json::to_string(&serde_json::json!({
-            "protocol":"background-v11","phase":"update","committed_time":self.context.current_time,
+            "protocol":"background-v16","phase":"update","committed_time":self.context.current_time,
             "previously_settled_at":self.state.through_time,"scene":self.context.scene_context,
             "session_canon":self.context.character_canon,"player_character":self.context.session.player_character,
             "characters":self.characters,"background":self.state.background,
@@ -121,8 +519,9 @@ impl BackgroundPlanner {
             "committed_turns":self.context.transcript.iter().map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>(),
             "drama":{"enabled":c.enabled,"catalog":if c.enabled {catalog} else {vec![]},"state":if c.enabled {state_view} else {None},
                 "metric_window":window,"metrics_ready":window.len()>=v.minimum_samples,
+                "topology_turns":self.context.transcript.iter().filter(|t|t.turn.turn_sequence > self.state.drama.as_ref().map_or(0, |s|s.topology.through) as u64).map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"narrative":t.narrative})).collect::<Vec<_>>(),
                 "appearance_turns":self.context.transcript.iter().filter(|t|t.turn.turn_sequence>through as u64).map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"narrative":t.narrative})).collect::<Vec<_>>()},
-            "contract":"Independent components share transport: background authors offscreen changes/jump endpoint, never a foreground ledger. Drama owns facet recognition and local creative lifecycle. No checkpoints, intermediate jump simulation or activity draws. Committed facts constrain invention but are not its only source."
+            "contract":"Independent components run concurrently: background authors offscreen changes/jump endpoint, never a foreground ledger. Drama recognizes committed narrative and local creative lifecycle. No checkpoints, intermediate jump simulation or activity draws. Committed facts constrain invention but are not its only source."
         }))?)
     }
 
@@ -150,12 +549,13 @@ impl BackgroundPlanner {
                 .drama
                 .as_ref()
                 .ok_or_else(|| invalid("missing independent drama assessment"))?;
-            if a.eligibility
-                .iter()
-                .any(|e| e.available && !value.background.foreground.contains(&e.actor))
-            {
-                return Err(invalid("drama cannot cast an offscreen character"));
+            // Recognition ran concurrently against committed facts. Final endpoint
+            // membership is enforced locally, never inferred from the other call.
+            let mut assessment = a.clone();
+            for e in &mut assessment.eligibility {
+                e.available &= value.background.foreground.contains(&e.actor);
             }
+            let a = &mut assessment;
             if a.reviews.iter().flat_map(|r| &r.evidence).any(|e| {
                 e.turn.is_some_and(|n| {
                     !self
@@ -178,6 +578,29 @@ impl BackgroundPlanner {
                 .iter()
                 .map(|t| (t.turn.turn_sequence as usize, t.narrative.clone()))
                 .collect();
+            let validate_citation = |citation: &crate::drama_events::Citation| {
+                if !committed.iter().any(|(turn, _)| *turn == citation.turn) {
+                    return Err(invalid("active facet evidence needs a committed turn"));
+                }
+                Ok(())
+            };
+            if let Some(metrics) = &a.metrics {
+                for citation in metrics.actors.iter().flat_map(|m| &m.evidence) {
+                    if !turns.contains(&citation.turn) {
+                        return Err(invalid(
+                            "metric evidence must reference a committed turn in metric_window",
+                        ));
+                    }
+                }
+            }
+            for citation in a
+                .eligibility
+                .iter()
+                .flat_map(|e| &e.active_facets)
+                .flat_map(|f| &f.evidence)
+            {
+                validate_citation(citation)?;
+            }
             let seed = format!(
                 "{}\n{}\n{}",
                 v.sampling_seed.as_deref().unwrap_or(&self.seed_material),
@@ -189,6 +612,11 @@ impl BackgroundPlanner {
                 .drama
                 .as_mut()
                 .ok_or_else(|| invalid("missing drama state; use :new"))?;
+            let mut topology_characters = self.characters.clone();
+            topology_characters.push(self.context.session.player_character.clone());
+            state
+                .topology
+                .refresh(&a.topology_turns, &committed, &topology_characters)?;
             state.refresh_appearances(
                 c,
                 &value.appearances,
@@ -204,7 +632,10 @@ impl BackgroundPlanner {
                 &value.background.target_time,
                 self.context.transcript.len() + 1,
             )?;
-            for event in &a.facts.events {
+            for event in state.creative.events.iter().filter(|e| {
+                a.facts.events.iter().any(|n| n.id == e.id)
+                    || a.facts.event_updates.iter().any(|n| n.id == e.id)
+            }) {
                 if let Some(id) = &event.source_direction {
                     let source = state
                         .directions()
@@ -221,6 +652,36 @@ impl BackgroundPlanner {
                 - timestamp(&self.drama_start_time)?)
             .as_seconds_f64()
                 / 60.0;
+            // The event ledger already describes what is happening; do not ask
+            // the model to repeat it in each direction review.
+            for review in &mut a.reviews {
+                let related: Vec<_> = state
+                    .creative
+                    .events
+                    .iter()
+                    .filter(|event| {
+                        event.source_direction.as_deref() == Some(review.episode_id.as_str())
+                    })
+                    .collect();
+                let outstanding: Vec<_> = related
+                    .iter()
+                    .flat_map(|event| &event.unresolved)
+                    .cloned()
+                    .collect();
+                validate_direction_events(&review.status, &related)?;
+                review.established_interaction = if matches!(
+                    review.status,
+                    crate::drama::Status::Active | crate::drama::Status::Waiting
+                ) {
+                    outstanding.join("；")
+                } else {
+                    related
+                        .iter()
+                        .map(|event| event.matter.as_str())
+                        .collect::<Vec<_>>()
+                        .join("；")
+                };
+            }
             state.advance(
                 c,
                 a,
@@ -270,5 +731,45 @@ impl BackgroundPlanner {
             "\n\n## 世界状态（background 是已结算事实；drama 中方向、opening、proposed 伏笔及未来回收方向不是事实或玩家承诺；仅 actual events/终稿证据已成立。离屏事实不得因此让玩家或角色全知）\n{}",
             serde_json::to_string(&self.state)?
         ))
+    }
+}
+
+#[cfg(test)]
+mod direction_event_tests {
+    use super::*;
+    use crate::{
+        drama::Status,
+        drama_events::{ActualEvent, EventStatus},
+    };
+
+    #[test]
+    fn ongoing_direction_needs_unresolved_event_and_waiting_needs_player_choice() {
+        assert!(validate_direction_events(&Status::Completed, &[]).is_ok());
+        assert!(validate_direction_events(&Status::Active, &[]).is_err());
+        assert!(validate_direction_events(&Status::Waiting, &[]).is_err());
+        let mut event = ActualEvent {
+            id: "event".into(),
+            source_direction: Some("direction".into()),
+            actors: vec!["香草".into()],
+            cause: "询问床位".into(),
+            matter: "比较住宿安排".into(),
+            changes: vec![],
+            unresolved: vec!["等待回答".into()],
+            player_dependency: None,
+            status: EventStatus::Active,
+            evidence: vec![],
+        };
+        assert!(validate_direction_events(&Status::Active, &[&event]).is_ok());
+        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
+        event.status = EventStatus::Waiting;
+        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
+        event.player_dependency = Some("嘉祥选择床型".into());
+        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_ok());
+        // Ending creative emphasis does not cancel the outstanding event.
+        assert!(validate_direction_events(&Status::Completed, &[&event]).is_ok());
+        event.unresolved.clear();
+        assert!(validate_direction_events(&Status::Active, &[&event]).is_err());
+        event.status = EventStatus::Completed;
+        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
     }
 }

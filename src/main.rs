@@ -52,19 +52,57 @@ struct Args {
         long,
         env = "NEKOS_PLANNER_BACKEND",
         value_enum,
-        default_value = "antigravity"
+        default_value = "codex-app-server"
     )]
     planner_backend: PlannerBackend,
-    #[arg(
-        long,
-        env = "NEKOS_PLANNER_MODEL",
-        default_value = "gemini-3.8-flash-medium"
-    )]
+    #[arg(long, env = "NEKOS_PLANNER_MODEL", default_value = "gpt-6.1-sol")]
     planner_model: String,
     #[arg(long, env = "NEKOS_PLANNER_REASONING_EFFORT", default_value = "medium")]
     planner_reasoning_effort: String,
     #[arg(long, env = "NEKOS_PLANNER_THINKING_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     planner_thinking_enabled: bool,
+    #[arg(
+        long,
+        env = "NEKOS_DRAMA_ASSESSMENT_BACKEND",
+        value_enum,
+        default_value = "codex-app-server"
+    )]
+    drama_assessment_backend: PlannerBackend,
+    #[arg(
+        long,
+        env = "NEKOS_DRAMA_ASSESSMENT_MODEL",
+        default_value = "gpt-6.1-sol"
+    )]
+    drama_assessment_model: String,
+    #[arg(
+        long,
+        env = "NEKOS_DRAMA_ASSESSMENT_REASONING_EFFORT",
+        default_value = "medium"
+    )]
+    drama_assessment_reasoning_effort: String,
+    #[arg(long, env = "NEKOS_DRAMA_ASSESSMENT_THINKING_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
+    drama_assessment_thinking_enabled: bool,
+    #[arg(
+        long,
+        env = "NEKOS_BACKGROUND_PLANNER_BACKEND",
+        value_enum,
+        default_value = "codex-app-server"
+    )]
+    background_planner_backend: PlannerBackend,
+    #[arg(
+        long,
+        env = "NEKOS_BACKGROUND_PLANNER_MODEL",
+        default_value = "gpt-6.1-sol"
+    )]
+    background_planner_model: String,
+    #[arg(
+        long,
+        env = "NEKOS_BACKGROUND_PLANNER_REASONING_EFFORT",
+        default_value = "medium"
+    )]
+    background_planner_reasoning_effort: String,
+    #[arg(long, env = "NEKOS_BACKGROUND_PLANNER_THINKING_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
+    background_planner_thinking_enabled: bool,
     #[arg(long, env = "NEKOS_PROMPT_CONFIG", default_value = "prompts.toml")]
     prompt_config: PathBuf,
     #[arg(long, env = "NEKOS_DATABASE", default_value = ".nekos/nekos.sqlite3")]
@@ -198,7 +236,10 @@ async fn main() -> Result<()> {
         require_runtime_setting("GEMINI_API_KEY", &args.gemini_api_key)?;
     }
     if matches!(args.writer_backend, WriterBackend::Openrouter)
-        || (planner_enabled && matches!(args.planner_backend, PlannerBackend::Openrouter))
+        || (planner_enabled
+            && [args.planner_backend, args.background_planner_backend]
+                .iter()
+                .any(|b| matches!(b, PlannerBackend::Openrouter)))
     {
         require_runtime_setting("OPENROUTER_API_KEY", &args.openrouter_api_key)?;
     }
@@ -208,11 +249,18 @@ async fn main() -> Result<()> {
             writer_openrouter_provider(&args),
         )?;
     }
-    if planner_enabled && matches!(args.planner_backend, PlannerBackend::Openrouter) {
+    if planner_enabled
+        && [args.planner_backend, args.background_planner_backend]
+            .iter()
+            .any(|b| matches!(b, PlannerBackend::Openrouter))
+    {
         require_runtime_setting("NEKOS_OPENROUTER_PROVIDER", &args.openrouter_provider)?;
     }
     if matches!(args.corrector_backend, CorrectorBackend::Openai)
-        || (planner_enabled && matches!(args.planner_backend, PlannerBackend::Openai))
+        || (planner_enabled
+            && [args.planner_backend, args.background_planner_backend]
+                .iter()
+                .any(|b| matches!(b, PlannerBackend::Openai)))
     {
         require_runtime_setting("OPENAI_API_KEY", &args.openai_api_key)?;
     }
@@ -275,6 +323,38 @@ async fn run_with_writer<W: WriterClient>(
     prompts: PromptConfig,
     writer: W,
 ) -> Result<()> {
+    let drama_assessment = if prompts.planner.is_some()
+        && prompts
+            .drama_designer
+            .as_ref()
+            .is_some_and(|config| config.enabled)
+    {
+        require_runtime_setting("NEKOS_DRAMA_ASSESSMENT_MODEL", &args.drama_assessment_model)?;
+        Some(build_structured_planner(
+            &args,
+            args.drama_assessment_backend,
+            &args.drama_assessment_model,
+            &args.drama_assessment_reasoning_effort,
+            args.drama_assessment_thinking_enabled,
+        )?)
+    } else {
+        None
+    };
+    let background_planner = if prompts.planner.is_some() {
+        require_runtime_setting(
+            "NEKOS_BACKGROUND_PLANNER_MODEL",
+            &args.background_planner_model,
+        )?;
+        Some(build_structured_planner(
+            &args,
+            args.background_planner_backend,
+            &args.background_planner_model,
+            &args.background_planner_reasoning_effort,
+            args.background_planner_thinking_enabled,
+        )?)
+    } else {
+        None
+    };
     let event_designer: Option<Arc<dyn nekos::llm::StructuredClient>> =
         if prompts.drama_designer.as_ref().is_some_and(|c| c.enabled) {
             require_runtime_setting("NEKOS_EVENT_DESIGNER_MODEL", &args.event_designer_model)?;
@@ -294,6 +374,12 @@ async fn run_with_writer<W: WriterClient>(
             if let Some(planner) = planner {
                 runtime = runtime.with_planner(planner);
             }
+            if let Some(client) = drama_assessment {
+                runtime = runtime.with_drama_assessment(client);
+            }
+            if let Some(client) = background_planner {
+                runtime = runtime.with_background_planner(client);
+            }
             if let Some(client) = event_designer {
                 runtime = runtime.with_event_designer(client);
             }
@@ -311,6 +397,12 @@ async fn run_with_writer<W: WriterClient>(
             if let Some(planner) = planner {
                 runtime = runtime.with_planner(planner);
             }
+            if let Some(client) = drama_assessment {
+                runtime = runtime.with_drama_assessment(client);
+            }
+            if let Some(client) = background_planner {
+                runtime = runtime.with_background_planner(client);
+            }
             if let Some(client) = event_designer {
                 runtime = runtime.with_event_designer(client);
             }
@@ -327,6 +419,12 @@ async fn run_with_writer<W: WriterClient>(
             if let Some(planner) = planner {
                 runtime = runtime.with_planner(planner);
             }
+            if let Some(client) = drama_assessment {
+                runtime = runtime.with_drama_assessment(client);
+            }
+            if let Some(client) = background_planner {
+                runtime = runtime.with_background_planner(client);
+            }
             if let Some(client) = event_designer {
                 runtime = runtime.with_event_designer(client);
             }
@@ -336,34 +434,48 @@ async fn run_with_writer<W: WriterClient>(
 }
 
 fn build_planner(args: &Args) -> Result<Arc<dyn nekos::llm::StructuredClient>> {
-    Ok(match args.planner_backend {
+    build_structured_planner(
+        args,
+        args.planner_backend,
+        &args.planner_model,
+        &args.planner_reasoning_effort,
+        args.planner_thinking_enabled,
+    )
+}
+
+fn build_structured_planner(
+    args: &Args,
+    backend: PlannerBackend,
+    model: &str,
+    effort: &str,
+    thinking: bool,
+) -> Result<Arc<dyn nekos::llm::StructuredClient>> {
+    Ok(match backend {
         PlannerBackend::Antigravity => Arc::new(nekos::antigravity::AntigravityTransport::new(
             args.antigravity_bin.clone(),
-            args.planner_model.clone(),
-            args.planner_reasoning_effort.clone(),
+            model.to_owned(),
+            effort.to_owned(),
         )?),
-        PlannerBackend::Gemini => Arc::new(
-            gemini_client(args, &args.planner_model)?.with_thinking(args.planner_thinking_enabled),
-        ),
+        PlannerBackend::Gemini => Arc::new(gemini_client(args, model)?.with_thinking(thinking)),
         PlannerBackend::Openai => Arc::new(nekos::model_client::OpenAiClient::new(
             args.openai_api_key.clone(),
             &args.openai_api_base,
-            args.planner_model.clone(),
+            model.to_owned(),
             args.max_attempts,
-            args.planner_reasoning_effort.clone(),
+            effort.to_owned(),
         )?),
         PlannerBackend::Openrouter => Arc::new(nekos::model_client::OpenRouterClient::new(
             args.openrouter_api_key.clone(),
             &args.openrouter_api_base,
-            args.planner_model.clone(),
+            model.to_owned(),
             args.openrouter_provider.clone(),
-            args.planner_reasoning_effort.clone(),
+            effort.to_owned(),
             args.max_attempts,
         )?),
         PlannerBackend::CodexAppServer => Arc::new(nekos::codex_app_server::CodexTransport::new(
             args.codex_bin.clone(),
-            args.planner_model.clone(),
-            args.planner_reasoning_effort.clone(),
+            model.to_owned(),
+            effort.to_owned(),
         )?),
     })
 }
@@ -385,7 +497,13 @@ fn build_event_designer(args: &Args) -> Result<Arc<dyn nekos::llm::StructuredCli
 
 fn needs_gemini_key(args: &Args, planner_enabled: bool, drama_enabled: bool) -> bool {
     matches!(args.writer_backend, WriterBackend::Gemini)
-        || (planner_enabled && matches!(args.planner_backend, PlannerBackend::Gemini))
+        || (planner_enabled
+            && [args.planner_backend, args.background_planner_backend]
+                .iter()
+                .any(|b| matches!(b, PlannerBackend::Gemini)))
+        || (planner_enabled
+            && drama_enabled
+            && matches!(args.drama_assessment_backend, PlannerBackend::Gemini))
         || (drama_enabled && matches!(args.event_designer_backend, EventDesignerBackend::Gemini))
 }
 
@@ -424,8 +542,24 @@ mod tests {
     #[test]
     fn planner_defaults_and_backend_choices() {
         let args = Args::try_parse_from(["nekos"]).unwrap();
-        assert!(matches!(args.planner_backend, PlannerBackend::Antigravity));
-        assert_eq!(args.planner_model, "gemini-3.8-flash-medium");
+        assert!(matches!(
+            args.planner_backend,
+            PlannerBackend::CodexAppServer
+        ));
+        assert_eq!(args.planner_model, "gpt-6.1-sol");
+        assert_eq!(args.planner_reasoning_effort, "medium");
+        assert!(matches!(
+            args.drama_assessment_backend,
+            PlannerBackend::CodexAppServer
+        ));
+        assert_eq!(args.drama_assessment_model, "gpt-6.1-sol");
+        assert_eq!(args.drama_assessment_reasoning_effort, "medium");
+        assert!(matches!(
+            args.background_planner_backend,
+            PlannerBackend::CodexAppServer
+        ));
+        assert_eq!(args.background_planner_model, "gpt-6.1-sol");
+        assert_eq!(args.background_planner_reasoning_effort, "medium");
         assert!(matches!(args.writer_backend, WriterBackend::Antigravity));
         assert!(matches!(
             args.corrector_backend,

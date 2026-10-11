@@ -10,9 +10,35 @@ fn eligible(name: &str, available: bool) -> Eligibility {
     Eligibility {
         actor: name.into(),
         available,
-        perception_basis: "visible".into(),
         exclusions: vec![],
+        active_facets: vec![],
     }
+}
+
+#[test]
+fn payoff_accepts_tea_care_initiator_without_a_facet_draw_and_checks_participants() {
+    let foreground = vec!["红豆".into(), "嘉祥".into()];
+    let mut opening = Opening {
+        beginning: "红豆拿起煎茶壶，询问嘉祥要不要续杯。".into(),
+        new_details: vec![],
+        actors: foreground.clone(),
+        selection_actors: vec!["红豆".into()],
+        unresolved: "嘉祥是否需要续茶".into(),
+    };
+    assert!(opening.validate_payoff(&foreground));
+    assert!(!opening.validate(&foreground, &[]));
+    assert!(opening.validate(&foreground, &["红豆".into()]));
+    opening.selection_actors.push("红豆".into());
+    assert!(!opening.validate_payoff(&foreground));
+    opening.selection_actors = vec!["时雨".into()];
+    assert!(!opening.validate_payoff(&foreground));
+    opening.actors.push("时雨".into());
+    assert!(!opening.validate_payoff(&foreground));
+    opening.actors = foreground.clone();
+    opening.selection_actors.clear();
+    assert!(opening.validate_payoff(&foreground));
+    opening.unresolved.clear();
+    assert!(!opening.validate_payoff(&foreground));
 }
 #[test]
 fn profiles_require_actual_counterparts_and_never_summon_offscreen_family() {
@@ -35,7 +61,6 @@ fn independent_personal_profiles_allow_solo_and_player_only_when_explicit() {
     for n in 0..100 {
         let s = sample(f, "红豆", &pool, "嘉祥", &n.to_string());
         assert!(s.counterpart.is_none());
-        assert_ne!(s.scale, Scale::Interaction);
     }
     let f = c.facets.iter().find(|f| f.id == "azuki_3").unwrap();
     let s = sample(f, "红豆", &pool, "嘉祥", "one");
@@ -47,17 +72,16 @@ fn profile_scale_is_not_weighted_by_number_of_relation_options() {
     let c = catalog();
     let f = c.facets.iter().find(|f| f.id == "chocola_1").unwrap();
     let pool = vec![eligible("巧克力", true), eligible("香草", true)];
-    let mut counts = [0; 3];
+    let mut counts = [0; 2];
     for n in 0..3000 {
         let s = sample(f, "巧克力", &pool, "嘉祥", &n.to_string());
         counts[match s.scale {
-            Scale::Moment => 0,
-            Scale::Interaction => 1,
-            Scale::EventOpening => 2,
+            Scale::SingleBeat => 0,
+            Scale::MultiBeat => 1,
         }] += 1;
         assert_eq!(s, sample(f, "巧克力", &pool, "嘉祥", &n.to_string()));
     }
-    assert!(counts.iter().all(|n| (850..1150).contains(n)));
+    assert!(counts.iter().all(|n| (1300..1700).contains(n)));
 }
 fn citation(turn: usize, text: &str) -> Citation {
     Citation {
@@ -88,6 +112,7 @@ fn actual_events_survive_slot_exit_and_only_committed_text_can_register_them() {
     let mut s = CreativeState::default();
     let committed = vec![(1, "ball".into())];
     let r = FactReview {
+        event_updates: vec![],
         events: vec![event(EventStatus::Active)],
         hooks: vec![],
     };
@@ -104,7 +129,7 @@ fn actual_events_survive_slot_exit_and_only_committed_text_can_register_them() {
             "2026-10-04T10:00:00Z",
             3
         )
-        .is_err()
+        .is_ok()
     );
     assert_eq!(s, before);
     let mut bad = r;
@@ -147,6 +172,49 @@ fn setup_generation_is_once_per_actual_close_and_does_not_establish_new_details(
     );
 }
 #[test]
+fn hook_can_have_no_condition_checklist_and_be_invalidated_by_committed_change() {
+    let mut state = CreativeState {
+        events: vec![event(EventStatus::Completed)],
+        ..Default::default()
+    };
+    let committed = vec![
+        (1, "ball shell".into()),
+        (2, "finished playing and went home".into()),
+    ];
+    let mut proposals = hook_candidates(Some(citation(1, "shell")));
+    proposals.events[0].candidates[0]
+        .required_conditions
+        .clear();
+    proposals.events[0].candidates[0]
+        .invalidating_conditions
+        .clear();
+    state
+        .accept_hooks(&proposals, &committed, 5, "seed", 2)
+        .unwrap();
+    assert_eq!(state.hooks.len(), 1);
+    let review = FactReview {
+        hooks: vec![HookReview {
+            id: state.hooks[0].id.clone(),
+            status: HookStatus::Invalidated,
+            evidence: vec![citation(2, "finished playing and went home")],
+            reason: "the original play opportunity ended when everyone went home".into(),
+        }],
+        ..Default::default()
+    };
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-04T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].status, HookStatus::Invalidated);
+    assert!(state.ready_hook().is_none());
+}
+
+#[test]
 fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     let mut s = CreativeState {
         events: vec![event(EventStatus::Completed)],
@@ -163,6 +231,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     .unwrap();
     let id = s.hooks[0].id.clone();
     let ready = FactReview {
+        event_updates: vec![],
         events: vec![],
         hooks: vec![HookReview {
             id: id.clone(),
@@ -205,9 +274,19 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     assert_eq!(s.hooks[0].status, HookStatus::Recovered);
 }
 #[test]
-fn scene_focus_is_rejected_and_no_longer_part_of_three_dimension_schema() {
+fn metrics_are_per_actor_and_obsolete_global_schema_is_rejected() {
     let schema = serde_json::to_string(&schemars::schema_for!(Metrics)).unwrap();
     assert!(!schema.contains("scene_focus"));
+    assert!(!schema.contains("expression"));
+    assert!(!schema.contains("interaction_topology"));
+    assert!(schema.contains("ActorMetrics"));
+    assert!(!schema.contains("quote"));
+    let legacy: MetricEvidence =
+        serde_json::from_value(serde_json::json!({"turn": 19, "quote": "legacy excerpt"})).unwrap();
+    assert_eq!(
+        serde_json::to_value(legacy).unwrap(),
+        serde_json::json!({"turn": 19})
+    );
     assert!(serde_json::from_value::<Metrics>(serde_json::json!({"expression":"mostly_changing","persona_facets":"mostly_changing","interaction_topology":"mostly_changing","scene_focus":"mostly_repeating"})).is_err());
 }
 
@@ -226,21 +305,10 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         metrics: None,
         reviews: vec![],
         facts: FactReview::default(),
+        topology_turns: vec![],
+        required_actors: vec![],
         block_new_reason: None,
         eligibility: characters.iter().map(|a| eligible(a, true)).collect(),
-        modes: [
-            Mode::Branch,
-            Mode::Insert,
-            Mode::Interrupt,
-            Mode::NaturalTransition,
-        ]
-        .into_iter()
-        .map(|mode| ModeEligibility {
-            mode,
-            available: true,
-            exclusion_reason: None,
-        })
-        .collect(),
     };
     let mut state = InterventionState {
         cooldown_remaining: 2,
@@ -298,4 +366,180 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         state.last_trace.as_ref().unwrap()["skip"],
         "explicit player rejection/prohibition"
     );
+}
+
+#[test]
+fn event_deltas_preserve_stable_fields_and_append_only_new_history() {
+    let mut state = CreativeState::default();
+    let committed = vec![(1, "ball".into()), (2, "retrieved ball".into())];
+    state
+        .reconcile(
+            &FactReview {
+                events: vec![event(EventStatus::Active)],
+                ..FactReview::default()
+            },
+            &committed,
+            &["a".into()],
+            "2026-10-04T10:00:00Z",
+            2,
+        )
+        .unwrap();
+    let mut delta = FactReview {
+        event_updates: vec![EventUpdate {
+            id: "actual-1".into(),
+            status: EventStatus::Completed,
+            changes: vec!["retrieved".into()],
+            unresolved: vec![],
+            player_dependency: None,
+            evidence: vec![citation(2, "retrieved ball")],
+        }],
+        ..FactReview::default()
+    };
+    state
+        .reconcile(&delta, &committed, &["a".into()], "2026-10-04T10:00:00Z", 3)
+        .unwrap();
+    assert_eq!(state.events[0].cause, "found a ball");
+    assert_eq!(state.events[0].actors, vec!["a"]);
+    assert_eq!(
+        state.events[0].evidence,
+        vec![citation(1, "ball"), citation(2, "retrieved ball")]
+    );
+    // Duplicate delivery deduplicates changes and citations, without rewriting provenance.
+    state
+        .reconcile(&delta, &committed, &["a".into()], "2026-10-04T10:00:00Z", 3)
+        .unwrap();
+    assert_eq!(state.events[0].changes, vec!["retrieved"]);
+    let before = state.clone();
+    delta.event_updates[0].status = EventStatus::Active;
+    delta.event_updates[0].unresolved = vec!["again".into()];
+    assert!(
+        state
+            .reconcile(&delta, &committed, &["a".into()], "2026-10-04T10:00:00Z", 3)
+            .is_err()
+    );
+    assert_eq!(state, before);
+    delta.event_updates[0].id = "unknown".into();
+    assert!(
+        state
+            .reconcile(&delta, &committed, &["a".into()], "2026-10-04T10:00:00Z", 3)
+            .is_err()
+    );
+    assert_eq!(state, before);
+}
+
+#[test]
+fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
+    let mut state = CreativeState {
+        events: vec![event(EventStatus::Completed)],
+        ..CreativeState::default()
+    };
+    let committed = vec![(1, "ball shell".into()), (2, "made a necklace".into())];
+    state
+        .accept_hooks(
+            &hook_candidates(Some(citation(1, "shell"))),
+            &committed,
+            5,
+            "seed",
+            2,
+        )
+        .unwrap();
+    let id = state.hooks[0].id.clone();
+    state
+        .reconcile(
+            &FactReview::default(),
+            &committed,
+            &["a".into()],
+            "2026-10-05T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    let mut review = FactReview {
+        hooks: vec![HookReview {
+            id,
+            status: HookStatus::Ready,
+            evidence: vec![],
+            reason: "time and conditions satisfied".into(),
+        }],
+        ..FactReview::default()
+    };
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-05T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].evidence, vec![citation(1, "shell")]);
+    review.hooks[0].status = HookStatus::Recovered;
+    let before = state.clone();
+    assert!(
+        state
+            .reconcile(
+                &review,
+                &committed,
+                &["a".into()],
+                "2026-10-05T10:00:00Z",
+                3
+            )
+            .is_err()
+    );
+    assert_eq!(state, before);
+    review.hooks[0].evidence = vec![citation(2, "made a necklace")];
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-05T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].evidence.len(), 2);
+}
+
+#[test]
+fn compact_topology_schema_rejects_removed_analysis_fields() {
+    let schema =
+        serde_json::to_string(&schemars::schema_for!(nekos::drama_topology::Structure)).unwrap();
+    for field in ["roles", "edges", "stimulus", "evidence"] {
+        assert!(!schema.contains(field));
+    }
+    assert!(schema.contains("matter"));
+    assert!(!schema.contains("quote"));
+    assert!(
+        serde_json::from_value::<nekos::drama_topology::Structure>(serde_json::json!({
+        "kind":"dyadic","participants":["a","b"],"matter":"original","roles":[]}))
+        .is_err()
+    );
+}
+
+#[test]
+fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
+    let committed = vec![(1, "line one\nline two".into())];
+    citation(1, "line one\\nline two")
+        .validate(&committed)
+        .unwrap();
+    citation(1, "brief account of both lines")
+        .validate(&committed)
+        .unwrap();
+    assert!(citation(2, "line one").validate(&committed).is_err());
+    citation(1, "").validate(&committed).unwrap();
+    let mut topology = nekos::drama_topology::State::default();
+    topology
+        .refresh(
+            &[nekos::drama_topology::Turn {
+                turn: 1,
+                structures: vec![nekos::drama_topology::Structure {
+                    kind: nekos::drama_topology::Kind::Dyadic,
+                    participants: vec!["a".into(), "b".into()],
+                    initiators: vec!["a".into()],
+                    matter: "line one\\nline two".into(),
+                }],
+            }],
+            &committed,
+            &["a".into(), "b".into()],
+        )
+        .unwrap();
 }

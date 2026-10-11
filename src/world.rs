@@ -1,4 +1,4 @@
-//! Committed v11 state. Older sessions are preserved but require a new session to run.
+//! Committed v16 state. Older sessions are preserved but require a new session to run.
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -17,7 +17,7 @@ pub struct WorldState {
 impl Default for WorldState {
     fn default() -> Self {
         Self {
-            version: 11,
+            version: 16,
             through_time: None,
             observed_through_turn_id: None,
             background: crate::background::BackgroundState::default(),
@@ -28,7 +28,7 @@ impl Default for WorldState {
 impl WorldState {
     pub fn decode(raw: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(raw)?;
-        if value["version"] != 11 || !value["background"].is_object() {
+        if value["version"] != 16 || !value["background"].is_object() {
             return Err(Error::IncompatibleWorldState);
         }
         let state: Self = serde_json::from_value(value)?;

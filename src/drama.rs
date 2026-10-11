@@ -15,15 +15,13 @@ fn invalid(message: &str) -> Error {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct InterventionConfig {
+    pub activity_coupling: ActivityCouplingConfig,
     /// Actual appearance feedback for dramatic casting.
     pub diversity: DiversityConfig,
     pub window: usize,
     pub minimum_samples: usize,
     pub persona_pressure: f64,
-    pub topology_pressure: f64,
     pub cooldown_turns: usize,
-    /// branch, insert, interrupt, `natural_transition`
-    pub mode_weights: [u32; 4],
     /// Optional reproducible evaluation seed; normal play uses the session boundary.
     pub sampling_seed: Option<String>,
 }
@@ -31,13 +29,12 @@ pub struct InterventionConfig {
 impl Default for InterventionConfig {
     fn default() -> Self {
         Self {
+            activity_coupling: ActivityCouplingConfig::default(),
             diversity: DiversityConfig::default(),
             window: 8,
             minimum_samples: 3,
             persona_pressure: 2.0,
-            topology_pressure: 1.0,
             cooldown_turns: 2,
-            mode_weights: [4, 3, 1, 2],
             sampling_seed: None,
         }
     }
@@ -57,12 +54,43 @@ impl InterventionConfig {
         if self.minimum_samples == 0
             || self.minimum_samples > self.window
             || self.window > 1000
-            || self.mode_weights.iter().all(|w| *w == 0)
-            || [self.persona_pressure, self.topology_pressure]
+            || [self.persona_pressure]
                 .iter()
                 .any(|p| !p.is_finite() || *p < 0.0)
         {
             return Err(invalid("invalid intervention configuration"));
+        }
+        Ok(())
+    }
+}
+
+/// Experimental gate: judge current coordination before any local casting.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ActivityCouplingConfig {
+    pub enabled: bool,
+    pub instructions: String,
+    pub verbal_facets: Vec<String>,
+}
+impl Default for ActivityCouplingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            instructions: include_str!("../prompts/nekopara-activity-coupling.md").into(),
+            verbal_facets: vec![],
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityCoupling {
+    pub current_step: String,
+    pub strong_coupling: bool,
+}
+impl ActivityCoupling {
+    pub fn validate(&self) -> Result<()> {
+        if self.current_step.trim().is_empty() {
+            return Err(invalid("activity coupling requires a current step"));
         }
         Ok(())
     }
@@ -78,26 +106,38 @@ pub enum Repetition {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Metrics {
-    pub expression: Repetition,
+    /// One assessment per NPC; only repeating actors enter the casting pool.
+    pub actors: Vec<ActorMetrics>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ActorMetrics {
+    pub actor: String,
     pub persona_facets: Repetition,
-    pub interaction_topology: Repetition,
+    /// Committed-window turn references supporting the per-actor comparison.
+    pub evidence: Vec<MetricEvidence>,
+}
+// Unknown fields are accepted when loading older persisted metrics with quote.
+// Serialization and the model schema expose only the turn reference.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct MetricEvidence {
+    pub turn: usize,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+impl ActorMetrics {
+    fn repeating(&self) -> bool {
+        self.persona_facets == Repetition::MostlyRepeating
+    }
+}
+
+/// Editorial constraint, independent of the current model assessment.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Mode {
-    Branch,
-    Insert,
-    Interrupt,
-    NaturalTransition,
+pub enum Impact {
+    SingleOrMultiBeat,
+    MultiBeatOnly,
 }
-
-const MODES: [Mode; 4] = [
-    Mode::Branch,
-    Mode::Insert,
-    Mode::Interrupt,
-    Mode::NaturalTransition,
-];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -122,6 +162,8 @@ impl Default for DiversityConfig {
 pub struct Appearance {
     pub actor: String,
     pub facet_id: String,
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub quote: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -133,28 +175,21 @@ pub struct AppearanceBatch {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct ModeEligibility {
-    pub mode: Mode,
-    pub available: bool,
-    pub exclusion_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct InterventionAssessment {
     pub metrics: Option<Metrics>,
     pub reviews: Vec<Review>,
     pub eligibility: Vec<Eligibility>,
-    pub modes: Vec<ModeEligibility>,
     pub block_new_reason: Option<String>,
     pub facts: crate::drama_events::FactReview,
+    pub topology_turns: Vec<crate::drama_topology::Turn>,
+    pub required_actors: Vec<crate::drama_topology::RequiredActor>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Direction {
     pub episode: Episode,
-    pub mode: Mode,
-    pub emphasis_suspended: bool,
+    #[serde(default)]
+    pub topology_allocation: bool,
     pub opening: Option<crate::drama_events::Opening>,
 }
 impl Direction {
@@ -196,6 +231,10 @@ pub struct RetiredDirection {
 /// Independent dramatic lifecycle, persisted with committed world state.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct InterventionState {
+    /// Recomputed at each boundary; older saved worlds have no gate decision.
+    #[serde(default)]
+    pub activity_coupling: Option<ActivityCoupling>,
+    pub topology: crate::drama_topology::State,
     pub creative: crate::drama_events::CreativeState,
     pub pending_allocation: Option<PendingAllocation>,
     #[serde(default)]
@@ -213,6 +252,8 @@ pub struct InterventionState {
     pub ended: Vec<RetiredDirection>,
     pub window_turns: Vec<usize>,
     pub metrics: Option<Metrics>,
+    #[serde(default)]
+    pub protected_actors: BTreeSet<String>,
     pub last_trace: Option<serde_json::Value>,
 }
 
@@ -237,21 +278,17 @@ impl InterventionState {
                 "appearance batches must cover each unobserved committed turn in order",
             ));
         }
-        for (batch, (_, text)) in batches.iter().zip(&pending) {
+        for batch in batches {
             let mut seen = BTreeSet::new();
             for item in &batch.facets {
                 if item.actor == player
-                    || item.quote.trim().is_empty()
-                    || !text.contains(&item.quote)
                     || !seen.insert((&item.actor, &item.facet_id))
                     || !config
                         .facets
                         .iter()
                         .any(|f| f.id == item.facet_id && f.characters.contains(&item.actor))
                 {
-                    return Err(invalid(
-                        "appearance needs a unique compatible actor/facet and exact committed quote",
-                    ));
+                    return Err(invalid("appearance needs a unique compatible actor/facet"));
                 }
             }
         }
@@ -262,6 +299,42 @@ impl InterventionState {
         let excess = self.appearances.len().saturating_sub(d.appearance_window);
         self.appearances.drain(..excess);
         Ok(())
+    }
+
+    pub fn strongly_coupled(&self) -> bool {
+        self.activity_coupling
+            .as_ref()
+            .is_some_and(|c| c.strong_coupling)
+    }
+
+    fn draw_pool(
+        &self,
+        config: &DramaConfig,
+        eligibility: &[Eligibility],
+        characters: &[String],
+        player: &str,
+    ) -> Result<BTreeMap<String, Vec<Facet>>> {
+        let mut pool = eligible_pool(config, eligibility, characters, player)?;
+        if self.strongly_coupled() {
+            let allowed = &config.intervention.activity_coupling.verbal_facets;
+            for facets in pool.values_mut() {
+                facets.retain(|f| allowed.contains(&f.id));
+                for facet in facets.iter_mut() {
+                    facet
+                        .profiles
+                        .retain(|p| p.scale == crate::drama_realization::Scale::SingleBeat);
+                }
+            }
+            // Recheck with the real actor: required targets may vanish after scale filtering.
+            pool.retain(|actor, facets| {
+                facets.retain(|f| {
+                    !crate::drama_realization::legal_profiles(f, actor, eligibility, player)
+                        .is_empty()
+                });
+                !facets.is_empty()
+            });
+        }
+        Ok(pool)
     }
 
     fn diversity_weights(
@@ -358,13 +431,27 @@ impl InterventionState {
         });
     }
 
+    fn protected(direction: &Direction) -> bool {
+        direction.episode.selections.iter().any(|s| {
+            !s.facet.planner_interruptible
+                && s.realization.scale == crate::drama_realization::Scale::MultiBeat
+        })
+    }
+
     fn assign(&mut self, direction: Direction, turn: usize) {
-        let mode = direction.mode;
         if self.main.is_none() {
             self.main = Some(direction);
-            return;
-        }
-        if let Some(old) = self.parallel.take() {
+        } else if self.parallel.is_none() {
+            self.parallel = Some(direction);
+        } else {
+            let slot = if Self::protected(self.main.as_ref().unwrap()) {
+                &mut self.parallel
+            } else {
+                &mut self.main
+            };
+            // Allocation is gated before drawing when both slots are protected.
+            assert!(!Self::protected(slot.as_ref().unwrap()));
+            let old = slot.replace(direction).unwrap();
             self.retire(
                 old,
                 ExitKind::Superseded,
@@ -372,21 +459,32 @@ impl InterventionState {
                 "creative slot replaced; facts and commitments remain",
             );
         }
-        match mode {
-            Mode::Branch => self.parallel = Some(direction),
-            Mode::Insert | Mode::Interrupt => {
-                let mut old = self.main.replace(direction).unwrap();
-                old.emphasis_suspended = mode == Mode::Interrupt;
-                self.parallel = Some(old);
-            }
-            Mode::NaturalTransition => {
-                let old = self.main.replace(direction).unwrap();
+    }
+
+    /// Single-beat emphasis expires after its committed Writer beat, even if unused.
+    /// This never closes an actual event or invents a completion fact.
+    pub fn expire_single_beat(&mut self, turn: usize) {
+        for direction in [self.main.take(), self.parallel.take()]
+            .into_iter()
+            .flatten()
+        {
+            if direction.episode.created_turn < turn
+                && direction
+                    .episode
+                    .selections
+                    .iter()
+                    .all(|s| s.realization.scale == crate::drama_realization::Scale::SingleBeat)
+            {
                 self.retire(
-                    old,
+                    direction,
                     ExitKind::Superseded,
                     turn,
-                    "natural transition retires creative requirement, not world facts",
+                    "single-beat emphasis expired",
                 );
+            } else if self.main.is_none() {
+                self.main = Some(direction);
+            } else {
+                self.parallel = Some(direction);
             }
         }
     }
@@ -398,7 +496,9 @@ impl InterventionState {
             "payoff":self.creative.selected_payoff.as_ref().and_then(|id| self.creative.hooks.iter().find(|h| &h.id == id)),
             "payoff_opening":self.creative.payoff_opening,
             "new_direction":self.directions().find(|d| d.episode.created_turn == turn).map(Direction::brief),
-            "contract":"先承接玩家。本轮新增方向至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；不要求全员兑现或完成。介入方式只是许可，不是剧本。未选人物可以参与。旧方向不必重演，退出创作要求不撤销事实、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。"})
+            "protected_actors":self.protected_actors,"topology_adjustments":self.topology.adjustments,"omitted_actors":self.topology.omitted(),
+            "activity_coupling":self.activity_coupling,
+            "contract":"先承接玩家。受保护人物可以自然回应，但新方向不得让她放弃当前驱动行动的意图。本轮新增方向至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；不要求全员兑现或完成。single_beat 的行动和具体往返必须在本 beat 内收束，不得以该侧面开启新的跨 beat 待办、约定或事件。multi_beat 必须建立有具体后续事项的事件，遵守 opening；不用机械轮数规定结束。旧方向里的 single_beat 侧面不再承担创作要求。未选人物可以参与。旧方向不必重演，退出创作要求不撤销事实、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。"})
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -460,26 +560,32 @@ impl InterventionState {
         {
             return Err(invalid("invalid metric window, readiness, or pressure"));
         }
-        if a.modes.len() != 4
-            || MODES
-                .iter()
-                .any(|m| a.modes.iter().filter(|e| e.mode == *m).count() != 1)
-            || a.modes.iter().any(|e| {
-                if e.available {
-                    e.exclusion_reason.is_some()
-                } else {
-                    e.exclusion_reason
-                        .as_ref()
-                        .is_none_or(|s| s.trim().is_empty())
-                }
-            })
-            || a.block_new_reason
-                .as_ref()
-                .is_some_and(|s| s.trim().is_empty())
-        {
-            return Err(invalid(
-                "each intervention mode needs availability and an explicit exclusion reason when unavailable",
-            ));
+        self.expire_single_beat(turn);
+        if let Some(metrics) = &a.metrics {
+            let expected: BTreeSet<_> =
+                characters.iter().filter(|c| c.as_str() != player).collect();
+            let actual: BTreeSet<_> = metrics.actors.iter().map(|m| &m.actor).collect();
+            if expected != actual
+                || actual.len() != metrics.actors.len()
+                || metrics.actors.iter().any(|m| {
+                    m.repeating()
+                        && m.evidence
+                            .iter()
+                            .map(|e| e.turn)
+                            .collect::<BTreeSet<_>>()
+                            .len()
+                            < 2
+                })
+                || metrics
+                    .actors
+                    .iter()
+                    .flat_map(|m| &m.evidence)
+                    .any(|e| !window_turns.contains(&e.turn))
+            {
+                return Err(invalid(
+                    "metrics must cover every NPC once; repetition needs evidence from at least two window turns",
+                ));
+            }
         }
         if a.reviews.len() != self.directions().count()
             || self.directions().any(|d| {
@@ -517,7 +623,6 @@ impl InterventionState {
                 };
                 self.retire(d, exit, turn, &review.reason);
             } else if self.main.is_none() {
-                d.emphasis_suspended = false;
                 self.main = Some(d);
             } else {
                 self.parallel = Some(d);
@@ -526,48 +631,87 @@ impl InterventionState {
         self.window_turns = window_turns.to_vec();
         self.metrics.clone_from(&a.metrics);
         let repeating = |r| r == Repetition::MostlyRepeating;
-        let flags = a.metrics.as_ref().map_or([false; 2], |m| {
-            [
-                repeating(m.persona_facets),
-                repeating(m.interaction_topology),
-            ]
-        });
-        let multipliers = [
-            if flags[1] { 2 } else { 1 },
-            if flags[0] { 2 } else { 1 },
-            1,
-            1,
-        ];
-        let weights: Vec<u64> = MODES
+        let persona_repeating = a
+            .metrics
+            .as_ref()
+            .is_some_and(|m| m.actors.iter().any(|m| repeating(m.persona_facets)));
+        let repeating_actors: BTreeSet<_> = a
+            .metrics
             .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                if a.modes.iter().any(|e| e.mode == *m && e.available) {
-                    u64::from(v.mode_weights[i]) * multipliers[i]
-                } else {
-                    0
-                }
-            })
+            .flat_map(|m| &m.actors)
+            .filter(|m| m.repeating())
+            .map(|m| m.actor.clone())
             .collect();
-        let bonuses = [v.persona_pressure, v.topology_pressure];
+        let mut protected_actors: BTreeSet<String> = BTreeSet::new();
+        for e in &a.eligibility {
+            let mut active_ids = BTreeSet::new();
+            for active in &e.active_facets {
+                let facet = config
+                    .facets
+                    .iter()
+                    .find(|f| f.id == active.facet_id && f.characters.contains(&e.actor))
+                    .ok_or_else(|| invalid("unknown active actor/facet pair"))?;
+                if !active_ids.insert(&active.facet_id)
+                    || active.evidence.is_empty()
+                    || active
+                        .evidence
+                        .iter()
+                        .any(|c| c.turn == 0 || c.turn >= turn)
+                {
+                    return Err(invalid(
+                        "active facets need unique IDs and committed evidence",
+                    ));
+                }
+                if !facet.planner_interruptible {
+                    protected_actors.insert(e.actor.clone());
+                }
+            }
+        }
+        for s in self.directions().flat_map(|d| &d.episode.selections) {
+            if !s.facet.planner_interruptible
+                && s.realization.scale == crate::drama_realization::Scale::MultiBeat
+            {
+                protected_actors.insert(s.actor.clone());
+            }
+        }
+        self.protected_actors.clone_from(&protected_actors);
         let increment = config.turn_pressure
             + minutes.min(config.minute_cap) / config.minutes_per_pressure
-            + flags
-                .iter()
-                .zip(bonuses)
-                .filter_map(|(on, p)| on.then_some(p))
-                .sum::<f64>();
+            + if persona_repeating {
+                v.persona_pressure
+            } else {
+                0.0
+            };
         let mut trace = serde_json::json!({"turn":turn,"window_turns":window_turns,"metrics":a.metrics,
-            "assessment":a,"pressure_before":self.pressure,"cooldown_before":self.cooldown_remaining,
-            "increment":0.0,"mode_order":MODES,"base_weights":v.mode_weights,"multipliers":multipliers,
-            "effective_weights":weights,"probability":0.0,"roll":null});
-        if self.creative.ready_hook().is_some() && a.block_new_reason.is_none() {
+            "assessment":a,"activity_coupling":self.activity_coupling,"pressure_before":self.pressure,"cooldown_before":self.cooldown_remaining,
+            "increment":0.0,"repeating_actors":repeating_actors,"protected_actors":protected_actors,"probability":0.0,"roll":null});
+        self.schedule_topology(config, a, characters, player, seed, turn, at)?;
+        trace["topology_adjustments"] = serde_json::to_value(&self.topology.adjustments)?;
+        if self
+            .pending_allocation
+            .as_ref()
+            .is_some_and(|p| p.direction.topology_allocation)
+            || self
+                .directions()
+                .any(|d| d.topology_allocation && d.episode.created_turn == turn)
+        {
+            trace["skip"] = "topology allocation takes priority".into();
+        } else if !self.strongly_coupled()
+            && self.creative.ready_hook().is_some()
+            && a.block_new_reason.is_none()
+        {
             trace["skip"] = "ready payoff takes priority".into();
         } else if self.cooldown_remaining > 0 {
             self.cooldown_remaining -= 1;
             trace["skip"] = "cooldown".into();
         } else if a.block_new_reason.is_some() {
             trace["skip"] = "explicit player rejection/prohibition".into();
+        } else if repeating_actors.is_empty() {
+            trace["skip"] = "no repeating actors".into();
+        } else if self.main.as_ref().is_some_and(Self::protected)
+            && self.parallel.as_ref().is_some_and(Self::protected)
+        {
+            trace["skip"] = "all creative slots protected".into();
         } else {
             self.pressure += increment;
             if !self.pressure.is_finite() {
@@ -582,9 +726,18 @@ impl InterventionState {
             // Filter active actor/facet pairs without reweighting by other selected facets.
             let mut eligibility = a.eligibility.clone();
             for e in &mut eligibility {
+                if protected_actors.contains(&e.actor) || self.topology.omitted().contains(&e.actor)
+                {
+                    e.available = false;
+                }
                 for s in self
                     .directions()
-                    .flat_map(|d| &d.episode.selections)
+                    .flat_map(|d| {
+                        d.episode.selections.iter().filter(move |s| {
+                            d.episode.created_turn == turn
+                                || s.realization.scale == crate::drama_realization::Scale::MultiBeat
+                        })
+                    })
                     .filter(|s| s.actor == e.actor)
                 {
                     if !e.exclusions.iter().any(|x| x.facet_id == s.facet.id) {
@@ -596,14 +749,11 @@ impl InterventionState {
                 }
             }
             trace["filtered_eligibility"] = serde_json::to_value(&eligibility)?;
-            if weights.iter().sum::<u64>() > 0 && roll < probability {
-                let (index, dice) = pick(seed, "intervention_mode", &weights);
-                let mode = MODES[index];
-                trace["mode_roll"] = dice.into();
-                trace["mode"] = serde_json::to_value(mode)?;
+            if roll < probability {
                 let overrides = self.diversity_weights(config, &eligibility);
                 trace["diversity_weights"] = serde_json::to_value(&overrides)?;
-                let pool = eligible_pool(config, &eligibility, characters, player)?;
+                let mut pool = self.draw_pool(config, &eligibility, characters, player)?;
+                pool.retain(|actor, _| repeating_actors.contains(actor));
                 if let Some((mut episode, casting)) = sample_cast(
                     config,
                     pool,
@@ -619,7 +769,7 @@ impl InterventionState {
                         s.realization = crate::drama_realization::sample(
                             &s.facet,
                             &s.actor,
-                            &a.eligibility,
+                            &eligibility,
                             player,
                             seed,
                         );
@@ -627,13 +777,15 @@ impl InterventionState {
                     trace["realizations"] = serde_json::to_value(&episode.selections)?;
                     let direction = Direction {
                         episode,
-                        mode,
-                        emphasis_suspended: false,
+                        topology_allocation: false,
                         opening: None,
                     };
-                    if direction.episode.selections.iter().any(|s| {
-                        s.realization.scale == crate::drama_realization::Scale::EventOpening
-                    }) {
+                    if direction
+                        .episode
+                        .selections
+                        .iter()
+                        .any(|s| s.realization.scale == crate::drama_realization::Scale::MultiBeat)
+                    {
                         self.pending_allocation = Some(PendingAllocation {
                             direction,
                             eligibility,
@@ -647,6 +799,277 @@ impl InterventionState {
         trace["pressure_after"] = self.pressure.into();
         trace["cooldown_after"] = self.cooldown_remaining.into();
         self.last_trace = Some(trace);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn schedule_topology(
+        &mut self,
+        config: &DramaConfig,
+        assessment: &InterventionAssessment,
+        characters: &[String],
+        player: &str,
+        seed: &str,
+        turn: usize,
+        at: &str,
+    ) -> Result<()> {
+        use crate::drama_topology::{Action, Adjustment, Key, Kind};
+        self.topology.adjustments.clear();
+        let mut required = BTreeSet::new();
+        for entry in &assessment.required_actors {
+            if entry.actor == player
+                || !characters.contains(&entry.actor)
+                || !required.insert(entry.actor.clone())
+                || entry.reason.trim().is_empty()
+            {
+                return Err(invalid(
+                    "required actors need unique NPCs and concrete participation reasons",
+                ));
+            }
+        }
+        required.extend(self.protected_actors.iter().cloned());
+        let repeated = self.topology.repeated();
+        let slots_available = !(self.main.as_ref().is_some_and(Self::protected)
+            && self.parallel.as_ref().is_some_and(Self::protected));
+        let mut reserved = BTreeSet::new();
+        let mut selections = Vec::new();
+        let mut eligibility = assessment.eligibility.clone();
+        for entry in &mut eligibility {
+            if self.protected_actors.contains(&entry.actor) {
+                entry.available = false;
+            }
+            for selection in self
+                .directions()
+                .flat_map(|d| {
+                    d.episode.selections.iter().filter(move |s| {
+                        d.episode.created_turn == turn
+                            || s.realization.scale == crate::drama_realization::Scale::MultiBeat
+                    })
+                })
+                .filter(|s| s.actor == entry.actor)
+            {
+                if !entry
+                    .exclusions
+                    .iter()
+                    .any(|e| e.facet_id == selection.facet.id)
+                {
+                    entry.exclusions.push(Exclusion {
+                        facet_id: selection.facet.id.clone(),
+                        reason: "effective direction".into(),
+                    });
+                }
+            }
+        }
+        for key in repeated.keys() {
+            let label = serde_json::to_string(key)?;
+            let already = self.topology.adjustments.iter().find_map(|adjustment| {
+                if adjustment
+                    .actor
+                    .as_ref()
+                    .is_some_and(|actor| key.participants.contains(actor))
+                {
+                    Some(adjustment.clone())
+                } else if adjustment.action == Some(Action::Rewire)
+                    && adjustment.counterpart.as_ref().is_some_and(|partner| {
+                        partner != player
+                            && !required.contains(partner)
+                            && key.participants.contains(partner)
+                    })
+                {
+                    let mut mirror = adjustment.clone();
+                    mirror.actor.clone_from(&adjustment.counterpart);
+                    mirror.counterpart.clone_from(&adjustment.actor);
+                    Some(mirror)
+                } else {
+                    None
+                }
+            });
+            if let Some(mut adjustment) = already {
+                adjustment.structure = key.clone();
+                adjustment.reason =
+                    "same actor already scheduled; also leave this repeated structure".into();
+                self.topology.adjustments.push(adjustment);
+                continue;
+            }
+            let candidates: Vec<_> = key
+                .participants
+                .iter()
+                .filter(|actor| {
+                    actor.as_str() != player
+                        && !required.contains(*actor)
+                        && !reserved.contains(*actor)
+                        && eligibility
+                            .iter()
+                            .any(|e| &e.actor == *actor && e.available)
+                })
+                .cloned()
+                .collect();
+            if assessment.block_new_reason.is_some() || candidates.is_empty() {
+                self.topology.adjustments.push(Adjustment {
+                    structure: key.clone(),
+                    actor: None,
+                    action: None,
+                    counterpart: None,
+                    target_initiators: vec![],
+                    reason: if assessment.block_new_reason.is_some() {
+                        "explicit player prohibition"
+                    } else {
+                        "all participants required, protected, unavailable or reserved"
+                    }
+                    .into(),
+                });
+                continue;
+            }
+            let (index, _) = pick(
+                seed,
+                &format!("topology-actor-{label}"),
+                &vec![1; candidates.len()],
+            );
+            let actor = candidates[index].clone();
+            let (action, _) = pick(seed, &format!("topology-action-{label}"), &[1, 1]);
+            let mut adjustment = Adjustment {
+                structure: key.clone(),
+                actor: Some(actor.clone()),
+                action: Some(Action::Omit),
+                counterpart: None,
+                target_initiators: vec![],
+                reason: "equal-weight omit draw".into(),
+            };
+            if action == 1 && slots_available {
+                // Sample a partner first, then retain facet diversity and independent scale weights.
+                let pool = self.draw_pool(config, &eligibility, characters, player)?;
+                let mut partners: BTreeMap<String, Vec<Facet>> = BTreeMap::new();
+                for facet in pool.get(&actor).into_iter().flatten() {
+                    for profile in crate::drama_realization::legal_profiles(
+                        facet,
+                        &actor,
+                        &eligibility,
+                        player,
+                    ) {
+                        for partner in profile.targets(&actor, &eligibility, player) {
+                            let mut participants = vec![actor.clone(), partner.clone()];
+                            participants.sort();
+                            if reserved.contains(&partner)
+                                || self.topology.omitted().contains(&partner)
+                                || repeated.contains_key(&Key {
+                                    kind: Kind::Dyadic,
+                                    participants,
+                                    initiators: vec![actor.clone()],
+                                })
+                            {
+                                continue;
+                            }
+                            let mut constrained = profile.clone();
+                            constrained.required = true;
+                            constrained.target = if partner == player {
+                                crate::drama_realization::Target::Player
+                            } else {
+                                crate::drama_realization::Target::Specific(partner.clone())
+                            };
+                            let facets = partners.entry(partner).or_default();
+                            if let Some(existing) = facets.iter_mut().find(|f| f.id == facet.id) {
+                                if !existing.profiles.contains(&constrained) {
+                                    existing.profiles.push(constrained);
+                                }
+                            } else {
+                                let mut variant = facet.clone();
+                                variant.profiles = vec![constrained];
+                                facets.push(variant);
+                            }
+                        }
+                    }
+                }
+                if partners.is_empty() {
+                    adjustment.reason =
+                        "rewire draw has no legal new partner/profile; omit instead".into();
+                } else {
+                    let options: Vec<_> = partners.keys().cloned().collect();
+                    let (index, _) = pick(
+                        seed,
+                        &format!("topology-partner-{label}"),
+                        &vec![1; options.len()],
+                    );
+                    let counterpart = options[index].clone();
+                    let mut facets = partners.remove(&counterpart).unwrap();
+                    facets.sort_by(|a, b| a.id.cmp(&b.id));
+                    let weights = self.diversity_weights(config, &eligibility);
+                    let (index, _) = pick(
+                        seed,
+                        &format!("topology-facet-{label}"),
+                        &facets
+                            .iter()
+                            .map(|f| weights[&actor][&f.id])
+                            .collect::<Vec<_>>(),
+                    );
+                    let constrained = &facets[index];
+                    let realization = crate::drama_realization::sample(
+                        constrained,
+                        &actor,
+                        &eligibility,
+                        player,
+                        &format!("{seed}\n{label}"),
+                    );
+                    let facet = config
+                        .facets
+                        .iter()
+                        .find(|f| f.id == constrained.id)
+                        .unwrap()
+                        .clone();
+                    selections.push(Selection {
+                        actor: actor.clone(),
+                        facet,
+                        realization,
+                    });
+                    adjustment.action = Some(Action::Rewire);
+                    adjustment.counterpart = Some(counterpart.clone());
+                    adjustment.target_initiators = vec![actor.clone()];
+                    adjustment.reason =
+                        "equal-weight rewire draw; establish a different dyadic key with actor initiating".into();
+                    reserved.insert(counterpart);
+                }
+            } else if action == 1 {
+                adjustment.reason =
+                    "rewire draw has no replaceable direction slot; omit instead".into();
+            }
+            reserved.insert(actor.clone());
+            if adjustment.action == Some(Action::Omit) {
+                eligibility
+                    .iter_mut()
+                    .find(|e| e.actor == actor)
+                    .unwrap()
+                    .available = false;
+            }
+            self.topology.adjustments.push(adjustment);
+        }
+        if !selections.is_empty() {
+            let direction = Direction {
+                episode: Episode {
+                    id: format!("topology-{:x}", Sha256::digest(seed)),
+                    selections,
+                    created_turn: turn,
+                    created_at: at.into(),
+                    status: Status::Pending,
+                    evidence: vec![],
+                    established_interaction: String::new(),
+                    reason: "mandatory topology adjustment".into(),
+                },
+                topology_allocation: true,
+                opening: None,
+            };
+            if direction
+                .episode
+                .selections
+                .iter()
+                .any(|s| s.realization.scale == crate::drama_realization::Scale::MultiBeat)
+            {
+                self.pending_allocation = Some(PendingAllocation {
+                    direction,
+                    eligibility,
+                });
+            } else {
+                self.commit_allocation(direction, &eligibility, config, turn);
+            }
+        }
         Ok(())
     }
 
@@ -668,9 +1091,12 @@ impl InterventionState {
             history.push(s.facet.id.clone());
             history.drain(..history.len().saturating_sub(config.history_window));
         }
+        let topology_allocation = direction.topology_allocation;
         self.assign(direction, turn);
-        self.pressure = 0.0;
-        self.cooldown_remaining = config.intervention.cooldown_turns;
+        if !topology_allocation {
+            self.pressure = 0.0;
+            self.cooldown_remaining = config.intervention.cooldown_turns;
+        }
     }
 
     pub fn accept_opening(
@@ -679,13 +1105,23 @@ impl InterventionState {
         config: &DramaConfig,
         turn: usize,
     ) {
-        if let Some(mut pending) = self.pending_allocation.take()
-            && let Some(opening) = opening
-        {
-            pending.direction.opening = Some(opening);
-            self.commit_allocation(pending.direction, &pending.eligibility, config, turn);
+        if let Some(mut pending) = self.pending_allocation.take() {
+            if let Some(opening) = opening {
+                pending.direction.opening = Some(opening);
+                self.commit_allocation(pending.direction, &pending.eligibility, config, turn);
+            } else if pending.direction.topology_allocation {
+                for adjustment in &mut self.topology.adjustments {
+                    if adjustment.action == Some(crate::drama_topology::Action::Rewire) {
+                        adjustment.action = Some(crate::drama_topology::Action::Omit);
+                        adjustment.counterpart = None;
+                        adjustment.reason = "no eligible event opening; omit instead".into();
+                    }
+                }
+            }
         }
         if let Some(trace) = &mut self.last_trace {
+            trace["topology_adjustments"] =
+                serde_json::to_value(&self.topology.adjustments).unwrap();
             trace["pressure_after"] = self.pressure.into();
             trace["cooldown_after"] = self.cooldown_remaining.into();
         }
@@ -700,6 +1136,8 @@ pub struct Facet {
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
+    pub impact: Impact,
+    pub planner_interruptible: bool,
     pub profiles: Vec<crate::drama_realization::Profile>,
 }
 
@@ -732,6 +1170,26 @@ impl DramaConfig {
             return Err(invalid("invalid event designer configuration"));
         }
         self.intervention.validate()?;
+        let gate = &self.intervention.activity_coupling;
+        if gate.enabled {
+            let unique: BTreeSet<_> = gate.verbal_facets.iter().collect();
+            if gate.instructions.trim().is_empty()
+                || unique.len() != gate.verbal_facets.len()
+                || gate.verbal_facets.iter().any(|id| {
+                    !self.facets.iter().any(|f| {
+                        &f.id == id
+                            && f.impact != Impact::MultiBeatOnly
+                            && f.profiles
+                                .iter()
+                                .any(|p| p.scale == crate::drama_realization::Scale::SingleBeat)
+                    })
+                })
+            {
+                return Err(invalid(
+                    "invalid activity coupling instructions or verbal facet subset",
+                ));
+            }
+        }
         if !self.turn_pressure.is_finite()
             || self.turn_pressure < 0.0
             || !self.minute_cap.is_finite()
@@ -750,7 +1208,9 @@ impl DramaConfig {
         for f in &self.facets {
             let mut scales = BTreeMap::new();
             for p in &f.profiles {
-                if p.scale_weight == 0
+                if (f.impact == Impact::MultiBeatOnly
+                    && p.scale != crate::drama_realization::Scale::MultiBeat)
+                    || p.scale_weight == 0
                     || p.relation_weight == 0
                     || scales
                         .insert(p.scale, p.scale_weight)
@@ -798,6 +1258,8 @@ pub struct Evidence {
     pub realized: bool,
     /// Committed turn number, or null when reporting only the current explicit input.
     pub turn: Option<usize>,
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub observation: String,
 }
 
@@ -806,10 +1268,13 @@ pub struct Evidence {
 pub struct Review {
     pub episode_id: String,
     pub status: Status,
-    /// Exactly one cumulative item per selected actor/facet pair. When several
-    /// committed turns support a facet, summarize them in that one item.
+    /// New evidence only; omitted actor/facet pairs retain their stored evidence.
     pub evidence: Vec<Evidence>,
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub established_interaction: String,
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub reason: String,
 }
 
@@ -825,9 +1290,17 @@ pub struct Exclusion {
 pub struct Eligibility {
     pub actor: String,
     pub available: bool,
-    pub perception_basis: String,
     /// Only explicit incompatibilities; not a model-selected shortlist.
     pub exclusions: Vec<Exclusion>,
+    /// Facets still driving the actor, not all facets ever observed.
+    pub active_facets: Vec<ActiveFacet>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ActiveFacet {
+    pub facet_id: String,
+    pub evidence: Vec<crate::drama_events::Citation>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -881,9 +1354,6 @@ fn eligible_pool(
     }
     let mut pool = BTreeMap::new();
     for e in eligibility {
-        if e.perception_basis.trim().is_empty() {
-            return Err(invalid("missing participation evidence"));
-        }
         let mut excluded = BTreeSet::new();
         for x in &e.exclusions {
             if x.reason.trim().is_empty()
@@ -919,60 +1389,50 @@ impl Episode {
         if e.id != r.episode_id {
             return Err(invalid("review must match the current episode"));
         }
-        if r.reason.trim().is_empty() {
-            return Err(invalid("review needs a non-empty reason"));
-        }
-        if r.evidence.len() != e.selections.len()
-            || e.selections.iter().any(|s| {
-                r.evidence
+        let mut pairs = BTreeSet::new();
+        if r.evidence.iter().any(|x| {
+            !pairs.insert((&x.actor, &x.facet_id))
+                || !e
+                    .selections
                     .iter()
-                    .filter(|x| x.actor == s.actor && x.facet_id == s.facet.id)
-                    .count()
-                    != 1
-            })
-        {
+                    .any(|s| s.actor == x.actor && s.facet.id == x.facet_id)
+        }) {
             return Err(invalid(
-                "review evidence must contain exactly one cumulative item per current selected actor/facet pair; summarize multiple committed turns in that one item, rather than returning one item per turn",
+                "review delta needs unique selected actor/facet pairs",
             ));
         }
+        let mut evidence = e.evidence.clone();
+        for item in &r.evidence {
+            if !item.realized
+                && evidence.iter().any(|old| {
+                    old.actor == item.actor && old.facet_id == item.facet_id && old.realized
+                })
+            {
+                return Err(invalid("committed realization cannot be reset"));
+            }
+            if !evidence.contains(item) {
+                evidence.push(item.clone());
+            }
+        }
         if r.evidence.iter().any(|x| {
-            x.observation.trim().is_empty()
-                || x.turn.is_some_and(|t| t < e.created_turn || t >= turn)
+            x.turn.is_some_and(|t| t < e.created_turn || t >= turn)
                 || (x.realized && x.turn.is_none())
         }) {
             return Err(invalid(
-                "each review evidence item needs an observation and a valid committed turn when realized",
+                "each realized review evidence item needs a valid committed turn",
             ));
         }
         if e.status != Status::Pending && r.status == Status::Pending {
             return Err(invalid("cannot reset a started episode to pending"));
         }
-        if e.evidence.iter().filter(|x| x.realized).any(|old| {
-            !r.evidence
-                .iter()
-                .any(|new| new.actor == old.actor && new.facet_id == old.facet_id && new.realized)
-        }) {
-            return Err(invalid(
-                "committed realization cannot be erased because a facet was not repeated",
-            ));
-        }
         if r.status == Status::Completed
             && e.status == Status::Pending
-            && !r.evidence.iter().any(|x| x.realized)
+            && !evidence.iter().any(|x| x.realized)
         {
             return Err(invalid("unperformed pending episode cannot be completed"));
         }
-        if matches!(
-            r.status,
-            Status::Active | Status::Waiting | Status::Completed
-        ) && r.established_interaction.trim().is_empty()
-        {
-            return Err(invalid(
-                "started episodes require an established interaction",
-            ));
-        }
         e.status = r.status.clone();
-        e.evidence.clone_from(&r.evidence);
+        e.evidence = evidence;
         e.established_interaction
             .clone_from(&r.established_interaction);
         e.reason.clone_from(&r.reason);
@@ -1041,7 +1501,7 @@ fn sample_cast(
             actor,
             facet: facets[index].clone(),
             realization: crate::drama_realization::Realization {
-                scale: crate::drama_realization::Scale::Moment,
+                scale: crate::drama_realization::Scale::SingleBeat,
                 required: false,
                 relation: None,
                 counterpart: None,
@@ -1112,8 +1572,8 @@ mod tests {
                 turn: 2,
                 facets: vec![Appearance {
                     actor: "b".into(),
-                    facet_id: "f1".into(),
-                    quote: "DRAFT ONLY".into(),
+                    facet_id: "unknown".into(),
+                    quote: String::new(),
                 }],
             },
         ];
@@ -1123,7 +1583,7 @@ mod tests {
         );
         assert_eq!(s.appearances_through, 0);
         assert!(s.appearances.is_empty());
-        batches[1].facets[0].quote = "second".into();
+        batches[1].facets[0].facet_id = "f1".into();
         s.refresh_appearances(&c, &batches, &committed, "player")
             .unwrap();
         assert_eq!(s.appearances_through, 2);
@@ -1162,7 +1622,7 @@ mod tests {
             actor: "a".into(),
             facet: c.facets[1].clone(),
             realization: crate::drama_realization::Realization {
-                scale: crate::drama_realization::Scale::Moment,
+                scale: crate::drama_realization::Scale::SingleBeat,
                 required: false,
                 relation: None,
                 counterpart: None,
@@ -1184,21 +1644,62 @@ mod tests {
             c,
             InterventionAssessment {
                 facts: crate::drama_events::FactReview::default(),
+                topology_turns: vec![],
+                required_actors: vec![],
                 metrics: None,
                 reviews: vec![],
                 eligibility: a.eligibility,
-                modes: MODES
-                    .iter()
-                    .map(|mode| ModeEligibility {
-                        mode: *mode,
-                        available: true,
-                        exclusion_reason: None,
-                    })
-                    .collect(),
                 block_new_reason: None,
             },
             actors,
         )
+    }
+
+    #[test]
+    fn strongly_coupled_draws_use_subset_single_beats_and_allow_empty_pool() {
+        let (mut config, mut assessment, actors) = intervention_fixture();
+        config.turn_pressure = 100.0;
+        config.intervention.activity_coupling.enabled = true;
+        config.intervention.activity_coupling.verbal_facets = vec!["f0".into()];
+        config.facets[0].profiles = crate::drama_realization::default_profiles();
+        assessment.metrics = Some(all_repeating());
+        let gate = ActivityCoupling {
+            current_step: "共同操作".into(),
+            strong_coupling: true,
+        };
+        let mut state = InterventionState {
+            activity_coupling: Some(gate.clone()),
+            ..Default::default()
+        };
+        advance_intervention(&mut state, &config, &assessment, &actors, 4, 0.0).unwrap();
+        assert!(state.pending_allocation.is_none());
+        assert!(!state.history.is_empty());
+        assert!(
+            state
+                .directions()
+                .flat_map(|d| &d.episode.selections)
+                .all(|s| s.facet.id == "f0"
+                    && s.realization.scale == crate::drama_realization::Scale::SingleBeat)
+        );
+        let weak = InterventionState::default()
+            .draw_pool(&config, &assessment.eligibility, &actors, "player")
+            .unwrap();
+        assert!(weak.values().flatten().any(|f| f.id != "f0"));
+        assert!(weak.values().flatten().any(|f| {
+            f.profiles
+                .iter()
+                .any(|p| p.scale == crate::drama_realization::Scale::MultiBeat)
+        }));
+        config.intervention.activity_coupling.verbal_facets.clear();
+        let mut empty = InterventionState {
+            activity_coupling: Some(gate),
+            ..Default::default()
+        };
+        advance_intervention(&mut empty, &config, &assessment, &actors, 4, 0.0).unwrap();
+        assert!(empty.history.is_empty());
+        assert!(empty.pending_allocation.is_none());
+        assert!(empty.main.is_none());
+        assert!(empty.pressure > 0.0);
     }
 
     fn review_intervention(s: &InterventionState, a: &mut InterventionAssessment) {
@@ -1249,14 +1750,46 @@ mod tests {
 
     fn all_repeating() -> Metrics {
         Metrics {
-            expression: Repetition::MostlyRepeating,
-            persona_facets: Repetition::MostlyRepeating,
-            interaction_topology: Repetition::MostlyRepeating,
+            actors: ["a", "b", "c"]
+                .into_iter()
+                .map(|actor| ActorMetrics {
+                    actor: actor.into(),
+                    persona_facets: Repetition::MostlyRepeating,
+                    evidence: vec![MetricEvidence { turn: 1 }, MetricEvidence { turn: 2 }],
+                })
+                .collect(),
+        }
+    }
+
+    fn test_direction(config: &DramaConfig, actor: &str, id: &str) -> Direction {
+        Direction {
+            episode: Episode {
+                id: id.into(),
+                created_turn: 1,
+                created_at: "2026-09-06T08:00:00+09:00".into(),
+                status: Status::Pending,
+                selections: vec![Selection {
+                    actor: actor.into(),
+                    facet: config.facets[0].clone(),
+                    realization: crate::drama_realization::Realization {
+                        scale: crate::drama_realization::Scale::MultiBeat,
+                        required: false,
+                        relation: None,
+                        counterpart: None,
+                        player_dependent: false,
+                    },
+                }],
+                evidence: vec![],
+                established_interaction: String::new(),
+                reason: "test".into(),
+            },
+            topology_allocation: false,
+            opening: None,
         }
     }
 
     #[test]
-    fn intervention_metrics_pressure_and_weights_are_exact_and_expression_is_ignored() {
+    fn persona_repetition_pressure_is_independent_of_topology() {
         let (c, mut a, actors) = intervention_fixture();
         a.metrics = Some(all_repeating());
         for e in &mut a.eligibility {
@@ -1264,172 +1797,238 @@ mod tests {
         }
         let mut s = InterventionState::default();
         advance_intervention(&mut s, &c, &a, &actors, 4, 45.0).unwrap();
-        assert_eq!(s.pressure, 10.0);
-        assert_eq!(
-            s.last_trace.as_ref().unwrap()["effective_weights"],
-            serde_json::json!([8, 6, 1, 2])
-        );
-        a.metrics.as_mut().unwrap().expression = Repetition::MostlyChanging;
-        let mut other = InterventionState::default();
-        advance_intervention(&mut other, &c, &a, &actors, 4, 45.0).unwrap();
-        assert_eq!(s.pressure, other.pressure);
-        assert_eq!(
-            s.last_trace.as_ref().unwrap()["effective_weights"],
-            other.last_trace.as_ref().unwrap()["effective_weights"]
-        );
-        for (dimension, bonus, weights) in [(0, 2.0, [4, 6, 1, 2]), (1, 1.0, [8, 3, 1, 2])] {
-            let mut m = Metrics {
-                expression: Repetition::MostlyChanging,
-                persona_facets: Repetition::MostlyChanging,
-                interaction_topology: Repetition::MostlyChanging,
-            };
-            match dimension {
-                0 => m.persona_facets = Repetition::MostlyRepeating,
-                1 => m.interaction_topology = Repetition::MostlyRepeating,
-                _ => unreachable!(),
-            }
-            a.metrics = Some(m);
-            let mut s = InterventionState::default();
-            advance_intervention(&mut s, &c, &a, &actors, 4, 0.0).unwrap();
-            assert_eq!(s.pressure, 1.0 + bonus);
-            assert_eq!(
-                s.last_trace.unwrap()["effective_weights"],
-                serde_json::json!(weights)
-            );
+        assert_eq!(s.pressure, 9.0);
+        for m in &mut a.metrics.as_mut().unwrap().actors[1..] {
+            m.persona_facets = Repetition::MostlyChanging;
         }
+        let mut state = InterventionState::default();
+        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
+        assert_eq!(state.pressure, 3.0);
+        assert_eq!(
+            state.last_trace.unwrap()["repeating_actors"],
+            serde_json::json!(["a"])
+        );
     }
 
     #[test]
-    fn intervention_cooldown_active_accumulation_guarantee_and_rejection() {
+    fn only_repeating_unprotected_actors_are_drawn_and_no_random_fallback() {
         let (mut c, mut a, actors) = intervention_fixture();
         c.turn_pressure = 12.0;
-        c.cast_weights = [1, 0, 0];
-        let mut s = InterventionState::default();
-        advance_intervention(&mut s, &c, &a, &actors, 1, 0.0).unwrap();
-        assert_eq!(s.cooldown_remaining, 2);
-        let first = s.main.clone();
-        for turn in 2..=3 {
-            review_intervention(&s, &mut a);
-            advance_intervention(&mut s, &c, &a, &actors, turn, 0.0).unwrap();
-            assert_eq!(s.history.len(), 1);
-            assert_eq!(s.pressure, 0.0);
-        }
-        review_intervention(&s, &mut a);
         a.metrics = Some(all_repeating());
-        a.block_new_reason = Some("player rejects new intervention".into());
-        advance_intervention(&mut s, &c, &a, &actors, 4, 0.0).unwrap();
-        assert_eq!(s.history.len(), 1);
-        a.block_new_reason = None;
-        advance_intervention(&mut s, &c, &a, &actors, 5, 0.0).unwrap();
-        assert_eq!(s.history.len(), 2);
-        assert!(s.main.is_some());
-        assert_ne!(s.main, first);
-        assert_eq!(s.last_trace.as_ref().unwrap()["probability"], 1.0);
-        assert_eq!(s.pressure, 0.0);
+        for m in &mut a.metrics.as_mut().unwrap().actors[1..] {
+            m.persona_facets = Repetition::MostlyChanging;
+        }
+        for seed in 0..100 {
+            let mut state = InterventionState::default();
+            state
+                .advance(
+                    &c,
+                    &a,
+                    &actors,
+                    "player",
+                    &seed.to_string(),
+                    4,
+                    "2026-09-06T08:00:00+09:00",
+                    0.0,
+                    &[1, 2, 3],
+                )
+                .unwrap();
+            assert_eq!(state.main.as_ref().unwrap().episode.selections.len(), 1);
+            assert_eq!(
+                state.main.as_ref().unwrap().episode.selections[0].actor,
+                "a"
+            );
+        }
+        a.metrics.as_mut().unwrap().actors[0].persona_facets = Repetition::MostlyChanging;
+        let mut state = InterventionState::default();
+        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
+        assert!(state.history.is_empty());
+        assert_eq!(state.pressure, 0.0);
+        a.metrics = None;
+        advance_intervention(&mut state, &c, &a, &actors, 1, 0.0).unwrap();
+        assert!(state.history.is_empty());
     }
 
     #[test]
-    fn intervention_all_four_slot_transitions_and_superseded_are_not_completion() {
+    fn organic_protected_facet_blocks_cast_and_counterpart_until_released() {
         let (mut c, mut a, actors) = intervention_fixture();
         c.turn_pressure = 12.0;
-        let mut initial = InterventionState::default();
-        advance_intervention(&mut initial, &c, &a, &actors, 1, 0.0).unwrap();
-        let base = initial.main.clone().unwrap();
-        for mode in MODES {
-            let mut s = initial.clone();
-            let mut old_parallel = base.clone();
-            old_parallel.episode.id = "older-parallel".into();
-            s.parallel = Some(old_parallel);
-            let mut new = base.clone();
-            new.episode.id = "new".into();
-            new.mode = mode;
-            s.assign(new, 2);
-            assert!(
-                s.ended.iter().all(|d| d.exit == ExitKind::Superseded
-                    && d.direction.episode.status == Status::Pending)
-            );
-            match mode {
-                Mode::Branch => {
-                    assert_eq!(s.main, Some(base.clone()));
-                    assert_eq!(s.parallel.as_ref().unwrap().episode.id, "new");
-                }
-                Mode::Insert | Mode::Interrupt => {
-                    assert_eq!(s.main.as_ref().unwrap().episode.id, "new");
-                    assert_eq!(s.parallel.as_ref().unwrap().episode.id, base.episode.id);
-                    assert_eq!(
-                        s.parallel.as_ref().unwrap().emphasis_suspended,
-                        mode == Mode::Interrupt
-                    );
-                }
-                Mode::NaturalTransition => {
-                    assert_eq!(s.main.as_ref().unwrap().episode.id, "new");
-                    assert!(s.parallel.is_none());
-                    assert_eq!(s.ended.len(), 2);
-                }
+        c.facets[0].planner_interruptible = false;
+        a.metrics = Some(all_repeating());
+        a.eligibility[0].active_facets.push(ActiveFacet {
+            facet_id: "f0".into(),
+            evidence: vec![crate::drama_events::Citation {
+                turn: 1,
+                quote: "ongoing desire".into(),
+            }],
+        });
+        for seed in 0..100 {
+            let mut state = InterventionState::default();
+            state
+                .advance(
+                    &c,
+                    &a,
+                    &actors,
+                    "player",
+                    &seed.to_string(),
+                    4,
+                    "2026-09-06T08:00:00+09:00",
+                    0.0,
+                    &[1, 2, 3],
+                )
+                .unwrap();
+            for selected in &state.main.as_ref().unwrap().episode.selections {
+                assert_ne!(selected.actor, "a");
+                assert_ne!(selected.realization.counterpart.as_deref(), Some("a"));
             }
         }
-        // Ending main promotes the surviving parallel without changing its facts.
-        let mut second = base.clone();
-        second.episode.id = "parallel".into();
-        second.mode = Mode::Branch;
-        initial.assign(second, 2);
-        review_intervention(&initial, &mut a);
-        a.reviews[0].status = Status::Interrupted;
-        advance_intervention(&mut initial, &c, &a, &actors, 2, 0.0).unwrap();
-        assert_eq!(initial.main.as_ref().unwrap().episode.id, "parallel");
-        assert_eq!(initial.ended[0].exit, ExitKind::Interrupted);
-    }
-
-    #[test]
-    fn intervention_active_pair_filter_no_candidates_preserve_pressure_atomic_retry() {
-        let (mut c, mut a, actors) = intervention_fixture();
-        c.turn_pressure = 12.0;
-        c.cast_weights = [0, 0, 1];
-        c.facets.truncate(1);
-        c.intervention.cooldown_turns = 0;
-        let mut s = InterventionState::default();
-        advance_intervention(&mut s, &c, &a, &actors, 1, 0.0).unwrap();
-        review_intervention(&s, &mut a);
-        let before = s.clone();
-        advance_intervention(&mut s, &c, &a, &actors, 2, 0.0).unwrap();
-        assert_eq!(s.history.len(), 1);
-        assert_eq!(s.pressure, 12.0);
-        let mut retry = before.clone();
-        advance_intervention(&mut retry, &c, &a, &actors, 2, 0.0).unwrap();
-        assert_eq!(retry, s);
-        a.reviews[0].status = Status::Completed;
-        assert!(advance_intervention(&mut s, &c, &a, &actors, 3, 0.0).is_err());
-        assert_eq!(s, retry);
-        a.reviews[0].status = Status::Pending;
-        for mode in &mut a.modes {
-            mode.available = false;
-            mode.exclusion_reason = Some("actual boundary".into());
+        for e in &mut a.eligibility[1..] {
+            e.available = false;
         }
-        advance_intervention(&mut s, &c, &a, &actors, 3, 0.0).unwrap();
-        assert_eq!(s.pressure, 24.0);
+        let mut state = InterventionState::default();
+        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
+        assert!(state.history.is_empty());
+        a.eligibility[0].active_facets.clear();
+        advance_intervention(&mut state, &c, &a, &actors, 5, 0.0).unwrap();
+        assert_eq!(
+            state.main.as_ref().unwrap().episode.selections[0].actor,
+            "a"
+        );
     }
 
     #[test]
-    fn intervention_metrics_schema_readiness_and_long_waiting_do_not_expire() {
-        assert!(serde_json::from_value::<Metrics>(serde_json::json!({"expression":"mixed","persona_facets":"mostly_repeating","interaction_topology":"mostly_repeating","scene_focus":"mostly_repeating"})).is_err());
+    fn protected_direction_slots_survive_and_superseded_is_not_completion() {
+        let (mut c, mut a, actors) = intervention_fixture();
+        c.facets[0].planner_interruptible = false;
+        let protected = test_direction(&c, "a", "protected");
+        c.facets[0].planner_interruptible = true;
+        let replaceable = test_direction(&c, "b", "replaceable");
+        let new = test_direction(&c, "c", "new");
+        let mut state = InterventionState::default();
+        state.assign(protected.clone(), 1);
+        state.assign(replaceable, 1);
+        state.assign(new, 2);
+        assert_eq!(state.main, Some(protected));
+        assert_eq!(state.parallel.as_ref().unwrap().episode.id, "new");
+        assert_eq!(state.ended[0].exit, ExitKind::Superseded);
+        assert_eq!(state.ended[0].direction.episode.status, Status::Pending);
+        review_intervention(&state, &mut a);
+        a.reviews[0].status = Status::Interrupted;
+        advance_intervention(&mut state, &c, &a, &actors, 2, 0.0).unwrap();
+        assert_eq!(state.main.as_ref().unwrap().episode.id, "new");
+    }
+
+    #[test]
+    fn protected_slots_block_allocation_and_local_members_do_not_extend_protection() {
         let (mut c, mut a, actors) = intervention_fixture();
         c.turn_pressure = 12.0;
-        let mut s = InterventionState::default();
-        advance_intervention(&mut s, &c, &a, &actors, 1, 0.0).unwrap();
-        review_intervention(&s, &mut a);
+        c.facets[0].planner_interruptible = false;
+        let mut state = InterventionState::default();
+        state.assign(test_direction(&c, "a", "one"), 1);
+        state.assign(test_direction(&c, "b", "two"), 1);
+        review_intervention(&state, &mut a);
+        a.metrics = Some(all_repeating());
+        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
+        assert!(state.history.is_empty());
+        assert_eq!(
+            state.last_trace.as_ref().unwrap()["skip"],
+            "all creative slots protected"
+        );
+        // A local protected member in a mixed direction loses its emphasis next beat.
+        let mut mixed = test_direction(&c, "a", "mixed");
+        mixed.episode.selections[0].realization.scale = crate::drama_realization::Scale::SingleBeat;
+        c.facets[0].planner_interruptible = true;
+        mixed.episode.selections.push(
+            test_direction(&c, "b", "other")
+                .episode
+                .selections
+                .remove(0),
+        );
+        assert!(!InterventionState::protected(&mixed));
+        let mut state = InterventionState::default();
+        state.assign(mixed, 1);
+        a.block_new_reason = Some("no new allocation".into());
+        review_intervention(&state, &mut a);
+        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
+        assert!(!state.protected_actors.contains("a"));
+    }
+
+    #[test]
+    fn single_beat_expires_without_claiming_fact_completion_and_multi_beat_waits() {
+        let (c, mut a, actors) = intervention_fixture();
+        let mut state = InterventionState::default();
+        let mut local = test_direction(&c, "a", "local");
+        local.episode.selections[0].realization.scale = crate::drama_realization::Scale::SingleBeat;
+        state.assign(local, 1);
+        state.expire_single_beat(2);
+        assert!(state.main.is_none());
+        assert_eq!(state.ended[0].exit, ExitKind::Superseded);
+        state.assign(test_direction(&c, "b", "long"), 1);
+        review_intervention(&state, &mut a);
         a.reviews[0].status = Status::Waiting;
         a.reviews[0].established_interaction = "waiting for player's choice".into();
         a.reviews[0].evidence[0].realized = true;
         a.reviews[0].evidence[0].turn = Some(1);
         a.metrics = Some(all_repeating());
-        a.block_new_reason = Some("do not add another interaction".into());
-        advance_intervention(&mut s, &c, &a, &actors, 100, 10000.0).unwrap();
-        assert_eq!(s.main.as_ref().unwrap().episode.status, Status::Waiting);
-        let before = s.clone();
-        a.metrics = None;
-        assert!(advance_intervention(&mut s, &c, &a, &actors, 101, 0.0).is_err());
-        assert_eq!(s, before);
+        // The long-lived direction has no arbitrary expiry; metrics use current window evidence.
+        for m in &mut a.metrics.as_mut().unwrap().actors {
+            m.evidence[0].turn = 92;
+            m.evidence[1].turn = 93;
+        }
+        a.block_new_reason = Some("no new direction".into());
+        advance_intervention(&mut state, &c, &a, &actors, 100, 10000.0).unwrap();
+        assert_eq!(state.main.as_ref().unwrap().episode.status, Status::Waiting);
     }
+
+    #[test]
+    fn invalid_actor_metrics_and_active_facets_are_atomic() {
+        let (c, mut a, actors) = intervention_fixture();
+        a.metrics = Some(all_repeating());
+        let mut state = InterventionState::default();
+        a.metrics.as_mut().unwrap().actors.pop();
+        assert!(advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).is_err());
+        assert_eq!(state, InterventionState::default());
+        a.metrics = Some(all_repeating());
+        a.metrics.as_mut().unwrap().actors[0].evidence.truncate(1);
+        assert!(advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).is_err());
+        a.metrics = Some(all_repeating());
+        a.eligibility[0].active_facets.push(ActiveFacet {
+            facet_id: "unknown".into(),
+            evidence: vec![],
+        });
+        assert!(advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).is_err());
+        assert_eq!(state, InterventionState::default());
+    }
+
+    #[test]
+    fn hard_impact_rejects_local_profiles_and_cannot_be_bypassed_by_sampling() {
+        let (mut c, a, actors) = intervention_fixture();
+        c.facets[0].impact = Impact::MultiBeatOnly;
+        assert!(c.validate(&actors).is_err());
+        assert!(
+            crate::drama_realization::legal_profiles(&c.facets[0], "a", &a.eligibility, "player")
+                .is_empty()
+        );
+        c.facets[0].profiles = crate::drama_realization::default_profiles()
+            .into_iter()
+            .filter(|p| p.scale == crate::drama_realization::Scale::MultiBeat)
+            .collect();
+        c.validate(&actors).unwrap();
+        for seed in 0..100 {
+            assert_eq!(
+                crate::drama_realization::sample(
+                    &c.facets[0],
+                    "a",
+                    &a.eligibility,
+                    "player",
+                    &seed.to_string()
+                )
+                .scale,
+                crate::drama_realization::Scale::MultiBeat
+            );
+        }
+    }
+
     fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
         let actors: Vec<String> = ["a", "b", "c"].into_iter().map(String::from).collect();
         let config = DramaConfig {
@@ -1442,6 +2041,8 @@ mod tests {
                     characters: actors.clone(),
                     description: "a desire".into(),
                     boundary: Some("facts first".into()),
+                    impact: Impact::SingleOrMultiBeat,
+                    planner_interruptible: true,
                     profiles: crate::drama_realization::default_profiles()
                         .into_iter()
                         .take(1)
@@ -1457,23 +2058,17 @@ mod tests {
         };
         let assessment = InterventionAssessment {
             facts: crate::drama_events::FactReview::default(),
+            topology_turns: vec![],
+            required_actors: vec![],
             metrics: None,
             reviews: vec![],
-            modes: MODES
-                .iter()
-                .map(|mode| ModeEligibility {
-                    mode: *mode,
-                    available: true,
-                    exclusion_reason: None,
-                })
-                .collect(),
             eligibility: actors
                 .iter()
                 .map(|a| Eligibility {
                     actor: a.clone(),
                     available: true,
-                    perception_basis: "present".into(),
                     exclusions: vec![],
+                    active_facets: vec![],
                 })
                 .collect(),
             block_new_reason: None,
@@ -1481,12 +2076,77 @@ mod tests {
         (config, assessment, actors)
     }
     #[test]
+    fn review_deltas_preserve_old_realization_and_merge_without_duplicates() {
+        let (config, _, _) = intervention_fixture();
+        let mut episode = test_direction(&config, "a", "delta").episode;
+        let mut review = Review {
+            episode_id: "delta".into(),
+            status: Status::Active,
+            established_interaction: "ongoing".into(),
+            reason: "new committed action".into(),
+            evidence: vec![Evidence {
+                actor: "a".into(),
+                facet_id: "f0".into(),
+                realized: true,
+                turn: Some(1),
+                observation: "first action".into(),
+            }],
+        };
+        episode.apply_review(&review, 2).unwrap();
+        review.evidence.clear();
+        review.status = Status::Waiting;
+        episode.apply_review(&review, 3).unwrap();
+        assert_eq!(episode.evidence.len(), 1);
+        assert!(episode.evidence[0].realized);
+        review.evidence = vec![Evidence {
+            actor: "a".into(),
+            facet_id: "f0".into(),
+            realized: true,
+            turn: Some(3),
+            observation: "later action".into(),
+        }];
+        episode.apply_review(&review, 4).unwrap();
+        episode.apply_review(&review, 4).unwrap();
+        assert_eq!(episode.evidence.len(), 2);
+        review.evidence.clear();
+        review.status = Status::Completed;
+        episode.apply_review(&review, 4).unwrap();
+        assert_eq!(episode.evidence[0].observation, "first action");
+    }
+
+    #[test]
+    fn completed_review_requires_realization_but_not_an_interaction_summary() {
+        let (config, _, _) = intervention_fixture();
+        let mut episode = test_direction(&config, "a", "completed").episode;
+        let mut review: Review = serde_json::from_value(serde_json::json!({
+            "episode_id": "completed", "status": "completed", "evidence": []
+        }))
+        .unwrap();
+        assert!(episode.apply_review(&review, 2).is_err());
+        review.evidence.push(Evidence {
+            actor: "a".into(),
+            facet_id: "f0".into(),
+            realized: true,
+            turn: Some(1),
+            observation: String::new(),
+        });
+        let original = episode.clone();
+        review.evidence[0].turn = Some(2);
+        assert!(episode.apply_review(&review, 2).is_err());
+        assert_eq!(episode, original);
+        review.evidence[0].turn = Some(1);
+        episode.apply_review(&review, 2).unwrap();
+        assert_eq!(episode.status, Status::Completed);
+        assert!(episode.established_interaction.is_empty());
+    }
+
+    #[test]
     fn cumulative_reviews_preserve_committed_realization_and_reject_duplicate_evidence() {
         let (mut config, mut assessment, actors) = intervention_fixture();
         config.turn_pressure = 12.0;
         config.cast_weights = [1, 0, 0];
         let mut state = InterventionState::default();
-        advance_intervention(&mut state, &config, &assessment, &actors, 1, 0.0).unwrap();
+        state.assign(test_direction(&config, "a", "cumulative"), 1);
         review_intervention(&state, &mut assessment);
         let mut duplicate = assessment.clone();
         let evidence = duplicate.reviews[0].evidence[0].clone();

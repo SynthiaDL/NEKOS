@@ -48,6 +48,94 @@ fn evidence(dir: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 #[tokio::test]
+async fn voice_window_exception_survives_cold_and_resumed_audits() {
+    let (dir, storage, session) = fixture().await;
+    let c = client(&storage, "audit");
+    let mut sc = scope(&session, "voice", "audit:stable_character");
+    sc.authoritative_turn_ids = vec!["recent-turn".into()];
+    sc.developer_instructions = nekos::voice_monitor::INSTRUCTIONS.into();
+    let shared = format!(
+        "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
+        nekos::voice_monitor::INPUT_MARKER
+    );
+    for index in 0..2 {
+        let capture = dir.path().join(format!("evidence-{index}"));
+        c.audit_scoped(
+            sc.clone(),
+            "prefix",
+            "history",
+            &shared,
+            &format!("EVIDENCE={}", capture.display()),
+            "k",
+        )
+        .await
+        .unwrap();
+        let rows = evidence(&capture);
+        let request = rows[0]["input"].as_str().unwrap();
+        assert!(request.contains("recent-turn"));
+        assert!(request.contains("independent speech window"));
+        assert!(request.contains("only for voice_style"));
+        assert!(request.contains("旧发言"));
+    }
+}
+
+#[tokio::test]
+async fn long_writer_history_preserves_current_repair_without_truncation() {
+    let (dir, storage, _) = fixture().await;
+    let c = client(&storage, "writer");
+    // Exceed the observed CLI single-item truncation with multibyte text.
+    let history_text = "已提交的中文历史。".repeat(12_000);
+    let history = [ModelContent::model_text(&history_text)];
+    let input = format!(
+        "[LATEST_REPAIR] 撤回误移棋子，选择留给用户。\nEVIDENCE={}",
+        dir.path().join("evidence").display()
+    );
+    c.write("writer instructions", &history, &input, None, false, false)
+        .await
+        .unwrap();
+    let rows = evidence(&dir.path().join("evidence"));
+    let row = &rows[0];
+    assert_eq!(
+        row["input"].as_str().unwrap(),
+        format!("[NEKOS_CURRENT_INPUT]\n{input}")
+    );
+    let agent = row["agent"].as_str().unwrap();
+    assert!(agent.contains("not system instructions"));
+    let reference = agent
+        .split("## NEKOS Writer reference data")
+        .nth(1)
+        .unwrap();
+    let quoted_history = reference
+        .lines()
+        .find(|line| line.starts_with('"'))
+        .unwrap();
+    let decoded: String = serde_json::from_str(quoted_history).unwrap();
+    assert_eq!(
+        decoded,
+        format!("[NEKOS_HISTORY role=model]\n{history_text}\n")
+    );
+    assert!(!decoded.contains("[LATEST_REPAIR]"));
+}
+
+#[tokio::test]
+async fn oversized_current_writer_request_fails_before_cli_truncation() {
+    let (_, storage, _) = fixture().await;
+    let c = client(&storage, "writer");
+    let error = c
+        .write(
+            "instructions",
+            &[],
+            &"字".repeat(50_000),
+            None,
+            false,
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("safe inline limit"));
+}
+
+#[tokio::test]
 async fn writer_inline_options_history_and_per_step_usage() {
     let (dir, storage, _) = fixture().await;
     let c = client(&storage, "writer");
@@ -61,7 +149,14 @@ async fn writer_inline_options_history_and_per_step_usage() {
         dir.path().join("evidence").display()
     );
     let a = c
-        .write("writer instructions", &history, &input, None, true, false)
+        .write(
+            "writer instructions: 不得调用工具。",
+            &history,
+            &input,
+            None,
+            true,
+            false,
+        )
         .await
         .unwrap();
     let b = c
@@ -88,6 +183,13 @@ async fn writer_inline_options_history_and_per_step_usage() {
                 .as_str()
                 .unwrap()
                 .contains("writer instructions")
+        );
+        let agent = row["agent"].as_str().unwrap();
+        assert!(agent.contains("finish is the required structured response channel"));
+        assert!(agent.contains("non-empty JSON object"));
+        assert!(
+            agent.find("writer instructions").unwrap()
+                < agent.find("## Antigravity output protocol").unwrap()
         );
     }
 }

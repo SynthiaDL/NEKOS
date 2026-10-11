@@ -21,6 +21,7 @@ pub struct PlannerPrompt {
 #[derive(Debug, Clone)]
 pub struct WriterPrompt {
     pub instructions: String,
+    pub expression_styles: Option<crate::expression::ExpressionConfig>,
     pub options_enabled: bool,
     pub thinking_enabled: bool,
     pub revision_thought_signatures: bool,
@@ -29,6 +30,7 @@ pub struct WriterPrompt {
 #[derive(Debug, Clone)]
 pub struct CorrectorPrompt {
     pub instructions: String,
+    pub voice_monitor: Option<crate::voice_monitor::Config>,
     pub audits: Vec<AuditPrompt>,
     pub sliding_window_turns: usize,
     pub verification: String,
@@ -59,6 +61,7 @@ struct RawPromptConfig {
 struct RawDrama {
     event_designer: crate::drama_events::DesignerConfig,
     event_instructions_file: Option<PathBuf>,
+    coupling_instructions_file: Option<PathBuf>,
     intervention: Option<crate::drama::InterventionConfig>,
     enabled: bool,
     catalog_file: PathBuf,
@@ -75,6 +78,7 @@ impl Default for RawDrama {
         Self {
             event_designer: crate::drama_events::DesignerConfig::default(),
             event_instructions_file: None,
+            coupling_instructions_file: None,
             intervention: None,
             enabled: true,
             catalog_file: PathBuf::new(),
@@ -101,6 +105,7 @@ struct RawPlannerPrompt {
 #[serde(deny_unknown_fields)]
 struct RawWriterPrompt {
     instructions_file: PathBuf,
+    expression_styles: Option<RawExpressionStyles>,
     #[serde(default)]
     options_enabled: bool,
     #[serde(default = "default_true")]
@@ -111,8 +116,19 @@ struct RawWriterPrompt {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawExpressionStyles {
+    #[serde(default = "default_true")]
+    enabled: bool,
+    shared_catalog_file: PathBuf,
+    #[serde(default)]
+    character_catalog_files: Vec<PathBuf>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawCorrectorPrompt {
     instructions_file: PathBuf,
+    voice_monitor: Option<crate::voice_monitor::Config>,
     audits: Vec<AuditPrompt>,
     #[serde(default = "default_sliding_window_turns")]
     sliding_window_turns: usize,
@@ -140,9 +156,9 @@ impl PromptConfig {
     pub fn load(path: &Path) -> Result<Self> {
         let source = std::fs::read_to_string(path)?;
         let raw: RawPromptConfig = toml::from_str(&source)?;
-        if raw.version != 11 {
+        if raw.version != 16 {
             return Err(Error::InvalidPromptConfig(format!(
-                "unsupported version {}; only v11 is supported",
+                "unsupported version {}; only v16 is supported",
                 raw.version
             )));
         }
@@ -150,11 +166,26 @@ impl PromptConfig {
         let shared = read_prompt(base, &raw.shared_instructions_file)?;
         let writer = WriterPrompt {
             instructions: combine(&shared, &read_prompt(base, &raw.writer.instructions_file)?),
+            expression_styles: raw
+                .writer
+                .expression_styles
+                .filter(|s| s.enabled)
+                .map(|s| {
+                    crate::expression::ExpressionConfig::load(
+                        &base.join(s.shared_catalog_file),
+                        &s.character_catalog_files
+                            .into_iter()
+                            .map(|p| base.join(p))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .transpose()?,
             options_enabled: raw.writer.options_enabled,
             thinking_enabled: raw.writer.thinking_enabled,
             revision_thought_signatures: raw.writer.revision_thought_signatures,
         };
         let mut corrector = CorrectorPrompt {
+            voice_monitor: raw.corrector.voice_monitor.filter(|c| c.enabled),
             instructions: combine(
                 &shared,
                 &read_prompt(base, &raw.corrector.instructions_file)?,
@@ -188,6 +219,10 @@ impl PromptConfig {
                 let planner = planner.as_ref().ok_or_else(|| {
                     Error::InvalidPromptConfig("drama_designer requires planner".into())
                 })?;
+                let mut intervention = d.intervention.unwrap_or_default();
+                if let Some(path) = &d.coupling_instructions_file {
+                    intervention.activity_coupling.instructions = read_prompt(base, path)?;
+                }
                 let config = crate::drama::DramaConfig {
                     event_designer: crate::drama_events::DesignerConfig {
                         instructions: combine(
@@ -199,7 +234,7 @@ impl PromptConfig {
                         ),
                         ..d.event_designer
                     },
-                    intervention: d.intervention.unwrap_or_default(),
+                    intervention,
                     enabled: d.enabled,
                     facets: serde_json::from_str(&read_prompt(base, &d.catalog_file)?)?,
                     turn_pressure: d.turn_pressure,
@@ -215,8 +250,14 @@ impl PromptConfig {
             .transpose()?;
         if planner.is_some() && drama_designer.is_none() {
             return Err(Error::InvalidPromptConfig(
-                "v11 planner requires drama_designer (use enabled=false to disable drama)".into(),
+                "v16 planner requires drama_designer (use enabled=false to disable drama)".into(),
             ));
+        }
+        if let (Some(styles), Some(planner)) = (&writer.expression_styles, &planner) {
+            styles.validate_actors(&planner.characters)?;
+        }
+        if writer.expression_styles.is_some() {
+            corrector.instructions.push_str("\n\n表达签只是 Writer 的局部表达提示，不是世界事实、出场配额、情绪触发或人设响应义务。合理未使用表达签不要求返修；相容的短句、重复、幽默等表达变化不因不同于近期写法而自动视为 OOC。仍按完整人设、当前实际刺激、事实与玩家边界审校，不为兑现签恢复被 omit 的人物或创造表达落点。");
         }
         if drama_designer.is_some() {
             corrector.instructions.push_str("\n\nDrama 组合只是假设性的创作方向，不是世界事实、玩家承诺或人设响应义务。不为兑现侧面而创造事故、强迫误解、恢复被修掉的失真或补写未选人物的戏份。只按实际正文、历史和完整人设审校。Writer 合理改变自主活动时，以实际终稿为准，不因缺少后台抽签否认已发生的行动。");
@@ -233,6 +274,9 @@ impl PromptConfig {
     }
 
     fn validate(&self) -> Result<()> {
+        if let Some(config) = &self.corrector.voice_monitor {
+            config.validate()?;
+        }
         require("writer.instructions", &self.writer.instructions)?;
         require("corrector.instructions", &self.corrector.instructions)?;
         require("corrector.verification", &self.corrector.verification)?;
@@ -297,6 +341,10 @@ mod tests {
     fn shared_character_guide_reaches_every_role() {
         let config = PromptConfig::load(Path::new("prompts.toml")).unwrap();
         assert_eq!(config.corrector.audits.len(), 6);
+        assert!(config.writer.expression_styles.is_none());
+        let voice = config.corrector.voice_monitor.as_ref().unwrap();
+        assert_eq!(voice.window, 8);
+        assert!((voice.rejection_step - 0.25).abs() < f64::EPSILON);
         assert!(
             config
                 .planner

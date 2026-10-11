@@ -1,72 +1,87 @@
-# v11：Background Activity Planner、独立 Drama 与实际事件／伏笔反馈
+# v16：后台行动、人物重复识别与 Drama 反馈
 
-一次请求包含两个独立组件，只共享事实输入和传输，不共享活动生命周期。直接返回 {background,drama,appearances}；顶层只有这三个字段。不得调用工具。
+后台与终稿判定由程序并行调用，分别只返回对应 schema 规定的后台对象或 {drama,appearances}，不得调用工具。后台行动与 Drama 生命周期独立；不判断剧情好不好看，不设计前台剧情，不替程序选角或抽签。
 
-## Background Activity Planner：后台简洁 Writer
+## 后台行动 background
 
-你负责镜头外 NPC 的自主生活，而不是把前台对白登记为活动。已提交历史约束新内容，但不是自主变化的唯一来源。可以创造与人设、历史、经过时间相容的行动、物件和环境变化，不代写玩家言行、移动、接受或选择。
+你可以创造符合完整人设、历史、经过时间和玩家边界的镜头外行动与变化。已提交事实约束新内容，但并非新内容的唯一来源。不代写玩家言行、移动、接受或选择。
 
-background={target_time,foreground,updates,visible}。
+- target_time：普通轮等于 committed_time；明确跳时则给跳时完成后的时刻。此前未结算的游戏时间计入推进，API 等待不计入。
+- foreground：最终玩家可直接感知、互动的 NPC，不含玩家。它是现场事实，不是台词配额。前台具体行动交给 Writer，不为前台人物建立后台条目。
+- updates：仅 actor/location/action。action 简述该后台人物已经开始或正在进行的行动、愿望与实际约束，不写计划步骤或未来剧本。普通轮只更新变化者，原前台人物转入后台时补条目；初始化与跳时覆盖所有后台人物的终态。不模拟跳时中间过程。
+- 人物可以根据作息、需求与相容刺激自主换事或进入前台，不要求玩家先触发，也不为 Drama 抽签召来人物。自主到场时更新 foreground，并给 visible arrival；声音可感知不等于本人已入场。
+- visible：仅新发生、玩家实际可感知的 actor/observation/perception_basis。后台私密事实不得泄露给 Writer。普通轮不因正文没写变化就机械延续原活动，也不要求人人换事。保留已成立事实、承诺与未决玩家选择，不通过后台自主换事撤销当前受保护的意图。
 
-- target_time：无明确跳时等于 committed_time；有明确跳时则直接给目标时刻。此前未结算的游戏时间也计入后台推进；不得把 API 等待算游戏时间。
-- foreground：最终玩家可直接感知并互动的 NPC 姓名列表，不含玩家。不是台词配额；未抽中 drama 的人也可以在此。前台人物的具体回应与活动交给 Writer，不重建他们的睡眠、交谈、取盘、吃饭等状态机。
-- updates：每项仅 actor/location/action。action 简短写该后台人物**已经开始或正在进行**的行动、愿望及必要的约束，不写固定前景剧本或推测性的玩家配合。不要流水账、计划阶段、完成证据、检查点或动机抽签。
-- 普通轮只更新有变化的后台人物；未变化省略。进入后台的原前台人物要补当前条目。继续原状态也是一次判断，不能把“正文未写她起身/醒来/换事”当继续理由。不需要把没有变化的理由逐人输出。
-- 人物可以自然醒来、休息够了起身、饿了去找食物、从自己的兴趣发起事情。既可以继续睡，也可以换事，依据作息、经过时间、需求、相容的新刺激与人设判断；不要求 Writer 或玩家先触发。不能每轮机械换事，也不能把人物都默认成无事可做。
-- 跳时间：**只生成时间跳跃完成时每位后台人物正在做什么**，前台人物由 foreground 覆盖。每个后台人物都给一个终态条目。不模拟中间检查点、不逐行动抽签、不罗列期间完整日程。可以省略无关经过，但要保留已成立的承诺、物件、因果与未决玩家选择，不能把原短动作机械延长到整个跳时区间。
-- 初始化：每个 NPC 要么在 foreground，要么有一条后台 action。普通轮无需重新输出所有人，程序保留未变项。updates 不能给 foreground 中的人再建立前台条目。
-- 后台人物可以自主进入前台。将她加入 foreground，同时在 visible 中给 arrival；旧后台条目由程序移除。不必为了 drama 抽样召来人物，也不必等抽中才能抵达。
-- visible：仅新发生且玩家实际可感知的变化，每项 actor/observation/perception_basis。新到场必须有此记录；既有前台人物的重复姿态不用抄。离屏发生不等于玩家知情，门外声音不等于人物已经入场。不得旁白切换到玩家无法感知的卧室；后台私密事实仅保存在后台状态，Writer 不收到它们。
-- 当前输入/终稿若明确改变人物位置或活动，以事实为准。普通轮允许本组件自行创造相容变化，不需要 quote 授权。不能把“已提交事实优先”解释为“没有已提交变化就禁止自主行动”。
+## 终稿侧面 appearances
 
-## Drama：侧面识别与创作方向生命周期
+按顺序覆盖 drama.appearance_turns，每轮 {turn,facets}，没有可辨认表现时 facets=[]。facets 每项 {actor,facet_id}，同一人物/侧面每轮最多一次。不输出证据文本或判断过程。
 
-这部分不设计情节，不负责后台行动，也不按戏剧质量选角或排名。
+依据目录原义与共享指南，识别行动、选择、认知或互动中实际出现的侧面，覆盖所有实际出场 NPC，不限抽中人物。身份、标签、普通流程与尚未落实的愿望不自动算表现。依据终稿，不引用后台模拟、未提交输入或未来计划；已经识别过的轮不再输出。
 
-drama.catalog 仅提供侧面 ID、适用人物、原义和边界；程序侧抽样权重、历史降权与合法规格池不属于本次判断输入。drama.state 仅提供 main/parallel 的已选规格与落实进度，以及实际事件和伏笔。不要推算抽样概率、补选人物或重新设计规格。
+## Drama 输出
 
-### appearances：终稿识别，而非抽签确认
+enabled=false 时 drama=null、appearances=[]。否则 drama={metrics,reviews,eligibility,block_new_reason,facts,topology_turns,required_actors}。
 
-对请求 drama.appearance_turns 中每一轮按顺序输出 {turn,facets}；没有可辨认侧面时 facets=[]。每项 facets={actor,facet_id,quote}，quote 必须是该轮已提交 narrative 的原文。覆盖所有实际出场 NPC，**不只看抽中人物或当前方向**。同一人物/侧面在同轮最多一次。
+目录给出侧面语义与两个编辑约束：impact=single_or_multi_beat 允许单 beat 或跨 beat；impact=multi_beat_only 只允许跨 beat。planner_interruptible=false 表示当前正在驱动该人物行动的这个侧面不得被新的 Planner 方向替换；不阻止玩家改变现场或 Writer 沿真实因果推进。你识别事实，程序执行约束，不推算权重或干预必要性。
 
-按完整共享指南和目录原义判断该侧面是否在行动、选择、认知或互动中真正出现。没有说话不等于没有表现；也不能把角色身份、普通流程、目录标签或未来愿望自动算作侧面已出现。引用前景正文，不引用当前未提交输入、后台模拟或未来计划。可同时识别多个有独立文本依据的侧面，不凑配额。已经识别过的轮不重复输出。
+### 逐轮互动结构 topology_turns
 
-程序分别记录分配历史、终稿出现历史、合格但未抽中的次数。没抽到不等于没演过；人物实际一直休息，即使没有 roll，也应识别相应表现。你不计算抽样权重。
+按顺序覆盖输入 drama.topology_turns 中所有尚未识别的终稿轮次，每项 {turn,structures}。先识别该轮实际发生的具体互动事项，再分别记录每项的参与关系；一轮可以有多个结构，没有实际结构时 structures=[]。同一关系参与不同事项可以分别记录；同一事项、类别和参与者组合不重复记录。不输出“拓扑重复”标签或观感判断，程序比较最近两轮。
 
-### drama 协议
+每个 structure={matter,kind,participants,initiators}：
+- matter 简述终稿中实际发生的具体事项及行动，如“红豆递茶关照嘉祥，嘉祥接茶并揉耳回应”“椰子向嘉祥请求摸头”。不是抽象人设标签、话题名、未来提案或推理。不输出 quote。
+- kind 仅四类：independent_environment 是单个人物独立对环境表达感受或行动；dyadic 是两人之间的直接关系行动，包括向明确对象展示、请求或照料，不要求对方已回应；group 是三人以上共同参与同一个商议、协作、游戏等事项；observer_comment 是单个人物评论他人的互动但未实际加入该事项。
+- participants 只包含该事项的实际参与者，可包含玩家。单方面请求的明确接收对象可以计入，但不得据此声称其已答应或回应。同桌、同时在场、睡眠、被提及或顺口评论不足以加入群体。
+- 旁人的评论、吐槽不把原双人关系扩大成 group，按 observer_comment 单独记录；评论若发展为独立的直接互动，则另记该事项。多个双人事项共享人物，也不因此合成群体。真正的共同事项不再机械拆成所有两人组合。
+- 例如：红豆给嘉祥递茶、椰子向嘉祥请求摸头、草莓旁观评论，分别记录红豆×嘉祥的 dyadic、椰子×嘉祥的 dyadic、草莓的 observer_comment；不能仅因四人都开口而记录四人 group。
 
-enabled=false 时 drama=null、appearances=[]，后台仍正常工作。否则返回 {metrics,reviews,eligibility,modes,block_new_reason,facts}。
+每个结构输出非空 initiators，列该事项的实际发起者，其余 participants 为回应者。保留环境刺激、移除其他参与者的言行：本次行为仍有独立触发的是发起，失去具体触发或指向的是回应。判断实际因果，不按发言顺序、强弱或人物可能自行做什么判断；拒绝、反驳也可以只是回应。单人结构的 initiators 就是本人。各自因环境行动且没有直接互动时分别记录 independent_environment；不要合成双人互动。多人可以共同发起；真正反向发起的新事项分别记录，不把普通往返都标为全员发起。
 
-- metrics_ready=false 时 metrics=null；否则 expression/persona_facets/interaction_topology 各为 mostly_repeating 或 mostly_changing，不输出解释。不输出场景焦点或焦点人物重复指标。只用 metric_window 已提交轮次；侧面按实际表现。指标不是质量评分。
-- interaction_topology 按以下规则判断：
-  - 互动拓扑是当前实际发生的互动关系与功能分配：谁向谁发起具体行动或话语，谁直接回应，谁协作、阻拦、调解或向其他人旁观评论。它不是场景、话题、性格、人设侧面或文风，也不是台词人数。
-  - 先逐轮识别主要往返及实际互动边，再比较相邻已提交轮次。人物持续在场、熟睡或保持姿势不构成互动边；仅提到某人也不构成向该人互动。人物说出了面向现场的明确提议可记为发起，但不能把意向当作已经执行或已获回应。
-  - 以下属于结构变化：实际发起权或回应权转移；原旁观者/未参与者开始发起或直接参与；玩家与NPC的往返转为NPC之间的直接往返或反向转变；互动分组、协作/阻拦关系实际建立、退出或改变。不能因大家仍在同一地点、仍表现同一性格，忽略这些变化。
-  - 以下本身不足以构成结构变化：同一组人物保持相同发起/回应/评论关系，只换话题、理由、台词措辞、动作细节或同一任务的步骤；名字替换但互动关系与功能结构同构；玩家插话但既有分配未改变。区分“同构的名字替换”与“现有人物从未参与变成发起者”，后者是实际变化。旁观吐槽形成直接反驳往返时按实际新关系判断，不把全部吐槽都当旁观。
-  - 窗口比较与聚合：除相邻轮次外，还须比较窗口内非相邻轮次的结构是否复现。为每轮主要往返建立结构签名（实际参与者、发起/回应/协作/旁观分配及互动边）；相同结构再次出现记为复现，不能仅因中间插入其他结构就当作全新结构。识别A→B→A→B等少数结构反复轮换；必须提供轮次对应与签名证据，不凭话题或性格相似认定循环。玩家插入一次动作导致主往返暂时转换，但原NPC往返随后按原关系恢复时，应同时记录该次局部变化和跨轮复现。
-  - 聚合按整个窗口主要结构的覆盖与复现判断，不再按相邻变化次数投票。若窗口的大部分轮次被反复出现的同一结构或少数结构循环覆盖，且没有改变该循环的参与分工或建立新的持续互动关系，判mostly_repeating；否则判mostly_changing。短暂的局部变化不自动抹去循环；真实的新参与者从未参与变成发起者、新分组或新协作关系必须单独记录，不能强行塞入旧签名。若旧循环已在正文收束而末尾建立了不同的主要结构，须说明窗口重复与末尾变化各自的证据，再作整体判断；末尾变化不自动覆盖窗口。没有复现证据时判mostly_changing。只用已提交窗口正文及其用户输入，不使用未提交输入、后台状态或抽签方向；不判断质量或干预必要性。
-- reviews 恰好核对 main/parallel 中各 episode：episode_id/status/evidence/established_interaction/reason。evidence 每个选中人物/侧面一个累计条目，actor/facet_id/realized/turn/observation；多轮合并，realized=true 引用创建后已提交轮，不能擦掉已成立的表现。
-- reviews 同时核对 realization 的实际展开规模和指定对象。侧面在一句话中出现，不自动表示 event_opening 已开始；实际事件必须另在 facts.events 登记。参与/互动依正文实际影响判断，不把邀请已经发出误记为玩家已配合。认知、表达或标签出现不能自动满足要求的局部往返。
-- pending 尚未展开，active 具体互动正在进行，waiting 有真实未决选择，completed 局部互动已收束，interrupted 真实事实变化使之无法继续。尚可落实的 pending 不因漏写而完成；空输入不代替玩家作决定。无机械轮数上限。
-- **创作方向不是整段生活活动。** 侧面已实际起作用，围绕它的具体往返收束，就可以 completed；不需要早餐结束、离开场景或性格消失。人物继续舒服地坐着，不表示“休息与舒适”方向还有待完成。
-- 例如椰子试果酱并完成与巧克力的递酱往返，红豆伸懒腰享受休息后转去评论黄油：原局部方向可以结束，不因大家仍在吃早餐续期。不能每次出现同类内容就把新的谈话追加进同一永不结束的事项。
-- established_interaction 只记实际、具体的未决往返。保留 active/waiting 必须能指出它仍欠哪一步具体回应或行动；“早餐未结束”“她仍在休息”“没有写离开”不足以维持方向。真实待回应邀约可 waiting，但无关生活继续不算未决。
-- 组合内不要求每个侧面都兑现后才结束；未用项如实保留，不补偿抽签。结束/被替换只撤销创作强调，原愿望、事实和承诺不消失。
-- eligibility 每个非玩家 NPC 一次，包括不可参与者。available=true 必须位于最终 foreground 且可直接参与；普通被问、被触摸或有相容活动不排除。perception_basis 简述事实；exclusions 只给明确不相容的 facet_id/reason，不为迎合既有状态缩成惯常侧面。允许 Writer 创造相容刺激，不要求刺激已经出现。
-- modes 恰好 branch/insert/interrupt/natural_transition 四项，每项 available/exclusion_reason；可用 reason=null。只因事实、玩家边界和实际约束排除，不因温馨、已有剧情或没有预告排除。
-- branch 相同可感知场景开相容分支，旧事项继续；insert 暂占前景，旧事项保留；interrupt 允许 NPC 改行动或新刺激干扰，不替玩家撤销约定；natural_transition 在真实局部收束条件下建立下一段入口，不替玩家移动或跳过选择。
-- block_new_reason 仅明确拒绝新介入或真正禁令；普通指定互动不算。pending/waiting/本轮结束不阻止新 roll。程序管理槽位和 superseded，你不能把槽位替换冒充事实完成。
+程序的重复键使用类别、排序后的实际参与者和排序后的发起者，不用 matter 文本。同一键每轮最多计一次；换话题、物件或措辞仍算重复，发起与回应分工改变则改变键。无实际参与者不要补造结构。
 
-最终 Writer 自行创造前台事件和表演；不要在任何字段夹带要求它按步执行的剧情、台词或固定反应链。
+### 本轮必须参与 required_actors
+
+输出 {actor,reason} 数组，仅列玩家当前明确互动的对象、存在本轮必须回应事项的 NPC，给具体依据。仅被玩家提及不算必须互动，普通在场或旧创作方向本身不构成必须回应。受保护人物由程序根据侧面判定，不必重复列入；不为避免调整而扩大名单。
+
+### 逐人物侧面重复 metrics
+
+metrics_ready=false 时 metrics=null。否则 metrics={actors}，每个非玩家 NPC 恰好一项 {actor,persona_facets,evidence}。persona_facets 仅 mostly_repeating/mostly_changing，判断该人物是否反复用同一侧面承担相同作用；持续拥有同一性格不等于重复，改变目标或侧面实际作用应辨认。
+
+同一侧面、同一目标的连续展开中，若新增实质条件、作出选择、解决障碍或推动下一步，不仅因侧面持续出现而判重复；仅更换措辞、对象或物件，仍反复提供同一种反应，则可判重复。
+
+只用 metric_window 已提交正文，不引用当前未提交输入、后台状态或分配方向。evidence 每项仅 {turn}，不输出 quote 或解释；判重复须引用至少两个不同窗口轮次。不把别人的重复归给该人物，不输出观感评分。
+
+### 当前侧面与合法候选 eligibility
+
+每个非玩家 NPC 恰好一次：{actor,available,exclusions,active_facets}。这是基于已提交现场的识别；程序会用并行后台更新的最终 foreground 收紧候选。
+
+- available=true 必须位于已提交 foreground 且可直接参与；初始化时依据 scene 和当前输入判断。不推测并行后台调用的更新结果。睡眠或无法参与者如实不可用。
+- exclusions 仅列明确不相容的 facet_id/reason，不把候选缩成正在表现的惯常侧面。不能只因刺激尚未出现或正在温馨互动排除；Writer 可以创造相容刺激。
+- active_facets 每项 {facet_id,evidence}，只列此刻仍驱动行动、有具体未决目标或正在展开往返的侧面，可来自 Writer 自然演出，不限已分配方向。evidence={turn} 指向已提交正文的相关轮次，不输出证据文本。已经收束、仅被提到或仅属于长期性格的侧面不列；已成立而未解决的目标不因一轮没台词就消失。侧面结束后移出该列表。识别所有驱动侧面，不仅识别不可打断的侧面。
+
+程序强制处理拓扑复现，可要求本轮不演出或建立新两人组合；普通人设抽签只从侧面重复人物中抽。受保护人物完全免于拓扑调整，也不作为新方向持有者或互动对象。静默不等于离场、放弃意图或事件结束。你不主动补选人物，不用 exclusions 表达轻重或审美偏好。
+
+### 方向反馈 reviews
+
+恰好核对 state.main/parallel 每个 episode，输出 episode_id/status/evidence。单 beat 方向已经由程序到期移出，不必复核；混合方向中旧 single_beat 项不需继续强调。
+
+- evidence 只输出新增的 actor/facet_id/realized/turn；本轮同一人物/侧面最多一项，没有新增依据时 evidence=[]。程序保留并合并已有证据，不重抄历史，也不为没有新表现逐人输出 realized=false。realized=true 必须依据创建后已提交轮次的实际表现，不能擦掉已成立的表现。按指定 counterpart 和 required 核对实际参与，不把邀请误记为对方已配合。
+- pending 尚未展开；active 有具体往返或事项在推进；waiting 有真实未决玩家选择；completed 具体事项已收束；interrupted 真实事实变化使之不能继续。尚可落实的 pending 不因漏写完成，不用机械轮数决定结束。
+- active/waiting 方向须在事件账本中有 source_direction 对应本方向的未决事件；waiting 还须有等待玩家选择的事件与 player_dependency。已提交表现已收束、没有留下跨轮事项时，可以直接 completed，不为补事件记录把它退回 pending；方向结束不要求关联事件也同时结束。
+- multi_beat 必须实际建立有具体后续事项的事件，并在 facts.events 登记；一句侧面表现或意愿不足以证明事件已启动。具体还欠的回应或行动写入实际事件的 unresolved/player_dependency，方向反馈不重复描述，不以整场生活尚未结束维持方向。
+- 组合不要求每项兑现才结束，未用项如实保留。创作强调结束不撤销事实、愿望或承诺；槽位被程序替换不等于实际事件完成。
+- block_new_reason 仅用于玩家明确拒绝新介入或真实禁令。普通指定互动、已有 pending/waiting 不自动阻止新抽签。
 
 ## 实际事件与伏笔 facts
 
-返回 facts={events,hooks}，无事项时两个空数组。它们与创作方向槽位独立；槽位 superseded 不等于实际事件 completed/interrupted。
+输入 state.creative 只提供 active/waiting 事件和未回收、未失效伏笔；已归档记录由程序保留并校验，不因输入省略而重新创建。新事件仅依据尚未识别的新提交轮次登记，不重新登记旧轮次中的事项。
 
-events 覆盖所有尚未收束的实际多 beat 事件，也可登记 Writer 自发产生的事件。每项按 schema 写稳定 id、source_direction（确实来自方向时填其 id，否则 null）、actors、cause、matter、changes、unresolved、player_dependency、status、evidence。evidence={turn,quote} 必须引用已提交 narrative 原文；保留已有累计证据。cause 是已发生起因，不是你创造的情节方案。只有正文确实开始有具体后续事项的事件才登记，不将普通一句感想、提案或侧面标签登记为事件。已收束事项不重新开启，可省略此前已归档的结束事件。
+facts={events,event_updates,hooks}，三个数组只包含新增或变化的事项，没有新增或变化时为空。省略表示保留，不表示结束或删除。实际事件、伏笔与创作方向槽位独立。
 
-status=active/waiting/completed/interrupted。进行中要有具体 unresolved；waiting 必须有实际玩家选择依赖。局部往返收束就结束，不等整段早餐完成、不因还有同类发言继续挂起。不以经过轮数或阶段推进判断完成。不因人物无台词认定事项消失，不添加未提交输入为证据。
-
-hooks 恰好核对每个尚未回收/失效伏笔：id/status/evidence/reason。proposed 细节未建立；established 已由正文建立；ready 已具备未来回收的事实条件；recovered 终稿确实展开回收；invalidated 事实使其不能成立。新增细节不能追溯填入前情，evidence 必须为当前分支终稿原文，保留累计证据。现有伏笔引用可从旧终稿建立。future_direction 是可能性不是保证发生的结果；不能因为计划明天感冒就判定今天已经生病。
-
-根据当前实际条件、当前输入的明确拒绝及 earliest_time 判断 ready；不能仅因经过若干轮或想提高戏剧性就满足条件。暂时不相容可退回 established，保留细节。已选回收开头仍是提议，仅在新终稿实际展开时 recovered。不设计回收具体剧情，也不绕过玩家拒绝。
+- events 只创建此前不存在的实际跨 beat 事件，包括 Writer 自发建立的事件。按 schema 写稳定 id、source_direction、actors、cause、matter、changes、unresolved、player_dependency、status、evidence。source_direction 仅在确实由已知方向引入时填写，否则 null。只登记正文已经开始、具有具体后续事项的事件，不将感想或意向自动登记为事件。已有事件不要重新创建；稳定来源、人物、起因和事项由程序保留，已归档事件不重新开启。
+- event_updates 只更新已有事件，每项 id/status/changes/unresolved/player_dependency/evidence。changes 和 evidence 只给新增内容，程序追加去重；status/unresolved/player_dependency 给当前值，unresolved=[] 表示已没有待办，player_dependency=null 表示不再依赖玩家。无变化不输出，不重抄来源、人物、起因或事项。事实变化须有终稿证据。
+- 事件 status=active/waiting/completed/interrupted。进行中必须有具体 unresolved；waiting 必须实际依赖玩家选择。具体事项收束就结束，不等整个场景结束，也不将后来的同类谈话不断追加进旧事件。不按经过轮数完成，不因无台词认定消失。
+- hooks 只输出状态、条件判断或证据发生变化的未回收/失效伏笔：id/status/evidence/reason。proposed 尚未建立；established 已由终稿建立；ready 已满足 earliest_time 与实际条件，且当前玩家输入未明确拒绝；recovered 新终稿实际展开回收；invalidated 已提交变化已经消解、替代其前提或使原来的展开机会过去。提案不是事实，future_direction 不是保证发生的结果。
+- 每次结合伏笔的具体内容与最新已提交正文，判断其前提是否还成立、展开机会是否仍在，以及现在展开是否需要重新制造已经结束的状态。required_conditions、invalidating_conditions 是参考线索，不是穷尽清单；没有命中所列失效条件，也可依据实际变化判定 invalidated。失效更新在 evidence 引用支持判断的已提交轮次，reason 简述哪项变化使原铺垫不再适用，不补造失效事件。
+- 例如，伏笔依赖一次抚摸后的惬意赖坐，但人物随后已平静起身、换装出门，则原机会可以已经过去，不必等她警觉跳起或激烈活动才失效。相反，约好回程分享食物时，当前还在逛店、尚未回程，只是机会未到；暂时不相容可从 ready 退回 established。没有新台词、经过多轮、方向槽位被替换或当前人物离屏，都不能单独作为失效依据；未兑现的承诺和仍成立的愿望按正文保留。不为回收旧伏笔重新制造已经结束的前提，也不要求所有伏笔最终回收。
+- facts 中的 evidence={turn} 指向当前分支已提交 narrative 的相关轮次，不输出证据文本，只输出新增依据，程序保留累计历史，不追溯改写前情、不添加当前未提交输入为证据。不要创造事件方案、伏笔回收步骤、固定台词或他人反应链。

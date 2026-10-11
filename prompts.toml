@@ -1,4 +1,4 @@
-version = 11
+version = 16
 shared_instructions_file = "prompts/nekopara-shared-sequence-guide.md"
 
 [planner]
@@ -10,6 +10,7 @@ characters = ["巧克力", "香草", "红豆", "椰子", "枫", "桂", "水无�
 enabled = true
 catalog_file = "prompts/drama-facets.json"
 event_instructions_file = "prompts/nekopara-event-designer.md"
+coupling_instructions_file = "prompts/nekopara-activity-coupling.md"
 turn_pressure = 1.0
 minute_cap = 30.0
 minutes_per_pressure = 5.0
@@ -21,9 +22,12 @@ cast_weights = [1, 2, 1]
 window = 8
 minimum_samples = 3
 persona_pressure = 2.0
-topology_pressure = 1.0
-cooldown_turns = 2
-mode_weights = [4, 3, 1, 2]
+cooldown_turns = 0
+
+# Experimental: Gemini judges the current step in parallel before casting.
+[drama_designer.intervention.activity_coupling]
+enabled = true
+verbal_facets = ["chocola_2", "vanilla_humor", "vanilla_preference", "azuki_1", "maple_2"]
 
 [drama_designer.event_designer]
 candidate_count = 5
@@ -45,6 +49,16 @@ thinking_enabled = true
 # Committed history and explicit caches always strip signatures.
 revision_thought_signatures = true
 
+[writer.expression_styles]
+enabled = false
+shared_catalog_file = "prompts/nekomimi-expression-styles.json"
+character_catalog_files = [
+    "prompts/chocola-expression-styles.json",
+    "prompts/vanilla-expression-styles.json",
+    "prompts/azuki-expression-styles.json",
+    "prompts/fraise-expression-styles.json",
+]
+
 [corrector]
 instructions_file = "prompts/nekopara-continuity-critic-natural-language-gpt-lite.md"
 sliding_window_turns = 5
@@ -52,6 +66,11 @@ verification = """
 只验证修订稿是否落实“原始修复要求”和“最新终验残留”，以及返修是否引入新的实质错误。比较最初 Writer 候选、本轮返修前稿和修订稿时按语义判断；自然换词、概括、重组句段或调整段落不构成错误。只有无关地新增、删除或改变事实、行动、意图、态度、笑点或必要结果，才要求修复。检查是否新增 `{{PLAYER_CHARACTER}}：` 发言块、硬性事实冲突或严重人物失真；不要重新执行六项专项审校，也不要寻找原修复范围之外的改进。通过则 passed=true；否则只说明尚未解决或新引入的实质问题。
 
 """
+
+[corrector.voice_monitor]
+enabled = true
+window = 8
+rejection_step = 0.25
 
 [[corrector.audits]]
 name = "continuity_reality"
@@ -86,7 +105,7 @@ question = """
 [[corrector.audits]]
 name = "stable_character"
 question = """
-只检查稳定人物设定、基础声音与行动选择方向。先核对身份、物种、亲属与恋爱关系、固定称呼、已经成立的成长结果、长期欲望和价值；再核对人物怎样理解情境、重视什么、保护什么，以及据此选择的行动方向是否仍由这些长期特征产生。候选不能改写硬性人物事实，也不能让理解、价值、长期欲望或行动方向发生实质反转，以至于换成其他人物也没有区别。人物在候选及近期上下文中若持续以另一种主导语域、句式复杂度或表达机制取代共同指南明确给出的基础声音，也属于稳定人物偏移；偶尔一句反常措辞、由当前情境支持的短暂变调或条件性演出不算偏移。
+只检查稳定人物设定、基础声音与行动选择方向。先核对身份、物种、亲属与恋爱关系、固定称呼、已经成立的成长结果、长期欲望和价值；再核对人物怎样理解情境、重视什么、保护什么，以及据此选择的行动方向是否仍由这些长期特征产生。候选不能改写硬性人物事实，也不能让理解、价值、长期欲望或行动方向发生实质反转，以至于换成其他人物也没有区别。基础声线只依据共同指南的明确约束检查，不把某种修辞近期出现较多直接判成稳定人格反转。香草技术腔的出现与重复由 runtime 声线监测识别并概率决定是否拒绝，本项不再仅因技术腔、参数式措辞或其重复而在 requires_revision/review 中要求修复；身份、关系、固定称呼和真实的人格反转仍照常检查。未被监测的表达也不按近期次数机械判错；短暂变调、玩笑和条件性演出不自动构成人格偏移。
 
 不要检查某种表现近期出现了几次，不判断本轮刺激是否足以触发表现，也不分配前景、台词或人物侧面配额。单句措辞略显书面或夸张，人物安静、简短、关系表现较淡或本轮没有突出特色，都不构成严重 OOC。不要因人物承担熟悉的职责或功能而判定人物退化；重复选择交给 `response_selection_drift`，当前触发与强度交给 `conditional_performance`。"""
 

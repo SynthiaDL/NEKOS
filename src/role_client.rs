@@ -88,6 +88,8 @@ struct CorrectorAuditWireResult {
     content: String,
     #[schemars(required)]
     elapsed_minutes: Option<u32>,
+    #[serde(default)]
+    voice_style: Option<crate::voice_monitor::Assessment>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -393,6 +395,7 @@ impl CorrectorClient for OpenAiCorrectorClient {
                 requires_revision: output.value.outcome == CorrectorOutcome::Revise,
                 review: output.value.content,
                 elapsed_minutes: output.value.elapsed_minutes,
+                voice_style: output.value.voice_style,
             },
             usage: output.usage,
             metrics: output.metrics,

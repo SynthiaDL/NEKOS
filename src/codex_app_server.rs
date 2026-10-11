@@ -433,9 +433,14 @@ impl CodexAppServerClient {
         let incremental_shared = shared_input
             .rfind("## 当前时间")
             .map_or(shared_input, |index| &shared_input[index..]);
+        let voice_authority = if shared_input.contains(crate::voice_monitor::INPUT_MARKER) {
+            "\nException: Runtime voice classification data has its own independent speech window. Classify every supplied history entry, including entries outside the canonical turn ids above, only for voice_style; do not use them to expand the other audit checks."
+        } else {
+            ""
+        };
         let body = if cold {
             format!(
-                "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nAuthoritative canonical turn ids: {}\n\n{}\n\n{}\n\n{}\n\n{}",
+                "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nAuthoritative canonical turn ids: {}{voice_authority}\n\n{}\n\n{}\n\n{}\n\n{}",
                 scope.request_id,
                 scope.attempt_id,
                 scope.lane,
@@ -449,7 +454,7 @@ impl CodexAppServerClient {
             )
         } else {
             format!(
-                "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nFor this call, the only authoritative canonical turn ids are: {}. Ignore older canonical turns outside this set when this lane uses a sliding window.\n\n{}\n\n{}",
+                "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nFor this call, the only authoritative canonical turn ids are: {}. Ignore older canonical turns outside this set when this lane uses a sliding window.{voice_authority}\n\n{}\n\n{}",
                 scope.request_id,
                 scope.attempt_id,
                 scope.lane,
@@ -1145,6 +1150,10 @@ mod tests {
             assert_eq!(
                 props.contains_key("elapsed_minutes"),
                 lane == "continuity_reality"
+            );
+            assert_eq!(
+                props.contains_key("voice_style"),
+                lane == "stable_character"
             );
             assert!(props.contains_key("requires_revision") && props.contains_key("review"));
             let required = schema["required"].as_array().unwrap();

@@ -12,10 +12,9 @@
         {
           "actor": "巧克力",
           "facet": {"id": "chocola_1", "description": "好奇并主动尝试新事物，与新事物玩闹"},
-          "realization": {"scale": "event_opening", "required": true, "relation": "participation", "counterpart": "香草", "player_dependent": false}
+          "realization": {"scale": "multi_beat", "required": true, "relation": "participation", "counterpart": "香草", "player_dependent": false}
         }
       ]
-    },
-    "mode": "branch"
+    }
   }
 }

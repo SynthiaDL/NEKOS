@@ -23,6 +23,52 @@ fn scope(session: &str, attempt: &str, lane: &str, fingerprint: &str) -> Correct
 }
 
 #[tokio::test]
+async fn voice_window_exception_survives_cold_and_resumed_audits() {
+    let temp = tempfile::tempdir().unwrap();
+    let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
+    let session = storage
+        .create_session("2026-01-01T00:00:00Z", "", "player")
+        .await
+        .unwrap();
+    let client = CodexAppServerClient::new(
+        storage,
+        env!("CARGO_BIN_EXE_fake_codex").into(),
+        "gpt-6.1-sol".into(),
+        "medium".into(),
+    )
+    .unwrap();
+    let mut sc = scope(&session.id, "voice", "audit:stable_character", "voice");
+    sc.authoritative_turn_ids = vec!["recent-turn".into()];
+    sc.developer_instructions = nekos::voice_monitor::INSTRUCTIONS.into();
+    let shared = format!(
+        "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
+        nekos::voice_monitor::INPUT_MARKER
+    );
+    for index in 0..2 {
+        let capture = temp.path().join(format!("evidence-{index}"));
+        client
+            .audit_scoped(
+                sc.clone(),
+                "prefix",
+                "history",
+                &shared,
+                &format!("EVIDENCE={}", capture.display()),
+                "k",
+            )
+            .await
+            .unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(capture.join("request.json")).unwrap())
+                .unwrap();
+        let request = value["turn"].to_string();
+        assert!(request.contains("recent-turn"));
+        assert!(request.contains("independent speech window"));
+        assert!(request.contains("only for voice_style"));
+        assert!(request.contains("旧发言"));
+    }
+}
+
+#[tokio::test]
 async fn rolling_cost_metrics_survive_reload_and_ignore_cache_eviction() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db.sqlite");

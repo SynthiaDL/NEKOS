@@ -29,18 +29,14 @@ impl Default for DesignerConfig {
 #[serde(deny_unknown_fields)]
 pub struct Citation {
     pub turn: usize,
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
     pub quote: String,
 }
 impl Citation {
     pub fn validate(&self, committed: &[(usize, String)]) -> Result<()> {
-        if self.quote.trim().is_empty()
-            || !committed
-                .iter()
-                .any(|(n, text)| *n == self.turn && text.contains(&self.quote))
-        {
-            return Err(invalid(
-                "evidence must quote exact committed text on this branch",
-            ));
+        if !committed.iter().any(|(n, _)| *n == self.turn) {
+            return Err(invalid("evidence needs a committed turn on this branch"));
         }
         Ok(())
     }
@@ -84,10 +80,34 @@ pub struct HookReview {
     pub evidence: Vec<Citation>,
     pub reason: String,
 }
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EventUpdate {
+    pub id: String,
+    pub status: EventStatus,
+    pub changes: Vec<String>,
+    pub unresolved: Vec<String>,
+    pub player_dependency: Option<String>,
+    pub evidence: Vec<Citation>,
+}
+impl From<ActualEvent> for EventUpdate {
+    fn from(e: ActualEvent) -> Self {
+        Self {
+            id: e.id,
+            status: e.status,
+            changes: e.changes,
+            unresolved: e.unresolved,
+            player_dependency: e.player_dependency,
+            evidence: e.evidence,
+        }
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct FactReview {
+    /// Newly created actual events only.
     pub events: Vec<ActualEvent>,
+    pub event_updates: Vec<EventUpdate>,
     pub hooks: Vec<HookReview>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -101,14 +121,25 @@ pub struct Opening {
 }
 impl Opening {
     pub fn validate(&self, foreground: &[String], required: &[String]) -> bool {
-        !self.beginning.trim().is_empty()
-            && !self.unresolved.trim().is_empty()
-            && !self.actors.is_empty()
-            && self.actors.iter().all(|a| foreground.contains(a))
+        self.validate_payoff(foreground)
             && self.selection_actors.iter().all(|a| required.contains(a))
             && required
                 .iter()
                 .all(|a| self.selection_actors.contains(a) && self.actors.contains(a))
+    }
+
+    /// A payoff has no newly drawn facets; selection actors identify its initiators.
+    pub fn validate_payoff(&self, foreground: &[String]) -> bool {
+        !self.beginning.trim().is_empty()
+            && !self.unresolved.trim().is_empty()
+            && !self.actors.is_empty()
+            && self.actors.iter().all(|a| foreground.contains(a))
+            && self
+                .selection_actors
+                .iter()
+                .all(|a| self.actors.contains(a))
+            && self.selection_actors.iter().collect::<BTreeSet<_>>().len()
+                == self.selection_actors.len()
             && self.actors.iter().collect::<BTreeSet<_>>().len() == self.actors.len()
     }
 }
@@ -169,15 +200,14 @@ impl CreativeState {
         turn: usize,
     ) -> Result<()> {
         let mut next = self.clone();
-        let ids: BTreeSet<_> = review.events.iter().map(|e| &e.id).collect();
-        if ids.len() != review.events.len()
-            || next
-                .events
-                .iter()
-                .filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting))
-                .any(|e| !ids.contains(&e.id))
-        {
-            return Err(invalid("cover each ongoing actual event exactly once"));
+        let ids: BTreeSet<_> = review
+            .events
+            .iter()
+            .map(|e| &e.id)
+            .chain(review.event_updates.iter().map(|e| &e.id))
+            .collect();
+        if ids.len() != review.events.len() + review.event_updates.len() {
+            return Err(invalid("duplicate actual event creation/update"));
         }
         for e in &review.events {
             if e.id.trim().is_empty()
@@ -201,53 +231,88 @@ impl CreativeState {
             for cite in &e.evidence {
                 cite.validate(committed)?;
             }
-            if let Some(old) = next.events.iter_mut().find(|old| old.id == e.id) {
-                if matches!(
-                    old.status,
-                    EventStatus::Completed | EventStatus::Interrupted
-                ) && old != e
-                {
-                    return Err(invalid("cannot reopen or rewrite a closed actual event"));
-                }
-                if old.evidence.iter().any(|c| !e.evidence.contains(c))
-                    || old.source_direction != e.source_direction
-                {
-                    return Err(invalid(
-                        "event provenance and established evidence cannot be erased",
-                    ));
-                }
-                *old = e.clone();
-            } else {
-                next.events.push(e.clone());
+            if next.events.iter().any(|old| old.id == e.id) {
+                return Err(invalid("existing actual event needs an incremental update"));
             }
+            next.events.push(e.clone());
         }
-        let expected: BTreeSet<_> = next
-            .hooks
-            .iter()
-            .filter(|h| !matches!(h.status, HookStatus::Recovered | HookStatus::Invalidated))
-            .map(|h| &h.id)
-            .collect();
-        let actual: BTreeSet<_> = review.hooks.iter().map(|h| &h.id).collect();
-        if expected != actual || actual.len() != review.hooks.len() {
-            return Err(invalid("review every unresolved hook exactly once"));
+        for update in &review.event_updates {
+            let old = next
+                .events
+                .iter_mut()
+                .find(|e| e.id == update.id)
+                .ok_or_else(|| invalid("update references unknown actual event"))?;
+            let mut merged = old.clone();
+            merged.status = update.status;
+            merged.unresolved.clone_from(&update.unresolved);
+            merged
+                .player_dependency
+                .clone_from(&update.player_dependency);
+            for change in &update.changes {
+                if change.trim().is_empty() {
+                    return Err(invalid("empty event change"));
+                }
+                if !merged.changes.contains(change) {
+                    merged.changes.push(change.clone());
+                }
+            }
+            for citation in &update.evidence {
+                citation.validate(committed)?;
+                if !merged.evidence.contains(citation) {
+                    merged.evidence.push(citation.clone());
+                }
+            }
+            if matches!(
+                old.status,
+                EventStatus::Completed | EventStatus::Interrupted
+            ) && old != &merged
+            {
+                return Err(invalid("cannot reopen or rewrite a closed actual event"));
+            }
+            if old != &merged && update.evidence.is_empty() {
+                return Err(invalid("changed actual event needs committed evidence"));
+            }
+            if matches!(merged.status, EventStatus::Active | EventStatus::Waiting)
+                && merged.unresolved.is_empty()
+                || merged.status == EventStatus::Waiting
+                    && merged
+                        .player_dependency
+                        .as_ref()
+                        .is_none_or(|s| s.trim().is_empty())
+            {
+                return Err(invalid(
+                    "ongoing event needs concrete unresolved dependency",
+                ));
+            }
+            *old = merged;
+        }
+        let hook_ids: BTreeSet<_> = review.hooks.iter().map(|r| &r.id).collect();
+        if hook_ids.len() != review.hooks.len() {
+            return Err(invalid("duplicate hook update"));
         }
         for r in &review.hooks {
-            let h = next.hooks.iter_mut().find(|h| h.id == r.id).unwrap();
+            let h = next
+                .hooks
+                .iter_mut()
+                .find(|h| h.id == r.id)
+                .ok_or_else(|| invalid("update references unknown hook"))?;
+            if matches!(h.status, HookStatus::Recovered | HookStatus::Invalidated) {
+                return Err(invalid("closed hook cannot be reviewed again"));
+            }
             if r.reason.trim().is_empty() {
                 return Err(invalid("hook review needs qualification reason"));
             }
             for c in &r.evidence {
                 c.validate(committed)?;
             }
-            if h.evidence.iter().any(|c| !r.evidence.contains(c))
-                || (h.status != HookStatus::Proposed && r.status == HookStatus::Proposed)
-            {
+            if h.status != HookStatus::Proposed && r.status == HookStatus::Proposed {
                 return Err(invalid("hook establishment evidence cannot be reset"));
             }
             if matches!(
                 r.status,
                 HookStatus::Established | HookStatus::Ready | HookStatus::Recovered
-            ) && r.evidence.is_empty()
+            ) && h.evidence.is_empty()
+                && r.evidence.is_empty()
             {
                 return Err(invalid(
                     "unperformed setup cannot be established or recovered",
@@ -276,7 +341,11 @@ impl CreativeState {
                 return Err(invalid("hook cannot be ready before its earliest time"));
             }
             h.status = r.status;
-            h.evidence.clone_from(&r.evidence);
+            for citation in &r.evidence {
+                if !h.evidence.contains(citation) {
+                    h.evidence.push(citation.clone());
+                }
+            }
             h.reason.clone_from(&r.reason);
             if r.status == HookStatus::Ready {
                 h.ready_since.get_or_insert(turn);
@@ -343,7 +412,6 @@ impl CreativeState {
                     details.insert(c.detail.trim())
                         && !c.detail.trim().is_empty()
                         && !c.future_direction.trim().is_empty()
-                        && !c.required_conditions.is_empty()
                         && c.required_conditions.iter().all(|s| !s.trim().is_empty())
                         && c.earliest_time
                             .as_ref()

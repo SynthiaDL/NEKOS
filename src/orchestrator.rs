@@ -86,6 +86,8 @@ struct PlannedWorld {
 
 pub struct Orchestrator<W, C> {
     planner: Option<Arc<dyn crate::llm::StructuredClient>>,
+    background_planner: Option<Arc<dyn crate::llm::StructuredClient>>,
+    drama_assessment: Option<Arc<dyn crate::llm::StructuredClient>>,
     event_designer: Option<Arc<dyn crate::llm::StructuredClient>>,
     storage: Storage,
     writer: W,
@@ -98,6 +100,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     pub fn new(storage: Storage, writer: W, corrector: C, prompts: PromptConfig) -> Self {
         Self {
             planner: None,
+            background_planner: None,
+            drama_assessment: None,
             event_designer: None,
             storage,
             writer,
@@ -112,6 +116,46 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         self.planner = Some(planner);
         self
     }
+    /// Override background authorship while retaining the recognition client.
+    #[must_use]
+    pub fn with_background_planner(
+        mut self,
+        client: Arc<dyn crate::llm::StructuredClient>,
+    ) -> Self {
+        self.background_planner = Some(client);
+        self
+    }
+
+    /// Override persona and event recognition, including their repairs and caches.
+    #[must_use]
+    pub fn with_drama_assessment(mut self, client: Arc<dyn crate::llm::StructuredClient>) -> Self {
+        self.drama_assessment = Some(client);
+        self
+    }
+
+    fn planner_component_client(
+        &self,
+        request: &crate::llm::StructuredRequest,
+    ) -> &dyn crate::llm::StructuredClient {
+        if request.name == "activity_coupling" {
+            self.event_designer
+                .as_deref()
+                .expect("activity coupling requires event designer client")
+        } else if request.name == "background_update" {
+            self.background_planner
+                .as_deref()
+                .or(self.planner.as_deref())
+                .unwrap()
+        } else if matches!(request.name.as_str(), "drama_persona" | "drama_events") {
+            self.drama_assessment
+                .as_deref()
+                .or(self.planner.as_deref())
+                .unwrap()
+        } else {
+            self.planner.as_deref().unwrap()
+        }
+    }
+
     pub fn planner_enabled(&self) -> bool {
         self.prompts.planner.is_some()
     }
@@ -236,7 +280,6 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let Some(prompt) = &self.prompts.planner else {
             return Ok(PlannedWorld::default());
         };
-        let client = self.planner.as_ref().unwrap();
         let instructions =
             render_player_character(&prompt.instructions, &context.session.player_character);
         let state = self.storage.world_state(&context.session).await?;
@@ -256,97 +299,130 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             input.into(),
             seed,
         )?;
-        let request = planner.request(&instructions)?;
-        let key = format!(
-            "{:x}",
-            Sha256::digest(
-                format!(
-                    "background-assessment-v11\n{}\n{}\n{}\n{}\n{}\n{}",
-                    serde_json::to_string(&request.schema)?,
-                    instructions,
-                    client.backend_name(),
-                    client.model_name(),
-                    request.input.text(),
-                    serde_json::to_string(self.prompts.drama_designer.as_ref().unwrap())?
-                )
-                .as_bytes()
+        let (background_request, _) = planner.parallel_requests(&instructions)?;
+        let drama_enabled = self
+            .prompts
+            .drama_designer
+            .as_ref()
+            .is_some_and(|c| c.enabled);
+        // Background validation/repair proceeds while recognition is in flight.
+        // Both lanes read one committed boundary; neither commits world effects.
+        let background_task = async {
+            let raw = self.start_planner_component(&background_request).await?;
+            self.finish_planner_component::<crate::background::BackgroundUpdate>(
+                background_request,
+                raw,
+                attempt_id,
+                stage_index,
+                usage,
+                |value| {
+                    planner.state.background.apply(
+                        value,
+                        &prompt.characters,
+                        &context.session.player_character,
+                        &context.current_time,
+                    )?;
+                    Ok(())
+                },
             )
-        );
-        let output = if let Some(value) = self
-            .storage
-            .planner_step(&key, &request.input.text(), None)
-            .await?
-        {
-            ModelOutput {
-                value,
-                usage: Usage::ZERO,
-                metrics: ModelMetrics::default(),
-                context: (),
-            }
+            .await
+        };
+        let mut recognition_requests = if drama_enabled {
+            planner.recognition_requests(&instructions)?
         } else {
-            let mut repair_request = request.clone();
-            let mut repairs = 0;
-            let mut output = loop {
-                let raw = client.complete(&repair_request).await?;
-                let validated = request
-                    .decode::<crate::background::BackgroundOutput>(raw.clone())
-                    .and_then(|candidate| {
-                        planner.clone().accept(&candidate.value)?;
-                        Ok(candidate)
-                    });
-                match validated {
-                    Ok(candidate) => break candidate,
-                    Err(error) => {
+            vec![]
+        };
+        if let Some(request) = planner.coupling_request()? {
+            if self.event_designer.is_none() {
+                return Err(Error::InvalidPromptConfig(
+                    "activity coupling requires an event designer client".into(),
+                ));
+            }
+            recognition_requests.push(request);
+        }
+        let recognition_task = futures::future::join_all(
+            recognition_requests
+                .iter()
+                .map(|request| self.start_planner_component(request)),
+        );
+        let (background, recognition_raw) = tokio::join!(background_task, recognition_task);
+        let background = match background {
+            Ok(value) => value,
+            Err(error) => {
+                for (request, raw) in recognition_requests.iter().zip(&recognition_raw) {
+                    if let Ok(raw) = raw {
                         self.record_model_stage(
                             attempt_id,
                             stage_index,
-                            "background_invalid",
-                            client.backend_name(),
-                            client.model_name(),
-                            &raw,
+                            &format!("{}_unapplied", request.name),
+                            self.planner_component_client(request).backend_name(),
+                            self.planner_component_client(request).model_name(),
+                            raw,
                         )
                         .await?;
                         usage.push(raw.usage.clone());
-                        self.record_stage(
-                            attempt_id,
-                            stage_index,
-                            "background_validation_error",
-                            "local",
-                            "validator",
-                            &error.to_string(),
-                            Usage::ZERO,
-                            ModelMetrics::default(),
-                        )
-                        .await?;
-                        if repairs >= 2 {
-                            return Err(error);
-                        }
-                        repairs += 1;
-                        let mut correction: serde_json::Value =
-                            serde_json::from_str(&request.input.text())?;
-                        correction["protocol_correction"] = serde_json::json!({"error":error.to_string(),"rejected_output":raw.value,"instruction":"Repair the same v11 endpoint and independent drama assessment. Nothing was applied. Preserve valid decisions. Return only background, drama and appearances."});
-                        repair_request.input = serde_json::to_string(&correction)?.into();
                     }
                 }
-            };
-            output.value = self
-                .storage
-                .planner_step(&key, &request.input.text(), Some(&output.value))
-                .await?
-                .unwrap();
-            output
+                return Err(error);
+            }
         };
-        planner.accept(&output.value)?;
-        self.record_model_stage(
-            attempt_id,
-            stage_index,
-            "background_update",
-            client.backend_name(),
-            client.model_name(),
-            &output,
-        )
-        .await?;
-        usage.push(output.usage.clone());
+        let mut merged = serde_json::json!({});
+        let mut first_error = None;
+        // Record every successful sibling even if another task fails. Each
+        // correction request contains only the rejected component's contract.
+        for (request, raw) in recognition_requests.into_iter().zip(recognition_raw) {
+            let coupling = request.name == "activity_coupling";
+            let result = match raw {
+                Ok(raw) => {
+                    let name = request.name.clone();
+                    self.finish_planner_component::<serde_json::Value>(
+                        request,
+                        raw,
+                        attempt_id,
+                        stage_index,
+                        usage,
+                        |value| planner.validate_recognition_component(&name, value, &background),
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(value) if coupling => {
+                    planner.state.drama.as_mut().unwrap().activity_coupling =
+                        Some(serde_json::from_value(value)?);
+                }
+                Ok(value) => merged
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(value.as_object().unwrap().clone()),
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        let (drama, appearances) = if drama_enabled {
+            let appearances = serde_json::from_value(
+                merged
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("appearances")
+                    .unwrap(),
+            )?;
+            (Some(serde_json::from_value(merged)?), appearances)
+        } else {
+            (None, vec![])
+        };
+        planner.accept(&crate::background::BackgroundOutput {
+            background,
+            drama,
+            appearances,
+        })?;
         self.design_creative(&mut planner, context, input, attempt_id, stage_index, usage)
             .await?;
         self.record_stage(
@@ -381,14 +457,122 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     }
 
     /// Cache accepted creative preparations separately from committed gameplay.
+    fn planner_component_key(&self, request: &crate::llm::StructuredRequest) -> Result<String> {
+        let client = self.planner_component_client(request);
+        Ok(format!(
+            "{:x}",
+            Sha256::digest(format!(
+                "planner-v16\n{}\n{}\n{}\n{}\n{}\n{}",
+                client.backend_name(),
+                client.model_name(),
+                request.instructions,
+                serde_json::to_string(&request.schema)?,
+                request.input.text(),
+                serde_json::to_string(&self.prompts.drama_designer)?
+            ))
+        ))
+    }
+
+    async fn start_planner_component(
+        &self,
+        request: &crate::llm::StructuredRequest,
+    ) -> Result<ModelOutput<serde_json::Value>> {
+        let key = self.planner_component_key(request)?;
+        if let Some(value) = self
+            .storage
+            .prepared_step(&key, &request.input.text(), None)
+            .await?
+        {
+            tracing::info!(component = %request.name, "planner component reused");
+            return Ok(ModelOutput {
+                value,
+                usage: Usage::ZERO,
+                metrics: ModelMetrics::default(),
+                context: (),
+            });
+        }
+        let client = self.planner_component_client(request);
+        tracing::info!(component = %request.name, model = %client.model_name(), "planner component started");
+        let started = Instant::now();
+        let result = client.complete(request).await;
+        tracing::info!(component = %request.name, elapsed_ms = started.elapsed().as_millis() as u64,
+            succeeded = result.is_ok(), "planner component returned");
+        result
+    }
+
     #[allow(clippy::too_many_arguments)]
+    async fn finish_planner_component<T: serde::de::DeserializeOwned>(
+        &self,
+        request: crate::llm::StructuredRequest,
+        mut raw: ModelOutput<serde_json::Value>,
+        attempt_id: &str,
+        stage_index: &mut u32,
+        usage: &mut Vec<Usage>,
+        validate: impl Fn(&T) -> Result<()>,
+    ) -> Result<T> {
+        let client = self.planner_component_client(&request);
+        let original = request.input.text();
+        for round in 0..=2 {
+            let decoded = request.decode::<T>(raw.clone()).and_then(|output| {
+                validate(&output.value)?;
+                Ok(output.value)
+            });
+            let stage = if decoded.is_ok() {
+                request.name.clone()
+            } else {
+                format!("{}_invalid", request.name)
+            };
+            self.record_model_stage(
+                attempt_id,
+                stage_index,
+                &stage,
+                client.backend_name(),
+                client.model_name(),
+                &raw,
+            )
+            .await?;
+            usage.push(raw.usage.clone());
+            match decoded {
+                Ok(value) => {
+                    let key = self.planner_component_key(&request)?;
+                    self.storage
+                        .prepared_step(&key, &original, Some(&raw.value))
+                        .await?;
+                    return Ok(value);
+                }
+                Err(error) => {
+                    self.record_stage(
+                        attempt_id,
+                        stage_index,
+                        &format!("{}_validation_error", request.name),
+                        "local",
+                        "validator",
+                        &error.to_string(),
+                        Usage::ZERO,
+                        ModelMetrics::default(),
+                    )
+                    .await?;
+                    if round == 2 {
+                        return Err(error);
+                    }
+                    let mut input: serde_json::Value = serde_json::from_str(&original)?;
+                    input["protocol_correction"] = serde_json::json!({
+                        "error":error.to_string(),"rejected_output":raw.value,
+                        "instruction":"Repair only this component. Nothing was committed. Preserve valid decisions."});
+                    let mut repair = request.clone();
+                    repair.input = serde_json::to_string(&input)?.into();
+                    raw = client.complete(&repair).await?;
+                }
+            }
+        }
+        unreachable!()
+    }
+
     async fn creative_call<T: serde::de::DeserializeOwned>(
         &self,
         request: crate::llm::StructuredRequest,
         timeout_seconds: u64,
-        attempt_id: &str,
-        stage_index: &mut u32,
-        usage: &mut Vec<Usage>,
+        trace: &mut Vec<(String, ModelOutput<serde_json::Value>)>,
         validate: impl Fn(&T) -> Result<()>,
     ) -> Result<T> {
         let client = self.event_designer.as_ref().ok_or_else(|| {
@@ -400,7 +584,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let key = format!(
             "{:x}",
             Sha256::digest(format!(
-                "creative-v11\n{}\n{}\n{}\n{}\n{}",
+                "creative-v16\n{}\n{}\n{}\n{}\n{}",
                 client.backend_name(),
                 client.model_name(),
                 request.instructions,
@@ -415,33 +599,22 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         {
             let value: T = serde_json::from_value(value)?;
             validate(&value)?;
-            self.record_stage(
-                attempt_id,
-                stage_index,
-                &format!("{}_replay", request.name),
-                "local",
-                "prepared_cache",
-                &key,
-                Usage::ZERO,
-                ModelMetrics::default(),
-            )
-            .await?;
+            trace.push((
+                format!("{}_replay", request.name),
+                ModelOutput {
+                    value: serde_json::Value::String(key),
+                    usage: Usage::ZERO,
+                    metrics: ModelMetrics::default(),
+                    context: (),
+                },
+            ));
             return Ok(value);
         }
         let task = async {
             let mut repair = request.clone();
             for round in 0..=2 {
                 let raw = client.complete(&repair).await?;
-                self.record_model_stage(
-                    attempt_id,
-                    stage_index,
-                    &request.name,
-                    client.backend_name(),
-                    client.model_name(),
-                    &raw,
-                )
-                .await?;
-                usage.push(raw.usage.clone());
+                trace.push((request.name.clone(), raw.clone()));
                 let decoded = request.decode::<T>(raw.clone()).and_then(|out| {
                     validate(&out.value)?;
                     Ok(out)
@@ -472,6 +645,40 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             })?
     }
 
+    async fn record_creative_trace(
+        &self,
+        trace: Vec<(String, ModelOutput<serde_json::Value>)>,
+        attempt_id: &str,
+        stage_index: &mut u32,
+        usage: &mut Vec<Usage>,
+    ) -> Result<()> {
+        if trace.is_empty() {
+            return Ok(());
+        }
+        let client = self.event_designer.as_ref().unwrap();
+        for (stage, raw) in trace {
+            self.record_model_stage(
+                attempt_id,
+                stage_index,
+                &stage,
+                if stage.ends_with("_replay") {
+                    "local"
+                } else {
+                    client.backend_name()
+                },
+                if stage.ends_with("_replay") {
+                    "prepared_cache"
+                } else {
+                    client.model_name()
+                },
+                &raw,
+            )
+            .await?;
+            usage.push(raw.usage);
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn design_creative(
         &self,
@@ -490,6 +697,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let Some(state) = planner.state.drama.as_mut() else {
             return Ok(());
         };
+        // Keep existing events/hooks intact; defer all creative calls while coordination is active.
+        if state.strongly_coupled() {
+            return Ok(());
+        }
         let turn = context.transcript.len() + 1;
         let committed: Vec<_> = context
             .transcript
@@ -497,6 +708,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .map(|t| (t.turn.turn_sequence as usize, t.narrative.clone()))
             .collect();
         let mut foreground = planner.state.background.foreground.clone();
+        foreground.retain(|a| !state.topology.omitted().contains(a));
         foreground.push(context.session.player_character.clone());
         let dc = &config.event_designer;
         let seed = serde_json::to_string(
@@ -505,8 +717,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let base = serde_json::json!({"scene":context.scene_context,"canon":context.character_canon,
             "current_time":planner.state.through_time,"foreground":foreground,"visible_changes":visible_changes,
             "player_character":context.session.player_character,"current_input":input,
-            "committed_turns":context.transcript.iter().map(|t| serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>(),"recent_events":state.creative.recent(dc.recent_events),
-            "candidate_count":dc.candidate_count});
+            "committed_turns":context.transcript.iter().skip(context.transcript.len().saturating_sub(config.intervention.window)).map(|t| serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>(),"recent_events":state.creative.recent(dc.recent_events),
+            "candidate_count":dc.candidate_count,"protected_actors":state.protected_actors,"topology_adjustments":state.topology.adjustments,"omitted_actors":state.topology.omitted()});
         let make_request = |phase: &str,
                             extra: serde_json::Value,
                             schema: serde_json::Value|
@@ -529,19 +741,24 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 schema,
             })
         };
-        if !state.creative.closed_unattempted().is_empty() {
-            let request = make_request(
+        let setup_request = if state.creative.closed_unattempted().is_empty() {
+            None
+        } else {
+            Some(make_request(
                 "setups",
                 serde_json::to_value(state.creative.closed_unattempted())?,
                 serde_json::to_value(schemars::schema_for!(HookProposals))?,
-            )?;
-            let result = self
-                .creative_call::<HookProposals>(
+            )?)
+        };
+        let mut setup_trace = Vec::new();
+        // New hooks can only be proposed/established, never ready in this call.
+        // Existing ready hooks and pending openings therefore do not depend on setups.
+        let setup_task = async {
+            if let Some(request) = setup_request {
+                self.creative_call::<HookProposals>(
                     request,
                     dc.timeout_seconds,
-                    attempt_id,
-                    stage_index,
-                    usage,
+                    &mut setup_trace,
                     |p| {
                         state.creative.clone().accept_hooks(
                             p,
@@ -552,17 +769,25 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                         )
                     },
                 )
-                .await?;
-            state
-                .creative
-                .accept_hooks(&result, &committed, dc.candidate_count, &seed, turn)?;
-        }
+                .await
+                .map(Some)
+            } else {
+                Ok(None)
+            }
+        };
         let blocked = state
             .last_trace
             .as_ref()
             .and_then(|t| t["assessment"]["block_new_reason"].as_str())
             .is_some();
-        let ready = (!blocked)
+        let topology_priority = state
+            .pending_allocation
+            .as_ref()
+            .is_some_and(|p| p.direction.topology_allocation)
+            || state
+                .directions()
+                .any(|d| d.topology_allocation && d.episode.created_turn == turn);
+        let ready = (!blocked && !topology_priority)
             .then(|| state.creative.ready_hook().cloned())
             .flatten();
         let pending = state.pending_allocation.clone();
@@ -574,7 +799,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 .episode
                 .selections
                 .iter()
-                .filter(|s| s.realization.scale == crate::drama_realization::Scale::EventOpening)
+                .filter(|s| s.realization.scale == crate::drama_realization::Scale::MultiBeat)
                 .collect();
             let required: Vec<_> = event_selections.iter().map(|s| s.actor.clone()).collect();
             let counterparts: Vec<_> = event_selections
@@ -584,30 +809,56 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 .collect();
             ("opening", p.direction.brief(), required, counterparts)
         } else {
+            let setups = setup_task.await;
+            self.record_creative_trace(setup_trace, attempt_id, stage_index, usage)
+                .await?;
+            if let Some(setups) = setups? {
+                state.creative.accept_hooks(
+                    &setups,
+                    &committed,
+                    dc.candidate_count,
+                    &seed,
+                    turn,
+                )?;
+            }
             return Ok(());
         };
-        let request = make_request(
+        let opening_foreground: Vec<_> = foreground
+            .iter()
+            .filter(|a| phase != "opening" || !state.protected_actors.contains(*a))
+            .cloned()
+            .collect();
+        let mut request = make_request(
             phase,
             extra,
             serde_json::to_value(schemars::schema_for!(Openings))?,
         )?;
-        let result = self
-            .creative_call::<Openings>(
-                request,
-                dc.timeout_seconds,
-                attempt_id,
-                stage_index,
-                usage,
-                |p| {
-                    if !p.candidates.is_empty() && p.candidates.len() != dc.candidate_count {
-                        return Err(Error::InvalidModelOutput(
-                            "return configured candidate count or an empty list".into(),
-                        ));
-                    }
-                    Ok(())
-                },
-            )
+        if phase == "opening" {
+            let mut value: serde_json::Value = serde_json::from_str(&request.input.text())?;
+            value["foreground"] = serde_json::to_value(&opening_foreground)?;
+            request.input = serde_json::to_string(&value)?.into();
+        }
+        let mut opening_trace = Vec::new();
+        let opening_task =
+            self.creative_call::<Openings>(request, dc.timeout_seconds, &mut opening_trace, |p| {
+                if !p.candidates.is_empty() && p.candidates.len() != dc.candidate_count {
+                    return Err(Error::InvalidModelOutput(
+                        "return configured candidate count or an empty list".into(),
+                    ));
+                }
+                Ok(())
+            });
+        let (setups, openings) = tokio::join!(setup_task, opening_task);
+        self.record_creative_trace(setup_trace, attempt_id, stage_index, usage)
             .await?;
+        self.record_creative_trace(opening_trace, attempt_id, stage_index, usage)
+            .await?;
+        if let Some(setups) = setups? {
+            state
+                .creative
+                .accept_hooks(&setups, &committed, dc.candidate_count, &seed, turn)?;
+        }
+        let result = openings?;
         let mut beginnings = std::collections::BTreeSet::new();
         let valid: Vec<_> = result
             .candidates
@@ -615,7 +866,11 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .enumerate()
             .filter(|(_, p)| {
                 beginnings.insert(p.beginning.trim())
-                    && p.validate(&foreground, &required)
+                    && if phase == "payoff" {
+                        p.validate_payoff(&opening_foreground)
+                    } else {
+                        p.validate(&opening_foreground, &required)
+                    }
                     && counterparts.iter().all(|a| p.actors.contains(a))
             })
             .collect();
@@ -792,6 +1047,29 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             self.prompts.writer.options_enabled,
         );
         draft_input.push_str(world_writer);
+        if let Some(styles) = &self.prompts.writer.expression_styles {
+            let boundary = format!(
+                "{}:{}",
+                self.storage.root_session_id(&context.session.id).await?,
+                context.session.last_turn_id.as_deref().unwrap_or("initial")
+            );
+            let draws = styles.draw(&boundary, &context.session.player_character);
+            let draws_json = serde_json::to_string(&draws)?;
+            self.record_stage(
+                attempt_id,
+                stage_index,
+                "expression_draw",
+                "local",
+                "equal_weight_rng",
+                &draws_json,
+                Usage::ZERO,
+                ModelMetrics::default(),
+            )
+            .await?;
+            draft_input.push_str("\n\n## 本轮独立表达签\n");
+            draft_input.push_str(&draws_json);
+            draft_input.push_str("\n表达签只用于人物本轮实际发生的表达，不要求人物出场、发言或使用。不需要先抽中人设侧面；先依完整人设、当前情境与已有方向形成反应，再在相容落点局部采用。没有落点或与当前状态冲突时可不用。不得为了兑现签新增情绪、欲望、疑问、事件或互动对象；保留实际需要的回应、感谢与赞美。omit 与玩家控制边界优先，不借表达签恢复被省略人物的独立对白、动作或静默姿态。自然表达不另加手法，不默认每轮重演旧的表达套路。签是创作提示，不是世界事实或必须兑现的审校要求。");
+        }
         let draft_output = self
             .writer
             .write(
@@ -853,6 +1131,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             corrector_candidate_input(context, input, &draft_output.value) + world_authority;
         let recent_history =
             recent_transcript_input(context, self.prompts.corrector.sliding_window_turns);
+        let voice_window = self.prompts.corrector.voice_monitor.as_ref().and_then(|c| {
+            crate::voice_monitor::Window::new(context, &draft_output.value.narrative, c)
+        });
         let (audit_outputs, parallel_wall_ms) = self
             .run_audits(
                 context,
@@ -865,11 +1146,57 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 &recent_history,
                 &full_shared,
                 &recent_shared,
+                voice_window.as_ref(),
                 stage_index,
                 usage,
             )
             .await?;
-        let audits = self
+        let voice_decision = if let Some(window) = &voice_window {
+            let assessment = self
+                .prompts
+                .corrector
+                .audits
+                .iter()
+                .zip(&audit_outputs)
+                .find(|(p, _)| p.name == "stable_character")
+                .and_then(|(_, o)| o.value.voice_style.clone())
+                .ok_or_else(|| {
+                    Error::InvalidModelOutput(
+                        "stable_character did not return required voice_style assessment".into(),
+                    )
+                })?;
+            let boundary = format!(
+                "{}:{}",
+                root_session_id,
+                context.session.last_turn_id.as_deref().unwrap_or("initial")
+            );
+            let decision = window.decide(
+                assessment,
+                self.prompts.corrector.voice_monitor.as_ref().unwrap(),
+                &boundary,
+            )?;
+            self.record_stage(
+                attempt_id,
+                stage_index,
+                "voice_style_decision",
+                "local",
+                "recency_probability_rng",
+                &serde_json::to_string(&decision)?,
+                Usage::ZERO,
+                ModelMetrics::default(),
+            )
+            .await?;
+            Some(decision)
+        } else {
+            None
+        };
+        let voice_audit = voice_decision.as_ref().map(|d| AuditResult {
+            requires_revision: d.requires_revision,
+            review: d.repair(),
+            elapsed_minutes: None,
+            voice_style: None,
+        });
+        let mut audits = self
             .prompts
             .corrector
             .audits
@@ -877,6 +1204,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .zip(&audit_outputs)
             .map(|(prompt, output)| (prompt.name.as_str(), &output.value))
             .collect::<Vec<_>>();
+        if let Some(audit) = &voice_audit {
+            audits.push(("voice_style_frequency", audit));
+        }
         let audited_elapsed_minutes = audits
             .first()
             .and_then(|(_, audit)| audit.elapsed_minutes)
@@ -899,7 +1229,13 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             "corrector audits completed"
         );
         let (final_result, final_writer_response) = if needs_revision {
-            let original_repair = repair_instructions(&audits);
+            let mut original_repair = repair_instructions(&audits);
+            if let Some(decision) = &voice_decision
+                && decision.disallowed
+                && !decision.requires_revision
+            {
+                original_repair.push_str("\n本轮 runtime 声线抽签已禁止香草技术腔。候选原本没有此风格；修复其他问题时也不得新引入该风格，不重新抽签。\n");
+            }
             let mut active_repair = original_repair.clone();
             let mut candidate = draft_output.value.clone();
             let mut accepted = None;
@@ -1099,7 +1435,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         Ok((final_result, final_writer_response))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn run_audits(
         &self,
         context: &ContextDraft,
@@ -1113,10 +1449,14 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         recent_history: &str,
         full_shared: &str,
         recent_shared: &str,
+        voice_window: Option<&crate::voice_monitor::Window>,
         stage_index: &mut u32,
         usage: &mut Vec<Usage>,
     ) -> Result<(Vec<CorrectorOutput<AuditResult>>, u64)> {
         let started_at = Instant::now();
+        let voice_input = voice_window
+            .map(crate::voice_monitor::Window::input)
+            .transpose()?;
         let requests = self
             .prompts
             .corrector
@@ -1124,8 +1464,15 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .iter()
             .enumerate()
             .map(|(index, prompt)| {
-                let question =
+                let mut question =
                     render_player_character(&prompt.question, &context.session.player_character);
+                if prompt.name == "stable_character" {
+                    if self.prompts.corrector.voice_monitor.is_some() {
+                        question.push_str(crate::voice_monitor::INSTRUCTIONS);
+                    } else {
+                        question.push_str("\n没有 runtime 声线识别任务时 voice_style 返回 null。");
+                    }
+                }
                 let history = if prompt.full_context {
                     anchored_history
                 } else {
@@ -1135,6 +1482,11 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     full_shared
                 } else {
                     recent_shared
+                };
+                let shared = if prompt.name == "stable_character" {
+                    format!("{shared}{}", voice_input.as_deref().unwrap_or(""))
+                } else {
+                    shared.to_owned()
                 };
                 let input = audit_input();
                 async move {
@@ -1155,7 +1507,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                             ),
                             cache_prefix,
                             history,
-                            shared,
+                            &shared,
                             input,
                             cache_key,
                         )

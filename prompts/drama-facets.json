@@ -7,7 +7,7 @@
     "description": "好奇并主动尝试新事物，与新事物玩闹",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -15,7 +15,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -23,7 +23,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -31,7 +31,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -39,7 +39,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -47,14 +47,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "chocola_2",
@@ -64,7 +66,7 @@
     "description": "把发现、好玩的事与快乐分享给家人",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -72,7 +74,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -80,7 +82,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -88,30 +90,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "chocola_3",
@@ -121,7 +109,7 @@
     "description": "热情投入手头的任务，并开心期待表现能获得嘉祥与家人的夸奖认可",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -129,7 +117,7 @@
         "target": "player"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -137,7 +125,7 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -145,30 +133,16 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "player"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "chocola_4",
@@ -178,7 +152,7 @@
     "description": "坦率热烈地凑上前撒娇，索取嘉祥的拥抱、抚摸与亲近",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -186,7 +160,7 @@
         "target": "player"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -194,7 +168,7 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -202,30 +176,16 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "player"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "vanilla_humor",
@@ -235,7 +195,7 @@
     "description": "以冷静认真的面瘫神态，说出直击要害的冷面笑话或毒舌吐槽",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -243,7 +203,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -251,7 +211,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -259,7 +219,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -267,7 +227,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -275,14 +235,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "vanilla_preference",
@@ -292,7 +254,7 @@
     "description": "简洁而明确地争取自己的偏好",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -300,7 +262,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -308,7 +270,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -316,7 +278,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -324,7 +286,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -332,14 +294,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "vanilla_2",
@@ -349,7 +313,7 @@
     "description": "面对陌生内容观察、提问或尝试；也可能理解不足",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -357,7 +321,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -365,7 +329,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -373,7 +337,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -381,7 +345,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -389,14 +353,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "vanilla_3",
@@ -406,7 +372,7 @@
     "description": "与巧克力亲密同步，共享体验和感受或表现自然默契",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -416,7 +382,7 @@
         }
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -426,7 +392,7 @@
         }
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -436,27 +402,7 @@
         }
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": {
-          "specific": "巧克力"
-        }
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": {
-          "specific": "巧克力"
-        }
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -465,7 +411,9 @@
           "specific": "巧克力"
         }
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "vanilla_4",
@@ -475,7 +423,7 @@
     "description": "直接地靠近，以少言举动索取嘉祥的亲近",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -483,7 +431,7 @@
         "target": "player"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -491,7 +439,7 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -499,30 +447,16 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "player"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "azuki_1",
@@ -533,7 +467,7 @@
     "boundary": "斗嘴与较劲止于家庭玩闹与傲娇情趣，不上升为真正敌意或刻薄攻击。",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -541,7 +475,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -549,7 +483,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -557,30 +491,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "azuki_2",
@@ -590,7 +510,7 @@
     "description": "理直气壮地享受个人乐趣",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -598,7 +518,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -606,7 +526,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -614,7 +534,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -622,7 +542,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -630,14 +550,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "azuki_3",
@@ -647,7 +569,7 @@
     "description": "在和嘉祥独处或受嘉祥关照时放下傲娇防备，流露真实的依赖与爱意",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -655,7 +577,7 @@
         "target": "player"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -663,7 +585,7 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -671,30 +593,16 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "player"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "azuki_5",
@@ -705,7 +613,7 @@
     "boundary": "止于家庭姐妹间的气急败坏与滑稽较劲（如踩脚、跳起来喊叫），不产生真正的恶意争吵。",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -713,7 +621,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -721,7 +629,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -729,30 +637,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "azuki_4",
@@ -762,7 +656,7 @@
     "description": "拿出长女的好强，利落完成手头事务",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -770,7 +664,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -778,7 +672,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -786,7 +680,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -794,7 +688,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -802,14 +696,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "coconut_1",
@@ -819,7 +715,7 @@
     "description": "兴致勃勃地分享新鲜事物或自己的兴趣，邀请家人共同参与",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -827,7 +723,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -835,7 +731,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -843,30 +739,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "coconut_2",
@@ -876,7 +758,7 @@
     "description": "努力展现成熟能干的一面，同时暗暗渴望被嘉祥当作可爱妹妹疼爱",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -884,7 +766,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -892,7 +774,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -900,7 +782,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -908,7 +790,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -916,14 +798,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "coconut_3",
@@ -933,7 +817,7 @@
     "description": "充满干劲地主动动手做事，哪怕因用力过猛或冒失搞砸，也能虚心受教、坦率改正",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -941,7 +825,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -949,7 +833,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -957,7 +841,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -965,7 +849,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -973,14 +857,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "coconut_4",
@@ -990,7 +876,7 @@
     "description": "坦率索取嘉祥的摸头、夸奖与陪伴",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -998,7 +884,7 @@
         "target": "player"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1006,7 +892,7 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1014,30 +900,16 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "player"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "maple_1",
@@ -1047,7 +919,7 @@
     "description": "认真投入声乐与乐器练习，展现对歌唱梦想的执着与专注",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1055,7 +927,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1063,7 +935,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1071,7 +943,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1079,7 +951,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1087,14 +959,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "maple_2",
@@ -1104,7 +978,7 @@
     "description": "坚持个人喜好，不随波逐流也不委屈自我",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1112,7 +986,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1120,7 +994,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1128,7 +1002,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1136,7 +1010,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1144,14 +1018,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "maple_3",
@@ -1161,7 +1037,7 @@
     "description": "渴望自身的心意与实力被认真看待，面对真诚称赞时傲娇害羞",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1169,7 +1045,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1177,7 +1053,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1185,30 +1061,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "maple_4",
@@ -1218,7 +1080,7 @@
     "description": "与亲近者共同分享生活中的各种体验与乐趣",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1226,7 +1088,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1234,7 +1096,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1242,30 +1104,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "maple_5",
@@ -1276,7 +1124,7 @@
     "boundary": "不演变为真正的惊恐创伤或恶语伤人；破防出糗后常以傲娇嘴硬或找借口掩饰。",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1284,7 +1132,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1292,7 +1140,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1300,7 +1148,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1308,7 +1156,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1316,14 +1164,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "cinnamon_1",
@@ -1333,7 +1183,7 @@
     "description": "以玩心追求共同享受，敢于直白表达，也不介意搞砸与出糗",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1341,7 +1191,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1349,7 +1199,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1357,30 +1207,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "cinnamon_2",
@@ -1390,7 +1226,7 @@
     "description": "主动争取与嘉祥的恋爱回应和陪伴",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1398,7 +1234,7 @@
         "target": "player"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1406,7 +1242,7 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1414,30 +1250,16 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "player"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "cinnamon_3",
@@ -1448,7 +1270,7 @@
     "boundary": "需有现场实际字词或动作作为联想引子；保持废萌轻喜剧色气，不滑向露骨成人描写",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1456,7 +1278,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1464,7 +1286,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1472,7 +1294,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1480,7 +1302,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1488,14 +1310,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "cinnamon_4",
@@ -1505,7 +1329,7 @@
     "description": "作为同行的搭档，与枫一同投入音乐与日常的共同乐趣",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1515,7 +1339,7 @@
         }
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1525,7 +1349,7 @@
         }
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1535,27 +1359,7 @@
         }
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": {
-          "specific": "枫"
-        }
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": {
-          "specific": "枫"
-        }
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1564,7 +1368,9 @@
           "specific": "枫"
         }
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "shigure_1",
@@ -1575,7 +1381,7 @@
     "boundary": "属于时雨单方面的强烈心愿与口头戏称；严禁坐实兄妹恋已确认",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1583,7 +1389,7 @@
         "target": "player"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1591,7 +1397,7 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1599,30 +1405,16 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "player"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "shigure_2",
@@ -1632,7 +1424,7 @@
     "description": "积极创造机会或借由各种由头，大方黏在哥哥身边争取相处与陪伴",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1640,7 +1432,7 @@
         "target": "player"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1648,7 +1440,7 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1656,30 +1448,16 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "player"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "shigure_3",
@@ -1689,7 +1467,7 @@
     "description": "热衷于照料猫娘和观赏或拍下猫娘们的可爱姿态，开心地融入全家玩闹",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1697,7 +1475,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1705,7 +1483,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1713,30 +1491,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "shigure_4",
@@ -1746,7 +1510,7 @@
     "description": "发挥能干管家的行动力，利落张罗日常后勤，为家人未雨绸缪筹备条件",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1754,46 +1518,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "multi_beat_only",
+    "planner_interruptible": true
   },
   {
     "id": "fraise_learning",
@@ -1803,7 +1537,7 @@
     "description": "对陌生的日本生活与和式糕点产生兴趣，认真探索并提出具体疑问。",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1811,7 +1545,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1819,7 +1553,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1827,7 +1561,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1835,7 +1569,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1843,14 +1577,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "fraise_companionship",
@@ -1860,7 +1596,7 @@
     "description": "珍惜有人共同做事的新鲜乐趣，主动发起或加入与同伴共享的活动。",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1868,7 +1604,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1876,7 +1612,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1884,30 +1620,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "fraise_closeness",
@@ -1918,7 +1640,7 @@
     "boundary": "对嘉祥的憧憬与亲近愿望尚未构成双方确认的恋爱关系。",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1926,7 +1648,7 @@
         "target": "player"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1934,7 +1656,7 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -1942,30 +1664,16 @@
         "target": "player"
       },
       {
-        "scale": "interaction",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "player"
-      },
-      {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
         "target": "player"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": false
   },
   {
     "id": "fraise_attention",
@@ -1976,7 +1684,7 @@
     "boundary": "不自在主要针对被公开展示，不等于害怕普通接客或熟人交往；事先同意的拍摄可以配合。",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1984,7 +1692,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -1992,7 +1700,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -2000,7 +1708,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -2008,7 +1716,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2016,14 +1724,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "shared_food",
@@ -2041,7 +1751,7 @@
     "boundary": "结合具体角色的食性与偏好（如猫咪喜鱼类甜品、猫舌怕烫、椰子好大份、时雨为人类饮食）；不写成死板的美食鉴赏报告。",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2049,7 +1759,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2057,7 +1767,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -2065,7 +1775,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -2073,7 +1783,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2081,14 +1791,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "shared_comfort",
@@ -2105,7 +1817,7 @@
     "description": "在舒适的环境中卸下疲劳、放松身心，惬意小憩或享受慵懒片刻",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2113,7 +1825,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2121,7 +1833,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -2129,7 +1841,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -2137,7 +1849,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2145,14 +1857,16 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   },
   {
     "id": "shared_play",
@@ -2168,7 +1882,7 @@
     "description": "流露出猫咪的好奇与玩心，热衷于追弄动静、把玩小物件或探索新奇事物",
     "profiles": [
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2176,7 +1890,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "moment",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2184,7 +1898,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -2192,7 +1906,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "interaction",
+        "scale": "single_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": true,
@@ -2200,7 +1914,7 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
@@ -2208,13 +1922,15 @@
         "target": "scene_npc"
       },
       {
-        "scale": "event_opening",
+        "scale": "multi_beat",
         "scale_weight": 1,
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
         "target": "scene_npc"
       }
-    ]
+    ],
+    "impact": "single_or_multi_beat",
+    "planner_interruptible": true
   }
 ]
