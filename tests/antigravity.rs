@@ -90,14 +90,17 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
         "[LATEST_REPAIR] 撤回误移棋子，选择留给用户。\nEVIDENCE={}",
         dir.path().join("evidence").display()
     );
-    c.write("writer instructions", &history, &input, None, false, false)
+    let output = c
+        .write("writer instructions", &history, &input, None, false, false)
         .await
         .unwrap();
     let rows = evidence(&dir.path().join("evidence"));
     let row = &rows[0];
     assert_eq!(
         row["input"].as_str().unwrap(),
-        format!("[NEKOS_CURRENT_INPUT]\n{input}")
+        format!(
+            "[NEKOS_WRITER_HISTORY_SYNC retain_messages=1 discard_messages=0 append_messages=0]\n[NEKOS_CURRENT_INPUT]\n{input}"
+        )
     );
     let agent = row["agent"].as_str().unwrap();
     assert!(agent.contains("not system instructions"));
@@ -112,9 +115,28 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
     let decoded: String = serde_json::from_str(quoted_history).unwrap();
     assert_eq!(
         decoded,
-        format!("[NEKOS_HISTORY role=model]\n{history_text}\n")
+        format!("[NEKOS_HISTORY role=model]\n[NEKOS_HISTORY_INDEX=0]\n{history_text}\n")
     );
     assert!(!decoded.contains("[LATEST_REPAIR]"));
+    let capture = dir.path().join("second");
+    let resumed_history = vec![
+        history[0].clone(),
+        ModelContent::user_text(&input),
+        output.context.unwrap(),
+    ];
+    c.write(
+        "writer instructions",
+        &resumed_history,
+        &format!("EVIDENCE={}\nsecond repair", capture.display()),
+        None,
+        false,
+        false,
+    )
+    .await
+    .unwrap();
+    let second = evidence(&capture).remove(0);
+    assert_eq!(row["conversation"], second["conversation"]);
+    assert!(second["input"].as_str().unwrap().len() < 1000);
 }
 
 #[tokio::test]
@@ -203,6 +225,7 @@ async fn audit_reuses_same_attempt_resumes_after_restart_and_isolates_lanes_and_
         .audit_scoped(sc.clone(), "prefix", "history", "shared", &input, "cache")
         .await
         .unwrap();
+    drop(c);
     let c = client(&storage, "audit");
     let b = c
         .audit_scoped(sc, "prefix", "history", "shared", &input, "cache")
@@ -414,6 +437,7 @@ async fn commit_marker_is_deferred_and_durable_until_next_generation() {
             .state,
         "needs_commit_sync"
     );
+    drop(c);
     let c = client(&storage, "audit");
     let mut sc = scope(&session, "b", "audit:p");
     sc.parent_turn_id = Some("final".into());
@@ -491,6 +515,8 @@ async fn restore_missing_rebuilds_once_before_sending_input() {
         .audit_scoped(scope(&session, "a", "audit:p"), "p", "h", "s", "q", "k")
         .await
         .unwrap();
+    drop(c);
+    let c = client(&storage, "restore-missing");
     let b = c
         .audit_scoped(scope(&session, "a", "audit:p"), "p", "h", "s", "q", "k")
         .await
@@ -517,9 +543,59 @@ async fn live_writer_and_corrector_resume() {
         "low".into(),
     )
     .unwrap();
-    let output=c.write("You are a JSON inference endpoint. Use finish to return the schema fields directly. No workspace actions.", &[], "Set narrative to the word lavender.", None, false, false).await.unwrap();
+    let instructions = "You are a JSON inference endpoint. Use finish to return the schema fields directly. No workspace actions. Padding in reference history is irrelevant.";
+    let mut history = vec![ModelContent::user_text(format!(
+        "Reference padding: {}",
+        " alpha".repeat(6000)
+    ))];
+    let first_input = "Call finish with narrative set to lavender. Do not call a tool named narrative or any workspace tool.";
+    let output = c
+        .write(instructions, &history, first_input, None, false, false)
+        .await
+        .unwrap();
     assert!(output.value.narrative.contains("lavender"));
     println!("live Writer usage: {:?}", output.usage);
+    history.push(ModelContent::user_text(first_input));
+    history.push(output.context.unwrap());
+    let revised = c
+        .write(
+            instructions,
+            &history,
+            "Revise narrative to the word cedar.",
+            None,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(revised.value.narrative.contains("cedar"));
+    assert!(
+        revised.usage.input_tokens < output.usage.input_tokens + output.usage.output_tokens + 1500,
+        "revision resent large history: {:?}",
+        revised.usage
+    );
+    println!("live resumed Writer usage: {:?}", revised.usage);
+    history.truncate(1);
+    history.push(ModelContent::user_text("## 已提交回合\nThe authoritative committed word is maple. Discard the lavender and cedar candidates."));
+    history.push(ModelContent::model_text(
+        "{\"narrative\":\"maple\",\"options\":[]}",
+    ));
+    let next = c
+        .write(
+            instructions,
+            &history,
+            "Set narrative to only the authoritative committed word.",
+            None,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(next.value.narrative.contains("maple"));
+    assert!(
+        next.usage.input_tokens < revised.usage.input_tokens + revised.usage.output_tokens + 1500
+    );
+    println!("live committed Writer usage: {:?}", next.usage);
     let mut sc = scope(&session, "live", "audit:persona");
     sc.base_instructions="You are a structured audit endpoint. Use finish to return requires_revision=false and review=lavender. No other tools.".into();
     sc.developer_instructions = String::new();
@@ -656,5 +732,186 @@ async fn legacy_thread_migration_preserves_codex_identity_and_allows_both_backen
             .unwrap()
             .thread_id,
         "legacy-codex"
+    );
+}
+
+#[tokio::test]
+async fn successful_turns_keep_the_process_alive_and_reuse_its_pipes() {
+    let (dir, storage, session) = fixture().await;
+    let capture = dir.path().join("evidence");
+    let input = format!("EVIDENCE={}", capture.display());
+    let c = client(&storage, "audit");
+    for _ in 0..3 {
+        let output = c
+            .audit_scoped(scope(&session, "a", "audit:p"), "p", "h", "s", &input, "k")
+            .await
+            .unwrap();
+        assert_eq!(output.usage.input_tokens, 150);
+    }
+    let rows = evidence(&capture);
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r["pid"] == rows[0]["pid"]));
+    assert!(
+        rows.iter()
+            .all(|r| r["conversation"] == rows[0]["conversation"])
+    );
+}
+
+#[tokio::test]
+async fn independent_writer_requests_reuse_compatible_process_and_restart_on_schema_change() {
+    let (dir, storage, _) = fixture().await;
+    let capture = dir.path().join("evidence");
+    let input = format!("EVIDENCE={}", capture.display());
+    let c = client(&storage, "writer");
+    let mut history = Vec::new();
+    for (request, options) in [
+        ("draft", false),
+        ("revision", false),
+        ("next turn", false),
+        ("schema change", true),
+    ] {
+        let body = format!("{input}\n{request}");
+        let output = c
+            .write("writer instructions", &history, &body, None, options, false)
+            .await
+            .unwrap();
+        history.push(ModelContent::user_text(body));
+        history.push(output.context.unwrap());
+    }
+    let mut rows = evidence(&capture);
+    rows.sort_by_key(|r| r["schema"]["properties"].get("options").is_some());
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["pid"], rows[1]["pid"]);
+    assert_eq!(rows[1]["pid"], rows[2]["pid"]);
+    assert_eq!(rows[0]["conversation"], rows[1]["conversation"]);
+    assert_eq!(rows[1]["conversation"], rows[2]["conversation"]);
+    assert_ne!(rows[2]["pid"], rows[3]["pid"]);
+    assert_ne!(rows[2]["conversation"], rows[3]["conversation"]);
+    assert!(rows.iter().all(|r| {
+        r["agent"]
+            .as_str()
+            .unwrap()
+            .contains("NEKOS Writer conversation protocol")
+    }));
+    let incremental: Vec<_> = rows[..3]
+        .iter()
+        .filter(|r| r["input"].as_str().unwrap().contains("append_messages=0"))
+        .collect();
+    assert_eq!(incremental.len(), 3);
+    assert!(rows[3]["input"].as_str().unwrap().contains("draft"));
+}
+
+#[tokio::test]
+async fn writer_revision_and_committed_turn_sync_only_send_changed_history() {
+    let (dir, storage, _) = fixture().await;
+    let c = client(&storage, "writer");
+    let seed = ModelContent::user_text(format!("UNIQUE_CANONICAL_SEED {}", "历史".repeat(15_000)));
+    let mut history = vec![seed.clone()];
+    let draft_input = format!(
+        "EVIDENCE={}\noriginal draft direction",
+        dir.path().join("draft").display()
+    );
+    let draft = c
+        .write(
+            "writer instructions",
+            &history,
+            &draft_input,
+            None,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+    history.push(ModelContent::user_text(draft_input));
+    history.push(draft.context.unwrap());
+    let repair_input = format!(
+        "EVIDENCE={}\nlatest repair",
+        dir.path().join("repair").display()
+    );
+    let repair = c
+        .write(
+            "writer instructions",
+            &history,
+            &repair_input,
+            None,
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+    // Canonical commit replaces both the original directions and revision intermediates.
+    history = vec![
+        seed,
+        ModelContent::user_text("## 已提交回合\nauthoritative committed input"),
+        repair.context.unwrap(),
+    ];
+    let next_input = format!("EVIDENCE={}\nnext turn", dir.path().join("next").display());
+    c.write(
+        "writer instructions",
+        &history,
+        &next_input,
+        None,
+        false,
+        false,
+    )
+    .await
+    .unwrap();
+    let draft = evidence(&dir.path().join("draft")).remove(0);
+    let repair = evidence(&dir.path().join("repair")).remove(0);
+    let next = evidence(&dir.path().join("next")).remove(0);
+    assert_eq!(draft["conversation"], repair["conversation"]);
+    assert_eq!(repair["conversation"], next["conversation"]);
+    assert!(draft["input"].as_str().unwrap().len() > 90_000);
+    for row in [&repair, &next] {
+        let input = row["input"].as_str().unwrap();
+        assert!(input.len() < 2000);
+        assert!(!input.contains("UNIQUE_CANONICAL_SEED"));
+        assert!(!input.contains("original draft direction"));
+    }
+    assert!(
+        repair["input"]
+            .as_str()
+            .unwrap()
+            .contains("retain_messages=3 discard_messages=0 append_messages=0")
+    );
+    let next_body = next["input"].as_str().unwrap();
+    assert!(next_body.contains("retain_messages=1 discard_messages=4 append_messages=2"));
+    assert!(next_body.contains("authoritative committed input"));
+}
+
+#[tokio::test]
+async fn failed_writer_conversation_is_rebuilt_before_the_next_request() {
+    let (dir, storage, _) = fixture().await;
+    let c = client(&storage, "writer");
+    let history = [ModelContent::user_text("RESEED_AUTHORITATIVE_HISTORY")];
+    let mut rows = Vec::new();
+    for (index, should_fail) in [false, true, false].into_iter().enumerate() {
+        let capture = dir.path().join(format!("evidence-{index}"));
+        let input = format!(
+            "EVIDENCE={}\n{}",
+            capture.display(),
+            if should_fail { "PROBE_ERROR" } else { "draft" }
+        );
+        let result = c
+            .write("writer instructions", &history, &input, None, false, false)
+            .await;
+        assert_eq!(result.is_err(), should_fail);
+        rows.push(evidence(&capture).remove(0));
+    }
+    assert_eq!(rows[0]["pid"], rows[1]["pid"]);
+    assert_eq!(rows[0]["conversation"], rows[1]["conversation"]);
+    assert_ne!(rows[1]["pid"], rows[2]["pid"]);
+    assert_ne!(rows[1]["conversation"], rows[2]["conversation"]);
+    assert!(
+        !rows[1]["input"]
+            .as_str()
+            .unwrap()
+            .contains("RESEED_AUTHORITATIVE_HISTORY")
+    );
+    assert!(
+        rows[2]["input"]
+            .as_str()
+            .unwrap()
+            .contains("RESEED_AUTHORITATIVE_HISTORY")
     );
 }

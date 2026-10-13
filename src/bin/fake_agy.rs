@@ -38,80 +38,82 @@ fn main() {
     emit(
         &json!({"event":"init","conversation_id":id,"init":{"agent":agent,"model":model,"tools":["run_command","view_file","finish"]}}),
     );
-    let mut line = String::new();
-    io::stdin().lock().read_line(&mut line).unwrap();
-    let input: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(input["event"], "user");
-    let body = input["message"]["content"].as_str().unwrap();
-    if let Some(dir) = body
-        .split("EVIDENCE=")
-        .nth(1)
-        .and_then(|s| s.lines().next())
-    {
-        let dir = Path::new(dir);
-        std::fs::create_dir_all(dir).unwrap();
-        std::fs::write(
+    let stdin = io::stdin();
+    for line in stdin.lock().lines() {
+        let line = line.unwrap();
+        let input: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(input["event"], "user");
+        let body = input["message"]["content"].as_str().unwrap();
+        if let Some(dir) = body
+            .split("EVIDENCE=")
+            .nth(1)
+            .and_then(|s| s.lines().next())
+        {
+            let dir = Path::new(dir);
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(
             dir.join(format!("{id}-{}.json", uuid::Uuid::now_v7())),
-            json!({"args":args,"input":body,"agent":config,"schema":schema,"conversation":id})
+            json!({"args":args,"input":body,"agent":config,"schema":schema,"conversation":id,"pid":std::process::id()})
                 .to_string(),
         )
         .unwrap();
-    }
-    if body.contains("PROBE_TOOL") {
+        }
+        if body.contains("PROBE_TOOL") {
+            emit(
+                &json!({"event":"step_update","step_update":{"conversation_id":id,"step_type":"tool","tool_name":"run_command","state":"ACTIVE"}}),
+            );
+            std::thread::sleep(std::time::Duration::from_secs(20));
+        }
+        if body.contains("PROBE_BAD_LINE") {
+            println!("not json");
+            return;
+        }
+        if body.contains("PROBE_NO_RESULT") {
+            return;
+        }
+        if body.contains("PROBE_SLEEP") {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+        }
+        if body.contains("PROBE_EXIT_FAILURE") {
+            std::process::exit(1);
+        }
+        let properties = &schema["properties"];
+        let result = if properties.get("narrative").is_some() {
+            let mut v = json!({"narrative":"fixture narrative"});
+            if properties.get("options").is_some() {
+                v["options"] = json!([{"label":"Next", "input":"continue"}]);
+            }
+            v
+        } else if properties.get("passed").is_some() {
+            json!({"passed":true,"review":"verified"})
+        } else if properties.get("requires_revision").is_some() {
+            let mut v = json!({"requires_revision":false,"review":"audited"});
+            if properties.get("voice_style").is_some() {
+                v["voice_style"] = Value::Null;
+            }
+            if properties.get("elapsed_minutes").is_some() {
+                v["elapsed_minutes"] = Value::Null;
+            }
+            v
+        } else {
+            json!({"greeting":"hello"})
+        };
+        let result = if body.contains("PROBE_EXTRA_FIELD") {
+            let mut v = result;
+            v["unexpected"] = json!(1);
+            v
+        } else {
+            result
+        };
+        let usage = json!({"input_tokens":100,"cache_read_tokens":50,"output_tokens":20,"thinking_tokens":5,"total_tokens":120});
+        for _ in 0..2 {
+            emit(
+                &json!({"event":"step_update","step_update":{"conversation_id":id,"step_index":7,"step_type":"agent_response","state":"DONE","usage":usage}}),
+            );
+        }
+        // Cumulative counters intentionally differ from this call's per-step usage.
         emit(
-            &json!({"event":"step_update","step_update":{"conversation_id":id,"step_type":"tool","tool_name":"run_command","state":"ACTIVE"}}),
+            &json!({"event":"result","result":{"conversation_id":id,"status":if body.contains("PROBE_ERROR") {"ERROR"} else {"SUCCESS"},"error":"fixture failure","structured_output":result,"response":"protocol metadata must not be parsed","usage":{"input_tokens":99999,"output_tokens":10000}}}),
         );
-        std::thread::sleep(std::time::Duration::from_secs(20));
-    }
-    if body.contains("PROBE_BAD_LINE") {
-        println!("not json");
-        return;
-    }
-    if body.contains("PROBE_NO_RESULT") {
-        return;
-    }
-    if body.contains("PROBE_SLEEP") {
-        std::thread::sleep(std::time::Duration::from_secs(20));
-    }
-    let properties = &schema["properties"];
-    let result = if properties.get("narrative").is_some() {
-        let mut v = json!({"narrative":"fixture narrative"});
-        if properties.get("options").is_some() {
-            v["options"] = json!([{"label":"Next", "input":"continue"}]);
-        }
-        v
-    } else if properties.get("passed").is_some() {
-        json!({"passed":true,"review":"verified"})
-    } else if properties.get("requires_revision").is_some() {
-        let mut v = json!({"requires_revision":false,"review":"audited"});
-        if properties.get("voice_style").is_some() {
-            v["voice_style"] = Value::Null;
-        }
-        if properties.get("elapsed_minutes").is_some() {
-            v["elapsed_minutes"] = Value::Null;
-        }
-        v
-    } else {
-        json!({"greeting":"hello"})
-    };
-    let result = if body.contains("PROBE_EXTRA_FIELD") {
-        let mut v = result;
-        v["unexpected"] = json!(1);
-        v
-    } else {
-        result
-    };
-    let usage = json!({"input_tokens":100,"cache_read_tokens":50,"output_tokens":20,"thinking_tokens":5,"total_tokens":120});
-    for _ in 0..2 {
-        emit(
-            &json!({"event":"step_update","step_update":{"conversation_id":id,"step_index":7,"step_type":"agent_response","state":"DONE","usage":usage}}),
-        );
-    }
-    // Cumulative counters intentionally differ from this call's per-step usage.
-    emit(
-        &json!({"event":"result","result":{"conversation_id":id,"status":if body.contains("PROBE_ERROR") {"ERROR"} else {"SUCCESS"},"error":"fixture failure","structured_output":result,"response":"protocol metadata must not be parsed","usage":{"input_tokens":99999,"output_tokens":10000}}}),
-    );
-    if body.contains("PROBE_EXIT_FAILURE") {
-        std::process::exit(1);
     }
 }

@@ -106,7 +106,7 @@ pub enum Repetition {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Metrics {
-    /// One assessment per NPC; only repeating actors enter the casting pool.
+    /// One assessment per NPC; repetition doubles actor weight without restricting eligibility.
     pub actors: Vec<ActorMetrics>,
 }
 
@@ -706,8 +706,6 @@ impl InterventionState {
             trace["skip"] = "cooldown".into();
         } else if a.block_new_reason.is_some() {
             trace["skip"] = "explicit player rejection/prohibition".into();
-        } else if repeating_actors.is_empty() {
-            trace["skip"] = "no repeating actors".into();
         } else if self.main.as_ref().is_some_and(Self::protected)
             && self.parallel.as_ref().is_some_and(Self::protected)
         {
@@ -752,14 +750,14 @@ impl InterventionState {
             if roll < probability {
                 let overrides = self.diversity_weights(config, &eligibility);
                 trace["diversity_weights"] = serde_json::to_value(&overrides)?;
-                let mut pool = self.draw_pool(config, &eligibility, characters, player)?;
-                pool.retain(|actor, _| repeating_actors.contains(actor));
+                let pool = self.draw_pool(config, &eligibility, characters, player)?;
                 if let Some((mut episode, casting)) = sample_cast(
                     config,
                     pool,
                     &self.history,
                     &self.facet_history,
                     &overrides,
+                    &repeating_actors,
                     seed,
                     turn,
                     at,
@@ -987,7 +985,13 @@ impl InterventionState {
                     let (index, _) = pick(
                         seed,
                         &format!("topology-partner-{label}"),
-                        &vec![1; options.len()],
+                        &crate::drama_realization::counterpart_weights(
+                            &actor,
+                            &options
+                                .iter()
+                                .map(|name| Some(name.as_str()))
+                                .collect::<Vec<_>>(),
+                        ),
                     );
                     let counterpart = options[index].clone();
                     let mut facets = partners.remove(&counterpart).unwrap();
@@ -1446,6 +1450,7 @@ fn sample_cast(
     history: &[Vec<String>],
     facet_history: &BTreeMap<String, Vec<String>>,
     overrides: &BTreeMap<String, BTreeMap<String, u64>>,
+    repeating_actors: &BTreeSet<String>,
     seed: &str,
     turn: usize,
     at: &str,
@@ -1469,7 +1474,11 @@ fn sample_cast(
                         .take(config.history_window)
                         .filter(|h| h.contains(actor))
                         .count(),
-                )
+                ) * if repeating_actors.contains(actor) {
+                    2
+                } else {
+                    1
+                }
             })
             .collect();
         let (index, actor_roll) = pick(seed, &format!("actor-{slot}"), &weights);
@@ -1811,13 +1820,15 @@ mod tests {
     }
 
     #[test]
-    fn only_repeating_unprotected_actors_are_drawn_and_no_random_fallback() {
+    fn ordinary_cast_includes_changing_actors_and_doubles_repeating_weight() {
         let (mut c, mut a, actors) = intervention_fixture();
         c.turn_pressure = 12.0;
+        c.cast_weights = [1, 0, 0];
         a.metrics = Some(all_repeating());
         for m in &mut a.metrics.as_mut().unwrap().actors[1..] {
             m.persona_facets = Repetition::MostlyChanging;
         }
+        let mut drawn = BTreeSet::new();
         for seed in 0..100 {
             let mut state = InterventionState::default();
             state
@@ -1833,20 +1844,66 @@ mod tests {
                     &[1, 2, 3],
                 )
                 .unwrap();
-            assert_eq!(state.main.as_ref().unwrap().episode.selections.len(), 1);
+            drawn.insert(
+                state.main.as_ref().unwrap().episode.selections[0]
+                    .actor
+                    .clone(),
+            );
+            let trace = state.last_trace.unwrap();
             assert_eq!(
-                state.main.as_ref().unwrap().episode.selections[0].actor,
-                "a"
+                trace["casting"]["draws"][0]["actors"],
+                serde_json::json!(["a", "b", "c"])
+            );
+            assert_eq!(
+                trace["casting"]["draws"][0]["actor_weights"],
+                serde_json::json!([2000, 1000, 1000])
             );
         }
-        a.metrics.as_mut().unwrap().actors[0].persona_facets = Repetition::MostlyChanging;
+        assert_eq!(drawn, actors.iter().cloned().collect());
+
+        // Recent casting still discounts a repeating actor: 2 * 1000/(1+1).
+        let mut state = InterventionState::default();
+        state.history.push(vec!["a".into()]);
+        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
+        assert_eq!(
+            state.last_trace.unwrap()["casting"]["draws"][0]["actor_weights"],
+            serde_json::json!([1000, 1000, 1000])
+        );
+    }
+
+    #[test]
+    fn ordinary_cast_accumulates_base_pressure_without_repetition_or_metrics() {
+        let (mut c, mut a, actors) = intervention_fixture();
+        a.metrics = Some(all_repeating());
+        for m in &mut a.metrics.as_mut().unwrap().actors {
+            m.persona_facets = Repetition::MostlyChanging;
+        }
+        let mut state = InterventionState::default();
+        // Keep the first roll below the trigger threshold so pressure remains visible.
+        c.probability_divisor = 1e12;
+        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
+        assert_eq!(state.pressure, c.turn_pressure);
+        assert!(state.last_trace.as_ref().unwrap().get("skip").is_none());
+
+        c.turn_pressure = 12.0;
+        c.probability_divisor = 12.0;
         let mut state = InterventionState::default();
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert!(state.history.is_empty());
-        assert_eq!(state.pressure, 0.0);
+        assert!(state.main.is_some());
+        assert_eq!(
+            state.last_trace.unwrap()["casting"]["draws"][0]["actor_weights"],
+            serde_json::json!([1000, 1000, 1000])
+        );
+
+        // Before the recognition window is ready, all legal actors retain base weight.
         a.metrics = None;
+        let mut state = InterventionState::default();
         advance_intervention(&mut state, &c, &a, &actors, 1, 0.0).unwrap();
-        assert!(state.history.is_empty());
+        assert!(state.main.is_some());
+        assert_eq!(
+            state.last_trace.unwrap()["casting"]["draws"][0]["actor_weights"],
+            serde_json::json!([1000, 1000, 1000])
+        );
     }
 
     #[test]

@@ -93,6 +93,33 @@ pub fn legal_profiles(
         .cloned()
         .collect()
 }
+
+/// Give a legal sister half of named counterpart draws, sharing the other half
+/// equally. Preserve optional no-counterpart probability and single targets.
+pub(crate) fn counterpart_weights(actor: &str, targets: &[Option<&str>]) -> Vec<u64> {
+    let sister = match actor {
+        "巧克力" => "香草",
+        "香草" => "巧克力",
+        "红豆" => "椰子",
+        "椰子" => "红豆",
+        "枫" => "桂",
+        "桂" => "枫",
+        _ => return vec![1; targets.len()],
+    };
+    let named = targets.iter().filter(|target| target.is_some()).count() as u64;
+    if named < 2 || !targets.contains(&Some(sister)) {
+        return vec![1; targets.len()];
+    }
+    targets
+        .iter()
+        .map(|target| match target {
+            Some(name) if *name == sister => named * (named - 1),
+            Some(_) => named,
+            None => 2 * (named - 1),
+        })
+        .collect()
+}
+
 pub fn sample(
     f: &Facet,
     actor: &str,
@@ -133,7 +160,10 @@ pub fn sample(
     let (index, _) = pick(
         seed,
         &format!("counterpart-{actor}"),
-        &vec![1; targets.len()],
+        &counterpart_weights(
+            actor,
+            &targets.iter().map(Option::as_deref).collect::<Vec<_>>(),
+        ),
     );
     let counterpart = targets[index].clone();
     Realization {

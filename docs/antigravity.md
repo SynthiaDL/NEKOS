@@ -34,7 +34,7 @@ NEKOS_EVENT_DESIGNER_REASONING_EFFORT=low
 
 ## Prompt 和工具边界
 
-每次调用在 NEKOS 管理的临时工作目录生成 `.agents/agents/nekos-inference.md`，正文为当前角色的应用指令。Agent 设置 `excludeDefaultComponents: true`、`tools: [finish]`、`inheritMcp: false`、`subagent: false`、空 skills/plugins/MCP 列表和 `commandExecutionPolicy: "off"`；请求使用 `--disable-slash-commands`。
+进程启动时在 NEKOS 管理的临时工作目录生成 `.agents/agents/nekos-inference.md`，正文为当前角色的应用指令。Agent 设置 `excludeDefaultComponents: true`、`tools: [finish]`、`inheritMcp: false`、`subagent: false`、空 skills/plugins/MCP 列表和 `commandExecutionPolicy: "off"`；请求使用 `--disable-slash-commands`。
 
 **finish 是 CLI 的结构化返回协议。** 实测 `tools: []` 能限制文件读取并直接生成文本 JSON，但与 `--json-schema` 组合时没有可靠的结构化返回，且观察到额外生成和 `manage_task` 调用。仅保留 finish 后能够正常返回 `structured_output`，未观察到外部工具调用。NEKOS 只解析并再次校验 `structured_output`；`response` 包含 finish 的 `toolAction`/`toolSummary` 等协议字段，不作为业务结果。
 
@@ -66,11 +66,15 @@ CLI 从 1.2.1 起支持 `excludeDefaultComponents: true`，用于关闭默认 pr
 
 ## 会话、提交和计量
 
-Planner、Writer 和 Event Designer 每次建立新 conversation。Event Designer 的 opening/setups/payoff 不复用 Writer 或审校线程，仍沿用准备缓存、超时和事务边界。Writer 按 Inline 模式携带 NEKOS 提供的文本历史和当前修订输入；保留返回消息供正常历史存储，不使用应用管理的显式缓存或额外 token-count 请求。
+Planner、Writer 和 Event Designer 在各自 transport 内复用常驻 stream-json 进程和 conversation；相同 Agent 指令、schema 和 effort 的连续请求保持同一 PID。任一配置变化时重建进程。Planner 和 Event Designer 的每条请求按独立推理处理，只使用当前提供的权威上下文；CLI 本身仍保留历史，这种隔离依赖模型遵循指令。Event Designer 的 opening/setups/payoff 不复用 Writer 或审校线程，仍沿用准备缓存、超时和事务边界。
 
-本机 CLI 1.3.3 实测会静默截断过长的用户文本；失败 attempt `01a129f7-aed4-7bb1-957a-02b931cada73` 的实际模型输入出现 `<truncated 44856 bytes>`，修复说明位于被截掉的尾部。多个 text content 项会先合并，不能绕过截断。Writer 的历史与当前输入合计超过 128,000 字节时，将完整历史作为 JSON 引用的参考数据放入临时 Agent 上下文，当前请求仍单独作为用户消息；历史不因此变成系统指令或已提交事实。当前请求本身超过该安全上限时明确报错，避免静默缺失。该路径保留全历史，因此实际输入 tokens 可能高于此前被截断时的计量。
+Writer 首轮发送完整参考历史；后续通过 `NEKOS_WRITER_HISTORY_SYNC` 指定保留的消息前缀、废弃的旧尾部及新增消息，然后发送当前输入。正常修订已由 conversation 保留初稿输入和响应，因此只发送同步标记与最新修复输入，不重发完整历史。终稿提交后，下一次生成将旧候选、修订指令替换为 NEKOS 提供的已提交回合和最终响应；历史或设定发生变化时也按实际公共前缀同步。CLI 的旧消息仍物理存在，哪些内容可作为故事上下文由最新权威同步协议限定，依赖模型遵循指令。每次成功响应之后才更新本地同步游标；失败、取消、配置变化或程序重启后从权威输入完整重建。
 
-Corrector 按 session/lane 复用明确的 conversation ID，同一 lane 串行、不同专项并行；每次生成启动单独 CLI 进程，因此模型和 schema 逐次固定。SQLite 线程记录按后端隔离；已有记录迁移为 `codex-app-server`，切换后端不会把 Codex thread ID 交给 Antigravity，或反向恢复。
+Writer 显式复用 conversation，不使用应用管理的显式 token cache。结构化结果日志包含 `process_id`、`conversation_id`、`conversation_reused` 和实际发送的 `sent_input_bytes`。conversation 复用不保证 `cache_read_tokens` 非零；应同时检查总输入和实际发送量，避免把重复历史带来的 cached tokens 增长当成优化。
+
+本机 CLI 1.3.3 实测会静默截断过长的用户文本；失败 attempt `01a129f7-aed4-7bb1-957a-02b931cada73` 的实际模型输入出现 `<truncated 44856 bytes>`，修复说明位于被截掉的尾部。多个 text content 项会先合并，不能绕过截断。Writer 冷启动所需历史超过 128,000 字节安全上限时，将完整历史作为 JSON 引用参考数据放入临时 Agent 上下文，当前请求单独作为用户消息；后续仍按增量同步，不因完整历史变长而逐轮重建 Agent。如果一次历史替换增量超限，则冷启动重建完整权威上下文。当前输入加同步协议本身超限时明确报错，避免静默缺失。
+
+Corrector 按 session/lane 复用明确的 conversation ID，同一 lane 串行、不同专项并行；同一 lane 的兼容请求复用常驻 CLI 进程和管道；不同 lane 使用独立进程，保持并行。模型和 schema 在进程内固定，配置变化或会话轮换时重建。每个 transport 以 32 个槽位为保留上限（并发活动槽位不会被驱逐，可临时超出），回收旧槽位时终止对应空闲进程。SQLite 线程记录按后端隔离；已有记录迁移为 `codex-app-server`，切换后端不会把 Codex thread ID 交给 Antigravity，或反向恢复。
 
 终稿提交仍由 Rust 和 SQLite 决定。提交后的 canonical marker 和失败候选的 tombstone 在下一次生成请求中发送，保留全历史/滑窗 lane 的权威 turn ID 范围，不额外调用模型完成同步。同步状态在生成成功前不视为已消费。进行中的请求记录为 `in_flight`；中断或进程重启后重建干净会话，即使属于同一个 attempt。配置指纹变化及经济/硬上限轮换也从 NEKOS 的权威输入重建；轮换规则沿用 [Codex 说明](codex-thread-rotation.md)。
 
@@ -78,7 +82,7 @@ Corrector 按 session/lane 复用明确的 conversation ID，同一 lane 串行�
 
 优先按 `step_index` 去重并累加本次 DONE step 的 usage，避免恢复会话后将累计计量再次落库。CLI 将缓存读取单列，NEKOS 的总输入计量包含该缓存部分。隐藏 thinking 计入总输出，visible output 为两者之差。缺失字段保持零并告警；若恢复会话缺少逐步用量，整次计量保持零并告警，不把历史累计用量当成本次用量。
 
-单次 CLI 调用的绝对期限为 120 秒，完整 scoped 调用（含锁等待）为 180 秒，进程收尾最多 5 秒。失败终止对应子进程；外部取消时通过 kill-on-drop 终止，数据库的 in-flight 状态防止复用半截历史。不会为一个 lane 的错误重启其他 lane。
+单轮读取的绝对期限为 120 秒，完整调用（含锁等待）为 180 秒。收到并校验成功的 result 后立即返回，保留 stdin 和 stdout，不等待进程退出；因此进程收尾不会再把有效结果改判为失败。失败时终止对应子进程，终止和诊断收集各最多等待 5 秒；外部取消时通过 kill-on-drop 终止，数据库的 in-flight 状态防止复用半截历史。客户端释放时终止其保留的进程。不会为一个 lane 的错误重启其他 lane。
 
 ## 验证
 
@@ -88,6 +92,6 @@ cargo test --test antigravity --test codex_app_server
 cargo test --test antigravity live_writer_and_corrector_resume -- --ignored --nocapture
 ```
 
-协议测试使用 fake_agy，覆盖 Agent/参数、历史、schema、逐步计量去重、失败退出、禁止工具、会话恢复、候选失效、终稿同步、并行 lane、进程取消及后端切换。真实验收验证 Writer 的 finish 结构化输出和 Corrector 的 conversation 恢复。
+协议测试使用 fake_agy，覆盖连续多轮 PID 复用、schema 变化重建、Agent/参数、历史、schema、逐步计量去重、失败退出、禁止工具、会话恢复、候选失效、终稿同步、并行 lane、进程取消及后端切换。真实验收验证 Writer 的 finish 结构化输出和 Corrector 的 conversation 恢复。
 
 官方参考：[headless 协议](https://www.antigravity.google/docs/cli/headless/)、[自定义 Agent](https://www.antigravity.google/docs/subagents/)、[init.tools 调查更正](https://github.com/google-antigravity/antigravity-cli/issues/958)。

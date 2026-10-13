@@ -67,6 +67,82 @@ fn independent_personal_profiles_allow_solo_and_player_only_when_explicit() {
     assert_eq!(s.counterpart.as_deref(), Some("嘉祥"));
     assert!(s.player_dependent);
 }
+
+#[test]
+fn sister_counterparts_get_half_of_interactions_in_both_directions() {
+    let c = catalog();
+    let mut f = c.facets[0].clone();
+    f.impact = Impact::SingleOrMultiBeat;
+    f.profiles = vec![Profile {
+        scale: Scale::SingleBeat,
+        scale_weight: 1,
+        relation_weight: 1,
+        required: true,
+        relation: Relation::Interaction,
+        target: Target::SceneNpc,
+    }];
+    let names = ["巧克力", "香草", "红豆", "椰子", "枫", "桂"];
+    let pool: Vec<_> = names.iter().map(|name| eligible(name, true)).collect();
+    for (actor, sister) in [
+        ("巧克力", "香草"),
+        ("香草", "巧克力"),
+        ("红豆", "椰子"),
+        ("椰子", "红豆"),
+        ("枫", "桂"),
+        ("桂", "枫"),
+    ] {
+        let mut counts = std::collections::BTreeMap::new();
+        for seed in 0..4000 {
+            let s = sample(&f, actor, &pool, "嘉祥", &seed.to_string());
+            let target = s.counterpart.unwrap();
+            assert_ne!(target, actor);
+            *counts.entry(target).or_insert(0) += 1;
+        }
+        assert_eq!(counts.len(), 5);
+        assert!(
+            (1800..2200).contains(&counts[sister]),
+            "{actor}: {counts:?}"
+        );
+        for (name, count) in &counts {
+            if name != sister {
+                assert!((380..620).contains(count), "{actor}: {counts:?}");
+            }
+        }
+    }
+
+    // Optional profiles retain their original 1/(named targets + 1) solo rate.
+    f.profiles[0].required = false;
+    let mut solo = 0;
+    let mut sister = 0;
+    for seed in 0..6000 {
+        match sample(&f, "香草", &pool, "嘉祥", &seed.to_string())
+            .counterpart
+            .as_deref()
+        {
+            None => solo += 1,
+            Some("巧克力") => sister += 1,
+            Some(_) => {}
+        }
+    }
+    assert!((850..1150).contains(&solo));
+    assert!((2300..2700).contains(&sister));
+
+    // An unavailable sister gets no draw; remaining candidates stay uniform.
+    f.profiles[0].required = true;
+    let mut pool = pool;
+    pool.iter_mut()
+        .find(|e| e.actor == "巧克力")
+        .unwrap()
+        .available = false;
+    let mut counts = std::collections::BTreeMap::new();
+    for seed in 0..4000 {
+        let s = sample(&f, "香草", &pool, "嘉祥", &seed.to_string());
+        *counts.entry(s.counterpart.unwrap()).or_insert(0) += 1;
+    }
+    assert_eq!(counts.len(), 4);
+    assert!(counts.values().all(|count| (850..1150).contains(count)));
+}
+
 #[test]
 fn profile_scale_is_not_weighted_by_number_of_relation_options() {
     let c = catalog();
