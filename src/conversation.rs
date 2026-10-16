@@ -1,57 +1,4 @@
-//! Shared persisted conversation rotation policy.
-pub(crate) const HARD_INPUT_LIMIT: u64 = 256_000;
-pub(crate) fn estimate_clean_tokens(
-    record: &crate::runtime_types::CorrectorThread,
-    chars: u64,
-) -> u64 {
-    record.cold_seed_tokens.saturating_mul(chars) / record.seed_input_chars.max(1)
-}
-
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
-pub(crate) fn economic_period(
-    record: &crate::runtime_types::CorrectorThread,
-    chars: u64,
-) -> Option<u64> {
-    let g = record.ewma_growth_tokens;
-    if record.seed_input_chars == 0 || record.cold_seed_tokens == 0 || g == 0 {
-        return None;
-    }
-    let c = estimate_clean_tokens(record, chars);
-    // U ~= g: use physical prompt growth, not cache misses (eviction is not growth).
-    // Minimize A/L + B*(L-1), with A=.9*(C-U), B=.1*g/2.
-    let a = 0.9 * c.saturating_sub(g) as f64;
-    let b = 0.05 * g as f64;
-    let low = ((a / b).sqrt().floor() as u64).max(2);
-    let high = low.saturating_add(1);
-    let cost = |l: u64| a / l as f64 + b * (l - 1) as f64;
-    Some(if cost(high) < cost(low) { high } else { low })
-}
-
-pub(crate) fn should_rotate(
-    record: &crate::runtime_types::CorrectorThread,
-    clean_chars: u64,
-) -> bool {
-    if record
-        .last_input_tokens
-        .saturating_add(if record.ewma_growth_tokens > 0 {
-            record.ewma_growth_tokens
-        } else {
-            record.ewma_new_tokens.min(8192)
-        })
-        >= HARD_INPUT_LIMIT
-    {
-        return true;
-    }
-    if record.last_input_tokens > 0 && record.seed_input_chars == 0 {
-        return true;
-    }
-    economic_period(record, clean_chars).is_some_and(|period| record.usage_calls >= period)
-}
-
+//! Generic physical conversation locks and backend-configured rotation.
 /// Serialize calls sharing one persisted provider conversation.
 #[derive(Default)]
 pub(crate) struct LaneLocks(tokio::sync::Mutex<LaneMap>);
@@ -85,5 +32,35 @@ impl ConversationHooks for () {
     }
     fn failed(&self) -> impl std::future::Future<Output = crate::Result<()>> + Send {
         std::future::ready(Ok(()))
+    }
+}
+
+/// Backend-configured economic period. No provider prices are inferred here.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+pub(crate) fn economic_period_for(clean: u64, growth: u64, read_ratio: f64) -> Option<u64> {
+    if clean == 0 || growth == 0 {
+        return None;
+    }
+    let a = (1.0 - read_ratio) * clean.saturating_sub(growth) as f64;
+    let b = read_ratio * growth as f64 / 2.0;
+    let low = ((a / b).sqrt().floor() as u64).max(2);
+    let high = low + 1;
+    let cost = |n: u64| a / n as f64 + b * (n - 1) as f64;
+    Some(if cost(high) < cost(low) { high } else { low })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::economic_period_for;
+    #[test]
+    fn economic_rotation_uses_the_configured_backend_price() {
+        assert_eq!(economic_period_for(40000, 6000, 0.1), Some(10));
+        assert!(economic_period_for(40000, 6000, 0.5).unwrap() < 10);
+        assert_eq!(economic_period_for(0, 6000, 0.1), None);
+        assert_eq!(economic_period_for(40000, 0, 0.1), None);
     }
 }

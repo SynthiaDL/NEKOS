@@ -2,7 +2,8 @@
 use crate::{Error, Result, runtime_types::Usage};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::{future::Future, pin::Pin};
+use sha2::{Digest, Sha256};
+use std::{future::Future, pin::Pin, sync::Arc};
 #[derive(Debug, Clone)]
 pub struct ModelOutput<T, C = ()> {
     pub value: T,
@@ -38,7 +39,7 @@ pub struct ModelMetrics {
     pub request_attempts: u32,
     pub retry_wait_ms: u64,
 }
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct CallOptions {
     pub thinking_enabled: Option<bool>,
     pub reasoning_effort: Option<String>,
@@ -77,7 +78,7 @@ impl CallOptions {
         }
     }
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct InputPart {
     pub text: String,
     pub cache_boundary: bool,
@@ -96,7 +97,7 @@ impl InputPart {
         }
     }
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum CallInput {
     Text(String),
     Parts(Vec<InputPart>),
@@ -125,6 +126,7 @@ impl From<&str> for CallInput {
 }
 #[derive(Debug, Clone)]
 pub struct StructuredRequest {
+    pub logical_context: Option<crate::inference::LogicalContext>,
     pub name: String,
     pub instructions: String,
     pub developer_instructions: String,
@@ -133,6 +135,21 @@ pub struct StructuredRequest {
     pub options: CallOptions,
 }
 impl StructuredRequest {
+    /// Persistent preparations require an explicit, non-secret transport identity.
+    pub fn preparation_key(&self, client: &dyn StructuredClient) -> Result<Option<String>> {
+        let Some(identity) = client.cache_identity() else {
+            return Ok(None);
+        };
+        Ok(Some(configuration_fingerprint(&serde_json::json!({
+            "format": "nekos-preparation-v3-logical-context",
+            "logical_context":self.logical_context.as_ref().map(|c|serde_json::json!({"kind":c.kind,"fixed":c.fixed,"history":c.history})),
+            "client": identity, "backend": client.backend_name(), "model": client.model_name(),
+            "name": self.name, "instructions": self.instructions,
+            "developer_instructions": self.developer_instructions,
+            "schema": self.schema, "options": self.options, "input": self.input,
+        }))))
+    }
+
     pub fn decode<T: DeserializeOwned>(
         &self,
         output: ModelOutput<Value>,
@@ -144,19 +161,33 @@ impl StructuredRequest {
         Ok(output.map(|_| value))
     }
 }
+pub fn configuration_fingerprint(value: &Value) -> String {
+    format!("{:x}", Sha256::digest(value.to_string().as_bytes()))
+}
+
 pub trait StructuredClient: Send + Sync {
+    fn backend_adapter(&self) -> Option<Arc<dyn crate::inference::Backend>> {
+        None
+    }
+    fn runtime(&self) -> Option<&crate::inference::Runtime> {
+        None
+    }
+    fn effective_options(&self, options: &CallOptions) -> CallOptions {
+        options.clone()
+    }
+
+    /// Return a stable fingerprint of inference configuration, excluding credentials.
+    /// None disables preparation caching for this client.
+    fn cache_identity(&self) -> Option<String> {
+        None
+    }
+
     fn model_name(&self) -> &str;
     fn backend_name(&self) -> &'static str;
     fn complete<'a>(
         &'a self,
         request: &'a StructuredRequest,
     ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>>;
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ConversationContinuation {
-    pub thread_id: String,
-    pub turn_id: String,
 }
 
 /// A provider-native history message. Parts are intentionally opaque so fields such as
@@ -214,4 +245,70 @@ pub trait ExplicitCache: Send + Sync {
     ) -> CacheFuture<'a, CacheOutput>;
     fn renew_cache<'a>(&'a self, name: &'a str, ttl: u64) -> CacheFuture<'a, CacheOutput>;
     fn count_tokens<'a>(&'a self, contents: &'a [ModelContent]) -> CacheFuture<'a, u64>;
+}
+
+/// Apply client defaults without overriding explicit per-call options.
+pub struct ConfiguredClient {
+    inner: Arc<dyn StructuredClient>,
+    defaults: CallOptions,
+}
+impl ConfiguredClient {
+    pub fn new(inner: Arc<dyn StructuredClient>, defaults: CallOptions) -> Self {
+        Self { inner, defaults }
+    }
+}
+impl StructuredClient for ConfiguredClient {
+    fn backend_adapter(&self) -> Option<Arc<dyn crate::inference::Backend>> {
+        self.inner.backend_adapter()
+    }
+    fn runtime(&self) -> Option<&crate::inference::Runtime> {
+        self.inner.runtime()
+    }
+    fn effective_options(&self, o: &CallOptions) -> CallOptions {
+        let mut o = self.inner.effective_options(o);
+        o.thinking_enabled = o.thinking_enabled.or(self.defaults.thinking_enabled);
+        o.reasoning_effort = o
+            .reasoning_effort
+            .or_else(|| self.defaults.reasoning_effort.clone());
+        o.max_output_tokens = o.max_output_tokens.or(self.defaults.max_output_tokens);
+        o.cache_key = o.cache_key.or_else(|| self.defaults.cache_key.clone());
+        o
+    }
+
+    fn model_name(&self) -> &str {
+        self.inner.model_name()
+    }
+    fn backend_name(&self) -> &'static str {
+        self.inner.backend_name()
+    }
+    fn cache_identity(&self) -> Option<String> {
+        Some(configuration_fingerprint(&serde_json::json!({
+            "inner": self.inner.cache_identity()?, "defaults": self.defaults,
+        })))
+    }
+    fn complete<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut request = request.clone();
+            request.options.thinking_enabled = request
+                .options
+                .thinking_enabled
+                .or(self.defaults.thinking_enabled);
+            request.options.reasoning_effort = request
+                .options
+                .reasoning_effort
+                .or_else(|| self.defaults.reasoning_effort.clone());
+            request.options.max_output_tokens = request
+                .options
+                .max_output_tokens
+                .or(self.defaults.max_output_tokens);
+            request.options.cache_key = request
+                .options
+                .cache_key
+                .or_else(|| self.defaults.cache_key.clone());
+            self.inner.complete(&request).await
+        })
+    }
 }

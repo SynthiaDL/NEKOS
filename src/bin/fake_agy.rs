@@ -111,6 +111,12 @@ fn main() {
                 &json!({"event":"step_update","step_update":{"conversation_id":id,"step_index":7,"step_type":"agent_response","state":"DONE","usage":usage}}),
             );
         }
+        // Real agy still reports the previous finish payload when a turn never calls finish.
+        if !body.contains("PROBE_NO_FINISH") {
+            emit(
+                &json!({"event":"step_update","step_update":{"conversation_id":id,"step_index":8,"step_type":"finish","state":"DONE"}}),
+            );
+        }
         // Cumulative counters intentionally differ from this call's per-step usage.
         emit(
             &json!({"event":"result","result":{"conversation_id":id,"status":if body.contains("PROBE_ERROR") {"ERROR"} else {"SUCCESS"},"error":"fixture failure","structured_output":result,"response":"protocol metadata must not be parsed","usage":{"input_tokens":99999,"output_tokens":10000}}}),

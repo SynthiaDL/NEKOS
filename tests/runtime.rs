@@ -89,15 +89,11 @@ impl WriterClient for FakeWriter {
         }
     }
 
-    fn explicit_cache(&self) -> Option<&dyn ExplicitCache> {
-        (self.cache_mode == WriterCacheMode::Explicit).then_some(self)
-    }
     fn write(
         &self,
         _: &str,
         history: &[ModelContent],
         input: &str,
-        _: Option<&str>,
         _: bool,
         _: bool,
     ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send {
@@ -148,6 +144,7 @@ impl FakeCorrector {
                     .map(|_| {
                         Ok(AuditResult {
                             voice_style: None,
+                            balance: None,
                             requires_revision: false,
                             review: "通过。".into(),
                             elapsed_minutes: Some(1),
@@ -172,7 +169,6 @@ impl CorrectorClient for FakeCorrector {
         _: &str,
         _: &str,
         _: &str,
-        _: &str,
     ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
         let audits = self.audits.clone();
         async move {
@@ -188,7 +184,6 @@ impl CorrectorClient for FakeCorrector {
     fn verify_scoped(
         &self,
         _: CorrectorScope,
-        _: &str,
         _: &str,
         _: &str,
         _: &str,
@@ -216,10 +211,12 @@ fn prompts() -> PromptConfig {
             options_enabled: false,
             thinking_enabled: true,
             revision_thought_signatures: true,
+            turn_reminder: None,
         },
         corrector: CorrectorPrompt {
             instructions: "critic".into(),
             voice_monitor: None,
+            balance: None,
             audits: (0..4)
                 .map(|index| AuditPrompt {
                     name: format!("audit_{index}"),
@@ -365,7 +362,7 @@ fn bakery_scene() -> SceneFile {
 }
 
 #[tokio::test]
-async fn successful_turn_atomically_commits_and_reuses_explicit_cache() {
+async fn successful_turn_atomically_commits_with_complete_logical_history() {
     let (_directory, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
@@ -394,7 +391,7 @@ async fn successful_turn_atomically_commits_and_reuses_explicit_cache() {
     assert_eq!(first.end_time, "2026-09-03T12:01:00+09:00");
     assert_eq!(second.end_time, "2026-09-03T12:02:00+09:00");
     assert_eq!(context.transcript.len(), 2);
-    assert_eq!(*creations.lock().unwrap(), 1);
+    assert_eq!(*creations.lock().unwrap(), 0);
     let attempts = storage.attempts(&session.id).await.unwrap();
     assert_eq!(
         attempts.iter().filter(|a| a.status == "completed").count(),
@@ -410,11 +407,11 @@ async fn successful_turn_atomically_commits_and_reuses_explicit_cache() {
     assert_eq!(writer_stage.retry_wait_ms, 0);
     assert!(!writer_stage.output.contains("thoughtSignature"));
     let histories = histories.lock().unwrap();
-    assert!(histories[0].is_empty());
-    assert_eq!(histories[1].len(), 2);
-    assert_eq!(histories[1][0].role, "user");
-    assert_eq!(histories[1][1].role, "model");
-    assert!(histories[1][1].parts[0].get("thoughtSignature").is_none());
+    assert_eq!(histories[0].len(), 1);
+    assert_eq!(histories[1].len(), 3);
+    assert_eq!(histories[1][1].role, "user");
+    assert_eq!(histories[1][2].role, "model");
+    assert!(histories[1][2].parts[0].get("thoughtSignature").is_none());
 }
 
 #[tokio::test]
@@ -447,7 +444,7 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
     {
         let histories = histories.lock().unwrap();
         assert!(!histories[0].is_empty());
-        assert_eq!(histories[1].len(), 2);
+        assert_eq!(histories[1].len(), 3);
     }
     let attempts = storage.attempts(&session.id).await.unwrap();
     for attempt in attempts {
@@ -455,7 +452,7 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
         assert!(
             stages
                 .iter()
-                .any(|stage| { stage.stage == "cache_inline" && stage.provider == "openrouter" })
+                .all(|stage| !stage.stage.starts_with("cache_"))
         );
         assert!(
             stages
@@ -497,8 +494,8 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
         .unwrap();
     assert!(stored.parts[0].get("thoughtSignature").is_none());
     let histories = histories.lock().unwrap();
-    assert_eq!(histories[1].len(), 2);
-    assert!(histories[1][1].parts[0].get("thoughtSignature").is_none());
+    assert_eq!(histories[1].len(), 3);
+    assert!(histories[1][2].parts[0].get("thoughtSignature").is_none());
 }
 
 #[tokio::test]
@@ -521,7 +518,7 @@ async fn passing_continuity_audit_overrides_writer_elapsed_time() {
 }
 
 #[tokio::test]
-async fn cache_creation_failure_falls_back_to_inline_writer_context() {
+async fn writer_component_context_is_independent_of_explicit_cache_capability() {
     let (_directory, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
@@ -554,7 +551,11 @@ async fn cache_creation_failure_falls_back_to_inline_writer_context() {
     }
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     let stages = storage.stages(&attempt.id).await.unwrap();
-    assert!(stages.iter().any(|stage| stage.stage == "cache_fallback"));
+    assert!(
+        stages
+            .iter()
+            .all(|stage| !stage.stage.starts_with("cache_"))
+    );
     let histories = histories.lock().unwrap();
     assert!(
         histories[0][0].parts[0]["text"]
@@ -563,13 +564,13 @@ async fn cache_creation_failure_falls_back_to_inline_writer_context() {
             .contains("## 主控人物")
     );
     assert!(
-        !histories[1][0].parts[0]["text"]
+        !histories[1][1].parts[0]["text"]
             .as_str()
             .unwrap()
             .contains("已提交对话记录\n\n（无）")
     );
-    assert_eq!(histories[1].len(), 2);
-    assert!(histories[1][1].parts[0].get("thoughtSignature").is_none());
+    assert_eq!(histories[1].len(), 3);
+    assert!(histories[1][2].parts[0].get("thoughtSignature").is_none());
 }
 
 #[tokio::test]
@@ -693,6 +694,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
             audits: Arc::new(Mutex::new(VecDeque::from_iter((0..5).map(|_| {
                 Ok(AuditResult {
                     voice_style: None,
+                    balance: None,
                     requires_revision: false,
                     review: "通过。".into(),
                     elapsed_minutes: Some(1),
@@ -736,18 +738,21 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
             Err(Error::InvalidModelOutput("audit failed".into())),
             Ok(AuditResult {
                 voice_style: None,
+                balance: None,
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
             }),
             Ok(AuditResult {
                 voice_style: None,
+                balance: None,
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
             }),
             Ok(AuditResult {
                 voice_style: None,
+                balance: None,
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -779,6 +784,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     let pass = || {
         Ok(AuditResult {
             voice_style: None,
+            balance: None,
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -803,7 +809,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     assert_eq!(attempt.status, "failed");
     let stages = storage.stages(&attempt.id).await.unwrap();
-    assert_eq!(stages.len(), 6);
+    assert_eq!(stages.len(), 5);
     assert_eq!(
         stages
             .iter()
@@ -831,7 +837,6 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             _: &str,
             _: &str,
             _: &str,
-            _: &str,
         ) -> Result<CorrectorOutput<AuditResult>> {
             if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                 self.release.notified().await;
@@ -839,6 +844,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             }
             Ok(output(AuditResult {
                 voice_style: None,
+                balance: None,
                 requires_revision: false,
                 review: "pass".into(),
                 elapsed_minutes: Some(1),
@@ -847,7 +853,6 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         fn verify_scoped(
             &self,
             _: CorrectorScope,
-            _: &str,
             _: &str,
             _: &str,
             _: &str,
@@ -915,6 +920,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
         voice_style: None,
+        balance: None,
         requires_revision: true,
         review: "需要修复。".into(),
         elapsed_minutes: Some(4),
@@ -922,6 +928,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
             voice_style: None,
+            balance: None,
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -929,6 +936,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     }
     audits.push_back(Ok(AuditResult {
         voice_style: None,
+        balance: None,
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(7),
@@ -955,16 +963,16 @@ async fn revision_is_written_once_and_verified_before_commit() {
     }
     {
         let histories = histories.lock().unwrap();
-        assert!(histories[0].is_empty());
-        assert_eq!(histories[1].len(), 2);
+        assert_eq!(histories[0].len(), 1);
+        assert_eq!(histories[1].len(), 3);
         assert!(
-            histories[1][0].parts[0]["text"]
+            histories[1][1].parts[0]["text"]
                 .as_str()
                 .unwrap()
                 .contains("## 本轮独立表达签")
         );
         assert_eq!(
-            histories[1][1].parts[0]["thoughtSignature"],
+            histories[1][2].parts[0]["thoughtSignature"],
             "signature:香草：初稿。"
         );
     }
@@ -1004,6 +1012,7 @@ async fn failed_verification_gets_another_targeted_revision() {
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
         voice_style: None,
+        balance: None,
         requires_revision: true,
         review: "删除职责表达。".into(),
         elapsed_minutes: Some(4),
@@ -1011,6 +1020,7 @@ async fn failed_verification_gets_another_targeted_revision() {
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
             voice_style: None,
+            balance: None,
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -1018,6 +1028,7 @@ async fn failed_verification_gets_another_targeted_revision() {
     }
     audits.push_back(Ok(AuditResult {
         voice_style: None,
+        balance: None,
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(9),
@@ -1062,14 +1073,14 @@ async fn failed_verification_gets_another_targeted_revision() {
             .any(|stage| stage.stage == "revision_continuity_2")
     );
     let histories = histories.lock().unwrap();
-    assert_eq!(histories[1].len(), 2);
-    assert_eq!(histories[2].len(), 4);
+    assert_eq!(histories[1].len(), 3);
+    assert_eq!(histories[2].len(), 5);
     assert_eq!(
-        histories[2][1].parts[0]["thoughtSignature"],
+        histories[2][2].parts[0]["thoughtSignature"],
         "signature:香草：初稿。"
     );
     assert_eq!(
-        histories[2][3].parts[0]["thoughtSignature"],
+        histories[2][4].parts[0]["thoughtSignature"],
         "signature:香草：仍有残留。"
     );
 }
@@ -1180,7 +1191,7 @@ async fn fork_excludes_target_turn_and_inherits_boundary() {
 }
 
 #[tokio::test]
-async fn fork_reuses_compatible_writer_cache_from_root_family() {
+async fn fork_rebuilds_complete_writer_history_without_component_cache_selection() {
     let (_directory, storage) = database().await;
     let session = storage
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
@@ -1216,7 +1227,7 @@ async fn fork_reuses_compatible_writer_cache_from_root_family() {
         .run_turn(&fork.id, "forked", Some("cache-fork-turn"))
         .await
         .unwrap();
-    assert_eq!(*writer.cache_creations.lock().unwrap(), 1);
+    assert_eq!(*writer.cache_creations.lock().unwrap(), 0);
     assert_eq!(
         storage.load_context(&fork.id).await.unwrap().transcript[0]
             .turn
@@ -1224,8 +1235,8 @@ async fn fork_reuses_compatible_writer_cache_from_root_family() {
         first.turn_id
     );
     let histories = histories.lock().unwrap();
-    assert_eq!(histories[2].len(), 2);
-    assert!(histories[2][1].parts[0].get("thoughtSignature").is_none());
+    assert_eq!(histories[2].len(), 3);
+    assert!(histories[2][2].parts[0].get("thoughtSignature").is_none());
 }
 
 #[tokio::test]
@@ -1448,6 +1459,9 @@ struct EndpointClient {
     facts: Arc<Mutex<nekos::drama_events::FactReview>>,
 }
 impl nekos::llm::StructuredClient for EndpointClient {
+    fn cache_identity(&self) -> Option<String> {
+        Some(format!("endpoint-fixture:{}", self.model_name()))
+    }
     fn model_name(&self) -> &'static str {
         self.model.unwrap_or("endpoint-fixture")
     }
@@ -1492,7 +1506,7 @@ impl nekos::llm::StructuredClient for EndpointClient {
                 ));
             }
             let state = &input["drama"]["state"];
-            let reviews = ["main", "parallel"].iter().filter_map(|slot| state[*slot].get("episode")).map(|e| {
+            let reviews = state["directions"].as_array().into_iter().flatten().filter_map(|d| d.get("episode")).map(|e| {
                 serde_json::json!({"episode_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null})).collect::<Vec<_>>()})
             }).collect::<Vec<_>>();
             let metrics = if input["drama"]["metrics_ready"] == true {
@@ -1509,8 +1523,9 @@ impl nekos::llm::StructuredClient for EndpointClient {
                 serde_json::Value::Null
             };
             let assessment = serde_json::json!({"metrics":metrics,"reviews":reviews,
+                "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
                 "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-                "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"topology_turns":input["drama"]["topology_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"structures":if self.repeat_topology {serde_json::json!([{"kind":"independent_environment","participants":["巧克力"],"initiators":["巧克力"],"matter":input["committed_turns"].as_array().unwrap().iter().find(|entry|entry["turn"] == t["turn"]).unwrap()["narrative"]}])} else {serde_json::json!([])}})).collect::<Vec<_>>()});
+                "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"pending_requests":[],"topology_turns":input["drama"]["topology_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"structures":if self.repeat_topology {serde_json::json!([{"kind":"independent_environment","participants":["巧克力"],"initiators":["巧克力"],"matter":input["committed_turns"].as_array().unwrap().iter().find(|entry|entry["turn"] == t["turn"]).unwrap()["narrative"]}])} else {serde_json::json!([])}})).collect::<Vec<_>>()});
             let mut fields = assessment.as_object().unwrap().clone();
             fields.insert(
                 "appearances".into(),
@@ -1554,16 +1569,21 @@ fn endpoint_prompts() -> PromptConfig {
     p
 }
 
-/// Repetition-triggered drama requires committed comparison turns, not a fresh session.
+/// Seed committed comparison turns without allocating drama during fixture setup.
 async fn warmup_drama(
     storage: &Storage,
     session: &nekos::runtime_types::Session,
 ) -> nekos::runtime_types::Session {
+    let mut warmup = endpoint_prompts();
+    let config = warmup.drama_designer.as_mut().unwrap();
+    config.turn_pressure = 0.0;
+    config.minute_cap = 0.0;
+    config.intervention.persona_pressure = 0.0;
     let runtime = Orchestrator::new(
         storage.clone(),
         FakeWriter::successful(3),
         FakeCorrector::passing(3),
-        endpoint_prompts(),
+        warmup,
     )
     .with_planner(Arc::new(EndpointClient::default()));
     for turn in 0..3 {
@@ -1594,6 +1614,9 @@ struct CreativeClient {
     slow: bool,
 }
 impl nekos::llm::StructuredClient for CreativeClient {
+    fn cache_identity(&self) -> Option<String> {
+        Some("creative-fixture-v1".into())
+    }
     fn model_name(&self) -> &'static str {
         "creative-fixture"
     }
@@ -1704,13 +1727,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .await
         .unwrap();
     assert!(
-        state
-            .drama
-            .as_ref()
-            .unwrap()
-            .main
-            .as_ref()
-            .unwrap()
+        state.drama.as_ref().unwrap().directions[0]
             .opening
             .is_some()
     );
@@ -1767,7 +1784,7 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
     assert!(state.history.is_empty());
     assert!(state.facet_history.is_empty());
     assert!(state.missed_facets.is_empty());
-    assert!(state.main.is_none());
+    assert!(state.directions.is_empty());
     assert!(state.pending_allocation.is_none());
 }
 #[tokio::test]
@@ -1977,7 +1994,7 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
-    assert!(state.drama.as_ref().unwrap().main.is_some());
+    assert!(!state.drama.as_ref().unwrap().directions.is_empty());
     let second = runtime
         .run_turn(&session.id, "继续", Some("second"))
         .await
@@ -1988,8 +2005,7 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         .unwrap()
         .drama
         .unwrap();
-    assert!(next_state.main.is_none());
-    assert!(next_state.parallel.is_none());
+    assert!(next_state.directions.is_empty());
     assert_eq!(next_state.history.len(), 1);
     assert_eq!(next_state.ended[0].exit, nekos::drama::ExitKind::Superseded);
     let markers = storage
@@ -2190,15 +2206,23 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     let mut prepared = before.clone();
     let committed = storage.load_context(&session.id).await.unwrap().transcript;
     let topology = prepared.drama.as_mut().unwrap();
+    let through = topology.topology.through;
     topology.topology.turns = committed
         .iter()
+        .filter(|t| t.turn.turn_sequence as usize <= through)
         .map(|t| nekos::drama_topology::Turn {
             turn: t.turn.turn_sequence as usize,
+            scenes: vec![],
             structures: vec![nekos::drama_topology::Structure {
                 kind: nekos::drama_topology::Kind::IndependentEnvironment,
                 participants: vec!["巧克力".into()],
                 initiators: vec!["巧克力".into()],
                 matter: t.narrative.clone(),
+                duration: None,
+                shortest: None,
+                longest: None,
+                duration_basis: None,
+                since: None,
             }],
         })
         .collect();
@@ -2335,17 +2359,18 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
     .await
     .unwrap()
     .unwrap();
-    let calls = planner.calls.lock().unwrap();
-    assert_eq!(calls.len(), 5);
-    let repairs: Vec<serde_json::Value> = calls
-        .iter()
-        .map(|s| serde_json::from_str(s).unwrap())
-        .filter(|v: &serde_json::Value| v.get("protocol_correction").is_some())
-        .collect();
-    assert_eq!(repairs.len(), 1);
-    assert_eq!(repairs[0]["phase"], "drama_interaction");
-    assert!(repairs[0]["drama"].get("catalog").is_none());
-    drop(calls);
+    {
+        let calls = planner.calls.lock().unwrap();
+        assert_eq!(calls.len(), 5);
+        let repairs: Vec<serde_json::Value> = calls
+            .iter()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .filter(|v: &serde_json::Value| v.get("protocol_correction").is_some())
+            .collect();
+        assert_eq!(repairs.len(), 1);
+        assert_eq!(repairs[0]["phase"], "drama_interaction");
+        assert!(repairs[0]["drama"].get("catalog").is_none());
+    }
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
         .await
@@ -2379,7 +2404,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
         ..Default::default()
     };
     let writer = FakeWriter::successful(1);
-    let writes = writer.writes.clone();
+    let received_inputs = writer.writes.clone();
     let runtime = Orchestrator::new(
         storage.clone(),
         writer,
@@ -2394,7 +2419,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
             .is_err()
     );
     assert_eq!(storage.world_state(&session).await.unwrap(), before);
-    assert!(writes.lock().unwrap().is_empty());
+    assert!(received_inputs.lock().unwrap().is_empty());
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
         .await
@@ -2589,6 +2614,94 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
     }
 }
 
+#[tokio::test]
+async fn persona_override_routes_only_persona_and_its_repairs() {
+    let (_dir, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let ready = Arc::new(Barrier::new(4));
+    let interaction = EndpointClient {
+        model: Some("interaction-model"),
+        ready: Some(ready.clone()),
+        ..Default::default()
+    };
+    let assessment = EndpointClient {
+        model: Some("assessment-model"),
+        ready: Some(ready.clone()),
+        ..Default::default()
+    };
+    let persona = EndpointClient {
+        model: Some("persona-model"),
+        ready: Some(ready),
+        invalid_component: Some("drama_persona"),
+        ..Default::default()
+    };
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        endpoint_prompts(),
+    )
+    .with_planner(Arc::new(interaction.clone()))
+    .with_drama_assessment(Arc::new(assessment.clone()))
+    .with_persona(Arc::new(persona.clone()));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        runtime.run_turn(&session.id, "继续", Some("persona-routing")),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let phases = |client: &EndpointClient| -> Vec<serde_json::Value> {
+        client
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| serde_json::from_str::<serde_json::Value>(call).unwrap())
+            .collect()
+    };
+    let calls = phases(&interaction);
+    assert_eq!(calls.len(), 2);
+    assert!(
+        calls
+            .iter()
+            .all(|call| matches!(call["phase"].as_str(), Some("update" | "drama_interaction")))
+    );
+    let calls = phases(&assessment);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["phase"], "drama_events");
+    let calls = phases(&persona);
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|call| call["phase"] == "drama_persona"));
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.get("protocol_correction").is_some())
+    );
+    let stages = storage
+        .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
+        .await
+        .unwrap();
+    for stage in stages.iter().filter(|s| {
+        matches!(
+            s.stage.as_str(),
+            "drama_persona" | "drama_events" | "drama_persona_repair"
+        )
+    }) {
+        assert_eq!(
+            stage.model,
+            if stage.stage == "drama_events" {
+                "assessment-model"
+            } else {
+                "persona-model"
+            }
+        );
+    }
+}
+
 /// Semantic recognition is stubbed here; production classification uses the audit model.
 struct VoiceCorrector {
     inner: FakeCorrector,
@@ -2605,11 +2718,10 @@ impl CorrectorClient for VoiceCorrector {
         history: &str,
         shared: &str,
         input: &str,
-        key: &str,
     ) -> Result<CorrectorOutput<AuditResult>> {
         let mut output = self
             .inner
-            .audit_scoped(scope.clone(), prefix, history, shared, input, key)
+            .audit_scoped(scope.clone(), prefix, history, shared, input)
             .await?;
         if scope.lane.starts_with("audit:stable_character") {
             self.stable_scopes.lock().unwrap().push(scope);
@@ -2648,10 +2760,9 @@ impl CorrectorClient for VoiceCorrector {
         history: &str,
         shared: &str,
         input: &str,
-        key: &str,
     ) -> Result<CorrectorOutput<VerificationResult>> {
         self.inner
-            .verify_scoped(scope, prefix, history, shared, input, key)
+            .verify_scoped(scope, prefix, history, shared, input)
             .await
     }
 }
@@ -2667,6 +2778,7 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
     let production = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     assert!(production.writer.expression_styles.is_none());
     config.corrector = production.corrector;
+    config.corrector.balance = None;
     // Force the second draw to reject without relying on a random session ID.
     config
         .corrector
@@ -2764,6 +2876,7 @@ async fn missing_voice_assessment_does_not_commit_candidate() {
     config.corrector = PromptConfig::load(std::path::Path::new("prompts.toml"))
         .unwrap()
         .corrector;
+    config.corrector.balance = None;
     let runtime = Orchestrator::new(
         storage.clone(),
         FakeWriter::new(vec![Ok(draft(1, "香草：机能停止。"))]),
@@ -2817,6 +2930,7 @@ impl nekos::llm::StructuredClient for CouplingClient {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // One end-to-end strong/weak coupling transition.
 async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_turn() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (_dir, storage) = database().await;
@@ -2891,10 +3005,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     assert!(state.strongly_coupled());
     assert!(state.pending_allocation.is_none());
     assert!(!state.history.is_empty());
-    for direction in [state.main.as_ref(), state.parallel.as_ref()]
-        .into_iter()
-        .flatten()
-    {
+    for direction in &state.directions {
         for selection in &direction.episode.selections {
             assert!(allowed.contains(&selection.facet.id));
             assert_eq!(
@@ -2951,4 +3062,225 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
             .iter()
             .any(|c| c["phase"] == "setups")
     );
+}
+
+#[tokio::test]
+async fn preparations_are_not_persisted_without_client_identity() {
+    struct UncachedEndpoint(EndpointClient);
+    impl nekos::llm::StructuredClient for UncachedEndpoint {
+        fn model_name(&self) -> &'static str {
+            "uncached-fixture"
+        }
+        fn backend_name(&self) -> &'static str {
+            "fixture"
+        }
+        fn complete<'a>(
+            &'a self,
+            request: &'a nekos::llm::StructuredRequest,
+        ) -> std::pin::Pin<
+            Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>,
+        > {
+            self.0.complete(request)
+        }
+    }
+    let (directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let client = Arc::new(UncachedEndpoint(EndpointClient::default()));
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
+        FakeCorrector::passing(1),
+        endpoint_prompts(),
+    )
+    .with_planner(client.clone());
+    assert!(
+        runtime
+            .run_turn(&session.id, "", Some("failed"))
+            .await
+            .is_err()
+    );
+    let runtime = Orchestrator::new(
+        storage,
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        endpoint_prompts(),
+    )
+    .with_planner(client.clone());
+    runtime
+        .run_turn(&session.id, "", Some("retry"))
+        .await
+        .unwrap();
+    assert_eq!(client.0.calls.lock().unwrap().len(), 8);
+    let db =
+        tokio_rusqlite::rusqlite::Connection::open(directory.path().join("world.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row::<i64, _, _>("SELECT count(*) FROM activity_planner_steps", [], |r| r
+            .get(0))
+            .unwrap(),
+        0
+    );
+}
+
+/// Lane-aware corrector for the balance flow: every specialist passes, recognition labels
+/// "最可爱" as Vanilla's fondness and "快走" as dispatch, and the gate always lands.
+#[derive(Clone, Default)]
+struct BalanceCorrector {
+    lanes: Arc<Mutex<Vec<String>>>,
+    verifications: Arc<Mutex<Vec<String>>>,
+}
+impl CorrectorClient for BalanceCorrector {
+    fn model_name(&self) -> &'static str {
+        "balance-test-corrector"
+    }
+    async fn audit_scoped(
+        &self,
+        scope: CorrectorScope,
+        _: &str,
+        _: &str,
+        shared: &str,
+        input: &str,
+    ) -> Result<CorrectorOutput<AuditResult>> {
+        self.lanes.lock().unwrap().push(scope.lane.clone());
+        let mut result = AuditResult {
+            requires_revision: false,
+            review: "通过。".into(),
+            elapsed_minutes: Some(2),
+            voice_style: None,
+            balance: None,
+        };
+        if scope.lane.starts_with("audit:balance_gate") {
+            result.requires_revision = true;
+        } else if scope.lane.starts_with("audit:balance") {
+            let data = [input, shared]
+                .into_iter()
+                .find_map(|t| t.rsplit_once(nekos::balance::INPUT_MARKER))
+                .unwrap()
+                .1;
+            let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
+            result.balance = Some(nekos::balance::Recognition {
+                items: items
+                    .iter()
+                    .map(|i| {
+                        let line = i["line"].as_str().unwrap();
+                        nekos::balance::RecognizedItem {
+                            id: i["id"].as_str().unwrap().into(),
+                            categories: if line.contains("快走") {
+                                vec!["dispatch".into()]
+                            } else {
+                                vec![]
+                            },
+                            relations: if line.contains("最可爱") {
+                                vec!["vanilla_chocola_fond".into()]
+                            } else {
+                                vec![]
+                            },
+                        }
+                    })
+                    .collect(),
+            });
+        }
+        Ok(output(result))
+    }
+    async fn verify_scoped(
+        &self,
+        _: CorrectorScope,
+        _: &str,
+        _: &str,
+        _: &str,
+        input: &str,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        self.verifications.lock().unwrap().push(input.to_owned());
+        Ok(output(VerificationResult {
+            passed: true,
+            review: "通过。".into(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn balance_signs_absent_relations_and_softly_suppresses_frequent_categories() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let mut config = prompts();
+    let mut balance = nekos::balance::Config::load(
+        std::path::Path::new("."),
+        &nekos::balance::RawConfig {
+            catalog_file: "prompts/balance.json".into(),
+            min_window: 1,
+            rejection_step: 1.0,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .unwrap();
+    // Certain draws: the sign after two shared turns without fondness, rejection at one
+    // earlier dispatch.
+    let fond = &mut balance.catalog.relations[0];
+    (fond.min_absent, fond.supplement_step, fond.cap) = (2, 1.0, 1.0);
+    for category in &mut balance.catalog.categories {
+        category.limit = 0;
+    }
+    let version = balance.version.clone();
+    config.corrector.balance = Some(balance);
+    let writer = FakeWriter::new(vec![
+        Ok(draft(
+            1,
+            "香草：今天天气好。\n巧克力：是呀。\n红豆：大家快走。",
+        )),
+        Ok(draft(1, "香草：嗯。\n巧克力：好。")),
+        Ok(draft(1, "香草：嗯。\n巧克力：好。")),
+        Ok(draft(
+            1,
+            "香草：巧克力最可爱。\n巧克力：嘿嘿。\n红豆：大家快走。",
+        )),
+        Ok(draft(
+            1,
+            "香草：巧克力最可爱。\n巧克力：嘿嘿。\n红豆：*先往门口走去*我去开门。",
+        )),
+    ]);
+    let writes = writer.writes.clone();
+    let corrector = BalanceCorrector::default();
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config);
+    for i in 0..3 {
+        runtime
+            .run_turn(&session.id, "继续", Some(&format!("balance-{i}")))
+            .await
+            .unwrap();
+    }
+    let history = storage.history(&session.id).await.unwrap();
+    let ids: Vec<String> = history.iter().map(|t| t.id.clone()).collect();
+    let cached = storage.balance_labels(&version, &ids).await.unwrap();
+    // Unrevised turns cache the recognized candidate; the revised third turn waits for backfill.
+    assert_eq!(cached.len(), 2);
+    assert_eq!(cached[&ids[0]][2].categories, vec!["dispatch"]);
+    let lanes = corrector.lanes.lock().unwrap().clone();
+    assert_eq!(
+        lanes
+            .iter()
+            .filter(|l| l.starts_with("audit:balance_gate"))
+            .count(),
+        1
+    );
+    let writes = writes.lock().unwrap().clone();
+    assert_eq!(writes.len(), 5);
+    assert!(!writes[2].contains("本轮人物立场签"));
+    assert!(writes[3].contains("本轮人物立场签") && writes[3].contains("香草偏心巧克力"));
+    // The revision keeps the sign and carries the soft dispatch repair with its evidence.
+    assert!(writes[4].contains("本轮人物立场签"));
+    assert!(writes[4].contains("balance_frequency") && writes[4].contains("红豆：大家快走。"));
+    let verifications = corrector.verifications.lock().unwrap().clone();
+    assert_eq!(verifications.len(), 1);
+    assert!(verifications[0].contains("本轮没有一致性修复要求"));
+    assert!(verifications[0].contains("软约束"));
+    assert!(!verifications[0].contains("runtime 本轮限制人物承担叙事调度"));
+    let narrative = storage.transcript(&session.id).await.unwrap()[2]
+        .narrative
+        .clone();
+    assert!(narrative.contains("我去开门"));
 }

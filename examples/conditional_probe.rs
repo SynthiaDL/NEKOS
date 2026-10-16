@@ -39,7 +39,7 @@ async fn main() -> nekos::Result<()> {
     ));
     let candidate: Value = serde_json::from_str(rows[0]["output"].as_str().unwrap())?;
     let schema = json!({"type":"object","properties":{"requires_revision":{"type":"boolean"},"review":{"type":"string"}},"required":["requires_revision","review"],"additionalProperties":false});
-    let request = StructuredRequest {
+    let request = StructuredRequest { logical_context: None,
         name: "conditional_performance_probe".into(),
         instructions: p.corrector.instructions.replace("{{PLAYER_CHARACTER}}", "嘉祥"),
         developer_instructions: audit.question.replace("{{PLAYER_CHARACTER}}", "嘉祥"),

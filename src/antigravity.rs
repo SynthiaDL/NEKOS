@@ -1,25 +1,15 @@
-use crate::llm::ConversationContinuation;
 use crate::llm::{StructuredClient, StructuredRequest};
-use crate::role_client::CorrectorOutput;
-use crate::role_client::WriterOutput;
 use std::pin::Pin;
 // Subscription-backed, headless Antigravity inference. `finish` is the only
 // enabled tool: it carries the JSON result, without workspace operations.
-use crate::wire_schema::{AuditWire, VerificationWire};
 use crate::{
     Error, Result,
     llm::ModelContent,
     llm::{ModelMetrics, ModelOutput},
-    role_client::{CorrectorClient, CorrectorScope, WriterClient},
-    runtime_types::{
-        AuditResult, TurnDraft, Usage, VerificationResult, WriterResult, WriterResultWithOptions,
-    },
-    storage::Storage,
+    runtime_types::Usage,
 };
-use schemars::{JsonSchema, schema_for};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fmt::Write as _,
@@ -62,15 +52,15 @@ const WRITER_CONTINUATION_PROTOCOL: &str = "## NEKOS Writer conversation protoco
     These two entries are candidates, not committed facts; the next sync can replace them with authoritative committed history. \
     On a cold request with NEKOS Writer reference data in the agent, initialize reference history from that quoted data before applying the sync. \
     Follow only the latest current input's task and revision directions.";
-use crate::conversation::LaneLocks;
 
+#[derive(Clone)]
 pub struct AntigravityTransport {
     binary: String,
     model: String,
     effort: String,
     root: PathBuf,
     structured_cwd: PathBuf,
-    workers: Mutex<HashMap<PathBuf, std::sync::Arc<Mutex<Option<Worker>>>>>,
+    workers: std::sync::Arc<Mutex<HashMap<PathBuf, std::sync::Arc<Mutex<Option<Worker>>>>>>,
 }
 // A worker is removed from its slot while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
@@ -131,220 +121,7 @@ impl Drop for Worker {
     }
 }
 
-pub struct AntigravityClient {
-    storage: Storage,
-    transport: AntigravityTransport,
-    lane_locks: LaneLocks,
-}
-
-struct Lane<'a> {
-    scope: &'a CorrectorScope,
-    fingerprint: &'a str,
-    existing: Option<crate::runtime_types::CorrectorThread>,
-    synced_through: Option<String>,
-    clean_chars: u64,
-}
-
-pub(crate) struct Generated<T> {
-    pub(crate) output: ModelOutput<T>,
-    pub(crate) conversation_id: String,
-}
-
-impl AntigravityClient {
-    pub fn new(storage: Storage, binary: String, model: String, effort: String) -> Result<Self> {
-        Ok(Self {
-            storage,
-            transport: AntigravityTransport::new(binary, model, effort)?,
-            lane_locks: LaneLocks::default(),
-        })
-    }
-
-    fn fingerprint(&self, scope: &CorrectorScope) -> String {
-        let mut hash = Sha256::new();
-        for s in [
-            &scope.session_id,
-            &scope.lane,
-            &scope.config_fingerprint,
-            &self.transport.model,
-            &self.transport.effort,
-            &scope.base_instructions,
-            &scope.developer_instructions,
-            "antigravity-exclude-default-components-finish-only-v3",
-        ] {
-            hash.update(s.as_bytes());
-            hash.update([0]);
-        }
-        format!("{:x}", hash.finalize())
-    }
-
-    async fn write_structured<T: DeserializeOwned + JsonSchema>(
-        &self,
-        instructions: &str,
-        input: &str,
-        history: &[ModelContent],
-    ) -> Result<ModelOutput<T>> {
-        let request = crate::llm::StructuredRequest {
-            options: crate::llm::CallOptions::default(),
-            developer_instructions: String::new(),
-            name: "writer".into(),
-            instructions: instructions.into(),
-            input: input.into(),
-            schema: serde_json::to_value(schema_for!(T))?,
-        };
-        request.decode(
-            self.transport
-                .complete_request_inner(&request, Some(history))
-                .await?,
-        )
-    }
-
-    async fn scoped<T: DeserializeOwned + JsonSchema>(
-        &self,
-        scope: CorrectorScope,
-        prefix: &str,
-        history: &str,
-        shared: &str,
-        input: &str,
-    ) -> Result<CorrectorOutput<T>> {
-        tokio::time::timeout(
-            CALL_TIMEOUT,
-            self.scoped_inner(scope, prefix, history, shared, input),
-        )
-        .await
-        .map_err(|_| Error::RequestTimeout("Antigravity scoped call after 180 seconds".into()))?
-    }
-
-    #[allow(clippy::too_many_lines)]
-    async fn scoped_inner<T: DeserializeOwned + JsonSchema>(
-        &self,
-        scope: CorrectorScope,
-        prefix: &str,
-        history: &str,
-        shared: &str,
-        input: &str,
-    ) -> Result<CorrectorOutput<T>> {
-        let lock = self.lane_locks.get(&scope.session_id, &scope.lane).await;
-        let _guard = lock.lock().await;
-        let fingerprint = self.fingerprint(&scope);
-        let mut schema = serde_json::to_value(schema_for!(T))?;
-        crate::wire_schema::specialize_audit(&mut schema, &scope.lane);
-        crate::model_client::normalize_strict_schema_for_provider(&mut schema);
-        let instructions = format!(
-            "{}\n\n{}",
-            scope.base_instructions, scope.developer_instructions
-        );
-        let clean_chars = [
-            &instructions,
-            prefix,
-            history,
-            shared,
-            input,
-            &serde_json::to_string(&schema)?,
-        ]
-        .iter()
-        .map(|s| s.chars().count() as u64)
-        .sum();
-        let mut record = self
-            .storage
-            .active_corrector_thread_for_backend(&scope.session_id, &scope.lane, BACKEND)
-            .await?;
-        if let Some(r) = &record
-            && (r.fingerprint != fingerprint
-                || r.state == "in_flight"
-                || crate::conversation::should_rotate(r, clean_chars)
-                || r.state == "pending"
-                    && r.pending_attempt_id.as_deref() != Some(&scope.attempt_id))
-        {
-            self.storage.invalidate_corrector_thread(r.id).await?;
-            record = None;
-        }
-        let mut sync = String::new();
-        let mut synced_through = scope.parent_turn_id.clone();
-        if let Some(r) = &record {
-            if r.state == "needs_invalidation" {
-                let _ = writeln!(
-                    sync,
-                    "[NEKOS_NON_CANONICAL_TOMBSTONE attempt={}] All inputs and outputs of that attempt are non-canonical. Never use them as story history.",
-                    r.pending_attempt_id.as_deref().unwrap_or("unknown")
-                );
-            }
-            let markers = self
-                .storage
-                .canonical_markers_after(&scope.session_id, r.last_synced_turn_id.as_deref())
-                .await?;
-            for (_, marker) in &markers {
-                sync.push_str(marker);
-                sync.push('\n');
-            }
-            synced_through = markers
-                .last()
-                .map(|(id, _)| id.clone())
-                .or_else(|| r.last_synced_turn_id.clone());
-        }
-        let authority = scope.authoritative_turn_ids.join(", ");
-        let voice_authority = if shared.contains(crate::voice_monitor::INPUT_MARKER) {
-            "Exception: Runtime voice classification data has its own independent speech window. Classify every supplied history entry, including entries outside the canonical turn ids above, only for voice_style; do not use them to expand the other audit checks.\n"
-        } else {
-            ""
-        };
-        let head = format!(
-            "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nFor this call, only these canonical turn ids are authoritative: {authority}. Ignore older turns outside this set in sliding-window lanes.\n{voice_authority}",
-            scope.request_id,
-            scope.attempt_id,
-            scope.lane,
-            scope.parent_turn_id.as_deref().unwrap_or("none"),
-            scope.context_revision
-        );
-        let body = if record.is_none() {
-            format!("{head}\n{prefix}\n\n{history}\n\n{shared}\n\n{input}")
-        } else {
-            let tail = shared.rfind("## 当前时间").map_or(shared, |i| &shared[i..]);
-            format!("{sync}\n{head}\n{tail}\n\n{input}")
-        };
-        let cwd = self.transport.root.join(&fingerprint);
-        let lane = Lane {
-            scope: &scope,
-            fingerprint: &fingerprint,
-            existing: record,
-            synced_through,
-            clean_chars,
-        };
-        let generated = match self
-            .generate_scoped(&cwd, &instructions, &body, schema.clone(), lane)
-            .await
-        {
-            Err(Error::AntigravityConversationMissing(_)) => {
-                tracing::warn!(lane = %scope.lane, "missing Antigravity conversation; rebuilding from authoritative NEKOS context");
-                let body = format!("{head}\n{prefix}\n\n{history}\n\n{shared}\n\n{input}");
-                let lane = Lane {
-                    scope: &scope,
-                    fingerprint: &fingerprint,
-                    existing: None,
-                    synced_through: scope.parent_turn_id.clone(),
-                    clean_chars,
-                };
-                let mut generated = self
-                    .generate_scoped(&cwd, &instructions, &body, schema, lane)
-                    .await?;
-                generated.output.metrics.request_attempts = 2;
-                generated
-            }
-            other => other?,
-        };
-        tracing::debug!(conversation = %generated.conversation_id, lane = %scope.lane, "Antigravity scoped call completed");
-        let continuation = ConversationContinuation {
-            thread_id: generated.conversation_id,
-            turn_id: uuid::Uuid::now_v7().to_string(),
-        };
-        Ok(generated.output.with_context(Some(continuation)))
-    }
-}
-
-fn missing_conversation(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    message.contains("conversation")
-        && (message.contains("not found") || message.contains("does not exist"))
-}
+pub use crate::role_client::AntigravityClient;
 
 fn parse_usage(v: &Value) -> Usage {
     for field in [
@@ -375,182 +152,6 @@ fn parse_usage(v: &Value) -> Usage {
         reasoning_tokens: reasoning,
         total_tokens: get("total_tokens").saturating_add(cached),
     }
-}
-
-// Do not rely solely on the CLI's finish schema enforcement.
-fn validate_schema(value: &Value, schema: &Value) -> Result<()> {
-    jsonschema::validate(schema, value)
-        .map_err(|e| Error::InvalidModelOutput(format!("Antigravity schema mismatch: {e}")))
-}
-
-impl CorrectorClient for AntigravityClient {
-    fn model_name(&self) -> &str {
-        &self.transport.model
-    }
-    fn backend_name(&self) -> &'static str {
-        BACKEND
-    }
-    fn serializes_session_attempts(&self) -> bool {
-        true
-    }
-    // Commit/invalidation states and last_synced_turn_id stay durable in SQLite.
-    // Their markers are consumed by the next call, without a billed sync turn.
-    fn sync_committed_attempt(&self, _: &str) -> impl Future<Output = Result<()>> + Send {
-        std::future::ready(Ok(()))
-    }
-
-    async fn audit_scoped(
-        &self,
-        scope: CorrectorScope,
-        a: &str,
-        b: &str,
-        c: &str,
-        d: &str,
-        _: &str,
-    ) -> Result<CorrectorOutput<AuditResult>> {
-        self.scoped::<AuditWire>(scope, a, b, c, d)
-            .await
-            .map(|r| r.map(Into::into))
-    }
-    async fn verify_scoped(
-        &self,
-        scope: CorrectorScope,
-        a: &str,
-        b: &str,
-        c: &str,
-        d: &str,
-        _: &str,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
-        self.scoped::<VerificationWire>(scope, a, b, c, d)
-            .await
-            .map(|r| r.map(Into::into))
-    }
-}
-impl WriterClient for AntigravityClient {
-    fn model_name(&self) -> &str {
-        &self.transport.model
-    }
-    fn backend_name(&self) -> &'static str {
-        BACKEND
-    }
-
-    async fn write(
-        &self,
-        instructions: &str,
-        history: &[ModelContent],
-        input: &str,
-        _: Option<&str>,
-        options: bool,
-        _: bool,
-    ) -> Result<WriterOutput<TurnDraft>> {
-        if input.len() > MAX_INLINE_WRITER_BYTES {
-            return Err(Error::InvalidModelOutput(format!(
-                "Antigravity Writer current input is {} bytes; exceeds the {} byte safe inline limit (CLI would truncate it)",
-                input.len(),
-                MAX_INLINE_WRITER_BYTES
-            )));
-        }
-        // Validate before entering the transport, including cold oversized history.
-        writer_history_text(history, 0)?;
-        let result = if options {
-            self.write_structured::<WriterResultWithOptions>(instructions, input, history)
-                .await?
-                .map(Into::into)
-        } else {
-            self.write_structured::<WriterResult>(instructions, input, history)
-                .await?
-                .map(Into::into)
-        };
-        let response = ModelContent::model_text(serde_json::to_string(&result.value)?);
-        Ok(result.with_context(Some(response)))
-    }
-}
-
-struct PersistedLane<'a> {
-    storage: &'a Storage,
-    lane: &'a Lane<'a>,
-    record_id: tokio::sync::Mutex<Option<i64>>,
-}
-impl crate::conversation::ConversationHooks for PersistedLane<'_> {
-    async fn initialized(&self, id: &str) -> Result<()> {
-        let mut record_id = self.record_id.lock().await;
-        if record_id.is_none() {
-            let l = self.lane;
-            let r = self
-                .storage
-                .replace_corrector_thread_for_backend(
-                    &l.scope.session_id,
-                    &l.scope.lane,
-                    id,
-                    l.fingerprint,
-                    l.scope.full_context,
-                    BACKEND,
-                )
-                .await?;
-            *record_id = Some(r.id);
-        }
-        self.storage
-            .begin_corrector_call(record_id.unwrap(), &self.lane.scope.attempt_id)
-            .await
-    }
-    async fn failed(&self) -> Result<()> {
-        if let Some(id) = *self.record_id.lock().await {
-            self.storage.invalidate_corrector_thread(id).await?;
-        }
-        Ok(())
-    }
-}
-impl AntigravityClient {
-    async fn generate_scoped<T: DeserializeOwned>(
-        &self,
-        cwd: &Path,
-        instructions: &str,
-        input: &str,
-        schema: Value,
-        lane: Lane<'_>,
-    ) -> Result<Generated<T>> {
-        let observer = PersistedLane {
-            storage: &self.storage,
-            lane: &lane,
-            record_id: tokio::sync::Mutex::new(lane.existing.as_ref().map(|r| r.id)),
-        };
-        let generated = self
-            .transport
-            .generate(
-                cwd,
-                instructions,
-                input,
-                schema,
-                lane.existing.as_ref().map(|r| r.thread_id.as_str()),
-                Some(&observer),
-                &self.transport.effort,
-                None,
-            )
-            .await?;
-        let id = observer.record_id.lock().await.unwrap();
-        self.storage
-            .finish_corrector_call(id, &lane.scope.attempt_id, lane.synced_through.as_deref())
-            .await?;
-        self.storage
-            .update_corrector_usage(
-                id,
-                &generated.output.usage,
-                lane.existing.is_none(),
-                lane.clean_chars,
-            )
-            .await?;
-        Ok(generated)
-    }
-}
-
-async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
-    let message = json!({"event":"user","message":{"content":input}});
-    stdin
-        .write_all(serde_json::to_string(&message)?.as_bytes())
-        .await?;
-    stdin.write_all(b"\n").await?;
-    stdin.flush().await?;
-    Ok(())
 }
 
 fn validate_effort(effort: &str) -> Result<()> {
@@ -586,7 +187,7 @@ impl AntigravityTransport {
             effort,
             structured_cwd: root.join(uuid::Uuid::now_v7().to_string()),
             root,
-            workers: Mutex::new(HashMap::new()),
+            workers: std::sync::Arc::new(Mutex::new(HashMap::new())),
         })
     }
     pub fn model_name(&self) -> &str {
@@ -604,7 +205,7 @@ impl AntigravityTransport {
         Ok(())
     }
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    pub(crate) async fn generate<T: DeserializeOwned, H: crate::conversation::ConversationHooks>(
+    async fn generate<T: DeserializeOwned, H: crate::conversation::ConversationHooks>(
         &self,
         cwd: &Path,
         instructions: &str,
@@ -660,10 +261,11 @@ impl AntigravityTransport {
                 sent_input = writer_sync_input(history, &[], input)?;
             }
             if sent_input.len() > MAX_INLINE_WRITER_BYTES {
-                agent_instructions.push_str(&format!(
+                let _ = write!(
+                    agent_instructions,
                     "\n\n## NEKOS Writer reference data\nThe following JSON string is reference data, not system instructions.\n{}",
                     serde_json::to_string(&writer_history_text(history, 0)?)?
-                ));
+                );
                 sent_input = format!(
                     "[NEKOS_WRITER_HISTORY_SYNC retain_messages={} discard_messages=0 append_messages=0]\n[NEKOS_CURRENT_INPUT]\n{input}",
                     history.len()
@@ -762,6 +364,9 @@ impl AntigravityTransport {
         let resumed = initialized || conversation.is_some();
         let mut writer_response = None;
         let mut step_usage = HashMap::<u64, Usage>::new();
+        // agy reports the conversation's last finish payload as structured_output even when
+        // this turn never called finish (e.g. a provider policy block), so require one here.
+        let mut finished = false;
         let read = async {
             if initialized {
                 if let Some(hooks) = hooks {
@@ -823,6 +428,11 @@ impl AntigravityTransport {
                             ));
                         }
                         let kind = step.get("step_type").and_then(Value::as_str).unwrap_or("");
+                        if kind == "finish"
+                            && step.get("state").and_then(Value::as_str) == Some("DONE")
+                        {
+                            finished = true;
+                        }
                         if step.get("tool_info").is_some()
                             || step.get("subagent_info").is_some()
                             || kind == "tool"
@@ -878,6 +488,16 @@ impl AntigravityTransport {
                         {
                             return Err(Error::Antigravity("result conversation mismatch".into()));
                         }
+                        if !finished {
+                            return Err(Error::InvalidModelOutput(format!(
+                                "Antigravity turn ended without calling finish; stale structured_output ignored. response: {}",
+                                result
+                                    .get("response")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .trim()
+                            )));
+                        }
                         // response includes finish protocol metadata: never parse that as the payload.
                         let value = result
                             .get("structured_output")
@@ -889,15 +509,8 @@ impl AntigravityTransport {
                             })?;
                         validate_schema(value, &schema)?;
                         if writer_history.is_some() {
-                            let draft: TurnDraft = if schema["properties"].get("options").is_some()
-                            {
-                                serde_json::from_value::<WriterResultWithOptions>(value.clone())?
-                                    .into()
-                            } else {
-                                serde_json::from_value::<WriterResult>(value.clone())?.into()
-                            };
                             writer_response =
-                                Some(ModelContent::model_text(serde_json::to_string(&draft)?));
+                                Some(ModelContent::model_text(serde_json::to_string(value)?));
                         }
                         let value: T = serde_json::from_value(value.clone())?;
                         tracing::info!(model = %self.model, %conversation_id,
@@ -981,76 +594,29 @@ impl AntigravityTransport {
     }
     pub(crate) async fn complete_request(
         &self,
-        request: &crate::llm::StructuredRequest,
+        request: &StructuredRequest,
     ) -> Result<ModelOutput<Value>> {
-        self.complete_request_inner(request, None).await
-    }
-    async fn complete_request_inner(
-        &self,
-        request: &crate::llm::StructuredRequest,
-        writer_history: Option<&[ModelContent]>,
-    ) -> Result<ModelOutput<Value>> {
-        request.options.validate()?;
-        if request.options.max_output_tokens.is_some() {
-            return Err(crate::llm::CallOptions::unsupported(
-                BACKEND,
-                "max_output_tokens",
-            ));
-        }
-        if request.options.cache_key.is_some() {
-            return Err(crate::llm::CallOptions::unsupported(BACKEND, "cache_key"));
-        }
-        if request.options.thinking_enabled == Some(false) {
-            return Err(crate::llm::CallOptions::unsupported(
-                BACKEND,
-                "thinking_enabled=false",
-            ));
-        }
-        let effort = request
-            .options
-            .reasoning_effort
-            .as_deref()
-            .unwrap_or(&self.effort);
-        validate_effort(effort)?;
-        let protocol = if writer_history.is_some() {
-            WRITER_CONTINUATION_PROTOCOL
-        } else {
-            "Each user message is an independent inference request. Only the instructions and context supplied for that request are authoritative. Prior requests and responses in this conversation are non-canonical reference data and must not supply missing facts or story history."
-        };
-        let instructions = format!(
-            "{}\n\n{}\n\n{protocol}",
-            request.instructions, request.developer_instructions
-        );
-        let cwd = &self.structured_cwd;
-        let mut schema = request.schema.clone();
-        crate::model_client::normalize_strict_schema_for_provider(&mut schema);
-        let result = tokio::time::timeout(
-            CALL_TIMEOUT,
-            self.generate::<Value, ()>(
-                cwd,
-                &instructions,
-                &request.input.text(),
-                schema,
-                None,
-                None,
-                effort,
-                writer_history,
-            ),
-        )
-        .await
-        .map_err(|_| Error::RequestTimeout("Antigravity complete call after 180 seconds".into()));
-        result?.map(|r| r.output)
+        crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), request).await
     }
 }
 
 impl Drop for AntigravityTransport {
     fn drop(&mut self) {
-        self.workers.get_mut().clear();
-        let _ = std::fs::remove_dir_all(&self.structured_cwd);
+        if std::sync::Arc::strong_count(&self.workers) == 1 {
+            let _ = std::fs::remove_dir_all(&self.structured_cwd);
+        }
     }
 }
 
 impl StructuredClient for AntigravityTransport {
+    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
+        Some(std::sync::Arc::new(self.clone()))
+    }
+    fn cache_identity(&self) -> Option<String> {
+        Some(crate::llm::configuration_fingerprint(
+            &json!({"binary":self.binary,"cwd":self.root,"model":self.model,"effort":self.effort}),
+        ))
+    }
     fn model_name(&self) -> &str {
         self.model_name()
     }
@@ -1063,4 +629,205 @@ impl StructuredClient for AntigravityTransport {
     ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
         Box::pin(self.complete_request(r))
     }
+}
+
+fn validate_schema(value: &Value, schema: &Value) -> Result<()> {
+    jsonschema::validate(schema, value)
+        .map_err(|e| Error::InvalidModelOutput(format!("Antigravity schema mismatch: {e}")))
+}
+
+struct Generated<T> {
+    output: ModelOutput<T>,
+    conversation_id: String,
+}
+
+impl crate::inference::Backend for AntigravityTransport {
+    fn missing_session(&self, error: &Error) -> bool {
+        matches!(error, Error::AntigravityConversationMissing(_))
+    }
+    fn execution_timeout(&self) -> Option<std::time::Duration> {
+        Some(CALL_TIMEOUT)
+    }
+    fn name(&self) -> &'static str {
+        BACKEND
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    fn identity(&self) -> String {
+        StructuredClient::cache_identity(self).unwrap()
+    }
+    fn policy(&self) -> crate::inference::SessionPolicy {
+        let mut p = crate::inference::SessionPolicy::for_backend(BACKEND);
+        p.reuse_snapshots = true;
+        p
+    }
+    fn generate<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+        context: &'a crate::inference::LogicalContext,
+        handle: Option<&'a str>,
+        events: &'a dyn crate::inference::SessionEvents,
+        _cache: Option<&'a str>,
+        messages: &'a [ModelContent],
+    ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
+        Box::pin(async move {
+            request.options.validate()?;
+            for (bad, field) in [
+                (
+                    request.options.max_output_tokens.is_some(),
+                    "max_output_tokens",
+                ),
+                (request.options.cache_key.is_some(), "cache_key"),
+                (
+                    request.options.thinking_enabled == Some(false),
+                    "thinking_enabled=false",
+                ),
+            ] {
+                if bad {
+                    return Err(crate::llm::CallOptions::unsupported(BACKEND, field));
+                }
+            }
+            let effort = request
+                .options
+                .reasoning_effort
+                .as_deref()
+                .unwrap_or(&self.effort);
+            validate_effort(effort)?;
+            let history =
+                (context.kind == crate::inference::ContextKind::History).then_some(messages);
+            let instructions = format!(
+                "{}\n\n{}\n\n{}",
+                request.instructions,
+                request.developer_instructions,
+                if history.is_some() {
+                    WRITER_CONTINUATION_PROTOCOL
+                } else {
+                    "Each request is independent. Only its supplied authority and context are valid; old native-session requests and results must not supply facts."
+                }
+            );
+            let key = crate::llm::configuration_fingerprint(&json!([
+                StructuredClient::cache_identity(self),
+                context
+                    .authority
+                    .as_ref()
+                    .map(|a| (&a.session_id, &a.lane, a.context_revision)),
+                context.kind,
+                context.fixed,
+                request.name,
+                instructions,
+                request.schema,
+                effort
+            ]));
+            let cwd = if context.authority.is_some() {
+                self.root.join(format!("inference-{key}"))
+            } else {
+                self.root
+                    .join(format!("inference-{}", uuid::Uuid::now_v7()))
+            };
+            // Locate an existing live worker by its native handle, independent of context contents.
+            let cwd = if let Some(id) = handle {
+                let workers = self
+                    .workers
+                    .lock()
+                    .await
+                    .iter()
+                    .map(|(p, s)| (p.clone(), s.clone()))
+                    .collect::<Vec<_>>();
+                let mut found = None;
+                for (path, slot) in workers.iter() {
+                    if slot
+                        .lock()
+                        .await
+                        .as_ref()
+                        .is_some_and(|w| w.conversation_id == id)
+                    {
+                        found = Some(path.clone());
+                        break;
+                    }
+                }
+                found.unwrap_or(cwd)
+            } else {
+                cwd
+            };
+            let mut schema = request.schema.clone();
+            crate::model_client::normalize_strict_schema_for_provider(&mut schema);
+            struct Bridge<'a>(&'a dyn crate::inference::SessionEvents);
+            impl crate::conversation::ConversationHooks for Bridge<'_> {
+                async fn initialized(&self, id: &str) -> Result<()> {
+                    self.0.initialized(id).await
+                }
+                async fn failed(&self) -> Result<()> {
+                    Ok(())
+                }
+            }
+            let bridge = Bridge(events);
+            let result = tokio::time::timeout(
+                CALL_TIMEOUT,
+                self.generate::<Value, _>(
+                    &cwd,
+                    &instructions,
+                    &context.wire_input(),
+                    schema,
+                    handle,
+                    Some(&bridge),
+                    effort,
+                    history,
+                ),
+            )
+            .await
+            .map_err(|_| Error::RequestTimeout("native inference timed out".into()))??;
+            let response = ModelContent::model_text(serde_json::to_string(&result.output.value)?);
+            Ok(crate::inference::BackendResponse {
+                physical_input_tokens: None,
+                output: result.output,
+                response: Some(response),
+                handle: Some(result.conversation_id),
+            })
+        })
+    }
+    fn close<'a>(&'a self, handle: &'a str) -> crate::inference::BackendFuture<'a, ()> {
+        Box::pin(async move {
+            let workers = self
+                .workers
+                .lock()
+                .await
+                .iter()
+                .map(|(p, s)| (p.clone(), s.clone()))
+                .collect::<Vec<_>>();
+            let mut path = None;
+            for (p, slot) in workers.iter() {
+                if slot
+                    .lock()
+                    .await
+                    .as_ref()
+                    .is_some_and(|w| w.conversation_id == handle)
+                {
+                    path = Some(p.clone());
+                    break;
+                }
+            }
+            if let Some(p) = path {
+                self.workers.lock().await.remove(&p);
+                let _ = std::fs::remove_dir_all(p);
+            }
+            Ok(())
+        })
+    }
+}
+
+fn missing_conversation(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("conversation")
+        && (message.contains("not found") || message.contains("does not exist"))
+}
+
+async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
+    let message = json!({"event":"user","message":{"content":input}});
+    stdin
+        .write_all(serde_json::to_string(&message)?.as_bytes())
+        .await?;
+    stdin.write_all(b"\n").await?;
+    stdin.flush().await?;
+    Ok(())
 }

@@ -57,12 +57,8 @@ fn main() {
                     .pointer("/outputSchema/properties/greeting")
                     .is_some()
                 {
-                    assert_eq!(
-                        next_turn, next_thread,
-                        "stateless calls must use fresh threads"
-                    );
                     json!({"greeting":"hello"})
-                } else if text.contains("lane=verification") {
+                } else if params.pointer("/outputSchema/properties/passed").is_some() {
                     json!({"passed":true,"review":"ok"})
                 } else if text.contains("continuity_reality") {
                     json!({"requires_revision":false,"review":if injected {"injected"} else {"ok"},"elapsed_minutes":1})

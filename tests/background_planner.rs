@@ -17,6 +17,7 @@ fn planner_with_history(
 ) -> BackgroundPlanner {
     let mut p = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     p.drama_designer.as_mut().unwrap().enabled = enabled;
+    p.drama_designer.as_mut().unwrap().characterizations.enabled = false;
     let context = ContextDraft {
         session: Session {
             id: "session".into(),
@@ -42,6 +43,254 @@ fn planner_with_history(
     )
     .unwrap()
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
+    use nekos::{
+        drama::{
+            Direction, Eligibility, Episode, ExitKind, InterventionAssessment, Review, Selection,
+            Status,
+        },
+        drama_events::{ActualEvent, Citation, EventStatus, EventUpdate, FactReview},
+        drama_realization::{Realization, Relation, Scale},
+        runtime_types::{ArchivedTurn, TranscriptTurn},
+    };
+    let transcript = vec![
+        "巧克力请香草拿流苏逗自己。",
+        "香草交回流苏，离开沙发去吃葡萄。",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, narrative)| TranscriptTurn {
+        turn: ArchivedTurn {
+            id: format!("t{}", n + 1),
+            session_id: "session".into(),
+            parent_turn_id: None,
+            request_id: format!("r{n}"),
+            turn_sequence: (n + 1) as u64,
+            user_input: String::new(),
+            end_time: "2026-01-01T00:00:00Z".into(),
+        },
+        narrative: narrative.into(),
+    })
+    .collect();
+    let mut planner = planner_with_history(true, transcript);
+    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let actors = config.planner.as_ref().unwrap().characters.clone();
+    let facet = config
+        .drama_designer
+        .as_ref()
+        .unwrap()
+        .facets
+        .iter()
+        .find(|f| f.id == "shared_play")
+        .unwrap()
+        .clone();
+    let state = planner.state.drama.as_mut().unwrap();
+    state.directions.push(Direction {
+        episode: Episode {
+            id: "game-direction".into(),
+            created_turn: 1,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            status: Status::Active,
+            selections: vec![Selection {
+                characterization: None,
+                stays_in: None,
+                actor: "巧克力".into(),
+                facet,
+                realization: Realization {
+                    scale: Scale::MultiBeat,
+                    required: true,
+                    relation: Some(Relation::Participation),
+                    counterpart: Some("香草".into()),
+                    player_dependent: false,
+                },
+            }],
+            evidence: vec![],
+            established_interaction: String::new(),
+            reason: String::new(),
+        },
+        topology_allocation: false,
+        opening: None,
+    });
+    state.creative.events.push(ActualEvent {
+        id: "game".into(),
+        source_direction: Some("game-direction".into()),
+        actors: vec!["巧克力".into(), "香草".into()],
+        cause: "晃动流苏".into(),
+        matter: "玩流苏".into(),
+        changes: vec![],
+        unresolved: vec!["巧克力请求交换持绳角色，香草尚未回应。".into()],
+        player_dependency: None,
+        status: EventStatus::Active,
+        evidence: vec![Citation {
+            turn: 1,
+            quote: String::new(),
+        }],
+    });
+    let update = EventUpdate {
+        id: "game".into(),
+        status: EventStatus::Paused,
+        changes: vec!["香草交回流苏并暂离吃葡萄。".into()],
+        unresolved: vec!["巧克力请求交换持绳角色，香草尚未回应。".into()],
+        player_dependency: None,
+        evidence: vec![Citation {
+            turn: 2,
+            quote: String::new(),
+        }],
+    };
+    let output = BackgroundOutput {
+        background: BackgroundUpdate {
+            target_time: "2026-01-01T00:00:00Z".into(),
+            foreground: actors.clone(),
+            updates: vec![],
+            visible: vec![],
+        },
+        appearances: vec![
+            nekos::drama::AppearanceBatch {
+                turn: 1,
+                facets: vec![],
+            },
+            nekos::drama::AppearanceBatch {
+                turn: 2,
+                facets: vec![],
+            },
+        ],
+        drama: Some(InterventionAssessment {
+            characterizations: vec![],
+            metrics: None,
+            reviews: vec![Review {
+                episode_id: "game-direction".into(),
+                status: Status::Paused,
+                evidence: vec![],
+                established_interaction: String::new(),
+                reason: String::new(),
+            }],
+            eligibility: actors
+                .into_iter()
+                .map(|actor| Eligibility {
+                    actor,
+                    available: true,
+                    exclusions: vec![],
+                    active_facets: vec![],
+                    present: false,
+                })
+                .collect(),
+            block_new_reason: Some("本轮不新增活动".into()),
+            pending_requests: vec![],
+            topology_turns: vec![
+                nekos::drama_topology::Turn {
+                    turn: 1,
+                    scenes: vec![],
+                    structures: vec![],
+                },
+                nekos::drama_topology::Turn {
+                    turn: 2,
+                    scenes: vec![],
+                    structures: vec![],
+                },
+            ],
+            required_actors: vec![],
+            facts: FactReview {
+                event_updates: vec![update],
+                ..Default::default()
+            },
+        }),
+    };
+    let mut inconsistent = output.clone();
+    inconsistent.drama.as_mut().unwrap().reviews[0].status = Status::Active;
+    let before = planner.state.clone();
+    assert!(planner.accept(&inconsistent).is_err());
+    assert_eq!(planner.state, before);
+    planner.accept(&output).unwrap();
+    let state = planner.state.drama.as_ref().unwrap();
+    assert!(state.directions.is_empty());
+    assert_eq!(state.ended[0].exit, ExitKind::Paused);
+    let brief: serde_json::Value = serde_json::from_str(
+        planner
+            .writer_input()
+            .unwrap()
+            .split('\n')
+            .find(|line| line.starts_with('{'))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        brief["drama_directions"]["paused_events"][0]["unresolved"][0],
+        "巧克力请求交换持绳角色，香草尚未回应。"
+    );
+    assert_eq!(
+        brief["drama_directions"]["actual_events"],
+        serde_json::json!([])
+    );
+
+    // A later actual role swap resumes the same event, even though its creative
+    // direction is archived; no allocation or new event is needed.
+    let mut resumed_state = planner.state.clone();
+    resumed_state.observed_through_turn_id = Some("t2".into());
+    let mut transcript = vec![];
+    for (n, narrative) in ["玩流苏。", "交回绳子吃葡萄。", "香草拿起流苏，巧克力扑抓。"]
+        .into_iter()
+        .enumerate()
+    {
+        transcript.push(TranscriptTurn {
+            turn: ArchivedTurn {
+                id: format!("t{}", n + 1),
+                session_id: "session".into(),
+                parent_turn_id: None,
+                request_id: format!("r{n}"),
+                turn_sequence: (n + 1) as u64,
+                user_input: String::new(),
+                end_time: "2026-01-01T00:00:00Z".into(),
+            },
+            narrative: narrative.into(),
+        });
+    }
+    let mut next = planner_with_history(true, transcript);
+    next.state = resumed_state;
+    let mut resume = output;
+    resume.appearances = vec![nekos::drama::AppearanceBatch {
+        turn: 3,
+        facets: vec![],
+    }];
+    let assessment = resume.drama.as_mut().unwrap();
+    assessment.reviews.clear();
+    assessment.topology_turns = vec![nekos::drama_topology::Turn {
+        turn: 3,
+        scenes: vec![],
+        structures: vec![],
+    }];
+    assessment.metrics = Some(nekos::drama::Metrics {
+        actors: assessment
+            .eligibility
+            .iter()
+            .map(|e| nekos::drama::ActorMetrics {
+                actor: e.actor.clone(),
+                persona_facets: nekos::drama::Repetition::MostlyChanging,
+                evidence: vec![],
+            })
+            .collect(),
+    });
+    let update = &mut assessment.facts.event_updates[0];
+    update.status = EventStatus::Active;
+    update.unresolved.clear();
+    update.changes = vec!["香草持绳，巧克力扑抓，角色交换已落实。".into()];
+    update.evidence = vec![Citation {
+        turn: 3,
+        quote: String::new(),
+    }];
+    next.accept(&resume).unwrap();
+    let state = next.state.drama.as_ref().unwrap();
+    assert!(state.directions.is_empty());
+    assert_eq!(state.creative.events.len(), 1);
+    assert_eq!(state.creative.events[0].status, EventStatus::Active);
+    assert!(state.creative.events[0].unresolved.is_empty());
+    let instructions = config.planner.unwrap().instructions;
+    let requests = next.recognition_requests(&instructions).unwrap();
+    let events_request = requests.iter().find(|r| r.name == "drama_events").unwrap();
+    assert!(events_request.schema.to_string().contains("paused"));
+}
 #[test]
 fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
     let p = planner_with_drama(true);
@@ -64,9 +313,8 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
     }
     assert!(input["drama"].get("config").is_none());
     let state = input["drama"]["state"].as_object().unwrap();
-    assert_eq!(state.len(), 5);
-    assert!(state.contains_key("main"));
-    assert!(state.contains_key("parallel"));
+    assert_eq!(state.len(), 4);
+    assert!(state.contains_key("directions"));
     assert!(state.contains_key("creative"));
     for field in [
         "pressure",
@@ -246,6 +494,7 @@ fn v16_parallel_schemas_omit_redundant_evidence_text() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // Shared fixture verifies each task scope and observation boundary.
 fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns() {
     use nekos::runtime_types::{ArchivedTurn, TranscriptTurn};
     let transcript = (1..=12)
@@ -377,7 +626,7 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
         ),
         (
             "drama_interaction",
-            vec!["required_actors", "topology_turns"],
+            vec!["pending_requests", "required_actors", "topology_turns"],
         ),
         ("drama_events", vec!["block_new_reason", "facts", "reviews"]),
     ];
@@ -429,6 +678,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
     let creative = &mut planner.state.drama.as_mut().unwrap().creative;
     for (id, status) in [
         ("active", EventStatus::Active),
+        ("paused", EventStatus::Paused),
         ("waiting", EventStatus::Waiting),
         ("completed", EventStatus::Completed),
         ("interrupted", EventStatus::Interrupted),
@@ -486,7 +736,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
             .map(|entry| entry["id"].as_str().unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(ids("events"), vec!["active", "waiting"]);
+    assert_eq!(ids("events"), vec!["active", "paused", "waiting"]);
     assert_eq!(ids("hooks"), vec!["proposed", "established", "ready"]);
     assert_eq!(planner.state, before);
     assert_eq!(
@@ -498,6 +748,6 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
             .creative
             .recent(8)
             .len(),
-        4
+        5
     );
 }

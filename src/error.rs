@@ -26,6 +26,10 @@ pub enum Error {
     AntigravityConversationMissing(String),
     #[error("Antigravity CLI error: {0}")]
     Antigravity(String),
+    #[error("Claude Code conversation unavailable: {0}")]
+    ClaudeConversationMissing(String),
+    #[error("Claude Code CLI error: {0}")]
+    ClaudeCode(String),
     #[error("Codex app-server error: {0}")]
     AppServer(String),
     #[error("request timed out: {0}")]

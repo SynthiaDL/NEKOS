@@ -20,6 +20,7 @@ use std::{
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const OPENROUTER_REQUEST_TIMEOUT: Duration = DEFAULT_REQUEST_TIMEOUT;
 
+#[derive(Clone)]
 pub struct GeminiClient {
     thinking_enabled: bool,
     http: reqwest::Client,
@@ -202,6 +203,7 @@ impl GeminiClient {
     }
 }
 
+#[derive(Clone)]
 pub struct OpenRouterClient {
     transport: OpenAiClient,
 }
@@ -229,15 +231,9 @@ impl OpenRouterClient {
     ) -> Result<ModelOutput<Value>> {
         self.transport.complete_request(r).await
     }
-    pub(crate) async fn complete_with_history(
-        &self,
-        r: &StructuredRequest,
-        history: &[ModelContent],
-    ) -> Result<NativeOutput<Value>> {
-        self.transport.complete_native(r, history, true).await
-    }
 }
 
+#[derive(Clone)]
 pub struct OpenAiClient {
     http: reqwest::Client,
     api_key: SecretString,
@@ -1034,6 +1030,14 @@ fn request_content(input: &crate::llm::CallInput) -> Value {
 }
 
 impl StructuredClient for GeminiClient {
+    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
+        Some(std::sync::Arc::new(self.clone()))
+    }
+    fn cache_identity(&self) -> Option<String> {
+        Some(crate::llm::configuration_fingerprint(
+            &serde_json::json!({"endpoint":self.api_base,"model":self.model,"thinking":self.thinking_enabled}),
+        ))
+    }
     fn model_name(&self) -> &str {
         self.model_name()
     }
@@ -1044,11 +1048,23 @@ impl StructuredClient for GeminiClient {
         &'a self,
         r: &'a StructuredRequest,
     ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
-        Box::pin(self.complete_request(r))
+        if r.logical_context.is_some() {
+            crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
+        } else {
+            Box::pin(self.complete_request(r))
+        }
     }
 }
 
 impl StructuredClient for OpenAiClient {
+    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
+        Some(std::sync::Arc::new(self.clone()))
+    }
+    fn cache_identity(&self) -> Option<String> {
+        Some(crate::llm::configuration_fingerprint(
+            &serde_json::json!({"endpoint":self.api_base,"model":self.model,"effort":self.reasoning_effort,"provider":self.openrouter_provider}),
+        ))
+    }
     fn model_name(&self) -> &str {
         self.model_name()
     }
@@ -1059,11 +1075,21 @@ impl StructuredClient for OpenAiClient {
         &'a self,
         r: &'a StructuredRequest,
     ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
-        Box::pin(self.complete_request(r))
+        if r.logical_context.is_some() {
+            crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
+        } else {
+            Box::pin(self.complete_request(r))
+        }
     }
 }
 
 impl StructuredClient for OpenRouterClient {
+    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
+        Some(std::sync::Arc::new(self.clone()))
+    }
+    fn cache_identity(&self) -> Option<String> {
+        self.transport.cache_identity()
+    }
     fn model_name(&self) -> &str {
         self.model_name()
     }
@@ -1074,7 +1100,11 @@ impl StructuredClient for OpenRouterClient {
         &'a self,
         r: &'a StructuredRequest,
     ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
-        Box::pin(self.complete_request(r))
+        if r.logical_context.is_some() {
+            crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
+        } else {
+            Box::pin(self.complete_request(r))
+        }
     }
 }
 
@@ -1300,5 +1330,135 @@ mod tests {
         assert_eq!(parts[1]["text"], "history");
         assert_eq!(parts[2]["text"], "shared");
         assert_eq!(parts[3]["text"], "audit");
+    }
+}
+
+impl crate::inference::Backend for GeminiClient {
+    fn supports_sessions(&self) -> bool {
+        false
+    }
+    fn name(&self) -> &'static str {
+        "gemini"
+    }
+    fn model(&self) -> &str {
+        self.model_name()
+    }
+    fn identity(&self) -> String {
+        StructuredClient::cache_identity(self).unwrap()
+    }
+    fn explicit_cache(&self) -> Option<&dyn ExplicitCache> {
+        Some(self)
+    }
+    fn generate<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+        context: &'a crate::inference::LogicalContext,
+        _handle: Option<&'a str>,
+        _events: &'a dyn crate::inference::SessionEvents,
+        cache: Option<&'a str>,
+        messages: &'a [ModelContent],
+    ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
+        Box::pin(async move {
+            let mut r = request.clone();
+            r.input = context.http_input();
+            let messages = if !context.uses_native_messages() {
+                &[][..]
+            } else {
+                messages
+            };
+            let out = self.complete_with_history(&r, messages, cache).await?;
+            let response = out.context.clone();
+            Ok(crate::inference::BackendResponse {
+                physical_input_tokens: None,
+                output: out.into_completion(),
+                response,
+                handle: None,
+            })
+        })
+    }
+}
+impl crate::inference::Backend for OpenAiClient {
+    fn supports_sessions(&self) -> bool {
+        false
+    }
+    fn name(&self) -> &'static str {
+        self.backend_name()
+    }
+    fn model(&self) -> &str {
+        self.model_name()
+    }
+    fn identity(&self) -> String {
+        StructuredClient::cache_identity(self).unwrap()
+    }
+    fn generate<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+        context: &'a crate::inference::LogicalContext,
+        _handle: Option<&'a str>,
+        _events: &'a dyn crate::inference::SessionEvents,
+        _cache: Option<&'a str>,
+        messages: &'a [ModelContent],
+    ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
+        Box::pin(async move {
+            let mut r = request.clone();
+            r.input = context.http_input();
+            let messages = if !context.uses_native_messages() {
+                &[][..]
+            } else {
+                messages
+            };
+            if self.backend_name() == "openai"
+                && r.options.cache_key.is_none()
+                && let Some(a) = &context.authority
+            {
+                r.options.cache_key = Some(crate::llm::configuration_fingerprint(&json!([
+                    "logical-http-prefix-v1",
+                    a.session_id,
+                    a.lane,
+                    a.context_revision,
+                    request.instructions,
+                    context.fixed
+                ])));
+            }
+            let out = self
+                .complete_native(
+                    &r,
+                    messages,
+                    context.kind == crate::inference::ContextKind::History,
+                )
+                .await?;
+            let response = out.context.clone();
+            Ok(crate::inference::BackendResponse {
+                physical_input_tokens: None,
+                output: out.into_completion(),
+                response,
+                handle: None,
+            })
+        })
+    }
+}
+impl crate::inference::Backend for OpenRouterClient {
+    fn supports_sessions(&self) -> bool {
+        false
+    }
+    fn name(&self) -> &'static str {
+        "openrouter"
+    }
+    fn model(&self) -> &str {
+        self.model_name()
+    }
+    fn identity(&self) -> String {
+        StructuredClient::cache_identity(self).unwrap()
+    }
+    fn generate<'a>(
+        &'a self,
+        r: &'a StructuredRequest,
+        c: &'a crate::inference::LogicalContext,
+        h: Option<&'a str>,
+        e: &'a dyn crate::inference::SessionEvents,
+        cache: Option<&'a str>,
+        m: &'a [ModelContent],
+    ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
+        crate::inference::Backend::generate(&self.transport, r, c, h, e, cache, m)
     }
 }

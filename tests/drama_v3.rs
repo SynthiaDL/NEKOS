@@ -12,6 +12,7 @@ fn eligible(name: &str, available: bool) -> Eligibility {
         available,
         exclusions: vec![],
         active_facets: vec![],
+        present: false,
     }
 }
 
@@ -57,15 +58,116 @@ fn profiles_require_actual_counterparts_and_never_summon_offscreen_family() {
 fn independent_personal_profiles_allow_solo_and_player_only_when_explicit() {
     let c = catalog();
     let pool = vec![eligible("红豆", true)];
-    let f = c.facets.iter().find(|f| f.id == "azuki_2").unwrap();
+    let mut f = c.facets.iter().find(|f| f.id == "azuki_2").unwrap().clone();
+    for p in &mut f.profiles {
+        p.target = Target::SceneNpc;
+    }
     for n in 0..100 {
-        let s = sample(f, "红豆", &pool, "嘉祥", &n.to_string());
+        let s = sample(&f, "红豆", &pool, "嘉祥", &n.to_string());
         assert!(s.counterpart.is_none());
     }
     let f = c.facets.iter().find(|f| f.id == "azuki_3").unwrap();
     let s = sample(f, "红豆", &pool, "嘉祥", "one");
     assert_eq!(s.counterpart.as_deref(), Some("嘉祥"));
     assert!(s.player_dependent);
+}
+
+#[test]
+fn scene_participant_adds_player_without_changing_profile_draws() {
+    let c = catalog();
+    let f = c
+        .facets
+        .iter()
+        .find(|f| f.id == "vanilla_preference")
+        .unwrap();
+    let mut npc_only = f.clone();
+    for p in &mut npc_only.profiles {
+        p.target = Target::SceneNpc;
+    }
+    let pool = vec![
+        eligible("香草", true),
+        eligible("巧克力", true),
+        eligible("枫", true),
+        eligible("椰子", false),
+    ];
+    let mut saw_player = false;
+    let mut saw_npc = false;
+    let mut saw_solo = false;
+    for n in 0..256 {
+        let seed = n.to_string();
+        let before = sample(&npc_only, "香草", &pool, "嘉祥", &seed);
+        let after = sample(f, "香草", &pool, "嘉祥", &seed);
+        assert_eq!(before.scale, after.scale);
+        assert_eq!(before.required, after.required);
+        if before.relation.is_some() && after.relation.is_some() {
+            assert_eq!(before.relation, after.relation);
+        }
+        assert_eq!(
+            after.player_dependent,
+            after.counterpart.as_deref() == Some("嘉祥")
+        );
+        match after.counterpart.as_deref() {
+            Some("嘉祥") => saw_player = true,
+            Some("巧克力" | "枫") => saw_npc = true,
+            None => {
+                assert!(!after.required);
+                saw_solo = true;
+            }
+            other => panic!("unexpected counterpart: {other:?}"),
+        }
+    }
+    assert!(saw_player && saw_npc && saw_solo);
+    // The player remains available when no NPC counterpart is available.
+    let solo_pool = vec![eligible("香草", true)];
+    assert_eq!(
+        legal_profiles(f, "香草", &solo_pool, "嘉祥").len(),
+        f.profiles.len()
+    );
+}
+
+#[test]
+fn production_targets_preserve_specific_relationships_and_reach_characterizations() {
+    let c = catalog();
+    for (id, target) in [
+        ("maple_3", Target::Player),
+        ("shigure_3", Target::SceneNpc),
+        ("azuki_5", Target::SceneNpc),
+        ("vanilla_3", Target::Specific("巧克力".into())),
+        ("cinnamon_4", Target::Specific("枫".into())),
+    ] {
+        let f = c.facets.iter().find(|f| f.id == id).unwrap();
+        assert!(f.profiles.iter().all(|p| p.target == target), "{id}");
+    }
+    let pool: Vec<_> = [
+        "巧克力",
+        "香草",
+        "红豆",
+        "椰子",
+        "枫",
+        "桂",
+        "水无月时雨",
+        "草莓",
+    ]
+    .into_iter()
+    .map(|name| eligible(name, true))
+    .collect();
+    for candidate in &c.characterizations.candidates {
+        let f = c
+            .facets
+            .iter()
+            .find(|f| f.id == candidate.facet_id)
+            .unwrap();
+        assert!(
+            (0..256).any(|n| {
+                sample(f, &candidate.actor, &pool, "嘉祥", &n.to_string())
+                    .counterpart
+                    .as_deref()
+                    == Some(candidate.counterpart.as_str())
+            }),
+            "unreachable characterization: {}",
+            candidate.id
+        );
+    }
 }
 
 #[test]
@@ -182,6 +284,174 @@ fn event(status: EventStatus) -> ActualEvent {
         status,
         evidence: vec![citation(1, "ball")],
     }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn paused_activity_preserves_requests_resumes_with_evidence_and_closes_normally() {
+    let committed = vec![
+        (1, "playing".into()),
+        (2, "handed back rope".into()),
+        (3, "playing again".into()),
+        (4, "stopped".into()),
+    ];
+    let mut original = event(EventStatus::Active);
+    original.unresolved = vec![
+        "requested role swap".into(),
+        "said she would return after eating".into(),
+    ];
+    let mut state = CreativeState::default();
+    state
+        .reconcile(
+            &FactReview {
+                events: vec![original.clone()],
+                ..Default::default()
+            },
+            &committed,
+            &["a".into()],
+            "2026-10-14T10:00:00Z",
+            2,
+        )
+        .unwrap();
+    let mut update = EventUpdate::from(original);
+    update.status = EventStatus::Paused;
+    update.changes = vec!["handed back rope".into()];
+    update.evidence = vec![citation(2, "")];
+    let mut review = FactReview {
+        event_updates: vec![update],
+        ..Default::default()
+    };
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-14T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    assert_eq!(state.events[0].status, EventStatus::Paused);
+    assert_eq!(state.events[0].unresolved.len(), 2);
+    assert!(state.closed_unattempted().is_empty());
+    let paused = state.clone();
+    review.event_updates[0].status = EventStatus::Active;
+    review.event_updates[0].unresolved.clear();
+    review.event_updates[0].evidence.clear();
+    assert!(
+        state
+            .reconcile(
+                &review,
+                &committed,
+                &["a".into()],
+                "2026-10-14T10:00:00Z",
+                4
+            )
+            .is_err()
+    );
+    assert_eq!(state, paused);
+    review.event_updates[0].evidence = vec![citation(99, "")];
+    assert!(
+        state
+            .reconcile(
+                &review,
+                &committed,
+                &["a".into()],
+                "2026-10-14T10:00:00Z",
+                4
+            )
+            .is_err()
+    );
+    assert_eq!(state, paused);
+    review.event_updates[0].evidence = vec![citation(3, "")];
+    review.event_updates[0].changes = vec!["playing again; swapped roles".into()];
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-14T10:00:00Z",
+            4,
+        )
+        .unwrap();
+    assert_eq!(state.events[0].status, EventStatus::Active);
+    assert!(state.events[0].unresolved.is_empty());
+    review.event_updates[0].status = EventStatus::Completed;
+    review.event_updates[0].evidence = vec![citation(4, "")];
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-14T10:00:00Z",
+            5,
+        )
+        .unwrap();
+    assert_eq!(state.closed_unattempted().len(), 1);
+    let closed = state.clone();
+    review.event_updates[0].status = EventStatus::Paused;
+    assert!(
+        state
+            .reconcile(
+                &review,
+                &committed,
+                &["a".into()],
+                "2026-10-14T10:00:00Z",
+                5
+            )
+            .is_err()
+    );
+    assert_eq!(state, closed);
+}
+
+#[test]
+fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
+    for status in [EventStatus::Active, EventStatus::Paused] {
+        let mut activity = event(status);
+        activity.unresolved.clear();
+        activity.evidence[0].quote.clear();
+        let mut state = CreativeState::default();
+        state
+            .reconcile(
+                &FactReview {
+                    events: vec![activity],
+                    ..Default::default()
+                },
+                &[(1, "ball".into())],
+                &["a".into()],
+                "2026-10-14T10:00:00Z",
+                2,
+            )
+            .unwrap();
+        let mut world = nekos::world::WorldState::default();
+        world.drama.as_mut().unwrap().creative = state;
+        let stored = serde_json::to_string(&world).unwrap();
+        assert_eq!(nekos::world::WorldState::decode(&stored).unwrap(), world);
+    }
+    // Existing v16 fields and status spellings require no data migration.
+    let mut legacy = event(EventStatus::Active);
+    legacy.evidence[0].quote.clear();
+    let encoded = serde_json::to_value(&legacy).unwrap();
+    assert_eq!(encoded["status"], "active");
+    assert_eq!(
+        serde_json::from_value::<ActualEvent>(encoded).unwrap(),
+        legacy
+    );
+    let mut waiting = event(EventStatus::Waiting);
+    waiting.player_dependency = Some("player decides".into());
+    assert!(
+        CreativeState::default()
+            .reconcile(
+                &FactReview {
+                    events: vec![waiting],
+                    ..Default::default()
+                },
+                &[(1, "ball".into())],
+                &["a".into()],
+                "2026-10-14T10:00:00Z",
+                2
+            )
+            .is_err()
+    );
 }
 #[test]
 fn actual_events_survive_slot_exit_and_only_committed_text_can_register_them() {
@@ -378,11 +648,13 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         .into_iter()
         .collect();
     let mut assessment = InterventionAssessment {
+        characterizations: vec![],
         metrics: None,
         reviews: vec![],
         facts: FactReview::default(),
         topology_turns: vec![],
         required_actors: vec![],
+        pending_requests: vec![],
         block_new_reason: None,
         eligibility: characters.iter().map(|a| eligible(a, true)).collect(),
     };
@@ -607,15 +879,48 @@ fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
         .refresh(
             &[nekos::drama_topology::Turn {
                 turn: 1,
+                scenes: vec![],
                 structures: vec![nekos::drama_topology::Structure {
                     kind: nekos::drama_topology::Kind::Dyadic,
                     participants: vec!["a".into(), "b".into()],
                     initiators: vec!["a".into()],
                     matter: "line one\\nline two".into(),
+                    shortest: Some(nekos::drama_topology::Span::FewMinutes),
+                    longest: Some(nekos::drama_topology::Span::QuarterHour),
+                    duration: None,
+                    duration_basis: Some(nekos::drama_topology::DurationBasis::CommonSense),
+                    since: None,
                 }],
             }],
             &committed,
             &["a".into(), "b".into()],
         )
         .unwrap();
+}
+
+#[test]
+fn ordinary_counterparts_busy_elsewhere_are_drawn_less_often_and_idle_streams_are_unchanged() {
+    let c = catalog();
+    let f = c.facets.iter().find(|f| f.id == "shared_play").unwrap();
+    let pool = vec![
+        eligible("巧克力", true),
+        eligible("红豆", true),
+        eligible("椰子", true),
+    ];
+    let idle = std::collections::BTreeMap::new();
+    let busy = std::collections::BTreeMap::from([("红豆".to_string(), 150)]);
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for seed in 0..2000 {
+        let seed = seed.to_string();
+        assert_eq!(
+            sample_weighted(f, "巧克力", &pool, "嘉祥", &seed, &idle),
+            sample(f, "巧克力", &pool, "嘉祥", &seed)
+        );
+        let s = sample_weighted(f, "巧克力", &pool, "嘉祥", &seed, &busy);
+        if let Some(name) = s.counterpart {
+            *counts.entry(name).or_default() += 1;
+        }
+    }
+    assert!(counts["红豆"] > 0);
+    assert!(counts["椰子"] > 4 * counts["红豆"]);
 }

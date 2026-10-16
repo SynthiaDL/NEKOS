@@ -90,7 +90,6 @@ async fn writer_pins_io_net_and_converts_history() {
                 ModelContent::model_text(r#"{"narrative":"old output"}"#),
             ],
             "new input",
-            None,
             false,
             true,
         )
@@ -157,7 +156,7 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
     .unwrap();
 
     let output = writer
-        .write("instructions", &[], "input", None, false, false)
+        .write("instructions", &[], "input", false, false)
         .await
         .unwrap();
     let (_, request) = request.join().unwrap();
@@ -180,7 +179,7 @@ async fn writer_can_disable_reasoning() {
     )
     .unwrap();
     writer
-        .write("instructions", &[], "input", None, false, false)
+        .write("instructions", &[], "input", false, false)
         .await
         .unwrap();
     let (_, request) = request.join().unwrap();
@@ -212,7 +211,6 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
             "只写一句简短的中文角色对白。输出必须符合给定 schema。",
             &[],
             "角色巧克力向客人问好。",
-            None,
             false,
             true,
         )
@@ -226,6 +224,7 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
             .with_openrouter_provider(provider)
             .unwrap();
     let request = StructuredRequest {
+        logical_context: None,
         options: nekos::llm::CallOptions::default(),
         developer_instructions: String::new(),
         name: "smoke".into(),

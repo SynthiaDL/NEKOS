@@ -109,7 +109,6 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
     ))
     .unwrap();
     let corrector = live_corrector(&prompts);
-    let cache_key = "nekos-live-unified-corrector-schema-v1";
 
     let audit = corrector
         .audit_scoped(
@@ -130,7 +129,6 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
             "已经提交的历史。",
             "本轮 Writer 候选。",
             "专项审校：候选与既定事实冲突。请要求修复，并使用 revise。",
-            cache_key,
         )
         .await
         .unwrap();
@@ -155,7 +153,6 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
             "已经提交的历史。",
             "本轮 Writer 候选。",
             "终验任务：问题已经修复，请通过，并使用 pass。",
-            cache_key,
         )
         .await
         .unwrap();

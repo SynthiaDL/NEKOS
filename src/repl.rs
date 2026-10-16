@@ -24,6 +24,7 @@ enum Command {
     SceneList,
     SessionList,
     SessionLoad(String),
+    Export(PathBuf),
     PlayerShow,
     PlayerSet(String),
     Fork(String),
@@ -69,6 +70,12 @@ impl Command {
             Self::New(Some(value.trim().to_owned()))
         } else if let Some(value) = input.strip_prefix(":load ") {
             Self::SessionLoad(value.trim().to_owned())
+        } else if let Some(value) = input.strip_prefix(":export ") {
+            if value.trim().is_empty() {
+                Self::Invalid(input.to_owned())
+            } else {
+                Self::Export(PathBuf::from(value.trim()))
+            }
         } else if let Some(value) = input.strip_prefix(":player ") {
             Self::PlayerSet(value.trim().to_owned())
         } else if let Some(value) = input.strip_prefix(":fork ") {
@@ -173,7 +180,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             None => println!("No sessions yet. Use :new to create one."),
         }
         println!(
-            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :player [character], :fork <turn>, :debug drama, :debug world, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
+            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :export <path>, :player [character], :fork <turn>, :debug drama, :debug world, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
         );
     }
 
@@ -185,6 +192,12 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             Command::SceneList => self.list_scenes().await?,
             Command::SessionList => self.list_sessions().await?,
             Command::SessionLoad(id) => self.load_session(&id).await?,
+            Command::Export(path) => {
+                let count =
+                    export_session(self.runtime.storage(), self.current_session_id()?, &path)
+                        .await?;
+                println!("Exported {count} turns to {}", path.display());
+            }
             Command::PlayerShow => self.show_player().await?,
             Command::PlayerSet(player) => self.set_player(&player).await?,
             Command::Fork(turn) => self.fork(&turn).await?,
@@ -628,6 +641,34 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
     }
 }
 
+async fn export_session(
+    storage: &nekos::storage::Storage,
+    session_id: &str,
+    path: &Path,
+) -> Result<usize> {
+    let transcript = storage.transcript(session_id).await?;
+    let mut markdown = Vec::new();
+    writeln!(markdown, "# NEKOS session {session_id}\n")?;
+    writeln!(markdown, "Turns: {}\n", transcript.len())?;
+    for entry in &transcript {
+        writeln!(markdown, "## Turn {}\n", entry.turn.turn_sequence)?;
+        writeln!(markdown, "Time: {}\n", entry.turn.end_time)?;
+        writeln!(markdown, "### Player input\n")?;
+        if entry.turn.user_input.is_empty() {
+            writeln!(markdown, "(continue)\n")?;
+        } else {
+            writeln!(markdown, "{}\n", entry.turn.user_input)?;
+        }
+        writeln!(markdown, "### Narrative\n\n{}\n", entry.narrative)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(&markdown)?;
+    Ok(transcript.len())
+}
+
 fn scene_files(directory: &Path) -> Result<Vec<PathBuf>> {
     if !directory.exists() {
         return Ok(Vec::new());
@@ -749,7 +790,7 @@ fn print_stage_detail(stage: &GenerationStage) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, find_scene_file, scene_files};
+    use super::{Command, export_session, find_scene_file, scene_files};
     use nekos::{runtime_types::Usage, scene_file::SceneFile};
     use std::{collections::HashSet, path::Path};
 
@@ -782,6 +823,123 @@ mod tests {
             Command::parse(":unknown"),
             Command::Invalid(":unknown".into())
         );
+    }
+
+    #[test]
+    fn export_command_accepts_spaces_and_requires_a_path() {
+        assert_eq!(
+            Command::parse(":export exports/my session.md"),
+            Command::Export("exports/my session.md".into())
+        );
+        for input in [":export", ":export   "] {
+            assert_eq!(Command::parse(input), Command::Invalid(input.into()));
+        }
+    }
+
+    #[tokio::test]
+    async fn export_includes_branch_ancestors_and_preserves_existing_files() {
+        use nekos::storage::Storage;
+        use tokio_rusqlite::rusqlite::{Connection, params};
+
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("game.sqlite3");
+        let storage = Storage::open(&database).await.unwrap();
+        let parent = storage
+            .create_session("2026-10-01T09:00:00Z", "canon", "嘉祥")
+            .await
+            .unwrap();
+        let branch = storage
+            .create_session("2026-10-01T09:00:00Z", "canon", "嘉祥")
+            .await
+            .unwrap();
+        let db = Connection::open(&database).unwrap();
+        for (id, session, previous, sequence, input, narrative) in [
+            (
+                "ancestor",
+                &parent.id,
+                None,
+                1,
+                "嘉祥：早安。\n*伸懒腰*",
+                "香草：早安。\n\n巧克力：喵！",
+            ),
+            (
+                "sibling",
+                &parent.id,
+                Some("ancestor"),
+                2,
+                "unused",
+                "SIBLING MUST NOT APPEAR",
+            ),
+            (
+                "child",
+                &branch.id,
+                Some("ancestor"),
+                2,
+                "",
+                "香草：再睡一下。",
+            ),
+        ] {
+            db.execute(
+                "INSERT INTO turns(id, session_id, parent_turn_id, request_id,
+                 turn_sequence, user_input, end_time, usage_json)
+                 VALUES (?1, ?2, ?3, ?1, ?4, ?5, '2026-10-01T09:01:00Z', '{}')",
+                params![id, session, previous, sequence, input],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO narrative_outputs VALUES (?1, ?2, '[]')",
+                params![id, narrative],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "UPDATE session_last_turns SET last_turn_id='child' WHERE session_id=?1",
+            [&branch.id],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE session_last_turns SET last_turn_id='sibling' WHERE session_id=?1",
+            [&parent.id],
+        )
+        .unwrap();
+        let output = directory.path().join("猫娘 session.md");
+        assert_eq!(
+            export_session(&storage, &branch.id, &output).await.unwrap(),
+            2
+        );
+        let text = std::fs::read_to_string(&output).unwrap();
+        assert!(text.contains(&branch.id));
+        assert!(text.contains("嘉祥：早安。\n*伸懒腰*"));
+        assert!(text.contains("香草：早安。\n\n巧克力：喵！"));
+        assert!(text.contains("### Player input\n\n(continue)"));
+        assert!(text.find("## Turn 1").unwrap() < text.find("## Turn 2").unwrap());
+        assert!(!text.contains("SIBLING MUST NOT APPEAR"));
+        assert!(export_session(&storage, &branch.id, &output).await.is_err());
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), text);
+
+        let empty = storage
+            .create_session("2026-10-01T09:00:00Z", "canon", "嘉祥")
+            .await
+            .unwrap();
+        let empty_output = directory.path().join("empty.md");
+        assert_eq!(
+            export_session(&storage, &empty.id, &empty_output)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(
+            std::fs::read_to_string(empty_output)
+                .unwrap()
+                .contains("Turns: 0")
+        );
+        let missing_output = directory.path().join("missing.md");
+        assert!(
+            export_session(&storage, "missing", &missing_output)
+                .await
+                .is_err()
+        );
+        assert!(!missing_output.exists());
     }
 
     #[test]

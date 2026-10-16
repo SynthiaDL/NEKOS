@@ -59,6 +59,7 @@ async fn main() -> Result<()> {
     input["phase"] = phase.into();
     input["candidate_count"] = config.event_designer.candidate_count.into();
     let request = StructuredRequest {
+        logical_context: None,
         name: format!("drama_{phase}"),
         instructions: config.event_designer.instructions,
         developer_instructions: String::new(),

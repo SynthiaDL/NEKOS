@@ -1,4 +1,6 @@
 pub mod antigravity;
+pub mod balance;
+pub mod claude_code;
 pub mod codex_app_server;
 pub mod error;
 pub mod expression;
@@ -19,8 +21,14 @@ mod conversation;
 pub mod drama;
 pub mod drama_events;
 pub mod drama_realization;
+pub mod drama_time;
 pub mod drama_topology;
 pub mod llm;
 pub mod world;
 
 pub mod role_client;
+
+pub mod characterization;
+
+pub mod inference;
+mod inference_cache;

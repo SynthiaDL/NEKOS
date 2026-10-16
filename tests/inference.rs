@@ -1,0 +1,630 @@
+use nekos::{
+    Error,
+    inference::{
+        Authority, Backend, BackendFuture, BackendResponse, ContextKind, LogicalContext, Runtime,
+        SessionEvents, SessionPolicy,
+    },
+    llm::{CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredRequest},
+    runtime_types::Usage,
+    storage::Storage,
+};
+use serde_json::{Value, json};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+#[derive(Default)]
+struct Calls {
+    calls: Mutex<Vec<(String, Option<String>, String)>>,
+    closed: Mutex<Vec<String>>,
+    active: AtomicUsize,
+    max_active: AtomicUsize,
+}
+struct Fake {
+    kind: &'static str,
+    calls: Arc<Calls>,
+    delay: bool,
+}
+impl Backend for Fake {
+    fn name(&self) -> &'static str {
+        self.kind
+    }
+    fn model(&self) -> &str {
+        "fixture"
+    }
+    fn identity(&self) -> String {
+        format!("{}-fixture", self.kind)
+    }
+    fn generate<'a>(
+        &'a self,
+        r: &'a StructuredRequest,
+        c: &'a LogicalContext,
+        h: Option<&'a str>,
+        events: &'a dyn SessionEvents,
+        _cache: Option<&'a str>,
+        messages: &'a [ModelContent],
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async move {
+            let handle = h
+                .map(str::to_owned)
+                .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+            events.initialized(&handle).await?;
+            self.calls.calls.lock().unwrap().push((
+                handle.clone(),
+                h.map(str::to_owned),
+                c.fingerprint(),
+            ));
+            if self.delay {
+                let n = self.calls.active.fetch_add(1, Ordering::SeqCst) + 1;
+                self.calls.max_active.fetch_max(n, Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(70)).await;
+                self.calls.active.fetch_sub(1, Ordering::SeqCst);
+            }
+            if c.input.text() == "cancel" {
+                std::future::pending::<()>().await;
+            }
+            if c.input.text() == "fail" {
+                return Err(Error::InvalidModelOutput("fixture failure".into()));
+            }
+            let value = if c.input.text() == "bad-schema" {
+                json!({"wrong":1})
+            } else {
+                json!({"answer":c.input.text(),"messages":messages})
+            };
+            let response = ModelContent {
+                role: "model".into(),
+                parts: vec![
+                    json!({"text":serde_json::to_string(&value)? ,"thoughtSignature":"same-attempt"}),
+                ],
+            };
+            let _ = r;
+            Ok(BackendResponse {
+                physical_input_tokens: None,
+                response: Some(response),
+                handle: Some(handle),
+                output: ModelOutput {
+                    value,
+                    usage: Usage {
+                        input_tokens: 100,
+                        ..Usage::ZERO
+                    },
+                    metrics: ModelMetrics::default(),
+                    context: (),
+                },
+            })
+        })
+    }
+    fn close<'a>(&'a self, h: &'a str) -> BackendFuture<'a, ()> {
+        Box::pin(async move {
+            self.calls.closed.lock().unwrap().push(h.into());
+            Ok(())
+        })
+    }
+}
+fn context(session: &str, lane: &str, attempt: &str) -> LogicalContext {
+    LogicalContext::snapshot(
+        "current".into(),
+        Some(Authority {
+            session_id: session.into(),
+            lane: lane.into(),
+            context_revision: 0,
+            parent_turn_id: None,
+            attempt_id: Some(attempt.into()),
+            request_id: format!("request-{attempt}"),
+            committed_turn_ids: vec![],
+        }),
+    )
+}
+fn request() -> StructuredRequest {
+    StructuredRequest {
+        logical_context: None,
+        name: "component".into(),
+        instructions: "fixed task".into(),
+        developer_instructions: String::new(),
+        input: "current".into(),
+        schema: json!({"type":"object","properties":{"answer":{"type":"string"},"messages":{"type":"array"}},"required":["answer","messages"],"additionalProperties":false}),
+        options: CallOptions::default(),
+    }
+}
+fn runtime(kind: &'static str, store: Option<Storage>) -> (Runtime, Arc<Calls>) {
+    let calls = Arc::new(Calls::default());
+    (
+        Runtime::new(
+            Arc::new(Fake {
+                kind,
+                calls: calls.clone(),
+                delay: false,
+            }),
+            store,
+        ),
+        calls,
+    )
+}
+#[tokio::test]
+async fn codex_reuses_scopes_and_isolates_session_lane_revision_and_task() {
+    let (rt, calls) = runtime("codex-app-server", None);
+    let mut c = context("one", "persona", "a");
+    let r = request();
+    let first = rt.execute(&r, &c).await.unwrap().handle;
+    assert_eq!(first, rt.execute(&r, &c).await.unwrap().handle);
+    c.authority.as_mut().unwrap().lane = "audit".into();
+    assert_ne!(first, rt.execute(&r, &c).await.unwrap().handle);
+    c.authority.as_mut().unwrap().lane = "persona".into();
+    c.authority.as_mut().unwrap().session_id = "two".into();
+    assert_ne!(first, rt.execute(&r, &c).await.unwrap().handle);
+    c.authority.as_mut().unwrap().session_id = "one".into();
+    c.authority.as_mut().unwrap().context_revision = 1;
+    assert_ne!(first, rt.execute(&r, &c).await.unwrap().handle);
+    c.authority.as_mut().unwrap().context_revision = 0;
+    let mut changed = r.clone();
+    changed.instructions.push_str(" revised");
+    assert_ne!(first, rt.execute(&changed, &c).await.unwrap().handle);
+    assert_eq!(calls.calls.lock().unwrap().len(), 6);
+}
+#[tokio::test]
+async fn claude_snapshots_are_fresh_even_when_the_context_is_identical() {
+    let (rt, calls) = runtime("claude-code", None);
+    let c = context("one", "audit", "a");
+    let a = rt.execute(&request(), &c).await.unwrap();
+    let b = rt.execute(&request(), &c).await.unwrap();
+    assert_ne!(a.handle, b.handle);
+    assert_eq!(calls.closed.lock().unwrap().len(), 2);
+    assert!(calls.calls.lock().unwrap().iter().all(|c| c.1.is_none()));
+}
+#[tokio::test]
+async fn commit_promotes_authority_without_carrying_another_attempts_candidate() {
+    let (rt, calls) = runtime("codex-app-server", None);
+    let mut c = context("one", "audit", "a");
+    let a = rt.execute(&request(), &c).await.unwrap().handle;
+    rt.finish_attempt("a", Some("turn1")).await.unwrap();
+    c.authority.as_mut().unwrap().parent_turn_id = Some("turn1".into());
+    c.authority.as_mut().unwrap().attempt_id = Some("b".into());
+    assert_eq!(a, rt.execute(&request(), &c).await.unwrap().handle);
+    rt.finish_attempt("b", None).await.unwrap();
+    assert_ne!(a, rt.execute(&request(), &c).await.unwrap().handle);
+    assert!(!calls.closed.lock().unwrap().is_empty());
+}
+#[tokio::test]
+async fn parent_conflict_and_unknown_pending_attempt_force_rebuild() {
+    let (rt, _) = runtime("codex-app-server", None);
+    let mut c = context("one", "audit", "a");
+    let a = rt.execute(&request(), &c).await.unwrap().handle;
+    c.authority.as_mut().unwrap().attempt_id = Some("b".into());
+    let b = rt.execute(&request(), &c).await.unwrap().handle;
+    assert_ne!(a, b);
+    c.authority.as_mut().unwrap().parent_turn_id = Some("changed".into());
+    assert_ne!(b, rt.execute(&request(), &c).await.unwrap().handle);
+}
+#[tokio::test]
+async fn writer_reuses_only_exact_history_prefix_and_preserves_native_parts() {
+    for kind in ["claude-code", "codex-app-server"] {
+        let (rt, _) = runtime(kind, None);
+        let mut c = context("one", "writer", "a");
+        c.kind = ContextKind::History;
+        c.fixed = vec![ModelContent::user_text("canon")];
+        let a = rt.execute(&request(), &c).await.unwrap();
+        let h = a.handle.clone();
+        c.history.push(ModelContent::user_text(c.input.text()));
+        c.history.push(a.response.unwrap());
+        c.input = "revision".into();
+        let b = rt.execute(&request(), &c).await.unwrap();
+        assert_eq!(h, b.handle);
+        assert_eq!(
+            b.output.value["messages"][2]["parts"][0]["thoughtSignature"],
+            "same-attempt"
+        );
+        c.history.clear();
+        assert_ne!(h, rt.execute(&request(), &c).await.unwrap().handle);
+    }
+}
+#[tokio::test]
+async fn failed_or_invalid_output_is_not_reused() {
+    for text in ["fail", "bad-schema"] {
+        let (rt, calls) = runtime("codex-app-server", None);
+        let mut c = context("one", "audit", "a");
+        c.input = text.into();
+        if text == "bad-schema" {
+            let raw = rt.execute(&request(), &c).await.unwrap();
+            assert!(request().decode::<Value>(raw.output).is_err());
+            rt.finish_attempt("a", None).await.unwrap();
+        } else {
+            assert!(rt.execute(&request(), &c).await.is_err());
+        }
+        c.input = "rebuild".into();
+        rt.execute(&request(), &c).await.unwrap();
+        assert!(calls.calls.lock().unwrap().iter().all(|c| c.1.is_none()));
+        assert!(!calls.closed.lock().unwrap().is_empty());
+    }
+}
+#[tokio::test]
+async fn cancelled_call_discards_durable_handle_and_rebuilds() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Storage::open(dir.path().join("db")).await.unwrap();
+    let (rt, calls) = runtime("codex-app-server", Some(store.clone()));
+    let mut c = context("one", "audit", "a");
+    c.input = "cancel".into();
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_millis(30),
+            rt.execute(&request(), &c)
+        )
+        .await
+        .is_err()
+    );
+    c.input = "rebuild".into();
+    rt.execute(&request(), &c).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let rows = store
+        .backend_conversations_for_session("one")
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, "pending");
+    assert_eq!(calls.calls.lock().unwrap()[1].1, None);
+    assert!(!calls.closed.lock().unwrap().is_empty());
+}
+#[tokio::test]
+async fn limit_rotation_rebuilds_using_only_current_selected_context() {
+    let (mut rt, calls) = runtime("codex-app-server", None);
+    let mut p = rt.policy().clone();
+    p.snapshot_input_limit = 100;
+    p.cache_read_ratio = None;
+    rt = rt.with_policy(p).unwrap();
+    let mut c = context("one", "audit", "a");
+    let a = rt.execute(&request(), &c).await.unwrap().handle;
+    c.input = "new selected window".into();
+    let b = rt.execute(&request(), &c).await.unwrap();
+    assert_ne!(a, b.handle);
+    assert_eq!(b.output.value["answer"], "new selected window");
+    assert!(!calls.closed.lock().unwrap().is_empty());
+}
+#[tokio::test]
+async fn same_scope_serializes_and_distinct_lanes_overlap_across_managers() {
+    for same in [true, false] {
+        let calls = Arc::new(Calls::default());
+        let backend = Arc::new(Fake {
+            kind: "codex-app-server",
+            calls: calls.clone(),
+            delay: true,
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Storage::open(dir.path().join("db")).await.unwrap();
+        let a = Runtime::new(backend.clone(), Some(store.clone()));
+        let b = Runtime::new(backend, Some(store));
+        let x = context("one", "audit", "a");
+        let y = context("one", if same { "audit" } else { "persona" }, "a");
+        let r = request();
+        let (a, b) = tokio::join!(a.execute(&r, &x), b.execute(&r, &y));
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(
+            calls.max_active.load(Ordering::SeqCst),
+            if same { 1 } else { 2 }
+        );
+    }
+}
+#[tokio::test]
+async fn lifecycle_isolates_different_backends_sharing_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Storage::open(dir.path().join("db")).await.unwrap();
+    let (a, _) = runtime("codex-app-server", Some(s.clone()));
+    let (mut b, closed) = runtime("claude-code", Some(s.clone()));
+    let mut policy = b.policy().clone();
+    policy.reuse_snapshots = true;
+    b = b.with_policy(policy).unwrap();
+    let c = context("one", "audit", "a");
+    a.execute(&request(), &c).await.unwrap();
+    b.execute(&request(), &c).await.unwrap();
+    a.finish_attempt("a", None).await.unwrap();
+    assert!(closed.closed.lock().unwrap().is_empty());
+    let rows = s.backend_conversations_for_session("one").await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.backend == "claude-code")
+            .unwrap()
+            .state,
+        "pending"
+    );
+}
+#[test]
+fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
+    let mut c = context("one", "audit", "a");
+    c.fixed = vec![ModelContent::user_text("canon")];
+    c.history = vec![ModelContent::user_text("selected turns only")];
+    c.input = nekos::llm::CallInput::Parts(vec![
+        nekos::llm::InputPart::cached("candidate"),
+        nekos::llm::InputPart::text("question"),
+    ]);
+    let nekos::llm::CallInput::Parts(parts) = c.http_input() else {
+        panic!()
+    };
+    assert_eq!(
+        parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
+        vec!["canon", "selected turns only", "candidate", "question"]
+    );
+    assert!(parts[..3].iter().all(|p| p.cache_boundary));
+    assert!(!parts[3].cache_boundary);
+}
+#[test]
+fn policies_are_provider_specific_and_invalid_settings_fail() {
+    assert_eq!(
+        SessionPolicy::for_backend("codex-app-server").cache_read_ratio,
+        Some(0.1)
+    );
+    let p = SessionPolicy::for_backend("claude-code");
+    assert_eq!(p.cache_read_ratio, None);
+    assert!(!p.reuse_snapshots);
+    assert_eq!(p.history_input_limit, 128000);
+    let (rt, _) = runtime("codex-app-server", None);
+    let mut p = rt.policy().clone();
+    p.cache_read_ratio = Some(1.0);
+    assert!(rt.with_policy(p).is_err());
+}
+
+#[derive(Default)]
+struct CacheBackend {
+    prefixes: Mutex<std::collections::HashMap<String, Vec<ModelContent>>>,
+    created: AtomicUsize,
+    fail: bool,
+}
+impl nekos::llm::ExplicitCache for CacheBackend {
+    fn create_cache<'a>(
+        &'a self,
+        _i: &'a str,
+        m: &'a [ModelContent],
+        _name: &'a str,
+        _ttl: u64,
+    ) -> nekos::llm::CacheFuture<'a, nekos::llm::CacheOutput> {
+        Box::pin(async move {
+            if self.fail {
+                return Err(Error::Api {
+                    status: 400,
+                    message: "cache unavailable".into(),
+                    retry_after: None,
+                });
+            }
+            let n = self.created.fetch_add(1, Ordering::SeqCst);
+            let name = format!("prefix-{n}");
+            self.prefixes
+                .lock()
+                .unwrap()
+                .insert(name.clone(), m.to_vec());
+            Ok(nekos::llm::CacheOutput {
+                name,
+                expires_at: (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap(),
+                cached_tokens: 100,
+            })
+        })
+    }
+    fn renew_cache<'a>(
+        &'a self,
+        _n: &'a str,
+        _ttl: u64,
+    ) -> nekos::llm::CacheFuture<'a, nekos::llm::CacheOutput> {
+        Box::pin(async { Err(Error::InvalidModelOutput("unexpected renewal".into())) })
+    }
+    fn count_tokens<'a>(&'a self, _m: &'a [ModelContent]) -> nekos::llm::CacheFuture<'a, u64> {
+        Box::pin(async { Ok(10) })
+    }
+}
+impl Backend for CacheBackend {
+    fn supports_sessions(&self) -> bool {
+        false
+    }
+    fn name(&self) -> &'static str {
+        "gemini"
+    }
+    fn model(&self) -> &str {
+        "fixture"
+    }
+    fn identity(&self) -> String {
+        "cache-fixture".into()
+    }
+    fn explicit_cache(&self) -> Option<&dyn nekos::llm::ExplicitCache> {
+        Some(self)
+    }
+    fn generate<'a>(
+        &'a self,
+        _r: &'a StructuredRequest,
+        c: &'a LogicalContext,
+        _h: Option<&'a str>,
+        _e: &'a dyn SessionEvents,
+        cache: Option<&'a str>,
+        messages: &'a [ModelContent],
+    ) -> BackendFuture<'a, BackendResponse> {
+        Box::pin(async move {
+            let mut delivered = cache
+                .map(|k| self.prefixes.lock().unwrap()[k].clone())
+                .unwrap_or_default();
+            delivered.extend_from_slice(messages);
+            assert_eq!(
+                serde_json::to_value(&delivered)?,
+                serde_json::to_value(c.messages())?
+            );
+            Ok(BackendResponse {
+                physical_input_tokens: None,
+                output: ModelOutput {
+                    value: json!({"answer":c.input.text(),"messages":delivered}),
+                    usage: Usage::ZERO,
+                    metrics: ModelMetrics::default(),
+                    context: (),
+                },
+                response: None,
+                handle: None,
+            })
+        })
+    }
+}
+#[tokio::test]
+async fn explicit_cache_and_inline_fallback_deliver_identical_complete_histories() {
+    for fail in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(CacheBackend {
+            fail,
+            ..Default::default()
+        });
+        let rt = Runtime::new(
+            backend.clone(),
+            Some(Storage::open(dir.path().join("db")).await.unwrap()),
+        );
+        let mut c = context("one", "writer", "a");
+        c.kind = ContextKind::History;
+        c.fixed = vec![ModelContent::user_text("CANON")];
+        c.history = vec![
+            ModelContent::user_text("COMMITTED"),
+            ModelContent::model_text("original"),
+        ];
+        rt.execute(&request(), &c).await.unwrap();
+        c.history.push(ModelContent::user_text("draft"));
+        c.history.push(ModelContent {
+            role: "model".into(),
+            parts: vec![json!({"text":"candidate","thoughtSignature":"native-signature"})],
+        });
+        let out = rt.execute(&request(), &c).await.unwrap();
+        assert_eq!(
+            out.output.value["messages"][4]["parts"][0]["thoughtSignature"],
+            "native-signature"
+        );
+        assert_eq!(
+            backend.created.load(Ordering::SeqCst),
+            if fail { 0 } else { 1 }
+        );
+        c.authority.as_mut().unwrap().session_id = "fork".into();
+        rt.execute(&request(), &c).await.unwrap();
+        assert_eq!(
+            backend.created.load(Ordering::SeqCst),
+            if fail { 0 } else { 2 }
+        );
+    }
+}
+#[tokio::test]
+async fn explicit_cache_rebuilds_on_incompatible_history_in_the_same_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = Arc::new(CacheBackend::default());
+    let rt = Runtime::new(
+        backend.clone(),
+        Some(Storage::open(dir.path().join("db")).await.unwrap()),
+    );
+    let mut c = context("one", "writer", "a");
+    c.kind = ContextKind::History;
+    c.fixed = vec![ModelContent::user_text("CANON")];
+    c.history = vec![ModelContent::user_text("old branch")];
+    rt.execute(&request(), &c).await.unwrap();
+    c.history = vec![ModelContent::user_text("revised branch")];
+    rt.execute(&request(), &c).await.unwrap();
+    assert_eq!(backend.created.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn json_context_projection_preserves_every_field_and_rebinds_only_dynamic_input() {
+    let full = json!({"scene":"bakery","drama":{"catalog":[{"id":"a"}],"active":"now"},"committed_turns":[{"turn":1,"narrative":"one"}],"current_input":"next"});
+    let mut c = LogicalContext::json_snapshot(
+        full.to_string().into(),
+        None,
+        &["scene", "drama.catalog"],
+        &["committed_turns"],
+    )
+    .unwrap();
+    let mut rebuilt: Value = serde_json::from_str(&c.input.text()).unwrap();
+    let nekos::inference::InputBinding::JsonProjection(bindings) = &c.input_binding else {
+        panic!()
+    };
+    for (path, value) in bindings {
+        let (last, parent) = path.split_last().unwrap();
+        let mut node = &mut rebuilt;
+        for key in parent {
+            node = &mut node[key];
+        }
+        node[last] = value.clone();
+    }
+    assert_eq!(rebuilt, full);
+    let old = c.fingerprint();
+    let mut changed = full.clone();
+    changed["protocol_correction"] = json!({"error":"repair"});
+    c.bind_input(&changed.to_string().into()).unwrap();
+    assert!(c.input.text().contains("protocol_correction"));
+    assert_ne!(old, c.fingerprint());
+    changed["drama"]["catalog"] = json!([]);
+    assert!(c.bind_input(&changed.to_string().into()).is_err());
+    assert!(
+        c.wire_input().find("catalog").unwrap() < c.wire_input().find("committed_turns").unwrap()
+    );
+}
+#[test]
+fn snapshot_native_fields_are_preserved_instead_of_flattened_to_text() {
+    let mut c = context("one", "audit", "a");
+    c.history = vec![ModelContent {
+        role: "model".into(),
+        parts: vec![
+            json!({"text":"candidate","thoughtSignature":"opaque","custom_provider_field":{"x":1}}),
+        ],
+    }];
+    assert!(c.uses_native_messages());
+    assert_eq!(c.http_input().text(), c.input.text());
+    assert_eq!(c.messages()[0].parts[0]["thoughtSignature"], "opaque");
+}
+#[tokio::test]
+async fn attempt_cancellation_discards_completed_sibling_lanes() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Storage::open(dir.path().join("db")).await.unwrap();
+    let (rt, calls) = runtime("codex-app-server", Some(s.clone()));
+    rt.execute(&request(), &context("one", "persona", "a"))
+        .await
+        .unwrap();
+    rt.execute(&request(), &context("one", "events", "a"))
+        .await
+        .unwrap();
+    drop(nekos::inference::AttemptGuard::new(vec![rt], "a".into()));
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        loop {
+            if s.backend_conversations_for_session("one")
+                .await
+                .unwrap()
+                .iter()
+                .all(|r| r.state == "stale")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(calls.closed.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn same_backend_executors_close_only_handles_they_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Storage::open(dir.path().join("db")).await.unwrap();
+    let (a, ac) = runtime("codex-app-server", Some(s.clone()));
+    let (b, bc) = runtime("codex-app-server", Some(s.clone()));
+    a.execute(&request(), &context("one", "persona", "a"))
+        .await
+        .unwrap();
+    b.execute(&request(), &context("one", "audit", "a"))
+        .await
+        .unwrap();
+    a.finish_attempt("a", None).await.unwrap();
+    assert_eq!(ac.closed.lock().unwrap().len(), 1);
+    assert!(bc.closed.lock().unwrap().is_empty());
+    let rows = s.backend_conversations_for_session("one").await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.authority.lane == "audit")
+            .unwrap()
+            .state,
+        "pending"
+    );
+    b.finish_attempt("a", None).await.unwrap();
+    assert_eq!(bc.closed.lock().unwrap().len(), 1);
+    assert!(
+        s.backend_conversations_for_session("one")
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| r.state == "stale")
+    );
+}

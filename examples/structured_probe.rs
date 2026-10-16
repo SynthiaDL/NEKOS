@@ -43,6 +43,7 @@ async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
     let args = Args::parse();
     let request = StructuredRequest {
+        logical_context: None,
         options: nekos::llm::CallOptions::default(),
         developer_instructions: args
             .developer_instructions

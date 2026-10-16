@@ -25,12 +25,16 @@ pub struct WriterPrompt {
     pub options_enabled: bool,
     pub thinking_enabled: bool,
     pub revision_thought_signatures: bool,
+    /// Appended to every draft and revision input; rules here act on the current turn.
+    pub turn_reminder: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct CorrectorPrompt {
     pub instructions: String,
     pub voice_monitor: Option<crate::voice_monitor::Config>,
+    /// Shared-category suppression and relation supplements (docs/voice-stance-balance.md).
+    pub balance: Option<crate::balance::Config>,
     pub audits: Vec<AuditPrompt>,
     pub sliding_window_turns: usize,
     pub verification: String,
@@ -65,6 +69,8 @@ struct RawDrama {
     intervention: Option<crate::drama::InterventionConfig>,
     enabled: bool,
     catalog_file: PathBuf,
+    characterization_catalog_file: Option<PathBuf>,
+    characterizations_enabled: bool,
     turn_pressure: f64,
     minute_cap: f64,
     minutes_per_pressure: f64,
@@ -82,6 +88,8 @@ impl Default for RawDrama {
             intervention: None,
             enabled: true,
             catalog_file: PathBuf::new(),
+            characterization_catalog_file: None,
+            characterizations_enabled: false,
             turn_pressure: 1.0,
             minute_cap: 30.0,
             minutes_per_pressure: 5.0,
@@ -112,6 +120,7 @@ struct RawWriterPrompt {
     thinking_enabled: bool,
     #[serde(default = "default_true")]
     revision_thought_signatures: bool,
+    turn_reminder_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -129,6 +138,7 @@ struct RawExpressionStyles {
 struct RawCorrectorPrompt {
     instructions_file: PathBuf,
     voice_monitor: Option<crate::voice_monitor::Config>,
+    balance: Option<crate::balance::RawConfig>,
     audits: Vec<AuditPrompt>,
     #[serde(default = "default_sliding_window_turns")]
     sliding_window_turns: usize,
@@ -183,9 +193,20 @@ impl PromptConfig {
             options_enabled: raw.writer.options_enabled,
             thinking_enabled: raw.writer.thinking_enabled,
             revision_thought_signatures: raw.writer.revision_thought_signatures,
+            turn_reminder: raw
+                .writer
+                .turn_reminder_file
+                .map(|path| read_prompt(base, &path))
+                .transpose()?,
         };
         let mut corrector = CorrectorPrompt {
             voice_monitor: raw.corrector.voice_monitor.filter(|c| c.enabled),
+            balance: raw
+                .corrector
+                .balance
+                .map(|b| crate::balance::Config::load(base, &b))
+                .transpose()?
+                .flatten(),
             instructions: combine(
                 &shared,
                 &read_prompt(base, &raw.corrector.instructions_file)?,
@@ -224,6 +245,14 @@ impl PromptConfig {
                     intervention.activity_coupling.instructions = read_prompt(base, path)?;
                 }
                 let config = crate::drama::DramaConfig {
+                    characterizations: crate::characterization::Config {
+                        enabled: d.characterizations_enabled,
+                        candidates: match &d.characterization_catalog_file {
+                            Some(path) => serde_json::from_str(&read_prompt(base, path)?)?,
+                            None if d.characterizations_enabled => return Err(Error::InvalidPromptConfig("enabled characterizations require characterization_catalog_file".into())),
+                            None => vec![],
+                        },
+                    },
                     event_designer: crate::drama_events::DesignerConfig {
                         instructions: combine(
                             &shared,

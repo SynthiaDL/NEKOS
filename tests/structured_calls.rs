@@ -57,6 +57,7 @@ fn mock_http(response: Value) -> (String, std::thread::JoinHandle<Value>) {
 }
 fn request() -> StructuredRequest {
     StructuredRequest {
+        logical_context: None,
         options: nekos::llm::CallOptions::default(),
         developer_instructions: String::new(),
         name: "new_call".into(),
@@ -388,7 +389,7 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
         None,
     )?;
     let first = writer
-        .write("writer instructions", &[], "input", None, false, true)
+        .write("writer instructions", &[], "input", false, true)
         .await?;
     let history = first.context.unwrap();
     assert_eq!(history.parts[1]["thoughtSignature"], "opaque-signature");
@@ -398,7 +399,6 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
             "writer instructions",
             &[history],
             "revision request",
-            Some("cachedContents/example"),
             true,
             false,
         )
@@ -420,7 +420,121 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
         calls[1]["contents"][0]["parts"][1]["thoughtSignature"],
         "opaque-signature"
     );
-    assert_eq!(calls[1]["cachedContent"], "cachedContents/example");
-    assert!(calls[1].get("systemInstruction").is_none());
+    assert!(calls[1].get("cachedContent").is_none());
+    assert!(calls[1].get("systemInstruction").is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
+    use nekos::{
+        llm::{CallOptions, ConfiguredClient},
+        model_client::OpenRouterClient,
+    };
+    use std::sync::Arc;
+    for backend in ["openai", "gemini", "openrouter"] {
+        for thinking in [None, Some(false), Some(true)] {
+            let response = match backend {
+                "gemini" => {
+                    json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"{\"greeting\":\"hello\"}"}]}}]})
+                }
+                "openrouter" => {
+                    json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"greeting\":\"hello\"}"}}]})
+                }
+                _ => openai_response(),
+            };
+            let (url, captured) = mock_http(response);
+            let inner: Arc<dyn StructuredClient> = match backend {
+                "gemini" => Arc::new(GeminiClient::new_with_network(
+                    "fake".into(),
+                    &url,
+                    "gemini-2.5-flash",
+                    1,
+                    None,
+                    None,
+                )?),
+                "openrouter" => Arc::new(OpenRouterClient::new(
+                    "fake".into(),
+                    &url,
+                    "model".into(),
+                    "provider".into(),
+                    "medium".into(),
+                    1,
+                )?),
+                _ => Arc::new(OpenAiClient::new(
+                    "fake".into(),
+                    &url,
+                    "model".into(),
+                    1,
+                    "medium".into(),
+                )?),
+            };
+            let client = ConfiguredClient::new(
+                inner,
+                CallOptions {
+                    thinking_enabled: thinking,
+                    ..Default::default()
+                },
+            );
+            client.complete(&request()).await?;
+            let wire = captured.join().unwrap();
+            match backend {
+                "gemini" if thinking == Some(true) => assert!(
+                    wire["generationConfig"]["thinkingConfig"]
+                        .get("thinkingBudget")
+                        .is_none()
+                ),
+                "gemini" => assert_eq!(
+                    wire["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+                    0
+                ),
+                "openrouter" if thinking == Some(false) => {
+                    assert_eq!(wire["reasoning"]["enabled"], false);
+                }
+                "openrouter" => assert_eq!(wire["reasoning"]["effort"], "medium"),
+                _ => assert_eq!(
+                    wire["reasoning"]["effort"],
+                    if thinking == Some(false) {
+                        "none"
+                    } else {
+                        "medium"
+                    }
+                ),
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_component()
+-> Result<()> {
+    use std::sync::Arc;
+    let (url, captured) = mock_http(
+        json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"{\"wrong\":1}"}]}}]}),
+    );
+    let backend = GeminiClient::new_with_network("fake".into(), &url, "fixture", 1, None, None)?;
+    let dir = tempfile::tempdir().unwrap();
+    let client = nekos::inference::ManagedClient::bind(
+        Arc::new(backend),
+        nekos::storage::Storage::open(dir.path().join("db")).await?,
+    );
+    let mut r = request();
+    r.input=json!({"scene":"FIXED SCENE","committed_turns":[{"turn":3,"narrative":"SELECTED ONLY"}],"question":"CURRENT INPUT"}).to_string().into();
+    r.logical_context = Some(nekos::inference::LogicalContext::json_snapshot(
+        r.input.clone(),
+        None,
+        &["scene"],
+        &["committed_turns"],
+    )?);
+    let output = client.complete(&r).await?;
+    assert!(
+        r.decode::<Value>(output).is_err(),
+        "component must still receive malformed-shape JSON to perform its existing repair"
+    );
+    let body = captured.join().unwrap().to_string();
+    assert!(body.contains("FIXED SCENE"));
+    assert!(body.contains("SELECTED ONLY"));
+    assert!(body.contains("CURRENT INPUT"));
     Ok(())
 }

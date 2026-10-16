@@ -1,0 +1,259 @@
+//! Attempt-local stage persistence and model usage accounting.
+use crate::Result;
+use crate::llm::{ModelMetrics, ModelOutput};
+use crate::runtime_types::{GenerationStage, Usage};
+use crate::storage::Storage;
+
+pub(super) struct AttemptTrace<'a> {
+    storage: &'a Storage,
+    attempt_id: &'a str,
+    request_id: &'a str,
+    stage_index: u32,
+    usage: Vec<Usage>,
+}
+impl<'a> AttemptTrace<'a> {
+    pub(super) fn new(storage: &'a Storage, attempt_id: &'a str, request_id: &'a str) -> Self {
+        Self {
+            storage,
+            attempt_id,
+            request_id,
+            stage_index: 0,
+            usage: Vec::new(),
+        }
+    }
+    pub(super) fn attempt_id(&self) -> &'a str {
+        self.attempt_id
+    }
+    pub(super) fn request_id(&self) -> &'a str {
+        self.request_id
+    }
+    pub(super) fn into_usage(self) -> Vec<Usage> {
+        self.usage
+    }
+    pub(super) async fn record_model_stage<T: serde::Serialize, M>(
+        &mut self,
+        stage: &str,
+        provider: &str,
+        model: &str,
+        output: &ModelOutput<T, M>,
+    ) -> Result<()> {
+        self.persist_stage(
+            stage,
+            provider,
+            model,
+            &serde_json::to_string_pretty(&output.value)?,
+            output.usage.clone(),
+            output.metrics,
+        )
+        .await?;
+        self.usage.push(output.usage.clone());
+        Ok(())
+    }
+
+    /// Diagnostic events have no billable model usage.
+    pub(super) async fn record_stage(
+        &mut self,
+        stage: &str,
+        provider: &str,
+        model: &str,
+        output: &str,
+        metrics: ModelMetrics,
+    ) -> Result<()> {
+        self.persist_stage(stage, provider, model, output, Usage::ZERO, metrics)
+            .await
+    }
+
+    async fn persist_stage(
+        &mut self,
+        stage: &str,
+        provider: &str,
+        model: &str,
+        output: &str,
+        usage: Usage,
+        metrics: ModelMetrics,
+    ) -> Result<()> {
+        let attempt_id = self.attempt_id;
+        let stage_index = &mut self.stage_index;
+        self.storage
+            .record_stage(GenerationStage {
+                attempt_id: attempt_id.to_owned(),
+                stage_index: *stage_index,
+                stage: stage.to_owned(),
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                output: output.to_owned(),
+                usage: usage.clone(),
+                duration_ms: metrics.duration_ms,
+                request_attempts: metrics.request_attempts,
+                retry_wait_ms: metrics.retry_wait_ms,
+            })
+            .await?;
+        tracing::debug!(
+            attempt_id = %attempt_id,
+            stage_index = *stage_index,
+            stage,
+            provider,
+            model,
+            input_tokens = usage.input_tokens,
+            cached_input_tokens = usage.cached_input_tokens,
+            output_tokens = usage.output_tokens,
+            visible_output_tokens = usage.visible_output_tokens,
+            reasoning_tokens = usage.reasoning_tokens,
+            total_tokens = usage.total_tokens,
+            duration_ms = metrics.duration_ms,
+            request_attempts = metrics.request_attempts,
+            retry_wait_ms = metrics.retry_wait_ms,
+            "generation stage persisted"
+        );
+        *stage_index += 1;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AttemptTrace;
+    use crate::{
+        llm::{ModelMetrics, ModelOutput},
+        runtime_types::{GenerationAttempt, Usage},
+        storage::Storage,
+    };
+
+    async fn start_attempt(storage: &Storage, id: &str) {
+        let session = storage
+            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .await
+            .unwrap();
+        storage
+            .start_attempt(GenerationAttempt {
+                id: id.into(),
+                session_id: session.id,
+                request_id: "request".into(),
+                parent_turn_id: None,
+                status: "running".into(),
+                error: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    fn model_output() -> ModelOutput<serde_json::Value> {
+        ModelOutput {
+            value: serde_json::json!({"accepted":true}),
+            usage: Usage {
+                input_tokens: 10,
+                output_tokens: 5,
+                total_tokens: 15,
+                ..Usage::ZERO
+            },
+            metrics: ModelMetrics {
+                duration_ms: 25,
+                request_attempts: 2,
+                retry_wait_ms: 3,
+            },
+            context: (),
+        }
+    }
+
+    #[tokio::test]
+    async fn stages_are_ordered_and_model_usage_is_accounted_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Storage::open(directory.path().join("trace.sqlite3"))
+            .await
+            .unwrap();
+        start_attempt(&storage, "attempt").await;
+        let mut trace = AttemptTrace::new(&storage, "attempt", "request");
+        trace
+            .record_stage(
+                "cache_inline",
+                "local",
+                "cache",
+                "inline",
+                ModelMetrics::default(),
+            )
+            .await
+            .unwrap();
+        let output = model_output();
+        // Identical values from distinct model calls must each count once.
+        for stage in ["writer_draft", "audit_continuity_reality"] {
+            trace
+                .record_model_stage(stage, "fixture", "model", &output)
+                .await
+                .unwrap();
+        }
+        let replay = ModelOutput {
+            usage: Usage::ZERO,
+            metrics: ModelMetrics::default(),
+            ..model_output()
+        };
+        trace
+            .record_model_stage("drama_opening_replay", "local", "prepared_cache", &replay)
+            .await
+            .unwrap();
+        let usage = trace.into_usage();
+        assert_eq!(
+            usage,
+            vec![output.usage.clone(), output.usage.clone(), Usage::ZERO]
+        );
+        assert_eq!(usage.iter().sum::<Usage>().total_tokens, 30);
+        let stages = storage.stages("attempt").await.unwrap();
+        assert_eq!(
+            stages.iter().map(|s| s.stage.as_str()).collect::<Vec<_>>(),
+            [
+                "cache_inline",
+                "writer_draft",
+                "audit_continuity_reality",
+                "drama_opening_replay"
+            ]
+        );
+        assert_eq!(
+            stages.iter().map(|s| s.stage_index).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        assert_eq!(
+            stages.iter().map(|s| &s.usage).sum::<Usage>().total_tokens,
+            30
+        );
+        assert_eq!(
+            stages[1].output,
+            serde_json::to_string_pretty(&output.value).unwrap()
+        );
+        assert_eq!(
+            (
+                stages[1].duration_ms,
+                stages[1].request_attempts,
+                stages[1].retry_wait_ms
+            ),
+            (25, 2, 3)
+        );
+    }
+
+    #[tokio::test]
+    async fn persistence_failure_propagates_without_advancing_trace() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Storage::open(directory.path().join("trace.sqlite3"))
+            .await
+            .unwrap();
+        let mut trace = AttemptTrace::new(&storage, "not-created-yet", "request");
+        let output = model_output();
+        // A missing attempt violates the real database foreign-key constraint.
+        assert!(
+            trace
+                .record_model_stage("writer_draft", "fixture", "model", &output)
+                .await
+                .is_err()
+        );
+        assert_eq!(trace.stage_index, 0);
+        assert!(trace.usage.is_empty());
+        assert!(storage.stages("not-created-yet").await.unwrap().is_empty());
+        start_attempt(&storage, "not-created-yet").await;
+        trace
+            .record_model_stage("writer_draft", "fixture", "model", &output)
+            .await
+            .unwrap();
+        let stages = storage.stages("not-created-yet").await.unwrap();
+        assert_eq!(stages.len(), 1);
+        assert_eq!(stages[0].stage_index, 0);
+        assert_eq!(trace.into_usage(), vec![output.usage]);
+    }
+}

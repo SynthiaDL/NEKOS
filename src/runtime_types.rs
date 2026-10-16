@@ -1,3 +1,10 @@
+/// Text following a named speaker at the start of a dialogue line.
+pub(crate) fn dialogue_text<'a>(line: &'a str, actor: &str) -> Option<&'a str> {
+    line.trim_start()
+        .strip_prefix(actor)?
+        .strip_prefix(['：', ':'])
+}
+
 use crate::llm::ModelContent;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -77,7 +84,7 @@ impl TurnDraft {
         if self
             .narrative
             .lines()
-            .any(|line| line.trim_start().starts_with(&forbidden))
+            .any(|line| dialogue_text(line, player_character.trim()).is_some())
         {
             return Err(crate::Error::InvalidModelOutput(format!(
                 "writer generated a {forbidden} block"
@@ -110,6 +117,8 @@ pub struct AuditResult {
     pub elapsed_minutes: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_style: Option<crate::voice_monitor::Assessment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub balance: Option<crate::balance::Recognition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -305,6 +314,28 @@ pub struct WriterCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_dialogue_rejects_both_colons_and_preserves_npc_blocks() {
+        for narrative in [
+            "嘉祥：代替玩家发言。",
+            "  嘉祥:代替玩家发言。",
+            "香草：正常。\n嘉祥:越界。",
+        ] {
+            let draft = TurnDraft {
+                elapsed_minutes: 0,
+                narrative: narrative.into(),
+                options: vec![],
+            };
+            assert!(draft.validate(false, "嘉祥").is_err());
+        }
+        let draft = TurnDraft {
+            elapsed_minutes: 0,
+            narrative: "香草:正常。\n巧克力：正常。".into(),
+            options: vec![],
+        };
+        draft.validate(false, "嘉祥").unwrap();
+    }
 
     #[test]
     fn usage_from_old_records_defaults_new_output_details() {

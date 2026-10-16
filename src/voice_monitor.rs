@@ -94,11 +94,7 @@ pub fn speech(narrative: &str) -> String {
 fn speech_blocks(narrative: &str) -> Vec<String> {
     let mut result = Vec::new();
     for line in narrative.lines() {
-        if let Some(text) = line
-            .trim()
-            .strip_prefix("香草：")
-            .or_else(|| line.trim().strip_prefix("香草:"))
-        {
+        if let Some(text) = crate::runtime_types::dialogue_text(line, "香草") {
             let mut action = false;
             let spoken: String = text
                 .chars()

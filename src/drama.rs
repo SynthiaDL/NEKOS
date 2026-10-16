@@ -22,8 +22,15 @@ pub struct InterventionConfig {
     pub minimum_samples: usize,
     pub persona_pressure: f64,
     pub cooldown_turns: usize,
+    /// How long recognized activities typically last; governs leaving and approaching.
+    pub activity_time: crate::drama_time::ActivityTimeConfig,
+    /// At most this many NPCs hold creative directions at once.
+    pub max_direction_actors: usize,
     /// Optional reproducible evaluation seed; normal play uses the session boundary.
     pub sampling_seed: Option<String>,
+    /// Chance (per mille) of pairing two bystanders of one scene into co-commentary when the
+    /// latest turn left one commenting alone; 0 disables `Pair`.
+    pub co_observe_permille: u64,
 }
 
 impl Default for InterventionConfig {
@@ -35,7 +42,10 @@ impl Default for InterventionConfig {
             minimum_samples: 3,
             persona_pressure: 2.0,
             cooldown_turns: 2,
+            activity_time: crate::drama_time::ActivityTimeConfig::default(),
+            max_direction_actors: 4,
             sampling_seed: None,
+            co_observe_permille: 0,
         }
     }
 }
@@ -54,13 +64,15 @@ impl InterventionConfig {
         if self.minimum_samples == 0
             || self.minimum_samples > self.window
             || self.window > 1000
+            || self.max_direction_actors == 0
+            || self.co_observe_permille > 1000
             || [self.persona_pressure]
                 .iter()
                 .any(|p| !p.is_finite() || *p < 0.0)
         {
             return Err(invalid("invalid intervention configuration"));
         }
-        Ok(())
+        self.activity_time.validate()
     }
 }
 
@@ -176,6 +188,8 @@ pub struct AppearanceBatch {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct InterventionAssessment {
+    #[serde(default)]
+    pub characterizations: Vec<String>,
     pub metrics: Option<Metrics>,
     pub reviews: Vec<Review>,
     pub eligibility: Vec<Eligibility>,
@@ -183,6 +197,8 @@ pub struct InterventionAssessment {
     pub facts: crate::drama_events::FactReview,
     pub topology_turns: Vec<crate::drama_topology::Turn>,
     pub required_actors: Vec<crate::drama_topology::RequiredActor>,
+    #[serde(default)]
+    pub pending_requests: Vec<crate::drama_topology::PendingRequest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -196,6 +212,15 @@ impl Direction {
     /// Creative consumers receive the chosen specification, never its sampling pool/weights.
     pub fn brief(&self) -> serde_json::Value {
         let mut value = serde_json::json!(self);
+        // Event progress has a single source of truth in the ledger. Keep the
+        // legacy field in storage, not in creative or recognition requests.
+        value["episode"]
+            .as_object_mut()
+            .unwrap()
+            .remove("established_interaction");
+        if self.episode.status != Status::Pending {
+            value["opening"] = serde_json::Value::Null;
+        }
         for selection in value["episode"]["selections"].as_array_mut().unwrap() {
             selection["facet"]
                 .as_object_mut()
@@ -216,8 +241,27 @@ pub struct PendingAllocation {
 #[serde(rename_all = "snake_case")]
 pub enum ExitKind {
     Completed,
+    Paused,
     Interrupted,
     Superseded,
+}
+
+/// What an NPC may do on her own initiative this beat; see `InterventionState::self_leave`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Leave {
+    pub turn_away: bool,
+    pub leave_scene: bool,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Replacement {
+    pub actor: String,
+    pub episode_id: String,
+    /// `holder` or `required_counterpart` in the replaced direction.
+    pub role: String,
+    /// The new direction that took her.
+    pub by: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -245,8 +289,21 @@ pub struct InterventionState {
     pub missed_facets: BTreeMap<String, BTreeMap<String, u64>>,
     pub pressure: f64,
     pub cooldown_remaining: usize,
-    pub main: Option<Direction>,
-    pub parallel: Option<Direction>,
+    /// Live creative directions in creation order. Each NPC belongs to at most one, as a
+    /// selection actor or a required counterpart.
+    #[serde(default)]
+    pub directions: Vec<Direction>,
+    /// Two-slot snapshots only; folded into `directions` by `normalize_legacy`.
+    #[serde(default, skip_serializing, rename = "main")]
+    pub legacy_main: Option<Direction>,
+    #[serde(default, skip_serializing, rename = "parallel")]
+    pub legacy_parallel: Option<Direction>,
+    /// Committed time of the previous draw; activity hazards cover the interval since.
+    #[serde(default)]
+    pub decided_at: Option<String>,
+    /// NPCs whose old emphasis a new direction replaced in the latest draw.
+    #[serde(default)]
+    pub replaced: Vec<Replacement>,
     pub history: Vec<Vec<String>>,
     pub facet_history: BTreeMap<String, Vec<String>>,
     pub ended: Vec<RetiredDirection>,
@@ -419,7 +476,86 @@ impl InterventionState {
         }
     }
     pub fn directions(&self) -> impl Iterator<Item = &Direction> {
-        self.main.iter().chain(self.parallel.iter())
+        self.directions.iter()
+    }
+
+    /// Fold two-slot snapshots into the direction list.
+    pub fn normalize_legacy(&mut self) {
+        let legacy: Vec<_> = [self.legacy_main.take(), self.legacy_parallel.take()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !legacy.is_empty() {
+            self.directions.splice(0..0, legacy);
+        }
+    }
+
+    /// Each NPC's live direction membership: selection actor or required counterpart.
+    pub fn occupancy(&self, player: &str) -> BTreeMap<String, String> {
+        let mut occupied = BTreeMap::new();
+        for d in &self.directions {
+            for s in &d.episode.selections {
+                occupied.insert(s.actor.clone(), d.episode.id.clone());
+                if s.realization.required
+                    && let Some(partner) = s.realization.counterpart.as_ref()
+                    && partner != player
+                {
+                    occupied.insert(partner.clone(), d.episode.id.clone());
+                }
+            }
+        }
+        occupied
+    }
+
+    /// NPCs holding a direction as a selection actor.
+    fn holders(&self) -> BTreeSet<&String> {
+        self.directions
+            .iter()
+            .flat_map(|d| &d.episode.selections)
+            .map(|s| &s.actor)
+            .collect()
+    }
+
+    /// Remove `actor` from every live direction, together with selections that require her as
+    /// counterpart; directions left empty retire as superseded. Facts and requests remain.
+    fn release(&mut self, actor: &str, by: &str, turn: usize) {
+        let mut kept = Vec::new();
+        for mut d in std::mem::take(&mut self.directions) {
+            let before = d.episode.selections.len();
+            let mut role = None;
+            d.episode.selections.retain(|s| {
+                if s.actor == actor {
+                    role = Some("holder");
+                    false
+                } else if s.realization.required
+                    && s.realization.counterpart.as_deref() == Some(actor)
+                {
+                    role.get_or_insert("required_counterpart");
+                    false
+                } else {
+                    true
+                }
+            });
+            if let Some(role) = role {
+                self.replaced.push(Replacement {
+                    actor: actor.into(),
+                    episode_id: d.episode.id.clone(),
+                    role: role.into(),
+                    by: by.into(),
+                });
+            }
+            if d.episode.selections.is_empty() && before > 0 {
+                self.retire(
+                    d,
+                    ExitKind::Superseded,
+                    turn,
+                    "every selection was replaced; facts and requests remain",
+                );
+            } else {
+                kept.push(d);
+            }
+        }
+        self.directions = kept;
     }
 
     fn retire(&mut self, direction: Direction, exit: ExitKind, turn: usize, reason: &str) {
@@ -438,36 +574,202 @@ impl InterventionState {
         })
     }
 
-    fn assign(&mut self, direction: Direction, turn: usize) {
-        if self.main.is_none() {
-            self.main = Some(direction);
-        } else if self.parallel.is_none() {
-            self.parallel = Some(direction);
-        } else {
-            let slot = if Self::protected(self.main.as_ref().unwrap()) {
-                &mut self.parallel
-            } else {
-                &mut self.main
-            };
-            // Allocation is gated before drawing when both slots are protected.
-            assert!(!Self::protected(slot.as_ref().unwrap()));
-            let old = slot.replace(direction).unwrap();
-            self.retire(
-                old,
-                ExitKind::Superseded,
-                turn,
-                "creative slot replaced; facts and commitments remain",
-            );
+    /// Minutes the activity started at `since` had run at the previous draw and now.
+    fn activity_minutes(
+        &self,
+        since: Option<&crate::drama_topology::Since>,
+        at: &str,
+    ) -> (f64, f64) {
+        let start = since.and_then(|s| s.at.as_deref());
+        let elapsed = |to: &str| -> Option<f64> {
+            crate::drama_time::minutes_between(start?, to).map(|m| m.max(0.0))
+        };
+        match (elapsed(at), self.decided_at.as_deref()) {
+            (Some(now), Some(previous)) => (elapsed(previous).unwrap_or(0.0).min(now), now),
+            (Some(now), None) => (0.0, now),
+            // Unknown start: count only the interval since the previous draw.
+            (None, Some(previous)) => (
+                0.0,
+                crate::drama_time::minutes_between(previous, at).map_or(0.0, |m| m.max(0.0)),
+            ),
+            (None, None) => (0.0, 0.0),
         }
+    }
+
+    /// Others sharing a latest-turn dyad or group with `actor`, the player included.
+    fn activity_partners(&self, actor: &str) -> BTreeSet<String> {
+        self.topology
+            .current_activities()
+            .filter(|s| s.participants.iter().any(|p| p == actor))
+            .flat_map(|s| s.participants.iter().filter(|p| *p != actor).cloned())
+            .collect()
+    }
+
+    /// What each NPC may do on her own initiative this beat: turn to someone else, judged on
+    /// her most binding current dyad or group, and walk away from her scene, judged on the
+    /// scene's own length. She must be able to act and be unprotected; an activity with the
+    /// player holds her until it outlasts its longest plausible length; an unanswered request
+    /// from a current partner holds her.
+    fn self_leave(
+        &self,
+        config: &DramaConfig,
+        a: &InterventionAssessment,
+        protected: &BTreeSet<String>,
+        player: &str,
+        seed: &str,
+        at: &str,
+    ) -> BTreeMap<String, Leave> {
+        let time = &config.intervention.activity_time;
+        let held = |reason: String| Leave {
+            turn_away: false,
+            leave_scene: false,
+            reason,
+        };
+        a.eligibility
+            .iter()
+            .map(|e| {
+                let actor = &e.actor;
+                let roll = |label: &str, p: u32| {
+                    pick(
+                        seed,
+                        &format!("{label}-{actor}"),
+                        &[u64::from(1000 - p), u64::from(p)],
+                    )
+                    .0 == 1
+                };
+                let activities: Vec<_> = self
+                    .topology
+                    .current_activities()
+                    .filter(|s| s.participants.iter().any(|p| p == actor))
+                    .map(|s| {
+                        let estimate = s.since.as_ref().and_then(|x| x.estimate);
+                        let (t1, t2) = self.activity_minutes(s.since.as_ref(), at);
+                        (s, estimate, t1, t2)
+                    })
+                    .collect();
+                let partners = self.activity_partners(actor);
+                let verdict = if !e.available {
+                    held("cannot act on her own".into())
+                } else if protected.contains(actor) {
+                    held("protected".into())
+                } else if let Some((_, _, _, minutes)) =
+                    activities.iter().find(|(s, estimate, _, minutes)| {
+                        s.participants.iter().any(|p| p == player)
+                            && !time.overdue(*estimate, *minutes)
+                    })
+                {
+                    held(format!(
+                        "with the player for {minutes:.0} min, within its plausible length"
+                    ))
+                } else if let Some(r) = a
+                    .pending_requests
+                    .iter()
+                    .find(|r| &r.to == actor && partners.contains(&r.from))
+                {
+                    held(format!("owes {} an answer: {}", r.from, r.request))
+                } else {
+                    let (turn_away, mut reason) = match activities
+                        .iter()
+                        .map(|(_, estimate, t1, t2)| {
+                            (time.leave_permille(*estimate, *t1, *t2), *t2)
+                        })
+                        .min_by_key(|(p, _)| *p)
+                    {
+                        None => (true, "not in an activity".to_string()),
+                        Some((p, minutes)) => (
+                            roll("self-leave", p),
+                            format!("activity running {minutes:.0} min, leave chance {p}‰"),
+                        ),
+                    };
+                    let leave_scene = match self.topology.scene_of(actor) {
+                        None => true,
+                        Some(scene) => {
+                            let (t1, t2) = self.activity_minutes(scene.since.as_ref(), at);
+                            let estimate = scene.since.as_ref().and_then(|x| x.estimate);
+                            let p = time.leave_permille(estimate, t1, t2);
+                            reason = format!(
+                                "{reason}; scene \"{}\" running {t2:.0} min, leave chance {p}‰",
+                                scene.matter
+                            );
+                            roll("scene-leave", p)
+                        }
+                    };
+                    Leave {
+                        turn_away,
+                        leave_scene,
+                        reason,
+                    }
+                };
+                (actor.clone(), verdict)
+            })
+            .collect()
+    }
+
+    /// Per-mille counterpart weights for NPCs who are busy: unable to act (asleep) gets the
+    /// floor; one in a dyad or group is approached as readily as her activity would have
+    /// ended by now, and, by someone from outside her scene, as her scene would have.
+    /// Free NPCs and the player are absent and keep full weight (1000).
+    fn partner_weights(
+        &self,
+        config: &DramaConfig,
+        eligibility: &[Eligibility],
+        at: &str,
+        approacher: &str,
+    ) -> BTreeMap<String, u64> {
+        let time = &config.intervention.activity_time;
+        let approach = |since: Option<&crate::drama_topology::Since>| {
+            let (_, now) = self.activity_minutes(since, at);
+            time.approach_permille(since.and_then(|x| x.estimate), now)
+        };
+        let approacher_scene = self.topology.scene_of(approacher);
+        let mut busy = BTreeMap::new();
+        for e in eligibility.iter().filter(|e| e.approachable()) {
+            let weight = if e.available {
+                let scene = self
+                    .topology
+                    .scene_of(&e.actor)
+                    .filter(|s| approacher_scene != Some(*s))
+                    .map(|s| approach(s.since.as_ref()));
+                self.topology
+                    .current_activities()
+                    .filter(|s| s.participants.iter().any(|p| p == &e.actor))
+                    .map(|s| approach(s.since.as_ref()))
+                    .chain(scene)
+                    .min()
+            } else {
+                Some(time.approach_floor_permille)
+            };
+            if let Some(weight) = weight {
+                busy.insert(e.actor.clone(), u64::from(weight.max(1)));
+            }
+        }
+        busy
+    }
+
+    /// Add a direction, first releasing everyone it occupies from older directions.
+    /// `npcs` names every NPC; the player is never released.
+    fn assign(&mut self, direction: Direction, npcs: &[Eligibility], turn: usize) {
+        let mut members = Vec::new();
+        for s in &direction.episode.selections {
+            members.push(s.actor.clone());
+            if s.realization.required
+                && let Some(partner) = &s.realization.counterpart
+                && npcs.iter().any(|e| &e.actor == partner)
+            {
+                members.push(partner.clone());
+            }
+        }
+        for member in members {
+            self.release(&member, &direction.episode.id, turn);
+        }
+        self.directions.push(direction);
     }
 
     /// Single-beat emphasis expires after its committed Writer beat, even if unused.
     /// This never closes an actual event or invents a completion fact.
     pub fn expire_single_beat(&mut self, turn: usize) {
-        for direction in [self.main.take(), self.parallel.take()]
-            .into_iter()
-            .flatten()
-        {
+        self.normalize_legacy();
+        for mut direction in std::mem::take(&mut self.directions) {
             if direction.episode.created_turn < turn
                 && direction
                     .episode
@@ -481,24 +783,72 @@ impl InterventionState {
                     turn,
                     "single-beat emphasis expired",
                 );
-            } else if self.main.is_none() {
-                self.main = Some(direction);
             } else {
-                self.parallel = Some(direction);
+                if direction.episode.created_turn < turn {
+                    for s in &mut direction.episode.selections {
+                        if s.realization.scale == crate::drama_realization::Scale::SingleBeat {
+                            s.characterization = None;
+                        }
+                    }
+                }
+                self.directions.push(direction);
             }
         }
     }
 
     pub fn writer_brief(&self, turn: usize) -> serde_json::Value {
-        serde_json::json!({"main":self.main.as_ref().map(Direction::brief),"parallel":self.parallel.as_ref().map(Direction::brief),
+        let suspended = |d: &Direction| {
+            d.episode.status == Status::Paused
+                || (!Self::protected(d)
+                    && d.episode.created_turn < turn
+                    && self.topology.adjustments.iter().any(|a| {
+                        matches!(
+                            a.action,
+                            Some(
+                                crate::drama_topology::Action::Omit
+                                    | crate::drama_topology::Action::Rewire
+                            )
+                        ) && a.actor.as_ref().is_some_and(|actor| {
+                            d.episode.selections.iter().any(|s| {
+                                &s.actor == actor
+                                    || s.realization.counterpart.as_ref() == Some(actor)
+                            })
+                        })
+                    }))
+        };
+        let by_actor: Vec<_> = self
+            .directions()
+            .filter(|d| !suspended(d))
+            .flat_map(|d| {
+                let brief = d.brief();
+                let opening = brief["opening"].clone();
+                brief["episode"]["selections"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(move |s| {
+                        let new = d.episode.created_turn == turn;
+                        // The scene binds only the beat she was drawn in.
+                        let stays_in = if new { s.get("stays_in").cloned() } else { None };
+                        serde_json::json!({"actor":s["actor"],"episode_id":d.episode.id,
+                            "new":new,"facet":s["facet"],
+                            "realization":s["realization"],"characterization":s.get("characterization"),
+                            "stays_in":stays_in,"opening":opening})
+                    })
+            })
+            .collect();
+        serde_json::json!({"directions_by_actor":by_actor,
             "actual_events":self.creative.events.iter().filter(|e| matches!(e.status, crate::drama_events::EventStatus::Active | crate::drama_events::EventStatus::Waiting)).collect::<Vec<_>>(),
+            "paused_events":self.creative.events.iter().filter(|e| e.status == crate::drama_events::EventStatus::Paused).collect::<Vec<_>>(),
+            "suspended_directions":self.directions().filter(|d| suspended(d)).map(|d| serde_json::json!({"episode_id":d.episode.id,"reason":"本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。"})).collect::<Vec<_>>(),
+            "replaced_actors":self.replaced.iter().map(|r| serde_json::json!({"actor":r.actor,"reason":"该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。"})).collect::<Vec<_>>(),
             "optional_setups":self.creative.hooks.iter().filter(|h| h.status == crate::drama_events::HookStatus::Proposed && h.created_turn == turn).collect::<Vec<_>>(),
             "payoff":self.creative.selected_payoff.as_ref().and_then(|id| self.creative.hooks.iter().find(|h| &h.id == id)),
             "payoff_opening":self.creative.payoff_opening,
-            "new_direction":self.directions().find(|d| d.episode.created_turn == turn).map(Direction::brief),
             "protected_actors":self.protected_actors,"topology_adjustments":self.topology.adjustments,"omitted_actors":self.topology.omitted(),
             "activity_coupling":self.activity_coupling,
-            "contract":"先承接玩家。受保护人物可以自然回应，但新方向不得让她放弃当前驱动行动的意图。本轮新增方向至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；不要求全员兑现或完成。single_beat 的行动和具体往返必须在本 beat 内收束，不得以该侧面开启新的跨 beat 待办、约定或事件。multi_beat 必须建立有具体后续事项的事件，遵守 opening；不用机械轮数规定结束。旧方向里的 single_beat 侧面不再承担创作要求。未选人物可以参与。旧方向不必重演，退出创作要求不撤销事实、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。"})
+            "contract":"先承接玩家。directions_by_actor 按人物列出当前创作强调，每人至多一项，new=true 为本轮新增。受保护人物可以自然回应，但新方向不得让她放弃当前驱动行动的意图。本轮新增强调至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；有 stays_in 的人物所在场合尚未到可以离开的时候：她留在该场合里，就地表现这一强调，不起身离开、不前往别处；不要求全员兑现或完成。single_beat 的行动和具体往返必须在本 beat 内收束，不得以该侧面开启新的跨 beat 待办、约定或事件。首次展开的 multi_beat 建立实际跨 beat 活动或有具体后续事项的事件；旧开端不重复履行。paused_events 只保留暂停事实与真实请求，不要求恢复；suspended_directions 与 replaced_actors 不承担本轮创作要求，不为保留旧活动新增返回安排或交代去向。不用机械轮数规定结束。旧方向里的 single_beat 侧面不再承担创作要求。未列出的人物可以参与。旧方向不必重演，退出创作要求不撤销事实、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。"})
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -597,7 +947,7 @@ impl InterventionState {
             })
         {
             return Err(invalid(
-                "reviews must cover both effective directions exactly once",
+                "reviews must cover every effective direction exactly once",
             ));
         }
         let _ = eligible_pool(config, &a.eligibility, characters, player)?;
@@ -607,25 +957,25 @@ impl InterventionState {
         {
             return Err(invalid("empty block reason"));
         }
-        for slot in [self.main.take(), self.parallel.take()] {
-            let Some(mut d) = slot else { continue };
+        for mut d in std::mem::take(&mut self.directions) {
             let review = a
                 .reviews
                 .iter()
                 .find(|r| r.episode_id == d.episode.id)
                 .unwrap();
             d.episode.apply_review(review, turn)?;
-            if matches!(d.episode.status, Status::Completed | Status::Interrupted) {
-                let exit = if d.episode.status == Status::Completed {
-                    ExitKind::Completed
-                } else {
-                    ExitKind::Interrupted
+            if matches!(
+                d.episode.status,
+                Status::Completed | Status::Interrupted | Status::Paused
+            ) {
+                let exit = match d.episode.status {
+                    Status::Completed => ExitKind::Completed,
+                    Status::Paused => ExitKind::Paused,
+                    _ => ExitKind::Interrupted,
                 };
                 self.retire(d, exit, turn, &review.reason);
-            } else if self.main.is_none() {
-                self.main = Some(d);
             } else {
-                self.parallel = Some(d);
+                self.directions.push(d);
             }
         }
         self.window_turns = window_turns.to_vec();
@@ -685,7 +1035,12 @@ impl InterventionState {
         let mut trace = serde_json::json!({"turn":turn,"window_turns":window_turns,"metrics":a.metrics,
             "assessment":a,"activity_coupling":self.activity_coupling,"pressure_before":self.pressure,"cooldown_before":self.cooldown_remaining,
             "increment":0.0,"repeating_actors":repeating_actors,"protected_actors":protected_actors,"probability":0.0,"roll":null});
-        self.schedule_topology(config, a, characters, player, seed, turn, at)?;
+        self.replaced.clear();
+        let leave = self.self_leave(config, a, &protected_actors, player, seed, at);
+        trace["self_leave"] = serde_json::to_value(&leave)?;
+        self.schedule_topology(
+            config, a, characters, player, seed, turn, at, &leave, &mut trace,
+        )?;
         trace["topology_adjustments"] = serde_json::to_value(&self.topology.adjustments)?;
         if self
             .pending_allocation
@@ -706,10 +1061,8 @@ impl InterventionState {
             trace["skip"] = "cooldown".into();
         } else if a.block_new_reason.is_some() {
             trace["skip"] = "explicit player rejection/prohibition".into();
-        } else if self.main.as_ref().is_some_and(Self::protected)
-            && self.parallel.as_ref().is_some_and(Self::protected)
-        {
-            trace["skip"] = "all creative slots protected".into();
+        } else if self.holders().len() >= v.max_direction_actors {
+            trace["skip"] = "direction capacity full".into();
         } else {
             self.pressure += increment;
             if !self.pressure.is_finite() {
@@ -726,6 +1079,11 @@ impl InterventionState {
             for e in &mut eligibility {
                 if protected_actors.contains(&e.actor) || self.topology.omitted().contains(&e.actor)
                 {
+                    e.available = false;
+                    e.present = false;
+                }
+                // Not ready to turn from what she is doing: others may still approach her.
+                if !leave.get(&e.actor).is_some_and(|l| l.turn_away) {
                     e.available = false;
                 }
                 for s in self
@@ -763,15 +1121,67 @@ impl InterventionState {
                     at,
                 ) {
                     trace["casting"] = casting;
-                    for s in &mut episode.selections {
-                        s.realization = crate::drama_realization::sample(
-                            &s.facet,
-                            &s.actor,
-                            &eligibility,
-                            player,
-                            seed,
+                    let mut kept_in_scene = Vec::new();
+                    episode.selections.retain_mut(|s| {
+                        // Not ready to walk away from her scene: only others in it.
+                        let scene = self
+                            .topology
+                            .scene_of(&s.actor)
+                            .filter(|_| !leave.get(&s.actor).is_some_and(|l| l.leave_scene));
+                        let local: Vec<_> = eligibility
+                            .iter()
+                            .cloned()
+                            .map(|mut e| {
+                                if let Some(scene) = scene
+                                    && !scene.participants.contains(&e.actor)
+                                    && e.actor != s.actor
+                                {
+                                    e.available = false;
+                                    e.present = false;
+                                }
+                                e
+                            })
+                            .collect();
+                        if crate::drama_realization::legal_profiles(
+                            &s.facet, &s.actor, &local, player,
+                        )
+                        .is_empty()
+                        {
+                            kept_in_scene.push(s.actor.clone());
+                            return false;
+                        }
+                        let busy = self.partner_weights(config, &local, at, &s.actor);
+                        s.realization = crate::drama_realization::sample_weighted(
+                            &s.facet, &s.actor, &local, player, seed, &busy,
                         );
+                        if let Some(scene) = scene {
+                            // A player target outside her scene would also mean leaving it.
+                            if s.realization
+                                .counterpart
+                                .as_ref()
+                                .is_some_and(|c| !scene.participants.contains(c))
+                            {
+                                kept_in_scene.push(s.actor.clone());
+                                return false;
+                            }
+                            s.stays_in = Some(scene.matter.clone());
+                        }
+                        true
+                    });
+                    trace["kept_in_scene"] = serde_json::to_value(&kept_in_scene)?;
+                    if episode.selections.is_empty() {
+                        trace["skip"] = "no cast actor has a legal counterpart in her scene".into();
+                        trace["pressure_after"] = self.pressure.into();
+                        trace["cooldown_after"] = self.cooldown_remaining.into();
+                        self.decided_at = Some(at.into());
+                        self.last_trace = Some(trace);
+                        return Ok(());
                     }
+                    trace["characterizations"] = config.characterizations.assign(
+                        &mut episode.selections,
+                        &a.characterizations,
+                        seed,
+                    );
                     trace["realizations"] = serde_json::to_value(&episode.selections)?;
                     let direction = Direction {
                         episode,
@@ -796,6 +1206,7 @@ impl InterventionState {
         }
         trace["pressure_after"] = self.pressure.into();
         trace["cooldown_after"] = self.cooldown_remaining.into();
+        self.decided_at = Some(at.into());
         self.last_trace = Some(trace);
         Ok(())
     }
@@ -810,6 +1221,8 @@ impl InterventionState {
         seed: &str,
         turn: usize,
         at: &str,
+        leave: &BTreeMap<String, Leave>,
+        trace: &mut serde_json::Value,
     ) -> Result<()> {
         use crate::drama_topology::{Action, Adjustment, Key, Kind};
         self.topology.adjustments.clear();
@@ -826,15 +1239,22 @@ impl InterventionState {
             }
         }
         required.extend(self.protected_actors.iter().cloned());
-        let repeated = self.topology.repeated();
-        let slots_available = !(self.main.as_ref().is_some_and(Self::protected)
-            && self.parallel.as_ref().is_some_and(Self::protected));
+        let runs = self.topology.runs();
+        // NPCs currently interacting with the player may be sought out, but never leave on
+        // their own initiative.
+        let with_player: BTreeSet<String> = runs
+            .keys()
+            .filter(|k| k.participants.iter().any(|p| p == player))
+            .flat_map(|k| k.participants.iter().filter(|p| *p != player).cloned())
+            .collect();
+        let slots_available = self.holders().len() < config.intervention.max_direction_actors;
         let mut reserved = BTreeSet::new();
         let mut selections = Vec::new();
         let mut eligibility = assessment.eligibility.clone();
         for entry in &mut eligibility {
             if self.protected_actors.contains(&entry.actor) {
                 entry.available = false;
+                entry.present = false;
             }
             for selection in self
                 .directions()
@@ -858,7 +1278,7 @@ impl InterventionState {
                 }
             }
         }
-        for key in repeated.keys() {
+        for (key, _) in runs.iter().filter(|(_, run)| **run >= 2) {
             let label = serde_json::to_string(key)?;
             let already = self.topology.adjustments.iter().find_map(|adjustment| {
                 if adjustment
@@ -871,6 +1291,7 @@ impl InterventionState {
                     && adjustment.counterpart.as_ref().is_some_and(|partner| {
                         partner != player
                             && !required.contains(partner)
+                            && !with_player.contains(partner)
                             && key.participants.contains(partner)
                     })
                 {
@@ -895,7 +1316,9 @@ impl InterventionState {
                 .filter(|actor| {
                     actor.as_str() != player
                         && !required.contains(*actor)
+                        && !with_player.contains(*actor)
                         && !reserved.contains(*actor)
+                        && leave.get(*actor).is_some_and(|l| l.turn_away)
                         && eligibility
                             .iter()
                             .any(|e| &e.actor == *actor && e.available)
@@ -909,10 +1332,11 @@ impl InterventionState {
                     action: None,
                     counterpart: None,
                     target_initiators: vec![],
+                    matter: None,
                     reason: if assessment.block_new_reason.is_some() {
                         "explicit player prohibition"
                     } else {
-                        "all participants required, protected, unavailable or reserved"
+                        "no participant may leave yet: required, protected, with the player, unavailable, reserved, owing an answer or too early in the activity"
                     }
                     .into(),
                 });
@@ -932,8 +1356,13 @@ impl InterventionState {
                 counterpart: None,
                 target_initiators: vec![],
                 reason: "equal-weight omit draw".into(),
+                matter: None,
             };
             if action == 1 && slots_available {
+                let scene = self
+                    .topology
+                    .scene_of(&actor)
+                    .filter(|_| !leave.get(&actor).is_some_and(|l| l.leave_scene));
                 // Sample a partner first, then retain facet diversity and independent scale weights.
                 let pool = self.draw_pool(config, &eligibility, characters, player)?;
                 let mut partners: BTreeMap<String, Vec<Facet>> = BTreeMap::new();
@@ -949,11 +1378,14 @@ impl InterventionState {
                             participants.sort();
                             if reserved.contains(&partner)
                                 || self.topology.omitted().contains(&partner)
-                                || repeated.contains_key(&Key {
-                                    kind: Kind::Dyadic,
-                                    participants,
-                                    initiators: vec![actor.clone()],
-                                })
+                                || scene.is_some_and(|s| !s.participants.contains(&partner))
+                                || runs
+                                    .get(&Key {
+                                        kind: Kind::Dyadic,
+                                        participants,
+                                        initiators: vec![actor.clone()],
+                                    })
+                                    .is_some_and(|run| *run >= 2)
                             {
                                 continue;
                             }
@@ -982,17 +1414,13 @@ impl InterventionState {
                         "rewire draw has no legal new partner/profile; omit instead".into();
                 } else {
                     let options: Vec<_> = partners.keys().cloned().collect();
-                    let (index, _) = pick(
-                        seed,
-                        &format!("topology-partner-{label}"),
-                        &crate::drama_realization::counterpart_weights(
-                            &actor,
-                            &options
-                                .iter()
-                                .map(|name| Some(name.as_str()))
-                                .collect::<Vec<_>>(),
-                        ),
+                    let targets: Vec<_> = options.iter().map(|name| Some(name.as_str())).collect();
+                    let weights = crate::drama_realization::busy_weights(
+                        &targets,
+                        crate::drama_realization::counterpart_weights(&actor, &targets),
+                        &self.partner_weights(config, &eligibility, at, &actor),
                     );
+                    let (index, _) = pick(seed, &format!("topology-partner-{label}"), &weights);
                     let counterpart = options[index].clone();
                     let mut facets = partners.remove(&counterpart).unwrap();
                     facets.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1020,9 +1448,11 @@ impl InterventionState {
                         .unwrap()
                         .clone();
                     selections.push(Selection {
+                        characterization: None,
                         actor: actor.clone(),
                         facet,
                         realization,
+                        stays_in: scene.map(|s| s.matter.clone()),
                     });
                     adjustment.action = Some(Action::Rewire);
                     adjustment.counterpart = Some(counterpart.clone());
@@ -1032,8 +1462,7 @@ impl InterventionState {
                     reserved.insert(counterpart);
                 }
             } else if action == 1 {
-                adjustment.reason =
-                    "rewire draw has no replaceable direction slot; omit instead".into();
+                adjustment.reason = "direction capacity full; omit instead".into();
             }
             reserved.insert(actor.clone());
             if adjustment.action == Some(Action::Omit) {
@@ -1045,7 +1474,13 @@ impl InterventionState {
             }
             self.topology.adjustments.push(adjustment);
         }
+        self.schedule_pair(config, player, seed, &required, &with_player, &reserved);
         if !selections.is_empty() {
+            trace["characterizations"] = config.characterizations.assign(
+                &mut selections,
+                &assessment.characterizations,
+                seed,
+            );
             let direction = Direction {
                 episode: Episode {
                     id: format!("topology-{:x}", Sha256::digest(seed)),
@@ -1077,6 +1512,117 @@ impl InterventionState {
         Ok(())
     }
 
+    /// Co-commentary is an interaction structure, not a persona trait: when the latest turn
+    /// left a bystander commenting alone beside another commenting or idle bystander of the
+    /// same scene, invite the two to trade remarks about the same matter. Uses only recognized
+    /// structures; never reserves a direction slot and never makes either of them speak.
+    fn schedule_pair(
+        &mut self,
+        config: &DramaConfig,
+        player: &str,
+        seed: &str,
+        required: &BTreeSet<String>,
+        with_player: &BTreeSet<String>,
+        reserved: &BTreeSet<String>,
+    ) {
+        use crate::drama_topology::{Action, Adjustment, Key, Kind};
+        let permille = config.intervention.co_observe_permille;
+        let Some(last) = self.topology.turns.last() else {
+            return;
+        };
+        if permille == 0 {
+            return;
+        }
+        let adjusted: BTreeSet<_> = self
+            .topology
+            .adjustments
+            .iter()
+            .filter(|a| a.action.is_some())
+            .flat_map(|a| a.actor.iter().chain(&a.counterpart))
+            .cloned()
+            .collect();
+        let free = |actor: &String| {
+            actor != player
+                && !required.contains(actor)
+                && !with_player.contains(actor)
+                && !reserved.contains(actor)
+                && !adjusted.contains(actor)
+        };
+        let engaged: BTreeSet<_> = last
+            .structures
+            .iter()
+            .filter(|s| s.kind != Kind::ObserverComment && s.kind != Kind::IndependentEnvironment)
+            .flat_map(|s| s.participants.iter().cloned())
+            .collect();
+        let commenters: Vec<_> = last
+            .structures
+            .iter()
+            .filter(|s| s.kind == Kind::ObserverComment && free(&s.participants[0]))
+            .collect();
+        let runs = self.topology.runs();
+        let mut pairs = Vec::new();
+        for comment in &commenters {
+            let actor = &comment.participants[0];
+            let Some(scene) = self.topology.scene_of(actor) else {
+                continue;
+            };
+            for partner in &scene.participants {
+                let commenting = commenters.iter().any(|c| &c.participants[0] == partner);
+                // Each commenter pair is listed once; an idle partner is listed per commenter.
+                if partner == actor
+                    || !free(partner)
+                    || (commenting && partner < actor)
+                    || (!commenting && engaged.contains(partner))
+                {
+                    continue;
+                }
+                let mut participants = vec![actor.clone(), partner.clone()];
+                participants.sort();
+                if runs.iter().any(|(k, run)| {
+                    k.kind == Kind::CoObserve && k.participants == participants && *run >= 2
+                }) {
+                    continue;
+                }
+                pairs.push((
+                    commenting,
+                    comment.key(),
+                    actor.clone(),
+                    partner.clone(),
+                    comment.matter.clone(),
+                ));
+            }
+        }
+        // Two lone commenters are the clearer case; an idle partner is used only otherwise.
+        if pairs.iter().any(|p| p.0) {
+            pairs.retain(|p| p.0);
+        }
+        if pairs.is_empty() {
+            return;
+        }
+        let (fire, _) = pick(
+            seed,
+            "topology-pair-fire",
+            &[permille, 1000 - permille.min(1000)],
+        );
+        if fire != 0 {
+            return;
+        }
+        let (index, _) = pick(seed, "topology-pair", &vec![1; pairs.len()]);
+        let (_, structure, actor, counterpart, matter): (bool, Key, _, _, _) =
+            pairs.swap_remove(index);
+        self.topology.adjustments.push(Adjustment {
+            reason: format!(
+                "如果{actor}和{counterpart}本轮开口，可以就“{matter}”互相接话，像一伙的那样一起起哄、吐槽或感叹。这段往返要让人听得出她们是一伙的；不是各自朝主线点评、提醒，也不打断主线；其他旁观者照常可以安静，不因此各自点评。"
+            ),
+            structure,
+            actor: Some(actor),
+            action: Some(Action::Pair),
+            counterpart: Some(counterpart),
+            target_initiators: vec![],
+            matter: Some(matter),
+        });
+    }
+
     fn commit_allocation(
         &mut self,
         direction: Direction,
@@ -1096,7 +1642,7 @@ impl InterventionState {
             history.drain(..history.len().saturating_sub(config.history_window));
         }
         let topology_allocation = direction.topology_allocation;
-        self.assign(direction, turn);
+        self.assign(direction, eligibility, turn);
         if !topology_allocation {
             self.pressure = 0.0;
             self.cooldown_remaining = config.intervention.cooldown_turns;
@@ -1148,6 +1694,11 @@ pub struct Facet {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DramaConfig {
+    #[serde(
+        default,
+        skip_serializing_if = "crate::characterization::Config::is_disabled"
+    )]
+    pub characterizations: crate::characterization::Config,
     #[serde(default)]
     pub event_designer: crate::drama_events::DesignerConfig,
     #[serde(default)]
@@ -1164,6 +1715,7 @@ pub struct DramaConfig {
 
 impl DramaConfig {
     pub fn validate(&self, characters: &[String]) -> Result<()> {
+        self.characterizations.validate(&self.facets, characters)?;
         if self.event_designer.candidate_count == 0
             || self.event_designer.candidate_count > 20
             || self.event_designer.recent_events == 0
@@ -1249,6 +1801,7 @@ impl DramaConfig {
 pub enum Status {
     Pending,
     Active,
+    Paused,
     Waiting,
     Completed,
     Interrupted,
@@ -1293,11 +1846,23 @@ pub struct Exclusion {
 #[serde(deny_unknown_fields)]
 pub struct Eligibility {
     pub actor: String,
+    /// Can act on her own initiative in the committed scene.
     pub available: bool,
     /// Only explicit incompatibilities; not a model-selected shortlist.
     pub exclusions: Vec<Exclusion>,
     /// Facets still driving the actor, not all facets ever observed.
     pub active_facets: Vec<ActiveFacet>,
+    /// Program-filled: in the final foreground, so others may approach her even when she
+    /// cannot act (asleep). Never requested from the model.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub present: bool,
+}
+impl Eligibility {
+    /// Others may draw her as a counterpart.
+    pub fn approachable(&self) -> bool {
+        self.available || self.present
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -1309,9 +1874,14 @@ pub struct ActiveFacet {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Selection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub characterization: Option<crate::characterization::Chosen>,
     pub actor: String,
     pub facet: Facet,
     pub realization: crate::drama_realization::Realization,
+    /// The scene she may not walk away from yet; she expresses this direction within it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stays_in: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1507,6 +2077,8 @@ fn sample_cast(
         let (index, facet_roll) = pick(seed, &format!("facet-{actor}"), &weights_f);
         draws.push(serde_json::json!({"actors":actors,"actor_weights":weights,"actor_roll":actor_roll,"actor":actor,"facets":facets.iter().map(|f| &f.id).collect::<Vec<_>>(),"facet_weights":weights_f,"facet_roll":facet_roll}));
         selections.push(Selection {
+            characterization: None,
+            stays_in: None,
             actor,
             facet: facets[index].clone(),
             realization: crate::drama_realization::Realization {
@@ -1628,6 +2200,8 @@ mod tests {
         s.facet_history.insert("a".into(), vec!["f0".into()]);
         assert_eq!(s.diversity_weights(&c, &a.eligibility)["a"]["f0"], 333);
         let selection = Selection {
+            characterization: None,
+            stays_in: None,
             actor: "a".into(),
             facet: c.facets[1].clone(),
             realization: crate::drama_realization::Realization {
@@ -1652,9 +2226,11 @@ mod tests {
         (
             c,
             InterventionAssessment {
+                characterizations: vec![],
                 facts: crate::drama_events::FactReview::default(),
                 topology_turns: vec![],
                 required_actors: vec![],
+                pending_requests: vec![],
                 metrics: None,
                 reviews: vec![],
                 eligibility: a.eligibility,
@@ -1707,7 +2283,7 @@ mod tests {
         advance_intervention(&mut empty, &config, &assessment, &actors, 4, 0.0).unwrap();
         assert!(empty.history.is_empty());
         assert!(empty.pending_allocation.is_none());
-        assert!(empty.main.is_none());
+        assert!(empty.directions.is_empty());
         assert!(empty.pressure > 0.0);
     }
 
@@ -1778,6 +2354,8 @@ mod tests {
                 created_at: "2026-09-06T08:00:00+09:00".into(),
                 status: Status::Pending,
                 selections: vec![Selection {
+                    characterization: None,
+                    stays_in: None,
                     actor: actor.into(),
                     facet: config.facets[0].clone(),
                     realization: crate::drama_realization::Realization {
@@ -1795,6 +2373,131 @@ mod tests {
             topology_allocation: false,
             opening: None,
         }
+    }
+
+    #[test]
+    fn paused_review_releases_emphasis_without_closing_its_event() {
+        let (config, mut assessment, actors) = intervention_fixture();
+        let mut direction = test_direction(&config, "a", "playing");
+        direction.episode.status = Status::Active;
+        let mut state = InterventionState {
+            directions: vec![direction],
+            ..Default::default()
+        };
+        state
+            .creative
+            .events
+            .push(crate::drama_events::ActualEvent {
+                id: "game".into(),
+                source_direction: Some("playing".into()),
+                actors: vec!["a".into()],
+                cause: "rope".into(),
+                matter: "playing".into(),
+                changes: vec![],
+                unresolved: vec!["request to swap roles".into()],
+                player_dependency: None,
+                status: crate::drama_events::EventStatus::Paused,
+                evidence: vec![crate::drama_events::Citation {
+                    turn: 1,
+                    quote: String::new(),
+                }],
+            });
+        review_intervention(&state, &mut assessment);
+        assessment.reviews[0].status = Status::Paused;
+        assessment.block_new_reason = Some("test: no new allocation".into());
+        advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();
+        assert!(state.directions.is_empty());
+        assert_eq!(state.ended[0].exit, ExitKind::Paused);
+        let brief = state.writer_brief(2);
+        assert_eq!(brief["actual_events"], serde_json::json!([]));
+        assert_eq!(
+            brief["paused_events"][0]["unresolved"][0],
+            "request to swap roles"
+        );
+        assert!(state.creative.closed_unattempted().is_empty());
+    }
+
+    #[test]
+    fn writer_gets_pending_opening_but_not_consumed_opening_or_duplicate_progress() {
+        let (config, _, _) = intervention_fixture();
+        let mut direction = test_direction(&config, "a", "game");
+        direction.episode.established_interaction = "old duplicated request".into();
+        direction.opening = Some(crate::drama_events::Opening {
+            beginning: "pick up rope".into(),
+            new_details: vec![],
+            actors: vec!["a".into()],
+            selection_actors: vec!["a".into()],
+            unresolved: "will play".into(),
+        });
+        let mut state = InterventionState {
+            directions: vec![direction],
+            ..Default::default()
+        };
+        assert_eq!(
+            state.writer_brief(2)["directions_by_actor"][0]["opening"]["beginning"],
+            "pick up rope"
+        );
+        state.directions[0].episode.status = Status::Active;
+        let brief = state.writer_brief(2);
+        assert!(brief["directions_by_actor"][0]["opening"].is_null());
+        assert!(
+            brief["directions_by_actor"][0]
+                .get("established_interaction")
+                .is_none()
+        );
+        // Projection never mutates stored provenance or the designer's opening.
+        assert!(state.directions[0].opening.is_some());
+    }
+
+    #[test]
+    fn topology_change_suspends_old_emphasis_without_claiming_activity_paused() {
+        let (config, _, _) = intervention_fixture();
+        let mut old = test_direction(&config, "a", "old");
+        old.episode.status = Status::Active;
+        old.episode.selections[0].realization.counterpart = Some("b".into());
+        let mut new = test_direction(&config, "b", "new");
+        new.episode.created_turn = 2;
+        let mut state = InterventionState {
+            directions: vec![old, new],
+            ..Default::default()
+        };
+        state
+            .topology
+            .adjustments
+            .push(crate::drama_topology::Adjustment {
+                structure: crate::drama_topology::Key {
+                    kind: crate::drama_topology::Kind::Dyadic,
+                    participants: vec!["a".into(), "b".into()],
+                    initiators: vec!["a".into()],
+                },
+                actor: Some("b".into()),
+                action: Some(crate::drama_topology::Action::Rewire),
+                counterpart: Some("c".into()),
+                target_initiators: vec!["b".into()],
+                reason: "change partner".into(),
+                matter: None,
+            });
+        let before = state.clone();
+        let brief = state.writer_brief(2);
+        assert_eq!(brief["directions_by_actor"].as_array().unwrap().len(), 1);
+        assert_eq!(brief["directions_by_actor"][0]["episode_id"], "new");
+        assert_eq!(brief["directions_by_actor"][0]["new"], true);
+        assert_eq!(brief["suspended_directions"][0]["episode_id"], "old");
+        assert_eq!(brief["paused_events"], serde_json::json!([]));
+        assert_eq!(state, before);
+        // A counterpart's topology adjustment cannot cancel a protected slot.
+        state.directions[0].episode.selections[0]
+            .facet
+            .planner_interruptible = false;
+        let protected_brief = state.writer_brief(2);
+        assert_eq!(
+            protected_brief["directions_by_actor"][0]["episode_id"],
+            "old"
+        );
+        assert_eq!(
+            protected_brief["suspended_directions"],
+            serde_json::json!([])
+        );
     }
 
     #[test]
@@ -1844,11 +2547,7 @@ mod tests {
                     &[1, 2, 3],
                 )
                 .unwrap();
-            drawn.insert(
-                state.main.as_ref().unwrap().episode.selections[0]
-                    .actor
-                    .clone(),
-            );
+            drawn.insert(state.directions[0].episode.selections[0].actor.clone());
             let trace = state.last_trace.unwrap();
             assert_eq!(
                 trace["casting"]["draws"][0]["actors"],
@@ -1889,7 +2588,7 @@ mod tests {
         c.probability_divisor = 12.0;
         let mut state = InterventionState::default();
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert!(state.main.is_some());
+        assert!(!state.directions.is_empty());
         assert_eq!(
             state.last_trace.unwrap()["casting"]["draws"][0]["actor_weights"],
             serde_json::json!([1000, 1000, 1000])
@@ -1899,7 +2598,7 @@ mod tests {
         a.metrics = None;
         let mut state = InterventionState::default();
         advance_intervention(&mut state, &c, &a, &actors, 1, 0.0).unwrap();
-        assert!(state.main.is_some());
+        assert!(!state.directions.is_empty());
         assert_eq!(
             state.last_trace.unwrap()["casting"]["draws"][0]["actor_weights"],
             serde_json::json!([1000, 1000, 1000])
@@ -1934,7 +2633,7 @@ mod tests {
                     &[1, 2, 3],
                 )
                 .unwrap();
-            for selected in &state.main.as_ref().unwrap().episode.selections {
+            for selected in &state.directions[0].episode.selections {
                 assert_ne!(selected.actor, "a");
                 assert_ne!(selected.realization.counterpart.as_deref(), Some("a"));
             }
@@ -1947,51 +2646,70 @@ mod tests {
         assert!(state.history.is_empty());
         a.eligibility[0].active_facets.clear();
         advance_intervention(&mut state, &c, &a, &actors, 5, 0.0).unwrap();
-        assert_eq!(
-            state.main.as_ref().unwrap().episode.selections[0].actor,
-            "a"
-        );
+        assert_eq!(state.directions[0].episode.selections[0].actor, "a");
     }
 
     #[test]
-    fn protected_direction_slots_survive_and_superseded_is_not_completion() {
-        let (mut c, mut a, actors) = intervention_fixture();
-        c.facets[0].planner_interruptible = false;
-        let protected = test_direction(&c, "a", "protected");
-        c.facets[0].planner_interruptible = true;
-        let replaceable = test_direction(&c, "b", "replaceable");
-        let new = test_direction(&c, "c", "new");
-        let mut state = InterventionState::default();
-        state.assign(protected.clone(), 1);
-        state.assign(replaceable, 1);
-        state.assign(new, 2);
-        assert_eq!(state.main, Some(protected));
-        assert_eq!(state.parallel.as_ref().unwrap().episode.id, "new");
+    fn assign_releases_members_and_their_dependents_without_claiming_completion() {
+        let (c, a, _) = intervention_fixture();
+        let mut needs_b = test_direction(&c, "a", "needs-b");
+        needs_b.episode.selections[0].realization.required = true;
+        needs_b.episode.selections[0].realization.counterpart = Some("b".into());
+        let mut state = InterventionState {
+            directions: vec![needs_b, test_direction(&c, "c", "keeps-c")],
+            ..Default::default()
+        };
+        assert_eq!(state.occupancy("player")["b"], "needs-b");
+        state.assign(test_direction(&c, "b", "takes-b"), &a.eligibility, 2);
+        let ids: Vec<_> = state
+            .directions
+            .iter()
+            .map(|d| d.episode.id.as_str())
+            .collect();
+        assert_eq!(ids, ["keeps-c", "takes-b"]);
         assert_eq!(state.ended[0].exit, ExitKind::Superseded);
         assert_eq!(state.ended[0].direction.episode.status, Status::Pending);
-        review_intervention(&state, &mut a);
-        a.reviews[0].status = Status::Interrupted;
-        advance_intervention(&mut state, &c, &a, &actors, 2, 0.0).unwrap();
-        assert_eq!(state.main.as_ref().unwrap().episode.id, "new");
+        assert_eq!(state.replaced[0].actor, "b");
+        assert_eq!(state.replaced[0].role, "required_counterpart");
+        state.assign(test_direction(&c, "c", "takes-c"), &a.eligibility, 3);
+        let ids: Vec<_> = state
+            .directions
+            .iter()
+            .map(|d| d.episode.id.as_str())
+            .collect();
+        assert_eq!(ids, ["takes-b", "takes-c"]);
+        assert_eq!(state.replaced[1].role, "holder");
+        // Nobody belongs to two live directions.
+        let mut seen = BTreeSet::new();
+        for d in &state.directions {
+            for s in &d.episode.selections {
+                assert!(seen.insert(s.actor.clone()));
+            }
+        }
     }
 
     #[test]
-    fn protected_slots_block_allocation_and_local_members_do_not_extend_protection() {
+    fn direction_capacity_blocks_allocation_and_local_members_do_not_extend_protection() {
         let (mut c, mut a, actors) = intervention_fixture();
         c.turn_pressure = 12.0;
-        c.facets[0].planner_interruptible = false;
-        let mut state = InterventionState::default();
-        state.assign(test_direction(&c, "a", "one"), 1);
-        state.assign(test_direction(&c, "b", "two"), 1);
+        c.intervention.max_direction_actors = 2;
+        let mut state = InterventionState {
+            directions: vec![
+                test_direction(&c, "a", "one"),
+                test_direction(&c, "b", "two"),
+            ],
+            ..Default::default()
+        };
         review_intervention(&state, &mut a);
         a.metrics = Some(all_repeating());
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
         assert!(state.history.is_empty());
         assert_eq!(
             state.last_trace.as_ref().unwrap()["skip"],
-            "all creative slots protected"
+            "direction capacity full"
         );
         // A local protected member in a mixed direction loses its emphasis next beat.
+        c.facets[0].planner_interruptible = false;
         let mut mixed = test_direction(&c, "a", "mixed");
         mixed.episode.selections[0].realization.scale = crate::drama_realization::Scale::SingleBeat;
         c.facets[0].planner_interruptible = true;
@@ -2002,8 +2720,10 @@ mod tests {
                 .remove(0),
         );
         assert!(!InterventionState::protected(&mixed));
-        let mut state = InterventionState::default();
-        state.assign(mixed, 1);
+        let mut state = InterventionState {
+            directions: vec![mixed],
+            ..Default::default()
+        };
         a.block_new_reason = Some("no new allocation".into());
         review_intervention(&state, &mut a);
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
@@ -2016,11 +2736,11 @@ mod tests {
         let mut state = InterventionState::default();
         let mut local = test_direction(&c, "a", "local");
         local.episode.selections[0].realization.scale = crate::drama_realization::Scale::SingleBeat;
-        state.assign(local, 1);
+        state.directions.push(local);
         state.expire_single_beat(2);
-        assert!(state.main.is_none());
+        assert!(state.directions.is_empty());
         assert_eq!(state.ended[0].exit, ExitKind::Superseded);
-        state.assign(test_direction(&c, "b", "long"), 1);
+        state.directions.push(test_direction(&c, "b", "long"));
         review_intervention(&state, &mut a);
         a.reviews[0].status = Status::Waiting;
         a.reviews[0].established_interaction = "waiting for player's choice".into();
@@ -2034,7 +2754,7 @@ mod tests {
         }
         a.block_new_reason = Some("no new direction".into());
         advance_intervention(&mut state, &c, &a, &actors, 100, 10000.0).unwrap();
-        assert_eq!(state.main.as_ref().unwrap().episode.status, Status::Waiting);
+        assert_eq!(state.directions[0].episode.status, Status::Waiting);
     }
 
     #[test]
@@ -2089,6 +2809,7 @@ mod tests {
     fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
         let actors: Vec<String> = ["a", "b", "c"].into_iter().map(String::from).collect();
         let config = DramaConfig {
+            characterizations: Default::default(),
             event_designer: crate::drama_events::DesignerConfig::default(),
             intervention: InterventionConfig::default(),
             enabled: true,
@@ -2114,9 +2835,11 @@ mod tests {
             cast_weights: [1, 2, 1],
         };
         let assessment = InterventionAssessment {
+            characterizations: vec![],
             facts: crate::drama_events::FactReview::default(),
             topology_turns: vec![],
             required_actors: vec![],
+            pending_requests: vec![],
             metrics: None,
             reviews: vec![],
             eligibility: actors
@@ -2126,6 +2849,7 @@ mod tests {
                     available: true,
                     exclusions: vec![],
                     active_facets: vec![],
+                    present: false,
                 })
                 .collect(),
             block_new_reason: None,
@@ -2203,7 +2927,9 @@ mod tests {
         config.turn_pressure = 12.0;
         config.cast_weights = [1, 0, 0];
         let mut state = InterventionState::default();
-        state.assign(test_direction(&config, "a", "cumulative"), 1);
+        state
+            .directions
+            .push(test_direction(&config, "a", "cumulative"));
         review_intervention(&state, &mut assessment);
         let mut duplicate = assessment.clone();
         let evidence = duplicate.reviews[0].evidence[0].clone();

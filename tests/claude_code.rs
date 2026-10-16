@@ -1,0 +1,217 @@
+use nekos::{
+    claude_code::ClaudeCodeClient,
+    role_client::{CorrectorClient, CorrectorScope},
+    storage::Storage,
+};
+use serde_json::Value;
+fn client(storage: &Storage, model: &str) -> ClaudeCodeClient {
+    ClaudeCodeClient::new(
+        storage.clone(),
+        env!("CARGO_BIN_EXE_fake_claude").into(),
+        model.into(),
+        "low".into(),
+        128_000,
+    )
+    .unwrap()
+}
+fn scope(session: &str, attempt: &str, lane: &str) -> CorrectorScope {
+    CorrectorScope {
+        session_id: session.into(),
+        attempt_id: attempt.into(),
+        request_id: attempt.into(),
+        lane: lane.into(),
+        parent_turn_id: None,
+        context_revision: 0,
+        config_fingerprint: "fixture".into(),
+        full_context: false,
+        authoritative_turn_ids: vec![],
+        base_instructions: "base instructions".into(),
+        developer_instructions: "lane instructions".into(),
+    }
+}
+async fn fixture() -> (tempfile::TempDir, Storage, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path().join("db.sqlite")).await.unwrap();
+    let session = storage
+        .create_session("2026-01-01T00:00:00Z", "", "player")
+        .await
+        .unwrap();
+    (dir, storage, session.id)
+}
+fn evidence(dir: &std::path::Path) -> Vec<Value> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|p| {
+            serde_json::from_str(&std::fs::read_to_string(p.unwrap().path()).unwrap()).unwrap()
+        })
+        .collect()
+}
+#[tokio::test]
+async fn voice_window_exception_survives_cold_and_resumed_audits() {
+    let (dir, storage, session) = fixture().await;
+    let c = client(&storage, "audit");
+    let mut sc = scope(&session, "voice", "audit:stable_character");
+    sc.authoritative_turn_ids = vec!["recent-turn".into()];
+    sc.developer_instructions = nekos::voice_monitor::INSTRUCTIONS.into();
+    let shared = format!(
+        "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
+        nekos::voice_monitor::INPUT_MARKER
+    );
+    for index in 0..2 {
+        let capture = dir.path().join(format!("evidence-{index}"));
+        c.audit_scoped(
+            sc.clone(),
+            "prefix",
+            "history",
+            &shared,
+            &format!("EVIDENCE={}", capture.display()),
+        )
+        .await
+        .unwrap();
+        let rows = evidence(&capture);
+        let request = format!("{} {}", rows[0]["input"], rows[0]["agent"]);
+        assert!(request.contains("recent-turn"));
+        assert!(request.contains("independent speech window"));
+        assert!(request.contains("only for voice_style"));
+        assert!(request.contains("旧发言"));
+    }
+}
+
+#[tokio::test]
+async fn structured_components_isolate_processes_and_support_overrides() {
+    use nekos::{
+        claude_code::ClaudeTransport,
+        llm::{CallOptions, StructuredClient, StructuredRequest},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let client = ClaudeTransport::new(
+        env!("CARGO_BIN_EXE_fake_claude").into(),
+        "fixture".into(),
+        "low".into(),
+        128_000,
+    )
+    .unwrap();
+    let mut rows = Vec::new();
+    for (i, name) in ["planner", "planner", "assessment"].into_iter().enumerate() {
+        let capture = dir.path().join(i.to_string());
+        let request = StructuredRequest {
+            logical_context: None,
+            name: name.into(),
+            instructions: "independent".into(),
+            developer_instructions: String::new(),
+            input: format!("EVIDENCE={}", capture.display()).into(),
+            schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
+            options: CallOptions::default(),
+        };
+        let output = client.complete(&request).await.unwrap();
+        assert_eq!(output.value["greeting"], "hello");
+        assert_eq!(output.usage.input_tokens, 150); // not cumulative modelUsage
+        for options in [
+            CallOptions {
+                max_output_tokens: Some(10),
+                ..Default::default()
+            },
+            CallOptions {
+                cache_key: Some("key".into()),
+                ..Default::default()
+            },
+            CallOptions {
+                thinking_enabled: Some(false),
+                ..Default::default()
+            },
+        ] {
+            let mut bad = request.clone();
+            bad.options = options;
+            assert!(matches!(
+                client.complete(&bad).await,
+                Err(nekos::Error::UnsupportedCallOption { .. })
+            ));
+        }
+        rows.push(evidence(&capture).remove(0));
+    }
+    assert_ne!(rows[0]["pid"], rows[1]["pid"]);
+    assert_ne!(rows[1]["pid"], rows[2]["pid"]);
+}
+
+#[tokio::test]
+async fn fresh_snapshot_workers_release_system_files_after_every_call() {
+    use nekos::{
+        claude_code::ClaudeTransport,
+        llm::{CallOptions, StructuredClient, StructuredRequest},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let client = ClaudeTransport::new(
+        env!("CARGO_BIN_EXE_fake_claude").into(),
+        "fixture".into(),
+        "low".into(),
+        128_000,
+    )
+    .unwrap();
+    let capture = dir.path().join("workers");
+    for i in 0..34 {
+        let request = StructuredRequest {
+            logical_context: None,
+            name: format!("component-{i}"),
+            instructions: "independent".into(),
+            developer_instructions: String::new(),
+            input: format!("EVIDENCE={}", capture.display()).into(),
+            schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
+            options: CallOptions::default(),
+        };
+        client.complete(&request).await.unwrap();
+    }
+    let paths: Vec<_> = evidence(&capture)
+        .into_iter()
+        .map(|row| {
+            let args = row["args"].as_array().unwrap();
+            let i = args
+                .iter()
+                .position(|a| a == "--system-prompt-file")
+                .unwrap();
+            std::path::PathBuf::from(args[i + 1].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(paths.iter().filter(|p| p.exists()).count(), 0);
+    drop(client);
+    assert!(paths.iter().all(|p| !p.exists()));
+}
+
+#[tokio::test]
+async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_body() {
+    use nekos::{
+        claude_code::ClaudeTransport,
+        llm::{CallOptions, StructuredClient, StructuredRequest},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("partition");
+    let client = ClaudeTransport::new(
+        env!("CARGO_BIN_EXE_fake_claude").into(),
+        "fixture".into(),
+        "medium".into(),
+        128000,
+    )
+    .unwrap();
+    let input = format!("CURRENT USER\nEVIDENCE={}", capture.display());
+    let mut logical = nekos::inference::LogicalContext::snapshot(input.clone().into(), None);
+    logical.fixed = vec![nekos::llm::ModelContent::user_text("STATIC CATALOG")];
+    logical.history = vec![nekos::llm::ModelContent::user_text("SELECTED HISTORY")];
+    let request = StructuredRequest {
+        logical_context: Some(logical),
+        name: "fixture".into(),
+        instructions: "task unchanged".into(),
+        developer_instructions: String::new(),
+        input: input.into(),
+        schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
+        options: CallOptions::default(),
+    };
+    client.complete(&request).await.unwrap();
+    let row = evidence(&capture).remove(0);
+    let agent = row["agent"].as_str().unwrap();
+    let body = row["input"].as_str().unwrap();
+    assert!(agent.contains("STATIC CATALOG"));
+    assert!(agent.contains("task unchanged"));
+    assert!(!agent.contains("SELECTED HISTORY"));
+    assert!(body.contains("SELECTED HISTORY"));
+    assert!(body.contains("CURRENT USER"));
+    assert!(!body.contains("STATIC CATALOG"));
+}

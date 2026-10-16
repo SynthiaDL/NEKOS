@@ -1,21 +1,20 @@
 //! Business role adapters. Provider transports never select a role's schema or context.
-use crate::llm::{ExplicitCache, ModelContent};
+use crate::llm::ModelContent;
 use crate::{
     Result,
-    llm::{
-        CallInput, CallOptions, ConversationContinuation, InputPart, ModelOutput, StructuredRequest,
-    },
+    llm::{CallInput, CallOptions, InputPart, ModelOutput, StructuredRequest},
     model_client::{GeminiClient, OpenAiClient, OpenRouterClient},
     runtime_types::{
         AuditResult, TurnDraft, VerificationResult, WriterResult, WriterResultWithOptions,
     },
 };
 use schemars::{JsonSchema, schema_for};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{future::Future, net::IpAddr};
 
 pub type WriterOutput<T> = ModelOutput<T, Option<ModelContent>>;
-pub type CorrectorOutput<T> = ModelOutput<T, Option<ConversationContinuation>>;
+pub type CorrectorOutput<T> = ModelOutput<T>;
 
 #[derive(Debug, Clone)]
 pub struct CorrectorScope {
@@ -33,34 +32,76 @@ pub struct CorrectorScope {
 }
 
 pub trait WriterClient: Send + Sync {
+    fn runtime(&self) -> Option<&crate::inference::Runtime> {
+        None
+    }
+    fn write_context(
+        &self,
+        instructions: &str,
+        context: &crate::inference::LogicalContext,
+        options_enabled: bool,
+        thinking_enabled: bool,
+    ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send {
+        async move {
+            self.write(
+                instructions,
+                &context.messages(),
+                &context.input.text(),
+                options_enabled,
+                thinking_enabled,
+            )
+            .await
+        }
+    }
+
     fn model_name(&self) -> &str;
     fn backend_name(&self) -> &'static str {
         "gemini"
-    }
-    fn explicit_cache(&self) -> Option<&dyn ExplicitCache> {
-        None
     }
     fn write(
         &self,
         instructions: &str,
         history: &[ModelContent],
         input: &str,
-        cache_name: Option<&str>,
         options_enabled: bool,
         thinking_enabled: bool,
     ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send;
 }
 
 pub trait CorrectorClient: Send + Sync {
+    fn runtime(&self) -> Option<&crate::inference::Runtime> {
+        None
+    }
+    fn audit_context(
+        &self,
+        instructions: &str,
+        question: &str,
+        context: &crate::inference::LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
+        async move {
+            let scope = legacy_scope(instructions, question, context)?;
+            let (prefix, history, shared, input) = legacy_parts(context);
+            self.audit_scoped(scope, &prefix, &history, &shared, &input)
+                .await
+        }
+    }
+    fn verify_context(
+        &self,
+        instructions: &str,
+        question: &str,
+        context: &crate::inference::LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
+        async move {
+            let scope = legacy_scope(instructions, question, context)?;
+            let (prefix, history, shared, input) = legacy_parts(context);
+            self.verify_scoped(scope, &prefix, &history, &shared, &input)
+                .await
+        }
+    }
+
     fn model_name(&self) -> &str;
     fn backend_name(&self) -> &'static str {
         "openai"
-    }
-    fn serializes_session_attempts(&self) -> bool {
-        false
-    }
-    fn sync_committed_attempt(&self, _attempt_id: &str) -> impl Future<Output = Result<()>> + Send {
-        std::future::ready(Ok(()))
     }
     fn audit_scoped(
         &self,
@@ -69,7 +110,6 @@ pub trait CorrectorClient: Send + Sync {
         anchored_history: &str,
         shared_input: &str,
         input: &str,
-        cache_key: &str,
     ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send;
     fn verify_scoped(
         &self,
@@ -78,7 +118,6 @@ pub trait CorrectorClient: Send + Sync {
         anchored_history: &str,
         shared_input: &str,
         input: &str,
-        cache_key: &str,
     ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send;
 }
 
@@ -90,6 +129,8 @@ struct CorrectorAuditWireResult {
     elapsed_minutes: Option<u32>,
     #[serde(default)]
     voice_style: Option<crate::voice_monitor::Assessment>,
+    #[serde(default)]
+    balance: Option<crate::balance::Recognition>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -105,8 +146,240 @@ enum CorrectorOutcome {
     Revise,
 }
 
+use crate::inference::{Authority, Backend, ContextKind, LogicalContext, Runtime};
+use crate::storage::Storage;
+use std::sync::Arc;
+struct ComponentClient {
+    runtime: Runtime,
+    outcome_wire: bool,
+}
+impl ComponentClient {
+    fn new(backend: Arc<dyn Backend>, store: Option<Storage>, outcome_wire: bool) -> Self {
+        Self {
+            runtime: Runtime::new(backend, store),
+            outcome_wire,
+        }
+    }
+    async fn writer(
+        &self,
+        instructions: &str,
+        context: &LogicalContext,
+        options: bool,
+        thinking: bool,
+    ) -> Result<WriterOutput<TurnDraft>> {
+        let task = StructuredRequest {
+            logical_context: None,
+            name: "writer_result".into(),
+            instructions: instructions.into(),
+            developer_instructions: String::new(),
+            input: context.input.clone(),
+            schema: if options {
+                serde_json::to_value(schema_for!(WriterResultWithOptions))?
+            } else {
+                serde_json::to_value(schema_for!(WriterResult))?
+            },
+            options: CallOptions {
+                thinking_enabled: Some(thinking),
+                max_output_tokens: (self.runtime.backend().name() == "openrouter")
+                    .then_some(16_384),
+                ..Default::default()
+            },
+        };
+        let out = self.runtime.execute(&task, context).await?;
+        let response = out.response.clone();
+        let decoded = task.decode::<Value>(out.output)?;
+        let value = decoded.value;
+        let draft: TurnDraft = if options {
+            serde_json::from_value::<WriterResultWithOptions>(value)?.into()
+        } else {
+            serde_json::from_value::<WriterResult>(value)?.into()
+        };
+        // Preserve actual usage and native message parts (including same-attempt signatures).
+        // The schema was checked before interpreting the business result.
+        Ok(ModelOutput {
+            value: draft,
+            usage: decoded.usage,
+            metrics: decoded.metrics,
+            context: response,
+        })
+    }
+    async fn audit(
+        &self,
+        instructions: &str,
+        question: &str,
+        c: &LogicalContext,
+    ) -> Result<CorrectorOutput<AuditResult>> {
+        let lane = c
+            .authority
+            .as_ref()
+            .map_or("audit:generic", |a| a.lane.as_str());
+        let mut schema = if self.outcome_wire {
+            serde_json::to_value(schema_for!(CorrectorAuditWireResult))?
+        } else {
+            serde_json::to_value(schema_for!(crate::wire_schema::AuditWire))?
+        };
+        crate::wire_schema::specialize_audit(&mut schema, lane);
+        let question = if lane == "audit:stable_character" {
+            format!(
+                "{question}\nException: Runtime voice classification data has its own independent speech window. Classify every supplied history entry, including entries outside the canonical turn ids above, only for voice_style; do not use them to expand the other audit checks."
+            )
+        } else if lane == "audit:balance" {
+            format!(
+                "{question}\nException: Runtime speech recognition data lists its own speech blocks, including ones outside the canonical turn ids above. Label every supplied item only for balance; do not use them to expand any other check."
+            )
+        } else {
+            question.to_owned()
+        };
+        let task = StructuredRequest {
+            logical_context: None,
+            name: lane.into(),
+            instructions: instructions.into(),
+            developer_instructions: question.into(),
+            input: c.input.clone(),
+            schema,
+            options: Default::default(),
+        };
+        let out = self.runtime.execute(&task, c).await?;
+        let out = task.decode::<Value>(out.output)?;
+        let value = if self.outcome_wire {
+            let w: CorrectorAuditWireResult = serde_json::from_value(out.value.clone())?;
+            AuditResult {
+                requires_revision: w.outcome == CorrectorOutcome::Revise,
+                review: w.content,
+                elapsed_minutes: w.elapsed_minutes,
+                voice_style: w.voice_style,
+                balance: w.balance,
+            }
+        } else {
+            serde_json::from_value::<crate::wire_schema::AuditWire>(out.value.clone())?.into()
+        };
+        Ok(out.map(|_| value))
+    }
+    async fn verify(
+        &self,
+        instructions: &str,
+        question: &str,
+        c: &LogicalContext,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        let schema = if self.outcome_wire {
+            serde_json::to_value(schema_for!(CorrectorVerificationWireResult))?
+        } else {
+            serde_json::to_value(schema_for!(crate::wire_schema::VerificationWire))?
+        };
+        let task = StructuredRequest {
+            logical_context: None,
+            name: "verification".into(),
+            instructions: instructions.into(),
+            developer_instructions: question.into(),
+            input: c.input.clone(),
+            schema,
+            options: Default::default(),
+        };
+        let out = self.runtime.execute(&task, c).await?;
+        let out = task.decode::<Value>(out.output)?;
+        let value = if self.outcome_wire {
+            let w: CorrectorVerificationWireResult = serde_json::from_value(out.value.clone())?;
+            VerificationResult {
+                passed: w.outcome == CorrectorOutcome::Pass,
+                review: w.content,
+            }
+        } else {
+            serde_json::from_value::<crate::wire_schema::VerificationWire>(out.value.clone())?
+                .into()
+        };
+        Ok(out.map(|_| value))
+    }
+}
+fn legacy_scope(instructions: &str, question: &str, c: &LogicalContext) -> Result<CorrectorScope> {
+    let a = c
+        .authority
+        .as_ref()
+        .ok_or_else(|| crate::Error::InvalidModelOutput("audit authority missing".into()))?;
+    Ok(CorrectorScope {
+        session_id: a.session_id.clone(),
+        attempt_id: a.attempt_id.clone().unwrap_or_default(),
+        request_id: a.request_id.clone(),
+        lane: a.lane.clone(),
+        parent_turn_id: a.parent_turn_id.clone(),
+        context_revision: a.context_revision,
+        config_fingerprint: crate::llm::configuration_fingerprint(&serde_json::json!([
+            instructions,
+            question,
+            c.fixed,
+            c.kind
+        ])),
+        full_context: true,
+        authoritative_turn_ids: a.committed_turn_ids.clone(),
+        base_instructions: instructions.into(),
+        developer_instructions: question.into(),
+    })
+}
+fn legacy_parts(c: &LogicalContext) -> (String, String, String, String) {
+    let text = |v: &[ModelContent]| {
+        v.iter()
+            .flat_map(|m| &m.parts)
+            .filter_map(|p| p["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let (parts, input) = match &c.input {
+        CallInput::Text(s) => (String::new(), s.clone()),
+        CallInput::Parts(p) => {
+            let (last, rest) = p.split_last().unwrap();
+            (
+                rest.iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+                last.text.clone(),
+            )
+        }
+    };
+    (text(&c.fixed), text(&c.history), parts, input)
+}
+fn legacy_context(
+    scope: &CorrectorScope,
+    prefix: &str,
+    history: &str,
+    shared: &str,
+    input: &str,
+) -> LogicalContext {
+    LogicalContext {
+        input_binding: crate::inference::InputBinding::Whole,
+        authority: Some(Authority {
+            session_id: scope.session_id.clone(),
+            lane: scope.lane.clone(),
+            context_revision: scope.context_revision,
+            parent_turn_id: scope.parent_turn_id.clone(),
+            attempt_id: Some(scope.attempt_id.clone()),
+            request_id: scope.request_id.clone(),
+            committed_turn_ids: scope.authoritative_turn_ids.clone(),
+        }),
+        kind: ContextKind::Snapshot,
+        fixed: vec![ModelContent::user_text(prefix)],
+        history: vec![ModelContent::user_text(history)],
+        input: CallInput::Parts(vec![InputPart::cached(shared), InputPart::text(input)]),
+    }
+}
+
 pub struct GeminiWriterClient {
-    transport: GeminiClient,
+    core: ComponentClient,
+}
+pub struct OpenRouterWriterClient {
+    core: ComponentClient,
+}
+pub struct OpenAiCorrectorClient {
+    core: ComponentClient,
+    transport: OpenAiClient,
+}
+pub struct CodexAppServerClient {
+    core: ComponentClient,
+}
+pub struct ClaudeCodeClient {
+    core: ComponentClient,
+}
+pub struct AntigravityClient {
+    core: ComponentClient,
 }
 impl GeminiWriterClient {
     pub fn new_with_network(
@@ -118,40 +391,19 @@ impl GeminiWriterClient {
         bind: Option<IpAddr>,
     ) -> Result<Self> {
         Ok(Self {
-            transport: GeminiClient::new_with_network(key, base, model, attempts, proxy, bind)?,
+            core: ComponentClient::new(
+                Arc::new(GeminiClient::new_with_network(
+                    key, base, model, attempts, proxy, bind,
+                )?),
+                None,
+                false,
+            ),
         })
     }
-    async fn generate<T: DeserializeOwned + JsonSchema>(
-        &self,
-        instructions: &str,
-        history: &[ModelContent],
-        input: &str,
-        cache: Option<&str>,
-        thinking: bool,
-    ) -> Result<WriterOutput<T>> {
-        let request = StructuredRequest {
-            name: "writer".into(),
-            instructions: instructions.into(),
-            developer_instructions: String::new(),
-            input: input.into(),
-            schema: serde_json::to_value(schema_for!(T))?,
-            options: CallOptions {
-                thinking_enabled: Some(thinking),
-                ..CallOptions::default()
-            },
-        };
-        let output = self
-            .transport
-            .complete_with_history(&request, history, cache)
-            .await?;
-        let context = output.context.clone();
-        Ok(request
-            .decode(output.into_completion())?
-            .with_context(context))
+    pub fn with_storage(mut self, storage: Storage) -> Self {
+        self.core.runtime = self.core.runtime.attach_store(storage);
+        self
     }
-}
-pub struct OpenRouterWriterClient {
-    transport: OpenRouterClient,
 }
 impl OpenRouterWriterClient {
     pub fn new(
@@ -163,41 +415,15 @@ impl OpenRouterWriterClient {
         attempts: u32,
     ) -> Result<Self> {
         Ok(Self {
-            transport: OpenRouterClient::new(key, base, model, provider, effort, attempts)?,
+            core: ComponentClient::new(
+                Arc::new(OpenRouterClient::new(
+                    key, base, model, provider, effort, attempts,
+                )?),
+                None,
+                false,
+            ),
         })
     }
-    async fn generate<T: DeserializeOwned + JsonSchema>(
-        &self,
-        instructions: &str,
-        history: &[ModelContent],
-        input: &str,
-        thinking: bool,
-        name: &str,
-    ) -> Result<WriterOutput<T>> {
-        let request = StructuredRequest {
-            name: name.into(),
-            instructions: instructions.into(),
-            developer_instructions: String::new(),
-            input: input.into(),
-            schema: serde_json::to_value(schema_for!(T))?,
-            options: CallOptions {
-                thinking_enabled: Some(thinking),
-                max_output_tokens: Some(16_384),
-                ..Default::default()
-            },
-        };
-        let output = self
-            .transport
-            .complete_with_history(&request, history)
-            .await?;
-        let context = output.context.clone();
-        Ok(request
-            .decode(output.into_completion())?
-            .with_context(context))
-    }
-}
-pub struct OpenAiCorrectorClient {
-    transport: OpenAiClient,
 }
 impl OpenAiCorrectorClient {
     pub fn new(
@@ -207,235 +433,182 @@ impl OpenAiCorrectorClient {
         attempts: u32,
         effort: String,
     ) -> Result<Self> {
+        let transport = OpenAiClient::new(key, base, model, attempts, effort)?;
         Ok(Self {
-            transport: OpenAiClient::new(key, base, model, attempts, effort)?,
+            core: ComponentClient::new(Arc::new(transport.clone()), None, true),
+            transport,
         })
     }
     pub fn with_openrouter_provider(mut self, provider: String) -> Result<Self> {
         self.transport = self.transport.with_openrouter_provider(provider)?;
+        self.core = ComponentClient::new(Arc::new(self.transport.clone()), None, true);
         Ok(self)
     }
-    #[allow(clippy::too_many_arguments)]
-    async fn structured<T: DeserializeOwned + JsonSchema>(
-        &self,
-        instructions: &str,
-        developer: &str,
-        prefix: &str,
-        history: &str,
-        shared: &str,
-        input: &str,
-        cache_key: &str,
-        name: &str,
-    ) -> Result<CorrectorOutput<T>> {
-        let mut schema = serde_json::to_value(schema_for!(T))?;
-        crate::wire_schema::specialize_audit(&mut schema, name);
-        let request = StructuredRequest {
-            name: name.into(),
-            instructions: instructions.into(),
-            developer_instructions: developer.into(),
-            input: CallInput::Parts(vec![
-                InputPart::cached(prefix),
-                InputPart::cached(history),
-                InputPart::cached(shared),
-                InputPart::text(input),
-            ]),
-            schema,
-            options: CallOptions {
-                cache_key: (self.transport.backend_name() == "openai").then(|| cache_key.into()),
-                ..Default::default()
-            },
-        };
-        Ok(request
-            .decode(self.transport.complete_request(&request).await?)?
-            .with_context(None))
-    }
 }
-impl WriterClient for GeminiWriterClient {
-    fn model_name(&self) -> &str {
-        self.transport.model_name()
+impl CodexAppServerClient {
+    pub fn with_cache_read_ratio(mut self, ratio: f64) -> Result<Self> {
+        let mut p = self.core.runtime.policy().clone();
+        p.cache_read_ratio = Some(ratio);
+        self.core.runtime = self.core.runtime.with_policy(p)?;
+        Ok(self)
     }
-
-    fn explicit_cache(&self) -> Option<&dyn ExplicitCache> {
-        Some(&self.transport)
-    }
-
-    async fn write(
-        &self,
-        system_instruction: &str,
-        history: &[ModelContent],
-        input: &str,
-        cache_name: Option<&str>,
-        options_enabled: bool,
-        thinking_enabled: bool,
-    ) -> Result<WriterOutput<TurnDraft>> {
-        tracing::debug!(
-            stage = "writer",
-            model = self.transport.model_name(),
-            options_enabled,
-            thinking_enabled,
-            cache_mode = if cache_name.is_some() {
-                "explicit"
-            } else {
-                "inline"
-            },
-            "requesting Gemini writer"
-        );
-        if options_enabled {
-            let output = self
-                .generate::<WriterResultWithOptions>(
-                    system_instruction,
-                    history,
-                    input,
-                    cache_name,
-                    thinking_enabled,
-                )
-                .await?;
-            Ok(ModelOutput {
-                value: output.value.into(),
-                usage: output.usage,
-                metrics: output.metrics,
-                context: output.context,
-            })
-        } else {
-            let output = self
-                .generate::<WriterResult>(
-                    system_instruction,
-                    history,
-                    input,
-                    cache_name,
-                    thinking_enabled,
-                )
-                .await?;
-            Ok(ModelOutput {
-                value: output.value.into(),
-                usage: output.usage,
-                metrics: output.metrics,
-                context: output.context,
-            })
-        }
-    }
-}
-impl WriterClient for OpenRouterWriterClient {
-    fn model_name(&self) -> &str {
-        self.transport.model_name()
-    }
-
-    fn backend_name(&self) -> &'static str {
-        "openrouter"
-    }
-
-    async fn write(
-        &self,
-        system_instruction: &str,
-        history: &[ModelContent],
-        input: &str,
-        _: Option<&str>,
-        options_enabled: bool,
-        thinking_enabled: bool,
-    ) -> Result<WriterOutput<TurnDraft>> {
-        if options_enabled {
-            self.generate::<WriterResultWithOptions>(
-                system_instruction,
-                history,
-                input,
-                thinking_enabled,
-                "writer_result_with_options",
-            )
-            .await
-            .map(|output| output.map(Into::into))
-        } else {
-            self.generate::<WriterResult>(
-                system_instruction,
-                history,
-                input,
-                thinking_enabled,
-                "writer_result",
-            )
-            .await
-            .map(|output| output.map(Into::into))
-        }
-    }
-}
-impl CorrectorClient for OpenAiCorrectorClient {
-    fn model_name(&self) -> &str {
-        self.transport.model_name()
-    }
-
-    fn backend_name(&self) -> &'static str {
-        self.transport.backend_name()
-    }
-
-    async fn audit_scoped(
-        &self,
-        scope: CorrectorScope,
-        cache_prefix: &str,
-        anchored_history: &str,
-        shared_input: &str,
-        input: &str,
-        key: &str,
-    ) -> Result<CorrectorOutput<AuditResult>> {
-        let name = format!(
-            "audit_{}",
-            scope.lane.split(':').nth(1).unwrap_or("generic")
-        );
-        let output = self
-            .structured::<CorrectorAuditWireResult>(
-                &scope.base_instructions,
-                &scope.developer_instructions,
-                cache_prefix,
-                anchored_history,
-                shared_input,
-                input,
-                &format!("{key}:{name}"),
-                &name,
-            )
-            .await?;
-        Ok(ModelOutput {
-            value: AuditResult {
-                requires_revision: output.value.outcome == CorrectorOutcome::Revise,
-                review: output.value.content,
-                elapsed_minutes: output.value.elapsed_minutes,
-                voice_style: output.value.voice_style,
-            },
-            usage: output.usage,
-            metrics: output.metrics,
-            context: None,
-        })
-    }
-
-    async fn verify_scoped(
-        &self,
-        scope: CorrectorScope,
-        cache_prefix: &str,
-        anchored_history: &str,
-        shared_input: &str,
-        input: &str,
-        key: &str,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
-        let output = self
-            .structured::<CorrectorVerificationWireResult>(
-                &scope.base_instructions,
-                &scope.developer_instructions,
-                cache_prefix,
-                anchored_history,
-                shared_input,
-                input,
-                &format!("{key}:verification"),
-                "verification_result",
-            )
-            .await?;
-        Ok(ModelOutput {
-            value: VerificationResult {
-                passed: output.value.outcome == CorrectorOutcome::Pass,
-                review: output.value.content,
-            },
-            usage: output.usage,
-            metrics: output.metrics,
-            context: None,
+    pub fn new(storage: Storage, binary: String, model: String, effort: String) -> Result<Self> {
+        Ok(Self {
+            core: ComponentClient::new(
+                Arc::new(crate::codex_app_server::CodexTransport::new(
+                    binary, model, effort,
+                )?),
+                Some(storage),
+                false,
+            ),
         })
     }
 }
-
+impl ClaudeCodeClient {
+    pub fn new(
+        storage: Storage,
+        binary: String,
+        model: String,
+        effort: String,
+        limit: u64,
+    ) -> Result<Self> {
+        Ok(Self {
+            core: ComponentClient::new(
+                Arc::new(crate::claude_code::ClaudeTransport::new(
+                    binary, model, effort, limit,
+                )?),
+                Some(storage),
+                false,
+            ),
+        })
+    }
+}
+impl AntigravityClient {
+    pub fn new(storage: Storage, binary: String, model: String, effort: String) -> Result<Self> {
+        Ok(Self {
+            core: ComponentClient::new(
+                Arc::new(crate::antigravity::AntigravityTransport::new(
+                    binary, model, effort,
+                )?),
+                Some(storage),
+                false,
+            ),
+        })
+    }
+}
+macro_rules! writer_adapter {
+    ($t:ty) => {
+        impl WriterClient for $t {
+            fn model_name(&self) -> &str {
+                self.core.runtime.backend().model()
+            }
+            fn backend_name(&self) -> &'static str {
+                self.core.runtime.backend().name()
+            }
+            fn runtime(&self) -> Option<&Runtime> {
+                Some(&self.core.runtime)
+            }
+            async fn write_context(
+                &self,
+                i: &str,
+                c: &LogicalContext,
+                o: bool,
+                t: bool,
+            ) -> Result<WriterOutput<TurnDraft>> {
+                self.core.writer(i, c, o, t).await
+            }
+            async fn write(
+                &self,
+                i: &str,
+                h: &[ModelContent],
+                input: &str,
+                o: bool,
+                t: bool,
+            ) -> Result<WriterOutput<TurnDraft>> {
+                let c = LogicalContext {
+                    input_binding: crate::inference::InputBinding::Whole,
+                    authority: None,
+                    kind: ContextKind::History,
+                    fixed: vec![],
+                    history: h.to_vec(),
+                    input: input.into(),
+                };
+                self.core.writer(i, &c, o, t).await
+            }
+        }
+    };
+}
+macro_rules! corrector_adapter {
+    ($t:ty) => {
+        impl CorrectorClient for $t {
+            fn model_name(&self) -> &str {
+                self.core.runtime.backend().model()
+            }
+            fn backend_name(&self) -> &'static str {
+                self.core.runtime.backend().name()
+            }
+            fn runtime(&self) -> Option<&Runtime> {
+                Some(&self.core.runtime)
+            }
+            async fn audit_context(
+                &self,
+                i: &str,
+                q: &str,
+                c: &LogicalContext,
+            ) -> Result<CorrectorOutput<AuditResult>> {
+                self.core.audit(i, q, c).await
+            }
+            async fn verify_context(
+                &self,
+                i: &str,
+                q: &str,
+                c: &LogicalContext,
+            ) -> Result<CorrectorOutput<VerificationResult>> {
+                self.core.verify(i, q, c).await
+            }
+            async fn audit_scoped(
+                &self,
+                s: CorrectorScope,
+                p: &str,
+                h: &str,
+                shared: &str,
+                input: &str,
+            ) -> Result<CorrectorOutput<AuditResult>> {
+                self.core
+                    .audit(
+                        &s.base_instructions,
+                        &s.developer_instructions,
+                        &legacy_context(&s, p, h, shared, input),
+                    )
+                    .await
+            }
+            async fn verify_scoped(
+                &self,
+                s: CorrectorScope,
+                p: &str,
+                h: &str,
+                shared: &str,
+                input: &str,
+            ) -> Result<CorrectorOutput<VerificationResult>> {
+                self.core
+                    .verify(
+                        &s.base_instructions,
+                        &s.developer_instructions,
+                        &legacy_context(&s, p, h, shared, input),
+                    )
+                    .await
+            }
+        }
+    };
+}
+writer_adapter!(GeminiWriterClient);
+writer_adapter!(OpenRouterWriterClient);
+writer_adapter!(ClaudeCodeClient);
+writer_adapter!(AntigravityClient);
+corrector_adapter!(OpenAiCorrectorClient);
+corrector_adapter!(CodexAppServerClient);
+corrector_adapter!(ClaudeCodeClient);
+corrector_adapter!(AntigravityClient);
 #[cfg(test)]
 mod tests {
     use super::CorrectorAuditWireResult;

@@ -1,7 +1,4 @@
-use crate::llm::ConversationContinuation;
 use crate::llm::{StructuredClient, StructuredRequest};
-use crate::role_client::CorrectorOutput;
-use crate::wire_schema::{AuditWire, VerificationWire};
 use std::pin::Pin;
 use std::{
     future::Future,
@@ -14,10 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use schemars::{JsonSchema, schema_for};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, Command},
@@ -27,12 +22,9 @@ use tokio::{
 use crate::{
     Error, Result,
     llm::{ModelMetrics, ModelOutput},
-    role_client::{CorrectorClient, CorrectorScope},
-    runtime_types::{AuditResult, Usage, VerificationResult},
-    storage::Storage,
+    runtime_types::Usage,
 };
 
-use crate::conversation::{economic_period, estimate_clean_tokens, should_rotate};
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
@@ -54,7 +46,6 @@ async fn bounded<T>(
     })?
 }
 const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v4-no-host-context";
-const CANONICAL_SYNC_FORMAT_VERSION: &str = "canonical-sync-v3";
 
 fn zero_tool_config() -> Value {
     json!({
@@ -108,18 +99,14 @@ impl Rpc {
         }
     }
 
-    async fn reset(&self) {
-        let mut process = self.process.lock().await;
-        if let Some(old) = process.take() {
-            let _ = old.child.lock().await.kill().await;
-        }
-    }
-
     async fn process(&self) -> Result<Arc<Process>> {
         let mut slot = self.process.lock().await;
-        if let Some(process) = slot.as_ref() {
+        if let Some(process) = slot.as_ref()
+            && process.child.lock().await.try_wait()?.is_none()
+        {
             return Ok(Arc::clone(process));
         }
+        *slot = None;
         let mut child = app_server_command(&self.binary).spawn()?;
         let stdin = child
             .stdin
@@ -277,303 +264,15 @@ async fn write_json_inner(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()
     Ok(())
 }
 
-use crate::conversation::LaneLocks;
-
+#[derive(Clone)]
 pub struct CodexTransport {
     rpc: Arc<Rpc>,
     model: String,
     effort: String,
     cwd: PathBuf,
+    cache_read_ratio: f64,
 }
-pub struct CodexAppServerClient {
-    storage: Storage,
-    transport: CodexTransport,
-    lane_locks: LaneLocks,
-}
-
-impl CodexAppServerClient {
-    pub fn new(storage: Storage, binary: String, model: String, effort: String) -> Result<Self> {
-        Ok(Self {
-            storage,
-            transport: CodexTransport::new(binary, model, effort)?,
-            lane_locks: LaneLocks::default(),
-        })
-    }
-
-    #[allow(clippy::too_many_lines)]
-    async fn structured<T: DeserializeOwned + JsonSchema>(
-        &self,
-        scope: CorrectorScope,
-        cache_prefix: &str,
-        anchored_history: &str,
-        shared_input: &str,
-        input: &str,
-    ) -> Result<CorrectorOutput<T>> {
-        let label = format!("corrector {}", scope.lane);
-        bounded(
-            &label,
-            CALL_TIMEOUT,
-            self.structured_inner(scope, cache_prefix, anchored_history, shared_input, input),
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_lines)]
-    async fn structured_inner<T: DeserializeOwned + JsonSchema>(
-        &self,
-        scope: CorrectorScope,
-        cache_prefix: &str,
-        anchored_history: &str,
-        shared_input: &str,
-        input: &str,
-    ) -> Result<CorrectorOutput<T>> {
-        let lock = self.lane_locks.get(&scope.session_id, &scope.lane).await;
-        let _guard = lock.lock().await;
-        let started = Instant::now();
-        let effort = self.effort_for(&scope).to_owned();
-        let fingerprint = self.fingerprint(&scope);
-        let mut schema = serde_json::to_value(schema_for!(T))?;
-        crate::wire_schema::specialize_audit(&mut schema, &scope.lane);
-        crate::model_client::normalize_strict_schema_for_provider(&mut schema);
-        // Calibrate the current clean payload's character count against actual cold input
-        // tokens. Includes stable instructions/schema, not merely the growing transcript.
-        let schema_text = serde_json::to_string(&schema)?;
-        let authority_text = scope.authoritative_turn_ids.join(", ");
-        let clean_input_chars = [
-            self.base_instructions(&scope),
-            &scope.developer_instructions,
-            cache_prefix,
-            anchored_history,
-            shared_input,
-            input,
-            &schema_text,
-            &authority_text,
-        ]
-        .iter()
-        .map(|s| s.chars().count() as u64)
-        .sum::<u64>()
-        .max(1);
-        let mut thread = self
-            .storage
-            .active_corrector_thread(&scope.session_id, &scope.lane)
-            .await?;
-        let rotate = thread.as_ref().is_some_and(|record| {
-            record.fingerprint != fingerprint || should_rotate(record, clean_input_chars)
-        });
-        if let Some(record) = &thread {
-            tracing::info!(lane = %scope.lane, calls = record.usage_calls,
-                clean_tokens_estimate = estimate_clean_tokens(record, clean_input_chars),
-                growth_tokens = record.ewma_growth_tokens,
-                economic_period = economic_period(record, clean_input_chars),
-                last_input_tokens = record.last_input_tokens, rotate,
-                "Codex thread rotation evaluated (cache price ratio 0.1)");
-        }
-        if rotate {
-            thread = None;
-        }
-        let cold = thread.is_none();
-        let mut record = if let Some(record) = thread {
-            self.transport
-                .resume_conversation(&record.thread_id)
-                .await?;
-            record
-        } else {
-            let developer = &scope.developer_instructions;
-            let lane_cwd = self.transport.cwd.join(&fingerprint[..16]);
-            std::fs::create_dir_all(&lane_cwd)?;
-            let thread_id = self
-                .transport
-                .start_conversation(self.base_instructions(&scope), developer, &lane_cwd)
-                .await?;
-            self.storage
-                .replace_corrector_thread(
-                    &scope.session_id,
-                    &scope.lane,
-                    &thread_id,
-                    &fingerprint,
-                    scope.full_context,
-                )
-                .await?
-        };
-        self.reconcile(&record, &scope.attempt_id).await?;
-        record = self
-            .storage
-            .active_corrector_thread(&scope.session_id, &scope.lane)
-            .await?
-            .ok_or_else(|| Error::AppServer("active thread disappeared".into()))?;
-        if cold {
-            self.storage
-                .finish_corrector_sync(record.id, scope.parent_turn_id.as_deref())
-                .await?;
-            record.last_synced_turn_id = scope.parent_turn_id.clone();
-        } else {
-            let markers = self
-                .storage
-                .canonical_markers_after(&scope.session_id, record.last_synced_turn_id.as_deref())
-                .await?;
-            for (_, marker) in &markers {
-                self.transport.inject(&record.thread_id, marker).await?;
-            }
-            if let Some((turn_id, _)) = markers.last() {
-                self.storage
-                    .finish_corrector_sync(record.id, Some(turn_id))
-                    .await?;
-                record.last_synced_turn_id = Some(turn_id.clone());
-            }
-        }
-        self.storage
-            .mark_corrector_pending(record.id, &scope.attempt_id)
-            .await?;
-        record.state = "pending".into();
-        let authority = if scope.authoritative_turn_ids.is_empty() {
-            "(none)".into()
-        } else {
-            scope.authoritative_turn_ids.join(", ")
-        };
-        let incremental_shared = shared_input
-            .rfind("## 当前时间")
-            .map_or(shared_input, |index| &shared_input[index..]);
-        let voice_authority = if shared_input.contains(crate::voice_monitor::INPUT_MARKER) {
-            "\nException: Runtime voice classification data has its own independent speech window. Classify every supplied history entry, including entries outside the canonical turn ids above, only for voice_style; do not use them to expand the other audit checks."
-        } else {
-            ""
-        };
-        let body = if cold {
-            format!(
-                "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nAuthoritative canonical turn ids: {}{voice_authority}\n\n{}\n\n{}\n\n{}\n\n{}",
-                scope.request_id,
-                scope.attempt_id,
-                scope.lane,
-                scope.parent_turn_id.as_deref().unwrap_or("none"),
-                scope.context_revision,
-                authority,
-                cache_prefix,
-                anchored_history,
-                shared_input,
-                input
-            )
-        } else {
-            format!(
-                "[NEKOS_ATTEMPT request={} attempt={} lane={} parent={} revision={}]\nFor this call, the only authoritative canonical turn ids are: {}. Ignore older canonical turns outside this set when this lane uses a sliding window.{voice_authority}\n\n{}\n\n{}",
-                scope.request_id,
-                scope.attempt_id,
-                scope.lane,
-                scope.parent_turn_id.as_deref().unwrap_or("none"),
-                scope.context_revision,
-                authority,
-                incremental_shared,
-                input
-            )
-        };
-        let call = self
-            .transport
-            .run_turn(&record.thread_id, &body, schema, &effort)
-            .await;
-        let (value, usage, turn_id) = match call {
-            Ok(output) => output,
-            Err(error) if matches!(error, Error::AppServer(_)) => {
-                self.transport.rpc.reset().await;
-                // The failed turn may already have been appended. Restart once, resume the same
-                // thread, and append a tombstone; never retry against a forked thread.
-                let tombstone = format!(
-                    "[NEKOS_NON_CANONICAL_TOMBSTONE attempt={}] The interrupted call may have appended partial input or output. Everything from this attempt is non-canonical.",
-                    scope.attempt_id
-                );
-                let recovered = async {
-                    self.transport
-                        .resume_conversation(&record.thread_id)
-                        .await?;
-                    self.transport.inject(&record.thread_id, &tombstone).await?;
-                    self.storage.finish_corrector_sync(record.id, None).await
-                }
-                .await;
-                if let Err(recovery_error) = recovered {
-                    tracing::warn!(%recovery_error, "deferred ambiguous Codex turn invalidation");
-                }
-                return Err(error);
-            }
-            Err(error) => return Err(error),
-        };
-        self.storage
-            .update_corrector_usage(record.id, &usage, cold, clean_input_chars)
-            .await?;
-        Ok(ModelOutput {
-            value,
-            usage,
-            metrics: ModelMetrics {
-                duration_ms: started.elapsed().as_millis() as u64,
-                request_attempts: 1,
-                retry_wait_ms: 0,
-            },
-            context: Some(ConversationContinuation {
-                thread_id: record.thread_id,
-                turn_id,
-            }),
-        })
-    }
-
-    #[allow(clippy::unused_self)]
-    fn base_instructions<'a>(&'a self, scope: &'a CorrectorScope) -> &'a str {
-        &scope.base_instructions
-    }
-
-    fn effort_for<'a>(&'a self, scope: &CorrectorScope) -> &'a str {
-        let _ = scope;
-        &self.transport.effort
-    }
-
-    fn fingerprint(&self, scope: &CorrectorScope) -> String {
-        let mut hash = Sha256::new();
-        for value in [
-            scope.config_fingerprint.as_str(),
-            self.transport.model.as_str(),
-            self.effort_for(scope),
-            self.base_instructions(scope),
-            scope.developer_instructions.as_str(),
-            ZERO_TOOL_POLICY_VERSION,
-            CANONICAL_SYNC_FORMAT_VERSION,
-        ] {
-            hash.update(value.as_bytes());
-            hash.update([0]);
-        }
-        format!("{:x}", hash.finalize())
-    }
-
-    async fn reconcile(
-        &self,
-        record: &crate::runtime_types::CorrectorThread,
-        attempt_id: &str,
-    ) -> Result<()> {
-        match record.state.as_str() {
-            "needs_commit_sync" => {
-                let turn_id = record
-                    .pending_turn_id
-                    .as_deref()
-                    .ok_or_else(|| Error::AppServer("commit sync has no turn id".into()))?;
-                let marker = self.storage.canonical_turn_marker(turn_id).await?;
-                self.transport.inject(&record.thread_id, &marker).await?;
-                self.storage
-                    .finish_corrector_sync(record.id, Some(turn_id))
-                    .await
-            }
-            "pending" if record.pending_attempt_id.as_deref() == Some(attempt_id) => Ok(()),
-            "needs_invalidation" | "pending" => {
-                let marker = format!(
-                    "[NEKOS_NON_CANONICAL_TOMBSTONE attempt={}] All candidate inputs and model outputs for this attempt are non-canonical. Never use them as story history.",
-                    record.pending_attempt_id.as_deref().unwrap_or("unknown")
-                );
-                self.transport.inject(&record.thread_id, &marker).await?;
-                self.storage.finish_corrector_sync(record.id, None).await
-            }
-            _ => Ok(()),
-        }
-    }
-}
-
-fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
-    find_string(params, &["turnId"]).as_deref() == Some(turn_id)
-        || find_string(params, &["turn", "id"]).as_deref() == Some(turn_id)
-}
+pub use crate::role_client::CodexAppServerClient;
 
 fn turn_failure_detail(params: &Value) -> String {
     let error = params
@@ -612,69 +311,6 @@ fn parse_usage(value: &Value) -> Usage {
     }
 }
 
-impl CorrectorClient for CodexAppServerClient {
-    fn model_name(&self) -> &str {
-        &self.transport.model
-    }
-    fn backend_name(&self) -> &'static str {
-        "codex-app-server"
-    }
-    fn serializes_session_attempts(&self) -> bool {
-        true
-    }
-
-    async fn sync_committed_attempt(&self, attempt_id: &str) -> Result<()> {
-        for record in self
-            .storage
-            .corrector_threads_for_attempt(attempt_id)
-            .await?
-        {
-            self.transport
-                .resume_conversation(&record.thread_id)
-                .await?;
-            self.reconcile(&record, attempt_id).await?;
-        }
-        Ok(())
-    }
-
-    async fn audit_scoped(
-        &self,
-        scope: CorrectorScope,
-        a: &str,
-        b: &str,
-        c: &str,
-        d: &str,
-        _: &str,
-    ) -> Result<CorrectorOutput<AuditResult>> {
-        self.structured::<AuditWire>(scope, a, b, c, d)
-            .await
-            .map(|out| ModelOutput {
-                value: out.value.into(),
-                usage: out.usage,
-                metrics: out.metrics,
-                context: out.context,
-            })
-    }
-    async fn verify_scoped(
-        &self,
-        scope: CorrectorScope,
-        a: &str,
-        b: &str,
-        c: &str,
-        d: &str,
-        _: &str,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
-        self.structured::<VerificationWire>(scope, a, b, c, d)
-            .await
-            .map(|out| ModelOutput {
-                value: out.value.into(),
-                usage: out.usage,
-                metrics: out.metrics,
-                context: out.context,
-            })
-    }
-}
-
 impl CodexTransport {
     pub fn new(binary: String, model: String, effort: String) -> Result<Self> {
         let cwd = std::env::temp_dir().join(format!("nekos-codex-{}", std::process::id()));
@@ -684,7 +320,17 @@ impl CodexTransport {
             model,
             effort,
             cwd,
+            cache_read_ratio: 0.1,
         })
+    }
+    pub fn with_cache_read_ratio(mut self, ratio: f64) -> Result<Self> {
+        if !ratio.is_finite() || ratio <= 0.0 || ratio >= 1.0 {
+            return Err(Error::InvalidPromptConfig(
+                "Codex cache read ratio must be between 0 and 1".into(),
+            ));
+        }
+        self.cache_read_ratio = ratio;
+        Ok(self)
     }
     pub fn model_name(&self) -> &str {
         &self.model
@@ -927,24 +573,17 @@ impl CodexTransport {
             }
         }
     }
-    pub(crate) async fn inject(&self, thread_id: &str, text: &str) -> Result<()> {
-        self.rpc
-            .request(
-                "thread/inject_items",
-                json!({
-                    "threadId": thread_id,
-                    "items": [{
-                        "type":"message", "role":"user",
-                        "content":[{"type":"input_text", "text":text}]
-                    }]
-                }),
-            )
-            .await
-            .map(|_| ())
-    }
 }
 
 impl StructuredClient for CodexTransport {
+    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
+        Some(std::sync::Arc::new(self.clone()))
+    }
+    fn cache_identity(&self) -> Option<String> {
+        Some(crate::llm::configuration_fingerprint(
+            &json!({"binary":self.rpc.binary,"cwd_root":std::env::temp_dir(),"model":self.model,"effort":self.effort,"policy":ZERO_TOOL_POLICY_VERSION,"cache_read_ratio":self.cache_read_ratio}),
+        ))
+    }
     fn model_name(&self) -> &str {
         self.model_name()
     }
@@ -955,14 +594,17 @@ impl StructuredClient for CodexTransport {
         &'a self,
         r: &'a StructuredRequest,
     ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
-        Box::pin(self.complete_request(r))
+        if r.logical_context.is_some() {
+            crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
+        } else {
+            Box::pin(self.complete_request(r))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{CodexTransport, bounded};
-    use crate::conversation::HARD_INPUT_LIMIT;
     use serde_json::{Value, json};
     use std::time::Duration;
     use tokio::sync::broadcast;
@@ -1062,33 +704,7 @@ mod tests {
             Err(crate::Error::Incomplete(_))
         ));
     }
-    use super::{app_server_command, should_rotate, turn_failure_detail, zero_tool_config};
-    use crate::{
-        model_client::normalize_strict_schema_for_provider, runtime_types::CorrectorThread,
-    };
-
-    fn record() -> CorrectorThread {
-        CorrectorThread {
-            id: 1,
-            session_id: "s".into(),
-            lane: "audit:x".into(),
-            thread_id: "t".into(),
-            fingerprint: "f".into(),
-            full_context: false,
-            last_synced_turn_id: None,
-            state: "clean".into(),
-            pending_attempt_id: None,
-            pending_turn_id: None,
-            cold_seed_tokens: 10_000,
-            last_input_tokens: 8_000,
-            last_cached_input_tokens: 7_000,
-            last_cache_write_input_tokens: 0,
-            ewma_new_tokens: 1_000,
-            usage_calls: 2,
-            seed_input_chars: 10_000,
-            ewma_growth_tokens: 1_000,
-        }
-    }
+    use super::{app_server_command, turn_failure_detail, zero_tool_config};
 
     #[test]
     fn zero_tool_policy_disables_all_tool_sources() {
@@ -1134,49 +750,6 @@ mod tests {
     }
 
     #[test]
-    fn audit_lane_schemas_keep_only_meaningful_fields() {
-        for lane in [
-            "continuity_reality",
-            "provenance_authority",
-            "stable_character",
-            "response_selection_drift",
-            "conditional_performance",
-            "interaction_continuity",
-        ] {
-            let mut schema = serde_json::to_value(schemars::schema_for!(super::AuditWire)).unwrap();
-            crate::wire_schema::specialize_audit(&mut schema, &format!("audit:{lane}:plan1"));
-            normalize_strict_schema_for_provider(&mut schema);
-            let props = schema["properties"].as_object().unwrap();
-            assert_eq!(
-                props.contains_key("elapsed_minutes"),
-                lane == "continuity_reality"
-            );
-            assert_eq!(
-                props.contains_key("voice_style"),
-                lane == "stable_character"
-            );
-            assert!(props.contains_key("requires_revision") && props.contains_key("review"));
-            let required = schema["required"].as_array().unwrap();
-            assert_eq!(required.len(), props.len());
-            assert!(
-                props
-                    .keys()
-                    .all(|key| required.contains(&serde_json::json!(key)))
-            );
-            assert_eq!(schema["additionalProperties"], false);
-            let mut payload = serde_json::json!({"requires_revision": false, "review": "pass"});
-            if lane == "continuity_reality" {
-                payload["elapsed_minutes"] = 2.into();
-            }
-            let decoded: super::AuditWire = serde_json::from_value(payload).unwrap();
-            assert_eq!(
-                decoded.elapsed_minutes,
-                (lane == "continuity_reality").then_some(2)
-            );
-        }
-    }
-
-    #[test]
     fn failed_turn_includes_app_server_error_message() {
         let params = serde_json::json!({
             "turn": {"error": {"message": "invalid_json_schema: missing known_by"}}
@@ -1186,50 +759,119 @@ mod tests {
             ": invalid_json_schema: missing known_by"
         );
     }
+}
 
-    #[test]
-    fn economic_cycle_applies_to_full_and_window_context() {
-        let mut value = record();
-        value.cold_seed_tokens = 40_000;
-        value.ewma_growth_tokens = 6_000;
-        value.last_input_tokens = 100_000;
-        assert_eq!(super::economic_period(&value, 10_000), Some(10));
-        for full in [true, false] {
-            value.full_context = full;
-            value.usage_calls = 9;
-            assert!(!should_rotate(&value, 10_000));
-            value.usage_calls = 10;
-            assert!(should_rotate(&value, 10_000));
-            // The current clean input grows to 80K; do not reuse the old 40K estimate.
-            assert_eq!(super::estimate_clean_tokens(&value, 20_000), 80_000);
-            assert!(!should_rotate(&value, 20_000));
-            // A shrunken sliding window instead makes a rebuild worthwhile sooner.
-            assert!(should_rotate(&value, 5_000));
-        }
-        value.last_cached_input_tokens = 0;
-        value.ewma_new_tokens = 100_000;
-        value.usage_calls = 2;
-        assert!(!should_rotate(&value, 10_000));
+impl crate::inference::Backend for CodexTransport {
+    fn execution_timeout(&self) -> Option<std::time::Duration> {
+        Some(CALL_TIMEOUT)
     }
+    fn policy(&self) -> crate::inference::SessionPolicy {
+        let mut p = crate::inference::SessionPolicy::for_backend("codex-app-server");
+        p.cache_read_ratio = Some(self.cache_read_ratio);
+        p
+    }
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    fn identity(&self) -> String {
+        StructuredClient::cache_identity(self).unwrap()
+    }
+    fn generate<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+        context: &'a crate::inference::LogicalContext,
+        handle: Option<&'a str>,
+        events: &'a dyn crate::inference::SessionEvents,
+        _cache: Option<&'a str>,
+        _messages: &'a [crate::llm::ModelContent],
+    ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
+        Box::pin(async move {
+            if context.kind == crate::inference::ContextKind::History {
+                return Err(crate::llm::CallOptions::unsupported(
+                    "codex-app-server",
+                    "native history",
+                ));
+            }
+            request.options.validate()?;
+            for (bad, field) in [
+                (
+                    request.options.max_output_tokens.is_some(),
+                    "max_output_tokens",
+                ),
+                (request.options.cache_key.is_some(), "cache_key"),
+                (
+                    request.options.thinking_enabled == Some(false),
+                    "thinking_enabled=false",
+                ),
+            ] {
+                if bad {
+                    return Err(crate::llm::CallOptions::unsupported(
+                        "codex-app-server",
+                        field,
+                    ));
+                }
+            }
+            let started = Instant::now();
+            let thread = if let Some(h) = handle {
+                self.resume_conversation(h).await?;
+                h.to_owned()
+            } else {
+                let h = self
+                    .start_conversation(
+                        &request.instructions,
+                        &format!(
+                            "Return only the structured result. No tools.\n{}",
+                            request.developer_instructions
+                        ),
+                        &self.cwd,
+                    )
+                    .await?;
+                events.initialized(&h).await?;
+                h
+            };
+            let mut schema = request.schema.clone();
+            crate::model_client::normalize_strict_schema_for_provider(&mut schema);
+            let (value, usage, _) = bounded(
+                "scoped inference",
+                CALL_TIMEOUT,
+                self.run_turn::<Value>(
+                    &thread,
+                    &context.wire_input(),
+                    schema,
+                    request
+                        .options
+                        .reasoning_effort
+                        .as_deref()
+                        .unwrap_or(&self.effort),
+                ),
+            )
+            .await?;
+            Ok(crate::inference::BackendResponse {
+                physical_input_tokens: None,
+                output: ModelOutput {
+                    value,
+                    usage,
+                    metrics: ModelMetrics {
+                        duration_ms: started.elapsed().as_millis() as u64,
+                        request_attempts: 1,
+                        retry_wait_ms: 0,
+                    },
+                    context: (),
+                },
+                response: None,
+                handle: Some(thread),
+            })
+        })
+    }
+    fn close<'a>(&'a self, handle: &'a str) -> crate::inference::BackendFuture<'a, ()> {
+        Box::pin(self.archive_conversation(handle))
+    }
+}
 
-    #[test]
-    fn rotation_handles_legacy_and_no_growth() {
-        let mut value = record();
-        value.seed_input_chars = 0;
-        assert!(should_rotate(&value, 10_000));
-        value = record();
-        value.ewma_growth_tokens = 0;
-        assert!(!should_rotate(&value, 10_000));
-        value.ewma_growth_tokens = 20_000;
-        assert_eq!(super::economic_period(&value, 10_000), Some(2));
-    }
-
-    #[test]
-    fn hard_limit_overrides_economics_for_both_context_modes() {
-        let mut value = record();
-        value.last_input_tokens = HARD_INPUT_LIMIT;
-        assert!(should_rotate(&value, 10_000));
-        value.full_context = true;
-        assert!(should_rotate(&value, 10_000));
-    }
+fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
+    find_string(params, &["turnId"]).as_deref() == Some(turn_id)
+        || find_string(params, &["turn", "id"]).as_deref() == Some(turn_id)
 }

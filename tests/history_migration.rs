@@ -1,0 +1,211 @@
+use nekos::storage::Storage;
+use std::path::Path;
+use tokio_rusqlite::rusqlite::{Connection, params};
+
+const MIGRATION: &str = "narrative-newlines-and-history-v1";
+const ORIGINAL: &str = "巧克力：一。\\r\\n香草：二。\\n";
+const NATIVE: &str = r#"{"role":"model","parts":[{"text":"old native output"}]}"#;
+
+async fn seeded_database(path: &Path, legacy: bool) -> String {
+    let storage = Storage::open(path).await.unwrap();
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .await
+        .unwrap();
+    drop(storage);
+    let db = Connection::open(path).unwrap();
+    if legacy {
+        db.execute("DELETE FROM schema_migrations WHERE name=?1", [MIGRATION])
+            .unwrap();
+    }
+    db.execute("INSERT INTO turns(id, session_id, request_id, turn_sequence, user_input, end_time, usage_json)
+        VALUES ('turn', ?1, 'request', 1, 'input', '2026-09-03T12:01:00+09:00', '{}')", [&session.id]).unwrap();
+    db.execute(
+        "UPDATE session_last_turns SET last_turn_id='turn' WHERE session_id=?1",
+        [&session.id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO narrative_outputs VALUES ('turn', ?1, '[]')",
+        [ORIGINAL],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO writer_responses VALUES ('turn', 'model', ?1)",
+        [NATIVE],
+    )
+    .unwrap();
+    db.execute("INSERT INTO world_snapshots SELECT 'turn', state_json FROM activity_initial_states WHERE session_id=?1", [&session.id]).unwrap();
+    db.execute("INSERT INTO writer_caches(session_id, model, fingerprint, anchor_turn_id, cache_name, expires_at, cached_tokens)
+        VALUES (?1, 'model', 'fingerprint', 'turn', 'cache', '2099-01-01T00:00:00Z', 1)", [&session.id]).unwrap();
+    db.execute(
+        "INSERT INTO activity_planner_steps VALUES ('key', 0, '{}', '{}')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO corrector_threads(session_id, lane, thread_id, fingerprint, full_context)
+        VALUES (?1, 'audit', 'thread', 'fingerprint', 1)",
+        [&session.id],
+    )
+    .unwrap();
+    session.id
+}
+
+fn scalar(db: &Connection, sql: &str) -> i64 {
+    db.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+fn narrative(db: &Connection) -> String {
+    db.query_row(
+        "SELECT natural_language_text FROM narrative_outputs",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("legacy.sqlite3");
+    let session_id = seeded_database(&path, true).await;
+    let db = Connection::open(&path).unwrap();
+    let snapshot: String = db
+        .query_row("SELECT state_json FROM world_snapshots", [], |r| r.get(0))
+        .unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    assert_eq!(
+        storage.load_context(&session_id).await.unwrap().transcript[0].narrative,
+        "巧克力：一。\n香草：二。\n"
+    );
+    assert!(
+        storage
+            .writer_response("turn", "model")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(scalar(&db, "SELECT count(*) FROM writer_caches"), 0);
+    assert_eq!(
+        scalar(&db, "SELECT count(*) FROM activity_planner_steps"),
+        0
+    );
+    assert_eq!(scalar(&db, "SELECT sum(active) FROM corrector_threads"), 0);
+    let backup: String = db
+        .query_row(
+            "SELECT original_text FROM narrative_migration_backups WHERE migration_name=?1",
+            [MIGRATION],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(backup, ORIGINAL);
+    let backup: (String, String) = db
+        .query_row(
+            "SELECT model, content_json FROM writer_response_migration_backups",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(backup, ("model".into(), NATIVE.into()));
+    assert_eq!(
+        snapshot,
+        db.query_row::<String, _, _>("SELECT state_json FROM world_snapshots", [], |r| r.get(0))
+            .unwrap()
+    );
+    // Later literal text and newly established cache/thread state survive reopening.
+    db.execute(
+        "UPDATE narrative_outputs SET natural_language_text=?1",
+        [ORIGINAL],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO writer_responses VALUES ('turn', 'model', ?1)",
+        [NATIVE],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO activity_planner_steps VALUES ('new', 0, '{}', '{}')",
+        [],
+    )
+    .unwrap();
+    db.execute("UPDATE corrector_threads SET active=1", [])
+        .unwrap();
+    drop(storage);
+    let _storage = Storage::open(&path).await.unwrap();
+    assert_eq!(narrative(&db), ORIGINAL);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM writer_responses"), 1);
+    assert_eq!(
+        scalar(&db, "SELECT count(*) FROM activity_planner_steps"),
+        1
+    );
+    assert_eq!(scalar(&db, "SELECT sum(active) FROM corrector_threads"), 1);
+    assert_eq!(
+        scalar(
+            &db,
+            "SELECT count(*) FROM schema_migrations WHERE name='narrative-newlines-and-history-v1'"
+        ),
+        1
+    );
+}
+
+#[tokio::test]
+async fn fresh_database_never_runs_the_legacy_conversion() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("fresh.sqlite3");
+    seeded_database(&path, false).await;
+    let _storage = Storage::open(&path).await.unwrap();
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(narrative(&db), ORIGINAL);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM writer_responses"), 1);
+    assert_eq!(scalar(&db, "SELECT count(*) FROM writer_caches"), 1);
+    assert_eq!(
+        scalar(&db, "SELECT count(*) FROM activity_planner_steps"),
+        1
+    );
+    assert_eq!(scalar(&db, "SELECT sum(active) FROM corrector_threads"), 1);
+    assert_eq!(
+        scalar(&db, "SELECT count(*) FROM narrative_migration_backups"),
+        0
+    );
+}
+
+#[tokio::test]
+async fn migration_failure_rolls_back_data_backups_invalidation_and_marker() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("failure.sqlite3");
+    seeded_database(&path, true).await;
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_invalidation BEFORE DELETE ON writer_caches
+        BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END;",
+    )
+    .unwrap();
+    assert!(Storage::open(&path).await.is_err());
+    assert_eq!(narrative(&db), ORIGINAL);
+    for table in [
+        "writer_responses",
+        "writer_caches",
+        "activity_planner_steps",
+    ] {
+        assert_eq!(scalar(&db, &format!("SELECT count(*) FROM {table}")), 1);
+    }
+    assert_eq!(scalar(&db, "SELECT sum(active) FROM corrector_threads"), 1);
+    for table in [
+        "narrative_migration_backups",
+        "writer_response_migration_backups",
+    ] {
+        assert_eq!(scalar(&db, &format!("SELECT count(*) FROM {table}")), 0);
+    }
+    db.execute_batch("DROP TRIGGER fail_invalidation;").unwrap();
+    let _storage = Storage::open(&path).await.unwrap();
+    assert_eq!(narrative(&db), "巧克力：一。\n香草：二。\n");
+    assert_eq!(
+        db.query_row::<i64, _, _>(
+            "SELECT count(*) FROM schema_migrations WHERE name=?1",
+            params![MIGRATION],
+            |r| r.get(0)
+        )
+        .unwrap(),
+        1
+    );
+}

@@ -45,9 +45,15 @@ impl Citation {
 #[serde(rename_all = "snake_case")]
 pub enum EventStatus {
     Active,
+    Paused,
     Waiting,
     Completed,
     Interrupted,
+}
+impl EventStatus {
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Active | Self::Paused | Self::Waiting)
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -58,6 +64,8 @@ pub struct ActualEvent {
     pub cause: String,
     pub matter: String,
     pub changes: Vec<String>,
+    /// Concrete unanswered requests, intentions or commitments, not unfinished activity labels.
+    /// An active or paused activity may have no outstanding request.
     pub unresolved: Vec<String>,
     pub player_dependency: Option<String>,
     pub status: EventStatus,
@@ -217,15 +225,14 @@ impl CreativeState {
                 || e.actors.is_empty()
                 || e.actors.iter().collect::<BTreeSet<_>>().len() != e.actors.len()
                 || e.actors.iter().any(|a| !characters.contains(a))
-                || (matches!(e.status, EventStatus::Active | EventStatus::Waiting)
-                    && e.unresolved.is_empty())
+                || (e.status == EventStatus::Waiting && e.unresolved.is_empty())
                 || (e.status == EventStatus::Waiting
                     && e.player_dependency
                         .as_ref()
                         .is_none_or(|s| s.trim().is_empty()))
             {
                 return Err(invalid(
-                    "actual event needs actors, cause, concrete matter, evidence and actual unresolved dependency",
+                    "actual event needs actors, cause, concrete matter and evidence; waiting needs a concrete player dependency",
                 ));
             }
             for cite in &e.evidence {
@@ -272,16 +279,15 @@ impl CreativeState {
             if old != &merged && update.evidence.is_empty() {
                 return Err(invalid("changed actual event needs committed evidence"));
             }
-            if matches!(merged.status, EventStatus::Active | EventStatus::Waiting)
-                && merged.unresolved.is_empty()
-                || merged.status == EventStatus::Waiting
-                    && merged
+            if merged.status == EventStatus::Waiting
+                && (merged.unresolved.is_empty()
+                    || merged
                         .player_dependency
                         .as_ref()
-                        .is_none_or(|s| s.trim().is_empty())
+                        .is_none_or(|s| s.trim().is_empty()))
             {
                 return Err(invalid(
-                    "ongoing event needs concrete unresolved dependency",
+                    "waiting event needs a concrete unresolved player dependency",
                 ));
             }
             *old = merged;

@@ -2,6 +2,7 @@
 use crate::drama::{Eligibility, Facet, pick};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(
     Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
@@ -21,6 +22,7 @@ pub enum Relation {
 #[serde(rename_all = "snake_case")]
 pub enum Target {
     SceneNpc,
+    SceneParticipant,
     Player,
     Specific(String),
 }
@@ -65,14 +67,25 @@ impl Profile {
     ) -> Vec<String> {
         match &self.target {
             Target::Player => vec![player.into()],
+            Target::SceneParticipant => {
+                let mut targets: Vec<_> = eligible
+                    .iter()
+                    .filter(|e| e.approachable() && e.actor != actor && e.actor != player)
+                    .map(|e| e.actor.clone())
+                    .collect();
+                if !player.is_empty() && player != actor {
+                    targets.push(player.into());
+                }
+                targets
+            }
             Target::SceneNpc => eligible
                 .iter()
-                .filter(|e| e.available && e.actor != actor)
+                .filter(|e| e.approachable() && e.actor != actor)
                 .map(|e| e.actor.clone())
                 .collect(),
             Target::Specific(name) => eligible
                 .iter()
-                .filter(|e| e.available && &e.actor == name && e.actor != actor)
+                .filter(|e| e.approachable() && &e.actor == name && e.actor != actor)
                 .map(|e| e.actor.clone())
                 .collect(),
         }
@@ -91,6 +104,33 @@ pub fn legal_profiles(
                 && (!p.required || !p.targets(actor, eligible, player).is_empty())
         })
         .cloned()
+        .collect()
+}
+
+/// Scale named targets by `busy[name]` per mille (others keep 1000). Unchanged when no
+/// target is busy, so draws without busy candidates keep their existing streams.
+pub(crate) fn busy_weights(
+    targets: &[Option<&str>],
+    weights: Vec<u64>,
+    busy: &BTreeMap<String, u64>,
+) -> Vec<u64> {
+    if !targets
+        .iter()
+        .flatten()
+        .any(|name| busy.contains_key(*name))
+    {
+        return weights;
+    }
+    weights
+        .into_iter()
+        .zip(targets)
+        .map(|(weight, target)| {
+            weight
+                * target
+                    .and_then(|name| busy.get(name))
+                    .copied()
+                    .unwrap_or(1000)
+        })
         .collect()
 }
 
@@ -127,6 +167,19 @@ pub fn sample(
     player: &str,
     seed: &str,
 ) -> Realization {
+    sample_weighted(f, actor, eligible, player, seed, &BTreeMap::new())
+}
+
+/// Like [`sample`], multiplying each named counterpart's weight by `busy[name]`, per mille;
+/// absent names, the player and the optional no-counterpart choice keep 1000.
+pub fn sample_weighted(
+    f: &Facet,
+    actor: &str,
+    eligible: &[Eligibility],
+    player: &str,
+    seed: &str,
+    busy: &BTreeMap<String, u64>,
+) -> Realization {
     let profiles = legal_profiles(f, actor, eligible, player);
     let mut scales = std::collections::BTreeMap::new();
     for p in &profiles {
@@ -160,9 +213,13 @@ pub fn sample(
     let (index, _) = pick(
         seed,
         &format!("counterpart-{actor}"),
-        &counterpart_weights(
-            actor,
+        &busy_weights(
             &targets.iter().map(Option::as_deref).collect::<Vec<_>>(),
+            counterpart_weights(
+                actor,
+                &targets.iter().map(Option::as_deref).collect::<Vec<_>>(),
+            ),
+            busy,
         ),
     );
     let counterpart = targets[index].clone();
