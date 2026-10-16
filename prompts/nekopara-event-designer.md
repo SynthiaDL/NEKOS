@@ -4,7 +4,7 @@
 
 protected_actors 的当前驱动意图不可由提案替换。opening 的 foreground 已过滤受保护人物，不得将她们重新加入候选或作为待推进事项的对象；混合组合里的 single_beat 侧面必须在本 beat 收束，不得借此另开跨 beat 事项。
 
-topology_adjustments 指定的 rewire 必须服务指定两人组合与 target_initiators 分工，不以换话题或人设标签复现旧结构；omit 人物本轮不演出，omitted_actors 已从 foreground 过滤，不得重新加入候选。提案不是实际调整成功，玩家回应仍不预定。
+topology_adjustments 指定的 rewire 必须服务指定两人组合与 target_initiators 分工，不以换话题或人设标签复现旧结构；omit 人物本轮不演出，omitted_actors 已从 foreground 过滤，不得重新加入候选。pair 只是 Writer 的旁观者接话邀请，不构成事件候选的约束。提案不是实际调整成功，玩家回应仍不预定。
 
 phase=opening 或 payoff：返回 candidates。通常五个简短事件开头；可以没有可行候选，此时为空。不同候选应有不同起因、新细节或目标—行动结构，而非换物件名称；参考最近实际事件，避免重复同一起因—行动模板。允许补充前文未写出且不矛盾的细节，不把未知细节理解为只能沿惯常解释续写。每个开头具有具体尚待展开事项，可跨多个 beat；不写大纲、后续反应链或结局，不预设互动对象反应。phase=opening 时，selection_actors 恰好列出输入中 multi_beat 侧面持有者，actors 包含他们和必需对象。phase=payoff 时没有新抽侧面，selection_actors 列出本候选实际发起回收行动的 NPC，不明确发起者时可为空；其中人物必须包含在 actors 中，不能据此召来离屏人物。只提供提案，不宣告提案已经发生。回收基于实际已建立的伏笔，不把未来方向当作保证发生的结果。
 

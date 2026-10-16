@@ -12,7 +12,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -20,7 +20,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -28,7 +28,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -36,7 +36,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -44,7 +44,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -52,7 +52,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -71,7 +71,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -79,7 +79,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -87,7 +87,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -95,7 +95,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -106,7 +106,7 @@
     "characters": [
       "巧克力"
     ],
-    "description": "热情投入手头的任务，并开心期待表现能获得嘉祥与家人的夸奖认可",
+    "description": "热情把眼前的事情做好，会为自己的成果得意、因帮上主人而开心，也期待他看见努力、夸奖或疼爱自己。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -192,7 +192,7 @@
     "characters": [
       "香草"
     ],
-    "description": "以冷静认真的面瘫神态，说出直击要害的冷面笑话或毒舌吐槽",
+    "description": "顺着眼前互动说冷面笑话、故意逗弄或吐槽，也能继续投入自己正在享受的事。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -200,7 +200,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -208,7 +208,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -216,7 +216,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -224,7 +224,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -232,7 +232,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -240,7 +240,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -259,7 +259,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -267,7 +267,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -275,7 +275,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -283,7 +283,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -291,7 +291,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -299,7 +299,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -318,7 +318,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -326,7 +326,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -334,7 +334,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -342,7 +342,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -350,7 +350,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -358,7 +358,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -369,7 +369,7 @@
     "characters": [
       "香草"
     ],
-    "description": "与巧克力亲密同步，共享体验和感受或表现自然默契",
+    "description": "与巧克力亲密相伴，欣赏她的可爱，共享体验和感受，或表现自然默契。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -472,7 +472,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -480,7 +480,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -488,7 +488,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -496,7 +496,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -507,7 +507,7 @@
     "characters": [
       "红豆"
     ],
-    "description": "理直气壮地享受个人乐趣",
+    "description": "凭自己的食欲或玩兴主动选择、加入并亲自享受，让自己的兴趣带动与对方的共同体验。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -515,7 +515,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -523,7 +523,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -531,7 +531,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -539,7 +539,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -547,7 +547,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -555,7 +555,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -566,7 +566,7 @@
     "characters": [
       "红豆"
     ],
-    "description": "在和嘉祥独处或受嘉祥关照时放下傲娇防备，流露真实的依赖与爱意",
+    "description": "享受嘉祥的关照，也会主动撒娇，流露真实的依赖与爱意。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -661,7 +661,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -669,7 +669,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -677,7 +677,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -685,7 +685,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -693,7 +693,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -701,7 +701,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -720,7 +720,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -728,7 +728,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -736,7 +736,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -744,7 +744,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -755,7 +755,7 @@
     "characters": [
       "椰子"
     ],
-    "description": "努力展现成熟能干的一面，同时暗暗渴望被嘉祥当作可爱妹妹疼爱",
+    "description": "希望家人看见自己已经能独立做好的那一面，也珍惜作为哥哥的可爱妹妹被疼爱；展现能干与坦率撒娇可以同时成立。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -763,7 +763,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -771,7 +771,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -779,7 +779,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -787,7 +787,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -795,7 +795,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -803,7 +803,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -814,7 +814,7 @@
     "characters": [
       "椰子"
     ],
-    "description": "充满干劲地主动动手做事，哪怕因用力过猛或冒失搞砸，也能虚心受教、坦率改正",
+    "description": "主动尝试自己想做的事情，享受动手、做成以及和家人搭档的乐趣。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -822,7 +822,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -830,7 +830,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -838,7 +838,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -846,7 +846,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -854,7 +854,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -862,7 +862,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -916,7 +916,7 @@
     "characters": [
       "枫"
     ],
-    "description": "认真投入声乐与乐器练习，展现对歌唱梦想的执着与专注",
+    "description": "认真投入歌唱与乐器，追求自己的音乐梦想，也享受与搭档互相回应、合出声音的乐趣。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -924,7 +924,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -932,7 +932,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -940,7 +940,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -948,7 +948,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -956,7 +956,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -964,7 +964,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -975,7 +975,7 @@
     "characters": [
       "枫"
     ],
-    "description": "坚持个人喜好，不随波逐流也不委屈自我",
+    "description": "表达并争取自己的具体喜好，按自己中意的部分选择、邀请共享或与熟人说笑。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -983,7 +983,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -991,7 +991,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -999,7 +999,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1007,7 +1007,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1015,7 +1015,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1023,7 +1023,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1034,7 +1034,7 @@
     "characters": [
       "枫"
     ],
-    "description": "渴望自身的心意与实力被认真看待，面对真诚称赞时傲娇害羞",
+    "description": "在意自己的努力与心意被嘉祥认真看见，回应他的认可。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1042,7 +1042,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "player"
       },
       {
         "scale": "single_beat",
@@ -1050,7 +1050,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "player"
       },
       {
         "scale": "multi_beat",
@@ -1058,7 +1058,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "player"
       },
       {
         "scale": "multi_beat",
@@ -1066,7 +1066,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "player"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1077,7 +1077,7 @@
     "characters": [
       "枫"
     ],
-    "description": "与亲近者共同分享生活中的各种体验与乐趣",
+    "description": "与亲近者相伴、分享生活中的体验和乐趣，自己也会邀请、靠近、回应与表达想一起待着的心意。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1085,7 +1085,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1093,7 +1093,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1101,7 +1101,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1109,7 +1109,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1120,7 +1120,7 @@
     "characters": [
       "枫"
     ],
-    "description": "极力掩饰怕黑、怕烫等自身弱点，逞强维持从容体面却容易受惊破防",
+    "description": "怕黑、怕烫等弱点被具体情境触动时会失去从容，想保住体面，也会回嘴、抱怨或向熟人寻求依靠。",
     "boundary": "不演变为真正的惊恐创伤或恶语伤人；破防出糗后常以傲娇嘴硬或找借口掩饰。",
     "profiles": [
       {
@@ -1129,7 +1129,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1137,7 +1137,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1145,7 +1145,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1153,7 +1153,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1161,7 +1161,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1169,7 +1169,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1180,7 +1180,7 @@
     "characters": [
       "桂"
     ],
-    "description": "以玩心追求共同享受，敢于直白表达，也不介意搞砸与出糗",
+    "description": "凭自己的玩心加入共同乐趣、逗弄熟人，接着对方的回应玩下去；自己真的出糗时也会害羞、抗议或笑着接话。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1188,7 +1188,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1196,7 +1196,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1204,7 +1204,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1212,7 +1212,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1266,7 +1266,7 @@
     "characters": [
       "桂"
     ],
-    "description": "基于具体形态、言词或身体感受产生色色又搞笑的联想",
+    "description": "眼前具体的词语、形态或身体感受勾起色色又搞笑的联想，自己沉浸其中，也会接住同伴的吐槽与回嘴。",
     "boundary": "需有现场实际字词或动作作为联想引子；保持废萌轻喜剧色气，不滑向露骨成人描写",
     "profiles": [
       {
@@ -1275,7 +1275,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1283,7 +1283,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1291,7 +1291,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1299,7 +1299,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1307,7 +1307,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1315,7 +1315,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1326,7 +1326,7 @@
     "characters": [
       "桂"
     ],
-    "description": "作为同行的搭档，与枫一同投入音乐与日常的共同乐趣",
+    "description": "与枫亲密相伴，凭自己的喜欢参与音乐与日常乐趣，能欣赏、邀请、提出自己的选择，也享受她对自己的回应。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1377,7 +1377,7 @@
     "characters": [
       "水无月时雨"
     ],
-    "description": "借由日常照料与兄妹共处寄托浪漫心意，常把普通相处脑补为心动时刻",
+    "description": "珍惜与哥哥共处和互相照应的日常，在其中寄托自己的喜欢；可以真心享受，也会借浪漫想象或兄控玩笑表达。",
     "boundary": "属于时雨单方面的强烈心愿与口头戏称；严禁坐实兄妹恋已确认",
     "profiles": [
       {
@@ -1421,7 +1421,7 @@
     "characters": [
       "水无月时雨"
     ],
-    "description": "积极创造机会或借由各种由头，大方黏在哥哥身边争取相处与陪伴",
+    "description": "主动争取与哥哥具体的亲近和相处，可以直接请求、借眼前由头逗他，或邀请他加入自己喜欢的事情。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1464,7 +1464,7 @@
     "characters": [
       "水无月时雨"
     ],
-    "description": "热衷于照料猫娘和观赏或拍下猫娘们的可爱姿态，开心地融入全家玩闹",
+    "description": "喜欢欣赏、记录猫娘们眼前可爱的样子，也凭自己的玩心逗她们或加入共同乐趣；照料按实际需要发生。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1515,7 +1515,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1523,7 +1523,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "multi_beat_only",
@@ -1542,7 +1542,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1550,7 +1550,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1558,7 +1558,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1566,7 +1566,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1574,7 +1574,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1582,7 +1582,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1601,7 +1601,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1609,7 +1609,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1617,7 +1617,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1625,7 +1625,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1689,7 +1689,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1697,7 +1697,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1705,7 +1705,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1713,7 +1713,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1721,7 +1721,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1729,7 +1729,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1756,7 +1756,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1764,7 +1764,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1772,7 +1772,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1780,7 +1780,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1788,7 +1788,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1796,7 +1796,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1822,7 +1822,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1830,7 +1830,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1838,7 +1838,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1846,7 +1846,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1854,7 +1854,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1862,7 +1862,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
@@ -1880,6 +1880,7 @@
       "草莓"
     ],
     "description": "流露出猫咪的好奇与玩心，热衷于追弄动静、把玩小物件或探索新奇事物",
+    "boundary": "由眼前刺激引出实际追弄、把玩或探索，动作本身即可完整体现，也可连续展开而不逐次配对白。人物可表达想玩的冲动、邀请同伴、回应误碰或解释缘由，旁人也可依关系和现场调侃；是否开口取决于具体互动，不为确认侧面而逐个动作补判定、解释或总结。仅评论别人玩耍不算评论者自身实现本项。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1887,7 +1888,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1895,7 +1896,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1903,7 +1904,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "single_beat",
@@ -1911,7 +1912,7 @@
         "relation_weight": 1,
         "required": true,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1919,7 +1920,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "participation",
-        "target": "scene_npc"
+        "target": "scene_participant"
       },
       {
         "scale": "multi_beat",
@@ -1927,7 +1928,7 @@
         "relation_weight": 1,
         "required": false,
         "relation": "interaction",
-        "target": "scene_npc"
+        "target": "scene_participant"
       }
     ],
     "impact": "single_or_multi_beat",
