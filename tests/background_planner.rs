@@ -570,7 +570,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             .map(|t| t["turn"].as_u64().unwrap())
             .collect();
         match task.name.as_str() {
-            "drama_persona" => {
+            "drama_persona" | "drama_metrics" => {
                 assert_eq!(turns, (5..=12).collect::<Vec<_>>());
                 assert!(input.get("current_input").is_none());
             }
@@ -620,10 +620,7 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
         .unwrap();
     assert_eq!(tasks.len(), 3);
     let expected = [
-        (
-            "drama_persona",
-            vec!["appearances", "eligibility", "metrics"],
-        ),
+        ("drama_persona", vec!["appearances", "eligibility"]),
         (
             "drama_interaction",
             vec!["pending_requests", "required_actors", "topology_turns"],
@@ -661,7 +658,7 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
         );
         assert_eq!(
             request.instructions.contains("### 逐人物侧面重复"),
-            name == "drama_persona"
+            name == "drama_metrics"
         );
         assert!(
             request.schema["$defs"]

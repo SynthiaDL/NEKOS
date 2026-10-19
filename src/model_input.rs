@@ -230,6 +230,7 @@ mod tests {
     #[test]
     fn repair_instructions_preserve_only_failing_audits_in_order() {
         let pass = AuditResult {
+            proposal_rejections: Vec::new(),
             voice_style: None,
             balance: None,
             requires_revision: false,
@@ -237,6 +238,7 @@ mod tests {
             elapsed_minutes: None,
         };
         let first = AuditResult {
+            proposal_rejections: Vec::new(),
             voice_style: None,
             balance: None,
             requires_revision: true,
@@ -244,6 +246,7 @@ mod tests {
             elapsed_minutes: Some(8),
         };
         let second = AuditResult {
+            proposal_rejections: Vec::new(),
             voice_style: None,
             balance: None,
             requires_revision: true,
@@ -302,6 +305,7 @@ mod tests {
             options: Vec::new(),
         };
         let audit = AuditResult {
+            proposal_rejections: Vec::new(),
             voice_style: None,
             balance: None,
             requires_revision: true,

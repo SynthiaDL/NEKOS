@@ -38,6 +38,8 @@ pub fn specialize_audit(schema: &mut Value, lane: &str) {
 /// Shared process-backend wire shape; provider strictness is enforced on its schema.
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct AuditWire {
+    #[serde(default)]
+    pub proposal_rejections: Vec<crate::proposal_feedback::ProposalRejection>,
     pub requires_revision: bool,
     pub review: String,
     #[serde(default)]
@@ -49,12 +51,15 @@ pub(crate) struct AuditWire {
 }
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct VerificationWire {
+    #[serde(default)]
+    pub proposal_rejections: Vec<crate::proposal_feedback::ProposalRejection>,
     pub passed: bool,
     pub review: String,
 }
 impl From<AuditWire> for crate::runtime_types::AuditResult {
     fn from(value: AuditWire) -> Self {
         Self {
+            proposal_rejections: value.proposal_rejections,
             requires_revision: value.requires_revision,
             review: value.review,
             elapsed_minutes: value.elapsed_minutes,
@@ -66,6 +71,7 @@ impl From<AuditWire> for crate::runtime_types::AuditResult {
 impl From<VerificationWire> for crate::runtime_types::VerificationResult {
     fn from(value: VerificationWire) -> Self {
         Self {
+            proposal_rejections: value.proposal_rejections,
             passed: value.passed,
             review: value.review,
         }
@@ -100,6 +106,7 @@ mod tests {
             );
             assert!(!props.contains_key("balance"));
             assert!(props.contains_key("requires_revision") && props.contains_key("review"));
+            assert!(props.contains_key("proposal_rejections"));
             let required = schema["required"].as_array().unwrap();
             assert_eq!(required.len(), props.len());
             assert!(
@@ -118,5 +125,19 @@ mod tests {
                 (lane == "continuity_reality").then_some(2)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod proposal_tests {
+    #[test]
+    fn shared_wires_preserve_rejection_feedback() {
+        let rejection = serde_json::json!({"proposal_ref":"payoff:h:turn-3","scope":"current_proposal", "faulty_premise":"approval refutes complaint", "basis":"distinct claims", "future_impact":null});
+        let audit: super::AuditWire = serde_json::from_value(serde_json::json!({"requires_revision":true,"review":"repair", "proposal_rejections":[rejection.clone()]})).unwrap();
+        let audit: crate::runtime_types::AuditResult = audit.into();
+        assert_eq!(audit.proposal_rejections.len(), 1);
+        let verification: super::VerificationWire = serde_json::from_value(serde_json::json!({"passed":false,"review":"repair", "proposal_rejections":[rejection]})).unwrap();
+        let verification: crate::runtime_types::VerificationResult = verification.into();
+        assert_eq!(audit.proposal_rejections, verification.proposal_rejections);
     }
 }

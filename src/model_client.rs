@@ -19,6 +19,8 @@ use std::{
 };
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const OPENROUTER_REQUEST_TIMEOUT: Duration = DEFAULT_REQUEST_TIMEOUT;
+// DeepSeek thinking has long reasoning tails on full-history audits.
+const DEEPSEEK_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone)]
 pub struct GeminiClient {
@@ -243,6 +245,7 @@ pub struct OpenAiClient {
     reasoning_effort: String,
     protocol: OpenAiProtocol,
     openrouter_provider: Option<String>,
+    deepseek: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +261,8 @@ impl OpenAiClient {
     pub fn backend_name(&self) -> &'static str {
         if self.openrouter_provider.is_some() {
             "openrouter"
+        } else if self.deepseek {
+            "deepseek"
         } else {
             "openai"
         }
@@ -278,7 +283,16 @@ impl OpenAiClient {
             reasoning_effort,
             protocol: OpenAiProtocol::Responses,
             openrouter_provider: None,
+            deepseek: false,
         })
+    }
+
+    /// Use DeepSeek's OpenAI-compatible Chat Completions endpoint (JSON mode, no developer role).
+    pub fn with_deepseek(mut self) -> Result<Self> {
+        self.http = http_client_with_timeout(None, None, DEEPSEEK_REQUEST_TIMEOUT)?;
+        self.protocol = OpenAiProtocol::ChatCompletions;
+        self.deepseek = true;
+        Ok(self)
     }
 
     /// Route OpenAI-compatible chat requests through one pinned `OpenRouter` provider.
@@ -309,7 +323,7 @@ impl OpenAiClient {
         request.options.validate()?;
         if self.protocol == OpenAiProtocol::ChatCompletions && request.options.cache_key.is_some() {
             return Err(crate::llm::CallOptions::unsupported(
-                "openrouter",
+                self.backend_name(),
                 "cache_key",
             ));
         }
@@ -364,7 +378,8 @@ impl OpenAiClient {
                 };
                 let mut messages = vec![json!({"role": "system", "content": system})];
                 if !developer_instructions.trim().is_empty() {
-                    messages.push(json!({"role": "developer", "content": developer_instructions}));
+                    let role = if self.deepseek { "system" } else { "developer" };
+                    messages.push(json!({"role": role, "content": developer_instructions}));
                 }
                 messages.extend(history.iter().map(openrouter_message));
                 messages.push(json!({"role": "user", "content": user}));
@@ -445,11 +460,7 @@ impl OpenAiClient {
                         .retry_after()
                         .unwrap_or(delay)
                         .min(Duration::from_secs(20));
-                    let backend = if self.openrouter_provider.is_some() {
-                        "OpenRouter"
-                    } else {
-                        "OpenAI"
-                    };
+                    let backend = self.backend_name();
                     tracing::warn!(stage = name, backend, attempt, wait_ms = wait.as_millis(), error = %error, "retrying model request");
                     retry_wait_ms = retry_wait_ms.saturating_add(duration_ms(wait));
                     tokio::time::sleep(wait).await;

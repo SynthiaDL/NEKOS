@@ -15,7 +15,7 @@ use crate::role_client::{CorrectorClient, CorrectorOutput, WriterClient, WriterO
 use crate::runtime_types::{AuditResult, ContextDraft};
 use crate::storage::Storage;
 use futures::{StreamExt, stream::FuturesUnordered};
-use std::time::Instant;
+use std::{fmt::Write, time::Instant};
 
 use super::{PlannedWorld, elapsed_ms, trace::AttemptTrace, writer_context::WriterContext};
 
@@ -36,8 +36,28 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Reviewed> {
         let attempt_id = trace.attempt_id();
-        let world_writer = &plan.writer_input;
-        let world_authority = &plan.authoritative_input;
+        let turn = context.transcript.len() + 1;
+        let proposals = plan
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.drama.as_ref())
+            .map(|s| crate::proposal_feedback::catalog(s, turn))
+            .unwrap_or_default();
+        let mut feedback_snapshot = plan.snapshot.clone();
+        let mut rejections = feedback_snapshot
+            .as_ref()
+            .and_then(|s| s.drama.as_ref())
+            .map(|s| s.creative.proposal_rejections.clone())
+            .unwrap_or_default();
+        let previous_rejections = rejections.len();
+        let (mut world_writer, mut world_authority) = crate::proposal_feedback::render_inputs(
+            &plan.writer_input,
+            &plan.authoritative_input,
+            feedback_snapshot.as_ref(),
+            &proposals,
+            &rejections,
+            turn,
+        )?;
         let writer_instructions = render_player_character(
             &self.prompts.writer.instructions,
             &context.session.player_character,
@@ -74,7 +94,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             input,
             self.prompts.writer.options_enabled,
         );
-        draft_input.push_str(world_writer);
+        draft_input.push_str(&world_writer);
         if let Some(styles) = &self.prompts.writer.expression_styles {
             let boundary = format!(
                 "{}:{}",
@@ -119,7 +139,6 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             Some(config) => Some(self.balance_history(context, config).await?),
             None => None,
         };
-        let draft_base = draft_input.clone();
         push_turn_reminder(&mut draft_input, &self.prompts.writer);
         // Labels of committed turns not yet recognized are filled in while the Writer drafts.
         let backfill = async {
@@ -141,7 +160,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             ),
             backfill
         );
-        let mut draft_output = draft_output?;
+        let draft_output = draft_output?;
         draft_output.value.validate(
             self.prompts.writer.options_enabled,
             &context.session.player_character,
@@ -170,68 +189,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 .save_balance_labels(&config.version, &labels)
                 .await?;
         }
-        // Relation supplement: absence draw -> gate on the draft -> redraft with the sign.
-        let mut sign = None;
-        if let (Some(config), Some(history)) = (balance, &balance_history) {
-            let directed = super::balance::newly_directed(
-                plan.snapshot.as_ref(),
-                context.transcript.len() + 1,
-            );
-            let (draws, chosen) = config.draw(&history.labels(), player, &directed, &boundary);
-            trace
-                .record_stage(
-                    "balance_relation_draw",
-                    "local",
-                    "absence_probability_rng",
-                    &serde_json::to_string(&draws)?,
-                    ModelMetrics::default(),
-                )
-                .await?;
-            if let Some(relation) = chosen {
-                let question =
-                    render_player_character(&config.catalog.gate_question(relation), player);
-                let shared = corrector_candidate_input(context, input, &draft_output.value)
-                    + world_authority;
-                let gate = self.balance_gate(&recognizer, &question, &shared).await?;
-                trace
-                    .record_model_stage(
-                        "balance_gate",
-                        self.corrector.backend_name(),
-                        self.corrector.model_name(),
-                        &gate,
-                    )
-                    .await?;
-                if gate.value.requires_revision {
-                    sign = Some(config.catalog.sign(relation));
-                }
-            }
-        }
-        if let Some(sign) = &sign {
-            draft_input = format!("{draft_base}\n\n{}", sign.trim_end());
-            push_turn_reminder(&mut draft_input, &self.prompts.writer);
-            draft_output = self
-                .writer
-                .write_context(
-                    &writer_instructions,
-                    &writer_logical_context(&writer_history, &draft_input),
-                    self.prompts.writer.options_enabled,
-                    self.prompts.writer.thinking_enabled,
-                )
-                .await?;
-            draft_output.value.validate(
-                self.prompts.writer.options_enabled,
-                &context.session.player_character,
-            )?;
-            trace
-                .record_model_stage(
-                    "writer_draft_signed",
-                    self.writer.backend_name(),
-                    self.writer.model_name(),
-                    &draft_output,
-                )
-                .await?;
-        }
-        let draft_output = draft_output;
+        // Missing a positive relation expression is not a violation. Keep the first draft;
+        // concrete character issues and frequency drift still go through audits and revision.
         let recognized_narrative = draft_output.value.narrative.clone();
         // Keep the provider-native response only inside this attempt. It lets a revision resume
         // the draft's reasoning without carrying opaque thought state into future story turns.
@@ -250,7 +209,6 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             output_tokens = draft_output.usage.output_tokens,
             visible_output_tokens = draft_output.usage.visible_output_tokens,
             reasoning_tokens = draft_output.usage.reasoning_tokens,
-            signed = sign.is_some(),
             "writer draft completed"
         );
         writer_history.push(ModelContent::user_text(draft_input.clone()));
@@ -259,9 +217,9 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         let corrector_committed_history = anchored_transcript_input(context, committed_boundary);
         let full_shared =
             corrector_shared_input(context, committed_boundary, input, &draft_output.value)
-                + world_authority;
+                + &world_authority;
         let recent_shared =
-            corrector_candidate_input(context, input, &draft_output.value) + world_authority;
+            corrector_candidate_input(context, input, &draft_output.value) + &world_authority;
         let voice_window = self.prompts.corrector.voice_monitor.as_ref().and_then(|c| {
             crate::voice_monitor::Window::new(context, &draft_output.value.narrative, c)
         });
@@ -295,6 +253,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 &full_shared,
                 &recent_shared,
                 voice_window.as_ref(),
+                &proposals,
                 trace,
             ),
             candidate_recognition
@@ -347,6 +306,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             None
         };
         let voice_audit = voice_decision.as_ref().map(|d| AuditResult {
+            proposal_rejections: Vec::new(),
             requires_revision: d.requires_revision,
             review: d.repair(),
             elapsed_minutes: None,
@@ -389,6 +349,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 balance_note.clone_from(&repair);
             }
             required.then(|| AuditResult {
+                proposal_rejections: Vec::new(),
                 requires_revision: true,
                 review: repair.unwrap_or_default(),
                 elapsed_minutes: None,
@@ -409,6 +370,31 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     "continuity_reality audit did not return elapsed_minutes".into(),
                 )
             })?;
+        for (source, audit) in &audits {
+            crate::proposal_feedback::validate(
+                &audit.proposal_rejections,
+                &proposals,
+                audit.requires_revision,
+            )?;
+            crate::proposal_feedback::merge(
+                &mut rejections,
+                &proposals,
+                &audit.proposal_rejections,
+                source,
+                turn,
+            )?;
+        }
+        if let Some(state) = feedback_snapshot.as_mut().and_then(|s| s.drama.as_mut()) {
+            crate::proposal_feedback::apply(state, &rejections[previous_rejections..]);
+        }
+        (world_writer, world_authority) = crate::proposal_feedback::render_inputs(
+            &plan.writer_input,
+            &plan.authoritative_input,
+            feedback_snapshot.as_ref(),
+            &proposals,
+            &rejections,
+            turn,
+        )?;
         let needs_revision = audits.iter().any(|(_, audit)| audit.requires_revision);
         let revision_names = audits
             .iter()
@@ -436,7 +422,10 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             }
             // Final verification checks consistency repairs only; effect-class suppressions are
             // soft: a leftover line never fails verification or forces another round.
-            let original_hard = verification_scope(&audits);
+            let mut original_hard = verification_scope(&audits);
+            let requirements = rejection_requirements(&rejections[previous_rejections..]);
+            original_repair.push_str(&requirements);
+            original_hard.push_str(&requirements);
             let mut active_repair = original_repair.clone();
             let mut active_hard = original_hard.clone();
             let mut candidate = draft_output.value.clone();
@@ -451,11 +440,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     self.prompts.writer.options_enabled,
                 );
 
-                revision_input.push_str(world_writer);
-                if let Some(sign) = &sign {
-                    revision_input.push_str("\n\n");
-                    revision_input.push_str(sign.trim_end());
-                }
+                revision_input.push_str(&world_writer);
                 push_turn_reminder(&mut revision_input, &self.prompts.writer);
                 let revised = self
                     .writer
@@ -504,104 +489,136 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 );
 
                 let verification_shared =
-                    corrector_context_input(context, committed_boundary, input) + world_authority;
-                let verification = self
-                    .corrector
-                    .verify_context(
+                    corrector_context_input(context, committed_boundary, input) + &world_authority;
+                let verification_context = LogicalContext {
+                    input_binding: crate::inference::InputBinding::Whole,
+                    authority: Some(logical_authority(
+                        context,
+                        attempt_id,
+                        request_id,
+                        "verification",
+                        true,
+                        self.prompts.corrector.sliding_window_turns,
+                    )),
+                    kind: ContextKind::Snapshot,
+                    fixed: vec![ModelContent::user_text(&corrector_cache_prefix)],
+                    history: vec![ModelContent::user_text(&corrector_committed_history)],
+                    input: CallInput::Parts(vec![
+                        InputPart::cached(&verification_shared),
+                        InputPart::text(&verification_input(
+                            &active_hard,
+                            &draft_output.value,
+                            &candidate,
+                            &revised.value,
+                        )),
+                    ]),
+                };
+                let continuity_prompt = &self.prompts.corrector.audits[0];
+                let continuity_question = render_player_character(
+                    &continuity_prompt.question,
+                    &context.session.player_character,
+                );
+                let revised_shared =
+                    corrector_shared_input(context, committed_boundary, input, &revised.value)
+                        + &world_authority;
+                let continuity_context = LogicalContext {
+                    input_binding: crate::inference::InputBinding::Whole,
+                    authority: Some(logical_authority(
+                        context,
+                        attempt_id,
+                        request_id,
+                        "audit:continuity_reality",
+                        true,
+                        self.prompts.corrector.sliding_window_turns,
+                    )),
+                    kind: ContextKind::Snapshot,
+                    fixed: vec![ModelContent::user_text(&corrector_cache_prefix)],
+                    history: vec![ModelContent::user_text(&corrector_committed_history)],
+                    input: CallInput::Parts(vec![
+                        InputPart::cached(&revised_shared),
+                        InputPart::text(audit_input()),
+                    ]),
+                };
+                // Both checks read this revision independently. Preserve both
+                // results for diagnostics; committing still requires both to pass.
+                let (verification, continuity) = futures::join!(
+                    checked_verification(
+                        self.corrector,
+                        &proposals,
                         &corrector_instructions,
                         &verification_instructions,
-                        &LogicalContext {
-                            input_binding: crate::inference::InputBinding::Whole,
-                            authority: Some(logical_authority(
-                                context,
-                                attempt_id,
-                                request_id,
-                                "verification",
-                                true,
-                                self.prompts.corrector.sliding_window_turns,
-                            )),
-                            kind: ContextKind::Snapshot,
-                            fixed: vec![ModelContent::user_text(&corrector_cache_prefix)],
-                            history: vec![ModelContent::user_text(&corrector_committed_history)],
-                            input: CallInput::Parts(vec![
-                                InputPart::cached(&verification_shared),
-                                InputPart::text(&verification_input(
-                                    &active_hard,
-                                    &draft_output.value,
-                                    &candidate,
-                                    &revised.value,
-                                )),
-                            ]),
-                        },
-                    )
-                    .await?;
+                        &verification_context
+                    ),
+                    checked_audit(
+                        self.corrector,
+                        &proposals,
+                        &corrector_instructions,
+                        &continuity_question,
+                        &continuity_context
+                    ),
+                );
                 let verification_stage = if round == 1 {
                     "verification".to_owned()
                 } else {
                     format!("verification_{round}")
                 };
-                trace
-                    .record_model_stage(
-                        &verification_stage,
-                        self.corrector.backend_name(),
-                        self.corrector.model_name(),
-                        &verification,
-                    )
-                    .await?;
-
-                tracing::debug!(
-                    attempt_id = %attempt_id,
-                    revision_round = round,
-                    passed = verification.value.passed,
-                    review = %verification.value.review,
-                    "corrector verification result"
-                );
-                if verification.value.passed {
-                    let continuity_prompt = &self.prompts.corrector.audits[0];
-                    let continuity_question = render_player_character(
-                        &continuity_prompt.question,
-                        &context.session.player_character,
-                    );
-                    let revised_shared =
-                        corrector_shared_input(context, committed_boundary, input, &revised.value)
-                            + world_authority;
-                    let continuity = self
-                        .corrector
-                        .audit_context(
-                            &corrector_instructions,
-                            &continuity_question,
-                            &LogicalContext {
-                                input_binding: crate::inference::InputBinding::Whole,
-                                authority: Some(logical_authority(
-                                    context,
-                                    attempt_id,
-                                    request_id,
-                                    "audit:continuity_reality",
-                                    true,
-                                    self.prompts.corrector.sliding_window_turns,
-                                )),
-                                kind: ContextKind::Snapshot,
-                                fixed: vec![ModelContent::user_text(&corrector_cache_prefix)],
-                                history: vec![ModelContent::user_text(
-                                    &corrector_committed_history,
-                                )],
-                                input: CallInput::Parts(vec![
-                                    InputPart::cached(&revised_shared),
-                                    InputPart::text(audit_input()),
-                                ]),
-                            },
-                        )
-                        .await?;
-                    let continuity_stage = format!("revision_continuity_{round}");
+                if let Ok(output) = &verification {
                     trace
                         .record_model_stage(
-                            &continuity_stage,
+                            &verification_stage,
                             self.corrector.backend_name(),
                             self.corrector.model_name(),
-                            &continuity,
+                            output,
                         )
                         .await?;
-
+                }
+                if let Ok(output) = &continuity {
+                    trace
+                        .record_model_stage(
+                            &format!("revision_continuity_{round}"),
+                            self.corrector.backend_name(),
+                            self.corrector.model_name(),
+                            output,
+                        )
+                        .await?;
+                }
+                let verification = verification?;
+                let continuity = continuity?;
+                let old_count = rejections.len();
+                crate::proposal_feedback::merge(
+                    &mut rejections,
+                    &proposals,
+                    &verification.value.proposal_rejections,
+                    "verification",
+                    turn,
+                )?;
+                crate::proposal_feedback::merge(
+                    &mut rejections,
+                    &proposals,
+                    &continuity.value.proposal_rejections,
+                    "revision_continuity",
+                    turn,
+                )?;
+                if let Some(state) = feedback_snapshot.as_mut().and_then(|s| s.drama.as_mut()) {
+                    crate::proposal_feedback::apply(state, &rejections[previous_rejections..]);
+                }
+                (world_writer, world_authority) = crate::proposal_feedback::render_inputs(
+                    &plan.writer_input,
+                    &plan.authoritative_input,
+                    feedback_snapshot.as_ref(),
+                    &proposals,
+                    &rejections,
+                    turn,
+                )?;
+                if rejections.len() > old_count {
+                    let requirements = rejection_requirements(&rejections[old_count..]);
+                    original_repair.push_str(&requirements);
+                    original_hard.push_str(&requirements);
+                }
+                tracing::debug!(attempt_id = %attempt_id, revision_round = round,
+                    passed = verification.value.passed, review = %verification.value.review,
+                    "corrector verification result");
+                if verification.value.passed {
                     if !continuity.value.requires_revision {
                         let mut revised = revised.value;
                         revised.elapsed_minutes =
@@ -656,6 +673,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             draft: final_result,
             response: final_writer_response,
             balance_labels,
+            proposal_rejections: rejections.into_iter().skip(previous_rejections).collect(),
         })
     }
 
@@ -672,6 +690,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         full_shared: &str,
         recent_shared: &str,
         voice_window: Option<&crate::voice_monitor::Window>,
+        proposals: &[crate::proposal_feedback::Proposal],
         trace: &mut AttemptTrace<'_>,
     ) -> Result<(Vec<CorrectorOutput<AuditResult>>, u64)> {
         let attempt_id = trace.attempt_id();
@@ -713,31 +732,31 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 let input = audit_input();
                 async move {
                     tracing::info!(attempt_id, audit=%prompt.name,"corrector audit started");
-                    let result = self
-                        .corrector
-                        .audit_context(
-                            corrector_instructions,
-                            &question,
-                            &LogicalContext {
-                                input_binding: crate::inference::InputBinding::Whole,
-                                authority: Some(logical_authority(
-                                    context,
-                                    attempt_id,
-                                    request_id,
-                                    &format!("audit:{}", prompt.name),
-                                    prompt.full_context,
-                                    self.prompts.corrector.sliding_window_turns,
-                                )),
-                                kind: ContextKind::Snapshot,
-                                fixed: vec![ModelContent::user_text(cache_prefix)],
-                                history: vec![ModelContent::user_text(history)],
-                                input: CallInput::Parts(vec![
-                                    InputPart::cached(&shared),
-                                    InputPart::text(input),
-                                ]),
-                            },
-                        )
-                        .await;
+                    let result = checked_audit(
+                        self.corrector,
+                        proposals,
+                        corrector_instructions,
+                        &question,
+                        &LogicalContext {
+                            input_binding: crate::inference::InputBinding::Whole,
+                            authority: Some(logical_authority(
+                                context,
+                                attempt_id,
+                                request_id,
+                                &format!("audit:{}", prompt.name),
+                                prompt.full_context,
+                                self.prompts.corrector.sliding_window_turns,
+                            )),
+                            kind: ContextKind::Snapshot,
+                            fixed: vec![ModelContent::user_text(cache_prefix)],
+                            history: vec![ModelContent::user_text(history)],
+                            input: CallInput::Parts(vec![
+                                InputPart::cached(&shared),
+                                InputPart::text(input),
+                            ]),
+                        },
+                    )
+                    .await;
                     (index, result)
                 }
             });
@@ -850,6 +869,7 @@ fn push_turn_reminder(input: &mut String, writer: &crate::prompt_config::WriterP
 
 /// Committed-turn result of the review pipeline.
 pub(super) struct Reviewed {
+    pub(super) proposal_rejections: Vec<crate::proposal_feedback::RejectionRecord>,
     pub(super) draft: crate::runtime_types::TurnDraft,
     pub(super) response: ModelContent,
     /// Balance labels of `draft`, when they were recognized on exactly this text.
@@ -874,14 +894,85 @@ fn verification_scope(audits: &[(&str, &AuditResult)]) -> String {
     let soft: Vec<_> = audits
         .iter()
         .filter(|(name, a)| SOFT_AUDITS.contains(name) && a.requires_revision)
-        .map(|(name, _)| *name)
+        .copied()
         .collect();
     if !soft.is_empty() {
-        text.push_str("\n另有效果类调整（");
-        text.push_str(&soft.join("、"));
-        text.push_str(
-            "）属软约束：不核对是否完全落实，残留不判失败；只检查修订是否因此引入新的实质错误。\n",
-        );
+        text.push_str("\n## 已授权的软调整（不作落实检查）\n\n以下目标已授权相关台词、态度、笑点及互动方式的局部改变或删除。这些变化不属于无关改写，不得要求恢复原本被调整的表现。软约束残留不判失败；仍检查无关事实改写、玩家控制权及新引入的实质错误。\n");
+        for (name, audit) in soft {
+            let _ = write!(text, "\n### [{name}]\n\n{}\n", audit.review.trim());
+        }
     }
     text
 }
+
+fn rejection_requirements(records: &[crate::proposal_feedback::RejectionRecord]) -> String {
+    if records.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n必须消除以下被否决提案的错误前提，保留既定事实与相容内容，不按原提案恢复。终验检查实际消除错误，不要求逐字落实建议：\n{}",
+        crate::proposal_feedback::feedback_input(records)
+    )
+}
+
+// Match the planner's bounded protocol-correction allowance. Normal successful
+// audits still use one call; retries never become gameplay state or a new draw.
+macro_rules! checked_feedback {
+    ($name:ident, $method:ident, $ty:ty, $flag:ident, $revision_value:expr) => {
+        async fn $name<C: CorrectorClient>(
+            client: &C,
+            proposals: &[crate::proposal_feedback::Proposal],
+            instructions: &str,
+            question: &str,
+            context: &LogicalContext,
+        ) -> crate::Result<CorrectorOutput<$ty>> {
+            let mut repair = context.clone();
+            let mut usage = crate::runtime_types::Usage::ZERO;
+            let mut duration_ms = 0;
+            let mut request_attempts = 0;
+            let mut retry_wait_ms = 0;
+            let instructions = if instructions.contains(crate::proposal_feedback::INSTRUCTIONS) { instructions.to_owned() } else { format!("{instructions}{}", crate::proposal_feedback::INSTRUCTIONS) };
+            for round in 0..=2 {
+                let result = client.$method(&instructions, question, &repair).await;
+                let (error, rejected) = match result {
+                    Ok(mut output) => {
+                        usage += &output.usage;
+                        duration_ms += output.metrics.duration_ms;
+                        request_attempts += output.metrics.request_attempts;
+                        retry_wait_ms += output.metrics.retry_wait_ms;
+                        match crate::proposal_feedback::validate(&output.value.proposal_rejections, proposals, output.value.$flag == $revision_value) {
+                            Ok(()) => {
+                                output.usage = usage;
+                                output.metrics = ModelMetrics { duration_ms, request_attempts, retry_wait_ms };
+                                return Ok(output);
+                            }
+                            Err(error) => (error, serde_json::to_value(&output.value)?),
+                        }
+                    }
+                    Err(error) => return Err(error),
+                };
+                if round == 2 { return Err(error); }
+                tracing::warn!(%error, %rejected, round, "corrector proposal feedback protocol correction");
+                repair.input = CallInput::Parts(vec![
+                    InputPart::text(context.input.text()),
+                    InputPart::text(format!("\nprotocol_correction: {}", serde_json::json!({"error":error.to_string(),"rejected_output":rejected}))),
+                ]);
+            }
+            unreachable!()
+        }
+    }
+}
+checked_feedback!(
+    checked_audit,
+    audit_context,
+    AuditResult,
+    requires_revision,
+    true
+);
+checked_feedback!(
+    checked_verification,
+    verify_context,
+    crate::runtime_types::VerificationResult,
+    passed,
+    false
+);

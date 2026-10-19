@@ -12,6 +12,8 @@ catalog_file = "prompts/drama-facets.json"
 characterizations_enabled = true
 characterization_catalog_file = "prompts/drama-characterizations.json"
 event_instructions_file = "prompts/nekopara-event-designer.md"
+opening_review_instructions_file = "prompts/nekopara-event-opening-review.md"
+opening_revision_instructions_file = "prompts/nekopara-event-opening-revision.md"
 coupling_instructions_file = "prompts/nekopara-activity-coupling.md"
 turn_pressure = 1.0
 minute_cap = 30.0
@@ -42,6 +44,7 @@ shortest_minutes = { few_minutes = 2, quarter_hour = 10, half_hour = 20, hour = 
 longest_minutes = { few_minutes = 5, quarter_hour = 20, half_hour = 40, hour = 90, hours = 300 }
 
 [drama_designer.event_designer]
+opening_review_enabled = true
 candidate_count = 5
 recent_events = 8
 timeout_seconds = 180
@@ -77,7 +80,11 @@ character_catalog_files = [
 instructions_file = "prompts/nekopara-continuity-critic-natural-language-gpt-lite.md"
 sliding_window_turns = 5
 verification = """
-只验证修订稿是否落实“原始修复要求”和“最新终验残留”，以及返修是否引入新的实质错误。比较最初 Writer 候选、本轮返修前稿和修订稿时按语义判断；自然换词、概括、重组句段或调整段落不构成错误。只有无关地新增、删除或改变事实、行动、意图、态度、笑点或必要结果，才要求修复。检查是否新增 `{{PLAYER_CHARACTER}}：` 发言块、硬性事实冲突或严重人物失真；不要重新执行六项专项审校，也不要寻找原修复范围之外的改进。通过则 passed=true；否则只说明尚未解决或新引入的实质问题。
+依据“原修复说明”区分必须落实的修复要求与已授权的软调整。只核对必须落实的要求、最新终验残留，以及返修新引入的实质错误；不重新执行六项专项审校，也不寻找修复范围外的改进。
+
+比较最初 Writer 候选、本轮返修前稿和修订稿时，以修复授权范围为准，不把最初候选的每个笑点、态度和互动结果都视为不可改变。已授权的软调整不核对是否完全落实，残留不判失败；为落实该目标而局部改变或删除相关台词、态度、笑点或互动方式，不是无关改写，不得要求恢复被调整的表现。软调整不授权反转既定客观事实、代写玩家或任意改写无关剧情。
+
+自然换词、概括、重组句段或省略重述某项既定事实，本身不构成错误；未再提及不等于取消该事实。只有超出授权范围的事实、行动、意图、态度或必要结果改变，以及新增 `{{PLAYER_CHARACTER}}：` 发言块、硬性事实冲突或严重人物失真，才要求修复。通过则 passed=true；否则指出尚未落实的硬要求或新引入的具体实质错误，不以软调整未完全落实为返修理由。
 
 """
 
@@ -172,5 +179,10 @@ question = """
 
 人物的位置或分组不能无声改变；已启动的动作不能无声丢失。人物明确表达的具体意图在得到满足、明确受阻、被本人修改或主动撤回前持续有效。转场、流程推进或随机结果影响意图时，按上述知情边界承接；互斥的具体安排不能按生成顺序、转场或沉默自动决定胜负。外部条件可以使计划客观受阻，但不能因此代写尚未知情者已经接受或撤回。
 
+
+
+
+具体期待与现实发展之间的承接：人物已经公开期待或答应的具体事项，除意图是否仍有效外，还要检查它与本人可感知的现实发展是否已经出现需要承接的偏离。新变化不限于有人明确宣布新安排，也包括期待的相关结果在应当进入该结果的场景阶段仍然缺席、实际流程绕过原安排，或原承担者已转入不相容的活动。此项不以原事项已实际开工为前提；后台仍把它记为未决，也不能替代人物层面的承接。
+只有历史明确建立了这份具体期待，相关人物已知情并实际接触到足以注意偏离的现场变化，且历史与候选都没有相容的继续、等待或变更依据时，才要求修复这种互动断裂。检查相关人物是否已经通过注意、询问、解释、保留期待、改变安排或其他相容行动承接；不要求全员回应，不指定谁发言，不强迫抱怨、兑现原计划或替他人接受变更。仅把旧事项留在未决列表、说其未被取消，不等于已经完成这项检查。仅本轮未提及、短暂等待、正常分批呈现、已建立的离屏制作仍在继续，或人物尚不知情，均不单独构成错误；不能按固定轮数或要求每项愿望立即满足来判错。修订只需让当下偏离获得最小且可见的互动承接，不回溯补造此前已完成的结果或人物早已同意。
 
 此项不判断谁应该进入前景、谁值得拥有完整发言块、多人是否只是并列评论，也不要求稳定欲望在现场生成新意图。不检查能力展示、文风、群像选角、人物侧面配额或近期反应是否重复，不负责创造新意图或替代剧情。客观物件与物理过程交给 `continuity_reality`，信息来源交给 `provenance_authority`，人物表现交给对应人物专项。"""

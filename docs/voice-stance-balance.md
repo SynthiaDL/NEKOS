@@ -1,3 +1,5 @@
+> 当前运行方式：已移除关系缺席后的随机正向补签、gate 与带签重生成。保留台词识别、具体违例及频率漂移的修订与证据反馈；未表达偏爱或斗嘴本身不算违例。Writer 默认改为 `gemini-4-argon-low`。下文补签流程与数据保留为历史设计及实验记录，不代表当前运行链。依据见 `analysis/vanilla-argon-stance-20261018/`、`analysis/azuki-coconut-argon-stance-20261018/`、`analysis/vanilla-evidence-rewrite-20261019/`。
+
 > v1 已实现（2026-10-16）：`src/balance.rs`、`src/orchestrator/balance.rs`、`prompts/balance.json`，拓扑 `co_observe`／`pair` 在 `src/drama_topology.rs`、`src/drama.rs`。上限、步长与概率均为占位值，待按“验证计划”校准。实验依据见 `analysis/` 下各 20261015／20261016 目录。
 
 # 人物表现平衡
@@ -238,6 +240,30 @@ director 本轮已给香草新方向时不发签；她作为他人方向的对�
 
 终验只核对一致性类修复：效果类压制属软约束，残留一句调度或看管不判终验失败、不触发再一轮返修。
 
+## 人设违例：香草揭巧克力的短
+
+session 01a14705 中香草向主人揭巧克力的短（“其实刚才差点就焦了，是我叫她翻面的”）。直接回复复查：原作香草 → 巧克力的 expose 只有 1 句，且实为点破主人的色眼；session 9 句，全部是对着主人、站在主人那边数落巧克力（“主人说的有道理。巧克力的分量最近确实变沉了”）。原作中别人数落巧克力时香草护着她（“巧克力现在这样的身材刚刚好”），只在巧克力真的弄坏东西时出面。这不是“偏爱不足”，而是主动违例，立场签管不到：签只补偏爱，且本 session 两次机会都没到 `min_absent`。
+
+实验（`analysis/vanilla-expose-20261017/`，5 个揭短回合 × 3）：
+
+| | 揭短／站主人那边 |
+|---|---|
+| 生产初稿 | 12／15 |
+| 人设 prompt 改写（护着她、只在闯祸时出面、不揭短） | 14／15 |
+| 初稿后修订（RX） | 0／15，44–86% 行原样 |
+
+即使是情境触发型反应，在玩家输入本身邀请吐槽（“巧克力变重了”）、前文已有揭短时，系统 prompt 也压不住。改为 `always` 类别：识别命中即修订，不看频率；修订改为替她说话、护着她或宠着逗她，改不了就删。签文排除项同时补上“也不是揭她的短或站在别人那边数落她”。
+
+## 条件性反应：时雨被揭穿兄控举动
+
+session 01a14731 T15 嘉祥提起时雨埋伏浴室，时雨慌张否认（“那是为了帮哥哥确认洗澡水温的意外啦！才不是潜伏什么的！”）。原作被揭穿时理直气壮（“当然是因为……我满怀著对哥哥的爱慕之情啊”“别在意这种小事了，哥哥”），结巴失措只出现在愿望突然得到回应时，且仍接受亲近。按“嘉祥吐槽或揭穿”条件统计（`analysis/shigure-teased-20261017/`），原作坦然承认 70%、session 80%，总体未漂移；问题集中在带情色意味的揭穿（浴室、钻被窝），两个无关 session 独立写出同一“检查水温”借口。
+
+这是条件性反应的分支错配，先改系统 prompt。指南中的诱因：10-11 删去“兄控玩闹时能量很高、表达大胆”“以荒诞兄控喜剧的方式表达”；“不透露真心”“那层秘密”没有限定范围，被读成兄控爱意本身要对哥哥保密；“情绪过热时结巴”没有绑定触发条件。改动：恢复大胆表达，把秘密限定为“认真想成为恋人这一层”（兄控与爱意是公开的），揭穿时理直气壮，结巴绑定“愿望突然得到回应”。3 个揭穿 fixture × 3：否认意图 生产 7/9 → 只恢复表达 4/9 → 加限定秘密与结巴 2.5/9；被吐槽与愿望得回应两组对照无回退。残留是用“例行安全检查，绝对不是为了……”的歪理否认；长 session 中仍出现时再考虑压制类别。
+
+## dispatch 识别口径
+
+初版把“回合末概括、播报、预告收尾”并入 dispatch，识别器无法判断是否回合末，把问候、回答玩家、出自自己的邀请都标成调度（01a14705 中 6 句只有 1 句是真调度），全员窗口随即超限，所有人 50% 禁止调度。改为 v2 口径并列出排除项后（最近 15 轮重标）：01a14705 20% → 7%，01a1286c 25% → 12%，01a13d84 18% → 9%。全员超额只作用于自己窗口内至少有一句 dispatch 的人物。收尾播报暂不压制，待用“该人物本轮最后一个发言块”由 runtime 判定位置后另设类别。
+
 ## 识别
 
 识别器验证（`analysis/balance-classifier-20261016/`，Gemini Flash，香草／巧克力／红豆各 200 句原作 + 200 句 session，两批重复标注）：
@@ -264,7 +290,9 @@ horizon_turns = 12    # 回看的已提交轮次；其中未识别的轮次在�
 catalog_file = "prompts/balance.json"
 ```
 
-`prompts/balance.json` 定义说话人与别名、识别说明、共享类别（`appraisal`、`dispatch`（含收尾播报）、`peer_supervision`，各带 `limit`、可选 `total_limit` 与修订说明）、关系清单（`vanilla_chocola_fond`、`coconut_azuki_close`，各带定义、签文、`min_absent`、`supplement_step`、`cap`）、gate 问题模板与签块模板。识别定义的哈希作为标签版本，定义改动后旧缓存自动失效。
+`prompts/balance.json` 定义说话人与别名、识别说明、类别（`appraisal`、`dispatch`、`peer_supervision`，以及只对香草的 `vanilla_chocola_expose`；各带 `limit`、可选 `total_limit`、`speakers`、`always` 与修订说明）、关系清单（`vanilla_chocola_fond`、`coconut_azuki_close`，各带定义、签文、`min_absent`、`supplement_step`、`cap`）、gate 问题模板与签块模板。识别定义的哈希作为标签版本，定义改动后旧缓存自动失效。
+
+当前 `vanilla_chocola_fond` 的计数目标是说出口的、对巧克力本人或与她相伴的偏爱与亲近：包括欣赏、亲昵接纳、护短、偏袒，以及主动期待或希望与她相伴。无需固定赞美、胜过第三者或牺牲自己的喜好。一般提醒、例行照料、普通分享、共同观赏和事实纠正本身不计；持续贬低后补一句软话也不自动计入。结合完整往返区分原作中的亲昵接纳与敷衍补夸，动作、旁白或既知姐妹关系不能代替台词表达。此口径更新只调整识别定义，保留原有 stance、gate 和抽签概率；定义版本变化会让旧标签缓存失效，回看窗口内的历史会重新识别。验证记录见 `analysis/vanilla-fond-recognition-20261018/report.txt` 与 `analysis/vanilla-fond-target-retest-20261018/report.txt`。
 
 每轮流程：
 
@@ -272,7 +300,7 @@ catalog_file = "prompts/balance.json"
 2. **关系抽签**：按已存标签计缺席（说话人与对象同轮开口的轮次才算机会），`prob = min(cap, (absent − min_absent + 1) × step)`；玩家扮演任一方或该人物本轮得到 director 新方向时跳过，每轮至多一签。
 3. **gate → 带签重写**：抽中时用 `audit:balance_gate` 判定初稿落点，通过则在同一初稿输入后附签重写（`writer_draft_signed`），签在本轮返修中保留。
 4. **识别候选（与六项审校并行）**，再按窗口频率做压制判定：`excess = max(人物超额, 全员超额)`，`prob = min(1, excess × rejection_step)`，种子 `balance-v1:{boundary}:{actor}:{category}`。候选含该类且命中时加入 `balance_frequency` 返修项；命中但候选不含时只在返修说明里禁止新引入。
-5. **终验**：`voice_style_frequency` 与 `balance_frequency` 属软约束，不进入终验的“原修复说明”，只要求不因此引入新错误。
+5. **终验**：`voice_style_frequency` 与 `balance_frequency` 属软约束，具体修复目标以“已授权的软调整”单列给终验，不作落实检查。相关台词、态度、笑点和互动方式的局部改变是已授权修订，不得以保留原稿为由恢复被调整的表现；残留不判失败，仍检查无关事实改写、玩家控制权和新引入的实质错误。
 6. **提交**：终稿与被识别的候选一致时，随提交缓存候选标签；返修过的终稿留给下一轮补识别。
 
 trace 阶段：`balance_recognition_history`、`balance_relation_draw`、`balance_gate`、`writer_draft_signed`、`balance_recognition`、`balance_decision`。

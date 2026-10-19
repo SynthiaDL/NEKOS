@@ -55,6 +55,7 @@ pub struct BackgroundPlanner {
     context: ContextDraft,
     input: String,
     seed_material: String,
+    characterization_seed: Option<String>,
     drama_start_time: String,
     output: Option<BackgroundOutput>,
 }
@@ -97,10 +98,94 @@ impl BackgroundPlanner {
             context,
             input,
             seed_material,
+            characterization_seed: None,
             drama_start_time,
             output: None,
         })
     }
+    /// Only allocations made at this boundary may receive a new interpretation.
+    pub fn drawn_characterization_selections(&self) -> Vec<&crate::drama::Selection> {
+        let turn = self.context.transcript.len() + 1;
+        self.state
+            .drama
+            .iter()
+            .flat_map(|state| {
+                state
+                    .directions
+                    .iter()
+                    .chain(state.pending_allocation.iter().map(|p| &p.direction))
+            })
+            .filter(|d| d.episode.created_turn == turn)
+            .flat_map(|d| &d.episode.selections)
+            .collect()
+    }
+
+    pub fn apply_draw_characterizations(&mut self, verdicts: &[String]) -> Result<()> {
+        let selections = self.drawn_characterization_selections();
+        let offered: Vec<_> = self
+            .config
+            .characterizations
+            .candidates
+            .iter()
+            .filter(|c| {
+                self.config.characterizations.enabled
+                    && c.weight > 0
+                    && selections.iter().any(|s| {
+                        s.actor == c.actor
+                            && s.facet.id == c.facet_id
+                            && s.realization.counterpart.as_deref() == Some(c.counterpart.as_str())
+                    })
+            })
+            .collect();
+        self.config
+            .characterizations
+            .validate_verdicts(&offered, verdicts)?;
+        let turn = self.context.transcript.len() + 1;
+        let seed = self
+            .characterization_seed
+            .as_deref()
+            .ok_or_else(|| invalid("characterization assignment requires an accepted draw"))?;
+        let state = self
+            .state
+            .drama
+            .as_mut()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        let mut traces = Vec::new();
+        for direction in state
+            .directions
+            .iter_mut()
+            .chain(
+                state
+                    .pending_allocation
+                    .iter_mut()
+                    .map(|p| &mut p.direction),
+            )
+            .filter(|d| d.episode.created_turn == turn)
+        {
+            let assigned = self.config.characterizations.assign(
+                &mut direction.episode.selections,
+                verdicts,
+                seed,
+            );
+            traces.extend(assigned.as_array().unwrap().iter().cloned());
+        }
+        let realizations: Vec<_> = state
+            .directions
+            .iter()
+            .chain(state.pending_allocation.iter().map(|p| &p.direction))
+            .filter(|d| d.episode.created_turn == turn)
+            .flat_map(|d| &d.episode.selections)
+            .cloned()
+            .collect();
+        if let Some(trace) = &mut state.last_trace {
+            trace["characterizations"] = serde_json::json!(traces);
+            if trace.get("realizations").is_some() {
+                trace["realizations"] = serde_json::json!(realizations);
+            }
+        }
+        Ok(())
+    }
+
     fn metric_window(&self, limit: usize) -> Vec<serde_json::Value> {
         self.context.transcript.iter().skip(self.context.transcript.len().saturating_sub(limit))
             .map(|t| serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect()
@@ -270,7 +355,8 @@ impl BackgroundPlanner {
         Ok((background, recognition))
     }
 
-    /// Three independent recognition tasks over the same committed boundary.
+    /// Recognition templates over one committed boundary. Characterization is
+    /// narrowed and executed only after casting by the planning pipeline.
     pub fn recognition_requests(&self, instructions: &str) -> Result<Vec<StructuredRequest>> {
         let (_, full) = self.parallel_requests(instructions)?;
         let section = |start: &str, end: Option<&str>| -> Result<&str> {
@@ -283,23 +369,12 @@ impl BackgroundPlanner {
         let specifications = [
             (
                 "drama_persona",
-                if self.config.characterizations.enabled {
-                    vec!["appearances", "metrics", "eligibility", "characterizations"]
-                } else {
-                    vec!["appearances", "metrics", "eligibility"]
-                },
-                vec![
-                    "metric_window",
-                    "metrics_ready",
-                    "appearance_turns",
-                    "catalog",
-                    "characterization_candidates",
-                    "characterization_context",
-                ],
+                vec!["appearances", "eligibility"],
+                vec!["metric_window", "appearance_turns", "catalog"],
                 format!(
                     "{}\n{}",
                     section("## 终稿侧面", Some("## Drama 输出"))?,
-                    section("### 逐人物侧面重复", Some("### 方向反馈"))?
+                    section("### 当前侧面与合法候选", Some("### 单人取向兼容判定"))?
                 ),
             ),
             (
@@ -313,6 +388,22 @@ impl BackgroundPlanner {
                 vec!["reviews", "facts", "block_new_reason"],
                 vec!["state"],
                 section("### 方向反馈", None)?.into(),
+            ),
+            (
+                "drama_metrics",
+                vec!["metrics"],
+                vec!["metric_window", "metrics_ready"],
+                section("### 逐人物侧面重复", Some("### 当前侧面与合法候选"))?.into(),
+            ),
+            (
+                "drama_characterizations",
+                vec!["characterizations"],
+                vec![
+                    "metric_window",
+                    "characterization_candidates",
+                    "characterization_context",
+                ],
+                section("### 单人取向兼容判定", Some("### 方向反馈"))?.into(),
             ),
         ];
         let mut requests = Vec::new();
@@ -330,12 +421,18 @@ impl BackgroundPlanner {
             None => 0,
         };
         for (name, fields, input_fields, rules) in specifications {
+            let full_input: serde_json::Value = serde_json::from_str(&full.input.text())?;
+            if (name == "drama_metrics" && full_input["drama"]["metrics_ready"] != true)
+                || (name == "drama_characterizations" && !self.config.characterizations.enabled)
+            {
+                continue;
+            }
             let input =
                 self.recognition_input(&full.input.text(), name, &input_fields, event_start)?;
             let schema = recognition_schema(&full.schema, &fields);
             requests.push(StructuredRequest { logical_context: None,
                 name: name.into(), schema,
-                instructions: format!("只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。各任务与后台行动并行，仅读取同一已提交边界，不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {{turn}} 引用它并限定处理范围。foreground 是已提交现场。事件任务只识别 event_turns 中的新增已提交事实；较早事实沿用事件、方向与伏笔账本，不因省略旧正文重建、撤销或遗忘。current_input 尚未提交，不作已发生事实的证据。\n{rules}"),
+                instructions: format!("只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。各任务仅读取同一已提交边界，不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {{turn}} 引用它并限定处理范围。foreground 是已提交现场。事件任务只识别 event_turns 中的新增已提交事实；较早事实沿用事件、方向与伏笔账本，不因省略旧正文重建、撤销或遗忘。current_input 尚未提交，不作已发生事实的证据。\n{rules}"),
                 input: serde_json::to_string(&input)?.into(), ..full.clone()
             });
         }
@@ -356,8 +453,16 @@ impl BackgroundPlanner {
             .unwrap()
             .retain(|key, _| input_fields.contains(&key.as_str()) || key == "enabled");
         let mut turns = std::collections::BTreeSet::new();
-        if name == "drama_persona" {
-            for field in ["metric_window", "appearance_turns"] {
+        if matches!(
+            name,
+            "drama_persona" | "drama_metrics" | "drama_characterizations"
+        ) {
+            let fields: &[&str] = if name == "drama_persona" {
+                &["metric_window", "appearance_turns"]
+            } else {
+                &["metric_window"]
+            };
+            for field in fields {
                 turns.extend(
                     input["drama"][field]
                         .as_array()
@@ -410,7 +515,7 @@ impl BackgroundPlanner {
                 .filter(|t| turns.contains(&t.turn.turn_sequence))
                 .map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative}))
                 .collect::<Vec<_>>());
-        // All three recognize committed foreground, not offscreen action
+        // Recognition tasks use committed foreground, not offscreen action
         // details or the parallel background author's future endpoint.
         input["foreground"] = serde_json::json!(self.state.background.foreground);
         input.as_object_mut().unwrap().retain(|key, _| {
@@ -430,7 +535,10 @@ impl BackgroundPlanner {
             .contains(&key.as_str())
         });
         if (self.config.characterizations.enabled || !self.context.transcript.is_empty())
-            && name == "drama_persona"
+            && matches!(
+                name,
+                "drama_persona" | "drama_metrics" | "drama_characterizations"
+            )
         {
             input.as_object_mut().unwrap().remove("current_input");
         }
@@ -449,7 +557,7 @@ impl BackgroundPlanner {
             return serde_json::from_value::<crate::drama::ActivityCoupling>(value.clone())?
                 .validate();
         }
-        if name == "drama_persona" && self.config.characterizations.enabled {
+        if name == "drama_characterizations" && self.config.characterizations.enabled {
             let verdicts: Vec<String> = serde_json::from_value(
                 value
                     .get("characterizations")
@@ -529,7 +637,9 @@ impl BackgroundPlanner {
                 "creative": {
                     "events":s.creative.events.iter().filter(|event| event.status.is_open()).collect::<Vec<_>>(),
                     "hooks":s.creative.hooks.iter().filter(|hook| !matches!(hook.status,
-                        crate::drama_events::HookStatus::Recovered | crate::drama_events::HookStatus::Invalidated)).collect::<Vec<_>>(),
+                        crate::drama_events::HookStatus::Recovered | crate::drama_events::HookStatus::Invalidated))
+                        .map(|hook| crate::proposal_feedback::hook_projection(hook, s.creative.hook_plan_blocked(&hook.id))).collect::<Vec<_>>(),
+                    "proposal_rejections":crate::proposal_feedback::feedback_input(&s.creative.proposal_rejections),
                     "selected_payoff":s.creative.selected_payoff,
                     "payoff_opening":s.creative.payoff_opening
                 }
@@ -665,6 +775,7 @@ impl BackgroundPlanner {
                 serde_json::to_string(&seed_input)?,
                 serde_json::to_string(&seed_config)?
             );
+            self.characterization_seed = Some(seed.clone());
             let state = self
                 .state
                 .drama

@@ -15,3 +15,8 @@ phase=setups：返回 events，每个待处理事件一项 {event_id,candidates}
 伏笔的 existing_evidence 仅输出已提交证据轮次 {turn}，不输出 quote 或重述证据。伏笔提案与本轮开端／回收提案可并行生成；新伏笔不在同一轮直接回收。
 
 拓扑 rewire 提案遵守 target_initiators：由指定人物实际引出对象的回应，不预设回应成功。旧 structure 的参与者与 initiators 组合不得复现；新组合可以更换搭档，也可以保留搭档而改变发起／回应分工。只换话题或物件不算调整。
+
+
+## 已否决的创作提议
+
+proposal_rejections 是后台审查反馈，不是角色知道的信息或世界事件。不得恢复其中明确指出的错误前提。current_proposal 只否决对应轮次的开端／演出；同一有效伏笔仍可另提相容的回收方式。future_plan 表示关联未来计划已停用，不得把它重新包装成新候选。不得为解释否决补写历史、角色知情、玩家承诺或撤销已发生事实；不要把反馈写成剧情台词。

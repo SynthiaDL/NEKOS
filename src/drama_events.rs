@@ -14,6 +14,9 @@ pub struct DesignerConfig {
     pub recent_events: usize,
     pub timeout_seconds: u64,
     pub instructions: String,
+    pub opening_review_enabled: bool,
+    pub opening_review_instructions: String,
+    pub opening_revision_instructions: String,
 }
 impl Default for DesignerConfig {
     fn default() -> Self {
@@ -22,6 +25,15 @@ impl Default for DesignerConfig {
             recent_events: 8,
             timeout_seconds: 180,
             instructions: include_str!("../prompts/nekopara-event-designer.md").into(),
+            opening_review_enabled: false,
+            opening_review_instructions: include_str!(
+                "../prompts/nekopara-event-opening-review.md"
+            )
+            .into(),
+            opening_revision_instructions: include_str!(
+                "../prompts/nekopara-event-opening-revision.md"
+            )
+            .into(),
         }
     }
 }
@@ -156,6 +168,38 @@ impl Opening {
 pub struct Openings {
     pub candidates: Vec<Opening>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningReviewIssue {
+    pub actor: String,
+    pub issue: String,
+    pub required_change: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningReview {
+    pub requires_revision: bool,
+    pub issues: Vec<OpeningReviewIssue>,
+}
+
+impl OpeningReview {
+    pub fn validate(&self) -> Result<()> {
+        if self.requires_revision == self.issues.is_empty()
+            || self.issues.iter().any(|i| {
+                i.actor.trim().is_empty()
+                    || i.issue.trim().is_empty()
+                    || i.required_change.trim().is_empty()
+            })
+        {
+            return Err(invalid(
+                "opening review needs substantive issues exactly when revision is required",
+            ));
+        }
+        Ok(())
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HookCandidate {
@@ -190,6 +234,8 @@ pub struct Hook {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct CreativeState {
+    #[serde(default)]
+    pub proposal_rejections: Vec<crate::proposal_feedback::RejectionRecord>,
     pub events: Vec<ActualEvent>,
     pub hooks: Vec<Hook>,
     pub setup_attempted: Vec<String>,
@@ -365,7 +411,7 @@ impl CreativeState {
     pub fn ready_hook(&self) -> Option<&Hook> {
         self.hooks
             .iter()
-            .filter(|h| h.status == HookStatus::Ready)
+            .filter(|h| h.status == HookStatus::Ready && !self.hook_plan_blocked(&h.id))
             .min_by_key(|h| (h.ready_since, h.created_turn, &h.id))
     }
     pub fn closed_unattempted(&self) -> Vec<&ActualEvent> {

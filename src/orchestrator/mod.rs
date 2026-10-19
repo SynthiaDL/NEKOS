@@ -244,10 +244,25 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             draft: final_result,
             response: final_writer_response,
             balance_labels,
+            proposal_rejections,
         } = review
             .generate_reviewed(context, input, request_id, &plan, &mut trace)
             .await?;
-        let world_snapshot = plan.snapshot;
+        let mut world_snapshot = plan.snapshot;
+        if let Some(state) = world_snapshot.as_mut().and_then(|s| s.drama.as_mut()) {
+            crate::proposal_feedback::apply(state, &proposal_rejections);
+        }
+        if !proposal_rejections.is_empty() {
+            trace
+                .record_stage(
+                    "proposal_rejections",
+                    "local",
+                    "proposal_feedback",
+                    &serde_json::to_string(&proposal_rejections)?,
+                    crate::llm::ModelMetrics::default(),
+                )
+                .await?;
+        }
         let pending_turn_id = Uuid::now_v7().to_string();
         let parent_turn_id = context.session.last_turn_id.clone();
         let turn_sequence = context

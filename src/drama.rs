@@ -843,11 +843,12 @@ impl InterventionState {
             "paused_events":self.creative.events.iter().filter(|e| e.status == crate::drama_events::EventStatus::Paused).collect::<Vec<_>>(),
             "suspended_directions":self.directions().filter(|d| suspended(d)).map(|d| serde_json::json!({"episode_id":d.episode.id,"reason":"本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。"})).collect::<Vec<_>>(),
             "replaced_actors":self.replaced.iter().map(|r| serde_json::json!({"actor":r.actor,"reason":"该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。"})).collect::<Vec<_>>(),
-            "optional_setups":self.creative.hooks.iter().filter(|h| h.status == crate::drama_events::HookStatus::Proposed && h.created_turn == turn).collect::<Vec<_>>(),
+            "optional_setups":self.creative.hooks.iter().filter(|h| h.status == crate::drama_events::HookStatus::Proposed && h.created_turn == turn && !self.creative.hook_plan_blocked(&h.id)).collect::<Vec<_>>(),
             "payoff":self.creative.selected_payoff.as_ref().and_then(|id| self.creative.hooks.iter().find(|h| &h.id == id)),
             "payoff_opening":self.creative.payoff_opening,
             "protected_actors":self.protected_actors,"topology_adjustments":self.topology.adjustments,"omitted_actors":self.topology.omitted(),
             "activity_coupling":self.activity_coupling,
+            "proposal_rejections":crate::proposal_feedback::feedback_input(&self.creative.proposal_rejections),
             "contract":"先承接玩家。directions_by_actor 按人物列出当前创作强调，每人至多一项，new=true 为本轮新增。受保护人物可以自然回应，但新方向不得让她放弃当前驱动行动的意图。本轮新增强调至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；有 stays_in 的人物所在场合尚未到可以离开的时候：她留在该场合里，就地表现这一强调，不起身离开、不前往别处；不要求全员兑现或完成。single_beat 的行动和具体往返必须在本 beat 内收束，不得以该侧面开启新的跨 beat 待办、约定或事件。首次展开的 multi_beat 建立实际跨 beat 活动或有具体后续事项的事件；旧开端不重复履行。paused_events 只保留暂停事实与真实请求，不要求恢复；suspended_directions 与 replaced_actors 不承担本轮创作要求，不为保留旧活动新增返回安排或交代去向。不用机械轮数规定结束。旧方向里的 single_beat 侧面不再承担创作要求。未列出的人物可以参与。旧方向不必重演，退出创作要求不撤销事实、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。"})
     }
 
@@ -1722,6 +1723,17 @@ impl DramaConfig {
             || self.event_designer.recent_events > 1000
             || self.event_designer.timeout_seconds == 0
             || self.event_designer.instructions.trim().is_empty()
+            || (self.event_designer.opening_review_enabled
+                && (self
+                    .event_designer
+                    .opening_review_instructions
+                    .trim()
+                    .is_empty()
+                    || self
+                        .event_designer
+                        .opening_revision_instructions
+                        .trim()
+                        .is_empty()))
         {
             return Err(invalid("invalid event designer configuration"));
         }

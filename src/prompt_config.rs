@@ -65,6 +65,8 @@ struct RawPromptConfig {
 struct RawDrama {
     event_designer: crate::drama_events::DesignerConfig,
     event_instructions_file: Option<PathBuf>,
+    opening_review_instructions_file: Option<PathBuf>,
+    opening_revision_instructions_file: Option<PathBuf>,
     coupling_instructions_file: Option<PathBuf>,
     intervention: Option<crate::drama::InterventionConfig>,
     enabled: bool,
@@ -84,6 +86,8 @@ impl Default for RawDrama {
         Self {
             event_designer: crate::drama_events::DesignerConfig::default(),
             event_instructions_file: None,
+            opening_review_instructions_file: None,
+            opening_revision_instructions_file: None,
             coupling_instructions_file: None,
             intervention: None,
             enabled: true,
@@ -254,6 +258,17 @@ impl PromptConfig {
                         },
                     },
                     event_designer: crate::drama_events::DesignerConfig {
+                        opening_review_instructions: combine(
+                            &shared,
+                            &match &d.opening_review_instructions_file {
+                                Some(path) => read_prompt(base, path)?,
+                                None => d.event_designer.opening_review_instructions.clone(),
+                            },
+                        ),
+                        opening_revision_instructions: match &d.opening_revision_instructions_file {
+                            Some(path) => read_prompt(base, path)?,
+                            None => d.event_designer.opening_revision_instructions.clone(),
+                        },
                         instructions: combine(
                             &shared,
                             &match &d.event_instructions_file {
@@ -292,6 +307,9 @@ impl PromptConfig {
             corrector.instructions.push_str("\n\nDrama 组合只是假设性的创作方向，不是世界事实、玩家承诺或人设响应义务。不为兑现侧面而创造事故、强迫误解、恢复被修掉的失真或补写未选人物的戏份。只按实际正文、历史和完整人设审校。Writer 合理改变自主活动时，以实际终稿为准，不因缺少后台抽签否认已发生的行动。");
             corrector.instructions.push_str("\n事件 opening、optional_setups、payoff_opening 均为创作提议，不是已经发生的事实。伏笔的 future_direction 不是保证发生的结果。正文未落实或因真实冲突放弃这些提议时，不要求恢复；方向槽位退出不取消已发生事件、愿望或承诺。只有终稿证据支持的事件和已建立细节才用于事实连续性核查。");
         }
+        corrector
+            .instructions
+            .push_str(crate::proposal_feedback::INSTRUCTIONS);
         let config = Self {
             drama_designer,
             planner,

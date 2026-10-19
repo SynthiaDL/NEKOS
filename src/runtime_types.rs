@@ -111,6 +111,8 @@ impl TurnDraft {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AuditResult {
+    #[serde(default)]
+    pub proposal_rejections: Vec<crate::proposal_feedback::ProposalRejection>,
     pub requires_revision: bool,
     pub review: String,
     #[serde(default)]
@@ -124,6 +126,8 @@ pub struct AuditResult {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VerificationResult {
+    #[serde(default)]
+    pub proposal_rejections: Vec<crate::proposal_feedback::ProposalRejection>,
     pub passed: bool,
     pub review: String,
 }

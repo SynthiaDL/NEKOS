@@ -1,10 +1,10 @@
-//! Runtime balance of shared registers and narrative functions, and supplements for listed
-//! relation stances between cat-girls (see docs/voice-stance-balance.md).
+//! Runtime balance of shared registers and narrative functions (see docs/voice-stance-balance.md).
+//! Relation recognition is retained; positive absence-based supplements are no longer run.
 //!
 //! Every committed speech block is recognized once and its labels are cached per turn. All
-//! decisions read stored labels and deterministic seeds only: suppression rolls against the
-//! recent per-speaker and all-speaker frequency of a shared category; supplements roll against
-//! how many opportunities in a row a listed relation stance has been absent.
+//! suppression decisions read stored labels and deterministic seeds only, using recent
+//! per-speaker and all-speaker category frequency. Legacy supplement helpers and catalog
+//! fields remain for compatibility and historical probes, not the live review pipeline.
 use crate::{Error, Result};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use schemars::JsonSchema;
@@ -81,7 +81,18 @@ pub struct Category {
     /// Blocks allowed in the all-speaker window, so suppression cannot just rotate speakers.
     #[serde(default)]
     pub total_limit: Option<usize>,
+    /// Speakers the category applies to; empty means every listed speaker.
+    #[serde(default)]
+    pub speakers: Vec<String>,
+    /// A character violation rather than a frequency drift: every occurrence is revised.
+    #[serde(default)]
+    pub always: bool,
     pub repair: String,
+}
+impl Category {
+    fn applies_to(&self, speaker: &str) -> bool {
+        self.speakers.is_empty() || self.speakers.iter().any(|s| s == speaker)
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -273,7 +284,17 @@ impl Catalog {
         let mut text = self.recognition.trim().to_owned();
         text.push_str("\n\n## 共享类别（categories）\n");
         for c in &self.categories {
-            let _ = writeln!(text, "- {}：{}", c.id, c.definition.trim());
+            if c.speakers.is_empty() {
+                let _ = writeln!(text, "- {}：{}", c.id, c.definition.trim());
+            } else {
+                let _ = writeln!(
+                    text,
+                    "- {}（只标在{}的台词上）：{}",
+                    c.id,
+                    c.speakers.join("、"),
+                    c.definition.trim()
+                );
+            }
         }
         text.push_str("\n## 关系立场（relations，只标在对应说话者的台词上）\n");
         for r in &self.relations {
@@ -385,21 +406,28 @@ impl Request {
             {
                 return Err(invalid(format!("unknown category {unknown} on {id}")));
             }
+            // A label scoped to other speakers is a recognizer slip, not a reason to fail the turn.
+            item_categories.retain(|c| {
+                catalog
+                    .categories
+                    .iter()
+                    .any(|k| &k.id == c && k.applies_to(&speech.speaker))
+            });
             let mut relations = item.relations.clone();
             relations.sort();
             relations.dedup();
-            for relation in &relations {
-                if !catalog
+            if let Some(unknown) = relations
+                .iter()
+                .find(|r| !catalog.relations.iter().any(|k| &&k.id == r))
+            {
+                return Err(invalid(format!("unknown relation {unknown} on {id}")));
+            }
+            relations.retain(|r| {
+                catalog
                     .relations
                     .iter()
-                    .any(|r| &r.id == relation && r.actor == speech.speaker)
-                {
-                    return Err(invalid(format!(
-                        "relation {relation} does not belong to speaker {} on {id}",
-                        speech.speaker
-                    )));
-                }
-            }
+                    .any(|k| &k.id == r && k.actor == speech.speaker)
+            });
             let label = Label {
                 index: speech.index,
                 speaker: speech.speaker.clone(),
@@ -475,7 +503,7 @@ impl Config {
             let total_excess = category
                 .total_limit
                 .map_or(0, |limit| total_count.saturating_sub(limit));
-            for actor in &actors {
+            for actor in actors.iter().filter(|a| category.applies_to(a)) {
                 let own: Vec<&Label> = blocks
                     .iter()
                     .copied()
@@ -488,11 +516,21 @@ impl Config {
                 } else {
                     actor_count.saturating_sub(category.limit)
                 };
-                let excess = actor_excess.max(total_excess);
-                if excess == 0 {
+                // The all-speaker limit stops rotation between speakers; it does not reach a
+                // speaker with no such block of her own.
+                let excess = if actor_count == 0 {
+                    actor_excess
+                } else {
+                    actor_excess.max(total_excess)
+                };
+                let probability = if category.always {
+                    1.0
+                } else {
+                    (count_f64(excess) * self.rejection_step).min(1.0)
+                };
+                if probability == 0.0 {
                     continue;
                 }
-                let probability = (count_f64(excess) * self.rejection_step).min(1.0);
                 let roll = roll(boundary, actor, &category.id);
                 let disallowed = roll < probability;
                 let evidence: Vec<String> = candidate
@@ -701,13 +739,19 @@ mod tests {
         let (turns, candidate) = request.labels(&valid, &c.catalog).unwrap();
         assert_eq!(turns["t1"][0].relations, vec!["vanilla_chocola_fond"]);
         assert_eq!(candidate[0].categories, vec!["dispatch"]);
+        // Labels scoped to another speaker are dropped, not fatal.
+        let slipped = Recognition {
+            items: vec![
+                item("u0", &[], &[]),
+                item("u1", &["vanilla_chocola_expose"], &["vanilla_chocola_fond"]),
+            ],
+        };
+        let (_, candidate) = request.labels(&slipped, &c.catalog).unwrap();
+        assert!(candidate[0].categories.is_empty() && candidate[0].relations.is_empty());
         for bad in [
             vec![item("u0", &[], &[])],
             vec![item("u0", &[], &[]), item("u1", &["nope"], &[])],
-            vec![
-                item("u0", &[], &[]),
-                item("u1", &[], &["vanilla_chocola_fond"]),
-            ],
+            vec![item("u0", &[], &[]), item("u1", &[], &["nope"])],
             vec![
                 item("u0", &[], &[]),
                 item("u1", &[], &[]),
@@ -768,6 +812,21 @@ mod tests {
         assert_eq!(d[0].probability, 0.5);
         let quiet = c.suppress(&rotated, &[label(1, "红豆", &[], &[])], &speeches, "b");
         assert!(!quiet[0].requires_revision);
+        // A speaker without a dispatch block of her own is not reached by the all-speaker excess.
+        let fresh = c.suppress(
+            &rotated,
+            &[label(1, "草莓", &["dispatch"], &[])],
+            &speeches,
+            "b",
+        );
+        assert!(fresh.is_empty());
+        // Character violations are revised on every occurrence, for their speaker only.
+        let speeches = c.catalog.speeches("香草：昨天巧克力吃了两份蛋糕。", "嘉祥");
+        let expose = [label(0, "香草", &["vanilla_chocola_expose"], &[])];
+        let d = c.suppress(&[], &expose, &speeches, "b");
+        assert_eq!(d.len(), 1);
+        assert!(d[0].requires_revision && d[0].probability == 1.0);
+        assert!(c.repair(&d).unwrap().contains("香草揭巧克力的短"));
     }
 
     #[test]

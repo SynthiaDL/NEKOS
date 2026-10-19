@@ -235,3 +235,60 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
     let result = director.complete(&request).await.unwrap();
     assert!(result.value["greeting"].is_string());
 }
+
+#[tokio::test]
+async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
+    let (url, request) = mock_http(response(
+        r#"{"requires_revision":true,"review":"桂不知道这件事。"}"#,
+    ));
+    let client = nekos::role_client::OpenAiCorrectorClient::new(
+        "key".into(),
+        &url,
+        "deepseek-flash".into(),
+        1,
+        "high".into(),
+    )
+    .unwrap()
+    .with_deepseek()
+    .unwrap();
+    assert_eq!(
+        nekos::role_client::CorrectorClient::backend_name(&client),
+        "deepseek"
+    );
+    let output = nekos::role_client::CorrectorClient::audit_scoped(
+        &client,
+        nekos::role_client::CorrectorScope {
+            session_id: "s".into(),
+            attempt_id: "a".into(),
+            request_id: "r".into(),
+            lane: "audit:provenance_authority".into(),
+            parent_turn_id: None,
+            context_revision: 0,
+            config_fingerprint: "f".into(),
+            full_context: true,
+            authoritative_turn_ids: vec![],
+            base_instructions: "审校。".into(),
+            developer_instructions: "只检查来源。".into(),
+        },
+        "前缀",
+        "历史",
+        "候选",
+        "输出审校。",
+    )
+    .await
+    .unwrap();
+    assert!(output.value.requires_revision);
+    assert_eq!(output.value.review, "桂不知道这件事。");
+    let (head, body) = request.join().unwrap();
+    assert!(head.starts_with("POST /chat/completions"));
+    assert_eq!(body["reasoning_effort"], "high");
+    let roles: Vec<_> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["system", "system", "user"]);
+    let contract = body["messages"][0]["content"].as_str().unwrap();
+    assert!(contract.contains("requires_revision") && !contract.contains("\"outcome\""));
+}

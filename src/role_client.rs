@@ -123,6 +123,8 @@ pub trait CorrectorClient: Send + Sync {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct CorrectorAuditWireResult {
+    #[serde(default)]
+    proposal_rejections: Vec<crate::proposal_feedback::ProposalRejection>,
     outcome: CorrectorOutcome,
     content: String,
     #[schemars(required)]
@@ -135,6 +137,8 @@ struct CorrectorAuditWireResult {
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct CorrectorVerificationWireResult {
+    #[serde(default)]
+    proposal_rejections: Vec<crate::proposal_feedback::ProposalRejection>,
     outcome: CorrectorOutcome,
     content: String,
 }
@@ -152,12 +156,18 @@ use std::sync::Arc;
 struct ComponentClient {
     runtime: Runtime,
     outcome_wire: bool,
+    claim_ledger: bool,
 }
+
+/// Per-turn structure: the audit must commit to literal readings of explicit claims before
+/// its verdict. Extra wire field; decoding still reads only the verdict and review.
+const CLAIM_LEDGER_DESCRIPTION: &str = "在给出结论前先填写。逐条列出候选中与本专项相关、由旁白或动作描写确立，或被场景实际当作事实继续使用的明确陈述：数量与计数、先后顺序、位置与起点、完成或到期状态、谁提出与谁答应、谁知道什么。每条给出候选原文短句（quote）；basis 给出与它相关的依据原文：历史或已结算状态中的对应内容（附轮次），以及候选本身中与它涉及同一对象、数量、人物或时间的其他陈述，没有则写“无”；literal 按字面判断该陈述与所有这些依据的关系：consistent 表示字面一致；conflict 表示与历史或候选内其他陈述字面矛盾；no_basis 表示候选必需的前提在历史中没有依据。basis 只摘原文，不写“可理解为”“未声称”之类的解释。没有相关陈述时返回空数组。";
 impl ComponentClient {
     fn new(backend: Arc<dyn Backend>, store: Option<Storage>, outcome_wire: bool) -> Self {
         Self {
             runtime: Runtime::new(backend, store),
             outcome_wire,
+            claim_ledger: false,
         }
     }
     async fn writer(
@@ -219,6 +229,20 @@ impl ComponentClient {
             serde_json::to_value(schema_for!(crate::wire_schema::AuditWire))?
         };
         crate::wire_schema::specialize_audit(&mut schema, lane);
+        if self.claim_ledger {
+            schema["properties"]["claims"] = serde_json::json!({
+                "type": "array",
+                "description": CLAIM_LEDGER_DESCRIPTION,
+                "items": {"type": "object", "properties": {
+                    "quote": {"type": "string"},
+                    "basis": {"type": "string"},
+                    "literal": {"type": "string", "enum": ["consistent", "conflict", "no_basis"]}
+                }, "required": ["quote", "basis", "literal"]}
+            });
+            if let Some(required) = schema["required"].as_array_mut() {
+                required.insert(0, "claims".into());
+            }
+        }
         let question = if lane == "audit:stable_character" {
             format!(
                 "{question}\nException: Runtime voice classification data has its own independent speech window. Classify every supplied history entry, including entries outside the canonical turn ids above, only for voice_style; do not use them to expand the other audit checks."
@@ -241,9 +265,13 @@ impl ComponentClient {
         };
         let out = self.runtime.execute(&task, c).await?;
         let out = task.decode::<Value>(out.output)?;
+        if self.claim_ledger {
+            tracing::info!(lane, claims = %out.value["claims"], "audit claim ledger");
+        }
         let value = if self.outcome_wire {
             let w: CorrectorAuditWireResult = serde_json::from_value(out.value.clone())?;
             AuditResult {
+                proposal_rejections: w.proposal_rejections,
                 requires_revision: w.outcome == CorrectorOutcome::Revise,
                 review: w.content,
                 elapsed_minutes: w.elapsed_minutes,
@@ -280,6 +308,7 @@ impl ComponentClient {
         let value = if self.outcome_wire {
             let w: CorrectorVerificationWireResult = serde_json::from_value(out.value.clone())?;
             VerificationResult {
+                proposal_rejections: w.proposal_rejections,
                 passed: w.outcome == CorrectorOutcome::Pass,
                 review: w.content,
             }
@@ -443,6 +472,18 @@ impl OpenAiCorrectorClient {
         self.transport = self.transport.with_openrouter_provider(provider)?;
         self.core = ComponentClient::new(Arc::new(self.transport.clone()), None, true);
         Ok(self)
+    }
+    /// DeepSeek reads the generic `content` field as narrative; use the shared
+    /// `requires_revision`/`review` wire that the Corrector prompts name.
+    pub fn with_deepseek(mut self) -> Result<Self> {
+        self.transport = self.transport.with_deepseek()?;
+        self.core = ComponentClient::new(Arc::new(self.transport.clone()), None, false);
+        Ok(self)
+    }
+    /// Opt-in claim ledger before the audit verdict (experimental; see CLAIM_LEDGER_DESCRIPTION).
+    pub fn with_claim_ledger(mut self) -> Self {
+        self.core.claim_ledger = true;
+        self
     }
 }
 impl CodexAppServerClient {

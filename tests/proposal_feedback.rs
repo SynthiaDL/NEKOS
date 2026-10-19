@@ -1,0 +1,240 @@
+use nekos::{drama::InterventionState, drama_events::*, proposal_feedback::*, world::WorldState};
+use serde_json::json;
+
+fn fixture() -> InterventionState {
+    let mut s = InterventionState::default();
+    s.creative.events.push(ActualEvent {
+        id: "recipe".into(),
+        source_direction: None,
+        actors: vec!["红豆".into()],
+        cause: "嘉祥旧配方的批注".into(),
+        matter: "红豆不满当面认可私下批评".into(),
+        changes: vec![],
+        unresolved: vec![],
+        player_dependency: None,
+        status: EventStatus::Completed,
+        evidence: vec![Citation {
+            turn: 1,
+            quote: "你当时可没这么说".into(),
+        }],
+    });
+    s.creative.hooks.push(Hook {
+        id: "approval".into(),
+        event_id: "recipe".into(),
+        proposal: HookCandidate {
+            detail: "配方背面有红豆当年的批准记录".into(),
+            existing_evidence: None,
+            future_direction: "用批准记录揭穿红豆对嘉祥的抱怨".into(),
+            earliest_time: None,
+            required_conditions: vec!["翻到背面".into()],
+            invalidating_conditions: vec![],
+        },
+        status: HookStatus::Ready,
+        evidence: vec![Citation {
+            turn: 2,
+            quote: "试吃通过".into(),
+        }],
+        ready_since: Some(3),
+        created_turn: 2,
+        reason: "记录已见".into(),
+    });
+    s.creative.selected_payoff = Some("approval".into());
+    s.creative.payoff_opening = Some(Opening {
+        beginning: "红豆自己批准过，大家揭穿她嘴硬".into(),
+        new_details: vec![],
+        actors: vec!["红豆".into()],
+        selection_actors: vec!["红豆".into()],
+        unresolved: "红豆如何认错".into(),
+    });
+    s
+}
+fn rejection(scope: RejectionScope) -> ProposalRejection {
+    ProposalRejection {
+        proposal_ref: "payoff:approval:turn-3".into(),
+        scope,
+        faulty_premise: "红豆批准配方就不能抱怨嘉祥当面认可私下批评".into(),
+        basis: "批准记录与她的抱怨并不矛盾".into(),
+        future_impact: (scope == RejectionScope::FuturePlan)
+            .then(|| "揭穿嘴硬的未来方向也依赖同一错误推断".into()),
+    }
+}
+#[test]
+fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
+    let mut s = fixture();
+    let before = s.clone();
+    let proposals = catalog(&s, 3);
+    let mut records = vec![];
+    merge(
+        &mut records,
+        &proposals,
+        &[rejection(RejectionScope::CurrentProposal)],
+        "audit:conditional_performance",
+        3,
+    )
+    .unwrap();
+    apply(&mut s, &records);
+    assert!(s.creative.selected_payoff.is_none());
+    assert!(s.creative.payoff_opening.is_none());
+    assert_eq!(s.creative.ready_hook().unwrap().id, "approval");
+    assert_eq!(s.creative.events, before.creative.events);
+    assert_eq!(s.creative.hooks, before.creative.hooks);
+    apply(&mut s, &records);
+    assert_eq!(s.creative.proposal_rejections.len(), 1);
+}
+#[test]
+fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
+    let mut s = fixture();
+    let before = s.clone();
+    let mut records = vec![];
+    merge(
+        &mut records,
+        &catalog(&s, 3),
+        &[rejection(RejectionScope::FuturePlan)],
+        "verification",
+        3,
+    )
+    .unwrap();
+    apply(&mut s, &records);
+    assert!(s.creative.ready_hook().is_none());
+    assert_eq!(s.creative.hooks, before.creative.hooks);
+    assert_eq!(s.creative.events, before.creative.events);
+    let world = WorldState {
+        drama: Some(s),
+        ..Default::default()
+    };
+    let (writer, authority) = render_inputs(
+        "\n{\"drama_directions\":null}\nclock",
+        &format!("\n{}\nclock", json!(world)),
+        Some(&world),
+        &catalog(&before, 3),
+        &records,
+        3,
+    )
+    .unwrap();
+    let view: serde_json::Value = serde_json::from_str(authority.lines().nth(1).unwrap()).unwrap();
+    assert!(view["drama"]["creative"]["hooks"][0]["proposal"]["future_direction"].is_null());
+    assert!(!writer.contains("红豆如何认错"));
+    assert!(writer.contains("clock"));
+    assert!(authority.contains("配方背面有红豆当年的批准记录"));
+    assert!(!authority.contains("\"original\""));
+}
+#[test]
+fn setup_rejection_does_not_cancel_parent_event_and_is_hidden_from_writer() {
+    let mut s = fixture();
+    s.creative.hooks[0].status = HookStatus::Proposed;
+    s.creative.selected_payoff = None;
+    s.creative.payoff_opening = None;
+    let mut r = rejection(RejectionScope::CurrentProposal);
+    r.proposal_ref = "setup:approval:turn-2".into();
+    let mut records = vec![];
+    merge(&mut records, &catalog(&s, 2), &[r], "audit", 2).unwrap();
+    apply(&mut s, &records);
+    assert_eq!(s.creative.events.len(), 1);
+    assert!(
+        s.writer_brief(2)["optional_setups"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // A later independently established detail is allowed to survive.
+    s.creative.hooks[0].status = HookStatus::Established;
+    assert!(!s.creative.hook_plan_blocked("approval"));
+}
+#[test]
+fn reject_invalid_or_contradictory_feedback_and_merge_duplicate_audits() {
+    let s = fixture();
+    let proposals = catalog(&s, 3);
+    let r = rejection(RejectionScope::CurrentProposal);
+    assert!(validate(std::slice::from_ref(&r), &proposals, false).is_err());
+    let mut invalid = r.clone();
+    invalid.proposal_ref = "payoff:missing".into();
+    assert!(validate(&[invalid], &proposals, true).is_err());
+    let mut invalid = rejection(RejectionScope::FuturePlan);
+    invalid.future_impact = None;
+    assert!(validate(&[invalid], &proposals, true).is_err());
+    let mut records = vec![];
+    merge(&mut records, &proposals, std::slice::from_ref(&r), "a", 3).unwrap();
+    merge(&mut records, &proposals, &[r], "b", 3).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].source, "a,b");
+}
+#[test]
+fn old_saved_states_and_old_corrector_payloads_default_to_no_rejections() {
+    let mut value = json!(WorldState::default());
+    value["drama"]["creative"]
+        .as_object_mut()
+        .unwrap()
+        .remove("proposal_rejections");
+    let world = WorldState::decode(&value.to_string()).unwrap();
+    assert!(world.drama.unwrap().creative.proposal_rejections.is_empty());
+    let audit: nekos::runtime_types::AuditResult =
+        serde_json::from_value(json!({"requires_revision":false,"review":"通过"})).unwrap();
+    let verification: nekos::runtime_types::VerificationResult =
+        serde_json::from_value(json!({"passed":true,"review":"通过"})).unwrap();
+    assert!(audit.proposal_rejections.is_empty() && verification.proposal_rejections.is_empty());
+}
+
+#[test]
+fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
+    use nekos::drama::{Direction, Episode, Status};
+    for scope in [RejectionScope::CurrentProposal, RejectionScope::FuturePlan] {
+        let mut s = fixture();
+        s.directions.push(Direction {
+            topology_allocation: false,
+            opening: s.creative.payoff_opening.clone(),
+            episode: Episode {
+                id: "recipe-direction".into(),
+                selections: vec![],
+                created_turn: 3,
+                created_at: "2026-09-03T12:00:00+09:00".into(),
+                status: Status::Pending,
+                evidence: vec![],
+                established_interaction: String::new(),
+                reason: String::new(),
+            },
+        });
+        s.creative.events[0].source_direction = Some("recipe-direction".into());
+        let before = s.creative.events.clone();
+        let mut r = rejection(scope);
+        r.proposal_ref = "opening:recipe-direction:turn-3".into();
+        let mut records = vec![];
+        merge(&mut records, &catalog(&s, 3), &[r], "audit", 3).unwrap();
+        apply(&mut s, &records);
+        assert_eq!(s.creative.events, before);
+        assert!(s.directions.iter().all(|d| d.opening.is_none()));
+        assert_eq!(s.directions.is_empty(), scope == RejectionScope::FuturePlan);
+    }
+}
+#[test]
+fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
+    let mut s = fixture();
+    let original = catalog(&s, 3);
+    let mut records = vec![];
+    merge(
+        &mut records,
+        &original,
+        &[rejection(RejectionScope::CurrentProposal)],
+        "audit",
+        3,
+    )
+    .unwrap();
+    apply(&mut s, &records);
+    s.creative.selected_payoff = Some("approval".into());
+    s.creative.payoff_opening = Some(Opening {
+        beginning: "看见自己的试吃记录，红豆想起当年的口味".into(),
+        new_details: vec![],
+        actors: vec!["红豆".into()],
+        selection_actors: vec!["红豆".into()],
+        unresolved: "现在想怎么改配方".into(),
+    });
+    let next = catalog(&s, 4);
+    assert_ne!(next[0].reference, original[0].reference);
+    let world = WorldState {
+        drama: Some(s),
+        ..Default::default()
+    };
+    let (writer, _) = render_inputs("", "", Some(&world), &next, &records, 4).unwrap();
+    assert!(writer.contains("现在想怎么改配方"));
+    assert!(writer.contains("批准记录与她的抱怨并不矛盾"));
+    assert!(!writer.contains("\"rejected\":true"));
+}

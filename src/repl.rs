@@ -16,6 +16,8 @@ use nekos::{
 use rustyline::{DefaultEditor, error::ReadlineError};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+mod drama_debug;
+
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Quit,
@@ -30,7 +32,7 @@ enum Command {
     Fork(String),
     DebugState,
     DebugWorld,
-    DebugDrama,
+    DebugDrama(Option<String>),
     DebugContext,
     DebugHistory,
     DebugAttempts,
@@ -53,7 +55,7 @@ impl Command {
             ":player" => Self::PlayerShow,
             ":debug state" => Self::DebugState,
             ":debug world" => Self::DebugWorld,
-            ":debug drama" => Self::DebugDrama,
+            ":debug drama" => Self::DebugDrama(None),
             ":debug context" => Self::DebugContext,
             ":debug history" => Self::DebugHistory,
             ":debug attempts" => Self::DebugAttempts,
@@ -80,6 +82,8 @@ impl Command {
             Self::PlayerSet(value.trim().to_owned())
         } else if let Some(value) = input.strip_prefix(":fork ") {
             Self::Fork(value.trim().to_owned())
+        } else if let Some(value) = input.strip_prefix(":debug drama ") {
+            Self::DebugDrama(Some(value.trim().to_owned()))
         } else if let Some(value) = input.strip_prefix(":debug attempt ") {
             Self::DebugAttempt(Some(value.trim().to_owned()))
         } else if let Some(value) = input.strip_prefix(":canon load ") {
@@ -180,7 +184,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             None => println!("No sessions yet. Use :new to create one."),
         }
         println!(
-            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :export <path>, :player [character], :fork <turn>, :debug drama, :debug world, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
+            "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :export <path>, :player [character], :fork <turn>, :debug drama [draw|history|json|<id>], :debug world, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
         );
     }
 
@@ -211,7 +215,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                 let state = self.runtime.storage().world_state(&session).await?;
                 println!("World state:\n{}", serde_json::to_string_pretty(&state)?);
             }
-            Command::DebugDrama => {
+            Command::DebugDrama(view) => {
                 let session = self
                     .runtime
                     .storage()
@@ -219,21 +223,14 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                     .await?;
                 let state = self.runtime.storage().world_state(&session).await?;
                 let context = self.runtime.storage().load_context(&session.id).await?;
-                if let Some(drama) = &state.drama {
-                    let ages: Vec<_> = drama.directions().map(|d| serde_json::json!({
-                        "id":d.episode.id,"committed_rounds":(context.transcript.len() + 1).saturating_sub(d.episode.created_turn),
-                        "unrealized":d.episode.selections.iter().filter(|s| !d.episode.evidence.iter().any(|e|
-                            e.actor == s.actor && e.facet_id == s.facet.id && e.realized)).collect::<Vec<_>>()
-                    })).collect();
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(
-                            &serde_json::json!({"drama":drama,"direction_debug":ages})
-                        )?
-                    );
-                    return Ok(ReplAction::Continue);
-                }
-                println!("Drama disabled");
+                let turn = context
+                    .transcript
+                    .last()
+                    .map_or(0, |t| t.turn.turn_sequence as usize);
+                println!(
+                    "{}",
+                    drama_debug::format(state.drama.as_ref(), turn, view.as_deref())?
+                );
             }
             Command::DebugContext => self.debug_context().await?,
             Command::DebugHistory => self.debug_history().await?,
@@ -822,6 +819,21 @@ mod tests {
         assert_eq!(
             Command::parse(":unknown"),
             Command::Invalid(":unknown".into())
+        );
+    }
+
+    #[test]
+    fn drama_commands_parse_views_and_leave_invalid_arguments_for_usage_feedback() {
+        assert_eq!(Command::parse(":debug drama"), Command::DebugDrama(None));
+        for value in ["draw", "history", "json", "d23", "draw extra", ""] {
+            assert_eq!(
+                Command::parse(&format!(":debug drama {value}")),
+                Command::DebugDrama(Some(value.into()))
+            );
+        }
+        assert_eq!(
+            Command::parse(":debug dramas"),
+            Command::Invalid(":debug dramas".into())
         );
     }
 

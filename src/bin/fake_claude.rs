@@ -117,6 +117,9 @@ fn main() {
         } else {
             json!({"greeting":"hello"})
         };
+        if props.get("proposal_rejections").is_some() {
+            result["proposal_rejections"] = json!([]);
+        }
         if body.contains("PROBE_EXTRA_FIELD") {
             result["unexpected"] = json!(1);
         }

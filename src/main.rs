@@ -22,6 +22,7 @@ enum CorrectorBackend {
     ClaudeCode,
     Antigravity,
     Openai,
+    Deepseek,
     CodexAppServer,
 }
 
@@ -87,7 +88,7 @@ struct Args {
     drama_assessment_reasoning_effort: String,
     #[arg(long, env = "NEKOS_DRAMA_ASSESSMENT_THINKING_ENABLED", action = clap::ArgAction::Set)]
     drama_assessment_thinking_enabled: Option<bool>,
-    /// Override persona recognition only; event recognition keeps the assessment backend.
+    /// Override appearance/eligibility, repetition and characterization recognition; events keep the assessment backend.
     #[arg(
         long,
         env = "NEKOS_PERSONA_BACKEND",
@@ -153,6 +154,13 @@ struct Args {
     openai_api_key: String,
     #[arg(
         long,
+        env = "DEEPSEEK_API_KEY",
+        hide_env_values = true,
+        default_value = ""
+    )]
+    deepseek_api_key: String,
+    #[arg(
+        long,
         env = "NEKOS_WRITER_BACKEND",
         value_enum,
         default_value = "antigravity"
@@ -197,6 +205,12 @@ struct Args {
     openai_api_base: String,
     #[arg(
         long,
+        env = "NEKOS_DEEPSEEK_API_BASE",
+        default_value = "https://api.deepseek.com"
+    )]
+    deepseek_api_base: String,
+    #[arg(
+        long,
         env = "NEKOS_OPENROUTER_API_BASE",
         default_value = "https://openrouter.ai/api/v1"
     )]
@@ -205,11 +219,7 @@ struct Args {
     openrouter_provider: String,
     #[arg(long, env = "NEKOS_WRITER_OPENROUTER_PROVIDER", default_value = "")]
     writer_openrouter_provider: String,
-    #[arg(
-        long,
-        env = "NEKOS_WRITER_MODEL",
-        default_value = "gemini-3.8-flash-low"
-    )]
+    #[arg(long, env = "NEKOS_WRITER_MODEL", default_value = "gemini-4-argon-low")]
     writer_model: String,
     #[arg(
         long,
@@ -468,6 +478,18 @@ async fn run_with_writer<W: WriterClient>(
             let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts));
             repl::run(&runtime, &args.character_canon, &args.player_character).await
         }
+        CorrectorBackend::Deepseek => {
+            let corrector = OpenAiCorrectorClient::new(
+                args.deepseek_api_key,
+                &args.deepseek_api_base,
+                args.corrector_model,
+                args.max_attempts,
+                args.corrector_reasoning_effort,
+            )?
+            .with_deepseek()?;
+            let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts));
+            repl::run(&runtime, &args.character_canon, &args.player_character).await
+        }
         CorrectorBackend::CodexAppServer => {
             let corrector = CodexAppServerClient::new(
                 storage.clone(),
@@ -641,6 +663,9 @@ fn validate_runtime_configuration(
     {
         require_runtime_setting("OPENAI_API_KEY", &args.openai_api_key)?;
     }
+    if matches!(args.corrector_backend, CorrectorBackend::Deepseek) {
+        require_runtime_setting("DEEPSEEK_API_KEY", &args.deepseek_api_key)?;
+    }
     let router_planner = planners
         .iter()
         .any(|(backend, _, _)| matches!(backend, PlannerBackend::Openrouter));
@@ -767,6 +792,7 @@ mod tests {
         args.background_planner_thinking_enabled = None;
         args.drama_assessment_thinking_enabled = None;
         args.openai_api_key.clear();
+        args.deepseek_api_key.clear();
         args.openrouter_api_key.clear();
         args.gemini_api_key.clear();
         args.openrouter_provider.clear();
@@ -961,6 +987,7 @@ mod tests {
         assert_eq!(args.background_planner_model, "gpt-6.1-sol");
         assert_eq!(args.background_planner_reasoning_effort, "medium");
         assert!(matches!(args.writer_backend, WriterBackend::Antigravity));
+        assert_eq!(args.writer_model, "gemini-4-argon-low");
         assert!(matches!(
             args.corrector_backend,
             CorrectorBackend::CodexAppServer

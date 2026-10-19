@@ -78,7 +78,7 @@ fn main() {
             std::process::exit(1);
         }
         let properties = &schema["properties"];
-        let result = if properties.get("narrative").is_some() {
+        let mut result = if properties.get("narrative").is_some() {
             let mut v = json!({"narrative":"fixture narrative"});
             if properties.get("options").is_some() {
                 v["options"] = json!([{"label":"Next", "input":"continue"}]);
@@ -98,6 +98,9 @@ fn main() {
         } else {
             json!({"greeting":"hello"})
         };
+        if properties.get("proposal_rejections").is_some() {
+            result["proposal_rejections"] = json!([]);
+        }
         let result = if body.contains("PROBE_EXTRA_FIELD") {
             let mut v = result;
             v["unexpected"] = json!(1);

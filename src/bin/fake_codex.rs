@@ -53,7 +53,7 @@ fn main() {
                 emit(
                     json!({"jsonrpc":"2.0","method":"future/unknown","params":{"turnId":turn_id}}),
                 );
-                let output = if params
+                let mut output = if params
                     .pointer("/outputSchema/properties/greeting")
                     .is_some()
                 {
@@ -65,6 +65,12 @@ fn main() {
                 } else {
                     json!({"requires_revision":false,"review":if injected {"injected"} else {"ok"}})
                 };
+                if params
+                    .pointer("/outputSchema/properties/proposal_rejections")
+                    .is_some()
+                {
+                    output["proposal_rejections"] = json!([]);
+                }
                 emit(
                     json!({"jsonrpc":"2.0","method":"item/completed","params":{"turnId":turn_id,"item":{"type":"agentMessage","text":output.to_string()}}}),
                 );

@@ -9,6 +9,7 @@
 //! `<dir>/variant-<variant>.history.json` replaces the committed writer history when present;
 //! `<dir>/variant-<variant>[-<fixture>].append.txt` is appended to the writer input after the drama brief;
 //! `<dir>/variant-<variant>.revise.json` ({draft_variant, repair}) revises that variant's drafts.
+//! `<dir>/variant-<variant>.options` switches the Writer to the schema with suggested options.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
     antigravity::AntigravityClient,
@@ -71,7 +72,7 @@ async fn main() -> nekos::Result<()> {
     let writer = AntigravityClient::new(
         store,
         std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
-        std::env::var("NEKOS_WRITER_MODEL").unwrap_or_else(|_| "gemini-3.8-flash-low".into()),
+        std::env::var("NEKOS_WRITER_MODEL").unwrap_or_else(|_| "gemini-4-argon-low".into()),
         std::env::var("NEKOS_WRITER_REASONING_EFFORT").unwrap_or_else(|_| "low".into()),
     )?;
     let history_file = dir.join(format!("variant-{variant}.history.json"));
@@ -92,7 +93,8 @@ async fn main() -> nekos::Result<()> {
     } else {
         prompts.writer.turn_reminder.clone()
     };
-    let options = prompts.writer.options_enabled;
+    let options =
+        prompts.writer.options_enabled || dir.join(format!("variant-{variant}.options")).exists();
     let thinking = prompts.writer.thinking_enabled;
     let mut pending = FuturesUnordered::new();
     for name in &fixtures {
@@ -264,7 +266,10 @@ async fn main() -> nekos::Result<()> {
                 )
                 .await;
                 let record = match result {
-                    Ok(Ok(o)) => serde_json::json!({"ok":true,"value":o.value}),
+                    Ok(Ok(o)) => serde_json::json!({
+                        "ok":true,"value":o.value,"usage":o.usage,
+                        "duration_ms":o.metrics.duration_ms,
+                    }),
                     Ok(Err(e)) => serde_json::json!({"ok":false,"error":e.to_string()}),
                     Err(e) => serde_json::json!({"ok":false,"error":e.to_string()}),
                 };

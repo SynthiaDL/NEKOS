@@ -155,7 +155,7 @@ fn applicable_subset_zero_weights_and_disabled_feature() {
     assert_eq!(cs.assign(&mut ss, &[], "seed"), json!([]));
 }
 #[test]
-fn persona_alone_receives_candidates_and_validates_complete_verdicts() {
+fn characterization_task_alone_receives_candidates_and_validates_complete_verdicts() {
     let cfg = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let p = planner(true);
     let tasks = p
@@ -165,13 +165,13 @@ fn persona_alone_receives_candidates_and_validates_complete_verdicts() {
         let input: Value = serde_json::from_str(&task.input.text()).unwrap();
         assert_eq!(
             input["drama"].get("characterization_candidates").is_some(),
-            task.name == "drama_persona"
+            task.name == "drama_characterizations"
         );
         assert_eq!(
             task.schema["properties"].get("characterizations").is_some(),
-            task.name == "drama_persona"
+            task.name == "drama_characterizations"
         );
-        if task.name == "drama_persona" {
+        if task.name == "drama_characterizations" {
             assert!(input.get("current_input").is_none());
             let cs = input["drama"]["characterization_candidates"]
                 .as_array()
@@ -180,7 +180,7 @@ fn persona_alone_receives_candidates_and_validates_complete_verdicts() {
             assert!(cs.iter().all(|c| c.get("weight").is_none()
                 && c.get("research").is_none()
                 && c.get("sources").is_none()));
-            let fields = json!({"metrics":null,"appearances":[],"eligibility":input["characters"].as_array().unwrap().iter().map(|a|json!({"actor":a,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"characterizations":[]});
+            let fields = json!({"characterizations":[]});
             let bg = nekos::background::BackgroundUpdate {
                 target_time: "2026-01-01T00:00:00Z".into(),
                 foreground: vec!["红豆".into(), "椰子".into()],
@@ -201,12 +201,12 @@ fn persona_alone_receives_candidates_and_validates_complete_verdicts() {
                     .collect(),
                 visible: vec![],
             };
-            p.validate_recognition_component("drama_persona", &fields, &bg)
+            p.validate_recognition_component("drama_characterizations", &fields, &bg)
                 .unwrap();
             let mut missing = fields.clone();
             missing.as_object_mut().unwrap().remove("characterizations");
             assert!(
-                p.validate_recognition_component("drama_persona", &missing, &bg)
+                p.validate_recognition_component("drama_characterizations", &missing, &bg)
                     .is_err()
             );
         }
@@ -394,7 +394,7 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     assert!(rewired);
 }
 #[test]
-fn persona_uses_recent_history_and_current_directions_instead_of_full_history() {
+fn characterization_task_uses_recent_history_and_current_directions_instead_of_full_history() {
     let mut p = planner_with_turns(true, 30);
     p.state.drama.as_mut().unwrap().directions.push(Direction {
         episode: Episode {
@@ -418,9 +418,9 @@ fn persona_uses_recent_history_and_current_directions_instead_of_full_history() 
         let input: Value = serde_json::from_str(&request.input.text()).unwrap();
         assert_eq!(
             input["drama"].get("characterization_context").is_some(),
-            request.name == "drama_persona"
+            request.name == "drama_characterizations"
         );
-        if request.name == "drama_persona" {
+        if request.name == "drama_characterizations" {
             let turns: Vec<_> = input["committed_turns"]
                 .as_array()
                 .unwrap()

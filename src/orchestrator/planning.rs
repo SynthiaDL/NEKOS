@@ -33,12 +33,18 @@ impl PlanningPipeline<'_> {
                 .expect("activity coupling requires event designer client")
         } else if request.name == "background_update" {
             self.background_planner.or(self.planner).unwrap()
-        } else if request.name == "drama_persona" {
+        } else if matches!(
+            request.name.as_str(),
+            "drama_persona" | "drama_metrics" | "drama_characterizations"
+        ) {
             self.persona
                 .or(self.drama_assessment)
                 .or(self.planner)
                 .unwrap()
-        } else if request.name == "drama_events" {
+        } else if matches!(
+            request.name.as_str(),
+            "drama_events" | "drama_opening_review"
+        ) {
             self.drama_assessment.or(self.planner).unwrap()
         } else {
             self.planner.unwrap()
@@ -113,6 +119,12 @@ impl PlanningPipeline<'_> {
         } else {
             vec![]
         };
+        // Keep the committed-context template, but defer applicability until the
+        // actual actor/facet/counterpart draw is known.
+        let characterization_request = recognition_requests
+            .iter()
+            .position(|r| r.name == "drama_characterizations")
+            .map(|i| recognition_requests.remove(i));
         if let Some(request) = planner.coupling_request()? {
             if self.event_designer.is_none() {
                 return Err(Error::InvalidPromptConfig(
@@ -148,7 +160,8 @@ impl PlanningPipeline<'_> {
                 return Err(error);
             }
         };
-        let mut merged = serde_json::json!({});
+        // No metric call is needed before the comparison window is ready.
+        let mut merged = serde_json::json!({"metrics":null});
         let mut first_error = None;
         // Record every successful sibling even if another task fails. Each
         // correction request contains only the rejected component's contract.
@@ -203,6 +216,47 @@ impl PlanningPipeline<'_> {
             drama,
             appearances,
         })?;
+        if let Some(mut request) = characterization_request {
+            let mut payload: serde_json::Value = serde_json::from_str(&request.input.text())?;
+            let selections = planner.drawn_characterization_selections();
+            payload["drama"]["characterization_candidates"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|c| {
+                    selections.iter().any(|s| {
+                        c["actor"] == s.actor
+                            && c["facet_id"] == s.facet.id
+                            && c["counterpart"].as_str() == s.realization.counterpart.as_deref()
+                    })
+                });
+            let ids: Vec<String> = payload["drama"]["characterization_candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["id"].as_str().unwrap().to_owned())
+                .collect();
+            if !ids.is_empty() {
+                request.input = serde_json::to_string(&payload)?.into();
+                attach_logical_context(
+                    &mut request,
+                    context,
+                    &logical_attempt_id,
+                    &logical_request_id,
+                );
+                let raw = self.start_planner_component(&request).await?;
+                let result: serde_json::Value = self.finish_planner_component(request, raw, trace, |value: &serde_json::Value| {
+                    let verdicts: Vec<String> = serde_json::from_value(value["characterizations"].clone())?;
+                    let mut seen = std::collections::BTreeSet::new();
+                    if verdicts.iter().any(|id| !ids.contains(id) || !seen.insert(id)) {
+                        return Err(Error::InvalidModelOutput("characterization verdicts must be unique IDs from the drawn candidate pool".into()));
+                    }
+                    Ok(())
+                }).await?;
+                planner.apply_draw_characterizations(&serde_json::from_value::<Vec<String>>(
+                    result["characterizations"].clone(),
+                )?)?;
+            }
+        }
         self.design_creative(&mut planner, context, input, trace)
             .await?;
         trace
@@ -462,6 +516,7 @@ impl PlanningPipeline<'_> {
             "current_time":planner.state.through_time,"foreground":foreground,"visible_changes":visible_changes,
             "player_character":context.session.player_character,"current_input":input,
             "committed_turns":context.transcript.iter().skip(context.transcript.len().saturating_sub(config.intervention.window)).map(|t| serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>(),"recent_events":state.creative.recent(dc.recent_events),
+            "proposal_rejections":crate::proposal_feedback::feedback_input(&state.creative.proposal_rejections),
             "candidate_count":dc.candidate_count,"protected_actors":state.protected_actors,"topology_adjustments":state.topology.adjustments,"omitted_actors":state.topology.omitted()});
         let make_request = |phase: &str,
                             extra: serde_json::Value,
@@ -590,15 +645,19 @@ impl PlanningPipeline<'_> {
             request.input = serde_json::to_string(&value)?.into();
         }
         let mut opening_trace = Vec::new();
-        let opening_task =
-            self.creative_call::<Openings>(request, dc.timeout_seconds, &mut opening_trace, |p| {
+        let opening_task = self.creative_call::<Openings>(
+            request.clone(),
+            dc.timeout_seconds,
+            &mut opening_trace,
+            |p| {
                 if !p.candidates.is_empty() && p.candidates.len() != dc.candidate_count {
                     return Err(Error::InvalidModelOutput(
                         "return configured candidate count or an empty list".into(),
                     ));
                 }
                 Ok(())
-            });
+            },
+        );
         let (setups, openings) = tokio::join!(setup_task, opening_task);
         self.record_creative_trace(setup_trace, trace).await?;
         self.record_creative_trace(opening_trace, trace).await?;
@@ -623,7 +682,7 @@ impl PlanningPipeline<'_> {
                     && counterparts.iter().all(|a| p.actors.contains(a))
             })
             .collect();
-        let chosen = if valid.is_empty() {
+        let mut chosen = if valid.is_empty() {
             state.creative.opening_trace = Some(
                 serde_json::json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate; allocation not consumed"}),
             );
@@ -635,6 +694,24 @@ impl PlanningPipeline<'_> {
             );
             Some(valid[i].1.clone())
         };
+        if phase == "opening"
+            && dc.opening_review_enabled
+            && let Some(opening) = chosen.take()
+        {
+            chosen = Some(
+                self.review_opening(
+                    request,
+                    opening,
+                    dc,
+                    context,
+                    trace,
+                    &opening_foreground,
+                    &required,
+                    &counterparts,
+                )
+                .await?,
+            );
+        }
         if let Some(hook) = ready {
             if chosen.is_some() {
                 state.creative.selected_payoff = Some(hook.id);
@@ -644,6 +721,99 @@ impl PlanningPipeline<'_> {
             state.accept_opening(chosen, config, turn);
         }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn review_opening(
+        &self,
+        opening_request: crate::llm::StructuredRequest,
+        opening: crate::drama_events::Opening,
+        config: &crate::drama_events::DesignerConfig,
+        context: &ContextDraft,
+        trace: &mut AttemptTrace<'_>,
+        foreground: &[String],
+        required: &[String],
+        counterparts: &[String],
+    ) -> Result<crate::drama_events::Opening> {
+        use crate::drama_events::{OpeningReview, Openings};
+        let mut input: serde_json::Value = serde_json::from_str(&opening_request.input.text())?;
+        input["selected_opening"] = serde_json::to_value(&opening)?;
+        let mut request = opening_request.clone();
+        request.name = "drama_opening_review".into();
+        request.instructions = render_player_character(
+            &config.opening_review_instructions,
+            &context.session.player_character,
+        );
+        request.schema = serde_json::to_value(schemars::schema_for!(OpeningReview))?;
+        request.input = serde_json::to_string(&input)?.into();
+        attach_logical_context(
+            &mut request,
+            context,
+            trace.attempt_id(),
+            trace.request_id(),
+        );
+        let diagnosis = tokio::time::timeout(
+            std::time::Duration::from_secs(config.timeout_seconds),
+            async {
+                let raw = self.start_planner_component(&request).await?;
+                self.finish_planner_component::<OpeningReview>(
+                    request,
+                    raw,
+                    trace,
+                    OpeningReview::validate,
+                )
+                .await
+            },
+        )
+        .await
+        .map_err(|_| Error::RequestTimeout("drama_opening_review timed out".into()))??;
+        if !diagnosis.requires_revision {
+            return Ok(opening);
+        }
+        input["diagnosis"] = serde_json::to_value(&diagnosis)?;
+        input["phase"] = "revision".into();
+        input["candidate_count"] = 1.into();
+        let mut revision = opening_request;
+        revision.name = "drama_opening_revision".into();
+        revision.instructions.push_str("\n\n");
+        revision.instructions.push_str(&render_player_character(
+            &config.opening_revision_instructions,
+            &context.session.player_character,
+        ));
+        revision.input = serde_json::to_string(&input)?.into();
+        attach_logical_context(
+            &mut revision,
+            context,
+            trace.attempt_id(),
+            trace.request_id(),
+        );
+        let mut outputs = Vec::new();
+        let revised = self
+            .creative_call::<Openings>(revision, config.timeout_seconds, &mut outputs, |p| {
+                let Some(candidate) = p.candidates.first().filter(|_| p.candidates.len() == 1)
+                else {
+                    return Err(Error::InvalidModelOutput(
+                        "opening revision must return exactly one candidate".into(),
+                    ));
+                };
+                let same_members = |a: &[String], b: &[String]| {
+                    a.iter().collect::<std::collections::BTreeSet<_>>()
+                        == b.iter().collect::<std::collections::BTreeSet<_>>()
+                };
+                if !candidate.validate(foreground, required)
+                    || !counterparts.iter().all(|a| candidate.actors.contains(a))
+                    || !same_members(&candidate.actors, &opening.actors)
+                    || !same_members(&candidate.selection_actors, &opening.selection_actors)
+                {
+                    return Err(Error::InvalidModelOutput(
+                        "opening revision must preserve selected casting and eligibility".into(),
+                    ));
+                }
+                Ok(())
+            })
+            .await;
+        self.record_creative_trace(outputs, trace).await?;
+        Ok(revised?.candidates.remove(0))
     }
 }
 
