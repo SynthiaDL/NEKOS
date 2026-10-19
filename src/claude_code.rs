@@ -11,7 +11,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    fmt::Write as _,
     future::Future,
     path::{Path, PathBuf},
     process::Stdio,
@@ -19,7 +18,7 @@ use std::{
 };
 use tokio::{
     io::Lines,
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::Mutex,
 };
@@ -49,7 +48,7 @@ pub struct ClaudeTransport {
     effort: String,
     root: PathBuf,
     structured_cwd: PathBuf,
-    workers: std::sync::Arc<Mutex<HashMap<PathBuf, std::sync::Arc<Mutex<Option<Worker>>>>>>,
+    workers: crate::cli_transport::Workers<Worker>,
     rotation_input_limit: u64,
     authenticated: std::sync::Arc<tokio::sync::OnceCell<()>>,
 }
@@ -69,46 +68,25 @@ struct Worker {
     system_file: PathBuf,
 }
 
-fn writer_history_text(history: &[ModelContent], start: usize) -> Result<String> {
-    let mut body = String::new();
-    for (index, message) in history.iter().enumerate().skip(start) {
-        let texts: Vec<_> = message
-            .parts
-            .iter()
-            .filter_map(|p| p.get("text").and_then(Value::as_str))
-            .collect();
-        if texts.len() != message.parts.len() {
-            return Err(Error::InvalidModelOutput(
-                "Claude Code Writer only supports text history".into(),
-            ));
-        }
-        let _ = writeln!(
-            body,
-            "[NEKOS_HISTORY role={}]\n[NEKOS_HISTORY_INDEX={index}]\n{}",
-            message.role,
-            texts.join("\n")
-        );
+impl crate::cli_transport::ConversationWorker for Worker {
+    fn conversation_id(&self) -> &str {
+        &self.conversation_id
     }
-    Ok(body)
 }
-
 fn writer_sync_input(
     history: &[ModelContent],
     previous: &[ModelContent],
     input: &str,
 ) -> Result<String> {
-    let retained = history
-        .iter()
-        .zip(previous)
-        .take_while(|(a, b)| a == b)
-        .count();
-    Ok(format!(
-        "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={} append_messages={}]\n{}[NEKOS_CURRENT_INPUT]\n{input}",
-        previous.len() - retained,
-        history.len() - retained,
-        writer_history_text(history, retained)?
-    ))
+    crate::cli_transport::writer_sync_input(history, previous, input, "Claude Code")
 }
+fn validate_effort(effort: &str) -> Result<()> {
+    crate::cli_transport::validate_effort(effort, "Claude Code")
+}
+fn validate_schema(value: &Value, schema: &Value) -> Result<()> {
+    crate::cli_transport::validate_schema(value, schema, "Claude Code")
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
         self.diagnostics.abort();
@@ -146,16 +124,6 @@ fn parse_usage(v: &Value) -> Usage {
         },
         reasoning_tokens: reasoning,
         total_tokens: input.saturating_add(output),
-    }
-}
-
-fn validate_effort(effort: &str) -> Result<()> {
-    if matches!(effort, "low" | "medium" | "high" | "xhigh" | "max") {
-        Ok(())
-    } else {
-        Err(Error::InvalidCallOptions(format!(
-            "unsupported Claude Code effort {effort:?}"
-        )))
     }
 }
 
@@ -625,11 +593,6 @@ impl StructuredClient for ClaudeTransport {
     }
 }
 
-fn validate_schema(value: &Value, schema: &Value) -> Result<()> {
-    jsonschema::validate(schema, value)
-        .map_err(|e| Error::InvalidModelOutput(format!("Claude Code schema mismatch: {e}")))
-}
-
 struct Generated<T> {
     output: ModelOutput<T>,
     conversation_id: String,
@@ -668,64 +631,26 @@ impl crate::inference::Backend for ClaudeTransport {
         messages: &'a [ModelContent],
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
-            request.options.validate()?;
-            for (bad, field) in [
-                (
-                    request.options.max_output_tokens.is_some(),
-                    "max_output_tokens",
-                ),
-                (request.options.cache_key.is_some(), "cache_key"),
-                (
-                    request.options.thinking_enabled == Some(false),
-                    "thinking_enabled=false",
-                ),
-            ] {
-                if bad {
-                    return Err(crate::llm::CallOptions::unsupported(BACKEND, field));
-                }
-            }
-            let effort = request
-                .options
-                .reasoning_effort
-                .as_deref()
-                .unwrap_or(&self.effort);
-            validate_effort(effort)?;
-            let history =
-                (context.kind == crate::inference::ContextKind::History).then_some(messages);
-            let mut wire_context = context.clone();
-            let fixed = if context.kind == crate::inference::ContextKind::Snapshot {
-                wire_context.fixed.clear();
-                format!(
-                    "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n{}",
-                    serde_json::to_string(&context.fixed)?
-                )
-            } else {
-                String::new()
-            };
-            let instructions = format!(
-                "{}\n\n{}\n\n{}{}",
-                request.instructions,
-                request.developer_instructions,
-                if history.is_some() {
-                    WRITER_CONTINUATION_PROTOCOL
-                } else {
-                    "Each request is independent. Only its supplied authority and context are valid; old native-session requests and results must not supply facts."
-                },
-                fixed
-            );
-            let key = crate::llm::configuration_fingerprint(&json!([
-                StructuredClient::cache_identity(self),
-                context
-                    .authority
-                    .as_ref()
-                    .map(|a| (&a.session_id, &a.lane, a.context_revision)),
-                context.kind,
-                context.fixed,
-                request.name,
+            let crate::cli_transport::PreparedCall {
+                effort,
+                history,
                 instructions,
-                request.schema,
-                effort
-            ]));
+                key,
+                schema,
+                wire_input,
+            } = crate::cli_transport::prepare_call(
+                request,
+                context,
+                messages,
+                StructuredClient::cache_identity(self).as_deref(),
+                &crate::cli_transport::CallProfile {
+                    backend: BACKEND,
+                    display_name: "Claude Code",
+                    default_effort: &self.effort,
+                    writer_protocol: WRITER_CONTINUATION_PROTOCOL,
+                    fixed_reference: crate::cli_transport::FixedReference::System,
+                },
+            )?;
             let cwd = if context.authority.is_some()
                 && (handle.is_some() || context.kind == crate::inference::ContextKind::History)
             {
@@ -736,47 +661,19 @@ impl crate::inference::Backend for ClaudeTransport {
             };
             // Locate an existing live worker by its native handle, independent of context contents.
             let cwd = if let Some(id) = handle {
-                let workers = self
-                    .workers
-                    .lock()
+                crate::cli_transport::conversation_path(&self.workers, id)
                     .await
-                    .iter()
-                    .map(|(p, s)| (p.clone(), s.clone()))
-                    .collect::<Vec<_>>();
-                let mut found = None;
-                for (path, slot) in workers.iter() {
-                    if slot
-                        .lock()
-                        .await
-                        .as_ref()
-                        .is_some_and(|w| w.conversation_id == id)
-                    {
-                        found = Some(path.clone());
-                        break;
-                    }
-                }
-                found.unwrap_or(cwd)
+                    .unwrap_or(cwd)
             } else {
                 cwd
             };
-            let mut schema = request.schema.clone();
-            crate::model_client::normalize_strict_schema_for_provider(&mut schema);
-            struct Bridge<'a>(&'a dyn crate::inference::SessionEvents);
-            impl crate::conversation::ConversationHooks for Bridge<'_> {
-                async fn initialized(&self, id: &str) -> Result<()> {
-                    self.0.initialized(id).await
-                }
-                async fn failed(&self) -> Result<()> {
-                    Ok(())
-                }
-            }
-            let bridge = Bridge(events);
+            let bridge = crate::cli_transport::EventBridge(events);
             let result = tokio::time::timeout(
                 CALL_TIMEOUT,
                 self.generate::<Value, _>(
                     &cwd,
                     &instructions,
-                    &wire_context.wire_input(),
+                    &wire_input,
                     schema,
                     handle,
                     Some(&bridge),
@@ -797,29 +694,7 @@ impl crate::inference::Backend for ClaudeTransport {
     }
     fn close<'a>(&'a self, handle: &'a str) -> crate::inference::BackendFuture<'a, ()> {
         Box::pin(async move {
-            let workers = self
-                .workers
-                .lock()
-                .await
-                .iter()
-                .map(|(p, s)| (p.clone(), s.clone()))
-                .collect::<Vec<_>>();
-            let mut path = None;
-            for (p, slot) in workers.iter() {
-                if slot
-                    .lock()
-                    .await
-                    .as_ref()
-                    .is_some_and(|w| w.conversation_id == handle)
-                {
-                    path = Some(p.clone());
-                    break;
-                }
-            }
-            if let Some(p) = path {
-                self.workers.lock().await.remove(&p);
-                let _ = std::fs::remove_dir_all(p);
-            }
+            crate::cli_transport::close_conversation(&self.workers, handle).await;
             Ok(())
         })
     }
@@ -835,10 +710,5 @@ fn missing_conversation(message: &str) -> bool {
 
 async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
     let message = json!({"type":"user","message":{"role":"user","content":input}});
-    stdin
-        .write_all(serde_json::to_string(&message)?.as_bytes())
-        .await?;
-    stdin.write_all(b"\n").await?;
-    stdin.flush().await?;
-    Ok(())
+    crate::cli_transport::send_input(stdin, message).await
 }

@@ -103,15 +103,30 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
         ..Default::default()
     };
     let (writer, authority) = render_inputs(
-        "\n{\"drama_directions\":null}\nclock",
-        &format!("\n{}\nclock", json!(world)),
+        Some(
+            &nekos::model_input::WorldInputs::from_background(
+                nekos::background::BackgroundUpdate {
+                    target_time: "clock".into(),
+                    foreground: vec![],
+                    updates: vec![],
+                    visible: vec![],
+                },
+            )
+            .with_timing("previous", "clock"),
+        ),
         Some(&world),
         &catalog(&before, 3),
         &records,
         3,
     )
     .unwrap();
-    let view: serde_json::Value = serde_json::from_str(authority.lines().nth(1).unwrap()).unwrap();
+    let view: serde_json::Value = serde_json::from_str(
+        authority
+            .lines()
+            .find(|line| line.starts_with('{'))
+            .unwrap(),
+    )
+    .unwrap();
     assert!(view["drama"]["creative"]["hooks"][0]["proposal"]["future_direction"].is_null());
     assert!(!writer.contains("红豆如何认错"));
     assert!(writer.contains("clock"));
@@ -233,7 +248,7 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
         drama: Some(s),
         ..Default::default()
     };
-    let (writer, _) = render_inputs("", "", Some(&world), &next, &records, 4).unwrap();
+    let (writer, _) = render_inputs(None, Some(&world), &next, &records, 4).unwrap();
     assert!(writer.contains("现在想怎么改配方"));
     assert!(writer.contains("批准记录与她的抱怨并不矛盾"));
     assert!(!writer.contains("\"rejected\":true"));

@@ -46,12 +46,12 @@ pub const INSTRUCTIONS: &str = "\n提案否决反馈：proposal_catalog 提供�
 pub fn catalog(state: &InterventionState, turn: usize) -> Vec<Proposal> {
     let mut out = Vec::new();
     for d in state.directions() {
-        if let Some(opening) = d.brief().get("opening").filter(|v| !v.is_null()) {
+        if let Some(opening) = d.projection().opening {
             out.push(Proposal {
                 reference: format!("opening:{}:turn-{turn}", d.episode.id),
                 kind: ProposalKind::Opening,
                 owner_id: d.episode.id.clone(),
-                content: opening.clone(),
+                content: json!(opening),
             });
         }
     }
@@ -171,39 +171,7 @@ impl crate::drama_events::CreativeState {
 
 /// Remove only creative instructions. Events, established setup details and evidence survive.
 pub fn apply(state: &mut InterventionState, records: &[RejectionRecord]) {
-    for r in records {
-        if let Some(old) = state.creative.proposal_rejections.iter_mut().find(|old| {
-            old.turn == r.turn
-                && old.rejection.proposal_ref == r.rejection.proposal_ref
-                && old.rejection.scope == r.rejection.scope
-                && old.rejection.faulty_premise == r.rejection.faulty_premise
-        }) {
-            *old = r.clone();
-        } else {
-            state.creative.proposal_rejections.push(r.clone());
-        }
-        match r.original.kind {
-            ProposalKind::Opening => {
-                if r.rejection.scope == RejectionScope::FuturePlan {
-                    state
-                        .directions
-                        .retain(|d| d.episode.id != r.original.owner_id);
-                } else {
-                    for d in &mut state.directions {
-                        if d.episode.id == r.original.owner_id {
-                            d.opening = None;
-                        }
-                    }
-                }
-            }
-            ProposalKind::Setup | ProposalKind::Payoff => {
-                if state.creative.selected_payoff.as_deref() == Some(&r.original.owner_id) {
-                    state.creative.selected_payoff = None;
-                    state.creative.payoff_opening = None;
-                }
-            }
-        }
-    }
+    state.reject_proposals(records);
 }
 
 /// Do not re-present archived rejected content as live instructions in model inputs.
@@ -233,18 +201,14 @@ pub fn feedback_input(records: &[RejectionRecord]) -> Value {
     value
 }
 
-/// Update the single-line JSON payloads while retaining timing contracts and prose.
+/// Render from structured planning data after applying feedback, never by parsing prompt text.
 pub fn render_inputs(
-    writer: &str,
-    authority: &str,
+    inputs: Option<&crate::model_input::WorldInputs>,
     snapshot: Option<&crate::world::WorldState>,
     proposals: &[Proposal],
     records: &[RejectionRecord],
     turn: usize,
 ) -> Result<(String, String)> {
-    let brief = snapshot
-        .and_then(|s| s.drama.as_ref())
-        .map(|s| s.writer_brief(turn));
     let mut state = json!(snapshot);
     sanitize_metadata(&mut state);
     if let Some(hooks) = state
@@ -262,22 +226,12 @@ pub fn render_inputs(
             }
         }
     }
-    let rewrite = |input: &str, authoritative: bool| -> Result<String> {
-        let mut lines = Vec::new();
-        for line in input.split('\n') {
-            if let Ok(mut value) = serde_json::from_str::<Value>(line) {
-                if authoritative && value.get("background").is_some() {
-                    value = state.clone();
-                } else if value.get("drama_directions").is_some() {
-                    value["drama_directions"] = json!(brief);
-                }
-                sanitize_metadata(&mut value);
-                lines.push(serde_json::to_string(&value)?);
-            } else {
-                lines.push(line.to_owned());
-            }
-        }
-        Ok(lines.join("\n"))
+    let (writer, authority) = match inputs {
+        Some(inputs) => (
+            inputs.writer_input(snapshot, turn)?,
+            inputs.authority_input(&state)?,
+        ),
+        None => (String::new(), String::new()),
     };
     let mut active_catalog = json!(proposals);
     for proposal in active_catalog.as_array_mut().unwrap() {
@@ -293,10 +247,7 @@ pub fn render_inputs(
         "\n\n## 创作提案审查引用与否决反馈\n{}\n被否决的是创作指令及错误前提，不撤销已发生事实。不得为兑现提案恢复错误前提；允许保留相容内容。",
         json!({"proposal_catalog":active_catalog,"proposal_rejections":feedback_input(records)})
     );
-    Ok((
-        rewrite(writer, false)? + &metadata,
-        rewrite(authority, true)? + &metadata,
-    ))
+    Ok((writer + &metadata, authority + &metadata))
 }
 
 pub fn hook_projection(hook: &crate::drama_events::Hook, blocked: bool) -> Value {

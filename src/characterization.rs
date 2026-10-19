@@ -83,9 +83,18 @@ impl Config {
         verdicts: &[String],
         seed: &str,
     ) -> serde_json::Value {
+        serde_json::json!(self.assign_traced(selections, verdicts, seed))
+    }
+
+    pub(crate) fn assign_traced(
+        &self,
+        selections: &mut [Selection],
+        verdicts: &[String],
+        seed: &str,
+    ) -> Vec<DrawTrace> {
         let mut trace = Vec::new();
         if !self.enabled {
-            return serde_json::json!(trace);
+            return trace;
         }
         for s in selections {
             let mut pool: Vec<_> = self
@@ -109,17 +118,46 @@ impl Config {
                     &pool.iter().map(|c| u64::from(c.weight)).collect::<Vec<_>>(),
                 );
                 let c = pool[index];
-                trace.push(serde_json::json!({"actor":s.actor,"facet_id":s.facet.id,"counterpart":s.realization.counterpart,"candidates":pool.iter().map(|c| &c.id).collect::<Vec<_>>(),"weights":pool.iter().map(|c|c.weight).collect::<Vec<_>>(),"roll":roll,"chosen":c.id}));
+                trace.push(DrawTrace {
+                    actor: s.actor.clone(),
+                    facet_id: s.facet.id.clone(),
+                    counterpart: s.realization.counterpart.clone(),
+                    candidates: pool.iter().map(|c| c.id.clone()).collect(),
+                    weights: Some(pool.iter().map(|c| c.weight).collect()),
+                    roll: Some(roll),
+                    chosen: Some(c.id.clone()),
+                });
                 Some(Chosen {
                     id: c.id.clone(),
                     characterization: c.characterization.clone(),
                 })
             };
             if chosen.is_none() {
-                trace.push(serde_json::json!({"actor":s.actor,"facet_id":s.facet.id,"counterpart":s.realization.counterpart,"candidates":[],"chosen":null}));
+                trace.push(DrawTrace {
+                    actor: s.actor.clone(),
+                    facet_id: s.facet.id.clone(),
+                    counterpart: s.realization.counterpart.clone(),
+                    candidates: vec![],
+                    weights: None,
+                    roll: None,
+                    chosen: None,
+                });
             }
             s.characterization = chosen;
         }
-        serde_json::json!(trace)
+        trace
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct DrawTrace {
+    pub actor: String,
+    pub facet_id: String,
+    pub counterpart: Option<String>,
+    pub candidates: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weights: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roll: Option<u64>,
+    pub chosen: Option<String>,
 }

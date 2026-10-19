@@ -268,23 +268,17 @@ impl PlanningPipeline<'_> {
                 ModelMetrics::default(),
             )
             .await?;
-        let mut writer = planner.writer_input()?;
-        let mut authority = planner.authoritative_input()?;
         let start = planner
             .state
             .through_time
             .as_deref()
             .ok_or_else(|| Error::InvalidModelOutput("planner omitted settled time".into()))?;
-        let clock = format!(
-            "\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。",
-            context.current_time, start, start
-        );
-        writer.push_str(&clock);
-        authority.push_str(&clock);
+        let inputs = planner
+            .world_inputs()?
+            .with_timing(&context.current_time, start);
         Ok(PlannedWorld {
             snapshot: Some(planner.state),
-            writer_input: writer,
-            authoritative_input: authority,
+            inputs: Some(inputs),
         })
     }
 
@@ -614,7 +608,12 @@ impl PlanningPipeline<'_> {
                 .filter(|s| s.realization.required)
                 .filter_map(|s| s.realization.counterpart.clone())
                 .collect();
-            ("opening", p.direction.brief(), required, counterparts)
+            (
+                "opening",
+                serde_json::to_value(p.direction.projection())?,
+                required,
+                counterparts,
+            )
         } else {
             let setups = setup_task.await;
             self.record_creative_trace(setup_trace, trace).await?;

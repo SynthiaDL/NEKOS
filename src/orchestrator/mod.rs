@@ -23,8 +23,7 @@ use uuid::Uuid;
 #[derive(Default)]
 struct PlannedWorld {
     snapshot: Option<crate::world::WorldState>,
-    writer_input: String,
-    authoritative_input: String,
+    inputs: Option<crate::model_input::WorldInputs>,
 }
 
 pub struct Orchestrator<W, C> {

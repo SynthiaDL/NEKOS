@@ -102,6 +102,34 @@ impl Storage {
         Ok(())
     }
 
+    /// Fetch only component-selected native responses in one connection task.
+    pub(crate) async fn writer_responses(
+        &self,
+        turn_ids: Vec<String>,
+        model: &str,
+    ) -> Result<std::collections::BTreeMap<String, ModelContent>> {
+        if turn_ids.is_empty() {
+            return Ok(std::collections::BTreeMap::default());
+        }
+        let model = model.to_owned();
+        let rows = self.connection.call(move |db| {
+            let mut rows = Vec::new();
+            // Stay below SQLite's variable limit even for very long histories.
+            for chunk in turn_ids.chunks(500) {
+                let placeholders = std::iter::repeat_n("?", chunk.len()).collect::<Vec<_>>().join(",");
+                let sql = format!("SELECT turn_id, content_json FROM writer_responses WHERE model = ? AND turn_id IN ({placeholders})");
+                let mut statement = db.prepare(&sql)?;
+                let parameters = std::iter::once(&model).chain(chunk.iter());
+                let selected = statement.query_map(rusqlite::params_from_iter(parameters), |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+                rows.extend(selected.collect::<std::result::Result<Vec<_>, _>>()?);
+            }
+            Ok(rows)
+        }).await?;
+        rows.into_iter()
+            .map(|(id, raw)| Ok((id, serde_json::from_str(&raw)?)))
+            .collect()
+    }
+
     pub async fn writer_response(
         &self,
         turn_id: &str,
@@ -164,5 +192,50 @@ impl Storage {
             Ok(serde_json::from_str(&output)?)
         })
         .transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn batch_responses_filter_selected_turns_and_models_across_chunks() {
+        let storage = Storage {
+            connection: tokio_rusqlite::Connection::open_in_memory().await.unwrap(),
+        };
+        storage.connection.call(|db| -> rusqlite::Result<()> {
+            db.execute_batch("CREATE TABLE writer_responses(turn_id TEXT PRIMARY KEY, model TEXT NOT NULL, content_json TEXT NOT NULL)")?;
+            let tx = db.transaction()?;
+            for index in 0..505 {
+                let response = ModelContent::model_text(format!("response-{index}"));
+                tx.execute("INSERT INTO writer_responses VALUES (?1, ?2, ?3)", rusqlite::params![
+                    index.to_string(), if index == 0 { "other-model" } else { "selected-model" },
+                    serde_json::to_string(&response).unwrap(),
+                ])?;
+            }
+            // Unselected responses must never be read or decoded, even for the same model.
+            tx.execute("INSERT INTO writer_responses VALUES ('other-branch', 'selected-model', 'invalid-json')", [])?;
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+        let mut selected: Vec<_> = (0..505).rev().map(|index| index.to_string()).collect();
+        selected.push("missing-response".into());
+        let responses = storage
+            .writer_responses(selected, "selected-model")
+            .await
+            .unwrap();
+        assert_eq!(responses.len(), 504);
+        assert!(!responses.contains_key("0"));
+        assert!(!responses.contains_key("other-branch"));
+        assert!(!responses.contains_key("missing-response"));
+        assert_eq!(responses["504"], ModelContent::model_text("response-504"));
+        assert!(
+            storage
+                .writer_responses(vec![], "selected-model")
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

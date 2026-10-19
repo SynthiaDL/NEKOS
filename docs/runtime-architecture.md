@@ -24,6 +24,32 @@ Parallel calls still return through their existing collection paths before recor
 
 `nekos::storage::Storage` remains the public persistence facade, sharing the original `tokio_rusqlite::Connection` across clones. Its implementation lives in `src/storage/`: `sessions` owns scenes, configuration and forks; `history` owns branch/context/world reads; `commit` owns the complete atomic turn transaction; `attempts` owns generation diagnostics; `cache` owns Writer/preparation persistence; `backend` owns generic backend sessions and explicit prefix caches; `corrector` retains legacy diagnostic record access; and `migrations` owns the existing schema/data initialization sequence. Row conversions stay with their owning module. Cross-module helpers have internal visibility, and the connection is not exposed.
 
+The review facade delegates to `review/draft.rs`, `review/audit.rs`,
+`review/revision.rs` and `review/verification.rs`. `ReviewTurn` holds the selected
+committed context and authority; `ReviewFeedback` owns tentative proposal changes;
+`RevisionState` holds the current candidate and the original/current hard and soft
+repair requirements. Stages exchange these values directly. Successful parallel
+balance recognition is recorded even when the Writer or a specialist audit fails.
+Writer history fetches the selected native responses in batches, then restores the
+transcript order and strips previous-attempt signatures as before.
+
+Planning passes `WorldInputs` (background endpoint and timing data) to review.
+Proposal feedback updates tentative state before Writer and Corrector views are
+rendered; no workflow reparses rendered prompt lines to find JSON payloads.
+
+`drama.rs` retains the public domain types and compatibility facades. Its state
+operations live in `drama/validate.rs`, `casting.rs`, `lifecycle.rs`, `schedule.rs`,
+`advance.rs` and `brief.rs`. Production advancement uses `AdvanceCtx` and a checked
+assessment before mutating a cloned state. A failed transition still leaves its
+caller unchanged. Draw traces and model-facing briefs are built from typed values;
+the stored diagnostic JSON and public JSON brief methods retain their existing
+format. Existing v16 defaults and two-slot normalization remain supported.
+
+`cli_transport.rs` shares text-history synchronization, call preparation, option
+validation, session lookup/closure and streaming input writes between Claude Code
+and Antigravity. Each transport still owns process startup, cancellation cleanup,
+provider events, completion checks, usage interpretation and rotation policy.
+
 Logical context/session separation adds `backend_conversations` and `backend_prefix_caches` through `inference-separation-v1`. Existing scene, story, native visible responses, branches and v16 world snapshots remain intact. Old Corrector handles are marked inactive/stale once and retained diagnostically; legacy Writer caches are never consulted by the new cache protocol. Preparation cache format changes to `nekos-preparation-v3-logical-context`, preventing reuse of earlier protocol artifacts.
 
 The experimental `[drama_designer.intervention.activity_coupling]` gate is enabled in `prompts.toml`. `activity_coupling` runs concurrently with background authorship and the enabled recognition components, using the Event Designer client (Gemini by default), before local casting. It sees the current player input and the last intervention window of committed turns, returning only `current_step` and `strong_coupling`. Its independent schema, prompt (`coupling_instructions_file`), repair/cache identity, usage and stage metadata follow the planner component workflow. A failed decision does not commit state; the decision is recomputed on each turn rather than treating an entire activity as permanently coupled.
@@ -56,7 +82,7 @@ The monitor adds data to the existing audit input, not another model call. Class
 
 `ModelOutput<T>` contains value, usage, metrics and unit context. Writer's typed context carries opaque `ModelContent`; Corrector returns business results without native conversation receipts. Native messages retain `role`, `parts`, signatures and other provider fields within an attempt. Previously committed messages lose only thought signatures.
 
-`src/role_client.rs` selects schemas, specializes audit lanes, decodes results and owns the independent voice-window exception. `orchestrator/review.rs` selects full or sliding audit history and candidate draft; `writer_context.rs` always rebuilds the full Writer history. Components pass `LogicalContext`, never a native thread ID, cache object name or cache anchor. Unscoped convenience methods accept ordinary context only and execute cold; production supplies scope metadata.
+`src/role_client.rs` selects schemas, specializes audit lanes, decodes results and owns the independent voice-window exception. `orchestrator/review/` selects full or sliding audit history and candidate draft; `writer_context.rs` always rebuilds the full Writer history. Components pass `LogicalContext`, never a native thread ID, cache object name or cache anchor. Unscoped convenience methods accept ordinary context only and execute cold; production supplies scope metadata.
 
 `src/inference.rs` owns execution and physical-session policy. `LogicalContext` separates fixed reference data, component-selected history and current input, with the actual business session, lane, context revision, parent commit, request and attempt. Component-selected JSON projections preserve the full canonical request in `StructuredRequest.input` for preparation/replay, while rendering fixed fields before selected history and dynamic data. Rebinding a repair preserves every field and rejects changed fixed/history data unless the component rebuilds its context. Backends cannot fetch or widen a story window.
 

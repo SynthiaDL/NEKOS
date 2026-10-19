@@ -4376,3 +4376,125 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
         assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
     }
 }
+
+#[derive(Clone, Default)]
+struct FailingBalanceAudits(BalanceCorrector);
+impl CorrectorClient for FailingBalanceAudits {
+    fn model_name(&self) -> &'static str {
+        "failing-balance-audits"
+    }
+    async fn audit_scoped(
+        &self,
+        scope: CorrectorScope,
+        instructions: &str,
+        question: &str,
+        shared: &str,
+        input: &str,
+    ) -> Result<CorrectorOutput<AuditResult>> {
+        if scope.lane == "audit:balance" {
+            self.0
+                .audit_scoped(scope, instructions, question, shared, input)
+                .await
+        } else {
+            Err(Error::InvalidModelOutput("specialist failed".into()))
+        }
+    }
+    async fn verify_scoped(
+        &self,
+        scope: CorrectorScope,
+        instructions: &str,
+        question: &str,
+        shared: &str,
+        input: &str,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        self.0
+            .verify_scoped(scope, instructions, question, shared, input)
+            .await
+    }
+}
+
+fn balance_diagnostic_prompts() -> PromptConfig {
+    let mut config = prompts();
+    config.corrector.balance = nekos::balance::Config::load(
+        std::path::Path::new("."),
+        &nekos::balance::RawConfig {
+            catalog_file: "prompts/balance.json".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    config
+}
+
+#[tokio::test]
+async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        prompts(),
+    )
+    .run_turn(&session.id, "hello", Some("seed"))
+    .await
+    .unwrap();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::new(vec![Err(Error::InvalidModelOutput("draft failed".into()))]),
+        BalanceCorrector::default(),
+        balance_diagnostic_prompts(),
+    );
+    assert!(
+        runtime
+            .run_turn(&session.id, "continue", Some("failed-writer"))
+            .await
+            .is_err()
+    );
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    let attempt = attempts
+        .iter()
+        .find(|a| a.request_id == "failed-writer")
+        .unwrap();
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    let backfill = stages
+        .iter()
+        .find(|s| s.stage == "balance_recognition_history")
+        .expect("successful sibling must be recorded");
+    assert!(backfill.usage.input_tokens > 0);
+    assert_eq!(attempt.status, "failed");
+    assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FailingBalanceAudits::default(),
+        balance_diagnostic_prompts(),
+    );
+    assert!(
+        runtime
+            .run_turn(&session.id, "hello", Some("failed-audits"))
+            .await
+            .is_err()
+    );
+    let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+    let stages = storage.stages(&attempt.id).await.unwrap();
+    let recognized = stages
+        .iter()
+        .find(|s| s.stage == "balance_recognition")
+        .expect("successful candidate recognition must be recorded");
+    assert!(recognized.usage.input_tokens > 0);
+    assert_eq!(attempt.status, "failed");
+    assert!(storage.history(&session.id).await.unwrap().is_empty());
+}

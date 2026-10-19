@@ -1,6 +1,7 @@
 pub mod antigravity;
 pub mod balance;
 pub mod claude_code;
+mod cli_transport;
 pub mod codex_app_server;
 pub mod error;
 pub mod expression;
