@@ -122,7 +122,8 @@ fn rejection_requirements(records: &[RejectionRecord]) -> String {
     }
     format!(
         "\n必须消除以下被否决提案的错误前提，保留既定事实与相容内容，不按原提案恢复。终验检查实际消除错误，不要求逐字落实建议：\n{}",
-        crate::domain::proposal_feedback::feedback_input(records)
+        serde_json::to_string(&crate::domain::proposal_feedback::feedback_input(records))
+            .expect("feedback is serializable")
     )
 }
 

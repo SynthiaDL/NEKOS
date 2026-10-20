@@ -83,7 +83,7 @@ impl Recognitions {
                     reviews: events.reviews,
                     facts: events.facts,
                     block_new_reason: events.block_new_reason,
-                    metrics: self.metrics.and_then(|v| v.metrics),
+                    metrics: self.metrics.map(|v| v.metrics),
                     characterizations: self
                         .characterizations
                         .map_or_else(Vec::new, |v| v.characterizations),
@@ -98,7 +98,7 @@ impl BackgroundPlanner {
         &self,
         instructions: &crate::prompt_config::PlanningInstructions,
     ) -> Result<PlanningRequest> {
-        let (request, _) = self.parallel_requests(instructions)?;
+        let request = self.background_request(instructions)?;
         Ok(PlanningRequest {
             task: PlanningTask::Background,
             request,
@@ -112,7 +112,7 @@ impl BackgroundPlanner {
             committed_turns: self.recent_turns(PlanningTask::Coupling),
         }))
     }
-    fn recent_turns(&self, task: PlanningTask) -> Vec<u64> {
+    pub(super) fn recent_turns(&self, task: PlanningTask) -> Vec<u64> {
         self.context
             .transcript
             .iter()
@@ -131,6 +131,7 @@ impl BackgroundPlanner {
     ) -> CharacterizationTemplate {
         CharacterizationTemplate::new(
             task,
+            self.clone(),
             self.characterization_candidates()
                 .into_iter()
                 .cloned()
@@ -276,7 +277,7 @@ impl BackgroundPlanner {
                 assessment.facts.clone_from(&v.facts);
                 assessment.block_new_reason.clone_from(&v.block_new_reason);
             }
-            RecognitionResult::Metrics(v) => assessment.metrics.clone_from(&v.metrics),
+            RecognitionResult::Metrics(v) => assessment.metrics = Some(v.metrics.clone()),
             RecognitionResult::Characterizations(v) => assessment
                 .characterizations
                 .clone_from(&v.characterizations),

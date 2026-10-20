@@ -8,7 +8,7 @@
 
 [通用 inference](../src/inference/mod.rs) 依 backend 策略管理物理会话与缓存，持久化配置身份及 clean、pending、in-flight、stale 等状态。固定逻辑历史/快照由部件选择，后端不能扩大其事实权限；原生会话物理上保留消息不意味着旧候选仍有效。
 
-配置、上下文或原生历史不兼容时重建。失败或取消不能继续复用半截输出。只有明确确认会话不存在且尚未接受输入时才允许重建一次；模型接受输入后的不明确失败不自动重放。不同 lane 独立隔离，失败清理不能重启其他活跃 lane。
+配置、上下文或原生历史不兼容时重建。失败或取消不能继续复用半截输出。会话状态在运行时使用 `ConversationState` 枚举，在存储边界保留 `clean/pending/in_flight/stale` 编码，未知状态明确拒绝。只有明确确认会话不存在且尚未接受输入时才允许重建一次；模型接受输入后的不明确失败不自动重放。不同 lane 独立隔离，失败清理不能重启其他活跃 lane。
 
 ## CLI 后端
 
@@ -55,3 +55,9 @@ Codex/Antigravity 的经济轮换是依据配置的缓存价格比、干净输�
 离线测试：[claude_code](../tests/claude_code.rs)、[antigravity](../tests/antigravity.rs)、[codex_app_server](../tests/codex_app_server.rs)、[backend_sessions](../tests/backend_sessions.rs)、[openrouter](../tests/openrouter.rs)。fake CLI 只模拟协议，不证明真实上游版本的能力。
 
 真实兼容性、延迟、缓存及 token 对照通过 [工具](../tools/README.md) 显式运行，原始输出放在 worklog；不要把一次测量写成通用保证。
+
+### 缺失会话诊断
+
+CLI 的缺失会话适配保留在各自后端。Claude 的 `result` 事件可使用通用 `error_during_execution`，具体缺失原因仍在 `errors` 和 stderr；仅凭这个 subtype 不能授权重建。适配匹配 `No conversation found with session ID: <请求的 ID>`，不将其他模型或工具的 “not found” 当成会话丢失。Antigravity 可警告请求的会话不存在后输出另一个会话的 init；适配仍拒绝 ID 不匹配，且只在尚未发送本次输入时将明确缺失诊断转换为恢复类型。支持的文本形状及其反例由后端内的分类测试维护，恢复一次及不重放已接受输入由 `tests/backend_sessions.rs` 验证。
+
+本机空 stdin 的缺失会话检查确认了上述两种协议形状，没有发送模型输入；这是适配依据，不保证其他 CLI 版本的错误文字稳定。没有特定缺失诊断的错误继续按失败处理，不扩大恢复条件。

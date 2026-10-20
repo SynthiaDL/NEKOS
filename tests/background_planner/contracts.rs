@@ -8,15 +8,19 @@ use nekos::{
 #[test]
 fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
     let p = planner_with_drama(true);
-    let request = p.request("instructions").unwrap();
-    let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml"))
-        .unwrap()
-        .drama_designer
+    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let tasks = p
+        .recognition_tasks(&config.planner.as_ref().unwrap().instructions)
         .unwrap();
+    let persona = tasks
+        .iter()
+        .find(|t| t.task == nekos::components::planning::PlanningTask::Persona)
+        .unwrap();
+    let input: serde_json::Value = serde_json::from_str(&persona.request.input.text()).unwrap();
     let catalog = input["drama"]["catalog"].as_array().unwrap();
-    assert_eq!(catalog.len(), config.facets.len());
-    for (entry, facet) in catalog.iter().zip(&config.facets) {
+    let facets = &config.drama_designer.as_ref().unwrap().facets;
+    assert_eq!(catalog.len(), facets.len());
+    for (entry, facet) in catalog.iter().zip(facets) {
         assert_eq!(entry["id"], facet.id);
         assert_eq!(entry["description"], facet.description);
         assert_eq!(entry["characters"], serde_json::json!(facet.characters));
@@ -25,34 +29,35 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
         assert_eq!(entry["planner_interruptible"], facet.planner_interruptible);
         assert!(entry.get("profiles").is_none());
     }
-    assert!(input["drama"].get("config").is_none());
-    let state = input["drama"]["state"].as_object().unwrap();
-    assert_eq!(state.len(), 4);
-    assert!(state.contains_key("directions"));
-    assert!(state.contains_key("creative"));
-    for field in [
-        "pressure",
-        "last_trace",
-        "history",
-        "facet_history",
-        "missed_facets",
-        "appearances",
-    ] {
-        assert!(!state.contains_key(field));
+    for task in &tasks {
+        let input = task.request.input.text();
+        for field in [
+            "last_trace",
+            "opening_trace",
+            "facet_history",
+            "missed_facets",
+        ] {
+            assert!(!input.contains(field));
+        }
     }
-    assert_eq!(input["drama"]["metrics_ready"].as_bool(), Some(false));
-    let disabled = planner().request("instructions").unwrap();
-    let disabled: serde_json::Value = serde_json::from_str(&disabled.input.text()).unwrap();
-    assert_eq!(disabled["drama"]["catalog"], serde_json::json!([]));
-    assert!(disabled["drama"]["state"].is_null());
+    assert!(
+        planner()
+            .recognition_tasks(&config.planner.as_ref().unwrap().instructions)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
 fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     let mut p = planner();
-    let request = p.request("instructions").unwrap();
-    assert_eq!(request.schema["properties"].as_object().unwrap().len(), 3);
-    assert_eq!(request.schema["properties"]["drama"]["type"], "null");
+    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let request = p
+        .background_task(&config.planner.unwrap().instructions)
+        .unwrap()
+        .request;
+    assert_eq!(request.schema["properties"].as_object().unwrap().len(), 4);
+    assert!(request.schema["properties"].get("drama").is_none());
     let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
     let chars = serde_json::from_value(input["characters"].clone()).unwrap();
     let result = BackgroundOutput {
@@ -108,31 +113,52 @@ fn obsolete_configuration_versions_and_fields_are_rejected() {
 fn parallel_schemas_omit_redundant_evidence_text() {
     let planner = planner_with_drama(true);
     let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
-    let (background, recognition) = planner
-        .parallel_requests(&config.planner.unwrap().instructions)
-        .unwrap();
+    let instructions = &config.planner.unwrap().instructions;
+    let background = planner.background_task(instructions).unwrap().request;
     assert!(background.schema["properties"].get("drama").is_none());
-    assert!(recognition.schema["properties"].get("background").is_none());
-    for (ty, fields) in [
-        ("Citation", vec!["quote"]),
-        ("Appearance", vec!["quote"]),
-        ("Evidence", vec!["observation"]),
-        ("Review", vec!["reason", "established_interaction"]),
-    ] {
-        for field in fields {
+    for task in planner.recognition_tasks(instructions).unwrap() {
+        if task.task == nekos::components::planning::PlanningTask::Events {
+            let mut output = serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":null});
+            jsonschema::validate(&task.request.schema, &output).unwrap();
+            output.as_object_mut().unwrap().remove("block_new_reason");
+            assert!(jsonschema::validate(&task.request.schema, &output).is_err());
+        }
+        let properties = task.request.schema["properties"].as_object().unwrap();
+        let required = task.request.schema["required"].as_array().unwrap();
+        assert_eq!(required.len(), properties.len());
+        assert!(
+            properties
+                .keys()
+                .all(|key| required.contains(&serde_json::json!(key)))
+        );
+        assert!(
+            task.request.schema["properties"]
+                .get("background")
+                .is_none()
+        );
+        for (ty, fields) in [
+            ("Citation", vec!["quote"]),
+            ("Appearance", vec!["quote"]),
+            ("Evidence", vec!["observation"]),
+            ("Review", vec!["reason", "established_interaction"]),
+        ] {
+            for field in fields {
+                assert!(
+                    task.request.schema["$defs"][ty]["properties"]
+                        .get(field)
+                        .is_none(),
+                    "{ty}.{field}"
+                );
+            }
+        }
+        if task.task == nekos::components::planning::PlanningTask::Interaction {
             assert!(
-                recognition.schema["$defs"][ty]["properties"]
-                    .get(field)
-                    .is_none(),
-                "{ty}.{field}"
+                task.request.schema["$defs"]["Structure"]["properties"]
+                    .get("matter")
+                    .is_some()
             );
         }
     }
-    assert!(
-        recognition.schema["$defs"]["Structure"]["properties"]
-            .get("matter")
-            .is_some()
-    );
     let input: serde_json::Value = serde_json::from_str(&background.input.text()).unwrap();
     assert!(input["drama"].get("catalog").is_none());
 }

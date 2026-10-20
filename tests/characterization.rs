@@ -169,7 +169,7 @@ fn applicable_subset_zero_weights_and_disabled_feature() {
     assert!(cs.offered(&fg, "嘉祥").is_empty());
     cs.enabled = false;
     assert!(cs.offered(&fg, "嘉祥").is_empty());
-    assert_eq!(cs.assign(&mut ss, &[], "seed"), json!([]));
+    assert!(cs.assign(&mut ss, &[], "seed").is_empty());
 }
 #[test]
 fn characterization_task_alone_receives_candidates_and_validates_complete_verdicts() {

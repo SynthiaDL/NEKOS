@@ -12,7 +12,7 @@ use std::{
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
 }
-fn opening_input() -> Value {
+fn opening_input() -> nekos::components::planning::designer::DesignerInput {
     serde_json::from_str(include_str!(
         "../../tests/fixtures/drama-opening-input.json"
     ))
@@ -106,11 +106,14 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
 fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     let mut config = nekos::domain::drama::events::DesignerConfig::default();
     config.opening.candidate_count = 1;
-    let request = designer_request(DesignerPhase::Opening, &config, opening_input()).unwrap();
+    let request =
+        designer_request(DesignerPhase::Opening, &config, "嘉祥", &opening_input()).unwrap();
     let mut candidate = json!({"beginning":"巧克力邀请香草一起挖沙。","new_details":[],"actors":["巧克力","香草"],"selection_actors":["巧克力"],"unresolved":"香草是否一起挖沙"});
     assert_eq!(
         validate_designer_output(
             DesignerPhase::Opening,
+            &opening_input(),
+            config.opening.candidate_count,
             &request,
             json!({"candidates":[candidate.clone()]})
         )
@@ -120,6 +123,8 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     assert!(
         validate_designer_output(
             DesignerPhase::Opening,
+            &opening_input(),
+            config.opening.candidate_count,
             &request,
             json!({"candidates":[candidate.clone(),candidate.clone()]})
         )
@@ -129,6 +134,8 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     assert_eq!(
         validate_designer_output(
             DesignerPhase::Opening,
+            &opening_input(),
+            config.opening.candidate_count,
             &request,
             json!({"candidates":[candidate]})
         )

@@ -1,3 +1,4 @@
+只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。各任务仅读取同一已提交边界，不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {turn} 引用它并限定处理范围。foreground 是已提交现场。事件任务只识别 event_turns 中的新增已提交事实；较早事实沿用事件、方向与伏笔账本，不因省略旧正文重建、撤销或遗忘。current_input 尚未提交，不作已发生事实的证据。
 ### 单人取向兼容判定 characterizations
 
 仅当输入 drama 含 characterization_candidates 时，返回 characterizations 字符串数组，仅列适用的候选 ID，不输出理由或不适用项，不重复、不输出池外 ID；允许空数组。只判断“现在能演哪些”，不选最佳取向，不按审美或概率缩成偏好清单。

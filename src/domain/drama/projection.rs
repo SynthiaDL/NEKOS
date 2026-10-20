@@ -1,0 +1,109 @@
+//! Explicit model and sampling projections; archival and diagnostic data stay out.
+use super::{
+    ActivityCoupling, AppearanceBatch, Direction, InterventionState, Metrics, PendingAllocation,
+    Replacement, RetiredDirection, events,
+};
+use crate::domain::proposal_feedback::{FeedbackView, HookView, feedback_input, hook_projection};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CreativeView<'a> {
+    pub proposal_rejections: Vec<FeedbackView<'a>>,
+    pub events: Vec<&'a events::ActualEvent>,
+    pub hooks: Vec<HookView<'a>>,
+    pub setup_attempted: &'a [String],
+    pub selected_payoff: &'a Option<String>,
+    pub payoff_opening: &'a Option<events::Opening>,
+}
+impl<'a> CreativeView<'a> {
+    pub fn new(state: &'a InterventionState, live_only: bool) -> Self {
+        let c = &state.creative;
+        Self {
+            proposal_rejections: feedback_input(&c.proposal_rejections),
+            events: c
+                .events
+                .iter()
+                .filter(|e| !live_only || e.status.is_open())
+                .collect(),
+            hooks: c
+                .hooks
+                .iter()
+                .filter(|h| {
+                    !live_only
+                        || !matches!(
+                            h.status,
+                            events::HookStatus::Recovered | events::HookStatus::Invalidated
+                        )
+                })
+                .map(|h| hook_projection(h, c.hook_plan_blocked(&h.id)))
+                .collect(),
+            setup_attempted: &c.setup_attempted,
+            selected_payoff: &c.selected_payoff,
+            payoff_opening: &c.payoff_opening,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct StateView<'a> {
+    activity_coupling: &'a Option<ActivityCoupling>,
+    topology: &'a crate::domain::drama::topology::State,
+    creative: CreativeView<'a>,
+    pending_allocation: &'a Option<PendingAllocation>,
+    appearances: &'a Vec<AppearanceBatch>,
+    appearances_through: &'a usize,
+    missed_facets: &'a BTreeMap<String, BTreeMap<String, u64>>,
+    pressure: &'a f64,
+    cooldown_remaining: &'a usize,
+    directions: &'a Vec<Direction>,
+    decided_at: &'a Option<String>,
+    replaced: &'a Vec<Replacement>,
+    history: &'a Vec<Vec<String>>,
+    facet_history: &'a BTreeMap<String, Vec<String>>,
+    ended: &'a Vec<RetiredDirection>,
+    window_turns: &'a Vec<usize>,
+    metrics: &'a Option<Metrics>,
+    protected_actors: &'a BTreeSet<String>,
+}
+impl InterventionState {
+    pub fn model_view(&self) -> StateView<'_> {
+        StateView {
+            activity_coupling: &self.activity_coupling,
+            topology: &self.topology,
+            creative: CreativeView::new(self, false),
+            pending_allocation: &self.pending_allocation,
+            appearances: &self.appearances,
+            appearances_through: &self.appearances_through,
+            missed_facets: &self.missed_facets,
+            pressure: &self.pressure,
+            cooldown_remaining: &self.cooldown_remaining,
+            directions: &self.directions,
+            decided_at: &self.decided_at,
+            replaced: &self.replaced,
+            history: &self.history,
+            facet_history: &self.facet_history,
+            ended: &self.ended,
+            window_turns: &self.window_turns,
+            metrics: &self.metrics,
+            protected_actors: &self.protected_actors,
+        }
+    }
+}
+
+/// A draw is identified by the branch boundary and explicit input, not prompt/trace bytes.
+pub fn sampling_seed(root: &str, boundary: Option<&str>, input: &str) -> crate::Result<String> {
+    #[derive(Serialize)]
+    struct Seed<'a> {
+        protocol: &'static str,
+        root: &'a str,
+        boundary: Option<&'a str>,
+        input: &'a str,
+    }
+    Ok(serde_json::to_string(&Seed {
+        protocol: "drama-draw-v2",
+        root,
+        boundary,
+        input,
+    })?)
+}

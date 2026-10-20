@@ -15,6 +15,7 @@ use crate::{
     inference::types::StructuredRequest,
 };
 mod assembly;
+pub(crate) mod requests;
 
 fn invalid(message: &str) -> Error {
     DomainError::InvalidModelOutput(format!("background planner: {message}")).into()
@@ -175,7 +176,7 @@ impl BackgroundPlanner {
                 verdicts,
                 seed,
             );
-            traces.extend(assigned.as_array().unwrap().iter().cloned());
+            traces.extend(assigned);
         }
         let realizations: Vec<_> = state
             .directions
@@ -194,28 +195,6 @@ impl BackgroundPlanner {
         Ok(())
     }
 
-    fn metric_window(&self, limit: usize) -> Vec<serde_json::Value> {
-        self.context.transcript.iter().skip(self.context.transcript.len().saturating_sub(limit))
-            .map(|t| serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect()
-    }
-    pub fn coupling_request(&self) -> Result<Option<StructuredRequest>> {
-        let gate = &self.config.intervention.activity_coupling;
-        if !self.config.enabled || !gate.enabled {
-            return Ok(None);
-        }
-        Ok(Some(StructuredRequest { logical_context: None,
-            name: "activity_coupling".into(),
-            instructions: gate.instructions.clone(),
-            developer_instructions: String::new(),
-            options: crate::inference::types::CallOptions { thinking_enabled: Some(true), ..Default::default() },
-            schema: serde_json::to_value(schemars::schema_for!(crate::domain::drama::ActivityCoupling))?,
-            input: serde_json::to_string(&serde_json::json!({
-                "scene":self.context.scene_context,"player_character":self.context.session.player_character,
-                "current_input":self.input,"committed_turns":self.metric_window(self.config.input_windows[&PlanningTask::Coupling])
-            }))?.into(),
-        }))
-    }
-
     fn characterization_candidates(&self) -> Vec<&crate::domain::characterization::Candidate> {
         if !self.config.enabled {
             return vec![];
@@ -224,409 +203,6 @@ impl BackgroundPlanner {
             &self.state.background.foreground,
             &self.context.session.player_character,
         )
-    }
-
-    pub fn request(&self, instructions: &str) -> Result<StructuredRequest> {
-        let mut schema = serde_json::to_value(schemars::schema_for!(BackgroundOutput))?;
-        schema["properties"]["drama"] = if self.config.enabled {
-            serde_json::json!({"$ref":"#/$defs/InterventionAssessment"})
-        } else {
-            serde_json::json!({"type":"null"})
-        };
-        let v = &self.config.intervention;
-        schema["$defs"]["InterventionAssessment"]["properties"]["metrics"] =
-            if self.metric_window(v.window).len() >= v.minimum_samples {
-                serde_json::json!({"$ref":"#/$defs/Metrics"})
-            } else {
-                serde_json::json!({"type":"null"})
-            };
-        let definition = &mut schema["$defs"]["InterventionAssessment"];
-        if self.config.enabled && self.config.characterizations.enabled {
-            definition["required"]
-                .as_array_mut()
-                .unwrap()
-                .push("characterizations".into());
-        } else {
-            definition["properties"]
-                .as_object_mut()
-                .unwrap()
-                .remove("characterizations");
-        }
-        Ok(StructuredRequest {
-            logical_context: None,
-            options: crate::inference::types::CallOptions::default(),
-            developer_instructions: String::new(),
-            name: "background_update".into(),
-            instructions: instructions.into(),
-            input: self.input()?.into(),
-            schema,
-        })
-    }
-    pub fn parallel_requests(
-        &self,
-        instructions: &crate::prompt_config::PlanningInstructions,
-    ) -> Result<(StructuredRequest, StructuredRequest)> {
-        let full = self.request("")?;
-        let input: serde_json::Value = serde_json::from_str(&full.input.text())?;
-        let mut input = input;
-        // Latest facts and the explicit unprocessed batches suffice; avoid sending
-        // the entire session again on both parallel lanes.
-        let recent = input["committed_turns"].as_array().unwrap();
-        input["committed_turns"] = serde_json::to_value(
-            recent
-                .iter()
-                .skip(
-                    recent
-                        .len()
-                        .saturating_sub(self.config.input_windows[&PlanningTask::Background]),
-                )
-                .cloned()
-                .collect::<Vec<_>>(),
-        )?;
-        if let Some(state) = input["drama"]["state"].as_object_mut() {
-            state.remove("topology");
-        }
-        let mut background_input = input.clone();
-        // Background authorship needs current constraints, not recognition windows/catalog.
-        let state = &input["drama"]["state"];
-        let active_events: Vec<_> = state["creative"]["events"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|e| e["status"] == "active" || e["status"] == "waiting")
-            .cloned()
-            .collect();
-        background_input["drama"] = serde_json::json!({"state":{
-            "protected_actors":state["protected_actors"], "directions":state["directions"],
-            "actual_events":active_events,
-            "paused_events":state["creative"]["events"].as_array().into_iter().flatten().filter(|e| e["status"] == "paused").collect::<Vec<_>>()
-        }});
-        let background = StructuredRequest {
-            logical_context: None,
-            name: "background_update".into(),
-            instructions: instructions
-                .get(&PlanningTask::Background)
-                .ok_or_else(|| invalid("missing background instructions"))?
-                .clone(),
-            input: serde_json::to_string(&background_input)?.into(),
-            schema: serde_json::to_value(schemars::schema_for!(
-                crate::domain::background::BackgroundUpdate
-            ))?,
-            ..full.clone()
-        };
-        let mut drama_schema = full.schema.clone();
-        drama_schema["properties"]
-            .as_object_mut()
-            .unwrap()
-            .remove("background");
-        drama_schema["required"] = serde_json::json!(["drama", "appearances"]);
-        drama_schema["title"] = "DramaOutput".into();
-        if let Some(defs) = drama_schema["$defs"].as_object_mut() {
-            for name in ["BackgroundUpdate", "BackgroundAction", "Perceptible"] {
-                defs.remove(name);
-            }
-        }
-        let mut recognition_input = input;
-        // Send each committed turn once; each recognition task keeps its own
-        // explicit scope, including unprocessed turns older than the metric window.
-        let mut referenced_turns = std::collections::BTreeSet::new();
-        for field in ["metric_window", "topology_turns", "appearance_turns"] {
-            let entries = recognition_input["drama"][field].as_array_mut().unwrap();
-            for entry in entries {
-                let turn = entry["turn"].as_u64().unwrap();
-                referenced_turns.insert(turn);
-                *entry = serde_json::json!({"turn": turn});
-            }
-        }
-        recognition_input["committed_turns"] = serde_json::to_value(
-            self.context
-                .transcript
-                .iter()
-                .filter(|t| referenced_turns.contains(&t.turn.turn_sequence))
-                .map(|t| {
-                    serde_json::json!({"turn": t.turn.turn_sequence,
-                    "user_input": t.turn.user_input, "narrative": t.narrative})
-                })
-                .collect::<Vec<_>>(),
-        )?;
-        recognition_input["phase"] = "recognition".into();
-        let recognition = StructuredRequest {
-            logical_context: None,
-            name: "drama_assessment".into(),
-            instructions: String::new(),
-            input: serde_json::to_string(&recognition_input)?.into(),
-            schema: drama_schema,
-            ..full
-        };
-        Ok((background, recognition))
-    }
-
-    /// Recognition templates over one committed boundary. Characterization is
-    /// narrowed and executed only after casting by the planning pipeline.
-    pub fn recognition_tasks(
-        &self,
-        instructions: &crate::prompt_config::PlanningInstructions,
-    ) -> Result<Vec<PlanningRequest>> {
-        let (_, full) = self.parallel_requests(instructions)?;
-        let specifications = [
-            (
-                PlanningTask::Persona,
-                vec!["appearances", "eligibility"],
-                vec!["metric_window", "appearance_turns", "catalog"],
-            ),
-            (
-                PlanningTask::Interaction,
-                vec!["topology_turns", "required_actors", "pending_requests"],
-                vec!["topology_turns", "previous_scenes", "state"],
-            ),
-            (
-                PlanningTask::Events,
-                vec!["reviews", "facts", "block_new_reason"],
-                vec!["state"],
-            ),
-            (
-                PlanningTask::Metrics,
-                vec!["metrics"],
-                vec!["metric_window", "metrics_ready"],
-            ),
-            (
-                PlanningTask::Characterizations,
-                vec!["characterizations"],
-                vec![
-                    "metric_window",
-                    "characterization_candidates",
-                    "characterization_context",
-                ],
-            ),
-        ];
-        let mut requests = Vec::new();
-        // The world observation boundary is independent of topology/appearance
-        // recognition. Never use the metric window as the event backlog.
-        let event_start = match &self.state.observed_through_turn_id {
-            Some(id) => {
-                self.context
-                    .transcript
-                    .iter()
-                    .position(|t| &t.turn.id == id)
-                    .ok_or_else(|| invalid("event observation boundary outside committed branch"))?
-                    + 1
-            }
-            None => 0,
-        };
-        for (task, fields, input_fields) in specifications {
-            let rules = instructions
-                .get(&task)
-                .ok_or_else(|| invalid("missing function instructions"))?;
-            let metrics_ready = self
-                .context
-                .transcript
-                .len()
-                .min(self.config.intervention.window)
-                >= self.config.intervention.minimum_samples;
-            if (task == PlanningTask::Metrics && !metrics_ready)
-                || (task == PlanningTask::Characterizations
-                    && !self.config.characterizations.enabled)
-            {
-                continue;
-            }
-            let (input, committed_turns) =
-                self.recognition_input(&full.input.text(), task, &input_fields, event_start)?;
-            let schema = recognition_schema(&full.schema, &fields);
-            requests.push(PlanningRequest { task, committed_turns, request: StructuredRequest { logical_context: None,
-                name: task.label().into(), schema,
-                instructions: format!("只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。各任务仅读取同一已提交边界，不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {{turn}} 引用它并限定处理范围。foreground 是已提交现场。事件任务只识别 event_turns 中的新增已提交事实；较早事实沿用事件、方向与伏笔账本，不因省略旧正文重建、撤销或遗忘。current_input 尚未提交，不作已发生事实的证据。\n{rules}"),
-                input: serde_json::to_string(&input)?.into(), ..full.clone()
-            }});
-        }
-        Ok(requests)
-    }
-
-    fn recognition_input(
-        &self,
-        full_input: &str,
-        task: PlanningTask,
-        input_fields: &[&str],
-        event_start: usize,
-    ) -> Result<(serde_json::Value, Vec<u64>)> {
-        let mut input: serde_json::Value = serde_json::from_str(full_input)?;
-        input["phase"] = task.label().into();
-        input["drama"]
-            .as_object_mut()
-            .unwrap()
-            .retain(|key, _| input_fields.contains(&key.as_str()) || key == "enabled");
-        if matches!(
-            task,
-            PlanningTask::Persona | PlanningTask::Characterizations
-        ) {
-            input["drama"]["metric_window"] = serde_json::to_value(
-                self.metric_window(self.config.input_windows[&task])
-                    .into_iter()
-                    .map(|v| serde_json::json!({"turn":v["turn"]}))
-                    .collect::<Vec<_>>(),
-            )?;
-        }
-        let mut turns = std::collections::BTreeSet::new();
-        if matches!(
-            task,
-            PlanningTask::Persona | PlanningTask::Metrics | PlanningTask::Characterizations
-        ) {
-            let fields: &[&str] = if task == PlanningTask::Persona {
-                &["metric_window", "appearance_turns"]
-            } else {
-                &["metric_window"]
-            };
-            for field in fields {
-                turns.extend(
-                    input["drama"][field]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter_map(|t| t["turn"].as_u64()),
-                );
-            }
-        }
-        if task == PlanningTask::Interaction {
-            input["drama"]["state"] = serde_json::json!({"creative": {
-                "events": input["drama"]["state"]["creative"]["events"]
-            }});
-            turns.extend(
-                input["drama"]["topology_turns"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter_map(|t| t["turn"].as_u64())
-                    .collect::<Vec<_>>(),
-            );
-            // Current required responders still need the latest scene when
-            // topology has already caught up.
-            if let Some(last) = self.context.transcript.last() {
-                turns.insert(last.turn.turn_sequence);
-            }
-        }
-        if task == PlanningTask::Events {
-            turns.extend(
-                self.context.transcript[event_start..]
-                    .iter()
-                    .map(|t| t.turn.turn_sequence),
-            );
-            input["drama"]["event_turns"] = serde_json::json!(
-                turns
-                    .iter()
-                    .map(|turn| serde_json::json!({"turn":turn}))
-                    .collect::<Vec<_>>()
-            );
-            input["drama"]["state"]
-                .as_object_mut()
-                .unwrap()
-                .retain(|key, _| ["directions", "creative"].contains(&key.as_str()));
-            input["drama"]["state"]["creative"]
-                .as_object_mut()
-                .unwrap()
-                .retain(|key, _| ["events", "hooks"].contains(&key.as_str()));
-        }
-        turns.extend(
-            self.context
-                .transcript
-                .iter()
-                .rev()
-                .take(self.config.input_windows[&task])
-                .map(|t| t.turn.turn_sequence),
-        );
-        input["committed_turns"] = serde_json::json!(self.context.transcript.iter()
-                .filter(|t| turns.contains(&t.turn.turn_sequence))
-                .map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative}))
-                .collect::<Vec<_>>());
-        // Recognition tasks use committed foreground, not offscreen action
-        // details or the parallel background author's future endpoint.
-        input["foreground"] = serde_json::json!(self.state.background.foreground);
-        input.as_object_mut().unwrap().retain(|key, _| {
-            [
-                "protocol",
-                "phase",
-                "committed_time",
-                "scene",
-                "session_canon",
-                "player_character",
-                "characters",
-                "current_input",
-                "committed_turns",
-                "drama",
-                "foreground",
-            ]
-            .contains(&key.as_str())
-        });
-        if (self.config.characterizations.enabled || !self.context.transcript.is_empty())
-            && matches!(
-                task,
-                PlanningTask::Persona | PlanningTask::Metrics | PlanningTask::Characterizations
-            )
-        {
-            input.as_object_mut().unwrap().remove("current_input");
-        }
-        Ok((input, turns.into_iter().collect()))
-    }
-
-    fn input(&self) -> Result<String> {
-        let c = &self.config;
-        let v = &c.intervention;
-        let window = self.metric_window(v.window);
-        let through = self
-            .state
-            .drama
-            .as_ref()
-            .map_or(0, |s| s.appearances_through);
-        // Assessment needs facet semantics, not local sampling weights or history.
-        let catalog: Vec<_> = c.facets.iter().map(|f| serde_json::json!({
-            "id":f.id,"characters":f.characters,"description":f.description,"boundary":f.boundary,
-            "impact":f.impact,"planner_interruptible":f.planner_interruptible
-        })).collect();
-        let state_view = self.state.drama.as_ref().map(|s| {
-            serde_json::json!({
-                "directions":s.directions.iter().map(crate::domain::drama::Direction::projection).collect::<Vec<_>>(),
-                "protected_actors":s.protected_actors,"topology":s.topology,
-                "creative": {
-                    "events":s.creative.events.iter().filter(|event| event.status.is_open()).collect::<Vec<_>>(),
-                    "hooks":s.creative.hooks.iter().filter(|hook| !matches!(hook.status,
-                        crate::domain::drama::events::HookStatus::Recovered | crate::domain::drama::events::HookStatus::Invalidated))
-                        .map(|hook| crate::domain::proposal_feedback::hook_projection(hook, s.creative.hook_plan_blocked(&hook.id))).collect::<Vec<_>>(),
-                    "proposal_rejections":crate::domain::proposal_feedback::feedback_input(&s.creative.proposal_rejections),
-                    "selected_payoff":s.creative.selected_payoff,
-                    "payoff_opening":s.creative.payoff_opening
-                }
-            })
-        });
-        let mut input = serde_json::json!({
-            "protocol":"background-v16","phase":"update","committed_time":self.context.current_time,
-            "previously_settled_at":self.state.through_time,"scene":self.context.scene_context,
-            "session_canon":self.context.character_canon,"player_character":self.context.session.player_character,
-            "characters":self.characters,"background":self.state.background,
-            "current_input":self.input,
-            "committed_turns":self.context.transcript.iter().map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>(),
-            "drama":{"enabled":c.enabled,"catalog":if c.enabled {catalog} else {vec![]},"state":if c.enabled {state_view} else {None},
-                "metric_window":window,"metrics_ready":window.len()>=v.minimum_samples,
-                "topology_turns":self.context.transcript.iter().filter(|t|t.turn.turn_sequence > self.state.drama.as_ref().map_or(0, |s|s.topology.through) as u64).map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"narrative":t.narrative})).collect::<Vec<_>>(),
-                "previous_scenes":self.state.drama.as_ref().and_then(|s| s.topology.turns.last()).map(|t| serde_json::json!({
-                    "turn":t.turn,"scenes":t.scenes.iter().enumerate().map(|(index, scene)| serde_json::json!({
-                        "index":index,"matter":scene.matter,"participants":scene.participants})).collect::<Vec<_>>()})),
-                "appearance_turns":self.context.transcript.iter().filter(|t|t.turn.turn_sequence>through as u64).map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"narrative":t.narrative})).collect::<Vec<_>>()},
-            "contract":"Independent components run concurrently: background authors offscreen changes/jump endpoint, never a foreground ledger. Drama recognizes committed narrative and local creative lifecycle. No checkpoints, intermediate jump simulation or activity draws. Committed facts constrain invention but are not its only source."
-        });
-        if c.enabled && c.characterizations.enabled {
-            input["drama"]["characterization_context"] = serde_json::json!({
-                "directions": input["drama"]["state"]["directions"],
-                "events": input["drama"]["state"]["creative"]["events"]
-            });
-            input["drama"]["characterization_candidates"] = serde_json::json!(
-                self.characterization_candidates()
-                    .iter()
-                    .map(|c| serde_json::json!({
-                        "id":c.id,"actor":c.actor,"facet_id":c.facet_id,"counterpart":c.counterpart,
-                        "characterization":c.characterization,"prerequisite":c.prerequisite
-                    }))
-                    .collect::<Vec<_>>()
-            );
-        }
-        Ok(serde_json::to_string(&input)?)
     }
 
     pub fn accept(&mut self, value: &BackgroundOutput) -> Result<()> {
@@ -678,7 +254,7 @@ impl BackgroundPlanner {
             let turns: Vec<_> = window
                 .iter()
                 .map(|t| {
-                    usize::try_from(t["turn"].as_u64().unwrap()).map_err(|_| {
+                    usize::try_from(t.turn).map_err(|_| {
                         StorageError::InvalidStoredDocument(
                             "turn sequence exceeds platform index range".into(),
                         )
@@ -723,23 +299,11 @@ impl BackgroundPlanner {
             {
                 validate_citation(citation)?;
             }
-            let mut seed_input: serde_json::Value = serde_json::from_str(&self.input()?)?;
-            seed_input["drama"]
-                .as_object_mut()
-                .unwrap()
-                .remove("characterization_candidates");
-            seed_input["drama"]
-                .as_object_mut()
-                .unwrap()
-                .remove("characterization_context");
-            let mut seed_config = (**c).clone();
-            seed_config.characterizations = Default::default();
-            let seed = format!(
-                "{}\n{}\n{}",
+            let seed = crate::domain::drama::projection::sampling_seed(
                 v.sampling_seed.as_deref().unwrap_or(&self.seed_material),
-                serde_json::to_string(&seed_input)?,
-                serde_json::to_string(&seed_config)?
-            );
+                self.context.session.last_turn_id.as_deref(),
+                &self.input,
+            )?;
             self.characterization_seed = Some(seed.clone());
             let state = self
                 .state
@@ -852,53 +416,11 @@ impl BackgroundPlanner {
         self.world_inputs()?
             .writer_input(Some(&self.state), self.context.transcript.len() + 1)
     }
-    pub fn visible_changes(&self) -> serde_json::Value {
-        self.output.as_ref().map_or(serde_json::Value::Null, |o| {
-            serde_json::json!(o.background.visible)
-        })
+    pub fn visible_changes(&self) -> Option<&[crate::domain::background::Perceptible]> {
+        self.output
+            .as_ref()
+            .map(|o| o.background.visible.as_slice())
     }
-    pub fn authoritative_input(&self) -> Result<String> {
-        crate::components::planning::output::world_authority_input(&self.state)
-    }
-}
-
-fn recognition_schema(full_schema: &serde_json::Value, fields: &[&str]) -> serde_json::Value {
-    let mut properties = serde_json::Map::new();
-    for field in fields {
-        let schema = if *field == "appearances" {
-            &full_schema["properties"][*field]
-        } else {
-            &full_schema["$defs"]["InterventionAssessment"]["properties"][*field]
-        };
-        properties.insert((*field).into(), schema.clone());
-    }
-    let mut schema = serde_json::json!({"type":"object", "additionalProperties":false,
-                "properties":properties,"required":fields,"$defs":full_schema["$defs"]});
-    // Exclude unrelated definitions from provider input as well as properties.
-    let mut pending = vec![schema["properties"].clone()];
-    let mut used = std::collections::BTreeSet::new();
-    while let Some(value) = pending.pop() {
-        match value {
-            serde_json::Value::Object(object) => {
-                if let Some(reference) = object
-                    .get("$ref")
-                    .and_then(|r| r.as_str())
-                    .and_then(|r| r.strip_prefix("#/$defs/"))
-                    && used.insert(reference.to_owned())
-                {
-                    pending.push(schema["$defs"][reference].clone());
-                }
-                pending.extend(object.into_values());
-            }
-            serde_json::Value::Array(array) => pending.extend(array),
-            _ => {}
-        }
-    }
-    schema["$defs"]
-        .as_object_mut()
-        .unwrap()
-        .retain(|key, _| used.contains(key));
-    schema
 }
 
 #[cfg(test)]

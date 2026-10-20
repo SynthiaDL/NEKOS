@@ -204,6 +204,24 @@ impl SessionPolicy {
         }
     }
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationState {
+    Clean,
+    Pending,
+    InFlight,
+    Stale,
+}
+impl ConversationState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Clean => "clean",
+            Self::Pending => "pending",
+            Self::InFlight => "in_flight",
+            Self::Stale => "stale",
+        }
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackendConversation {
     #[serde(default)]
@@ -216,7 +234,7 @@ pub struct BackendConversation {
     pub fingerprint: String,
     pub backend_identity: String,
     pub handle: Option<String>,
-    pub state: String,
+    pub state: ConversationState,
     pub history_count: usize,
     pub history_digest: String,
     pub calls: u64,
@@ -369,11 +387,11 @@ impl Runtime {
                 continue;
             }
             if let Some(turn) = committed {
-                r.state = "clean".into();
+                r.state = ConversationState::Clean;
                 r.authority.parent_turn_id = Some(turn.into());
                 r.authority.attempt_id = None;
             } else {
-                r.state = "stale".into();
+                r.state = ConversationState::Stale;
                 if let Some(h) = &r.handle {
                     let _ = self.backend.close(h).await;
                 }
@@ -475,10 +493,13 @@ impl Runtime {
             "new"
         };
         let existing = if let Some(mut r) = existing {
-            let incompatible = !matches!(r.state.as_str(), "clean" | "pending")
-                || r.authority.context_revision != scope.context_revision
+            let incompatible = !matches!(
+                r.state,
+                ConversationState::Clean | ConversationState::Pending
+            ) || r.authority.context_revision != scope.context_revision
                 || r.authority.parent_turn_id != scope.parent_turn_id
-                || (r.state == "pending" && r.authority.attempt_id != scope.attempt_id)
+                || (r.state == ConversationState::Pending
+                    && r.authority.attempt_id != scope.attempt_id)
                 || (context.kind == ContextKind::History
                     && (messages.len() < r.history_count
                         || configuration_fingerprint(&json!(
@@ -500,7 +521,7 @@ impl Runtime {
                 } else {
                     "rotation"
                 };
-                r.state = "stale".into();
+                r.state = ConversationState::Stale;
                 self.save(r.clone()).await?;
                 if let Some(h) = &r.handle {
                     let _ = self.backend.close(h).await;
@@ -523,7 +544,7 @@ impl Runtime {
             fingerprint,
             backend_identity: self.identity(),
             handle: None,
-            state: "clean".into(),
+            state: ConversationState::Clean,
             history_count: 0,
             history_digest: String::new(),
             calls: 0,
@@ -535,7 +556,7 @@ impl Runtime {
         record.owner_id = self.owner_id.clone();
         record.invocation_id = uuid::Uuid::now_v7().to_string();
         record.authority = scope;
-        record.state = "in_flight".into();
+        record.state = ConversationState::InFlight;
         if reuse {
             self.save(record.clone()).await?;
         }
@@ -616,11 +637,10 @@ impl Runtime {
                     .clone()
                     .or(events.record.lock().await.handle.clone());
                 record.state = if record.authority.attempt_id.is_some() {
-                    "pending"
+                    ConversationState::Pending
                 } else {
-                    "clean"
-                }
-                .into();
+                    ConversationState::Clean
+                };
                 record.calls += 1;
                 let tokens = out
                     .physical_input_tokens
@@ -673,7 +693,7 @@ impl Runtime {
             }
             Err(e) => {
                 record = events.record.lock().await.clone();
-                record.state = "stale".into();
+                record.state = ConversationState::Stale;
                 if reuse {
                     self.save(record.clone()).await?;
                 }
@@ -779,7 +799,7 @@ impl Drop for CancelGuard {
                 let mut r=record.lock().await.clone();
                 let lock=shared_locks().get(&r.authority.session_id,&r.key).await;
                 let _guard=lock.lock().await;
-                r.state="stale".into();
+                r.state=ConversationState::Stale;
                 if let Some(s)=store {
                     if s.backend_conversation(&r.key).await.ok().flatten().is_some_and(|current|current.invocation_id==r.invocation_id){let _=s.save_backend_conversation(r.clone()).await;}
                 }

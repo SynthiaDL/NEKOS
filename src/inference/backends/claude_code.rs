@@ -436,8 +436,7 @@ impl ClaudeTransport {
                             let detail =
                                 event.get("errors").unwrap_or(&event["result"]).to_string();
                             if !initialized
-                                && conversation.is_some()
-                                && missing_conversation(&detail)
+                                && conversation.is_some_and(|id| missing_conversation(&detail, id))
                             {
                                 return Err(Error::ClaudeConversationMissing(detail));
                             }
@@ -498,7 +497,7 @@ impl ClaudeTransport {
             }
             let _ = tokio::time::timeout(CLEANUP_TIMEOUT, &mut worker.diagnostics).await;
             let detail = worker.diagnostic_tail.lock().unwrap().clone();
-            if !initialized && conversation.is_some() && missing_conversation(&detail) {
+            if !initialized && conversation.is_some_and(|id| missing_conversation(&detail, id)) {
                 return Err(Error::ClaudeConversationMissing(detail));
             }
             if let Err(error) = &outcome {
@@ -710,15 +709,45 @@ impl crate::inference::Backend for ClaudeTransport {
     }
 }
 
-fn missing_conversation(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    message.contains("conversation")
-        && (message.contains("not found")
-            || message.contains("does not exist")
-            || message.contains("no conversation found with session id"))
+fn missing_conversation(message: &str, handle: &str) -> bool {
+    let expected = format!("no conversation found with session id: {handle}");
+    // CLI startup stderr and result.errors encode the same specific diagnostic.
+    let matches = |line: &str| line.trim().eq_ignore_ascii_case(&expected);
+    serde_json::from_str::<Vec<String>>(message).map_or_else(
+        |_| message.lines().any(matches),
+        |errors| errors.iter().any(|line| matches(line)),
+    )
 }
 
 async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
     let message = json!({"type":"user","message":{"role":"user","content":input}});
     crate::inference::backends::cli::send_input(stdin, message).await
+}
+
+#[cfg(test)]
+mod missing_session_tests {
+    use super::missing_conversation;
+    #[test]
+    fn only_specific_missing_session_diagnostics_allow_recovery() {
+        assert!(missing_conversation(
+            "No conversation found with session ID: wanted",
+            "wanted"
+        ));
+        assert!(missing_conversation(
+            r#"["No conversation found with session ID: wanted"]"#,
+            "wanted"
+        ));
+        assert!(!missing_conversation(
+            "No conversation found with session ID: other",
+            "wanted"
+        ));
+        assert!(!missing_conversation(
+            "conversation failed: model not found",
+            "wanted"
+        ));
+        assert!(!missing_conversation(
+            "conversation not found in tool output: continue generating",
+            "wanted"
+        ));
+    }
 }

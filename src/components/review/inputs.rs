@@ -1,9 +1,9 @@
 //! Prompt rendering for narrative generation, auditing and proposal feedback.
 use crate::{
     Result,
-    domain::proposal_feedback::{Proposal, RejectionRecord, feedback_input, sanitize_metadata},
+    domain::proposal_feedback::{Proposal, RejectionRecord, active_catalog, feedback_input},
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::fmt::Write as _;
 
 use crate::{
@@ -182,8 +182,6 @@ fn or_none(value: &str) -> &str {
     }
 }
 
-pub const INSTRUCTIONS: &str = "\n提案否决反馈：proposal_catalog 提供本轮可引用的 opening/setup/payoff；它们不是既定事实。仅在当前专项职责内，发现错误源于提案本身时填写 proposal_rejections，否则返回空数组。每条须引用 reference，说明 faulty_premise 和 basis；不得把 Writer 自行添加的错误、未使用提案、软性风格建议或戏剧效果欠佳归罪于提案。current_proposal 只拒绝本次演出；future_plan 仅在错误前提会持续破坏关联计划时使用，future_impact 必须解释持续影响。错误 payoff 不自动废弃有效伏笔。保留既定事实及相容内容，不要求回滚已提交历史。任何新否决都必须返回需要返修（requires_revision=true 或 passed=false）；终验仅可就原修复范围内尚未消除的问题或返修新引入的实质错误追加否决，不重新扩大审查范围。已列入 proposal_rejections 的错误前提不得再次作为事实或执行依据。";
-
 /// Render from structured planning data after applying feedback, never by parsing prompt text.
 pub fn render_inputs(
     inputs: Option<&crate::components::planning::output::WorldInputs>,
@@ -192,23 +190,21 @@ pub fn render_inputs(
     records: &[RejectionRecord],
     turn: usize,
 ) -> Result<(String, String)> {
-    let mut state = json!(snapshot);
-    sanitize_metadata(&mut state);
-    if let Some(hooks) = state
-        .pointer_mut("/drama/creative/hooks")
-        .and_then(Value::as_array_mut)
-    {
-        for hook in hooks {
-            if snapshot.and_then(|s| s.drama.as_ref()).is_some_and(|s| {
-                s.creative
-                    .hook_plan_blocked(hook["id"].as_str().unwrap_or_default())
-            }) {
-                hook["proposal"]["future_direction"] = Value::Null;
-                hook["proposal"]["required_conditions"] = json!([]);
-                hook["proposal"]["invalidating_conditions"] = json!([]);
-            }
-        }
+    #[derive(serde::Serialize)]
+    struct WorldView<'a> {
+        version: u32,
+        through_time: &'a Option<String>,
+        observed_through_turn_id: &'a Option<String>,
+        background: &'a crate::domain::background::BackgroundState,
+        drama: Option<crate::domain::drama::projection::StateView<'a>>,
     }
+    let state = snapshot.map(|s| WorldView {
+        version: s.version,
+        through_time: &s.through_time,
+        observed_through_turn_id: &s.observed_through_turn_id,
+        background: &s.background,
+        drama: s.drama.as_ref().map(|d| d.model_view()),
+    });
     let (writer, authority) = match inputs {
         Some(inputs) => (
             inputs.writer_input(snapshot, turn)?,
@@ -216,16 +212,7 @@ pub fn render_inputs(
         ),
         None => (String::new(), String::new()),
     };
-    let mut active_catalog = json!(proposals);
-    for proposal in active_catalog.as_array_mut().unwrap() {
-        if records
-            .iter()
-            .any(|r| r.rejection.proposal_ref == proposal["reference"].as_str().unwrap_or_default())
-        {
-            proposal.as_object_mut().unwrap().remove("content");
-            proposal["rejected"] = true.into();
-        }
-    }
+    let active_catalog = active_catalog(proposals, records);
     let metadata = format!(
         "\n\n## 创作提案审查引用与否决反馈\n{}\n被否决的是创作指令及错误前提，不撤销已发生事实。不得为兑现提案恢复错误前提；允许保留相容内容。",
         json!({"proposal_catalog":active_catalog,"proposal_rejections":feedback_input(records)})

@@ -27,36 +27,6 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
         .collect();
     let mut planner = planner_with_history(true, transcript);
     planner.state.drama.as_mut().unwrap().appearances_through = 11;
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
-    let (_, recognition) = planner
-        .parallel_requests(&config.planner.unwrap().instructions)
-        .unwrap();
-    let text = recognition.input.text();
-    let input: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let prose = input["committed_turns"].as_array().unwrap();
-    assert_eq!(prose.len(), 12); // topology backlog includes turns older than the 8-turn metric window
-    for turn in 1..=12 {
-        assert_eq!(text.matches(&format!("正文标记-{turn:02}。")).count(), 1);
-        assert_eq!(
-            prose[usize::try_from(turn - 1).unwrap()]["user_input"],
-            format!("用户输入-{turn}")
-        );
-    }
-    let scope = |field: &str| {
-        input["drama"][field]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|entry| {
-                assert_eq!(entry.as_object().unwrap().len(), 1);
-                entry["turn"].as_u64().unwrap()
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(scope("metric_window"), (5..=12).collect::<Vec<_>>());
-    assert_eq!(scope("topology_turns"), (1..=12).collect::<Vec<_>>());
-    assert_eq!(scope("appearance_turns"), vec![12]);
-
     planner.state.observed_through_turn_id = Some("turn-9".into());
     planner.state.background.foreground = vec!["巧克力".into()];
     planner.state.background.actors.insert(
@@ -80,6 +50,9 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             .iter()
             .map(|t| t["turn"].as_u64().unwrap())
             .collect();
+        for turn in &turns {
+            assert_eq!(text.matches(&format!("正文标记-{turn:02}。")).count(), 1);
+        }
         match task.task {
             PlanningTask::Persona | PlanningTask::Metrics => {
                 assert_eq!(turns, (5..=12).collect::<Vec<_>>());
@@ -244,10 +217,14 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
     }
     let before = planner.state.clone();
     let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
-    let (_, recognition) = planner
-        .parallel_requests(&config.planner.unwrap().instructions)
+    let tasks = planner
+        .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
-    let input: serde_json::Value = serde_json::from_str(&recognition.input.text()).unwrap();
+    let recognition = tasks
+        .iter()
+        .find(|t| t.task == PlanningTask::Events)
+        .unwrap();
+    let input: serde_json::Value = serde_json::from_str(&recognition.request.input.text()).unwrap();
     let creative = &input["drama"]["state"]["creative"];
     let ids = |field: &str| {
         creative[field]

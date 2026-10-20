@@ -30,7 +30,7 @@ Writer 当前请求的 thinking 开关另在各自的 Writer prompt 设置中明
 
 ## Prompt 与上下文
 
-每个功能的 `instructions_files` 显式列出其输入来源。共同人物指南可作为共同知识被逐项引用；没有全局指令自动拼接，也不再从合并 prompt 按 Markdown 标题提取任务。规划指令位于 [prompts/planning/](../prompts/planning/)，审校、终验及 Balance 指令位于 [prompts/review/](../prompts/review/)。
+每个功能的 `instructions_files` 显式列出其输入来源。共同人物指南可作为共同知识被逐项引用；没有全局指令自动拼接，也不再从合并 prompt 按 Markdown 标题提取任务。提案否决协议分别维护在各项审校、终验和返修后 continuity 自身的指令文件中；运行时不检查文本是否包含某段共享指令，也不自动补入。识别任务的输出和证据范围说明同样位于各自的规划指令文件。规划指令位于 [prompts/planning/](../prompts/planning/)，审校、终验及 Balance 指令位于 [prompts/review/](../prompts/review/)。
 
 各项审校、终验及返修后 continuity 的 `history_window` 独立配置：`"full"` 表示完整已提交历史，正整数表示最近回合窗口。Balance 识别拥有自己的近期窗口；Voice 与 Balance 的频率统计窗口也分别配置。Voice 的模型绑定为 `runtime.toml` 的 `[voice]`，指令和识别问题在 `corrector.voice_recognition` 明确声明；它不再是人物审校的返回字段，也不要求配置某项 character 审校。
 

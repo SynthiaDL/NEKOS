@@ -31,3 +31,5 @@ SQLite 布局迁移是另一个边界，见 [storage/migrations.rs](../src/stora
 原生响应与终稿不一致时不能恢复进活跃 Writer 历史；缺失原生响应时可以由已提交正文构建历史。若需恢复旧文本，应先停止 runtime 并备份数据库，再在事务中恢复选定 narrative 文档、使相应原生响应及派生/会话缓存失效，保留迁移 marker。具体表结构和迁移行为以源码与迁移测试为准。
 
 验证入口：[document_migration](../tests/document_migration.rs)、[history_migration](../tests/history_migration.rs)、[runtime commit](../tests/runtime/commit.rs)、[runtime history](../tests/runtime/history.rs)。
+
+当前 v16 世界加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `domain/world/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup 的归档 JSON 形状保持不变，加载后使用明确的提案内容类型。

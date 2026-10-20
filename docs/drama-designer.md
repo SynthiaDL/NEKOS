@@ -18,6 +18,12 @@
 
 Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可选结构。先选合法规模和 profile，再选合法对象，不用另一个人的抽签结果推断配对。权重属于演出采样策略，不代表原作发生频率。具体 profile、概率、时间桶和拓扑参数以 [drama-facets.json](../prompts/drama-facets.json) 与配置为准。
 
+## 抽签身份
+
+本地抽签使用 `drama-draw-v2` 种子：显式 `sampling_seed` 或分支根、上一提交回合 ID，以及本轮输入。普通选角、角色化及 creative 的具体流仍用各自标签区分；候选和权重由所属业务规则提供。种子不再取自模型请求的渲染结果，也不序列化 prompt、配置说明或诊断 trace。修改这些文字、增加诊断字段不会重新定义同一边界的随机流。
+
+这是种子耦合修复，不保证与旧种子算法选中完全相同的候选。已提交的世界、选角和正文不会重抽；新执行仍按原有提交与准备缓存边界运行。不新增调用、重试或付费实验，也不据此声称生成质量改善。
+
 ## Characterization
 
 角色化是 facet/profile/counterpart 抽取后的可选 actor-local 层，默认目录为 [drama-characterizations.json](../prompts/drama-characterizations.json)。候选先从已提交上下文建立，再按本轮真正抽中的 actor、facet 和固定 counterpart 收窄；空候选不调用模型。
@@ -36,7 +42,7 @@ Creative 包含 opening、为新关闭实际事件生成的 setups、已有 hook
 
 审校及 verification 可以对 turn-scoped proposal 引用提出拒绝，显式记录范围、错误前提、依据和未来影响。`current_proposal` 拒绝当前表现；`future_plan` 还须说明为何影响未来执行。引用与 verdict 矛盾由部件纠错。
 
-返修移除被拒绝的创作指令并加入必须修复的前提，不重抽、不调用 Designer。拒绝 opening 不自动删除真实事件；拒绝 payoff 的一次表现不必废弃合法 hook。未来计划拒绝可以停止后续执行，但不能抹去已成立细节与证据。拒绝档案与叙事 hook 的失效状态分开保存，拒绝文本不继续作为有效创作输入。
+返修移除被拒绝的创作指令并加入必须修复的前提，不重抽、不调用 Designer。拒绝 opening 不自动删除真实事件；拒绝 payoff 的一次表现不必废弃合法 hook。未来计划拒绝可以停止后续执行，但不能抹去已成立细节与证据。拒绝档案与叙事 hook 的失效状态分开保存，拒绝文本不继续作为有效创作输入。记录以完整否决内容区分不同依据，重复的相同否决合并 `sources` 列表；来源标签按完整字符串保存，不以逗号拆分，依据也不以子串判断重复。归档提案内容使用 Opening/Setup 类型，模型投影不包含归档的 `original`。
 
 拒绝记录及临时计划变更随可接受终稿原子提交。失败与冲突不留下 gameplay 改动，fork 按原有提交边界继承。
 

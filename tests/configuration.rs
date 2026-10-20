@@ -102,7 +102,7 @@ fn opening_count_does_not_change_setup_or_payoff_requests() {
         (DesignerPhase::Setups, 5),
         (DesignerPhase::Payoff, 5),
     ] {
-        let request = designer_request(phase, &config, input.clone()).unwrap();
+        let request = designer_request(phase, &config, "嘉祥", &input).unwrap();
         let payload: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
         assert_eq!(payload["candidate_count"], count);
     }

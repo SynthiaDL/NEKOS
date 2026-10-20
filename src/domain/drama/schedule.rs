@@ -448,7 +448,7 @@ impl InterventionState {
         }
         self.schedule_pair(config, player, seed, &required, &with_player, &reserved);
         if !selections.is_empty() {
-            trace.characterizations = Some(config.characterizations.assign_traced(
+            trace.characterizations = Some(config.characterizations.assign(
                 &mut selections,
                 &assessment.characterizations,
                 seed,

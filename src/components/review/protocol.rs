@@ -8,13 +8,6 @@ use crate::{
         types::{CallInput, InputPart, ModelMetrics},
     },
 };
-pub(crate) fn feedback_instructions(instructions: &str) -> String {
-    if instructions.contains(super::inputs::INSTRUCTIONS) {
-        instructions.to_owned()
-    } else {
-        format!("{instructions}{}", super::inputs::INSTRUCTIONS)
-    }
-}
 // Match the planner's bounded protocol-correction allowance. Normal successful
 // audits still use one call; retries never become gameplay state or a new draw.
 macro_rules! checked_feedback {
@@ -32,9 +25,8 @@ macro_rules! checked_feedback {
             let mut duration_ms = 0;
             let mut request_attempts = 0;
             let mut retry_wait_ms = 0;
-            let instructions = feedback_instructions(instructions);
             for round in 0..=2 {
-                let result = client.$method($( $task, )? &instructions, question, &repair).await;
+                let result = client.$method($( $task, )? instructions, question, &repair).await;
                 let (error, rejected) = match result {
                     Ok(mut output) => {
                         usage += &output.usage;

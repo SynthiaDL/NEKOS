@@ -21,7 +21,7 @@ use std::{path::PathBuf, time::Instant};
 #[derive(Clone, Deserialize)]
 struct Case {
     key: String,
-    input: serde_json::Value,
+    input: nekos::components::planning::designer::DesignerInput,
 }
 
 #[tokio::main]
@@ -37,6 +37,10 @@ async fn main() -> nekos::Result<()> {
     }
     let cases: Vec<Case> =
         serde_json::from_str(&std::fs::read_to_string(dir.join("latency-cases.json"))?)?;
+    for case in &cases {
+        case.input
+            .validate_phase(nekos::components::planning::designer::DesignerPhase::Opening)?;
+    }
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.prompts.clone();
@@ -76,7 +80,7 @@ async fn main() -> nekos::Result<()> {
                 let mut run_config = config.clone();
                 run_config.opening.candidate_count = count;
                 let request = nekos::components::planning::designer::designer_request(
-                    nekos::components::planning::designer::DesignerPhase::Opening, &run_config, case.input.clone())?;
+                    nekos::components::planning::designer::DesignerPhase::Opening, &run_config, &case.input.player_character, &case.input)?;
                 let started = Instant::now();
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(180), client.complete(&request),
@@ -91,8 +95,7 @@ async fn main() -> nekos::Result<()> {
                     "count":count,"one_first":one_first,"wall_ms":wall_ms,"model":model});
                 match decoded {
                     Ok(result) => {
-                        let constraints = nekos::components::planning::designer::OpeningConstraints::from_payload(
-                            nekos::components::planning::designer::DesignerPhase::Opening, &case.input)?;
+                        let constraints = case.input.opening_constraints(nekos::components::planning::designer::DesignerPhase::Opening)?;
                         let validation = nekos::components::planning::designer::valid_opening_indices(
                             nekos::components::planning::designer::OpeningMode::Opening, &result.value, &constraints, count);
                         artifact["ok"] = true.into();
@@ -132,7 +135,8 @@ fn export_requests(
             let request = nekos::components::planning::designer::designer_request(
                 nekos::components::planning::designer::DesignerPhase::Opening,
                 &run_config,
-                case.input.clone(),
+                &case.input.player_character,
+                &case.input,
             )?;
             std::fs::write(
                 dir.join(format!("request-{}-n{count}.json", case.key)),

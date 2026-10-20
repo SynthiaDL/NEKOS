@@ -3,7 +3,6 @@ use crate::domain::drama::{InterventionState, events::HookStatus};
 use crate::domain::{Error, Result};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -28,16 +27,22 @@ pub enum ProposalKind {
     Payoff,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum ProposalContent {
+    Opening(crate::domain::drama::events::Opening),
+    Setup(crate::domain::drama::events::HookCandidate),
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Proposal {
     pub reference: String,
     pub kind: ProposalKind,
     pub owner_id: String,
-    pub content: Value,
+    pub content: ProposalContent,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RejectionRecord {
     pub turn: usize,
-    pub source: String,
+    pub sources: Vec<String>,
     pub rejection: ProposalRejection,
     pub original: Proposal,
 }
@@ -50,7 +55,7 @@ pub fn catalog(state: &InterventionState, turn: usize) -> Vec<Proposal> {
                 reference: format!("opening:{}:turn-{turn}", d.episode.id),
                 kind: ProposalKind::Opening,
                 owner_id: d.episode.id.clone(),
-                content: json!(opening),
+                content: ProposalContent::Opening(opening.clone()),
             });
         }
     }
@@ -63,7 +68,7 @@ pub fn catalog(state: &InterventionState, turn: usize) -> Vec<Proposal> {
                 reference: format!("setup:{}:turn-{turn}", h.id),
                 kind: ProposalKind::Setup,
                 owner_id: h.id.clone(),
-                content: json!(h.proposal),
+                content: ProposalContent::Setup(h.proposal.clone()),
             });
         }
     }
@@ -74,7 +79,7 @@ pub fn catalog(state: &InterventionState, turn: usize) -> Vec<Proposal> {
             reference: format!("payoff:{id}:turn-{turn}"),
             kind: ProposalKind::Payoff,
             owner_id: id.clone(),
-            content: json!(opening),
+            content: ProposalContent::Opening(opening.clone()),
         });
     }
     out
@@ -116,31 +121,17 @@ pub fn merge(
 ) -> Result<()> {
     validate(rejections, proposals, true)?;
     for r in rejections {
-        if let Some(old) = records.iter_mut().find(|old| {
-            old.turn == turn
-                && old.rejection.proposal_ref == r.proposal_ref
-                && old.rejection.scope == r.scope
-                && old.rejection.faulty_premise == r.faulty_premise
-        }) {
-            if !old.rejection.basis.contains(&r.basis) {
-                old.rejection.basis.push('\n');
-                old.rejection.basis.push_str(&r.basis);
-            }
-            if let Some(impact) = &r.future_impact
-                && let Some(old_impact) = &mut old.rejection.future_impact
-                && !old_impact.contains(impact)
-            {
-                old_impact.push('\n');
-                old_impact.push_str(impact);
-            }
-            if !old.source.split(',').any(|s| s == source) {
-                old.source.push(',');
-                old.source.push_str(source);
+        if let Some(old) = records
+            .iter_mut()
+            .find(|old| old.turn == turn && old.rejection == *r)
+        {
+            if !old.sources.iter().any(|s| s == source) {
+                old.sources.push(source.into());
             }
         } else {
             records.push(RejectionRecord {
                 turn,
-                source: source.into(),
+                sources: vec![source.into()],
                 rejection: r.clone(),
                 original: proposals
                     .iter()
@@ -173,40 +164,103 @@ pub fn apply(state: &mut InterventionState, records: &[RejectionRecord]) {
     state.reject_proposals(records);
 }
 
-/// Do not re-present archived rejected content as live instructions in model inputs.
-pub fn sanitize_metadata(value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            if map.contains_key("original") && map.contains_key("rejection") {
-                map.remove("original");
-            }
-            for v in map.values_mut() {
-                sanitize_metadata(v);
-            }
-        }
-        Value::Array(items) => {
-            for v in items {
-                sanitize_metadata(v);
-            }
-        }
-        _ => {}
+/// Model-facing feedback deliberately excludes archived rejected content.
+#[derive(Debug, Clone, Serialize)]
+pub struct FeedbackView<'a> {
+    turn: usize,
+    sources: &'a [String],
+    rejection: &'a ProposalRejection,
+}
+pub fn feedback_input(records: &[RejectionRecord]) -> Vec<FeedbackView<'_>> {
+    records
+        .iter()
+        .map(|r| FeedbackView {
+            turn: r.turn,
+            sources: &r.sources,
+            rejection: &r.rejection,
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HookView<'a> {
+    id: &'a str,
+    event_id: &'a str,
+    proposal: HookProposalView<'a>,
+    status: HookStatus,
+    evidence: &'a [crate::domain::drama::events::Citation],
+    ready_since: Option<usize>,
+    created_turn: usize,
+    reason: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    future_plan_disabled: Option<bool>,
+}
+#[derive(Debug, Clone, Serialize)]
+struct HookProposalView<'a> {
+    detail: &'a str,
+    existing_evidence: &'a Option<crate::domain::drama::events::Citation>,
+    future_direction: Option<&'a str>,
+    earliest_time: &'a Option<String>,
+    required_conditions: &'a [String],
+    invalidating_conditions: &'a [String],
+}
+pub fn hook_projection(h: &crate::domain::drama::events::Hook, blocked: bool) -> HookView<'_> {
+    HookView {
+        id: &h.id,
+        event_id: &h.event_id,
+        status: h.status,
+        evidence: &h.evidence,
+        ready_since: h.ready_since,
+        created_turn: h.created_turn,
+        reason: &h.reason,
+        future_plan_disabled: blocked.then_some(true),
+        proposal: HookProposalView {
+            detail: &h.proposal.detail,
+            existing_evidence: &h.proposal.existing_evidence,
+            future_direction: (!blocked).then_some(h.proposal.future_direction.as_str()),
+            earliest_time: &h.proposal.earliest_time,
+            required_conditions: if blocked {
+                &[]
+            } else {
+                &h.proposal.required_conditions
+            },
+            invalidating_conditions: if blocked {
+                &[]
+            } else {
+                &h.proposal.invalidating_conditions
+            },
+        },
     }
 }
 
-/// Model projection of archival feedback, without the rejected creative text.
-pub fn feedback_input(records: &[RejectionRecord]) -> Value {
-    let mut value = json!(records);
-    sanitize_metadata(&mut value);
-    value
+/// Rejected proposals retain identity, but never become active creative instructions again.
+#[derive(Serialize)]
+pub struct ActiveProposalView<'a> {
+    reference: &'a str,
+    kind: ProposalKind,
+    owner_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<&'a ProposalContent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rejected: Option<bool>,
 }
-
-pub fn hook_projection(hook: &crate::domain::drama::events::Hook, blocked: bool) -> Value {
-    let mut value = json!(hook);
-    if blocked {
-        value["proposal"]["future_direction"] = Value::Null;
-        value["proposal"]["required_conditions"] = json!([]);
-        value["proposal"]["invalidating_conditions"] = json!([]);
-        value["future_plan_disabled"] = true.into();
-    }
-    value
+pub fn active_catalog<'a>(
+    proposals: &'a [Proposal],
+    records: &[RejectionRecord],
+) -> Vec<ActiveProposalView<'a>> {
+    proposals
+        .iter()
+        .map(|p| {
+            let rejected = records
+                .iter()
+                .any(|r| r.rejection.proposal_ref == p.reference);
+            ActiveProposalView {
+                reference: &p.reference,
+                kind: p.kind,
+                owner_id: &p.owner_id,
+                content: (!rejected).then_some(&p.content),
+                rejected: rejected.then_some(true),
+            }
+        })
+        .collect()
 }

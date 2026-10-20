@@ -47,6 +47,7 @@ impl Recognizing<'_> {
 pub(crate) struct CharacterizationTemplate {
     task: PlanningRequest,
     offered: Vec<crate::domain::characterization::Candidate>,
+    snapshot: BackgroundPlanner,
 }
 pub(crate) struct DrawCharacterizations {
     pub(crate) task: PlanningRequest,
@@ -55,9 +56,14 @@ pub(crate) struct DrawCharacterizations {
 impl CharacterizationTemplate {
     pub(crate) fn new(
         task: PlanningRequest,
+        snapshot: BackgroundPlanner,
         offered: Vec<crate::domain::characterization::Candidate>,
     ) -> Self {
-        Self { task, offered }
+        Self {
+            task,
+            offered,
+            snapshot,
+        }
     }
     pub(crate) fn narrow(
         mut self,
@@ -79,10 +85,12 @@ impl CharacterizationTemplate {
             return Ok(None);
         }
         let ids = selected.iter().map(|c| c.id.clone()).collect();
-        // Rendering updates the template; selection above uses domain candidates, not JSON paths.
-        let mut payload: Value = serde_json::from_str(&self.task.request.input.text())?;
-        payload["drama"]["characterization_candidates"] = serde_json::json!(selected.iter().map(|c| serde_json::json!({"id":c.id,"actor":c.actor,"facet_id":c.facet_id,"counterpart":c.counterpart,"characterization":c.characterization,"prerequisite":c.prerequisite})).collect::<Vec<_>>());
-        self.task.request.input = serde_json::to_string(&payload)?.into();
+        let name = self.task.request.name.clone();
+        self.task.request = self
+            .snapshot
+            .characterization_request(&self.task.request.instructions, &selected)?
+            .request;
+        self.task.request.name = name;
         Ok(Some(DrawCharacterizations {
             task: self.task,
             ids,

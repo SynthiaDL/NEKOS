@@ -275,7 +275,7 @@ async fn cancelled_call_discards_durable_handle_and_rebuilds() {
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].state, "pending");
+    assert_eq!(rows[0].state, nekos::inference::ConversationState::Pending);
     assert_eq!(calls.calls.lock().unwrap()[1].1, None);
     assert!(!calls.closed.lock().unwrap().is_empty());
 }
@@ -339,7 +339,7 @@ async fn lifecycle_isolates_different_backends_sharing_storage() {
             .find(|r| r.backend == "claude-code")
             .unwrap()
             .state,
-        "pending"
+        nekos::inference::ConversationState::Pending
     );
 }
 #[test]
@@ -606,7 +606,7 @@ async fn attempt_cancellation_discards_completed_sibling_lanes() {
                 .await
                 .unwrap()
                 .iter()
-                .all(|r| r.state == "stale")
+                .all(|r| r.state == nekos::inference::ConversationState::Stale)
             {
                 break;
             }
@@ -639,7 +639,7 @@ async fn same_backend_executors_close_only_handles_they_own() {
             .find(|r| r.authority.lane == "audit")
             .unwrap()
             .state,
-        "pending"
+        nekos::inference::ConversationState::Pending
     );
     b.finish_attempt("a", None).await.unwrap();
     assert_eq!(bc.closed.lock().unwrap().len(), 1);
@@ -648,6 +648,6 @@ async fn same_backend_executors_close_only_handles_they_own() {
             .await
             .unwrap()
             .iter()
-            .all(|r| r.state == "stale")
+            .all(|r| r.state == nekos::inference::ConversationState::Stale)
     );
 }

@@ -170,7 +170,7 @@ fn reject_invalid_or_contradictory_feedback_and_merge_duplicate_audits() {
     merge(&mut records, &proposals, std::slice::from_ref(&r), "a", 3).unwrap();
     merge(&mut records, &proposals, &[r], "b", 3).unwrap();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].source, "a,b");
+    assert_eq!(records[0].sources, ["a", "b"]);
 }
 #[test]
 fn old_saved_states_and_old_corrector_payloads_default_to_no_rejections() {
@@ -250,4 +250,64 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
     assert!(writer.contains("现在想怎么改配方"));
     assert!(writer.contains("批准记录与她的抱怨并不矛盾"));
     assert!(!writer.contains("\"rejected\":true"));
+}
+
+#[test]
+fn feedback_preserves_distinct_grounds_and_literal_source_labels() {
+    let proposals = catalog(&fixture(), 3);
+    let first = rejection(RejectionScope::CurrentProposal);
+    let mut shorter = first.clone();
+    shorter.basis = first.basis.chars().take(2).collect();
+    let mut records = Vec::new();
+    merge(
+        &mut records,
+        &proposals,
+        std::slice::from_ref(&first),
+        "audit,a",
+        3,
+    )
+    .unwrap();
+    merge(
+        &mut records,
+        &proposals,
+        std::slice::from_ref(&first),
+        "audit,a",
+        3,
+    )
+    .unwrap();
+    merge(&mut records, &proposals, &[first, shorter], "audit", 3).unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].sources, ["audit,a", "audit"]);
+    assert_eq!(records[1].sources, ["audit"]);
+}
+
+#[test]
+fn historical_feedback_sources_are_migrated_only_when_loading_worlds() {
+    let mut state = fixture();
+    let r = rejection(RejectionScope::CurrentProposal);
+    let proposals = catalog(&state, 3);
+    merge(
+        &mut state.creative.proposal_rejections,
+        &proposals,
+        &[r],
+        "audit",
+        3,
+    )
+    .unwrap();
+    let world = WorldState {
+        drama: Some(state),
+        ..WorldState::default()
+    };
+    let mut raw = json!(world);
+    let record = raw["drama"]["creative"]["proposal_rejections"][0]
+        .as_object_mut()
+        .unwrap();
+    record.remove("sources");
+    record.insert("source".into(), json!("audit,verification"));
+    assert!(serde_json::from_value::<WorldState>(raw.clone()).is_err());
+    let loaded = WorldState::decode(&raw.to_string()).unwrap();
+    assert_eq!(
+        loaded.drama.unwrap().creative.proposal_rejections[0].sources,
+        ["audit", "verification"]
+    );
 }

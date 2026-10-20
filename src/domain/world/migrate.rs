@@ -70,6 +70,20 @@ pub(super) fn normalize(mut world: Value) -> Value {
             row.entry("proposal_rejections")
                 .or_insert_with(|| json!([]));
         }
+        for record in items(creative.get_mut("proposal_rejections")) {
+            if let Some(row) = record.as_object_mut()
+                && let Some(source) = row.remove("source")
+                && !row.contains_key("sources")
+            {
+                // Historical records used comma-separated labels; current records preserve each label.
+                if let Some(source) = source.as_str() {
+                    row.insert(
+                        "sources".into(),
+                        json!(source.split(',').collect::<Vec<_>>()),
+                    );
+                }
+            }
+        }
         for key in ["events", "hooks"] {
             for record in items(creative.get_mut(key)) {
                 for citation in items(record.get_mut("evidence")) {

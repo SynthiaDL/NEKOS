@@ -15,6 +15,7 @@ use crate::{
     inference::types::{CallOptions, StructuredRequest},
     prompt_config::render_player_character,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -38,9 +39,25 @@ impl OpeningKind {
     }
 }
 #[derive(Clone)]
+enum OpeningPayload {
+    Direction(crate::domain::drama::Direction),
+    Payoff(crate::domain::drama::events::Hook),
+}
+impl Serialize for OpeningPayload {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Direction(d) => d.projection().serialize(serializer),
+            Self::Payoff(h) => h.serialize(serializer),
+        }
+    }
+}
+#[derive(Clone)]
 pub(crate) struct OpeningPlan {
     kind: OpeningKind,
-    payload: Value,
+    payload: OpeningPayload,
     foreground: Vec<String>,
     required: Vec<String>,
     counterparts: Vec<String>,
@@ -50,7 +67,10 @@ pub(crate) struct CreativePlanning<'a> {
     config: &'a ValidatedDramaConfig,
     context: &'a ContextDraft,
     seed: String,
-    base: Value,
+    input: String,
+    foreground: Vec<String>,
+    visible_changes: Option<Vec<crate::domain::background::Perceptible>>,
+    through_time: Option<String>,
     committed: Vec<(usize, String)>,
     turn: usize,
     attempt: &'a str,
@@ -117,16 +137,11 @@ impl<'a> CreativePlanning<'a> {
         let mut foreground = planner.state.background.foreground.clone();
         foreground.retain(|a| !state.topology.omitted().contains(a));
         foreground.push(context.session.player_character.clone());
-        let dc = &config.event_designer.opening;
-        let seed = serde_json::to_string(
-            &json!({"boundary":context.session.last_turn_id,"input":input,"state":state,"root":root}),
+        let seed = crate::domain::drama::projection::sampling_seed(
+            config.intervention.sampling_seed.as_deref().unwrap_or(root),
+            context.session.last_turn_id.as_deref(),
+            input,
         )?;
-        let base = json!({"scene":context.scene_context,"canon":context.character_canon,
-            "current_time":planner.state.through_time,"foreground":foreground,"visible_changes":planner.visible_changes(),
-            "player_character":context.session.player_character,"current_input":input,
-            "committed_turns":context.transcript.iter().skip(context.transcript.len().saturating_sub(config.intervention.window)).map(|t| json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>(),"recent_events":state.creative.recent(dc.recent_events),
-            "proposal_rejections":crate::domain::proposal_feedback::feedback_input(&state.creative.proposal_rejections),
-            "candidate_count":dc.candidate_count,"protected_actors":state.protected_actors,"topology_adjustments":state.topology.adjustments,"omitted_actors":state.topology.omitted()});
         let topology_priority = state
             .pending_allocation
             .as_ref()
@@ -137,12 +152,13 @@ impl<'a> CreativePlanning<'a> {
         let ready = (!planner.new_direction_blocked() && !topology_priority)
             .then(|| state.creative.ready_hook())
             .flatten();
+        let settled_foreground = foreground.clone();
         let opening = if let Some(hook) = ready {
             Some(OpeningPlan {
                 kind: OpeningKind::Payoff {
                     hook_id: hook.id.clone(),
                 },
-                payload: serde_json::to_value(hook)?,
+                payload: OpeningPayload::Payoff(hook.clone()),
                 foreground,
                 required: vec![],
                 counterparts: vec![],
@@ -169,7 +185,7 @@ impl<'a> CreativePlanning<'a> {
                 .collect();
             Some(OpeningPlan {
                 kind: OpeningKind::Opening,
-                payload: serde_json::to_value(pending.direction.projection())?,
+                payload: OpeningPayload::Direction(pending.direction.clone()),
                 foreground,
                 required,
                 counterparts,
@@ -182,7 +198,10 @@ impl<'a> CreativePlanning<'a> {
             config,
             context,
             seed,
-            base,
+            input: input.to_owned(),
+            foreground: settled_foreground,
+            visible_changes: planner.visible_changes().map(<[_]>::to_vec),
+            through_time: planner.state.through_time.clone(),
             committed,
             turn,
             attempt,
@@ -206,13 +225,37 @@ impl<'a> CreativePlanning<'a> {
     pub(crate) fn timeout_seconds(&self, task: PlanningTask) -> u64 {
         self.settings(task).timeout_seconds
     }
-    fn task(
+    fn task<T: Serialize>(
         &self,
         kind: PlanningTask,
-        payload: &Value,
-        schema: Value,
-        instructions: String,
+        task_payload: &T,
+        foreground: &[String],
+        selected_opening: Option<&Opening>,
+        diagnosis: Option<&OpeningReview>,
     ) -> Result<PlanningRequest> {
+        #[derive(Serialize)]
+        struct Input<'a, T> {
+            scene: &'a str,
+            canon: &'a str,
+            current_time: &'a Option<String>,
+            foreground: &'a [String],
+            visible_changes: &'a Option<Vec<crate::domain::background::Perceptible>>,
+            player_character: &'a str,
+            current_input: &'a str,
+            committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
+            recent_events: Vec<&'a crate::domain::drama::events::ActualEvent>,
+            proposal_rejections: Vec<crate::domain::proposal_feedback::FeedbackView<'a>>,
+            candidate_count: usize,
+            protected_actors: &'a BTreeSet<String>,
+            topology_adjustments: &'a [crate::domain::drama::topology::Adjustment],
+            omitted_actors: BTreeSet<String>,
+            phase: &'static str,
+            task: &'a T,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            selected_opening: Option<&'a Opening>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            diagnosis: Option<&'a OpeningReview>,
+        }
         let settings = self.settings(kind);
         let selected: Vec<_> = self
             .context
@@ -225,49 +268,51 @@ impl<'a> CreativePlanning<'a> {
                     .saturating_sub(settings.history_window),
             )
             .collect();
-        let mut payload = payload.clone();
-        payload["committed_turns"]=serde_json::to_value(selected.iter().map(|t|json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>())?;
-        payload["recent_events"] =
-            serde_json::to_value(self.state.creative.recent(settings.recent_events))?;
-        payload["candidate_count"] = settings.candidate_count.into();
+        let payload = Input {
+            scene: &self.context.scene_context,
+            canon: &self.context.character_canon,
+            current_time: &self.through_time,
+            foreground,
+            visible_changes: &self.visible_changes,
+            player_character: &self.context.session.player_character,
+            current_input: &self.input,
+            committed_turns: selected.iter().map(|t| (*t).into()).collect(),
+            recent_events: self.state.creative.recent(settings.recent_events),
+            proposal_rejections: crate::domain::proposal_feedback::feedback_input(
+                &self.state.creative.proposal_rejections,
+            ),
+            candidate_count: settings.candidate_count,
+            protected_actors: &self.state.protected_actors,
+            topology_adjustments: &self.state.topology.adjustments,
+            omitted_actors: self.state.topology.omitted(),
+            phase: match kind {
+                PlanningTask::Setups => "setups",
+                PlanningTask::Payoff => "payoff",
+                PlanningTask::OpeningRevision => "revision",
+                _ => "opening",
+            },
+            task: task_payload,
+            selected_opening,
+            diagnosis,
+        };
+        let schema = match kind {
+            PlanningTask::Setups => serde_json::to_value(schemars::schema_for!(HookProposals))?,
+            PlanningTask::OpeningReview => {
+                serde_json::to_value(schemars::schema_for!(OpeningReview))?
+            }
+            _ => serde_json::to_value(schemars::schema_for!(Openings))?,
+        };
         let mut task = PlanningRequest {
             task: kind,
-            committed_turns: self
-                .context
-                .transcript
-                .iter()
-                .skip(
-                    self.context
-                        .transcript
-                        .len()
-                        .saturating_sub(settings.history_window),
-                )
-                .map(|t| t.turn.turn_sequence)
-                .collect(),
-            request: match kind {
-                PlanningTask::Opening | PlanningTask::Setups | PlanningTask::Payoff => {
-                    let phase = match kind {
-                        PlanningTask::Opening => super::designer::DesignerPhase::Opening,
-                        PlanningTask::Setups => super::designer::DesignerPhase::Setups,
-                        _ => super::designer::DesignerPhase::Payoff,
-                    };
-                    super::designer::designer_request(
-                        phase,
-                        &self.config.event_designer,
-                        payload.clone(),
-                    )?
-                }
-                _ => StructuredRequest {
-                    logical_context: None,
-                    name: kind.label().into(),
-                    instructions,
-                    developer_instructions: String::new(),
-                    options: CallOptions {
-                        ..Default::default()
-                    },
-                    input: serde_json::to_string(&payload)?.into(),
-                    schema,
-                },
+            committed_turns: selected.iter().map(|t| t.turn.turn_sequence).collect(),
+            request: StructuredRequest {
+                logical_context: None,
+                name: kind.label().into(),
+                instructions: self.instructions(kind),
+                developer_instructions: String::new(),
+                options: CallOptions::default(),
+                input: serde_json::to_string(&payload)?.into(),
+                schema,
             },
         };
         task.bind(self.context, self.attempt, self.request_id)?;
@@ -284,16 +329,8 @@ impl<'a> CreativePlanning<'a> {
         if closed.is_empty() {
             return Ok(None);
         }
-        let mut payload = self.base.clone();
-        payload["phase"] = "setups".into();
-        payload["task"] = serde_json::to_value(closed)?;
-        self.task(
-            PlanningTask::Setups,
-            &payload,
-            serde_json::to_value(schemars::schema_for!(HookProposals))?,
-            self.instructions(PlanningTask::Setups),
-        )
-        .map(Some)
+        self.task(PlanningTask::Setups, &closed, &self.foreground, None, None)
+            .map(Some)
     }
     pub(crate) fn prepare_setups(&self, raw: Value) -> Result<PreparedSetups> {
         let value: HookProposals = serde_json::from_value(raw)?;
@@ -312,13 +349,6 @@ impl<'a> CreativePlanning<'a> {
     }
     pub(crate) fn opening_plan(&self) -> Option<&OpeningPlan> {
         self.opening.as_ref()
-    }
-    fn opening_payload(&self, plan: &OpeningPlan) -> Result<Value> {
-        let mut payload = self.base.clone();
-        payload["phase"] = plan.kind.phase().into();
-        payload["task"] = plan.payload.clone();
-        payload["foreground"] = serde_json::to_value(&plan.foreground)?;
-        Ok(payload)
     }
     pub(crate) fn choose(&self, plan: &OpeningPlan, raw: Value) -> Result<OpeningSelection> {
         let result: Openings = serde_json::from_value(raw)?;
@@ -391,9 +421,10 @@ impl OpeningPlan {
     pub(crate) fn task(&self, creative: &CreativePlanning<'_>) -> Result<PlanningRequest> {
         creative.task(
             self.kind.task(),
-            &creative.opening_payload(self)?,
-            serde_json::to_value(schemars::schema_for!(Openings))?,
-            creative.instructions(self.kind.task()),
+            &self.payload,
+            &self.foreground,
+            None,
+            None,
         )
     }
 }
@@ -413,17 +444,13 @@ impl SelectedOpening {
         {
             return Ok(None);
         }
-        let mut payload = creative.opening_payload(&self.plan)?;
-        payload["selected_opening"] = serde_json::to_value(&self.opening)?;
         creative
             .task(
                 PlanningTask::OpeningReview,
-                &payload,
-                serde_json::to_value(schemars::schema_for!(OpeningReview))?,
-                render_player_character(
-                    &creative.config.event_designer.review.instructions,
-                    &creative.context.session.player_character,
-                ),
+                &self.plan.payload,
+                &self.plan.foreground,
+                Some(&self.opening),
+                None,
             )
             .map(Some)
     }
@@ -435,18 +462,13 @@ impl SelectedOpening {
         if !diagnosis.requires_revision {
             return Ok(None);
         }
-        let mut payload = creative.opening_payload(&self.plan)?;
-        payload["selected_opening"] = serde_json::to_value(&self.opening)?;
-        payload["diagnosis"] = serde_json::to_value(diagnosis)?;
-        payload["phase"] = "revision".into();
-        payload["candidate_count"] = 1.into();
-        let instructions = creative.instructions(PlanningTask::OpeningRevision);
         creative
             .task(
                 PlanningTask::OpeningRevision,
-                &payload,
-                serde_json::to_value(schemars::schema_for!(Openings))?,
-                instructions,
+                &self.plan.payload,
+                &self.plan.foreground,
+                Some(&self.opening),
+                Some(diagnosis),
             )
             .map(Some)
     }
@@ -492,16 +514,8 @@ mod tests {
         domain::drama::events::{ActualEvent, Citation, EventStatus},
     };
 
-    #[test]
-    fn prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
-        let prompts =
-            crate::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
-        let config = prompts
-            .drama_designer
-            .unwrap()
-            .into_validated(&prompts.planner.unwrap().characters)
-            .unwrap();
-        let context = ContextDraft {
+    fn empty_context() -> ContextDraft {
+        ContextDraft {
             session: Session {
                 id: "session".into(),
                 player_character: "嘉祥".into(),
@@ -515,7 +529,19 @@ mod tests {
             current_time: "2026-10-01T12:00:00Z".into(),
             scene_context: String::new(),
             character_canon: String::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
+        let prompts =
+            crate::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+        let config = prompts
+            .drama_designer
+            .unwrap()
+            .into_validated(&prompts.planner.unwrap().characters)
+            .unwrap();
+        let context = empty_context();
         let mut state = InterventionState::default();
         state.creative.events.push(ActualEvent {
             id: "event".into(),
@@ -534,7 +560,10 @@ mod tests {
             config: &config,
             context: &context,
             seed: "seed".into(),
-            base: json!({}),
+            input: String::new(),
+            foreground: vec![],
+            visible_changes: None,
+            through_time: None,
             committed: vec![(1, "final".into())],
             turn: 2,
             attempt: "attempt",
@@ -561,7 +590,23 @@ mod tests {
         let mut selected = SelectedOpening {
             plan: OpeningPlan {
                 kind: OpeningKind::Opening,
-                payload: json!({}),
+                payload: OpeningPayload::Payoff(crate::domain::drama::events::Hook {
+                    id: "fixture".into(),
+                    event_id: "fixture".into(),
+                    proposal: crate::domain::drama::events::HookCandidate {
+                        detail: "detail".into(),
+                        existing_evidence: None,
+                        future_direction: "future".into(),
+                        earliest_time: None,
+                        required_conditions: vec![],
+                        invalidating_conditions: vec![],
+                    },
+                    status: crate::domain::drama::events::HookStatus::Ready,
+                    evidence: vec![],
+                    ready_since: None,
+                    created_turn: 1,
+                    reason: String::new(),
+                }),
                 foreground: vec!["a".into(), "b".into(), "c".into()],
                 required: vec!["a".into()],
                 counterparts: vec!["b".into()],
@@ -584,5 +629,100 @@ mod tests {
         selected.accept_revision(prepared);
         assert_eq!(selected.opening.beginning, "revised");
         assert_eq!(selected.opening.actors, ["a", "b"]);
+    }
+    #[test]
+    fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
+        use crate::domain::drama::events::{Hook, HookCandidate, HookStatus};
+        let prompts =
+            crate::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+        let characters = prompts.planner.unwrap().characters;
+        let first = prompts.drama_designer.unwrap();
+        let mut second = first.clone();
+        second.event_designer.payoff.instructions = "independent replacement prompt".into();
+        let first = first.into_validated(&characters).unwrap();
+        let second = second.into_validated(&characters).unwrap();
+        let context = empty_context();
+        let mut world = crate::domain::world::WorldState::default();
+        world.background.foreground = vec!["巧克力".into()];
+        world.drama.as_mut().unwrap().creative.hooks.push(Hook {
+            id: "ready".into(),
+            event_id: "event".into(),
+            proposal: HookCandidate {
+                detail: "existing detail".into(),
+                existing_evidence: None,
+                future_direction: "future".into(),
+                earliest_time: None,
+                required_conditions: vec![],
+                invalidating_conditions: vec![],
+            },
+            status: HookStatus::Ready,
+            evidence: vec![],
+            ready_since: Some(1),
+            created_turn: 1,
+            reason: String::new(),
+        });
+        let mut changed = world.clone();
+        let state = changed.drama.as_mut().unwrap();
+        state.last_trace = Some(json!({"diagnostic_only":"changed"}));
+        state.creative.opening_trace = Some(json!({"diagnostic_only":"also changed"}));
+        let mut left = BackgroundPlanner::new(
+            world,
+            first.clone(),
+            context.clone(),
+            "continue".into(),
+            "root".into(),
+        )
+        .unwrap();
+        let mut right = BackgroundPlanner::new(
+            changed,
+            second.clone(),
+            context.clone(),
+            "continue".into(),
+            "root".into(),
+        )
+        .unwrap();
+        let a = CreativePlanning::new(
+            &left, &first, &context, "continue", "root", "attempt", "request",
+        )
+        .unwrap()
+        .unwrap();
+        let b = CreativePlanning::new(
+            &right, &second, &context, "continue", "root", "attempt", "request",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(a.seed, b.seed);
+        let ap = a.opening_plan().unwrap();
+        let bp = b.opening_plan().unwrap();
+        assert_ne!(
+            ap.task(&a).unwrap().request.instructions,
+            bp.task(&b).unwrap().request.instructions
+        );
+        assert!(
+            !bp.task(&b)
+                .unwrap()
+                .request
+                .input
+                .text()
+                .contains("diagnostic_only")
+        );
+        let candidates: Vec<_> = (0..first.event_designer.payoff.candidate_count)
+            .map(|n| Opening {
+                beginning: format!("candidate-{n}"),
+                new_details: vec![],
+                actors: vec!["巧克力".into()],
+                selection_actors: vec!["巧克力".into()],
+                unresolved: "continue".into(),
+            })
+            .collect();
+        let raw = json!({"candidates":candidates});
+        let selected_a = a.choose(ap, raw.clone()).unwrap();
+        let selected_b = b.choose(bp, raw).unwrap();
+        a.finish(&mut left, Some(selected_a));
+        b.finish(&mut right, Some(selected_b));
+        assert_eq!(
+            left.state.drama.unwrap().creative.payoff_opening,
+            right.state.drama.unwrap().creative.payoff_opening
+        );
     }
 }

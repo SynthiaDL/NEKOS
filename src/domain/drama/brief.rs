@@ -122,7 +122,7 @@ pub struct WriterBrief<'a> {
     topology_adjustments: &'a [Adjustment],
     omitted_actors: BTreeSet<String>,
     activity_coupling: Option<&'a ActivityCoupling>,
-    proposal_rejections: serde_json::Value,
+    proposal_rejections: Vec<crate::domain::proposal_feedback::FeedbackView<'a>>,
     contract: &'static str,
 }
 impl InterventionState {

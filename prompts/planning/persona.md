@@ -1,3 +1,4 @@
+只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。各任务仅读取同一已提交边界，不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {turn} 引用它并限定处理范围。foreground 是已提交现场。事件任务只识别 event_turns 中的新增已提交事实；较早事实沿用事件、方向与伏笔账本，不因省略旧正文重建、撤销或遗忘。current_input 尚未提交，不作已发生事实的证据。
 ## 终稿侧面 appearances
 
 按顺序覆盖 drama.appearance_turns，每轮 {turn,facets}，没有可辨认表现时 facets=[]。facets 每项 {actor,facet_id}，同一人物/侧面每轮最多一次。不输出证据文本或判断过程。

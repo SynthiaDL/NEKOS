@@ -52,11 +52,11 @@ impl WorldInputs {
         };
         Ok(format!(
             "\n\n## 后台已发生的可感知变化与独立 Drama 方向\n{}{}",
-            serde_json::to_string(&serde_json::to_value(value)?)?,
+            serde_json::to_string(&value)?,
             self.timing_input()
         ))
     }
-    pub(crate) fn authority_input(&self, state: &serde_json::Value) -> crate::Result<String> {
+    pub(crate) fn authority_input(&self, state: &impl serde::Serialize) -> crate::Result<String> {
         Ok(world_authority_input(state)? + &self.timing_input())
     }
 }

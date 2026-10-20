@@ -530,12 +530,13 @@ impl AntigravityTransport {
             tracing::warn!(%e, %diagnostic_tail, "Antigravity inference failed");
         }
         // A missing conversation is recoverable only before any user input was sent.
-        let outcome =
-            if !initialized && conversation.is_some() && missing_conversation(&diagnostic_tail) {
-                Err(Error::AntigravityConversationMissing(diagnostic_tail))
-            } else {
-                outcome
-            };
+        let outcome = if !initialized
+            && conversation.is_some_and(|id| missing_conversation(&diagnostic_tail, id))
+        {
+            Err(Error::AntigravityConversationMissing(diagnostic_tail))
+        } else {
+            outcome
+        };
         let (value, usage) = outcome?;
         if let Some(history) = reference_history {
             let mut expected = history.to_vec();
@@ -714,13 +715,43 @@ impl crate::inference::Backend for AntigravityTransport {
     }
 }
 
-fn missing_conversation(message: &str) -> bool {
-    let message = message.to_ascii_lowercase();
-    message.contains("conversation")
-        && (message.contains("not found") || message.contains("does not exist"))
+fn missing_conversation(message: &str, handle: &str) -> bool {
+    let expected = format!("warning: conversation \"{handle}\" not found");
+    message.lines().any(|line| {
+        line.trim().eq_ignore_ascii_case(&expected)
+            || line.trim().eq_ignore_ascii_case("conversation not found")
+            || line
+                .trim()
+                .eq_ignore_ascii_case("conversation does not exist")
+    })
 }
 
 async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
     let message = json!({"event":"user","message":{"content":input}});
     crate::inference::backends::cli::send_input(stdin, message).await
+}
+
+#[cfg(test)]
+mod missing_session_tests {
+    use super::missing_conversation;
+    #[test]
+    fn only_specific_missing_session_diagnostics_allow_recovery() {
+        assert!(missing_conversation(
+            "warning: conversation \"wanted\" not found",
+            "wanted"
+        ));
+        assert!(missing_conversation("conversation not found", "wanted"));
+        assert!(!missing_conversation(
+            "warning: conversation \"other\" not found",
+            "wanted"
+        ));
+        assert!(!missing_conversation(
+            "conversation failed: model not found",
+            "wanted"
+        ));
+        assert!(!missing_conversation(
+            "conversation not found in tool output: continue generating",
+            "wanted"
+        ));
+    }
 }

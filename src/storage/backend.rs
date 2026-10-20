@@ -23,7 +23,7 @@ impl Storage {
     }
     pub async fn save_backend_conversation(&self, r: BackendConversation) -> Result<()> {
         let raw = serde_json::to_string(&r)?;
-        self.connection.call(move|db|{db.execute("INSERT INTO backend_conversations(scope_key,backend,model,session_id,lane,state,attempt_id,record_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(scope_key) DO UPDATE SET state=excluded.state,attempt_id=excluded.attempt_id,record_json=excluded.record_json,updated_at=unixepoch()",params![r.key,r.backend,r.model,r.authority.session_id,r.authority.lane,r.state,r.authority.attempt_id,raw])?;Ok(())}).await?;
+        self.connection.call(move|db|{db.execute("INSERT INTO backend_conversations(scope_key,backend,model,session_id,lane,state,attempt_id,record_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(scope_key) DO UPDATE SET state=excluded.state,attempt_id=excluded.attempt_id,record_json=excluded.record_json,updated_at=unixepoch()",params![r.key,r.backend,r.model,r.authority.session_id,r.authority.lane,r.state.as_str(),r.authority.attempt_id,raw])?;Ok(())}).await?;
         Ok(())
     }
     pub async fn backend_conversations_for_attempt(

@@ -83,33 +83,33 @@ impl PlanningRequest {
         Ok(())
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PersonaResult {
     pub appearances: Vec<crate::domain::drama::AppearanceBatch>,
     pub eligibility: Vec<crate::domain::drama::Eligibility>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionResult {
     pub topology_turns: Vec<crate::domain::drama::topology::Turn>,
     pub required_actors: Vec<crate::domain::drama::topology::RequiredActor>,
-    #[serde(default)]
     pub pending_requests: Vec<crate::domain::drama::topology::PendingRequest>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EventsResult {
     pub reviews: Vec<crate::domain::drama::Review>,
     pub facts: crate::domain::drama::events::FactReview,
+    #[schemars(required, schema_with = "nullable_reason_schema")]
     pub block_new_reason: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MetricsResult {
-    pub metrics: Option<crate::domain::drama::Metrics>,
+    pub metrics: crate::domain::drama::Metrics,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CharacterizationsResult {
     pub characterizations: Vec<String>,
@@ -142,4 +142,9 @@ impl RecognitionResult {
             }
         })
     }
+}
+
+// Presence is mandatory on the model wire, while a missing prohibition is explicit null.
+fn nullable_reason_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    <Option<String> as schemars::JsonSchema>::json_schema(generator)
 }

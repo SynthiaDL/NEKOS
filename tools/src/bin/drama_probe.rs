@@ -46,14 +46,17 @@ async fn main() -> Result<()> {
         Phase::Setups => nekos::components::planning::designer::DesignerPhase::Setups,
         Phase::Payoff => nekos::components::planning::designer::DesignerPhase::Payoff,
     };
-    let input: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(args.input)?)?;
+    let input: nekos::components::planning::designer::DesignerInput =
+        serde_json::from_str(&std::fs::read_to_string(args.input)?)?;
+    input.validate_phase(phase)?;
     let request = nekos::components::planning::designer::designer_request(
         phase,
         &config.event_designer,
-        input,
+        &input.player_character,
+        &input,
     )?;
-    let input: serde_json::Value = serde_json::from_str(&request.input.text())?;
-    let mut artifact = serde_json::json!({"instructions":request.instructions,"input":input,"schema":request.schema,"called":false});
+    let rendered: serde_json::Value = serde_json::from_str(&request.input.text())?;
+    let mut artifact = serde_json::json!({"instructions":request.instructions,"input":rendered,"schema":request.schema,"called":false});
     if args.call {
         let runtime = nekos_tools::runtime_configuration()?;
         nekos_tools::init_logging(&runtime)?;
@@ -100,6 +103,8 @@ async fn main() -> Result<()> {
         artifact["validation"] =
             match nekos::components::planning::designer::validate_designer_output(
                 phase,
+                &input,
+                phase.settings(&config.event_designer).candidate_count,
                 &request,
                 result.value.clone(),
             ) {

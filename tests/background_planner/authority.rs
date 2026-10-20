@@ -22,7 +22,12 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
         })
         .collect();
     let mut planner = planner_with_history(true, transcript);
-    let request = planner.request("instructions").unwrap();
+    let config =
+        nekos::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let request = planner
+        .background_task(&config.planner.unwrap().instructions)
+        .unwrap()
+        .request;
     let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
     let characters = input["characters"].as_array().unwrap();
     let mut result:BackgroundOutput=serde_json::from_value(serde_json::json!({

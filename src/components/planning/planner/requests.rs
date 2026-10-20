@@ -1,0 +1,533 @@
+//! Each function selects typed business inputs before rendering a transport request.
+use super::{
+    BackgroundPlanner, EventsResult, InteractionResult, MetricsResult, PersonaResult,
+    PlanningRequest, PlanningTask, Result, StructuredRequest, invalid,
+};
+use crate::domain::{
+    characterization::Candidate,
+    drama::{
+        brief::{DirectionBrief, FacetBrief},
+        events::{ActualEvent, EventStatus},
+        projection::CreativeView,
+    },
+    turns::TranscriptTurn,
+};
+use crate::inference::types::CallOptions;
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+#[derive(Serialize)]
+pub(crate) struct CommittedTurn<'a> {
+    pub turn: u64,
+    user_input: &'a str,
+    narrative: &'a str,
+}
+impl<'a> From<&'a TranscriptTurn> for CommittedTurn<'a> {
+    fn from(t: &'a TranscriptTurn) -> Self {
+        Self {
+            turn: t.turn.turn_sequence,
+            user_input: &t.turn.user_input,
+            narrative: &t.narrative,
+        }
+    }
+}
+#[derive(Serialize)]
+struct TurnRef {
+    turn: u64,
+}
+#[derive(Serialize)]
+struct CommonInput<'a, D> {
+    protocol: &'static str,
+    phase: &'a str,
+    committed_time: &'a str,
+    scene: &'a str,
+    session_canon: &'a str,
+    player_character: &'a str,
+    characters: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    current_input: Option<&'a str>,
+    committed_turns: Vec<CommittedTurn<'a>>,
+    drama: D,
+}
+#[derive(Serialize)]
+struct RecognitionInput<'a, D> {
+    #[serde(flatten)]
+    common: CommonInput<'a, D>,
+    foreground: &'a [String],
+}
+#[derive(Serialize)]
+struct BackgroundInput<'a> {
+    #[serde(flatten)]
+    common: CommonInput<'a, BackgroundDrama<'a>>,
+    previously_settled_at: &'a Option<String>,
+    background: &'a crate::domain::background::BackgroundState,
+    contract: &'static str,
+}
+#[derive(Serialize)]
+struct BackgroundDrama<'a> {
+    state: BackgroundState<'a>,
+}
+#[derive(Serialize)]
+struct BackgroundState<'a> {
+    protected_actors: Option<&'a BTreeSet<String>>,
+    directions: Option<Vec<DirectionBrief<'a>>>,
+    actual_events: Vec<&'a ActualEvent>,
+    paused_events: Vec<&'a ActualEvent>,
+}
+#[derive(Serialize)]
+struct RecognitionState<'a, C> {
+    directions: Vec<DirectionBrief<'a>>,
+    creative: C,
+}
+#[derive(Serialize)]
+struct EventCreative<'a> {
+    events: Vec<&'a ActualEvent>,
+    hooks: Vec<crate::domain::proposal_feedback::HookView<'a>>,
+}
+#[derive(Serialize)]
+struct InteractionState<'a> {
+    creative: InteractionCreative<'a>,
+}
+#[derive(Serialize)]
+struct InteractionCreative<'a> {
+    events: Vec<&'a ActualEvent>,
+}
+#[derive(Serialize)]
+struct PreviousScene<'a> {
+    index: usize,
+    matter: &'a str,
+    participants: &'a [String],
+}
+#[derive(Serialize)]
+struct PreviousScenes<'a> {
+    turn: usize,
+    scenes: Vec<PreviousScene<'a>>,
+}
+#[derive(Serialize)]
+struct PersonaInput<'a> {
+    enabled: bool,
+    metric_window: Vec<TurnRef>,
+    appearance_turns: Vec<TurnRef>,
+    catalog: Vec<FacetBrief<'a>>,
+}
+#[derive(Serialize)]
+struct InteractionInput<'a> {
+    enabled: bool,
+    topology_turns: Vec<TurnRef>,
+    previous_scenes: Option<PreviousScenes<'a>>,
+    state: InteractionState<'a>,
+}
+#[derive(Serialize)]
+struct EventInput<'a> {
+    enabled: bool,
+    event_turns: Vec<TurnRef>,
+    state: RecognitionState<'a, EventCreative<'a>>,
+}
+#[derive(Serialize)]
+struct MetricInput {
+    enabled: bool,
+    metric_window: Vec<TurnRef>,
+    metrics_ready: bool,
+}
+#[derive(Serialize)]
+struct CharacterizationContext<'a> {
+    directions: Vec<DirectionBrief<'a>>,
+    events: Vec<&'a ActualEvent>,
+}
+#[derive(Serialize)]
+struct CandidateView<'a> {
+    id: &'a str,
+    actor: &'a str,
+    facet_id: &'a str,
+    counterpart: &'a str,
+    characterization: &'a str,
+    prerequisite: &'a str,
+}
+impl<'a> From<&'a Candidate> for CandidateView<'a> {
+    fn from(c: &'a Candidate) -> Self {
+        Self {
+            id: &c.id,
+            actor: &c.actor,
+            facet_id: &c.facet_id,
+            counterpart: &c.counterpart,
+            characterization: &c.characterization,
+            prerequisite: &c.prerequisite,
+        }
+    }
+}
+#[derive(Serialize)]
+struct CharacterizationInput<'a> {
+    enabled: bool,
+    metric_window: Vec<TurnRef>,
+    characterization_candidates: Vec<CandidateView<'a>>,
+    characterization_context: CharacterizationContext<'a>,
+}
+#[derive(Serialize)]
+struct CouplingInput<'a> {
+    scene: &'a str,
+    player_character: &'a str,
+    current_input: &'a str,
+    committed_turns: Vec<CommittedTurn<'a>>,
+}
+impl BackgroundPlanner {
+    pub(super) fn metric_window(&self, limit: usize) -> Vec<CommittedTurn<'_>> {
+        self.context
+            .transcript
+            .iter()
+            .skip(self.context.transcript.len().saturating_sub(limit))
+            .map(CommittedTurn::from)
+            .collect()
+    }
+    fn common<'a, D>(
+        &'a self,
+        phase: &'a str,
+        drama: D,
+        turns: &BTreeSet<u64>,
+        include_input: bool,
+    ) -> CommonInput<'a, D> {
+        CommonInput {
+            protocol: "background-v16",
+            phase,
+            committed_time: &self.context.current_time,
+            scene: &self.context.scene_context,
+            session_canon: &self.context.character_canon,
+            player_character: &self.context.session.player_character,
+            characters: &self.characters,
+            current_input: include_input.then_some(self.input.as_str()),
+            committed_turns: self
+                .context
+                .transcript
+                .iter()
+                .filter(|t| turns.contains(&t.turn.turn_sequence))
+                .map(CommittedTurn::from)
+                .collect(),
+            drama,
+        }
+    }
+    fn request_for<T: Serialize, O: schemars::JsonSchema>(
+        task: PlanningTask,
+        instructions: &str,
+        input: &T,
+    ) -> Result<StructuredRequest> {
+        Ok(StructuredRequest {
+            logical_context: None,
+            name: task.label().into(),
+            instructions: instructions.into(),
+            developer_instructions: String::new(),
+            input: serde_json::to_string(input)?.into(),
+            schema: serde_json::to_value(schemars::schema_for!(O))?,
+            options: CallOptions::default(),
+        })
+    }
+    pub(super) fn background_request(
+        &self,
+        instructions: &crate::prompt_config::PlanningInstructions,
+    ) -> Result<StructuredRequest> {
+        let state = self.state.drama.as_ref().filter(|_| self.config.enabled);
+        let drama = BackgroundDrama {
+            state: BackgroundState {
+                protected_actors: state.map(|s| &s.protected_actors),
+                directions: state.map(|s| s.directions.iter().map(|d| d.projection()).collect()),
+                actual_events: state
+                    .into_iter()
+                    .flat_map(|s| &s.creative.events)
+                    .filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting))
+                    .collect(),
+                paused_events: state
+                    .into_iter()
+                    .flat_map(|s| &s.creative.events)
+                    .filter(|e| e.status == EventStatus::Paused)
+                    .collect(),
+            },
+        };
+        let turns = self
+            .recent_turns(PlanningTask::Background)
+            .into_iter()
+            .collect();
+        let input = BackgroundInput {
+            common: self.common("update", drama, &turns, true),
+            previously_settled_at: &self.state.through_time,
+            background: &self.state.background,
+            contract: "Independent components run concurrently: background authors offscreen changes/jump endpoint, never a foreground ledger. Drama recognizes committed narrative and local creative lifecycle. No checkpoints, intermediate jump simulation or activity draws. Committed facts constrain invention but are not its only source.",
+        };
+        Self::request_for::<_, crate::domain::background::BackgroundUpdate>(
+            PlanningTask::Background,
+            instructions
+                .get(&PlanningTask::Background)
+                .ok_or_else(|| invalid("missing background instructions"))?,
+            &input,
+        )
+    }
+    pub fn coupling_request(&self) -> Result<Option<StructuredRequest>> {
+        let gate = &self.config.intervention.activity_coupling;
+        if !self.config.enabled || !gate.enabled {
+            return Ok(None);
+        }
+        let mut request = Self::request_for::<_, crate::domain::drama::ActivityCoupling>(
+            PlanningTask::Coupling,
+            &gate.instructions,
+            &CouplingInput {
+                scene: &self.context.scene_context,
+                player_character: &self.context.session.player_character,
+                current_input: &self.input,
+                committed_turns: self
+                    .metric_window(self.config.input_windows[&PlanningTask::Coupling]),
+            },
+        )?;
+        request.options.thinking_enabled = Some(true);
+        Ok(Some(request))
+    }
+    fn recognition_request<D: Serialize, O: schemars::JsonSchema>(
+        &self,
+        task: PlanningTask,
+        drama: D,
+        turns: BTreeSet<u64>,
+        rules: &str,
+    ) -> Result<PlanningRequest> {
+        let include_input = !matches!(
+            task,
+            PlanningTask::Persona | PlanningTask::Metrics | PlanningTask::Characterizations
+        ) || (!self.config.characterizations.enabled
+            && self.context.transcript.is_empty());
+        let input = RecognitionInput {
+            common: self.common(task.label(), drama, &turns, include_input),
+            foreground: &self.state.background.foreground,
+        };
+        Ok(PlanningRequest {
+            task,
+            committed_turns: turns.into_iter().collect(),
+            request: Self::request_for::<_, O>(task, rules, &input)?,
+        })
+    }
+    pub(crate) fn characterization_request(
+        &self,
+        rules: &str,
+        candidates: &[&Candidate],
+    ) -> Result<PlanningRequest> {
+        let state = self
+            .state
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        let turns = self
+            .recent_turns(PlanningTask::Characterizations)
+            .into_iter()
+            .collect();
+        self.recognition_request::<_, super::super::tasks::CharacterizationsResult>(
+            PlanningTask::Characterizations,
+            CharacterizationInput {
+                enabled: self.config.enabled,
+                metric_window: self
+                    .recent_turns(PlanningTask::Characterizations)
+                    .into_iter()
+                    .map(|turn| TurnRef { turn })
+                    .collect(),
+                characterization_candidates: candidates
+                    .iter()
+                    .map(|c| CandidateView::from(*c))
+                    .collect(),
+                characterization_context: CharacterizationContext {
+                    directions: state.directions.iter().map(|d| d.projection()).collect(),
+                    events: state
+                        .creative
+                        .events
+                        .iter()
+                        .filter(|e| e.status.is_open())
+                        .collect(),
+                },
+            },
+            turns,
+            rules,
+        )
+    }
+    fn persona_request(
+        &self,
+        state: &crate::domain::drama::InterventionState,
+        rules: &str,
+    ) -> Result<PlanningRequest> {
+        let mut turns: BTreeSet<_> = self
+            .recent_turns(PlanningTask::Persona)
+            .into_iter()
+            .collect();
+        let appearances: Vec<_> = self
+            .context
+            .transcript
+            .iter()
+            .filter(|t| t.turn.turn_sequence > state.appearances_through as u64)
+            .map(|t| t.turn.turn_sequence)
+            .collect();
+        turns.extend(&appearances);
+        self.recognition_request::<_, PersonaResult>(
+            PlanningTask::Persona,
+            PersonaInput {
+                enabled: true,
+                metric_window: turn_refs(self.recent_turns(PlanningTask::Persona)),
+                appearance_turns: turn_refs(appearances),
+                catalog: self.config.facets.iter().map(FacetBrief::from).collect(),
+            },
+            turns,
+            rules,
+        )
+    }
+    fn interaction_request(
+        &self,
+        state: &crate::domain::drama::InterventionState,
+        rules: &str,
+    ) -> Result<PlanningRequest> {
+        let topology: Vec<_> = self
+            .context
+            .transcript
+            .iter()
+            .filter(|t| t.turn.turn_sequence > state.topology.through as u64)
+            .map(|t| t.turn.turn_sequence)
+            .collect();
+        let mut turns: BTreeSet<_> = self
+            .recent_turns(PlanningTask::Interaction)
+            .into_iter()
+            .collect();
+        turns.extend(&topology);
+        if let Some(last) = self.context.transcript.last() {
+            turns.insert(last.turn.turn_sequence);
+        }
+        self.recognition_request::<_, InteractionResult>(
+            PlanningTask::Interaction,
+            InteractionInput {
+                enabled: true,
+                topology_turns: turn_refs(topology),
+                previous_scenes: state.topology.turns.last().map(|t| PreviousScenes {
+                    turn: t.turn,
+                    scenes: t
+                        .scenes
+                        .iter()
+                        .enumerate()
+                        .map(|(index, s)| PreviousScene {
+                            index,
+                            matter: &s.matter,
+                            participants: &s.participants,
+                        })
+                        .collect(),
+                }),
+                state: InteractionState {
+                    creative: InteractionCreative {
+                        events: state
+                            .creative
+                            .events
+                            .iter()
+                            .filter(|e| e.status.is_open())
+                            .collect(),
+                    },
+                },
+            },
+            turns,
+            rules,
+        )
+    }
+    fn event_request(
+        &self,
+        state: &crate::domain::drama::InterventionState,
+        rules: &str,
+    ) -> Result<PlanningRequest> {
+        let event_start = match &self.state.observed_through_turn_id {
+            Some(id) => {
+                self.context
+                    .transcript
+                    .iter()
+                    .position(|t| &t.turn.id == id)
+                    .ok_or_else(|| invalid("event observation boundary outside committed branch"))?
+                    + 1
+            }
+            None => 0,
+        };
+        let event_turns: Vec<_> = self.context.transcript[event_start..]
+            .iter()
+            .map(|t| t.turn.turn_sequence)
+            .collect();
+        let mut turns: BTreeSet<_> = self
+            .recent_turns(PlanningTask::Events)
+            .into_iter()
+            .collect();
+        turns.extend(&event_turns);
+        let view = CreativeView::new(state, true);
+        self.recognition_request::<_, EventsResult>(
+            PlanningTask::Events,
+            EventInput {
+                enabled: true,
+                event_turns: turn_refs(event_turns),
+                state: RecognitionState {
+                    directions: state.directions.iter().map(|d| d.projection()).collect(),
+                    creative: EventCreative {
+                        events: view.events,
+                        hooks: view.hooks,
+                    },
+                },
+            },
+            turns,
+            rules,
+        )
+    }
+    fn metric_request(&self, rules: &str) -> Result<PlanningRequest> {
+        let mut turns: BTreeSet<_> = self
+            .recent_turns(PlanningTask::Metrics)
+            .into_iter()
+            .collect();
+        let window: Vec<_> = self
+            .metric_window(self.config.intervention.window)
+            .into_iter()
+            .map(|t| t.turn)
+            .collect();
+        turns.extend(&window);
+        self.recognition_request::<_, MetricsResult>(
+            PlanningTask::Metrics,
+            MetricInput {
+                enabled: true,
+                metric_window: turn_refs(window),
+                metrics_ready: true,
+            },
+            turns,
+            rules,
+        )
+    }
+    /// Each schema and history selection belongs to its own function contract.
+    pub fn recognition_tasks(
+        &self,
+        instructions: &crate::prompt_config::PlanningInstructions,
+    ) -> Result<Vec<PlanningRequest>> {
+        if !self.config.enabled {
+            return Ok(Vec::new());
+        }
+        let state = self
+            .state
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        let rules = |task| {
+            instructions
+                .get(&task)
+                .ok_or_else(|| invalid("missing function instructions"))
+        };
+        let mut requests = vec![
+            self.persona_request(state, rules(PlanningTask::Persona)?)?,
+            self.interaction_request(state, rules(PlanningTask::Interaction)?)?,
+            self.event_request(state, rules(PlanningTask::Events)?)?,
+        ];
+        if self
+            .context
+            .transcript
+            .len()
+            .min(self.config.intervention.window)
+            >= self.config.intervention.minimum_samples
+        {
+            requests.push(self.metric_request(rules(PlanningTask::Metrics)?)?);
+        }
+        if self.config.characterizations.enabled {
+            requests.push(self.characterization_request(
+                rules(PlanningTask::Characterizations)?,
+                &self.characterization_candidates(),
+            )?);
+        }
+        Ok(requests)
+    }
+}
+fn turn_refs(turns: Vec<u64>) -> Vec<TurnRef> {
+    turns.into_iter().map(|turn| TurnRef { turn }).collect()
+}

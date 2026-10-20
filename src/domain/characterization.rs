@@ -80,15 +80,6 @@ impl Config {
         selections: &mut [Selection],
         verdicts: &[String],
         seed: &str,
-    ) -> serde_json::Value {
-        serde_json::json!(self.assign_traced(selections, verdicts, seed))
-    }
-
-    pub(crate) fn assign_traced(
-        &self,
-        selections: &mut [Selection],
-        verdicts: &[String],
-        seed: &str,
     ) -> Vec<DrawTrace> {
         let mut trace = Vec::new();
         if !self.enabled {
@@ -148,7 +139,7 @@ impl Config {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct DrawTrace {
+pub struct DrawTrace {
     pub actor: String,
     pub facet_id: String,
     pub counterpart: Option<String>,

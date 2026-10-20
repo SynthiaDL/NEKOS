@@ -286,6 +286,7 @@ mod advance;
 pub mod brief;
 mod casting;
 mod lifecycle;
+pub mod projection;
 mod schedule;
 mod trace;
 mod validate;

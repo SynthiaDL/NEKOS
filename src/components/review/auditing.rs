@@ -303,10 +303,10 @@ impl<'a> Candidate<'a> {
         };
         Ok(super::requests::AuditRequest {
             task: prompt.task,
-            instructions: super::protocol::feedback_instructions(&render_player_character(
+            instructions: render_player_character(
                 &prompt.instructions,
                 &scope.context.session.player_character,
-            )),
+            ),
             question,
             context: LogicalContext {
                 input_binding: crate::inference::InputBinding::Whole,

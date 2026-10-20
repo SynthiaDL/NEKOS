@@ -108,7 +108,10 @@ async fn native_failures_discard_handle_and_next_request_rebuilds() {
             .backend_conversations_for_session("business-one")
             .await
             .unwrap();
-        assert!(rows.iter().all(|r| r.state == "pending"));
+        assert!(
+            rows.iter()
+                .all(|r| r.state == nekos::inference::ConversationState::Pending)
+        );
     }
 }
 #[tokio::test]
@@ -163,7 +166,7 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
                 .await
                 .unwrap()
                 .iter()
-                .all(|r| r.state == "pending")
+                .all(|r| r.state == nekos::inference::ConversationState::Pending)
         );
     }
 }

@@ -348,7 +348,7 @@ impl InterventionState {
                     trace.skip = Some("no cast actor has a legal counterpart in her scene".into());
                     return Ok(());
                 }
-                trace.characterizations = Some(config.characterizations.assign_traced(
+                trace.characterizations = Some(config.characterizations.assign(
                     &mut episode.selections,
                     &a.characterizations,
                     seed,

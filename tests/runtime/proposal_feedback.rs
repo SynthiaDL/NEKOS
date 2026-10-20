@@ -214,12 +214,12 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     assert_eq!(state.creative.proposal_rejections.len(), 1);
     assert!(state.creative.events.is_empty());
     assert!(state.directions.iter().all(|d| d.opening.is_none()));
-    assert!(
-        state.creative.proposal_rejections[0].original.content["beginning"]
-            .as_str()
-            .unwrap()
-            .contains("供货单")
-    );
+    let nekos::domain::proposal_feedback::ProposalContent::Opening(opening) =
+        &state.creative.proposal_rejections[0].original.content
+    else {
+        panic!("opening archive")
+    };
+    assert!(opening.beginning.contains("供货单"));
     let same = runtime
         .run_turn(&session.id, "ignored", Some("reject-supply"))
         .await
@@ -282,7 +282,10 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         .drama
         .unwrap();
     assert_eq!(state.creative.proposal_rejections.len(), 1);
-    assert_eq!(state.creative.proposal_rejections[0].source, "verification");
+    assert_eq!(
+        state.creative.proposal_rejections[0].sources,
+        ["verification"]
+    );
     assert!(state.directions.is_empty());
     assert_eq!(*corrector.verification_calls.lock().unwrap(), 2);
     assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
