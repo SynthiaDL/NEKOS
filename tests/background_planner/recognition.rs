@@ -38,7 +38,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
     for turn in 1..=12 {
         assert_eq!(text.matches(&format!("正文标记-{turn:02}。")).count(), 1);
         assert_eq!(
-            prose[(turn - 1) as usize]["user_input"],
+            prose[usize::try_from(turn - 1).unwrap()]["user_input"],
             format!("用户输入-{turn}")
         );
     }

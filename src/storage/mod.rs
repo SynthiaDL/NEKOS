@@ -35,3 +35,6 @@ impl Storage {
         Ok(storage)
     }
 }
+
+#[cfg(test)]
+mod numeric_tests;

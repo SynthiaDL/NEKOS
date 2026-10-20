@@ -81,7 +81,7 @@ impl CorrectorClient for VoiceCorrector {
                 .iter()
                 .map(|row| HistoricalDetection {
                     turn: row["turn"].as_u64().unwrap(),
-                    utterance: row["utterance"].as_u64().unwrap() as usize,
+                    utterance: usize::try_from(row["utterance"].as_u64().unwrap()).unwrap(),
                     detection: detect(row["text"].as_str().unwrap()),
                 })
                 .collect(),

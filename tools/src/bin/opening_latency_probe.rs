@@ -80,7 +80,7 @@ async fn main() -> nekos::Result<()> {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(180), client.complete(&request),
                 ).await;
-                let wall_ms = started.elapsed().as_millis() as u64;
+                let wall_ms = started.elapsed().as_millis();
                 let decoded = match result {
                     Ok(Ok(result)) => request.decode::<Openings>(result).map_err(|e| e.to_string()),
                     Ok(Err(e)) => Err(e.to_string()),

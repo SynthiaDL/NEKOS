@@ -101,8 +101,17 @@ impl<'a> CreativePlanning<'a> {
         let committed = context
             .transcript
             .iter()
-            .map(|t| (t.turn.turn_sequence as usize, t.narrative.clone()))
-            .collect();
+            .map(|t| {
+                Ok((
+                    usize::try_from(t.turn.turn_sequence).map_err(|_| {
+                        crate::Error::InvalidStoredDocument(
+                            "turn sequence exceeds platform index range".into(),
+                        )
+                    })?,
+                    t.narrative.clone(),
+                ))
+            })
+            .collect::<Result<_>>()?;
         let mut foreground = planner.state.background.foreground.clone();
         foreground.retain(|a| !state.topology.omitted().contains(a));
         foreground.push(context.session.player_character.clone());

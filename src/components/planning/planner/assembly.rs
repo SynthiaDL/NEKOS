@@ -148,14 +148,14 @@ impl BackgroundPlanner {
         )?;
         Ok(())
     }
-    fn neutral_assessment(&self) -> InterventionAssessment {
+    fn neutral_assessment(&self) -> Result<InterventionAssessment> {
         let ready = self
             .context
             .transcript
             .len()
             .min(self.config.intervention.window)
             >= self.config.intervention.minimum_samples;
-        InterventionAssessment {
+        Ok(InterventionAssessment {
             metrics: ready.then(|| Metrics {
                 actors: self
                     .characters
@@ -196,17 +196,23 @@ impl BackgroundPlanner {
                     t.turn.turn_sequence
                         > self.state.drama.as_ref().map_or(0, |s| s.topology.through) as u64
                 })
-                .map(|t| crate::domain::drama::topology::Turn {
-                    turn: t.turn.turn_sequence as usize,
-                    structures: vec![],
-                    scenes: vec![],
+                .map(|t| {
+                    Ok(crate::domain::drama::topology::Turn {
+                        turn: usize::try_from(t.turn.turn_sequence).map_err(|_| {
+                            crate::Error::InvalidStoredDocument(
+                                "turn sequence exceeds platform index range".into(),
+                            )
+                        })?,
+                        structures: vec![],
+                        scenes: vec![],
+                    })
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
             required_actors: vec![],
             pending_requests: vec![],
-        }
+        })
     }
-    fn neutral_appearances(&self) -> Vec<crate::domain::drama::AppearanceBatch> {
+    fn neutral_appearances(&self) -> Result<Vec<crate::domain::drama::AppearanceBatch>> {
         let through = self
             .state
             .drama
@@ -216,9 +222,15 @@ impl BackgroundPlanner {
             .transcript
             .iter()
             .filter(|t| t.turn.turn_sequence > through as u64)
-            .map(|t| crate::domain::drama::AppearanceBatch {
-                turn: t.turn.turn_sequence as usize,
-                facets: vec![],
+            .map(|t| {
+                Ok(crate::domain::drama::AppearanceBatch {
+                    turn: usize::try_from(t.turn.turn_sequence).map_err(|_| {
+                        crate::Error::InvalidStoredDocument(
+                            "turn sequence exceeds platform index range".into(),
+                        )
+                    })?,
+                    facets: vec![],
+                })
             })
             .collect()
     }
@@ -246,8 +258,8 @@ impl BackgroundPlanner {
                 .directions
                 .clear();
         }
-        let mut assessment = self.neutral_assessment();
-        let mut appearances = self.neutral_appearances();
+        let mut assessment = self.neutral_assessment()?;
+        let mut appearances = self.neutral_appearances()?;
         match result {
             RecognitionResult::Persona(v) => {
                 appearances.clone_from(&v.appearances);

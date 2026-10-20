@@ -114,15 +114,15 @@ impl Storage {
                     .query_map([attempt_id], |row| {
                         Ok((
                             row.get::<_, String>(0)?,
-                            row.get::<_, i64>(1)?,
+                            row.get::<_, u32>(1)?,
                             row.get::<_, String>(2)?,
                             row.get::<_, String>(3)?,
                             row.get::<_, String>(4)?,
                             row.get::<_, String>(5)?,
                             row.get::<_, String>(6)?,
-                            row.get::<_, i64>(7)?,
-                            row.get::<_, i64>(8)?,
-                            row.get::<_, i64>(9)?,
+                            row.get::<_, u64>(7)?,
+                            row.get::<_, u32>(8)?,
+                            row.get::<_, u64>(9)?,
                         ))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
@@ -132,15 +132,15 @@ impl Storage {
             .map(|row| {
                 Ok(GenerationStage {
                     attempt_id: row.0,
-                    stage_index: row.1 as u32,
+                    stage_index: row.1,
                     stage: row.2,
                     provider: row.3,
                     model: row.4,
                     output: row.5,
                     usage: serde_json::from_str(&row.6)?,
-                    duration_ms: row.7.max(0) as u64,
-                    request_attempts: row.8.max(0) as u32,
-                    retry_wait_ms: row.9.max(0) as u64,
+                    duration_ms: row.7,
+                    request_attempts: row.8,
+                    retry_wait_ms: row.9,
                 })
             })
             .collect()

@@ -36,7 +36,7 @@ impl Storage {
                             session_id: row.get(1)?,
                             parent_turn_id: row.get(2)?,
                             request_id: row.get(3)?,
-                            turn_sequence: row.get::<_, i64>(4)? as u64,
+                            turn_sequence: row.get::<_, u64>(4)?,
                             user_input: row.get(5)?,
                             end_time: row.get(6)?,
                         })

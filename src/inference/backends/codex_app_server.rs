@@ -400,7 +400,14 @@ impl CodexTransport {
             value,
             usage,
             metrics: ModelMetrics {
-                duration_ms: started.elapsed().as_millis() as u64,
+                duration_ms: {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "u64 milliseconds span over 584 million years; this measures one operation"
+                    )]
+                    let millis = started.elapsed().as_millis() as u64;
+                    millis
+                },
                 request_attempts: 1,
                 retry_wait_ms: 0,
             },
@@ -860,7 +867,14 @@ impl crate::inference::Backend for CodexTransport {
                     value,
                     usage,
                     metrics: ModelMetrics {
-                        duration_ms: started.elapsed().as_millis() as u64,
+                        duration_ms: {
+                            #[allow(
+                                clippy::cast_possible_truncation,
+                                reason = "u64 milliseconds span over 584 million years; this measures one operation"
+                            )]
+                            let millis = started.elapsed().as_millis() as u64;
+                            millis
+                        },
                         request_attempts: 1,
                         retry_wait_ms: 0,
                     },

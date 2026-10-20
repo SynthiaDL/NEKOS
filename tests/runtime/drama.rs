@@ -182,9 +182,9 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     let through = topology.topology.through;
     topology.topology.turns = committed
         .iter()
-        .filter(|t| t.turn.turn_sequence as usize <= through)
+        .filter(|t| usize::try_from(t.turn.turn_sequence).unwrap() <= through)
         .map(|t| nekos::domain::drama::topology::Turn {
-            turn: t.turn.turn_sequence as usize,
+            turn: usize::try_from(t.turn.turn_sequence).unwrap(),
             scenes: vec![],
             structures: vec![nekos::domain::drama::topology::Structure {
                 kind: nekos::domain::drama::topology::Kind::IndependentEnvironment,

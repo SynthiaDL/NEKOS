@@ -675,14 +675,29 @@ impl BackgroundPlanner {
             let window = self.metric_window(v.window);
             let turns: Vec<_> = window
                 .iter()
-                .map(|t| t["turn"].as_u64().unwrap() as usize)
-                .collect();
+                .map(|t| {
+                    usize::try_from(t["turn"].as_u64().unwrap()).map_err(|_| {
+                        crate::Error::InvalidStoredDocument(
+                            "turn sequence exceeds platform index range".into(),
+                        )
+                    })
+                })
+                .collect::<Result<_>>()?;
             let committed: Vec<_> = self
                 .context
                 .transcript
                 .iter()
-                .map(|t| (t.turn.turn_sequence as usize, t.narrative.clone()))
-                .collect();
+                .map(|t| {
+                    Ok((
+                        usize::try_from(t.turn.turn_sequence).map_err(|_| {
+                            crate::Error::InvalidStoredDocument(
+                                "turn sequence exceeds platform index range".into(),
+                            )
+                        })?,
+                        t.narrative.clone(),
+                    ))
+                })
+                .collect::<Result<_>>()?;
             let validate_citation = |citation: &crate::domain::drama::events::Citation| {
                 if !committed.iter().any(|(turn, _)| *turn == citation.turn) {
                     return Err(invalid("active facet evidence needs a committed turn"));
@@ -739,7 +754,7 @@ impl BackgroundPlanner {
             state.topology.stamp(&|turn| {
                 transcript
                     .iter()
-                    .find(|t| t.turn.turn_sequence as usize + 1 == turn)
+                    .find(|t| t.turn.turn_sequence.checked_add(1) == u64::try_from(turn).ok())
                     .map(|t| t.turn.end_time.clone())
             });
             let latest = committed.last().map_or(0, |(turn, _)| *turn);

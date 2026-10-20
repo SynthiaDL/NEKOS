@@ -517,7 +517,7 @@ impl ClaudeTransport {
         }
         tracing::info!(backend = BACKEND, model = %self.model, session_id = %id,
             process_id = worker.child.id(), input_bytes = sent_input.len(),
-            elapsed_ms = started.elapsed().as_millis() as u64, "Claude structured result received");
+            elapsed_ms = started.elapsed().as_millis(), "Claude structured result received");
         *slot = Some(worker);
         // Concurrent activity may temporarily grow the pool beyond its idle cap.
         let mut workers = self.workers.lock().await;
@@ -538,7 +538,14 @@ impl ClaudeTransport {
                 value,
                 usage,
                 metrics: ModelMetrics {
-                    duration_ms: started.elapsed().as_millis() as u64,
+                    duration_ms: {
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "u64 milliseconds span over 584 million years; this measures one operation"
+                        )]
+                        let millis = started.elapsed().as_millis() as u64;
+                        millis
+                    },
                     request_attempts: 1,
                     retry_wait_ms: 0,
                 },

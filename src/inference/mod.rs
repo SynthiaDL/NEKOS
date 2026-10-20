@@ -410,7 +410,7 @@ impl Runtime {
         } else {
             self.execute_inner(request, context).await
         };
-        tracing::info!(backend=self.backend.name(),logical_context=%context.fingerprint(),elapsed_ms=started.elapsed().as_millis() as u64,succeeded=output.is_ok(),"inference execution returned");
+        tracing::info!(backend=self.backend.name(),logical_context=%context.fingerprint(),elapsed_ms=started.elapsed().as_millis(),succeeded=output.is_ok(),"inference execution returned");
         output
     }
     async fn execute_inner(

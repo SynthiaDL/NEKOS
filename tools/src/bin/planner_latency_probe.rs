@@ -222,13 +222,13 @@ async fn main() -> nekos::Result<()> {
                 std::fs::write(
                     args.output_dir.join(format!("run-{index}.error.json")),
                     serde_json::to_string_pretty(
-                        &serde_json::json!({"run":index,"backend":args.backend,"model":args.model,"effort":args.effort,"wall_ms":started.elapsed().as_millis() as u64,"error":error.to_string()}),
+                        &serde_json::json!({"run":index,"backend":args.backend,"model":args.model,"effort":args.effort,"wall_ms":started.elapsed().as_millis(),"error":error.to_string()}),
                     )?,
                 )?;
                 return Err(error);
             }
         };
-        let wall_ms = started.elapsed().as_millis() as u64;
+        let wall_ms = started.elapsed().as_millis();
         let schema = task
             .request
             .decode::<serde_json::Value>(result.clone())

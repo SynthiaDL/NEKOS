@@ -111,6 +111,11 @@ impl ActivityTimeConfig {
     }
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the probability is clamped to 0..=1, scaled to 0..=1000 and explicitly rounded"
+)]
 fn permille(probability: f64) -> u32 {
     (probability.clamp(0.0, 1.0) * 1000.0).round() as u32
 }

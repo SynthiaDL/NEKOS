@@ -365,6 +365,6 @@ fn session_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
         parent_session_id: row.get(3)?,
         parent_session_last_turn_id: row.get(4)?,
         last_turn_id: row.get(5)?,
-        context_revision: row.get::<_, i64>(6)? as u64,
+        context_revision: row.get::<_, u64>(6)?,
     })
 }

@@ -100,7 +100,7 @@ async fn main() -> nekos::Result<()> {
                         ),
                     )
                     .await;
-                    (name, started.elapsed().as_millis() as u64, result)
+                    (name, started.elapsed().as_millis(), result)
                 }
             })
             .collect();
@@ -127,7 +127,7 @@ async fn main() -> nekos::Result<()> {
             );
             outcomes.push(record);
         }
-        let record = serde_json::json!({"round":round,"wall_ms":wall.elapsed().as_millis() as u64,"model":"claude-opus-5-5","effort":"medium","history_turns":context.transcript.len(),"outcomes":outcomes});
+        let record = serde_json::json!({"round":round,"wall_ms":wall.elapsed().as_millis(),"model":"claude-opus-5-5","effort":"medium","history_turns":context.transcript.len(),"outcomes":outcomes});
         std::fs::write(
             dir.join(format!("round-{round}.json")),
             serde_json::to_string_pretty(&record)?,

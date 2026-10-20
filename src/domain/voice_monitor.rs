@@ -191,7 +191,11 @@ impl Window {
             .iter()
             .filter(|d| d.detection.technical)
             .count();
-        let probability = (f64::from(previous_occurrences as u32) * config.rejection_step).min(1.0);
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "an in-memory history count cannot practically exceed f64's exact integer range"
+        )]
+        let probability = (previous_occurrences as f64 * config.rejection_step).min(1.0);
         let seed: [u8; 32] = Sha256::digest(format!("voice-v1:{boundary}:香草:technical")).into();
         let roll = StdRng::from_seed(seed).random::<f64>();
         let disallowed = roll < probability;
@@ -355,7 +359,7 @@ mod tests {
             assert_eq!(decision.previous_occurrences, count);
             assert_eq!(
                 decision.probability,
-                (f64::from(count as u32) * 0.25).min(1.0)
+                (f64::from(u32::try_from(count).unwrap()) * 0.25).min(1.0)
             );
             assert_eq!(decision.roll, replay.roll);
             assert_eq!(decision.disallowed, replay.disallowed);

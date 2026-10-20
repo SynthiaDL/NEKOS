@@ -237,7 +237,14 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                 let turn = context
                     .transcript
                     .last()
-                    .map_or(0, |t| t.turn.turn_sequence as usize);
+                    .map(|t| usize::try_from(t.turn.turn_sequence))
+                    .transpose()
+                    .map_err(|_| {
+                        Error::InvalidStoredDocument(
+                            "turn sequence exceeds platform index range".into(),
+                        )
+                    })?
+                    .unwrap_or(0);
                 println!(
                     "{}",
                     drama_debug::format(state.drama.as_ref(), turn, view.as_deref())?

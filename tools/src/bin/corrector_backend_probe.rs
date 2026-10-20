@@ -101,11 +101,7 @@ async fn run_attempt<C: CorrectorClient>(
                     ),
                 )
                 .await;
-                Ok::<_, nekos::Error>((
-                    audit.name.clone(),
-                    started.elapsed().as_millis() as u64,
-                    result,
-                ))
+                Ok::<_, nekos::Error>((audit.name.clone(), started.elapsed().as_millis(), result))
             }
         })
         .collect();
@@ -124,7 +120,7 @@ async fn run_attempt<C: CorrectorClient>(
     }
     let summary = serde_json::json!({"fixture":name,"attempt":fixture.attempt.id,
         "session":context.session.id,"turns":context.transcript.len(),
-        "parallel_wall_ms":wall.elapsed().as_millis() as u64,"lanes":lanes});
+        "parallel_wall_ms":wall.elapsed().as_millis(),"lanes":lanes});
     std::fs::write(
         out.join(format!("{name}.json")),
         serde_json::to_string_pretty(&summary)?,

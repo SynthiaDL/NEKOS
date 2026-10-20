@@ -427,7 +427,7 @@ impl AntigravityTransport {
                                     conversation_id = %conversation_id,
                                     step_index = index,
                                     step_type = kind,
-                                    elapsed_ms = started.elapsed().as_millis() as u64,
+                                    elapsed_ms = started.elapsed().as_millis(),
                                     input_tokens = usage.input_tokens,
                                     cached_input_tokens = usage.cached_input_tokens,
                                     visible_output_tokens = usage.visible_output_tokens,
@@ -484,7 +484,7 @@ impl AntigravityTransport {
                             conversation_reused = resumed,
                             sent_input_bytes = input_to_send.len(),
                             measured_steps = step_usage.len(),
-                            elapsed_ms = started.elapsed().as_millis() as u64,
+                            elapsed_ms = started.elapsed().as_millis(),
                             "Antigravity structured result received");
                         let usage = if step_usage.is_empty() {
                             if resumed {
@@ -549,7 +549,14 @@ impl AntigravityTransport {
                 value,
                 usage,
                 metrics: ModelMetrics {
-                    duration_ms: started.elapsed().as_millis() as u64,
+                    duration_ms: {
+                        #[allow(
+                            clippy::cast_possible_truncation,
+                            reason = "u64 milliseconds span over 584 million years; this measures one operation"
+                        )]
+                        let millis = started.elapsed().as_millis() as u64;
+                        millis
+                    },
                     request_attempts: 1,
                     retry_wait_ms: 0,
                 },

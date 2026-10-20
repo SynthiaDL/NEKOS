@@ -44,7 +44,7 @@ fn planner_with_turns(enabled: bool, turns: u64) -> BackgroundPlanner {
     let mut state = WorldState::default();
     state.background.foreground = vec!["红豆".into(), "椰子".into()];
     state.drama = Some(InterventionState {
-        appearances_through: turns as usize,
+        appearances_through: usize::try_from(turns).unwrap(),
         ..Default::default()
     });
     BackgroundPlanner::new(
