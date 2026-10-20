@@ -1,0 +1,347 @@
+use super::support::{
+    CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, draft, event_prompts,
+    output, warmup_drama,
+};
+use nekos::{
+    Error, Result,
+    components::review::{
+        client::{AuditTask, CorrectorClient, CorrectorOutput},
+        types::{AuditResult, VerificationResult},
+    },
+    inference::{LogicalContext, types::ModelOutput},
+    orchestrator::Orchestrator,
+    repository::Repository,
+};
+use std::{
+    future::Future,
+    sync::{Arc, Mutex},
+};
+
+#[derive(Clone, Default)]
+struct ProposalCorrector {
+    audit_calls: Arc<Mutex<usize>>,
+    verification_calls: Arc<Mutex<usize>>,
+    invalid_attempts: usize,
+    reject_in_verification: bool,
+}
+
+fn proposal_reference(shared: &str) -> String {
+    shared
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find_map(|value| {
+            value["proposal_catalog"]
+                .as_array()
+                .and_then(|items| items.first())
+                .and_then(|p| p["reference"].as_str())
+                .map(str::to_owned)
+        })
+        .expect("proposal catalog")
+}
+
+fn supply_rejection(
+    reference: String,
+    future: bool,
+) -> nekos::domain::proposal_feedback::ProposalRejection {
+    use nekos::domain::proposal_feedback::*;
+    ProposalRejection {
+        proposal_ref: reference,
+        scope: if future {
+            RejectionScope::FuturePlan
+        } else {
+            RejectionScope::CurrentProposal
+        },
+        faulty_premise: "把供货单夹进书里等同于嘉祥默认接受".into(),
+        basis: "嘉祥只说今天看看，不一定做，没有接受供货".into(),
+        future_impact: future.then(|| "后续赶工计划也以未经嘉祥接受的供货义务为前提".into()),
+    }
+}
+
+impl CorrectorClient for ProposalCorrector {
+    fn model_name(&self) -> &'static str {
+        "proposal-feedback-fixture"
+    }
+    async fn audit_task(
+        &self,
+        _: AuditTask,
+        _: &str,
+        _: &str,
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<AuditResult>> {
+        let scope = context.authority.as_ref().unwrap();
+        let shared = context.input.text();
+        let mut result = AuditResult {
+            proposal_rejections: vec![],
+            requires_revision: false,
+            review: "通过".into(),
+            elapsed_minutes: Some(1),
+            voice_style: None,
+        };
+        if scope.lane == "audit:audit_0" {
+            let mut calls = self.audit_calls.lock().unwrap();
+            *calls += 1;
+            if *calls <= self.invalid_attempts + 1 {
+                result.requires_revision = true;
+                result.review = "删除未经玩家接受的供货承诺，保留查看配方。".into();
+                if !self.reject_in_verification {
+                    result.proposal_rejections.push(supply_rejection(
+                        if *calls <= self.invalid_attempts {
+                            "opening:missing".into()
+                        } else {
+                            proposal_reference(&shared)
+                        },
+                        false,
+                    ));
+                }
+            }
+        }
+        Ok(output(result))
+    }
+    async fn verify_context(
+        &self,
+        _: &str,
+        _: &str,
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        let shared = context.input.text();
+        let mut calls = self.verification_calls.lock().unwrap();
+        *calls += 1;
+        let reject = self.reject_in_verification && *calls == 1;
+        Ok(output(VerificationResult {
+            passed: !reject,
+            review: if reject {
+                "返修仍以已接单为前提安排赶工；拒绝未来计划。"
+            } else {
+                "通过"
+            }
+            .into(),
+            proposal_rejections: if reject {
+                vec![supply_rejection(proposal_reference(&shared), true)]
+            } else {
+                vec![]
+            },
+        }))
+    }
+}
+
+#[derive(Clone, Default)]
+struct SupplyCreator(CreativeClient);
+
+impl nekos::inference::types::StructuredClient for SupplyCreator {
+    fn cache_identity(&self) -> Option<String> {
+        Some("supply-creator-v1".into())
+    }
+    fn model_name(&self) -> &'static str {
+        "supply-creator"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn complete<'a>(
+        &'a self,
+        r: &'a nekos::inference::types::StructuredRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            let mut result = self.0.complete(r).await?;
+            if let Some(items) = result.value["candidates"].as_array_mut() {
+                for (i, item) in items.iter_mut().enumerate() {
+                    item["beginning"] =
+                        format!("供货单{i}：时雨把确认单夹进书里，便算嘉祥已经接受供货").into();
+                    item["unresolved"] = "嘉祥已接单，众人讨论如何赶工".into();
+                }
+            }
+            Ok(result)
+        })
+    }
+}
+
+#[tokio::test]
+async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw() {
+    let (_dir, storage) = database().await;
+    let session = Repository::new(&storage)
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let session = warmup_drama(&storage, &session).await;
+    let creator = SupplyCreator::default();
+    let corrector = ProposalCorrector {
+        invalid_attempts: 1,
+        ..Default::default()
+    };
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "时雨：夹进书里，就算哥哥接单了。")),
+        Ok(draft(
+            1,
+            "时雨：这张供货单先给哥哥看看，要不要接由哥哥决定。",
+        )),
+    ]);
+    let writes = writer.writes.clone();
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), event_prompts())
+        .unwrap()
+        .with_planner(Arc::new(EndpointClient::default()))
+        .with_event_designer(Arc::new(creator.clone()));
+    let result = runtime
+        .run_turn(&session.id, "今天先看看，不一定做。", Some("reject-supply"))
+        .await
+        .unwrap();
+    assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
+    assert_eq!(*corrector.audit_calls.lock().unwrap(), 2); // One bounded protocol correction.
+    assert_eq!(writes.lock().unwrap().len(), 2);
+    let revised: serde_json::Value = writes.lock().unwrap()[1]
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|v| v.get("drama_directions").is_some())
+        .unwrap();
+    assert!(
+        revised["drama_directions"]["directions_by_actor"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["opening"].is_null())
+    );
+    let current = storage.get_session(&session.id).await.unwrap();
+    let world = Repository::new(&storage)
+        .world_state(&current)
+        .await
+        .unwrap();
+    let state = world.drama.as_ref().unwrap();
+    assert_eq!(state.creative.proposal_rejections.len(), 1);
+    assert!(state.creative.events.is_empty());
+    assert!(state.directions.iter().all(|d| d.opening.is_none()));
+    assert!(
+        state.creative.proposal_rejections[0].original.content["beginning"]
+            .as_str()
+            .unwrap()
+            .contains("供货单")
+    );
+    let same = runtime
+        .run_turn(&session.id, "ignored", Some("reject-supply"))
+        .await
+        .unwrap();
+    assert_eq!(same.turn_id, result.turn_id);
+    assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
+    let next = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        event_prompts(),
+    )
+    .unwrap()
+    .with_planner(Arc::new(EndpointClient::default()))
+    .with_event_designer(Arc::new(creator));
+    let later = next
+        .run_turn(&session.id, "继续看看", Some("after-rejection"))
+        .await
+        .unwrap();
+    let fork = storage
+        .fork_before(&session.id, &later.turn_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        Repository::new(&storage).world_state(&fork).await.unwrap(),
+        world
+    );
+}
+
+#[tokio::test]
+async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
+    let (_dir, storage) = database().await;
+    let session = Repository::new(&storage)
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let session = warmup_drama(&storage, &session).await;
+    let creator = SupplyCreator::default();
+    let corrector = ProposalCorrector {
+        reject_in_verification: true,
+        ..Default::default()
+    };
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "时雨：哥哥已经接单。")),
+        Ok(draft(1, "时雨：那我们先替哥哥安排赶工。")),
+        Ok(draft(1, "时雨：先看看委托内容吧。")),
+    ]);
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), event_prompts())
+        .unwrap()
+        .with_planner(Arc::new(EndpointClient::default()))
+        .with_event_designer(Arc::new(creator.clone()));
+    runtime
+        .run_turn(&session.id, "今天先看看，不一定做。", Some("verify-supply"))
+        .await
+        .unwrap();
+    let state = Repository::new(&storage)
+        .world_state(&storage.get_session(&session.id).await.unwrap())
+        .await
+        .unwrap()
+        .drama
+        .unwrap();
+    assert_eq!(state.creative.proposal_rejections.len(), 1);
+    assert_eq!(state.creative.proposal_rejections[0].source, "verification");
+    assert!(state.directions.is_empty());
+    assert_eq!(*corrector.verification_calls.lock().unwrap(), 2);
+    assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
+    for protocol_failure in [false, true] {
+        let (_dir, storage) = database().await;
+        let session = Repository::new(&storage)
+            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .await
+            .unwrap();
+        let session = warmup_drama(&storage, &session).await;
+        let before = Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap();
+        let creator = SupplyCreator::default();
+        let corrector = ProposalCorrector {
+            invalid_attempts: if protocol_failure { 9 } else { 0 },
+            ..Default::default()
+        };
+        let writer = FakeWriter::new(vec![
+            Ok(draft(1, "时雨：哥哥已经接单。")),
+            Err(Error::InvalidModelOutput("revision failed".into())),
+        ]);
+        let runtime =
+            Orchestrator::new(storage.clone(), writer, corrector.clone(), event_prompts())
+                .unwrap()
+                .with_planner(Arc::new(EndpointClient::default()))
+                .with_event_designer(Arc::new(creator.clone()));
+        assert!(
+            runtime
+                .run_turn(&session.id, "今天先看看，不一定做。", Some("failed-supply"))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            Repository::new(&storage)
+                .world_state(&storage.get_session(&session.id).await.unwrap())
+                .await
+                .unwrap(),
+            before
+        );
+        assert_eq!(storage.history(&session.id).await.unwrap().len(), 3);
+        assert_eq!(
+            *corrector.audit_calls.lock().unwrap(),
+            if protocol_failure { 3 } else { 1 }
+        );
+        // A clean retry reuses the preparation, with no failed rejection state leaked.
+        let retry = Orchestrator::new(
+            storage.clone(),
+            FakeWriter::successful(1),
+            FakeCorrector::passing(1),
+            event_prompts(),
+        )
+        .unwrap()
+        .with_planner(Arc::new(EndpointClient::default()))
+        .with_event_designer(Arc::new(creator.clone()));
+        retry
+            .run_turn(&session.id, "今天先看看，不一定做。", Some("failed-supply"))
+            .await
+            .unwrap();
+        assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
+    }
+}

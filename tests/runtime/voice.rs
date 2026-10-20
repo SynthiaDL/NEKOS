@@ -1,0 +1,216 @@
+use super::support::{FakeCorrector, FakeWriter, database, draft, prompts};
+use nekos::{
+    Result,
+    components::review::{
+        client::{AuditTask, CorrectorClient, CorrectorOutput},
+        types::{AuditResult, VerificationResult},
+    },
+    inference::{LogicalContext, types::ModelContent},
+    orchestrator::Orchestrator,
+    prompt_config::PromptConfig,
+    repository::Repository,
+};
+use std::sync::{Arc, Mutex};
+
+/// Semantic recognition is stubbed here; production classification uses the audit model.
+#[derive(Clone, PartialEq)]
+struct CapturedAudit {
+    instructions: String,
+    question: String,
+    fixed: Vec<ModelContent>,
+    kind: nekos::inference::ContextKind,
+}
+
+struct VoiceCorrector {
+    inner: FakeCorrector,
+    stable_scopes: Arc<Mutex<Vec<CapturedAudit>>>,
+}
+
+impl CorrectorClient for VoiceCorrector {
+    fn model_name(&self) -> &'static str {
+        "voice-test-corrector"
+    }
+    async fn audit_task(
+        &self,
+        task: AuditTask,
+        instructions: &str,
+        question: &str,
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<AuditResult>> {
+        let mut output = self
+            .inner
+            .audit_task(task, instructions, question, context)
+            .await?;
+        if task == AuditTask::Character {
+            self.stable_scopes.lock().unwrap().push(CapturedAudit {
+                instructions: instructions.into(),
+                question: question.into(),
+                fixed: context.fixed.clone(),
+                kind: context.kind,
+            });
+            if let Some((_, data)) = context
+                .input
+                .text()
+                .rsplit_once(nekos::domain::voice_monitor::INPUT_MARKER)
+            {
+                use nekos::domain::voice_monitor::{Assessment, Detection, HistoricalDetection};
+                let value: serde_json::Value = serde_json::from_str(data).unwrap();
+                let detect = |text: &str| Detection {
+                    technical: text.contains("机能"),
+                    evidence: if text.contains("机能") {
+                        text.into()
+                    } else {
+                        String::new()
+                    },
+                };
+                output.value.voice_style = Some(Assessment {
+                    history: value["history"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| HistoricalDetection {
+                            turn: row["turn"].as_u64().unwrap(),
+                            utterance: row["utterance"].as_u64().unwrap() as usize,
+                            detection: detect(row["text"].as_str().unwrap()),
+                        })
+                        .collect(),
+                    candidate: detect(value["candidate"].as_str().unwrap()),
+                });
+            }
+        }
+        Ok(output)
+    }
+    async fn verify_context(
+        &self,
+        instructions: &str,
+        question: &str,
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        self.inner
+            .verify_context(instructions, question, context)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable() {
+    let (_directory, storage) = database().await;
+    let session = Repository::new(&storage)
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let mut config = prompts();
+    let production = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    assert!(production.writer.expression_styles.is_none());
+    config.corrector = production.corrector;
+    config.corrector.balance = None;
+    // Force the second draw to reject without relying on a random session ID.
+    config
+        .corrector
+        .voice_monitor
+        .as_mut()
+        .unwrap()
+        .rejection_step = 1.0;
+    let writer = FakeWriter::new(vec![
+        Ok(draft(1, "香草：机能停止。")),
+        Ok(draft(1, "香草：机能停止。")),
+        Ok(draft(1, "香草：我想再待一会儿。")),
+        Ok(draft(1, "香草：暖和。")),
+    ]);
+    let captured_inputs = writer.writes.clone();
+    let corrector = FakeCorrector::passing(4);
+    corrector
+        .verification
+        .lock()
+        .unwrap()
+        .push_back(Ok(VerificationResult {
+            proposal_rejections: Vec::new(),
+            passed: true,
+            review: "通过。".into(),
+        }));
+    let stable_scopes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        writer,
+        VoiceCorrector {
+            inner: corrector,
+            stable_scopes: stable_scopes.clone(),
+        },
+        config,
+    )
+    .unwrap();
+    for i in 0..3 {
+        runtime
+            .run_turn(&session.id, "摸摸头", Some(&format!("voice-{i}")))
+            .await
+            .unwrap();
+    }
+    let history = storage.history(&session.id).await.unwrap();
+    assert_eq!(history.len(), 3);
+    let scopes = stable_scopes.lock().unwrap().clone();
+    assert_eq!(scopes.len(), 3);
+    assert!(scopes.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(scopes.iter().all(|s| !s.question.contains("机能停止。")));
+    let captured_inputs = captured_inputs.lock().unwrap().clone();
+    assert_eq!(captured_inputs.len(), 4);
+    assert!(captured_inputs[2].contains("runtime 本轮拒绝香草的技术腔"));
+    assert!(captured_inputs[2].contains("保留已有感受、愿望、请求"));
+    let mut decisions = Vec::new();
+    for attempt in storage.attempts(&session.id).await.unwrap() {
+        let stages = storage.stages(&attempt.id).await.unwrap();
+        assert!(!stages.iter().any(|s| s.stage == "expression_draw"));
+        let stage = stages
+            .iter()
+            .find(|s| s.stage == "voice_style_decision")
+            .unwrap();
+        decisions.push(serde_json::from_str::<serde_json::Value>(&stage.output).unwrap());
+    }
+    assert_eq!(
+        decisions
+            .iter()
+            .filter(|d| d["requires_revision"] == true)
+            .count(),
+        1
+    );
+    assert!(decisions.iter().any(|d| d["probability"] == 0.0));
+    let last = decisions
+        .iter()
+        .find(|d| d["assessment"]["history"].as_array().unwrap().len() == 2)
+        .unwrap();
+    assert_eq!(last["previous_occurrences"], 1);
+    assert_eq!(
+        last["assessment"]["history"][1]["detection"]["technical"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn missing_voice_assessment_does_not_commit_candidate() {
+    let (_directory, storage) = database().await;
+    let session = Repository::new(&storage)
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let mut config = prompts();
+    config.corrector = PromptConfig::load(std::path::Path::new("prompts.toml"))
+        .unwrap()
+        .corrector;
+    config.corrector.balance = None;
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::new(vec![Ok(draft(1, "香草：机能停止。"))]),
+        FakeCorrector::passing(1),
+        config,
+    )
+    .unwrap();
+    let error = runtime
+        .run_turn(&session.id, "摸摸头", Some("missing-voice"))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("required voice_style assessment")
+    );
+    assert!(storage.history(&session.id).await.unwrap().is_empty());
+}

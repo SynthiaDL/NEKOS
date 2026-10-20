@@ -1,0 +1,296 @@
+use super::support::{catalog, citation, eligible, event};
+use nekos::domain::drama::{
+    InterventionAssessment, InterventionState,
+    events::{
+        Citation, CreativeState, EventHooks, EventStatus, FactReview, Hook, HookCandidate,
+        HookProposals, HookReview, HookStatus,
+    },
+};
+
+fn hook_candidates(existing: Option<Citation>) -> HookProposals {
+    HookProposals {
+        events: vec![EventHooks {
+            event_id: "actual-1".into(),
+            candidates: vec![HookCandidate {
+                detail: "shell".into(),
+                existing_evidence: existing,
+                future_direction: "make a necklace".into(),
+                earliest_time: Some("2026-10-05T10:00:00Z".into()),
+                required_conditions: vec!["shell retained".into()],
+                invalidating_conditions: vec!["shell lost".into()],
+            }],
+        }],
+    }
+}
+
+#[test]
+fn setup_generation_is_once_per_actual_close_and_does_not_establish_new_details() {
+    let mut s = CreativeState {
+        events: vec![event(EventStatus::Completed)],
+        ..Default::default()
+    };
+    s.accept_hooks(&hook_candidates(None), &[(1, "ball".into())], 5, "seed", 2)
+        .unwrap();
+    assert_eq!(s.hooks[0].status, HookStatus::Proposed);
+    assert!(s.ready_hook().is_none());
+    assert!(s.closed_unattempted().is_empty());
+    assert!(
+        s.accept_hooks(&hook_candidates(None), &[(1, "ball".into())], 5, "seed", 2)
+            .is_err()
+    );
+}
+
+#[test]
+fn hook_can_have_no_condition_checklist_and_be_invalidated_by_committed_change() {
+    let mut state = CreativeState {
+        events: vec![event(EventStatus::Completed)],
+        ..Default::default()
+    };
+    let committed = vec![
+        (1, "ball shell".into()),
+        (2, "finished playing and went home".into()),
+    ];
+    let mut proposals = hook_candidates(Some(citation(1)));
+    proposals.events[0].candidates[0]
+        .required_conditions
+        .clear();
+    proposals.events[0].candidates[0]
+        .invalidating_conditions
+        .clear();
+    state
+        .accept_hooks(&proposals, &committed, 5, "seed", 2)
+        .unwrap();
+    assert_eq!(state.hooks.len(), 1);
+    let review = FactReview {
+        hooks: vec![HookReview {
+            id: state.hooks[0].id.clone(),
+            status: HookStatus::Invalidated,
+            evidence: vec![citation(2)],
+            reason: "the original play opportunity ended when everyone went home".into(),
+        }],
+        ..Default::default()
+    };
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-04T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].status, HookStatus::Invalidated);
+    assert!(state.ready_hook().is_none());
+}
+
+#[test]
+fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
+    let mut s = CreativeState {
+        events: vec![event(EventStatus::Completed)],
+        ..Default::default()
+    };
+    let committed = vec![(1, "ball shell".into()), (2, "made a necklace".into())];
+    s.accept_hooks(
+        &hook_candidates(Some(citation(1))),
+        &committed,
+        5,
+        "seed",
+        2,
+    )
+    .unwrap();
+    let id = s.hooks[0].id.clone();
+    let ready = FactReview {
+        event_updates: vec![],
+        events: vec![],
+        hooks: vec![HookReview {
+            id: id.clone(),
+            status: HookStatus::Ready,
+            evidence: vec![citation(1)],
+            reason: "has shell".into(),
+        }],
+    };
+    assert!(
+        s.reconcile(&ready, &committed, &["a".into()], "2026-10-04T10:00:00Z", 3)
+            .is_err()
+    );
+    s.reconcile(&ready, &committed, &["a".into()], "2026-10-05T10:00:00Z", 3)
+        .unwrap();
+    assert_eq!(s.ready_hook().unwrap().id, id);
+    let mut recovered = ready;
+    recovered.hooks[0].status = HookStatus::Recovered;
+    s.selected_payoff = Some(id);
+    assert!(
+        s.reconcile(
+            &recovered,
+            &committed,
+            &["a".into()],
+            "2026-10-05T10:00:00Z",
+            3
+        )
+        .is_err()
+    );
+    recovered.hooks[0].evidence.push(citation(2));
+    s.reconcile(
+        &recovered,
+        &committed,
+        &["a".into()],
+        "2026-10-05T10:00:00Z",
+        3,
+    )
+    .unwrap();
+    assert_eq!(s.hooks[0].status, HookStatus::Recovered);
+}
+
+#[test]
+fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_it() {
+    let mut c = catalog();
+    c.turn_pressure = 12.0;
+    let characters: Vec<_> = c
+        .facets
+        .iter()
+        .flat_map(|f| f.characters.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut assessment = InterventionAssessment {
+        characterizations: vec![],
+        metrics: None,
+        reviews: vec![],
+        facts: FactReview::default(),
+        topology_turns: vec![],
+        required_actors: vec![],
+        pending_requests: vec![],
+        block_new_reason: None,
+        eligibility: characters.iter().map(|a| eligible(a, true)).collect(),
+    };
+    let mut state = InterventionState {
+        cooldown_remaining: 2,
+        pressure: 3.0,
+        ..InterventionState::default()
+    };
+    state.creative.hooks.push(Hook {
+        id: "ready".into(),
+        event_id: "closed".into(),
+        proposal: hook_candidates(None).events.remove(0).candidates.remove(0),
+        status: HookStatus::Ready,
+        evidence: vec![citation(1)],
+        ready_since: Some(2),
+        created_turn: 1,
+        reason: "conditions met".into(),
+    });
+    state
+        .advance_with(
+            nekos::domain::drama::AdvanceCtx {
+                config: &(c).clone().into_validated(&characters).unwrap(),
+                player: "嘉祥",
+                seed: "seed",
+                turn: 2,
+                at: "2026-10-05T10:00:00Z",
+                minutes: 5.0,
+                window_turns: &[1],
+            },
+            &assessment,
+        )
+        .unwrap();
+    assert!(state.history.is_empty());
+    assert!(state.pending_allocation.is_none());
+    assert_eq!(
+        state.last_trace.as_ref().unwrap()["skip"],
+        "ready payoff takes priority"
+    );
+    state.cooldown_remaining = 0;
+    assessment.block_new_reason = Some("玩家明确拒绝新介入".into());
+    state
+        .advance_with(
+            nekos::domain::drama::AdvanceCtx {
+                config: &(c).clone().into_validated(&characters).unwrap(),
+                player: "嘉祥",
+                seed: "seed",
+                turn: 3,
+                at: "2026-10-05T10:00:00Z",
+                minutes: 5.0,
+                window_turns: &[1, 2],
+            },
+            &assessment,
+        )
+        .unwrap();
+    assert_eq!(state.creative.ready_hook().unwrap().id, "ready");
+    assert!(state.history.is_empty());
+    assert!(state.pending_allocation.is_none());
+    assert_eq!(
+        state.last_trace.as_ref().unwrap()["skip"],
+        "explicit player rejection/prohibition"
+    );
+}
+
+#[test]
+fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
+    let mut state = CreativeState {
+        events: vec![event(EventStatus::Completed)],
+        ..CreativeState::default()
+    };
+    let committed = vec![(1, "ball shell".into()), (2, "made a necklace".into())];
+    state
+        .accept_hooks(
+            &hook_candidates(Some(citation(1))),
+            &committed,
+            5,
+            "seed",
+            2,
+        )
+        .unwrap();
+    let id = state.hooks[0].id.clone();
+    state
+        .reconcile(
+            &FactReview::default(),
+            &committed,
+            &["a".into()],
+            "2026-10-05T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    let mut review = FactReview {
+        hooks: vec![HookReview {
+            id,
+            status: HookStatus::Ready,
+            evidence: vec![],
+            reason: "time and conditions satisfied".into(),
+        }],
+        ..FactReview::default()
+    };
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-05T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].evidence, vec![citation(1)]);
+    review.hooks[0].status = HookStatus::Recovered;
+    let before = state.clone();
+    assert!(
+        state
+            .reconcile(
+                &review,
+                &committed,
+                &["a".into()],
+                "2026-10-05T10:00:00Z",
+                3
+            )
+            .is_err()
+    );
+    assert_eq!(state, before);
+    review.hooks[0].evidence = vec![citation(2)];
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-05T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].evidence.len(), 2);
+}

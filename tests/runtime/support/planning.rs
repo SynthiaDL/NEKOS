@@ -1,0 +1,254 @@
+use super::clients::{FakeCorrector, FakeWriter, output, prompts};
+use nekos::{
+    Result, inference::types::ModelOutput, orchestrator::Orchestrator, prompt_config::PromptConfig,
+    repository::Repository, storage::Storage,
+};
+use std::{
+    future::Future,
+    sync::{Arc, Mutex},
+};
+use time::{Duration, format_description::well_known::Rfc3339};
+use tokio::sync::Barrier;
+
+#[derive(Clone, Default)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct EndpointClient {
+    pub(crate) model: Option<&'static str>,
+    pub(crate) ready: Option<Arc<Barrier>>,
+    pub(crate) calls: Arc<Mutex<Vec<String>>>,
+    pub(crate) invalid: bool,
+    pub(crate) malformed: bool,
+    pub(crate) invalid_component: Option<&'static str>,
+    pub(crate) persistent_invalid: bool,
+    pub(crate) repeat_topology: bool,
+    pub(crate) facts: Arc<Mutex<nekos::domain::drama::events::FactReview>>,
+}
+
+impl nekos::inference::types::StructuredClient for EndpointClient {
+    fn cache_identity(&self) -> Option<String> {
+        Some(format!("endpoint-fixture:{}", self.model_name()))
+    }
+    fn model_name(&self) -> &'static str {
+        self.model.unwrap_or("endpoint-fixture")
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn complete<'a>(
+        &'a self,
+        r: &'a nekos::inference::types::StructuredRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            if !r.input.text().contains("protocol_correction")
+                && r.name != "drama_characterizations"
+                && let Some(ready) = &self.ready
+            {
+                ready.wait().await;
+            }
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(r.input.text());
+            let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
+            if (self.malformed || self.invalid_component == Some(r.name.as_str()))
+                && (self.persistent_invalid || input.get("protocol_correction").is_none())
+            {
+                return Ok(output(serde_json::json!({"background_pipeline":{}})));
+            }
+            let chars = input["characters"].as_array().unwrap();
+            let mut foreground = chars.clone();
+            if self.invalid
+                && (self.persistent_invalid || input.get("protocol_correction").is_none())
+            {
+                foreground.clear();
+            }
+            let time = if input["current_input"] == "跳时" {
+                let at =
+                    nekos::domain::world::timestamp(input["committed_time"].as_str().unwrap())?;
+                (at + Duration::hours(2)).format(&Rfc3339).unwrap()
+            } else {
+                input["committed_time"].as_str().unwrap().into()
+            };
+            if r.name == "background_update" {
+                return Ok(output(
+                    serde_json::json!({"target_time":time,"foreground":foreground,"updates":[],"visible":[]}),
+                ));
+            }
+            let state = &input["drama"]["state"];
+            let reviews = state["directions"].as_array().into_iter().flatten().filter_map(|d| d.get("episode")).map(|e| {
+                serde_json::json!({"episode_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null})).collect::<Vec<_>>()})
+            }).collect::<Vec<_>>();
+            let metrics = if input["drama"]["metrics_ready"] == true {
+                let evidence: Vec<_> = input["drama"]["metric_window"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .take(2)
+                    .map(|t| serde_json::json!({"turn":t["turn"]}))
+                    .collect();
+                serde_json::json!({"actors":chars.iter().map(|a|serde_json::json!({"actor":a,
+                    "persona_facets":"mostly_repeating","evidence":evidence})).collect::<Vec<_>>()})
+            } else {
+                serde_json::Value::Null
+            };
+            let assessment = serde_json::json!({"metrics":metrics,"reviews":reviews,
+                "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
+                "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
+                "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"pending_requests":[],"topology_turns":input["drama"]["topology_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"scenes":[],"structures":if self.repeat_topology {serde_json::json!([{"kind":"independent_environment","participants":["巧克力"],"initiators":["巧克力"],"matter":input["committed_turns"].as_array().unwrap().iter().find(|entry|entry["turn"] == t["turn"]).unwrap()["narrative"]}])} else {serde_json::json!([])}})).collect::<Vec<_>>()});
+            let mut fields = assessment.as_object().unwrap().clone();
+            fields.insert(
+                "appearances".into(),
+                serde_json::json!(
+                    input["drama"]["appearance_turns"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|t| serde_json::json!({"turn":t["turn"],"facets":[]}))
+                        .collect::<Vec<_>>()
+                ),
+            );
+            fields.retain(|key, _| r.schema["properties"].get(key).is_some());
+            Ok(output(serde_json::Value::Object(fields)))
+        })
+    }
+}
+
+pub(crate) fn endpoint_prompts() -> PromptConfig {
+    let mut p = prompts();
+    let production = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    p.planner = production.planner;
+    p.drama_designer = production.drama_designer;
+    p.drama_designer
+        .as_mut()
+        .unwrap()
+        .intervention
+        .activity_coupling
+        .enabled = false;
+    // Existing fixtures exercise the pre-review pipeline; review regressions opt in below.
+    p.drama_designer
+        .as_mut()
+        .unwrap()
+        .event_designer
+        .opening_review_enabled = false;
+    p.drama_designer.as_mut().unwrap().turn_pressure = 12.0;
+    // Most endpoint fixtures do not exercise characterization applicability.
+    p.drama_designer.as_mut().unwrap().characterizations.enabled = false;
+    // These endpoint-only regressions deliberately avoid the opt-in creative call.
+    for f in &mut p.drama_designer.as_mut().unwrap().facets {
+        f.impact = nekos::domain::drama::Impact::SingleOrMultiBeat;
+        f.profiles
+            .retain(|p| p.scale == nekos::domain::drama::realization::Scale::SingleBeat);
+    }
+    p.drama_designer
+        .as_mut()
+        .unwrap()
+        .facets
+        .retain(|f| !f.profiles.is_empty());
+    p
+}
+
+/// Seed committed comparison turns without allocating drama during fixture setup.
+pub(crate) async fn warmup_drama(
+    storage: &Storage,
+    session: &nekos::contracts::persistence::Session,
+) -> nekos::contracts::persistence::Session {
+    let mut warmup = endpoint_prompts();
+    let config = warmup.drama_designer.as_mut().unwrap();
+    config.turn_pressure = 0.0;
+    config.minute_cap = 0.0;
+    config.intervention.persona_pressure = 0.0;
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::successful(3),
+        FakeCorrector::passing(3),
+        warmup,
+    )
+    .unwrap()
+    .with_planner(Arc::new(EndpointClient::default()));
+    for turn in 0..3 {
+        runtime
+            .run_turn(&session.id, "", Some(&format!("warmup-{turn}")))
+            .await
+            .unwrap();
+    }
+    let current = storage.get_session(&session.id).await.unwrap();
+    assert!(
+        Repository::new(storage)
+            .world_state(&current)
+            .await
+            .unwrap()
+            .drama
+            .unwrap()
+            .history
+            .is_empty()
+    );
+    current
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct CreativeClient {
+    pub(crate) ready: Option<Arc<Barrier>>,
+    pub(crate) calls: Arc<Mutex<Vec<serde_json::Value>>>,
+    pub(crate) empty: bool,
+    pub(crate) slow: bool,
+}
+
+impl nekos::inference::types::StructuredClient for CreativeClient {
+    fn cache_identity(&self) -> Option<String> {
+        Some("creative-fixture-v1".into())
+    }
+    fn model_name(&self) -> &'static str {
+        "creative-fixture"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn complete<'a>(
+        &'a self,
+        r: &'a nekos::inference::types::StructuredRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            if let Some(ready) = &self.ready {
+                ready.wait().await;
+            }
+            if self.slow {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+            let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
+            self.calls.lock().unwrap().push(input.clone());
+            let value = if input["phase"] == "setups" {
+                serde_json::json!({"events": input["task"].as_array().unwrap().iter().map(|e| serde_json::json!({"event_id":e["id"],"candidates":[{
+                    "detail":"巧克力收好贝壳挂件", "existing_evidence":null, "future_direction":"向大家展示挂件", "earliest_time":null,
+                    "required_conditions":["挂件已收好"], "invalidating_conditions":["挂件丢失"]
+                }]})).collect::<Vec<_>>()})
+            } else {
+                let mut selected: Vec<_> = input["task"]["episode"]["selections"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| s["realization"]["scale"] == "multi_beat")
+                    .map(|s| s["actor"].clone())
+                    .collect();
+                if input["phase"] == "payoff" {
+                    selected = vec![serde_json::json!("巧克力")];
+                }
+                serde_json::json!({"candidates": if self.empty { vec![] } else {
+                    (0..5).map(|n| serde_json::json!({"beginning":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),"new_details":[format!("相容细节{n}")],
+                        "actors":input["foreground"],"selection_actors":selected,"unresolved":"尚待展开的行动"})).collect::<Vec<_>>()
+                }})
+            };
+            Ok(output(value))
+        })
+    }
+}
+
+pub(crate) fn event_prompts() -> PromptConfig {
+    let mut p = endpoint_prompts();
+    let original = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    p.drama_designer.as_mut().unwrap().facets = original.drama_designer.unwrap().facets;
+    for f in &mut p.drama_designer.as_mut().unwrap().facets {
+        f.profiles
+            .retain(|p| p.scale == nekos::domain::drama::realization::Scale::MultiBeat);
+    }
+    p
+}

@@ -1,0 +1,303 @@
+use super::support::{advance, fixture, history, structure};
+use nekos::domain::drama::{
+    ActiveFacet, ActivityCoupling, DramaConfig, Impact, InterventionState,
+    events::Citation,
+    realization::{Scale, default_profiles},
+    topology::{Action, DurationBasis, Key, Kind, RequiredActor, Scene, Span},
+};
+
+#[test]
+fn forced_schedule_bypasses_persona_readiness_and_cooldown_and_draws_uniformly() {
+    let (config, assessment, state, actors) = fixture(Kind::Dyadic, &["a", "b"]);
+    let mut counts = [0; 2];
+    let mut actors_drawn = [0; 2];
+    for seed in 0..1000 {
+        let mut next = state.clone();
+        advance(&config, &assessment, &mut next, &actors, seed);
+        let a = &next.topology.adjustments[0];
+        actors_drawn[usize::from(a.actor.as_deref() == Some("b"))] += 1;
+        match a.action.unwrap() {
+            Action::Omit => {
+                counts[0] += 1;
+                assert!(next.directions.is_empty());
+            }
+            Action::Rewire => {
+                counts[1] += 1;
+                let mut participants =
+                    vec![a.actor.clone().unwrap(), a.counterpart.clone().unwrap()];
+                participants.sort();
+                assert!(!state.topology.repeated().contains_key(&Key {
+                    kind: Kind::Dyadic,
+                    participants,
+                    initiators: a.target_initiators.clone(),
+                }));
+                assert_eq!(a.target_initiators, vec![a.actor.clone().unwrap()]);
+                assert!(next.directions[0].topology_allocation);
+                assert_eq!(next.history.len(), 1);
+                assert_eq!(next.cooldown_remaining, 2);
+            }
+            Action::Pair => unreachable!("no bystanders share a scene"),
+        }
+        assert_eq!(next.pressure, 7.0);
+    }
+    assert!(counts.iter().all(|n| (430..570).contains(n)));
+    assert!(actors_drawn.iter().all(|n| (430..570).contains(n)));
+}
+
+#[test]
+fn protected_and_required_actors_are_completely_exempt_and_illegal_rewire_omits() {
+    let (mut config, mut assessment, state, actors) = fixture(Kind::Dyadic, &["a", "b"]);
+    config.facets[0].planner_interruptible = false;
+    assessment.eligibility[0].active_facets = vec![ActiveFacet {
+        facet_id: "play".into(),
+        evidence: vec![Citation { turn: 2 }],
+    }];
+    assessment.required_actors = vec![RequiredActor {
+        actor: "b".into(),
+        reason: "player asks b a direct question".into(),
+    }];
+    let mut next = state.clone();
+    advance(&config, &assessment, &mut next, &actors, 1);
+    assert_eq!(next.topology.adjustments[0].action, None);
+    assert_eq!(next.topology.omitted().len(), 0);
+    assessment.required_actors.clear();
+    assessment.eligibility[2].available = false;
+    assessment.eligibility[2].present = false;
+    // No allowed new counterpart: a is protected, c unavailable, player isn't a profile target.
+    for seed in 0..100 {
+        let mut next = state.clone();
+        advance(&config, &assessment, &mut next, &actors, seed);
+        assert_eq!(next.topology.adjustments[0].actor.as_deref(), Some("b"));
+        assert_eq!(next.topology.adjustments[0].action, Some(Action::Omit));
+    }
+}
+
+#[test]
+fn overlapping_structures_share_one_action_and_omit_never_mutates_world_facts() {
+    let (config, mut assessment, mut state, actors) = fixture(Kind::IndependentEnvironment, &["a"]);
+    state.topology = history(
+        vec![
+            structure(Kind::IndependentEnvironment, &["a"], 1),
+            structure(Kind::ObserverComment, &["a"], 1),
+        ],
+        vec![
+            structure(Kind::IndependentEnvironment, &["a"], 2),
+            structure(Kind::ObserverComment, &["a"], 2),
+        ],
+    );
+    assessment.eligibility[1].available = false;
+    assessment.eligibility[2].available = false;
+    let creative = state.creative.clone();
+    advance(&config, &assessment, &mut state, &actors, 10);
+    assert_eq!(state.topology.adjustments.len(), 2);
+    assert!(
+        state
+            .topology
+            .adjustments
+            .iter()
+            .all(|a| a.action == Some(Action::Omit))
+    );
+    assert_eq!(state.topology.omitted().len(), 1);
+    assert_eq!(state.creative, creative);
+    assert!(state.history.is_empty());
+    assert_eq!(
+        serde_json::to_value(state.writer_projection(3)).unwrap()["omitted_actors"],
+        serde_json::json!(["a"])
+    );
+}
+
+#[test]
+fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_consuming() {
+    let (mut config, assessment, state, actors) = fixture(Kind::IndependentEnvironment, &["a"]);
+    config.facets[0].impact = Impact::MultiBeatOnly;
+    config.facets[0].profiles = default_profiles()
+        .into_iter()
+        .filter(|p| p.scale == Scale::MultiBeat)
+        .collect();
+    let mut next = (0..100)
+        .find_map(|seed| {
+            let mut next = state.clone();
+            advance(&config, &assessment, &mut next, &actors, seed);
+            next.pending_allocation.is_some().then_some(next)
+        })
+        .unwrap();
+    let retry = next.clone();
+    assert!(next.history.is_empty());
+    next.accept_opening(None, &config, 3);
+    assert_eq!(next.topology.adjustments[0].action, Some(Action::Omit));
+    assert!(next.history.is_empty());
+    assert_eq!(next.pressure, 7.0);
+    assert_eq!(next.cooldown_remaining, 2);
+    let mut accepted = retry;
+    accepted.accept_opening(
+        Some(nekos::domain::drama::events::Opening {
+            beginning: "start".into(),
+            new_details: vec![],
+            actors: vec!["a".into(), "b".into()],
+            selection_actors: vec!["a".into()],
+            unresolved: "next step".into(),
+        }),
+        &config,
+        3,
+    );
+    assert_eq!(accepted.history.len(), 1);
+    assert!(accepted.directions[0].opening.is_some());
+    assert_eq!(accepted.pressure, 7.0);
+    assert_eq!(accepted.cooldown_remaining, 2);
+}
+
+#[test]
+fn reserved_partners_cannot_be_omitted_and_also_leave_their_repeated_solo_structure() {
+    let (config, assessment, mut initial, actors) = fixture(Kind::IndependentEnvironment, &["a"]);
+    let solos = |turn| {
+        ["a", "b", "c"]
+            .iter()
+            .map(|a| structure(Kind::IndependentEnvironment, &[a], turn))
+            .collect()
+    };
+    initial.topology = history(solos(1), solos(2));
+    for seed in 0..100 {
+        let mut state = initial.clone();
+        advance(&config, &assessment, &mut state, &actors, seed);
+        assert_eq!(state.topology.adjustments.len(), 3);
+        let omitted = state.topology.omitted();
+        for adjustment in &state.topology.adjustments {
+            assert!(adjustment.action.is_some());
+            if let Some(counterpart) = &adjustment.counterpart {
+                assert!(!omitted.contains(counterpart));
+            }
+        }
+    }
+}
+
+#[test]
+fn rewire_can_reverse_roles_with_same_partner_when_no_new_partner_exists() {
+    let (config, mut assessment, state, actors) = fixture(Kind::Dyadic, &["a", "b"]);
+    let c = assessment
+        .eligibility
+        .iter_mut()
+        .find(|e| e.actor == "c")
+        .unwrap();
+    c.available = false;
+    c.present = false;
+    let mut found = false;
+    for seed in 0..100 {
+        let mut next = state.clone();
+        advance(&config, &assessment, &mut next, &actors, seed);
+        let adjustment = &next.topology.adjustments[0];
+        if adjustment.action == Some(Action::Rewire) {
+            assert_eq!(adjustment.actor.as_deref(), Some("b"));
+            assert_eq!(adjustment.counterpart.as_deref(), Some("a"));
+            assert_eq!(adjustment.target_initiators, vec!["b".to_string()]);
+            found = true;
+        }
+    }
+    assert!(found);
+}
+
+#[test]
+fn coupled_topology_rewire_cannot_escape_single_beat_subset() {
+    let (mut config, assessment, mut state, actors) = fixture(Kind::Dyadic, &["a", "b"]);
+    config.intervention.activity_coupling.enabled = true;
+    config.intervention.activity_coupling.verbal_facets = vec!["play".into()];
+    config.facets[0].profiles = default_profiles();
+    state.activity_coupling = Some(ActivityCoupling {
+        current_step: "共同操作".into(),
+        strong_coupling: true,
+    });
+    let mut saw_rewire = false;
+    for seed in 0..100 {
+        let mut next = state.clone();
+        advance(&config, &assessment, &mut next, &actors, seed);
+        assert!(next.pending_allocation.is_none());
+        if next
+            .topology
+            .adjustments
+            .iter()
+            .any(|a| a.action == Some(Action::Rewire))
+        {
+            saw_rewire = true;
+            assert!(
+                next.directions[0]
+                    .episode
+                    .selections
+                    .iter()
+                    .all(|s| s.realization.scale == Scale::SingleBeat)
+            );
+        }
+    }
+    assert!(saw_rewire);
+    config.intervention.activity_coupling.verbal_facets.clear();
+    for seed in 0..30 {
+        let mut next = state.clone();
+        advance(&config, &assessment, &mut next, &actors, seed);
+        assert!(next.directions.is_empty());
+        assert!(next.pending_allocation.is_none());
+        assert!(
+            next.topology
+                .adjustments
+                .iter()
+                .all(|a| a.action != Some(Action::Rewire))
+        );
+    }
+}
+
+#[test]
+fn lone_bystander_comments_are_paired_into_co_observation_by_probability() {
+    let (mut config, assessment, mut state, actors) = fixture(Kind::Dyadic, &["a", "player"]);
+    let scene = Scene {
+        matter: "早餐".into(),
+        participants: vec!["a".into(), "b".into(), "c".into(), "player".into()],
+        shortest: Span::QuarterHour,
+        longest: Span::HalfHour,
+        duration_basis: DurationBasis::CommonSense,
+        continues: None,
+        since: None,
+    };
+    let comment = |name: &str| {
+        let mut s = structure(Kind::ObserverComment, &[name], 2);
+        s.matter = "a 给主人喂松饼".into();
+        s
+    };
+    let latest = state.topology.turns.last_mut().unwrap();
+    latest.structures.extend([comment("b"), comment("c")]);
+    latest.scenes = vec![scene];
+    let pairs = |config: &DramaConfig, state: &InterventionState| {
+        (0..400)
+            .filter_map(|seed| {
+                let mut next = state.clone();
+                advance(config, &assessment, &mut next, &actors, seed);
+                next.topology
+                    .adjustments
+                    .into_iter()
+                    .find(|a| a.action == Some(Action::Pair))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(pairs(&config, &state).is_empty(), "disabled by default");
+    config.intervention.co_observe_permille = 1000;
+    let all = pairs(&config, &state);
+    assert_eq!(all.len(), 400);
+    for pair in &all {
+        let mut two = vec![
+            pair.actor.clone().unwrap(),
+            pair.counterpart.clone().unwrap(),
+        ];
+        two.sort();
+        assert_eq!(two, ["b", "c"]);
+        assert_eq!(pair.matter.as_deref(), Some("a 给主人喂松饼"));
+        assert!(pair.reason.contains("一伙"));
+        assert!(state.directions.is_empty());
+    }
+    config.intervention.co_observe_permille = 500;
+    assert!((140..260).contains(&pairs(&config, &state).len()));
+    // A bystander already co-observing with the same partner for two turns is not paired again.
+    config.intervention.co_observe_permille = 1000;
+    let mut repeated = state.clone();
+    for turn in repeated.topology.turns.iter_mut() {
+        let mut co = structure(Kind::CoObserve, &["b", "c"], turn.turn);
+        co.matter = "旁观".into();
+        turn.structures.push(co);
+    }
+    assert!(pairs(&config, &repeated).is_empty());
+}

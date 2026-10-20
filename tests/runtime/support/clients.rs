@@ -1,0 +1,385 @@
+use nekos::{
+    Error, Result,
+    components::review::{
+        client::{AuditTask, CorrectorClient, CorrectorOutput, WriterClient, WriterOutput},
+        types::{AuditResult, VerificationResult},
+    },
+    contracts::Usage,
+    domain::{narrative::TurnDraft, scene::SceneFile},
+    inference::{
+        LogicalContext,
+        types::{CacheFuture, CacheOutput, ExplicitCache, ModelContent, ModelMetrics, ModelOutput},
+    },
+    prompt_config::{AuditPrompt, CorrectorPrompt, PromptConfig, WriterPrompt},
+    storage::Storage,
+};
+use std::{
+    collections::VecDeque,
+    future::Future,
+    sync::{Arc, Mutex},
+};
+use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
+use tokio::sync::Barrier;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriterCacheMode {
+    Explicit,
+    Inline,
+}
+
+#[derive(Clone)]
+pub(crate) struct FakeWriter {
+    pub(crate) drafts: Arc<Mutex<VecDeque<Result<TurnDraft>>>>,
+    pub(crate) writes: Arc<Mutex<Vec<String>>>,
+    pub(crate) histories: Arc<Mutex<Vec<Vec<ModelContent>>>>,
+    pub(crate) cache_creations: Arc<Mutex<usize>>,
+    pub(crate) cache_failure: Arc<Mutex<Option<String>>>,
+    pub(crate) cache_mode: WriterCacheMode,
+    pub(crate) ready: Option<Arc<Barrier>>,
+}
+
+impl FakeWriter {
+    pub(crate) fn new(drafts: Vec<Result<TurnDraft>>) -> Self {
+        Self {
+            drafts: Arc::new(Mutex::new(drafts.into())),
+            writes: Arc::new(Mutex::new(Vec::new())),
+            histories: Arc::new(Mutex::new(Vec::new())),
+            cache_creations: Arc::new(Mutex::new(0)),
+            cache_failure: Arc::new(Mutex::new(None)),
+            cache_mode: WriterCacheMode::Explicit,
+            ready: None,
+        }
+    }
+
+    pub(crate) fn successful(count: usize) -> Self {
+        Self::new(
+            (0..count)
+                .map(|_| Ok(draft(1, "巧克力：主人，欢迎回来！")))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn concurrent(ready: Arc<Barrier>) -> Self {
+        let mut writer = Self::successful(1);
+        writer.ready = Some(ready);
+        writer
+    }
+
+    pub(crate) fn with_cache_failure(mut self, message: &str) -> Self {
+        self.cache_failure = Arc::new(Mutex::new(Some(message.to_owned())));
+        self
+    }
+
+    pub(crate) fn inline(mut self) -> Self {
+        self.cache_mode = WriterCacheMode::Inline;
+        self
+    }
+}
+
+impl WriterClient for FakeWriter {
+    fn model_name(&self) -> &'static str {
+        "fake-writer"
+    }
+
+    fn backend_name(&self) -> &'static str {
+        if self.cache_mode == WriterCacheMode::Inline {
+            "openrouter"
+        } else {
+            "gemini"
+        }
+    }
+
+    fn write_context(
+        &self,
+        _: &str,
+        context: &LogicalContext,
+        _: bool,
+        _: bool,
+    ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send {
+        let drafts = self.drafts.clone();
+        let writes = self.writes.clone();
+        let histories = self.histories.clone();
+        let ready = self.ready.clone();
+        let input = context.input.text();
+        let history = context.messages();
+        async move {
+            writes.lock().unwrap().push(input);
+            histories.lock().unwrap().push(history);
+            if let Some(ready) = ready {
+                ready.wait().await;
+            }
+            drafts
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("missing fake writer result")
+                .map(|draft| {
+                    let response = ModelContent {
+                        role: "model".into(),
+                        parts: vec![serde_json::json!({
+                            "text": serde_json::to_string(&draft).unwrap(),
+                            "thoughtSignature": format!("signature:{}", draft.narrative)
+                        })],
+                    };
+                    let mut output = output(draft);
+                    output.context = Some(response);
+                    output
+                })
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct FakeCorrector {
+    pub(crate) audits: Arc<Mutex<VecDeque<Result<AuditResult>>>>,
+    pub(crate) verification: Arc<Mutex<VecDeque<Result<VerificationResult>>>>,
+}
+
+impl FakeCorrector {
+    pub(crate) fn passing(turns: usize) -> Self {
+        Self {
+            audits: Arc::new(Mutex::new(
+                (0..turns * 6)
+                    .map(|_| {
+                        Ok(AuditResult {
+                            proposal_rejections: Vec::new(),
+                            voice_style: None,
+                            requires_revision: false,
+                            review: "通过。".into(),
+                            elapsed_minutes: Some(1),
+                        })
+                    })
+                    .collect(),
+            )),
+            verification: Arc::new(Mutex::new(VecDeque::new())),
+        }
+    }
+}
+
+impl CorrectorClient for FakeCorrector {
+    fn model_name(&self) -> &'static str {
+        "fake-corrector"
+    }
+
+    fn audit_task(
+        &self,
+        _: AuditTask,
+        _: &str,
+        _: &str,
+        _: &LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
+        let audits = self.audits.clone();
+        async move {
+            audits
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("missing fake audit")
+                .map(output)
+        }
+    }
+
+    fn verify_context(
+        &self,
+        _: &str,
+        _: &str,
+        _: &LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
+        let verification = self.verification.clone();
+        async move {
+            verification
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("missing fake verification")
+                .map(output)
+        }
+    }
+}
+
+pub(crate) fn prompts() -> PromptConfig {
+    PromptConfig {
+        drama_designer: None,
+        planner: None,
+        writer: WriterPrompt {
+            instructions: "writer style".into(),
+            expression_styles: None,
+            options_enabled: false,
+            thinking_enabled: true,
+            revision_thought_signatures: true,
+            turn_reminder: None,
+        },
+        corrector: CorrectorPrompt {
+            instructions: "critic".into(),
+            voice_monitor: None,
+            balance: None,
+            audits: (0..4)
+                .map(|index| AuditPrompt {
+                    name: format!("audit_{index}"),
+                    task: if index == 0 {
+                        nekos::components::review::client::AuditTask::Continuity
+                    } else {
+                        nekos::components::review::client::AuditTask::General
+                    },
+                    question: format!("question {index}"),
+                    full_context: index == 0,
+                })
+                .collect(),
+            sliding_window_turns: 5,
+            verification: "verify".into(),
+        },
+    }
+}
+
+pub(crate) fn prompts_with_audit_count(count: usize) -> PromptConfig {
+    let mut prompts = prompts();
+    prompts.corrector.audits = (0..count)
+        .map(|index| AuditPrompt {
+            name: format!("audit_{index}"),
+            task: if index == 0 {
+                nekos::components::review::client::AuditTask::Continuity
+            } else {
+                nekos::components::review::client::AuditTask::General
+            },
+            question: format!("question {index}"),
+            full_context: index == 0,
+        })
+        .collect();
+    prompts
+}
+
+pub(crate) fn draft(elapsed_minutes: u32, narrative: &str) -> TurnDraft {
+    TurnDraft {
+        elapsed_minutes,
+        narrative: narrative.into(),
+        options: Vec::new(),
+    }
+}
+
+pub(crate) fn output<T, C: Default>(value: T) -> ModelOutput<T, C> {
+    ModelOutput {
+        value,
+        metrics: ModelMetrics {
+            duration_ms: 7,
+            request_attempts: 1,
+            retry_wait_ms: 0,
+        },
+        usage: Usage {
+            input_tokens: 10,
+            cached_input_tokens: 5,
+            cache_write_input_tokens: 0,
+            output_tokens: 5,
+            visible_output_tokens: 4,
+            reasoning_tokens: 1,
+            total_tokens: 15,
+        },
+        context: C::default(),
+    }
+}
+
+pub(crate) fn future_time() -> String {
+    (OffsetDateTime::now_utc() + Duration::hours(1))
+        .format(&Rfc3339)
+        .unwrap()
+}
+
+pub(crate) async fn database() -> (tempfile::TempDir, Storage) {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = Storage::open(directory.path().join("world.sqlite3"))
+        .await
+        .unwrap();
+    (directory, storage)
+}
+
+pub(crate) fn bakery_scene() -> SceneFile {
+    SceneFile {
+        version: 1,
+        id: "bakery-noon".into(),
+        title: "Bakery Noon".into(),
+        character_canon: "巧克力很活泼。".into(),
+        current_time: "2026-09-03T12:00:00+09:00".into(),
+        context: "### 时间：2026-09-03T12:00:00+09:00\n\n世界：嘉祥回到店里。".into(),
+    }
+}
+
+#[allow(clippy::unused_self)]
+impl FakeWriter {
+    pub(crate) fn create_cache(
+        &self,
+        _: &str,
+        _: &[ModelContent],
+        _: &str,
+        _: u64,
+    ) -> impl Future<Output = Result<CacheOutput>> + Send {
+        let creations = self.cache_creations.clone();
+        let failure = self.cache_failure.clone();
+        async move {
+            let mut count = creations.lock().unwrap();
+            *count += 1;
+            if let Some(message) = failure.lock().unwrap().as_ref() {
+                return Err(Error::Api {
+                    status: 400,
+                    message: message.clone(),
+                    retry_after: None,
+                });
+            }
+            Ok(CacheOutput {
+                name: format!("cachedContents/fake-{}-{count}", uuid::Uuid::now_v7()),
+                expires_at: future_time(),
+                cached_tokens: 5000,
+            })
+        }
+    }
+
+    pub(crate) fn renew_cache(
+        &self,
+        cache_name: &str,
+        _: u64,
+    ) -> impl Future<Output = Result<CacheOutput>> + Send {
+        std::future::ready(Ok(CacheOutput {
+            name: cache_name.to_owned(),
+            expires_at: future_time(),
+            cached_tokens: 5000,
+        }))
+    }
+
+    pub(crate) fn count_tokens(
+        &self,
+        _: &[ModelContent],
+    ) -> impl Future<Output = Result<u64>> + Send {
+        std::future::ready(Ok(10))
+    }
+}
+
+impl ExplicitCache for FakeWriter {
+    fn create_cache<'a>(
+        &'a self,
+        instructions: &'a str,
+        contents: &'a [ModelContent],
+        name: &'a str,
+        ttl: u64,
+    ) -> CacheFuture<'a, CacheOutput> {
+        Box::pin(FakeWriter::create_cache(
+            self,
+            instructions,
+            contents,
+            name,
+            ttl,
+        ))
+    }
+    fn renew_cache<'a>(&'a self, name: &'a str, ttl: u64) -> CacheFuture<'a, CacheOutput> {
+        Box::pin(FakeWriter::renew_cache(self, name, ttl))
+    }
+    fn count_tokens<'a>(&'a self, contents: &'a [ModelContent]) -> CacheFuture<'a, u64> {
+        Box::pin(FakeWriter::count_tokens(self, contents))
+    }
+}
+
+pub(crate) fn expression_config() -> nekos::domain::expression::ExpressionConfig {
+    nekos::domain::expression::ExpressionConfig::load(
+        std::path::Path::new("prompts/nekomimi-expression-styles.json"),
+        &["chocola", "vanilla", "azuki", "fraise"]
+            .map(|name| std::path::PathBuf::from(format!("prompts/{name}-expression-styles.json"))),
+    )
+    .unwrap()
+}

@@ -1,0 +1,303 @@
+use super::support::{
+    CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, event_prompts, output,
+    warmup_drama,
+};
+use nekos::{
+    Error, Result, inference::types::ModelOutput, orchestrator::Orchestrator,
+    repository::Repository,
+};
+use std::{
+    future::Future,
+    sync::{Arc, Mutex},
+};
+
+#[derive(Clone)]
+struct OpeningReviewer {
+    planner: EndpointClient,
+    calls: Arc<Mutex<Vec<serde_json::Value>>>,
+    revise: bool,
+    fail: bool,
+}
+
+impl nekos::inference::types::StructuredClient for OpeningReviewer {
+    fn model_name(&self) -> &'static str {
+        "opening-review-fixture"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn cache_identity(&self) -> Option<String> {
+        Some(format!("opening-review-{}-{}", self.revise, self.fail))
+    }
+    fn complete<'a>(
+        &'a self,
+        r: &'a nekos::inference::types::StructuredRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            if r.name != "drama_opening_review" {
+                return self.planner.complete(r).await;
+            }
+            let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
+            assert!(input["selected_opening"]["beginning"].is_string());
+            assert_eq!(
+                r.logical_context
+                    .as_ref()
+                    .unwrap()
+                    .authority
+                    .as_ref()
+                    .unwrap()
+                    .lane,
+                "drama_opening_review"
+            );
+            self.calls.lock().unwrap().push(input.clone());
+            if self.fail {
+                return Err(Error::InvalidModelOutput("review transport failed".into()));
+            }
+            Ok(output(
+                serde_json::json!({"requires_revision":self.revise,"issues":if self.revise {
+                vec![serde_json::json!({"actor":input["selected_opening"]["actors"][0],"issue":"原事项状态悬空","required_change":"澄清原事项暂缓或继续，不另起事件"})]
+            } else {vec![]} }),
+            ))
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+struct OpeningReviser {
+    creator: CreativeClient,
+    revisions: Arc<Mutex<Vec<serde_json::Value>>>,
+    invalid_cast: bool,
+}
+
+impl nekos::inference::types::StructuredClient for OpeningReviser {
+    fn model_name(&self) -> &'static str {
+        "opening-revision-fixture"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn cache_identity(&self) -> Option<String> {
+        Some(format!("opening-revision-{}", self.invalid_cast))
+    }
+    fn complete<'a>(
+        &'a self,
+        r: &'a nekos::inference::types::StructuredRequest,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
+    {
+        Box::pin(async move {
+            if r.name != "drama_opening_revision" {
+                return self.creator.complete(r).await;
+            }
+            let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
+            self.revisions.lock().unwrap().push(input.clone());
+            assert_eq!(input["candidate_count"], 1);
+            assert_eq!(input["diagnosis"]["requires_revision"], true);
+            let mut opening = input["selected_opening"].clone();
+            opening["beginning"] = "原事项暂缓，人物保留新请求并等候回应".into();
+            if self.invalid_cast {
+                opening["actors"] = serde_json::json!(["离屏陌生人"]);
+            }
+            Ok(output(serde_json::json!({"candidates":[opening]})))
+        })
+    }
+}
+
+#[tokio::test]
+async fn opening_review_passes_or_skips_empty_pool_without_revision() {
+    for empty in [false, true] {
+        let (_dir, storage) = database().await;
+        let session = Repository::new(&storage)
+            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .await
+            .unwrap();
+        let session = warmup_drama(&storage, &session).await;
+        let reviewer = OpeningReviewer {
+            planner: EndpointClient::default(),
+            calls: Default::default(),
+            revise: false,
+            fail: false,
+        };
+        let creator = OpeningReviser {
+            creator: CreativeClient {
+                empty,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut config = event_prompts();
+        config
+            .drama_designer
+            .as_mut()
+            .unwrap()
+            .event_designer
+            .opening_review_enabled = true;
+        let writer = FakeWriter::successful(1);
+        let inputs = writer.writes.clone();
+        let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
+            .unwrap()
+            .with_planner(Arc::new(EndpointClient::default()))
+            .with_drama_assessment(Arc::new(reviewer.clone()))
+            .with_event_designer(Arc::new(creator.clone()));
+        runtime
+            .run_turn(&session.id, "", Some("pass"))
+            .await
+            .unwrap();
+        assert_eq!(reviewer.calls.lock().unwrap().len(), usize::from(!empty));
+        assert!(creator.revisions.lock().unwrap().is_empty());
+        if !empty {
+            assert!(inputs.lock().unwrap()[0].contains("开端"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn selected_opening_review_and_revision_replay_after_writer_failure() {
+    let (_dir, storage) = database().await;
+    let session = Repository::new(&storage)
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let session = warmup_drama(&storage, &session).await;
+    let before = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
+    let reviewer = OpeningReviewer {
+        planner: EndpointClient::default(),
+        calls: Default::default(),
+        revise: true,
+        fail: false,
+    };
+    let creator = OpeningReviser::default();
+    let mut config = event_prompts();
+    config
+        .drama_designer
+        .as_mut()
+        .unwrap()
+        .event_designer
+        .opening_review_enabled = true;
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
+        FakeCorrector::passing(1),
+        config.clone(),
+    )
+    .unwrap()
+    .with_planner(Arc::new(EndpointClient::default()))
+    .with_drama_assessment(Arc::new(reviewer.clone()))
+    .with_event_designer(Arc::new(creator.clone()));
+    assert!(
+        runtime
+            .run_turn(&session.id, "", Some("fail"))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap(),
+        before
+    );
+    let writer = FakeWriter::successful(1);
+    let inputs = writer.writes.clone();
+    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
+        .unwrap()
+        .with_planner(Arc::new(EndpointClient::default()))
+        .with_drama_assessment(Arc::new(reviewer.clone()))
+        .with_event_designer(Arc::new(creator.clone()));
+    runtime
+        .run_turn(&session.id, "", Some("retry"))
+        .await
+        .unwrap();
+    assert_eq!(creator.creator.calls.lock().unwrap().len(), 1);
+    assert_eq!(reviewer.calls.lock().unwrap().len(), 1);
+    assert_eq!(creator.revisions.lock().unwrap().len(), 1);
+    assert_eq!(
+        reviewer.calls.lock().unwrap()[0]["selected_opening"],
+        creator.revisions.lock().unwrap()[0]["selected_opening"]
+    );
+    assert!(inputs.lock().unwrap()[0].contains("原事项暂缓"));
+    assert!(!inputs.lock().unwrap()[0].contains("原事项状态悬空"));
+    let attempts = storage.attempts(&session.id).await.unwrap();
+    let failed = attempts.iter().find(|a| a.request_id == "fail").unwrap();
+    let stages = storage.stages(&failed.id).await.unwrap();
+    assert!(
+        stages
+            .iter()
+            .any(|s| s.stage == "drama_opening_review" && s.model == "opening-review-fixture")
+    );
+    assert!(
+        stages
+            .iter()
+            .any(|s| s.stage == "drama_opening_revision" && s.model == "opening-revision-fixture")
+    );
+    let retry = attempts.iter().find(|a| a.request_id == "retry").unwrap();
+    assert!(
+        storage
+            .stages(&retry.id)
+            .await
+            .unwrap()
+            .iter()
+            .any(|s| s.stage == "drama_opening_revision_replay")
+    );
+}
+
+#[tokio::test]
+async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_writer() {
+    for fail_review in [false, true] {
+        let (_dir, storage) = database().await;
+        let session = Repository::new(&storage)
+            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .await
+            .unwrap();
+        let session = warmup_drama(&storage, &session).await;
+        let before = Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap();
+        let reviewer = OpeningReviewer {
+            planner: EndpointClient::default(),
+            calls: Default::default(),
+            revise: true,
+            fail: fail_review,
+        };
+        let creator = OpeningReviser {
+            invalid_cast: true,
+            ..Default::default()
+        };
+        let mut config = event_prompts();
+        config
+            .drama_designer
+            .as_mut()
+            .unwrap()
+            .event_designer
+            .opening_review_enabled = true;
+        let writer = FakeWriter::successful(1);
+        let inputs = writer.writes.clone();
+        let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
+            .unwrap()
+            .with_planner(Arc::new(EndpointClient::default()))
+            .with_drama_assessment(Arc::new(reviewer.clone()))
+            .with_event_designer(Arc::new(creator.clone()));
+        assert!(
+            runtime
+                .run_turn(&session.id, "", Some("fail-review"))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            Repository::new(&storage)
+                .world_state(&session)
+                .await
+                .unwrap(),
+            before
+        );
+        assert!(inputs.lock().unwrap().is_empty());
+        assert_eq!(
+            creator.revisions.lock().unwrap().len(),
+            if fail_review { 0 } else { 3 }
+        );
+    }
+}
