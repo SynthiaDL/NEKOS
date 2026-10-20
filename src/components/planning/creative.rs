@@ -2,12 +2,16 @@
 use super::tasks::{PlanningRequest, PlanningTask};
 use crate::{
     Error, Result,
-    background_planner::BackgroundPlanner,
-    drama::{InterventionState, ValidatedDramaConfig},
-    drama_events::{HookProposals, Opening, OpeningReview, Openings},
-    llm::{CallOptions, StructuredRequest},
+    components::planning::BackgroundPlanner,
+    domain::{
+        drama::{
+            InterventionState, ValidatedDramaConfig,
+            events::{HookProposals, Opening, OpeningReview, Openings},
+        },
+        turns::ContextDraft,
+    },
+    inference::types::{CallOptions, StructuredRequest},
     prompt_config::render_player_character,
-    runtime_types::ContextDraft,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -52,7 +56,7 @@ pub(crate) struct CreativePlanning<'a> {
     opening: Option<OpeningPlan>,
 }
 /// A successfully prepared hook transition; application does not repeat validation or draws.
-pub(crate) struct PreparedSetups(crate::drama_events::CreativeState);
+pub(crate) struct PreparedSetups(crate::domain::drama::events::CreativeState);
 pub(crate) struct SelectedOpening {
     plan: OpeningPlan,
     opening: Opening,
@@ -110,7 +114,7 @@ impl<'a> CreativePlanning<'a> {
             "current_time":planner.state.through_time,"foreground":foreground,"visible_changes":planner.visible_changes(),
             "player_character":context.session.player_character,"current_input":input,
             "committed_turns":context.transcript.iter().skip(context.transcript.len().saturating_sub(config.intervention.window)).map(|t| json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>(),"recent_events":state.creative.recent(dc.recent_events),
-            "proposal_rejections":crate::proposal_feedback::feedback_input(&state.creative.proposal_rejections),
+            "proposal_rejections":crate::domain::proposal_feedback::feedback_input(&state.creative.proposal_rejections),
             "candidate_count":dc.candidate_count,"protected_actors":state.protected_actors,"topology_adjustments":state.topology.adjustments,"omitted_actors":state.topology.omitted()});
         let topology_priority = state
             .pending_allocation
@@ -138,7 +142,9 @@ impl<'a> CreativePlanning<'a> {
                 .episode
                 .selections
                 .iter()
-                .filter(|s| s.realization.scale == crate::drama_realization::Scale::MultiBeat)
+                .filter(|s| {
+                    s.realization.scale == crate::domain::drama::realization::Scale::MultiBeat
+                })
                 .collect();
             let required = selections.iter().map(|s| s.actor.clone()).collect();
             let counterparts = selections
@@ -290,7 +296,8 @@ impl<'a> CreativePlanning<'a> {
                 OpeningOutcome::Empty(plan.kind.clone()),
             )
         } else {
-            let (index, point) = crate::drama::pick(&self.seed, phase, &vec![1; valid.len()]);
+            let (index, point) =
+                crate::domain::drama::pick(&self.seed, phase, &vec![1; valid.len()]);
             (
                 json!({"phase":phase,"valid_indices":valid.iter().map(|(i,_)| i).collect::<Vec<_>>(),"point":point,"selected_index":valid[index].0}),
                 OpeningOutcome::Selected(Box::new(SelectedOpening {
@@ -432,8 +439,8 @@ impl SelectedOpening {
 mod tests {
     use super::*;
     use crate::{
-        drama_events::{ActualEvent, Citation, EventStatus},
-        runtime_types::Session,
+        contracts::persistence::Session,
+        domain::drama::events::{ActualEvent, Citation, EventStatus},
     };
 
     #[test]

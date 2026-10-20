@@ -1,8 +1,10 @@
 //! Attempt-local stage persistence and model usage accounting.
-use crate::Result;
-use crate::llm::{ModelMetrics, ModelOutput};
-use crate::runtime_types::{GenerationStage, Usage};
-use crate::storage::Storage;
+use crate::{
+    Result,
+    contracts::{Usage, persistence::GenerationStage},
+    inference::types::{ModelMetrics, ModelOutput},
+    storage::Storage,
+};
 
 pub(super) struct AttemptTrace<'a> {
     storage: &'a Storage,
@@ -113,10 +115,10 @@ impl<'a> AttemptTrace<'a> {
 #[cfg(test)]
 mod tests {
     use super::AttemptTrace;
-    use crate::repository::Repository;
     use crate::{
-        llm::{ModelMetrics, ModelOutput},
-        runtime_types::{GenerationAttempt, Usage},
+        contracts::{Usage, persistence::GenerationAttempt},
+        inference::types::{ModelMetrics, ModelOutput},
+        repository::Repository,
         storage::Storage,
     };
 

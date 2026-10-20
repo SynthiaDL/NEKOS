@@ -1,7 +1,7 @@
 //! Component-independent preparation storage.
 use super::Storage;
 use crate::{Error, Result};
-use tokio_rusqlite::rusqlite::{self, OptionalExtension};
+use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 
 impl Storage {
     pub async fn prepared_step(

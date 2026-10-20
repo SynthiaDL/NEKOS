@@ -7,10 +7,10 @@ use super::{
 };
 use crate::{
     Result,
-    llm::ModelContent,
+    components::review::client::{WriterClient, WriterOutput},
+    domain::narrative::TurnDraft,
+    inference::types::ModelContent,
     prompt_config::WriterPrompt,
-    role_client::{WriterClient, WriterOutput},
-    runtime_types::TurnDraft,
     storage::Storage,
 };
 pub(crate) struct Writing<'a, W> {
@@ -21,7 +21,7 @@ pub(crate) struct Writing<'a, W> {
 pub(crate) struct WritingSession {
     pub(crate) history: Vec<ModelContent>,
     pub(crate) draft_input: String,
-    pub(crate) expression_draws: Option<Vec<crate::expression::Draw>>,
+    pub(crate) expression_draws: Option<Vec<crate::domain::expression::Draw>>,
 }
 pub(crate) struct Written {
     pub(crate) output: WriterOutput<TurnDraft>,
@@ -39,7 +39,7 @@ impl<W: WriterClient> Writing<'_, W> {
         }
         .writer_history(scope.context, 0)
         .await?;
-        let mut text = crate::model_input::writer_tail(
+        let mut text = crate::components::review::inputs::writer_tail(
             scope.context,
             scope.committed_boundary,
             scope.input,
@@ -113,7 +113,7 @@ impl<W: WriterClient> Writing<'_, W> {
         state: &RevisionState,
         history: &mut Vec<ModelContent>,
     ) -> Result<Written> {
-        let mut input = crate::model_input::writer_revision_input(
+        let mut input = crate::components::review::inputs::writer_revision_input(
             scope.context,
             scope.committed_boundary,
             scope.input,

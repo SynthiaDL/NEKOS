@@ -2,12 +2,20 @@
 //! `local_edits` field, to measure whether naming fixes can be located exactly. No gameplay writes.
 use futures::StreamExt;
 use nekos::{
-    inference::{Authority, ContextKind, InputBinding, LogicalContext},
-    llm::{CallInput, InputPart, ModelContent, StructuredRequest},
-    model_input::*,
+    components::review::{
+        client::{CodexAppServerClient, CorrectorClient},
+        inputs::*,
+    },
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        narrative::TurnDraft,
+        turns::{ContextDraft, TranscriptTurn},
+    },
+    inference::{
+        Authority, ContextKind, InputBinding, LogicalContext,
+        types::{CallInput, InputPart, ModelContent, StructuredRequest},
+    },
     prompt_config::{PromptConfig, render_player_character},
-    role_client::{CodexAppServerClient, CorrectorClient},
-    runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn, TurnDraft},
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -43,7 +51,7 @@ struct LocalEdit {
 struct ProbeWire {
     requires_revision: bool,
     review: String,
-    voice_style: Option<nekos::voice_monitor::Assessment>,
+    voice_style: Option<nekos::domain::voice_monitor::Assessment>,
     local_edits: Vec<LocalEdit>,
 }
 const EDITS: &str = "\n\n## 局部称呼修正 local_edits\n仅当问题是固定称呼的措辞错误、只需在某一句台词里把一个称呼片段换成另一个就能修好时，在 local_edits 中逐项给出：sentence 是候选正文中包含该错误的那一句，逐字复制，不改动标点；from 是该句中要替换的片段，逐字复制，尽量只包含称呼本身，必要时带上相邻一两个字使它在该句中只出现一次；to 是替换后的片段。同一句有多处错误时分开列出。称呼以外的问题（声线、技术腔、外貌、人格等）不写入 local_edits，照常在 review 中说明。没有称呼问题时 local_edits=[]。requires_revision 与 review 仍按原规则报告全部问题。";
@@ -103,15 +111,14 @@ async fn main() -> nekos::Result<()> {
             start,
             start
         );
-        let voice =
-            prompts.corrector.voice_monitor.as_ref().and_then(|c| {
-                nekos::voice_monitor::Window::new(&context, &fixture.draft.narrative, c)
-            });
+        let voice = prompts.corrector.voice_monitor.as_ref().and_then(|c| {
+            nekos::domain::voice_monitor::Window::new(&context, &fixture.draft.narrative, c)
+        });
         let mut shared =
             corrector_candidate_input(&context, &fixture.current_input, &fixture.draft) + &world;
         let mut question = render_player_character(&audit.question, &player);
         if prompts.corrector.voice_monitor.is_some() {
-            question.push_str(nekos::voice_monitor::INSTRUCTIONS);
+            question.push_str(nekos::domain::voice_monitor::INSTRUCTIONS);
         }
         if let Some(v) = &voice {
             shared.push_str(&v.input()?);

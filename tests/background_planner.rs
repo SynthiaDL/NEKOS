@@ -1,9 +1,12 @@
 use nekos::{
-    background::{BackgroundOutput, BackgroundUpdate},
-    background_planner::{BackgroundPlanner, PlanningTask},
+    components::planning::{BackgroundPlanner, PlanningTask},
+    contracts::persistence::Session,
+    domain::{
+        background::{BackgroundOutput, BackgroundUpdate},
+        turns::ContextDraft,
+        world::WorldState,
+    },
     prompt_config::PromptConfig,
-    runtime_types::{ContextDraft, Session},
-    world::WorldState,
 };
 fn planner() -> BackgroundPlanner {
     planner_with_drama(false)
@@ -13,7 +16,7 @@ fn planner_with_drama(enabled: bool) -> BackgroundPlanner {
 }
 fn planner_with_history(
     enabled: bool,
-    transcript: Vec<nekos::runtime_types::TranscriptTurn>,
+    transcript: Vec<nekos::domain::turns::TranscriptTurn>,
 ) -> BackgroundPlanner {
     let mut p = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     p.drama_designer.as_mut().unwrap().enabled = enabled;
@@ -49,13 +52,16 @@ fn planner_with_history(
 #[allow(clippy::too_many_lines)]
 fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     use nekos::{
-        drama::{
-            Direction, Eligibility, Episode, ExitKind, InterventionAssessment, Review, Selection,
-            Status,
+        contracts::persistence::ArchivedTurn,
+        domain::{
+            drama::{
+                Direction, Eligibility, Episode, ExitKind, InterventionAssessment, Review,
+                Selection, Status,
+                events::{ActualEvent, Citation, EventStatus, EventUpdate, FactReview},
+                realization::{Realization, Relation, Scale},
+            },
+            turns::TranscriptTurn,
         },
-        drama_events::{ActualEvent, Citation, EventStatus, EventUpdate, FactReview},
-        drama_realization::{Realization, Relation, Scale},
-        runtime_types::{ArchivedTurn, TranscriptTurn},
     };
     let transcript = vec![
         "巧克力请香草拿流苏逗自己。",
@@ -142,11 +148,11 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
             visible: vec![],
         },
         appearances: vec![
-            nekos::drama::AppearanceBatch {
+            nekos::domain::drama::AppearanceBatch {
                 turn: 1,
                 facets: vec![],
             },
-            nekos::drama::AppearanceBatch {
+            nekos::domain::drama::AppearanceBatch {
                 turn: 2,
                 facets: vec![],
             },
@@ -172,12 +178,12 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
             block_new_reason: Some("本轮不新增活动".into()),
             pending_requests: vec![],
             topology_turns: vec![
-                nekos::drama_topology::Turn {
+                nekos::domain::drama::topology::Turn {
                     turn: 1,
                     scenes: vec![],
                     structures: vec![],
                 },
-                nekos::drama_topology::Turn {
+                nekos::domain::drama::topology::Turn {
                     turn: 2,
                     scenes: vec![],
                     structures: vec![],
@@ -242,24 +248,24 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     let mut next = planner_with_history(true, transcript);
     next.state = resumed_state;
     let mut resume = output;
-    resume.appearances = vec![nekos::drama::AppearanceBatch {
+    resume.appearances = vec![nekos::domain::drama::AppearanceBatch {
         turn: 3,
         facets: vec![],
     }];
     let assessment = resume.drama.as_mut().unwrap();
     assessment.reviews.clear();
-    assessment.topology_turns = vec![nekos::drama_topology::Turn {
+    assessment.topology_turns = vec![nekos::domain::drama::topology::Turn {
         turn: 3,
         scenes: vec![],
         structures: vec![],
     }];
-    assessment.metrics = Some(nekos::drama::Metrics {
+    assessment.metrics = Some(nekos::domain::drama::Metrics {
         actors: assessment
             .eligibility
             .iter()
-            .map(|e| nekos::drama::ActorMetrics {
+            .map(|e| nekos::domain::drama::ActorMetrics {
                 actor: e.actor.clone(),
-                persona_facets: nekos::drama::Repetition::MostlyChanging,
+                persona_facets: nekos::domain::drama::Repetition::MostlyChanging,
                 evidence: vec![],
             })
             .collect(),
@@ -382,7 +388,7 @@ fn obsolete_configuration_versions_and_fields_are_rejected() {
 
 #[test]
 fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
-    use nekos::runtime_types::{ArchivedTurn, TranscriptTurn};
+    use nekos::{contracts::persistence::ArchivedTurn, domain::turns::TranscriptTurn};
     let transcript = (1..=3)
         .map(|turn| TranscriptTurn {
             turn: ArchivedTurn {
@@ -437,9 +443,9 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
         .turn = 1;
     result.drama.as_mut().unwrap().eligibility[0]
         .active_facets
-        .push(nekos::drama::ActiveFacet {
+        .push(nekos::domain::drama::ActiveFacet {
             facet_id: "shared_play".into(),
-            evidence: vec![nekos::drama_events::Citation { turn: 4 }],
+            evidence: vec![nekos::domain::drama::events::Citation { turn: 4 }],
         });
     assert!(planner.accept(&result).is_err());
     assert_eq!(planner.state, original);
@@ -483,7 +489,7 @@ fn v16_parallel_schemas_omit_redundant_evidence_text() {
 #[test]
 #[allow(clippy::too_many_lines)] // Shared fixture verifies each task scope and observation boundary.
 fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns() {
-    use nekos::runtime_types::{ArchivedTurn, TranscriptTurn};
+    use nekos::{contracts::persistence::ArchivedTurn, domain::turns::TranscriptTurn};
     let transcript = (1..=12)
         .map(|turn| TranscriptTurn {
             turn: ArchivedTurn {
@@ -537,7 +543,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
     planner.state.background.foreground = vec!["巧克力".into()];
     planner.state.background.actors.insert(
         "枫".into(),
-        nekos::background::BackgroundAction {
+        nekos::domain::background::BackgroundAction {
             actor: "枫".into(),
             location: "后台地点标记".into(),
             action: "后台动作标记".into(),
@@ -670,7 +676,7 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
 
 #[test]
 fn recognition_filters_archives_without_deleting_history_or_designer_context() {
-    use nekos::drama_events::{ActualEvent, EventStatus, Hook, HookCandidate, HookStatus};
+    use nekos::domain::drama::events::{ActualEvent, EventStatus, Hook, HookCandidate, HookStatus};
     let mut planner = planner_with_drama(true);
     let creative = &mut planner.state.drama.as_mut().unwrap().creative;
     for (id, status) in [
@@ -751,7 +757,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
 
 #[test]
 fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplicate_batches() {
-    use nekos::background_planner::{PlanningTask, RecognitionResult};
+    use nekos::components::planning::{PlanningTask, RecognitionResult};
     use serde_json::json;
     let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let characters = config.planner.unwrap().characters;
@@ -814,9 +820,10 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
 #[test]
 fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundaries() {
     use nekos::{
-        background_planner::{PlanningRequest, PlanningTask},
-        llm::{CallOptions, StructuredRequest},
-        runtime_types::{ArchivedTurn, TranscriptTurn},
+        components::planning::{PlanningRequest, PlanningTask},
+        contracts::persistence::ArchivedTurn,
+        domain::turns::TranscriptTurn,
+        inference::types::{CallOptions, StructuredRequest},
     };
     let context = ContextDraft {
         session: Session {

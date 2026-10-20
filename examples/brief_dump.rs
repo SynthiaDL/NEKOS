@@ -1,7 +1,7 @@
 //! Print the drama directions each committed turn handed to the Writer, using production
 //! `writer_projection`. Reads JSON lines `{"key":..,"turn":<turn_sequence>,"world":<WorldState>}` on
 //! stdin; writes `{"key":..,"directions":[{"actor","facet","new"}]}` lines. No gameplay access.
-use nekos::world::WorldState;
+use nekos::domain::world::WorldState;
 use std::io::BufRead;
 
 fn main() {

@@ -2,10 +2,13 @@
 use clap::Parser;
 use nekos::{
     Result,
-    background_planner::{BackgroundPlanner, PlanningTask, RecognitionResult},
+    components::planning::{BackgroundPlanner, PlanningTask, RecognitionResult},
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        turns::{ContextDraft, TranscriptTurn},
+        world::WorldState,
+    },
     prompt_config::PromptConfig,
-    runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn},
-    world::WorldState,
 };
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -46,7 +49,7 @@ fn main() -> Result<()> {
         if !state.background.foreground.contains(a) {
             state.background.actors.insert(
                 a.clone(),
-                nekos::background::BackgroundAction {
+                nekos::domain::background::BackgroundAction {
                     actor: a.clone(),
                     location: "其他房间".into(),
                     action: "休息".into(),
@@ -54,7 +57,7 @@ fn main() -> Result<()> {
             );
         }
     }
-    let bg = nekos::background::BackgroundUpdate {
+    let bg = nekos::domain::background::BackgroundUpdate {
         target_time: time.into(),
         foreground: state.background.foreground.clone(),
         updates: vec![],

@@ -2,12 +2,20 @@
 //! voice monitor window). No gameplay writes.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    inference::{Authority, ContextKind, InputBinding, LogicalContext},
-    llm::{CallInput, InputPart, ModelContent},
-    model_input::*,
+    components::review::{
+        client::{CodexAppServerClient, CorrectorClient},
+        inputs::*,
+    },
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        narrative::TurnDraft,
+        turns::{ContextDraft, TranscriptTurn},
+    },
+    inference::{
+        Authority, ContextKind, InputBinding, LogicalContext,
+        types::{CallInput, InputPart, ModelContent},
+    },
     prompt_config::{PromptConfig, render_player_character},
-    role_client::{CodexAppServerClient, CorrectorClient},
-    runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn, TurnDraft},
 };
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -90,7 +98,7 @@ async fn main() -> nekos::Result<()> {
         let player = context.session.player_character.clone();
         let instructions = render_player_character(&base_instructions, &player);
         let mut question = render_player_character(&format!("{}{append}", audit.question), &player);
-        if audit.task == nekos::role_client::AuditTask::Character {
+        if audit.task == nekos::components::review::client::AuditTask::Character {
             question.push_str("\n没有 runtime 声线识别任务时 voice_style 返回 null。");
         }
         let world = format!(

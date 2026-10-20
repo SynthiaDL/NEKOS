@@ -1,6 +1,6 @@
 //! Storage-free conditional-performance replay; does not modify gameplay or configuration.
 use nekos::{
-    llm::{StructuredClient, StructuredRequest},
+    inference::types::{StructuredClient, StructuredRequest},
     prompt_config::PromptConfig,
 };
 use serde_json::{Value, json};
@@ -45,7 +45,7 @@ async fn main() -> nekos::Result<()> {
         developer_instructions: audit.question.replace("{{PLAYER_CHARACTER}}", "嘉祥"),
         input: serde_json::to_string(&json!({"player_character":"嘉祥","recent_committed_history":history,"current_user_input":rows[0]["user_input"],"writer_candidate":candidate}))?.into(),
         schema,
-        options: nekos::llm::CallOptions::default(),
+        options: nekos::inference::types::CallOptions::default(),
     };
     let dir = format!("analysis/conditional-gemini-01a105ed-turn{turn}");
     std::fs::create_dir_all(&dir)?;
@@ -61,7 +61,7 @@ async fn main() -> nekos::Result<()> {
         format!("{dir}/schema.json"),
         serde_json::to_string_pretty(&request.schema)?,
     )?;
-    let client = nekos::antigravity::AntigravityTransport::new(
+    let client = nekos::inference::backends::antigravity::AntigravityTransport::new(
         "agy".into(),
         "gemini-3.8-flash-medium".into(),
         "medium".into(),

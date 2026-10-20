@@ -2,7 +2,7 @@
 use super::Storage;
 use crate::{Result, contracts::persistence::Document};
 use std::collections::BTreeMap;
-use tokio_rusqlite::rusqlite::{self, OptionalExtension};
+use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 impl Storage {
     pub async fn cached_documents(
         &self,

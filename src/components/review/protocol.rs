@@ -1,8 +1,12 @@
 use crate::{
-    inference::LogicalContext,
-    llm::{CallInput, InputPart, ModelMetrics},
-    role_client::{AuditTask, CorrectorClient, CorrectorOutput},
-    runtime_types::AuditResult,
+    components::review::{
+        client::{AuditTask, CorrectorClient, CorrectorOutput},
+        types::AuditResult,
+    },
+    inference::{
+        LogicalContext,
+        types::{CallInput, InputPart, ModelMetrics},
+    },
 };
 // Match the planner's bounded protocol-correction allowance. Normal successful
 // audits still use one call; retries never become gameplay state or a new draw.
@@ -11,17 +15,17 @@ macro_rules! checked_feedback {
         pub(crate) async fn $name<C: CorrectorClient>(
             client: &C,
             $( $task: AuditTask, )?
-            proposals: &[crate::proposal_feedback::Proposal],
+            proposals: &[crate::domain::proposal_feedback::Proposal],
             instructions: &str,
             question: &str,
             context: &LogicalContext,
         ) -> crate::Result<CorrectorOutput<$ty>> {
             let mut repair = context.clone();
-            let mut usage = crate::runtime_types::Usage::ZERO;
+            let mut usage = crate::contracts::Usage::ZERO;
             let mut duration_ms = 0;
             let mut request_attempts = 0;
             let mut retry_wait_ms = 0;
-            let instructions = if instructions.contains(crate::proposal_feedback::INSTRUCTIONS) { instructions.to_owned() } else { format!("{instructions}{}", crate::proposal_feedback::INSTRUCTIONS) };
+            let instructions = if instructions.contains(crate::components::review::inputs::INSTRUCTIONS) { instructions.to_owned() } else { format!("{instructions}{}", crate::components::review::inputs::INSTRUCTIONS) };
             for round in 0..=2 {
                 let result = client.$method($( $task, )? &instructions, question, &repair).await;
                 let (error, rejected) = match result {
@@ -30,7 +34,7 @@ macro_rules! checked_feedback {
                         duration_ms += output.metrics.duration_ms;
                         request_attempts += output.metrics.request_attempts;
                         retry_wait_ms += output.metrics.retry_wait_ms;
-                        match crate::proposal_feedback::validate(&output.value.proposal_rejections, proposals, output.value.$flag == $revision_value) {
+                        match crate::domain::proposal_feedback::validate(&output.value.proposal_rejections, proposals, output.value.$flag == $revision_value) {
                             Ok(()) => {
                                 output.usage = usage;
                                 output.metrics = ModelMetrics { duration_ms, request_attempts, retry_wait_ms };
@@ -63,7 +67,7 @@ checked_feedback!(
 checked_feedback!(
     checked_verification,
     verify_context,
-    crate::runtime_types::VerificationResult,
+    crate::components::review::types::VerificationResult,
     passed,
     false
 );

@@ -4,8 +4,8 @@ use super::{
     RevisionState, WriterClient,
 };
 pub(super) struct RevisionCheck<'a> {
-    pub(super) original: &'a crate::runtime_types::TurnDraft,
-    pub(super) revised: &'a crate::runtime_types::TurnDraft,
+    pub(super) original: &'a crate::domain::narrative::TurnDraft,
+    pub(super) revised: &'a crate::domain::narrative::TurnDraft,
     pub(super) state: &'a RevisionState,
     pub(super) round: usize,
 }
@@ -16,7 +16,10 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         feedback: &ReviewFeedback<'_>,
         check: RevisionCheck<'_>,
         trace: &mut AttemptTrace<'_>,
-    ) -> Result<(crate::runtime_types::VerificationResult, Assessment)> {
+    ) -> Result<(
+        crate::components::review::types::VerificationResult,
+        Assessment,
+    )> {
         let component = self.verification();
         let auditing = self.auditing();
         let (verification, continuity) = futures::join!(

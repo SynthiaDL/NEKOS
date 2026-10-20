@@ -1,21 +1,22 @@
 //! Writer drafts, concurrent specialist audits, revisions and final verification.
 use super::{PlannedWorld, trace::AttemptTrace};
-use crate::Error;
-use crate::Result;
-use crate::components::review::{
-    auditing::{Assessment, Auditing},
-    balance::BalanceRecognition,
-    context::ReviewTurn,
-    feedback::ReviewFeedback,
-    requirements::{RevisionDecision, RevisionState},
-    verification::Verification,
-    writing::Writing,
+use crate::{
+    Error, Result,
+    components::review::{
+        auditing::{Assessment, Auditing},
+        balance::BalanceRecognition,
+        client::{CorrectorClient, WriterClient, WriterOutput},
+        context::ReviewTurn,
+        feedback::ReviewFeedback,
+        requirements::{RevisionDecision, RevisionState},
+        verification::Verification,
+        writing::Writing,
+    },
+    domain::turns::ContextDraft,
+    inference::types::{ModelContent, ModelMetrics},
+    prompt_config::PromptConfig,
+    storage::Storage,
 };
-use crate::llm::{ModelContent, ModelMetrics};
-use crate::prompt_config::PromptConfig;
-use crate::role_client::{CorrectorClient, WriterClient, WriterOutput};
-use crate::runtime_types::ContextDraft;
-use crate::storage::Storage;
 
 pub(super) struct ReviewPipeline<'a, W, C> {
     pub(super) storage: &'a Storage,
@@ -67,18 +68,18 @@ const MAX_REVISION_ROUNDS: usize = 3;
 
 /// Committed-turn result of the review pipeline.
 pub(super) struct Reviewed {
-    pub(super) proposal_rejections: Vec<crate::proposal_feedback::RejectionRecord>,
-    pub(super) draft: crate::runtime_types::TurnDraft,
+    pub(super) proposal_rejections: Vec<crate::domain::proposal_feedback::RejectionRecord>,
+    pub(super) draft: crate::domain::narrative::TurnDraft,
     pub(super) response: ModelContent,
     /// Balance labels of `draft`, when they were recognized on exactly this text.
-    pub(super) balance_labels: Option<Vec<crate::balance::Label>>,
+    pub(super) balance_labels: Option<Vec<crate::domain::balance::Label>>,
 }
 
 fn log_writer_completion(
     stage: &str,
     attempt_id: &str,
     revision_round: Option<usize>,
-    output: &WriterOutput<crate::runtime_types::TurnDraft>,
+    output: &WriterOutput<crate::domain::narrative::TurnDraft>,
 ) {
     tracing::info!(
         attempt_id,

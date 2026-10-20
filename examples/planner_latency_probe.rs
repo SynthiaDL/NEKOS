@@ -1,11 +1,14 @@
 //! Replay a captured planner component without opening or modifying gameplay storage.
 use clap::{Parser, ValueEnum};
 use nekos::{
-    background_planner::{BackgroundPlanner, PlanningTask, RecognitionResult},
-    llm::StructuredClient,
+    components::planning::{BackgroundPlanner, PlanningTask, RecognitionResult},
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        turns::{ContextDraft, TranscriptTurn},
+        world::WorldState,
+    },
+    inference::types::StructuredClient,
     prompt_config::PromptConfig,
-    runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn},
-    world::WorldState,
 };
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -72,7 +75,7 @@ struct Fixture {
     current_input: String,
     #[serde(default)]
     request_input: Option<serde_json::Value>,
-    background: nekos::background::BackgroundUpdate,
+    background: nekos::domain::background::BackgroundUpdate,
 }
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
@@ -156,22 +159,28 @@ async fn main() -> nekos::Result<()> {
         "input":serde_json::from_str::<serde_json::Value>(&task.request.input.text())?,"schema":task.request.schema}))?,
     )?;
     let client: Arc<dyn StructuredClient> = match args.backend.as_str() {
-        "codex" => Arc::new(nekos::codex_app_server::CodexTransport::new(
-            std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
-            args.model.clone(),
-            args.effort.clone(),
-        )?),
-        "antigravity" => Arc::new(nekos::antigravity::AntigravityTransport::new(
-            std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
-            args.model.clone(),
-            args.effort.clone(),
-        )?),
-        "claude-code" => Arc::new(nekos::claude_code::ClaudeTransport::new(
-            std::env::var("NEKOS_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
-            args.model.clone(),
-            args.effort.clone(),
-            128_000,
-        )?),
+        "codex" => Arc::new(
+            nekos::inference::backends::codex_app_server::CodexTransport::new(
+                std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
+                args.model.clone(),
+                args.effort.clone(),
+            )?,
+        ),
+        "antigravity" => Arc::new(
+            nekos::inference::backends::antigravity::AntigravityTransport::new(
+                std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
+                args.model.clone(),
+                args.effort.clone(),
+            )?,
+        ),
+        "claude-code" => Arc::new(
+            nekos::inference::backends::claude_code::ClaudeTransport::new(
+                std::env::var("NEKOS_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
+                args.model.clone(),
+                args.effort.clone(),
+                128_000,
+            )?,
+        ),
         _ => {
             return Err(nekos::Error::InvalidPromptConfig(
                 "probe backend must be codex, antigravity or claude-code".into(),

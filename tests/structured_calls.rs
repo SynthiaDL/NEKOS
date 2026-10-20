@@ -1,8 +1,10 @@
 mod common;
 use nekos::{
     Result,
-    llm::{StructuredClient, StructuredRequest},
-    model_client::{GeminiClient, OpenAiClient},
+    inference::{
+        backends::http::{GeminiClient, OpenAiClient},
+        types::{StructuredClient, StructuredRequest},
+    },
 };
 use serde_json::{Value, json};
 fn mock_http_many(responses: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
@@ -59,7 +61,7 @@ fn mock_http(response: Value) -> (String, std::thread::JoinHandle<Value>) {
 fn request() -> StructuredRequest {
     StructuredRequest {
         logical_context: None,
-        options: nekos::llm::CallOptions::default(),
+        options: nekos::inference::types::CallOptions::default(),
         developer_instructions: String::new(),
         name: "new_call".into(),
         instructions: "instructions".into(),
@@ -116,12 +118,12 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
 }
 #[tokio::test]
 async fn independent_call_uses_isolated_process_backend_sessions() -> Result<()> {
-    let codex = nekos::codex_app_server::CodexTransport::new(
+    let codex = nekos::inference::backends::codex_app_server::CodexTransport::new(
         env!("CARGO_BIN_EXE_fake_codex").into(),
         "model".into(),
         "medium".into(),
     )?;
-    let agy = nekos::antigravity::AntigravityTransport::new(
+    let agy = nekos::inference::backends::antigravity::AntigravityTransport::new(
         env!("CARGO_BIN_EXE_fake_agy").into(),
         "model".into(),
         "medium".into(),
@@ -144,7 +146,7 @@ fn openai_response() -> Value {
 }
 #[tokio::test]
 async fn per_call_openai_options_do_not_mutate_client_defaults() -> Result<()> {
-    use nekos::llm::{CallInput, CallOptions, InputPart};
+    use nekos::inference::types::{CallInput, CallOptions, InputPart};
     let (url, captured) = mock_http_many(vec![openai_response(), openai_response()]);
     let client = OpenAiClient::new("fake".into(), &url, "model".into(), 1, "medium".into())?;
     let mut r = request();
@@ -224,7 +226,7 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
     let (url, captured) = mock_http(
         json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"answer\":\"hello\"}"}}]}),
     );
-    let client = nekos::model_client::OpenRouterClient::new(
+    let client = nekos::inference::backends::http::OpenRouterClient::new(
         "fake".into(),
         &url,
         "model".into(),
@@ -253,7 +255,12 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
 }
 #[tokio::test]
 async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> Result<()> {
-    use nekos::{Error, antigravity::AntigravityTransport, codex_app_server::CodexTransport};
+    use nekos::{
+        Error,
+        inference::backends::{
+            antigravity::AntigravityTransport, codex_app_server::CodexTransport,
+        },
+    };
     let codex = CodexTransport::new("/nonexistent/codex".into(), "model".into(), "medium".into())?;
     let agy =
         AntigravityTransport::new("/nonexistent/agy".into(), "model".into(), "medium".into())?;
@@ -265,7 +272,7 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         None,
         None,
     )?;
-    let router = nekos::model_client::OpenRouterClient::new(
+    let router = nekos::inference::backends::http::OpenRouterClient::new(
         "fake".into(),
         "http://127.0.0.1:1",
         "model".into(),
@@ -320,12 +327,12 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
 #[tokio::test]
 async fn process_call_effort_and_developer_context_are_per_invocation() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let codex = nekos::codex_app_server::CodexTransport::new(
+    let codex = nekos::inference::backends::codex_app_server::CodexTransport::new(
         env!("CARGO_BIN_EXE_fake_codex").into(),
         "model".into(),
         "medium".into(),
     )?;
-    let agy = nekos::antigravity::AntigravityTransport::new(
+    let agy = nekos::inference::backends::antigravity::AntigravityTransport::new(
         env!("CARGO_BIN_EXE_fake_agy").into(),
         "model".into(),
         "medium".into(),
@@ -375,7 +382,7 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
 #[tokio::test]
 async fn gemini_writer_adapter_preserves_native_history_and_selects_business_schema() -> Result<()>
 {
-    use nekos::role_client::{GeminiWriterClient, WriterClient};
+    use nekos::components::review::client::{GeminiWriterClient, WriterClient};
     let response = |text: &str| json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"thought":true,"text":"private reasoning"},{"text":text,"thoughtSignature":"opaque-signature"}]}}]});
     let (url, captured) = mock_http_many(vec![
         response(r#"{"narrative":"draft"}"#),
@@ -432,9 +439,9 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
 
 #[tokio::test]
 async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
-    use nekos::{
-        llm::{CallOptions, ConfiguredClient},
-        model_client::OpenRouterClient,
+    use nekos::inference::{
+        backends::http::OpenRouterClient,
+        types::{CallOptions, ConfiguredClient},
     };
     use std::sync::Arc;
     for backend in ["openai", "gemini", "openrouter"] {

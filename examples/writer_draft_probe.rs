@@ -12,15 +12,18 @@
 //! `<dir>/variant-<variant>.options` switches the Writer to the schema with suggested options.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    background::BackgroundUpdate,
-    inference::{Authority, ContextKind, InputBinding, LogicalContext},
-    llm::ModelContent,
-    model_input::*,
+    components::review::{
+        client::{AntigravityClient, WriterClient},
+        inputs::*,
+    },
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        background::BackgroundUpdate,
+        turns::{ContextDraft, TranscriptTurn},
+        world::WorldState,
+    },
+    inference::{Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent},
     prompt_config::{PromptConfig, render_player_character},
-    role_client::AntigravityClient,
-    role_client::WriterClient,
-    runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn},
-    world::WorldState,
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -190,7 +193,7 @@ async fn main() -> nekos::Result<()> {
                 if record["ok"] != true {
                     continue;
                 }
-                let draft: nekos::runtime_types::TurnDraft =
+                let draft: nekos::domain::narrative::TurnDraft =
                     serde_json::from_value(record["value"].clone())?;
                 let draft_input =
                     std::fs::read_to_string(dir.join(format!("input-{draft_variant}-{name}.txt")))?;

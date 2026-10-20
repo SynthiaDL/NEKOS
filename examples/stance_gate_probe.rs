@@ -5,12 +5,20 @@
 //! Usage: stance_gate_probe <dir> <question-file> <draft_variant> <repeat> <fixture-name>...
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    inference::{Authority, ContextKind, InputBinding, LogicalContext},
-    llm::{CallInput, InputPart, ModelContent},
-    model_input::*,
+    components::review::{
+        client::{CodexAppServerClient, CorrectorClient},
+        inputs::*,
+    },
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        narrative::TurnDraft,
+        turns::{ContextDraft, TranscriptTurn},
+    },
+    inference::{
+        Authority, ContextKind, InputBinding, LogicalContext,
+        types::{CallInput, InputPart, ModelContent},
+    },
     prompt_config::{PromptConfig, render_player_character},
-    role_client::{CodexAppServerClient, CorrectorClient},
-    runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn, TurnDraft},
 };
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -119,7 +127,7 @@ async fn main() -> nekos::Result<()> {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
                     client.audit_task(
-                        nekos::role_client::AuditTask::General,
+                        nekos::components::review::client::AuditTask::General,
                         &instructions,
                         &question,
                         &logical,

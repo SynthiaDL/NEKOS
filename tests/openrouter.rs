@@ -2,9 +2,8 @@ mod common;
 use std::io::{Read, Write};
 
 use nekos::{
-    llm::ModelContent,
-    llm::{StructuredClient, StructuredRequest},
-    role_client::{OpenRouterWriterClient, WriterClient},
+    components::review::client::{OpenRouterWriterClient, WriterClient},
+    inference::types::{ModelContent, StructuredClient, StructuredRequest},
 };
 use serde_json::{Value, json};
 
@@ -230,14 +229,19 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
         .unwrap();
     assert!(!draft.value.narrative.trim().is_empty());
 
-    let director =
-        nekos::model_client::OpenAiClient::new(api_key, &api_base, model.into(), 1, "none".into())
-            .unwrap()
-            .with_openrouter_provider(provider)
-            .unwrap();
+    let director = nekos::inference::backends::http::OpenAiClient::new(
+        api_key,
+        &api_base,
+        model.into(),
+        1,
+        "none".into(),
+    )
+    .unwrap()
+    .with_openrouter_provider(provider)
+    .unwrap();
     let request = StructuredRequest {
         logical_context: None,
-        options: nekos::llm::CallOptions::default(),
+        options: nekos::inference::types::CallOptions::default(),
         developer_instructions: String::new(),
         name: "smoke".into(),
         instructions: "Return the required JSON object".into(),
@@ -253,7 +257,7 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
     let (url, request) = mock_http(response(
         r#"{"requires_revision":true,"review":"桂不知道这件事。"}"#,
     ));
-    let client = nekos::role_client::OpenAiCorrectorClient::new(
+    let client = nekos::components::review::client::OpenAiCorrectorClient::new(
         "key".into(),
         &url,
         "deepseek-flash".into(),
@@ -264,22 +268,22 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
     .with_deepseek()
     .unwrap();
     assert_eq!(
-        nekos::role_client::CorrectorClient::backend_name(&client),
+        nekos::components::review::client::CorrectorClient::backend_name(&client),
         "deepseek"
     );
-    let output = nekos::role_client::CorrectorClient::audit_task(
+    let output = nekos::components::review::client::CorrectorClient::audit_task(
         &client,
-        nekos::role_client::AuditTask::General,
+        nekos::components::review::client::AuditTask::General,
         "审校。",
         "只检查来源。",
         &nekos::inference::LogicalContext {
             kind: nekos::inference::ContextKind::Snapshot,
-            fixed: vec![nekos::llm::ModelContent::user_text("前缀")],
-            history: vec![nekos::llm::ModelContent::user_text("历史")],
+            fixed: vec![nekos::inference::types::ModelContent::user_text("前缀")],
+            history: vec![nekos::inference::types::ModelContent::user_text("历史")],
             ..nekos::inference::LogicalContext::snapshot(
-                nekos::llm::CallInput::Parts(vec![
-                    nekos::llm::InputPart::cached("候选"),
-                    nekos::llm::InputPart::text("输出审校。"),
+                nekos::inference::types::CallInput::Parts(vec![
+                    nekos::inference::types::InputPart::cached("候选"),
+                    nekos::inference::types::InputPart::text("输出审校。"),
                 ]),
                 Some(nekos::inference::Authority {
                     session_id: "s".into(),

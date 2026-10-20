@@ -7,10 +7,10 @@ use nekos::{
     },
     inference::{
         Backend, BackendFuture, BackendResponse, InferenceClient, LogicalContext, SessionEvents,
-    },
-    llm::{
-        CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredClient, StructuredRequest,
-        execute_typed,
+        types::{
+            CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredClient,
+            StructuredRequest, execute_typed,
+        },
     },
     storage::Storage,
 };
@@ -146,7 +146,7 @@ async fn arbitrary_component_schema_and_receipt_use_the_same_inference_and_commi
         .await
         .unwrap();
     let boundary = store.boundary(&session.id).await.unwrap();
-    let inference = nekos::llm::ConfiguredClient::new(
+    let inference = nekos::inference::types::ConfiguredClient::new(
         Arc::new(InferenceClient::new(
             Arc::new(ProbeBackend),
             Some(store.clone()),
@@ -316,7 +316,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
     }
     let backends: Vec<Arc<dyn Backend>> = vec![
         Arc::new(
-            nekos::claude_code::ClaudeTransport::new(
+            nekos::inference::backends::claude_code::ClaudeTransport::new(
                 env!("CARGO_BIN_EXE_fake_claude").into(),
                 "model".into(),
                 "low".into(),
@@ -325,7 +325,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
             .unwrap(),
         ),
         Arc::new(
-            nekos::antigravity::AntigravityTransport::new(
+            nekos::inference::backends::antigravity::AntigravityTransport::new(
                 env!("CARGO_BIN_EXE_fake_agy").into(),
                 "model".into(),
                 "low".into(),

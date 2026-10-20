@@ -1,8 +1,7 @@
 //! Rebuild the component-selected committed Writer history.
-use crate::repository::Repository;
 use crate::{
-    Result, llm::ModelContent, role_client::WriterClient, runtime_types::ContextDraft,
-    storage::Storage,
+    Result, components::review::client::WriterClient, domain::turns::ContextDraft,
+    inference::types::ModelContent, repository::Repository, storage::Storage,
 };
 pub(crate) struct WriterContext<'a, W> {
     pub(crate) storage: &'a Storage,

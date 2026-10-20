@@ -4,8 +4,8 @@ use super::{
     tasks::{CharacterizationsResult, PlanningRequest, RecognitionResult},
 };
 use crate::{
-    Error, Result, background::BackgroundUpdate, background_planner::BackgroundPlanner,
-    llm::ModelOutput,
+    Error, Result, components::planning::BackgroundPlanner, domain::background::BackgroundUpdate,
+    inference::types::ModelOutput,
 };
 use serde_json::Value;
 
@@ -45,7 +45,7 @@ impl Recognizing<'_> {
 }
 pub(crate) struct CharacterizationTemplate {
     task: PlanningRequest,
-    offered: Vec<crate::characterization::Candidate>,
+    offered: Vec<crate::domain::characterization::Candidate>,
 }
 pub(crate) struct DrawCharacterizations {
     pub(crate) task: PlanningRequest,
@@ -54,7 +54,7 @@ pub(crate) struct DrawCharacterizations {
 impl CharacterizationTemplate {
     pub(crate) fn new(
         task: PlanningRequest,
-        offered: Vec<crate::characterization::Candidate>,
+        offered: Vec<crate::domain::characterization::Candidate>,
     ) -> Self {
         Self { task, offered }
     }

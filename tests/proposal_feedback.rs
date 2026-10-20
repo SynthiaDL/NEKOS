@@ -1,4 +1,9 @@
-use nekos::{drama::InterventionState, drama_events::*, proposal_feedback::*, world::WorldState};
+use nekos::components::review::inputs::render_inputs;
+use nekos::domain::{
+    drama::{InterventionState, events::*},
+    proposal_feedback::*,
+    world::WorldState,
+};
 use serde_json::json;
 
 fn fixture() -> InterventionState {
@@ -98,8 +103,8 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     };
     let (writer, authority) = render_inputs(
         Some(
-            &nekos::model_input::WorldInputs::from_background(
-                nekos::background::BackgroundUpdate {
+            &nekos::components::planning::output::WorldInputs::from_background(
+                nekos::domain::background::BackgroundUpdate {
                     target_time: "clock".into(),
                     foreground: vec![],
                     updates: vec![],
@@ -176,16 +181,16 @@ fn old_saved_states_and_old_corrector_payloads_default_to_no_rejections() {
         .remove("proposal_rejections");
     let world = WorldState::decode(&value.to_string()).unwrap();
     assert!(world.drama.unwrap().creative.proposal_rejections.is_empty());
-    let audit: nekos::runtime_types::AuditResult =
+    let audit: nekos::components::review::types::AuditResult =
         serde_json::from_value(json!({"requires_revision":false,"review":"通过"})).unwrap();
-    let verification: nekos::runtime_types::VerificationResult =
+    let verification: nekos::components::review::types::VerificationResult =
         serde_json::from_value(json!({"passed":true,"review":"通过"})).unwrap();
     assert!(audit.proposal_rejections.is_empty() && verification.proposal_rejections.is_empty());
 }
 
 #[test]
 fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
-    use nekos::drama::{Direction, Episode, Status};
+    use nekos::domain::drama::{Direction, Episode, Status};
     for scope in [RejectionScope::CurrentProposal, RejectionScope::FuturePlan] {
         let mut s = fixture();
         s.directions.push(Direction {

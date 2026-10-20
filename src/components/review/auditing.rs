@@ -7,12 +7,17 @@ use super::{
 };
 use crate::{
     Error, Result,
-    inference::{ContextKind, LogicalContext},
-    llm::{CallInput, InputPart, ModelContent},
-    model_input::{audit_input, corrector_candidate_input, corrector_shared_input},
+    components::review::{
+        client::{AuditTask, CorrectorClient, CorrectorOutput},
+        inputs::{audit_input, corrector_candidate_input, corrector_shared_input},
+        types::AuditResult,
+    },
+    domain::narrative::TurnDraft,
+    inference::{
+        ContextKind, LogicalContext,
+        types::{CallInput, InputPart, ModelContent},
+    },
     prompt_config::{AuditPrompt, CorrectorPrompt, render_player_character},
-    role_client::{AuditTask, CorrectorClient, CorrectorOutput},
-    runtime_types::{AuditResult, TurnDraft},
 };
 
 pub(crate) enum Evidence {
@@ -20,7 +25,7 @@ pub(crate) enum Evidence {
         elapsed_minutes: Option<u32>,
     },
     Character {
-        voice_style: Option<crate::voice_monitor::Assessment>,
+        voice_style: Option<crate::domain::voice_monitor::Assessment>,
     },
     General,
 }
@@ -62,18 +67,18 @@ pub(crate) struct Auditing<'a, C> {
     pub(crate) prompt: &'a CorrectorPrompt,
 }
 struct VoiceCheck<'a> {
-    window: crate::voice_monitor::Window,
-    config: &'a crate::voice_monitor::Config,
+    window: crate::domain::voice_monitor::Window,
+    config: &'a crate::domain::voice_monitor::Config,
 }
 pub(crate) struct Candidate<'a> {
     voice: Option<VoiceCheck<'a>>,
-    pub(crate) speech: Vec<crate::balance::Speech>,
-    pub(crate) recognition: crate::balance::Request,
+    pub(crate) speech: Vec<crate::domain::balance::Speech>,
+    pub(crate) recognition: crate::domain::balance::Request,
     pub(crate) recent_shared: String,
 }
 pub(crate) struct LocalDecisions {
-    pub(crate) voice: Option<crate::voice_monitor::Decision>,
-    pub(crate) balance: Option<Vec<crate::balance::Suppression>>,
+    pub(crate) voice: Option<crate::domain::voice_monitor::Decision>,
+    pub(crate) balance: Option<Vec<crate::domain::balance::Suppression>>,
     findings: Vec<Finding>,
     notes: Vec<String>,
 }
@@ -128,7 +133,7 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         draft: &TurnDraft,
     ) -> Candidate<'a> {
         let voice = self.prompt.voice_monitor.as_ref().and_then(|config| {
-            crate::voice_monitor::Window::new(scope.context, &draft.narrative, config)
+            crate::domain::voice_monitor::Window::new(scope.context, &draft.narrative, config)
                 .map(|window| VoiceCheck { window, config })
         });
         let speech = self
@@ -141,7 +146,7 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
                     .speeches(&draft.narrative, &scope.context.session.player_character)
             })
             .unwrap_or_default();
-        let recognition = crate::balance::Request {
+        let recognition = crate::domain::balance::Request {
             items: speech.iter().cloned().map(|s| (None, s)).collect(),
         };
         let recent_shared =
@@ -171,7 +176,7 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         };
         if prompt.task == AuditTask::Character {
             if self.prompt.voice_monitor.is_some() {
-                question.push_str(crate::voice_monitor::INSTRUCTIONS);
+                question.push_str(crate::domain::voice_monitor::INSTRUCTIONS);
             } else {
                 question.push_str("\n没有 runtime 声线识别任务时 voice_style 返回 null。");
             }
@@ -217,7 +222,7 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         candidate: &Candidate<'_>,
         audits: &[Assessment],
         history: Option<&super::balance::History>,
-        labels: &[crate::balance::Label],
+        labels: &[crate::domain::balance::Label],
     ) -> Result<LocalDecisions> {
         let mut findings = audits.iter().map(|a| a.finding.clone()).collect::<Vec<_>>();
         let mut notes = Vec::new();

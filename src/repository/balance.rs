@@ -1,4 +1,4 @@
-use crate::{Result, balance::Label, contracts::persistence::Document};
+use crate::{Result, contracts::persistence::Document, domain::balance::Label};
 use std::collections::BTreeMap;
 impl super::Repository<'_> {
     pub async fn balance_labels(

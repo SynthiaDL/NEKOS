@@ -5,14 +5,18 @@
 //! Usage: balance_recognition_probe <database> <session-id> <catalog.json> <out.json> [turns]
 //! `turns` limits recognition to the last N committed turns.
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::repository::Repository;
 use nekos::{
-    balance::{Config, RawConfig, Request},
-    inference::{Authority, ContextKind, InputBinding, LogicalContext},
-    llm::{CallInput, InputPart, ModelContent},
-    model_input::context_cache_prefix,
+    components::review::{
+        client::{CodexAppServerClient, CorrectorClient},
+        inputs::context_cache_prefix,
+    },
+    domain::balance::{Config, RawConfig, Request},
+    inference::{
+        Authority, ContextKind, InputBinding, LogicalContext,
+        types::{CallInput, InputPart, ModelContent},
+    },
     prompt_config::{PromptConfig, render_player_character},
-    role_client::{CodexAppServerClient, CorrectorClient},
+    repository::Repository,
 };
 
 const BATCH: usize = 40;

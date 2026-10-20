@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{
     components::review::{balance::History, writing::WritingSession},
-    llm::ModelContent,
-    runtime_types::TurnDraft,
+    domain::narrative::TurnDraft,
+    inference::types::ModelContent,
 };
 pub(super) struct Drafted {
     pub(super) output: WriterOutput<TurnDraft>,

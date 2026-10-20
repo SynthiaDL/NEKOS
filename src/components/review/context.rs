@@ -1,14 +1,18 @@
 use crate::{
     Result,
-    inference::{Authority, ContextKind, LogicalContext},
-    llm::{CallInput, ModelContent},
-    model_input::{
-        anchored_transcript_input, context_cache_prefix, recent_transcript_input,
-        writer_context_cache_prefix,
+    components::review::{
+        client::WriterOutput,
+        inputs::{
+            anchored_transcript_input, context_cache_prefix, recent_transcript_input,
+            writer_context_cache_prefix,
+        },
+    },
+    domain::turns::ContextDraft,
+    inference::{
+        Authority, ContextKind, LogicalContext,
+        types::{CallInput, ModelContent},
     },
     prompt_config::{PromptConfig, render_player_character},
-    role_client::WriterOutput,
-    runtime_types::ContextDraft,
 };
 pub(crate) struct ReviewTurn<'a> {
     pub(crate) context: &'a ContextDraft,

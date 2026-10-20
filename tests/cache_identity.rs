@@ -1,11 +1,13 @@
 use nekos::{
     Result,
-    llm::{
-        CallOptions, ConfiguredClient, ModelMetrics, ModelOutput, StructuredClient,
-        StructuredRequest,
+    contracts::Usage,
+    inference::{
+        backends::http::{GeminiClient, OpenAiClient, OpenRouterClient},
+        types::{
+            CallOptions, ConfiguredClient, ModelMetrics, ModelOutput, StructuredClient,
+            StructuredRequest,
+        },
     },
-    model_client::{GeminiClient, OpenAiClient, OpenRouterClient},
-    runtime_types::Usage,
 };
 use serde_json::{Value, json};
 use std::{future::Future, pin::Pin, sync::Arc};
@@ -173,7 +175,9 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
 
 #[test]
 fn process_identity_is_stable_across_instances_and_tracks_configuration() {
-    use nekos::{antigravity::AntigravityTransport, codex_app_server::CodexTransport};
+    use nekos::inference::backends::{
+        antigravity::AntigravityTransport, codex_app_server::CodexTransport,
+    };
     let codex = |binary: &str, effort: &str| {
         CodexTransport::new(binary.into(), "model".into(), effort.into()).unwrap()
     };
@@ -218,10 +222,8 @@ fn preparation_replays_across_attempts_but_not_changed_logical_messages() {
     a.request_id = "retry-request".into();
     a.session_id = "fork".into();
     assert_eq!(key, r.preparation_key(&Echo(Some("client"))).unwrap());
-    r.logical_context
-        .as_mut()
-        .unwrap()
-        .history
-        .push(nekos::llm::ModelContent::user_text("changed history"));
+    r.logical_context.as_mut().unwrap().history.push(
+        nekos::inference::types::ModelContent::user_text("changed history"),
+    );
     assert_ne!(key, r.preparation_key(&Echo(Some("client"))).unwrap());
 }

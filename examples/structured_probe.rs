@@ -2,8 +2,10 @@
 use clap::{Parser, ValueEnum};
 use nekos::{
     Result,
-    llm::{StructuredClient, StructuredRequest},
-    model_client::{GeminiClient, OpenAiClient},
+    inference::{
+        backends::http::{GeminiClient, OpenAiClient},
+        types::{StructuredClient, StructuredRequest},
+    },
 };
 use std::{path::PathBuf, sync::Arc};
 #[derive(Clone, ValueEnum)]
@@ -44,7 +46,7 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let request = StructuredRequest {
         logical_context: None,
-        options: nekos::llm::CallOptions::default(),
+        options: nekos::inference::types::CallOptions::default(),
         developer_instructions: args
             .developer_instructions
             .map(std::fs::read_to_string)
@@ -63,7 +65,7 @@ async fn main() -> Result<()> {
             1,
             args.effort,
         )?),
-        Backend::Openrouter => Arc::new(nekos::model_client::OpenRouterClient::new(
+        Backend::Openrouter => Arc::new(nekos::inference::backends::http::OpenRouterClient::new(
             key("OPENROUTER_API_KEY")?,
             "https://openrouter.ai/api/v1",
             args.model,
@@ -82,16 +84,20 @@ async fn main() -> Result<()> {
             )?
             .with_thinking(true),
         ),
-        Backend::Codex => Arc::new(nekos::codex_app_server::CodexTransport::new(
-            std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
-            args.model,
-            args.effort,
-        )?),
-        Backend::Antigravity => Arc::new(nekos::antigravity::AntigravityTransport::new(
-            std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
-            args.model,
-            args.effort,
-        )?),
+        Backend::Codex => Arc::new(
+            nekos::inference::backends::codex_app_server::CodexTransport::new(
+                std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
+                args.model,
+                args.effort,
+            )?,
+        ),
+        Backend::Antigravity => Arc::new(
+            nekos::inference::backends::antigravity::AntigravityTransport::new(
+                std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
+                args.model,
+                args.effort,
+            )?,
+        ),
     };
     let result = request.decode::<serde_json::Value>(client.complete(&request).await?)?;
     let artifact = serde_json::json!({"value":result.value,"usage":result.usage,"metrics":{"duration_ms":result.metrics.duration_ms,"request_attempts":result.metrics.request_attempts,"retry_wait_ms":result.metrics.retry_wait_ms}});

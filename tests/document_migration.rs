@@ -1,8 +1,8 @@
-use nekos::repository::Repository;
 use nekos::{
     contracts::persistence::{Boundary, Document},
+    domain::world::WorldState,
+    repository::Repository,
     storage::Storage,
-    world::WorldState,
 };
 use serde_json::json;
 use tokio_rusqlite::rusqlite::{Connection, params};

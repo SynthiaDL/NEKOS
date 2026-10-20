@@ -1,6 +1,8 @@
-use nekos::repository::Repository;
-use nekos::role_client::CorrectorOutput;
-use nekos::role_client::WriterOutput;
+use nekos::domain::drama::ExitKind;
+use nekos::{
+    components::review::client::{CorrectorOutput, WriterOutput},
+    repository::Repository,
+};
 use std::{
     collections::VecDeque,
     future::Future,
@@ -12,15 +14,18 @@ use tokio::sync::Barrier;
 
 use nekos::{
     Error, Result,
-    inference::LogicalContext,
-    llm::ModelContent,
-    llm::{CacheFuture, CacheOutput, ExplicitCache},
-    llm::{ModelMetrics, ModelOutput},
+    components::review::{
+        client::{AuditTask, CorrectorClient, WriterClient},
+        types::{AuditResult, VerificationResult},
+    },
+    contracts::Usage,
+    domain::{narrative::TurnDraft, scene::SceneFile},
+    inference::{
+        LogicalContext,
+        types::{CacheFuture, CacheOutput, ExplicitCache, ModelContent, ModelMetrics, ModelOutput},
+    },
     orchestrator::Orchestrator,
     prompt_config::{AuditPrompt, CorrectorPrompt, PromptConfig, WriterPrompt},
-    role_client::{AuditTask, CorrectorClient, WriterClient},
-    runtime_types::{AuditResult, TurnDraft, Usage, VerificationResult},
-    scene_file::SceneFile,
     storage::Storage,
 };
 
@@ -219,9 +224,9 @@ fn prompts() -> PromptConfig {
                 .map(|index| AuditPrompt {
                     name: format!("audit_{index}"),
                     task: if index == 0 {
-                        nekos::role_client::AuditTask::Continuity
+                        nekos::components::review::client::AuditTask::Continuity
                     } else {
-                        nekos::role_client::AuditTask::General
+                        nekos::components::review::client::AuditTask::General
                     },
                     question: format!("question {index}"),
                     full_context: index == 0,
@@ -239,9 +244,9 @@ fn prompts_with_audit_count(count: usize) -> PromptConfig {
         .map(|index| AuditPrompt {
             name: format!("audit_{index}"),
             task: if index == 0 {
-                nekos::role_client::AuditTask::Continuity
+                nekos::components::review::client::AuditTask::Continuity
             } else {
-                nekos::role_client::AuditTask::General
+                nekos::components::review::client::AuditTask::General
             },
             question: format!("question {index}"),
             full_context: index == 0,
@@ -250,8 +255,8 @@ fn prompts_with_audit_count(count: usize) -> PromptConfig {
     prompts
 }
 
-fn expression_config() -> nekos::expression::ExpressionConfig {
-    nekos::expression::ExpressionConfig::load(
+fn expression_config() -> nekos::domain::expression::ExpressionConfig {
+    nekos::domain::expression::ExpressionConfig::load(
         std::path::Path::new("prompts/nekomimi-expression-styles.json"),
         &["chocola", "vanilla", "azuki", "fraise"]
             .map(|name| std::path::PathBuf::from(format!("prompts/{name}-expression-styles.json"))),
@@ -1514,9 +1519,9 @@ struct EndpointClient {
     invalid_component: Option<&'static str>,
     persistent_invalid: bool,
     repeat_topology: bool,
-    facts: Arc<Mutex<nekos::drama_events::FactReview>>,
+    facts: Arc<Mutex<nekos::domain::drama::events::FactReview>>,
 }
-impl nekos::llm::StructuredClient for EndpointClient {
+impl nekos::inference::types::StructuredClient for EndpointClient {
     fn cache_identity(&self) -> Option<String> {
         Some(format!("endpoint-fixture:{}", self.model_name()))
     }
@@ -1528,7 +1533,7 @@ impl nekos::llm::StructuredClient for EndpointClient {
     }
     fn complete<'a>(
         &'a self,
-        r: &'a nekos::llm::StructuredRequest,
+        r: &'a nekos::inference::types::StructuredRequest,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
     {
         Box::pin(async move {
@@ -1554,7 +1559,8 @@ impl nekos::llm::StructuredClient for EndpointClient {
                 foreground.clear();
             }
             let time = if input["current_input"] == "跳时" {
-                let at = nekos::world::timestamp(input["committed_time"].as_str().unwrap())?;
+                let at =
+                    nekos::domain::world::timestamp(input["committed_time"].as_str().unwrap())?;
                 (at + Duration::hours(2)).format(&Rfc3339).unwrap()
             } else {
                 input["committed_time"].as_str().unwrap().into()
@@ -1624,9 +1630,9 @@ fn endpoint_prompts() -> PromptConfig {
     p.drama_designer.as_mut().unwrap().characterizations.enabled = false;
     // These endpoint-only regressions deliberately avoid the opt-in creative call.
     for f in &mut p.drama_designer.as_mut().unwrap().facets {
-        f.impact = nekos::drama::Impact::SingleOrMultiBeat;
+        f.impact = nekos::domain::drama::Impact::SingleOrMultiBeat;
         f.profiles
-            .retain(|p| p.scale == nekos::drama_realization::Scale::SingleBeat);
+            .retain(|p| p.scale == nekos::domain::drama::realization::Scale::SingleBeat);
     }
     p.drama_designer
         .as_mut()
@@ -1639,8 +1645,8 @@ fn endpoint_prompts() -> PromptConfig {
 /// Seed committed comparison turns without allocating drama during fixture setup.
 async fn warmup_drama(
     storage: &Storage,
-    session: &nekos::runtime_types::Session,
-) -> nekos::runtime_types::Session {
+    session: &nekos::contracts::persistence::Session,
+) -> nekos::contracts::persistence::Session {
     let mut warmup = endpoint_prompts();
     let config = warmup.drama_designer.as_mut().unwrap();
     config.turn_pressure = 0.0;
@@ -1681,7 +1687,7 @@ struct CreativeClient {
     empty: bool,
     slow: bool,
 }
-impl nekos::llm::StructuredClient for CreativeClient {
+impl nekos::inference::types::StructuredClient for CreativeClient {
     fn cache_identity(&self) -> Option<String> {
         Some("creative-fixture-v1".into())
     }
@@ -1693,7 +1699,7 @@ impl nekos::llm::StructuredClient for CreativeClient {
     }
     fn complete<'a>(
         &'a self,
-        r: &'a nekos::llm::StructuredRequest,
+        r: &'a nekos::inference::types::StructuredRequest,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
     {
         Box::pin(async move {
@@ -1736,7 +1742,7 @@ fn event_prompts() -> PromptConfig {
     p.drama_designer.as_mut().unwrap().facets = original.drama_designer.unwrap().facets;
     for f in &mut p.drama_designer.as_mut().unwrap().facets {
         f.profiles
-            .retain(|p| p.scale == nekos::drama_realization::Scale::MultiBeat);
+            .retain(|p| p.scale == nekos::domain::drama::realization::Scale::MultiBeat);
     }
     p
 }
@@ -1917,7 +1923,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_text() {
-    use nekos::drama_events::*;
+    use nekos::domain::drama::events::*;
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
@@ -2109,7 +2115,7 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         .unwrap();
     assert!(next_state.directions.is_empty());
     assert_eq!(next_state.history.len(), 1);
-    assert_eq!(next_state.ended[0].exit, nekos::drama::ExitKind::Superseded);
+    assert_eq!(next_state.ended[0].exit, ExitKind::Superseded);
     let markers = storage
         .history_from_head(Some(second.turn_id.clone()), Some(first.turn_id.clone()))
         .await
@@ -2163,8 +2169,8 @@ async fn v10_endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
     let turn = runtime.run_turn(&session.id, "跳时", None).await.unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
     assert_eq!(
-        nekos::world::timestamp(&turn.end_time).unwrap(),
-        nekos::world::timestamp("2026-09-03T14:01:00+09:00").unwrap()
+        nekos::domain::world::timestamp(&turn.end_time).unwrap(),
+        nekos::domain::world::timestamp("2026-09-03T14:01:00+09:00").unwrap()
     );
     assert!(writes.lock().unwrap()[0].contains("narrative_start_time"));
     let stages = storage
@@ -2185,7 +2191,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
         .await
         .unwrap();
     let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
-    let legacy = serde_json::json!({"version":1,"background":{"actors":{},"foreground":[]},"drama_v2":nekos::drama::InterventionState::default(),"drama":null,"activities":[],"draws":[],"events":[],"focus_history":[],"through_time":null,"observed_through_turn_id":null});
+    let legacy = serde_json::json!({"version":1,"background":{"actors":{},"foreground":[]},"drama_v2":nekos::domain::drama::InterventionState::default(),"drama":null,"activities":[],"draws":[],"events":[],"focus_history":[],"through_time":null,"observed_through_turn_id":null});
     db.execute(
         "UPDATE initial_documents SET payload_json=?1 WHERE session_id=?2 AND kind='nekos.world'",
         tokio_rusqlite::rusqlite::params![legacy.to_string(), session.id],
@@ -2322,11 +2328,11 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     topology.topology.turns = committed
         .iter()
         .filter(|t| t.turn.turn_sequence as usize <= through)
-        .map(|t| nekos::drama_topology::Turn {
+        .map(|t| nekos::domain::drama::topology::Turn {
             turn: t.turn.turn_sequence as usize,
             scenes: vec![],
-            structures: vec![nekos::drama_topology::Structure {
-                kind: nekos::drama_topology::Kind::IndependentEnvironment,
+            structures: vec![nekos::domain::drama::topology::Structure {
+                kind: nekos::domain::drama::topology::Kind::IndependentEnvironment,
                 participants: vec!["巧克力".into()],
                 initiators: vec!["巧克力".into()],
                 matter: t.narrative.clone(),
@@ -2583,7 +2589,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
 
 #[tokio::test]
 async fn designer_setups_and_opening_run_concurrently() {
-    use nekos::drama_events::{ActualEvent, Citation, EventStatus};
+    use nekos::domain::drama::events::{ActualEvent, Citation, EventStatus};
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
@@ -2875,9 +2881,9 @@ impl CorrectorClient for VoiceCorrector {
             if let Some((_, data)) = context
                 .input
                 .text()
-                .rsplit_once(nekos::voice_monitor::INPUT_MARKER)
+                .rsplit_once(nekos::domain::voice_monitor::INPUT_MARKER)
             {
-                use nekos::voice_monitor::{Assessment, Detection, HistoricalDetection};
+                use nekos::domain::voice_monitor::{Assessment, Detection, HistoricalDetection};
                 let value: serde_json::Value = serde_json::from_str(data).unwrap();
                 let detect = |text: &str| Detection {
                     technical: text.contains("机能"),
@@ -3045,7 +3051,7 @@ struct CouplingClient {
     barrier: Arc<Barrier>,
     creative: CreativeClient,
 }
-impl nekos::llm::StructuredClient for CouplingClient {
+impl nekos::inference::types::StructuredClient for CouplingClient {
     fn model_name(&self) -> &'static str {
         "gemini-coupling-fixture"
     }
@@ -3054,7 +3060,7 @@ impl nekos::llm::StructuredClient for CouplingClient {
     }
     fn complete<'a>(
         &'a self,
-        request: &'a nekos::llm::StructuredRequest,
+        request: &'a nekos::inference::types::StructuredRequest,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
     {
         Box::pin(async move {
@@ -3089,7 +3095,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         ready: Some(barrier.clone()),
         ..Default::default()
     };
-    planner.facts.lock().unwrap().events = vec![nekos::drama_events::ActualEvent {
+    planner.facts.lock().unwrap().events = vec![nekos::domain::drama::events::ActualEvent {
         id: "closed-shell".into(),
         source_direction: None,
         actors: vec!["巧克力".into()],
@@ -3098,8 +3104,8 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         changes: vec!["挂件收好了".into()],
         unresolved: vec![],
         player_dependency: None,
-        status: nekos::drama_events::EventStatus::Completed,
-        evidence: vec![nekos::drama_events::Citation { turn: 3 }],
+        status: nekos::domain::drama::events::EventStatus::Completed,
+        evidence: vec![nekos::domain::drama::events::Citation { turn: 3 }],
     }];
     let strong = Arc::new(AtomicBool::new(true));
     let creator = CreativeClient::default();
@@ -3157,7 +3163,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
             assert!(allowed.contains(&selection.facet.id));
             assert_eq!(
                 selection.realization.scale,
-                nekos::drama_realization::Scale::SingleBeat
+                nekos::domain::drama::realization::Scale::SingleBeat
             );
         }
         assert!(direction.opening.is_none());
@@ -3183,7 +3189,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     )));
     strong.store(false, Ordering::SeqCst);
     // Facts were already recognized on the first beat.
-    *planner.facts.lock().unwrap() = nekos::drama_events::FactReview::default();
+    *planner.facts.lock().unwrap() = nekos::domain::drama::events::FactReview::default();
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
         runtime.run_turn(&session.id, "共同操作结束", Some("weak")),
@@ -3214,7 +3220,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
 #[tokio::test]
 async fn preparations_are_not_persisted_without_client_identity() {
     struct UncachedEndpoint(EndpointClient);
-    impl nekos::llm::StructuredClient for UncachedEndpoint {
+    impl nekos::inference::types::StructuredClient for UncachedEndpoint {
         fn model_name(&self) -> &'static str {
             "uncached-fixture"
         }
@@ -3223,7 +3229,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
         }
         fn complete<'a>(
             &'a self,
-            request: &'a nekos::llm::StructuredRequest,
+            request: &'a nekos::inference::types::StructuredRequest,
         ) -> std::pin::Pin<
             Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>,
         > {
@@ -3308,20 +3314,24 @@ impl CorrectorClient for BalanceCorrector {
         _: &str,
         _: &str,
         context: &LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<nekos::balance::Recognition>>> + Send {
+    ) -> impl Future<Output = Result<CorrectorOutput<nekos::domain::balance::Recognition>>> + Send
+    {
         self.lanes
             .lock()
             .unwrap()
             .push(context.authority.as_ref().unwrap().lane.clone());
         let input = context.input.text();
-        let data = input.rsplit_once(nekos::balance::INPUT_MARKER).unwrap().1;
+        let data = input
+            .rsplit_once(nekos::domain::balance::INPUT_MARKER)
+            .unwrap()
+            .1;
         let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
-        std::future::ready(Ok(output(nekos::balance::Recognition {
+        std::future::ready(Ok(output(nekos::domain::balance::Recognition {
             items: items
                 .iter()
                 .map(|i| {
                     let line = i["line"].as_str().unwrap();
-                    nekos::balance::RecognizedItem {
+                    nekos::domain::balance::RecognizedItem {
                         id: i["id"].as_str().unwrap().into(),
                         categories: if line.contains("昨天吃了两份蛋糕") {
                             vec!["vanilla_chocola_expose".into()]
@@ -3366,9 +3376,9 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::balance::Config::load(
+    let mut balance = nekos::domain::balance::Config::load(
         std::path::Path::new("."),
-        &nekos::balance::RawConfig {
+        &nekos::domain::balance::RawConfig {
             catalog_file: "prompts/balance.json".into(),
             min_window: 1,
             rejection_step: 1.0,
@@ -3451,9 +3461,9 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
         .await
         .unwrap();
     let mut config = prompts();
-    config.corrector.balance = nekos::balance::Config::load(
+    config.corrector.balance = nekos::domain::balance::Config::load(
         std::path::Path::new("."),
-        &nekos::balance::RawConfig {
+        &nekos::domain::balance::RawConfig {
             catalog_file: "prompts/balance.json".into(),
             ..Default::default()
         },
@@ -3502,7 +3512,7 @@ struct OpeningReviewer {
     revise: bool,
     fail: bool,
 }
-impl nekos::llm::StructuredClient for OpeningReviewer {
+impl nekos::inference::types::StructuredClient for OpeningReviewer {
     fn model_name(&self) -> &'static str {
         "opening-review-fixture"
     }
@@ -3514,7 +3524,7 @@ impl nekos::llm::StructuredClient for OpeningReviewer {
     }
     fn complete<'a>(
         &'a self,
-        r: &'a nekos::llm::StructuredRequest,
+        r: &'a nekos::inference::types::StructuredRequest,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
     {
         Box::pin(async move {
@@ -3552,7 +3562,7 @@ struct OpeningReviser {
     revisions: Arc<Mutex<Vec<serde_json::Value>>>,
     invalid_cast: bool,
 }
-impl nekos::llm::StructuredClient for OpeningReviser {
+impl nekos::inference::types::StructuredClient for OpeningReviser {
     fn model_name(&self) -> &'static str {
         "opening-revision-fixture"
     }
@@ -3564,7 +3574,7 @@ impl nekos::llm::StructuredClient for OpeningReviser {
     }
     fn complete<'a>(
         &'a self,
-        r: &'a nekos::llm::StructuredRequest,
+        r: &'a nekos::inference::types::StructuredRequest,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
     {
         Box::pin(async move {
@@ -3975,10 +3985,8 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
                 if partner == actor {
                     continue;
                 }
-                drama
-                    .characterizations
-                    .candidates
-                    .push(nekos::characterization::Candidate {
+                drama.characterizations.candidates.push(
+                    nekos::domain::characterization::Candidate {
                         id: format!("{actor}:{}:{partner}", facet.id),
                         actor: actor.clone(),
                         facet_id: facet.id.clone(),
@@ -3986,7 +3994,8 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
                         characterization: "自然表达当前侧面".into(),
                         prerequisite: "当事人在场".into(),
                         weight: 1,
-                    });
+                    },
+                );
             }
         }
     }
@@ -4083,9 +4092,9 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::balance::Config::load(
+    let mut balance = nekos::domain::balance::Config::load(
         std::path::Path::new("."),
-        &nekos::balance::RawConfig {
+        &nekos::domain::balance::RawConfig {
             catalog_file: "prompts/balance.json".into(),
             min_window: 1,
             ..Default::default()
@@ -4259,8 +4268,8 @@ fn proposal_reference(shared: &str) -> String {
 fn supply_rejection(
     reference: String,
     future: bool,
-) -> nekos::proposal_feedback::ProposalRejection {
-    use nekos::proposal_feedback::*;
+) -> nekos::domain::proposal_feedback::ProposalRejection {
+    use nekos::domain::proposal_feedback::*;
     ProposalRejection {
         proposal_ref: reference,
         scope: if future {
@@ -4341,7 +4350,7 @@ impl CorrectorClient for ProposalCorrector {
 }
 #[derive(Clone, Default)]
 struct SupplyCreator(CreativeClient);
-impl nekos::llm::StructuredClient for SupplyCreator {
+impl nekos::inference::types::StructuredClient for SupplyCreator {
     fn cache_identity(&self) -> Option<String> {
         Some("supply-creator-v1".into())
     }
@@ -4353,7 +4362,7 @@ impl nekos::llm::StructuredClient for SupplyCreator {
     }
     fn complete<'a>(
         &'a self,
-        r: &'a nekos::llm::StructuredRequest,
+        r: &'a nekos::inference::types::StructuredRequest,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
     {
         Box::pin(async move {
@@ -4577,7 +4586,7 @@ impl CorrectorClient for FailingBalanceAudits {
         instructions: &str,
         question: &str,
         context: &LogicalContext,
-    ) -> Result<CorrectorOutput<nekos::balance::Recognition>> {
+    ) -> Result<CorrectorOutput<nekos::domain::balance::Recognition>> {
         self.0
             .recognize_balance(instructions, question, context)
             .await
@@ -4594,9 +4603,9 @@ impl CorrectorClient for FailingBalanceAudits {
 
 fn balance_diagnostic_prompts() -> PromptConfig {
     let mut config = prompts();
-    config.corrector.balance = nekos::balance::Config::load(
+    config.corrector.balance = nekos::domain::balance::Config::load(
         std::path::Path::new("."),
-        &nekos::balance::RawConfig {
+        &nekos::domain::balance::RawConfig {
             catalog_file: "prompts/balance.json".into(),
             ..Default::default()
         },
@@ -4684,7 +4693,7 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
 /// Captures the explicit task independently of the diagnostic lane.
 #[derive(Clone, Default)]
 struct TypedAuditCorrector {
-    tasks: Arc<Mutex<Vec<(nekos::role_client::AuditTask, String)>>>,
+    tasks: Arc<Mutex<Vec<(nekos::components::review::client::AuditTask, String)>>>,
 }
 impl CorrectorClient for TypedAuditCorrector {
     fn model_name(&self) -> &'static str {
@@ -4692,7 +4701,7 @@ impl CorrectorClient for TypedAuditCorrector {
     }
     fn audit_task(
         &self,
-        task: nekos::role_client::AuditTask,
+        task: nekos::components::review::client::AuditTask,
         _: &str,
         _: &str,
         context: &nekos::inference::LogicalContext,
@@ -4702,9 +4711,10 @@ impl CorrectorClient for TypedAuditCorrector {
         let revision = lane == "audit:continuity_reality";
         std::future::ready(Ok(output(AuditResult {
             proposal_rejections: vec![],
-            requires_revision: task == nekos::role_client::AuditTask::Continuity && !revision,
+            requires_revision: task == nekos::components::review::client::AuditTask::Continuity
+                && !revision,
             review: "repair".into(),
-            elapsed_minutes: (task == nekos::role_client::AuditTask::Continuity)
+            elapsed_minutes: (task == nekos::components::review::client::AuditTask::Continuity)
                 .then_some(if revision { 7 } else { 4 }),
             voice_style: None,
         })))
@@ -4743,12 +4753,10 @@ async fn renamed_and_reordered_audits_keep_explicit_semantics_through_revision()
         .unwrap();
     assert_eq!(turn.end_time, "2026-09-03T12:07:00+09:00");
     let tasks = tasks.lock().unwrap();
-    assert!(tasks.iter().any(
-        |(task, lane)| *task == nekos::role_client::AuditTask::Continuity
-            && lane == "audit:a display label unrelated to continuity"
-    ));
-    assert!(tasks.iter().any(
-        |(task, lane)| *task == nekos::role_client::AuditTask::Continuity
-            && lane == "audit:continuity_reality"
-    ));
+    assert!(tasks.iter().any(|(task, lane)| *task
+        == nekos::components::review::client::AuditTask::Continuity
+        && lane == "audit:a display label unrelated to continuity"));
+    assert!(tasks.iter().any(|(task, lane)| *task
+        == nekos::components::review::client::AuditTask::Continuity
+        && lane == "audit:continuity_reality"));
 }

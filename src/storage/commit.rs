@@ -7,7 +7,7 @@ use crate::{
     Error, Result,
     contracts::persistence::{ArchivedTurn, CommitBatch, CommitReceipt, CommitStore},
 };
-use tokio_rusqlite::rusqlite::{self, OptionalExtension};
+use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 
 impl Storage {
     pub async fn commit_batch(&self, batch: CommitBatch) -> Result<CommitReceipt> {

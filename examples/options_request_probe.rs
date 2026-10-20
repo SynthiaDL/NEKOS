@@ -10,13 +10,20 @@
 //! `NEKOS_OPTIONS_MODEL` / `NEKOS_OPTIONS_EFFORT` (defaults: gpt-6.1-sol / low).
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    inference::{Authority, ContextKind, InputBinding, LogicalContext},
-    llm::{CallOptions, ModelContent, StructuredClient, StructuredRequest},
-    model_input::*,
+    components::review::{
+        client::{AntigravityClient, WriterClient},
+        inputs::*,
+    },
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        narrative::SuggestedOption,
+        turns::{ContextDraft, TranscriptTurn},
+    },
+    inference::{
+        Authority, ContextKind, InputBinding, LogicalContext,
+        types::{CallOptions, ModelContent, StructuredClient, StructuredRequest},
+    },
     prompt_config::{PromptConfig, render_player_character},
-    role_client::AntigravityClient,
-    role_client::WriterClient,
-    runtime_types::{ArchivedTurn, ContextDraft, Session, SuggestedOption, TranscriptTurn},
 };
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
@@ -63,7 +70,7 @@ async fn main() -> nekos::Result<()> {
     let codex = (std::env::var("NEKOS_OPTIONS_BACKEND").as_deref() == Ok("codex"))
         .then(|| {
             assert_ne!(variant, "W", "codex backend only replays lite variants");
-            nekos::codex_app_server::CodexTransport::new(
+            nekos::inference::backends::codex_app_server::CodexTransport::new(
                 std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
                 std::env::var("NEKOS_OPTIONS_MODEL").unwrap_or_else(|_| "gpt-6.1-sol".into()),
                 std::env::var("NEKOS_OPTIONS_EFFORT").unwrap_or_else(|_| "low".into()),

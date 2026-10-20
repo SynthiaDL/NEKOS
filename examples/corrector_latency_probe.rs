@@ -1,13 +1,21 @@
 //! Replay frozen real drafts through six concurrent Claude audits; no gameplay writes.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    inference::{Authority, ContextKind, InputBinding, LogicalContext},
-    llm::{CallInput, InputPart, ModelContent},
-    model_input::*,
+    components::review::{
+        client::{ClaudeCodeClient, CorrectorClient},
+        inputs::*,
+    },
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        narrative::TurnDraft,
+        turns::{ContextDraft, TranscriptTurn},
+        world::WorldState,
+    },
+    inference::{
+        Authority, ContextKind, InputBinding, LogicalContext,
+        types::{CallInput, InputPart, ModelContent},
+    },
     prompt_config::{PromptConfig, render_player_character},
-    role_client::{ClaudeCodeClient, CorrectorClient},
-    runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn, TurnDraft},
-    world::WorldState,
 };
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
@@ -86,10 +94,9 @@ async fn main() -> nekos::Result<()> {
         ) + &world;
         let recent_shared =
             corrector_candidate_input(&context, &fixture.current_input, &fixture.draft) + &world;
-        let voice =
-            prompts.corrector.voice_monitor.as_ref().and_then(|c| {
-                nekos::voice_monitor::Window::new(&context, &fixture.draft.narrative, c)
-            });
+        let voice = prompts.corrector.voice_monitor.as_ref().and_then(|c| {
+            nekos::domain::voice_monitor::Window::new(&context, &fixture.draft.narrative, c)
+        });
         let mut requests = Vec::new();
         for audit in &prompts.corrector.audits {
             let mut question =
@@ -99,9 +106,9 @@ async fn main() -> nekos::Result<()> {
             } else {
                 recent_shared.clone()
             };
-            if audit.task == nekos::role_client::AuditTask::Character {
+            if audit.task == nekos::components::review::client::AuditTask::Character {
                 if prompts.corrector.voice_monitor.is_some() {
-                    question.push_str(nekos::voice_monitor::INSTRUCTIONS);
+                    question.push_str(nekos::domain::voice_monitor::INSTRUCTIONS);
                 } else {
                     question.push_str("\n没有 runtime 声线识别任务时 voice_style 返回 null。");
                 }

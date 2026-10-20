@@ -3,13 +3,17 @@
 //! the draft and revision inputs. No gameplay writes.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    inference::{Authority, ContextKind, InputBinding, LogicalContext},
-    llm::ModelContent,
-    model_input::*,
+    components::review::{
+        client::{AntigravityClient, WriterClient},
+        inputs::*,
+    },
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        narrative::TurnDraft,
+        turns::{ContextDraft, TranscriptTurn},
+    },
+    inference::{Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent},
     prompt_config::{PromptConfig, render_player_character},
-    role_client::AntigravityClient,
-    role_client::WriterClient,
-    runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn, TurnDraft},
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};

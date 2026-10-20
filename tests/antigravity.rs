@@ -1,9 +1,8 @@
 use nekos::repository::Repository;
 mod common;
 use nekos::{
-    llm::ModelContent,
-    role_client::AntigravityClient,
-    role_client::{AuditTask, CorrectorClient, WriterClient},
+    components::review::client::{AntigravityClient, AuditTask, CorrectorClient, WriterClient},
+    inference::types::ModelContent,
     storage::Storage,
 };
 use serde_json::Value;
@@ -17,9 +16,8 @@ fn client(storage: &Storage, model: &str) -> AntigravityClient {
     .unwrap()
 }
 fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
-    use nekos::{
-        inference::{Authority, ContextKind, InputBinding, LogicalContext},
-        llm::ModelContent,
+    use nekos::inference::{
+        Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent,
     };
     LogicalContext {
         input_binding: InputBinding::Whole,
@@ -62,18 +60,18 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let mut logical = context(&session, "voice", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::voice_monitor::INPUT_MARKER
+        nekos::domain::voice_monitor::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));
-        logical.input = nekos::llm::CallInput::Parts(vec![
-            nekos::llm::InputPart::cached(&shared),
-            nekos::llm::InputPart::text(format!("EVIDENCE={}", capture.display())),
+        logical.input = nekos::inference::types::CallInput::Parts(vec![
+            nekos::inference::types::InputPart::cached(&shared),
+            nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
         c.audit_task(
             AuditTask::Character,
             "base instructions",
-            nekos::voice_monitor::INSTRUCTIONS,
+            nekos::domain::voice_monitor::INSTRUCTIONS,
             &logical,
         )
         .await

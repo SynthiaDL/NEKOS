@@ -1,11 +1,11 @@
 use nekos::{
     Error,
+    contracts::Usage,
     inference::{
         Authority, Backend, BackendFuture, BackendResponse, ContextKind, LogicalContext, Runtime,
         SessionEvents, SessionPolicy,
+        types::{CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredRequest},
     },
-    llm::{CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredRequest},
-    runtime_types::Usage,
     storage::Storage,
 };
 use serde_json::{Value, json};
@@ -331,11 +331,11 @@ fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
     let mut c = context("one", "audit", "a");
     c.fixed = vec![ModelContent::user_text("canon")];
     c.history = vec![ModelContent::user_text("selected turns only")];
-    c.input = nekos::llm::CallInput::Parts(vec![
-        nekos::llm::InputPart::cached("candidate"),
-        nekos::llm::InputPart::text("question"),
+    c.input = nekos::inference::types::CallInput::Parts(vec![
+        nekos::inference::types::InputPart::cached("candidate"),
+        nekos::inference::types::InputPart::text("question"),
     ]);
-    let nekos::llm::CallInput::Parts(parts) = c.http_input() else {
+    let nekos::inference::types::CallInput::Parts(parts) = c.http_input() else {
         panic!()
     };
     assert_eq!(
@@ -367,14 +367,14 @@ struct CacheBackend {
     created: AtomicUsize,
     fail: bool,
 }
-impl nekos::llm::ExplicitCache for CacheBackend {
+impl nekos::inference::types::ExplicitCache for CacheBackend {
     fn create_cache<'a>(
         &'a self,
         _i: &'a str,
         m: &'a [ModelContent],
         _name: &'a str,
         _ttl: u64,
-    ) -> nekos::llm::CacheFuture<'a, nekos::llm::CacheOutput> {
+    ) -> nekos::inference::types::CacheFuture<'a, nekos::inference::types::CacheOutput> {
         Box::pin(async move {
             if self.fail {
                 return Err(Error::Api {
@@ -389,7 +389,7 @@ impl nekos::llm::ExplicitCache for CacheBackend {
                 .lock()
                 .unwrap()
                 .insert(name.clone(), m.to_vec());
-            Ok(nekos::llm::CacheOutput {
+            Ok(nekos::inference::types::CacheOutput {
                 name,
                 expires_at: (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
                     .format(&time::format_description::well_known::Rfc3339)
@@ -402,10 +402,13 @@ impl nekos::llm::ExplicitCache for CacheBackend {
         &'a self,
         _n: &'a str,
         _ttl: u64,
-    ) -> nekos::llm::CacheFuture<'a, nekos::llm::CacheOutput> {
+    ) -> nekos::inference::types::CacheFuture<'a, nekos::inference::types::CacheOutput> {
         Box::pin(async { Err(Error::InvalidModelOutput("unexpected renewal".into())) })
     }
-    fn count_tokens<'a>(&'a self, _m: &'a [ModelContent]) -> nekos::llm::CacheFuture<'a, u64> {
+    fn count_tokens<'a>(
+        &'a self,
+        _m: &'a [ModelContent],
+    ) -> nekos::inference::types::CacheFuture<'a, u64> {
         Box::pin(async { Ok(10) })
     }
 }
@@ -422,7 +425,7 @@ impl Backend for CacheBackend {
     fn identity(&self) -> String {
         "cache-fixture".into()
     }
-    fn explicit_cache(&self) -> Option<&dyn nekos::llm::ExplicitCache> {
+    fn explicit_cache(&self) -> Option<&dyn nekos::inference::types::ExplicitCache> {
         Some(self)
     }
     fn generate<'a>(

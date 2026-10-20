@@ -1,5 +1,5 @@
 #![allow(clippy::float_cmp)]
-use nekos::{drama::*, drama_events::Citation, drama_realization::*, drama_topology::*};
+use nekos::domain::drama::{events::Citation, realization::*, topology::*, *};
 use std::collections::BTreeMap;
 fn structure(kind: Kind, names: &[&str], _turn: usize) -> Structure {
     let activity = matches!(kind, Kind::Dyadic | Kind::Group);
@@ -64,10 +64,10 @@ fn distinct_matters_preserve_local_pairs_and_repeat_each_relation_once() {
 fn historical_quote_snapshots_load_but_serialize_as_matter() {
     let old = serde_json::json!({"kind":"dyadic","participants":["a","b"],"initiators":["a"],"quote":"递茶关照"});
     assert!(serde_json::from_value::<Structure>(old.clone()).is_err());
-    let mut world = serde_json::to_value(nekos::world::WorldState::default()).unwrap();
+    let mut world = serde_json::to_value(nekos::domain::world::WorldState::default()).unwrap();
     world["drama"]["topology"]["turns"] =
         serde_json::json!([{"turn":1,"structures":[old],"scenes":[]}]);
-    let record = nekos::world::WorldState::decode(&world.to_string())
+    let record = nekos::domain::world::WorldState::decode(&world.to_string())
         .unwrap()
         .drama
         .unwrap()
@@ -242,7 +242,7 @@ fn fixture(
     let config = DramaConfig {
         characterizations: Default::default(),
         enabled: true,
-        event_designer: nekos::drama_events::DesignerConfig::default(),
+        event_designer: nekos::domain::drama::events::DesignerConfig::default(),
         intervention: InterventionConfig::default(),
         facets: vec![Facet {
             id: "play".into(),
@@ -268,7 +268,7 @@ fn fixture(
         metrics: None,
         reviews: vec![],
         block_new_reason: None,
-        facts: nekos::drama_events::FactReview::default(),
+        facts: nekos::domain::drama::events::FactReview::default(),
         topology_turns: vec![],
         required_actors: vec![],
         pending_requests: vec![],
@@ -303,7 +303,7 @@ fn advance(
 ) {
     state
         .advance_with(
-            nekos::drama::AdvanceCtx {
+            nekos::domain::drama::AdvanceCtx {
                 config: &(config).clone().into_validated(actors).unwrap(),
                 player: "player",
                 seed: &seed.to_string(),
@@ -437,7 +437,7 @@ fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_con
     assert_eq!(next.cooldown_remaining, 2);
     let mut accepted = retry;
     accepted.accept_opening(
-        Some(nekos::drama_events::Opening {
+        Some(nekos::domain::drama::events::Opening {
             beginning: "start".into(),
             new_details: vec![],
             actors: vec!["a".into(), "b".into()],
@@ -976,9 +976,9 @@ fn two_slot_snapshots_load_into_the_direction_list() {
     legacy["main"] = serde_json::to_value(&drawn).unwrap();
     legacy.as_object_mut().unwrap().remove("directions");
     assert!(serde_json::from_value::<InterventionState>(legacy.clone()).is_err());
-    let mut world = serde_json::to_value(nekos::world::WorldState::default()).unwrap();
+    let mut world = serde_json::to_value(nekos::domain::world::WorldState::default()).unwrap();
     world["drama"] = legacy;
-    let loaded = nekos::world::WorldState::decode(&world.to_string())
+    let loaded = nekos::domain::world::WorldState::decode(&world.to_string())
         .unwrap()
         .drama
         .unwrap();
@@ -1090,10 +1090,10 @@ fn single_bucket_snapshots_load_as_ranges() {
         "matter":"queue","duration":"until_condition","duration_basis":"common_sense",
         "since":{"turn":1,"at":null,"estimate":"few_minutes"}});
     assert!(serde_json::from_value::<Structure>(old.clone()).is_err());
-    let mut world = serde_json::to_value(nekos::world::WorldState::default()).unwrap();
+    let mut world = serde_json::to_value(nekos::domain::world::WorldState::default()).unwrap();
     world["drama"]["topology"]["turns"] =
         serde_json::json!([{"turn":1,"structures":[old],"scenes":[]}]);
-    let record = nekos::world::WorldState::decode(&world.to_string())
+    let record = nekos::domain::world::WorldState::decode(&world.to_string())
         .unwrap()
         .drama
         .unwrap()

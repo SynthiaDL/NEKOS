@@ -1,6 +1,9 @@
 //! Infrastructure-only native handles and explicit prefix caches.
 use super::Storage;
-use crate::{Result, inference::BackendConversation, inference_cache::PrefixCache};
+use crate::{
+    Result,
+    inference::{BackendConversation, cache::PrefixCache},
+};
 use tokio_rusqlite::rusqlite::{OptionalExtension, params};
 impl Storage {
     pub async fn backend_conversation(&self, key: &str) -> Result<Option<BackendConversation>> {

@@ -2,12 +2,20 @@
 //! questions (A) and with an explicit ownership boundary appended (B). No gameplay writes.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    inference::{Authority, ContextKind, InputBinding, LogicalContext},
-    llm::{CallInput, InputPart, ModelContent},
-    model_input::*,
+    components::review::{
+        client::{CodexAppServerClient, CorrectorClient},
+        inputs::*,
+    },
+    contracts::persistence::{ArchivedTurn, Session},
+    domain::{
+        narrative::TurnDraft,
+        turns::{ContextDraft, TranscriptTurn},
+    },
+    inference::{
+        Authority, ContextKind, InputBinding, LogicalContext,
+        types::{CallInput, InputPart, ModelContent},
+    },
     prompt_config::{PromptConfig, render_player_character},
-    role_client::{CodexAppServerClient, CorrectorClient},
-    runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn, TurnDraft},
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};

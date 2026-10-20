@@ -2,13 +2,22 @@
 #[test]
 fn infrastructure_has_no_gameplay_or_role_adapter_dependencies() {
     let sources = [
-        ("llm", include_str!("../src/llm.rs")),
-        ("inference", include_str!("../src/inference.rs")),
-        ("cli", include_str!("../src/cli_transport.rs")),
-        ("claude", include_str!("../src/claude_code.rs")),
-        ("antigravity", include_str!("../src/antigravity.rs")),
-        ("codex", include_str!("../src/codex_app_server.rs")),
-        ("http", include_str!("../src/model_client.rs")),
+        ("llm", include_str!("../src/inference/types.rs")),
+        ("inference", include_str!("../src/inference/mod.rs")),
+        ("cli", include_str!("../src/inference/backends/cli.rs")),
+        (
+            "claude",
+            include_str!("../src/inference/backends/claude_code.rs"),
+        ),
+        (
+            "antigravity",
+            include_str!("../src/inference/backends/antigravity.rs"),
+        ),
+        (
+            "codex",
+            include_str!("../src/inference/backends/codex_app_server.rs"),
+        ),
+        ("http", include_str!("../src/inference/backends/http.rs")),
         ("storage", include_str!("../src/storage/mod.rs")),
         ("commit", include_str!("../src/storage/commit.rs")),
         ("history", include_str!("../src/storage/history.rs")),
@@ -19,13 +28,13 @@ fn infrastructure_has_no_gameplay_or_role_adapter_dependencies() {
     ];
     for (name, source) in sources {
         for dependency in [
-            "runtime_types::",
-            "role_client::",
+            "domain::",
+            "components::",
             "world::",
             "drama::",
             "balance::",
             "background::",
-            "scene_file::",
+            "domain::scene::",
             "orchestrator::",
         ] {
             assert!(

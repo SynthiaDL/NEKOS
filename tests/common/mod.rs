@@ -1,7 +1,4 @@
-use nekos::{
-    inference::{ContextKind, LogicalContext},
-    llm::ModelContent,
-};
+use nekos::inference::{ContextKind, LogicalContext, types::ModelContent};
 
 pub fn history_context(history: &[ModelContent], input: &str) -> LogicalContext {
     LogicalContext {

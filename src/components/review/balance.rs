@@ -1,11 +1,17 @@
 //! Cached speech recognition with its own input and result contract.
-use crate::Result;
-use crate::balance::{Config, Label, Request};
-use crate::inference::{ContextKind, LogicalContext};
-use crate::llm::{CallInput, InputPart, ModelContent};
-use crate::repository::Repository;
-use crate::role_client::{CorrectorClient, CorrectorOutput};
-use crate::runtime_types::ContextDraft;
+use crate::{
+    Result,
+    components::review::client::{CorrectorClient, CorrectorOutput},
+    domain::{
+        balance::{Config, Label, Request},
+        turns::ContextDraft,
+    },
+    inference::{
+        ContextKind, LogicalContext,
+        types::{CallInput, InputPart, ModelContent},
+    },
+    repository::Repository,
+};
 use std::collections::BTreeMap;
 
 use super::context::logical_authority;
@@ -69,7 +75,10 @@ impl CandidateLabels {
             labels: enabled.then_some(labels),
         }
     }
-    pub(crate) fn for_draft(self, draft: &crate::runtime_types::TurnDraft) -> Option<Vec<Label>> {
+    pub(crate) fn for_draft(
+        self,
+        draft: &crate::domain::narrative::TurnDraft,
+    ) -> Option<Vec<Label>> {
         if self.narrative == draft.narrative {
             self.labels
         } else {
@@ -78,7 +87,7 @@ impl CandidateLabels {
     }
 }
 pub(crate) struct Recognized {
-    pub(crate) diagnostics: CorrectorOutput<crate::balance::Recognition>,
+    pub(crate) diagnostics: CorrectorOutput<crate::domain::balance::Recognition>,
     pub(crate) turns: BTreeMap<String, Vec<Label>>,
     pub(crate) candidate: Vec<Label>,
 }

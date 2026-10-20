@@ -6,7 +6,7 @@ use crate::{Error, Result};
 
 #[derive(Debug, Clone)]
 pub struct PromptConfig {
-    pub drama_designer: Option<crate::drama::DramaConfig>,
+    pub drama_designer: Option<crate::domain::drama::DramaConfig>,
     pub planner: Option<PlannerPrompt>,
     pub writer: WriterPrompt,
     pub corrector: CorrectorPrompt,
@@ -21,7 +21,7 @@ pub struct PlannerPrompt {
 #[derive(Debug, Clone)]
 pub struct WriterPrompt {
     pub instructions: String,
-    pub expression_styles: Option<crate::expression::ExpressionConfig>,
+    pub expression_styles: Option<crate::domain::expression::ExpressionConfig>,
     pub options_enabled: bool,
     pub thinking_enabled: bool,
     pub revision_thought_signatures: bool,
@@ -32,9 +32,9 @@ pub struct WriterPrompt {
 #[derive(Debug, Clone)]
 pub struct CorrectorPrompt {
     pub instructions: String,
-    pub voice_monitor: Option<crate::voice_monitor::Config>,
+    pub voice_monitor: Option<crate::domain::voice_monitor::Config>,
     /// Shared-category suppression and relation recognition (docs/voice-stance-balance.md).
-    pub balance: Option<crate::balance::Config>,
+    pub balance: Option<crate::domain::balance::Config>,
     pub audits: Vec<AuditPrompt>,
     pub sliding_window_turns: usize,
     pub verification: String,
@@ -44,7 +44,7 @@ pub struct CorrectorPrompt {
 #[serde(deny_unknown_fields)]
 pub struct AuditPrompt {
     pub name: String,
-    pub task: crate::role_client::AuditTask,
+    pub task: crate::components::review::client::AuditTask,
     pub question: String,
     #[serde(default)]
     pub full_context: bool,
@@ -54,7 +54,7 @@ impl CorrectorPrompt {
         let mut matching = self
             .audits
             .iter()
-            .filter(|p| p.task == crate::role_client::AuditTask::Continuity);
+            .filter(|p| p.task == crate::components::review::client::AuditTask::Continuity);
         let prompt = matching
             .next()
             .ok_or_else(|| Error::InvalidPromptConfig("missing continuity audit task".into()))?;
@@ -81,12 +81,12 @@ struct RawPromptConfig {
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawDrama {
-    event_designer: crate::drama_events::DesignerConfig,
+    event_designer: crate::domain::drama::events::DesignerConfig,
     event_instructions_file: Option<PathBuf>,
     opening_review_instructions_file: Option<PathBuf>,
     opening_revision_instructions_file: Option<PathBuf>,
     coupling_instructions_file: Option<PathBuf>,
-    intervention: Option<crate::drama::InterventionConfig>,
+    intervention: Option<crate::domain::drama::InterventionConfig>,
     enabled: bool,
     catalog_file: PathBuf,
     characterization_catalog_file: Option<PathBuf>,
@@ -102,7 +102,7 @@ struct RawDrama {
 impl Default for RawDrama {
     fn default() -> Self {
         Self {
-            event_designer: crate::drama_events::DesignerConfig::default(),
+            event_designer: crate::domain::drama::events::DesignerConfig::default(),
             event_instructions_file: None,
             opening_review_instructions_file: None,
             opening_revision_instructions_file: None,
@@ -159,8 +159,8 @@ struct RawExpressionStyles {
 #[serde(deny_unknown_fields)]
 struct RawCorrectorPrompt {
     instructions_file: PathBuf,
-    voice_monitor: Option<crate::voice_monitor::Config>,
-    balance: Option<crate::balance::RawConfig>,
+    voice_monitor: Option<crate::domain::voice_monitor::Config>,
+    balance: Option<crate::domain::balance::RawConfig>,
     audits: Vec<AuditPrompt>,
     #[serde(default = "default_sliding_window_turns")]
     sliding_window_turns: usize,
@@ -194,7 +194,7 @@ impl PromptConfig {
                 .expression_styles
                 .filter(|s| s.enabled)
                 .map(|s| {
-                    crate::expression::ExpressionConfig::load(
+                    crate::domain::expression::ExpressionConfig::load(
                         &base.join(s.shared_catalog_file),
                         &s.character_catalog_files
                             .into_iter()
@@ -217,7 +217,7 @@ impl PromptConfig {
             balance: raw
                 .corrector
                 .balance
-                .map(|b| crate::balance::Config::load(base, &b))
+                .map(|b| crate::domain::balance::Config::load(base, &b))
                 .transpose()?
                 .flatten(),
             instructions: combine(
@@ -257,8 +257,8 @@ impl PromptConfig {
                 if let Some(path) = &d.coupling_instructions_file {
                     intervention.activity_coupling.instructions = read_prompt(base, path)?;
                 }
-                let config = crate::drama::DramaConfig {
-                    characterizations: crate::characterization::Config {
+                let config = crate::domain::drama::DramaConfig {
+                    characterizations: crate::domain::characterization::Config {
                         enabled: d.characterizations_enabled,
                         candidates: match &d.characterization_catalog_file {
                             Some(path) => serde_json::from_str(&read_prompt(base, path)?)?,
@@ -266,7 +266,7 @@ impl PromptConfig {
                             None => vec![],
                         },
                     },
-                    event_designer: crate::drama_events::DesignerConfig {
+                    event_designer: crate::domain::drama::events::DesignerConfig {
                         opening_review_instructions: combine(
                             &shared,
                             &match &d.opening_review_instructions_file {
@@ -318,7 +318,7 @@ impl PromptConfig {
         }
         corrector
             .instructions
-            .push_str(crate::proposal_feedback::INSTRUCTIONS);
+            .push_str(crate::components::review::inputs::INSTRUCTIONS);
         let config = Self {
             drama_designer,
             planner,
@@ -346,7 +346,7 @@ impl PromptConfig {
                 .corrector
                 .audits
                 .iter()
-                .filter(|a| a.task == crate::role_client::AuditTask::Character)
+                .filter(|a| a.task == crate::components::review::client::AuditTask::Character)
                 .count()
                 != 1
         {
@@ -442,7 +442,10 @@ question="check"
         assert!(toml::from_str::<AuditPrompt>(missing).is_err());
         let explicit = format!("{missing}task=\"general\"\n");
         let audit: AuditPrompt = toml::from_str(&explicit).unwrap();
-        assert_eq!(audit.task, crate::role_client::AuditTask::General);
+        assert_eq!(
+            audit.task,
+            crate::components::review::client::AuditTask::General
+        );
         let mut config = PromptConfig::load(Path::new("prompts.toml")).unwrap();
         for (index, audit) in config.corrector.audits.iter_mut().enumerate() {
             audit.name = format!("display-{index}");

@@ -1,4 +1,4 @@
-use nekos::{drama::*, drama_events::*, drama_realization::*};
+use nekos::domain::drama::{events::*, realization::*, *};
 
 fn catalog() -> DramaConfig {
     nekos::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml"))
@@ -418,10 +418,13 @@ fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
                 2,
             )
             .unwrap();
-        let mut world = nekos::world::WorldState::default();
+        let mut world = nekos::domain::world::WorldState::default();
         world.drama.as_mut().unwrap().creative = state;
         let stored = serde_json::to_string(&world).unwrap();
-        assert_eq!(nekos::world::WorldState::decode(&stored).unwrap(), world);
+        assert_eq!(
+            nekos::domain::world::WorldState::decode(&stored).unwrap(),
+            world
+        );
     }
     // Existing v16 fields and status spellings require no data migration.
     let legacy = event(EventStatus::Active);
@@ -668,7 +671,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     });
     state
         .advance_with(
-            nekos::drama::AdvanceCtx {
+            nekos::domain::drama::AdvanceCtx {
                 config: &(c).clone().into_validated(&characters).unwrap(),
                 player: "嘉祥",
                 seed: "seed",
@@ -690,7 +693,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     assessment.block_new_reason = Some("玩家明确拒绝新介入".into());
     state
         .advance_with(
-            nekos::drama::AdvanceCtx {
+            nekos::domain::drama::AdvanceCtx {
                 config: &(c).clone().into_validated(&characters).unwrap(),
                 player: "嘉祥",
                 seed: "seed",
@@ -841,15 +844,17 @@ fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
 
 #[test]
 fn compact_topology_schema_rejects_removed_analysis_fields() {
-    let schema =
-        serde_json::to_string(&schemars::schema_for!(nekos::drama_topology::Structure)).unwrap();
+    let schema = serde_json::to_string(&schemars::schema_for!(
+        nekos::domain::drama::topology::Structure
+    ))
+    .unwrap();
     for field in ["roles", "edges", "stimulus", "evidence"] {
         assert!(!schema.contains(field));
     }
     assert!(schema.contains("matter"));
     assert!(!schema.contains("quote"));
     assert!(
-        serde_json::from_value::<nekos::drama_topology::Structure>(serde_json::json!({
+        serde_json::from_value::<nekos::domain::drama::topology::Structure>(serde_json::json!({
         "kind":"dyadic","participants":["a","b"],"matter":"original","roles":[]}))
         .is_err()
     );
@@ -862,20 +867,22 @@ fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
     citation(1).validate(&committed).unwrap();
     assert!(citation(2).validate(&committed).is_err());
     citation(1).validate(&committed).unwrap();
-    let mut topology = nekos::drama_topology::State::default();
+    let mut topology = nekos::domain::drama::topology::State::default();
     topology
         .refresh(
-            &[nekos::drama_topology::Turn {
+            &[nekos::domain::drama::topology::Turn {
                 turn: 1,
                 scenes: vec![],
-                structures: vec![nekos::drama_topology::Structure {
-                    kind: nekos::drama_topology::Kind::Dyadic,
+                structures: vec![nekos::domain::drama::topology::Structure {
+                    kind: nekos::domain::drama::topology::Kind::Dyadic,
                     participants: vec!["a".into(), "b".into()],
                     initiators: vec!["a".into()],
                     matter: "line one\\nline two".into(),
-                    shortest: Some(nekos::drama_topology::Span::FewMinutes),
-                    longest: Some(nekos::drama_topology::Span::QuarterHour),
-                    duration_basis: Some(nekos::drama_topology::DurationBasis::CommonSense),
+                    shortest: Some(nekos::domain::drama::topology::Span::FewMinutes),
+                    longest: Some(nekos::domain::drama::topology::Span::QuarterHour),
+                    duration_basis: Some(
+                        nekos::domain::drama::topology::DurationBasis::CommonSense,
+                    ),
                     since: None,
                 }],
             }],

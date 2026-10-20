@@ -1,14 +1,12 @@
-use nekos::repository::Repository;
 use nekos::{
-    role_client::CodexAppServerClient,
-    role_client::{AuditTask, CorrectorClient},
+    components::review::client::{AuditTask, CodexAppServerClient, CorrectorClient},
+    repository::Repository,
     storage::Storage,
 };
 
 fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
-    use nekos::{
-        inference::{Authority, ContextKind, InputBinding, LogicalContext},
-        llm::ModelContent,
+    use nekos::inference::{
+        Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent,
     };
     LogicalContext {
         input_binding: InputBinding::Whole,
@@ -46,19 +44,19 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let mut logical = context(&session.id, "voice", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::voice_monitor::INPUT_MARKER
+        nekos::domain::voice_monitor::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = temp.path().join(format!("evidence-{index}"));
-        logical.input = nekos::llm::CallInput::Parts(vec![
-            nekos::llm::InputPart::cached(&shared),
-            nekos::llm::InputPart::text(format!("EVIDENCE={}", capture.display())),
+        logical.input = nekos::inference::types::CallInput::Parts(vec![
+            nekos::inference::types::InputPart::cached(&shared),
+            nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
         client
             .audit_task(
                 AuditTask::Character,
                 "base",
-                nekos::voice_monitor::INSTRUCTIONS,
+                nekos::domain::voice_monitor::INSTRUCTIONS,
                 &logical,
             )
             .await

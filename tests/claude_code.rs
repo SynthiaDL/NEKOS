@@ -1,7 +1,6 @@
-use nekos::repository::Repository;
 use nekos::{
-    role_client::ClaudeCodeClient,
-    role_client::{AuditTask, CorrectorClient},
+    components::review::client::{AuditTask, ClaudeCodeClient, CorrectorClient},
+    repository::Repository,
     storage::Storage,
 };
 use serde_json::Value;
@@ -16,9 +15,8 @@ fn client(storage: &Storage, model: &str) -> ClaudeCodeClient {
     .unwrap()
 }
 fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
-    use nekos::{
-        inference::{Authority, ContextKind, InputBinding, LogicalContext},
-        llm::ModelContent,
+    use nekos::inference::{
+        Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent,
     };
     LogicalContext {
         input_binding: InputBinding::Whole,
@@ -61,18 +59,18 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let mut logical = context(&session, "voice", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::voice_monitor::INPUT_MARKER
+        nekos::domain::voice_monitor::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));
-        logical.input = nekos::llm::CallInput::Parts(vec![
-            nekos::llm::InputPart::cached(&shared),
-            nekos::llm::InputPart::text(format!("EVIDENCE={}", capture.display())),
+        logical.input = nekos::inference::types::CallInput::Parts(vec![
+            nekos::inference::types::InputPart::cached(&shared),
+            nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
         c.audit_task(
             AuditTask::Character,
             "base instructions",
-            nekos::voice_monitor::INSTRUCTIONS,
+            nekos::domain::voice_monitor::INSTRUCTIONS,
             &logical,
         )
         .await
@@ -88,9 +86,9 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
 
 #[tokio::test]
 async fn structured_components_isolate_processes_and_support_overrides() {
-    use nekos::{
-        claude_code::ClaudeTransport,
-        llm::{CallOptions, StructuredClient, StructuredRequest},
+    use nekos::inference::{
+        backends::claude_code::ClaudeTransport,
+        types::{CallOptions, StructuredClient, StructuredRequest},
     };
     let dir = tempfile::tempdir().unwrap();
     let client = ClaudeTransport::new(
@@ -144,9 +142,9 @@ async fn structured_components_isolate_processes_and_support_overrides() {
 
 #[tokio::test]
 async fn fresh_snapshot_workers_release_system_files_after_every_call() {
-    use nekos::{
-        claude_code::ClaudeTransport,
-        llm::{CallOptions, StructuredClient, StructuredRequest},
+    use nekos::inference::{
+        backends::claude_code::ClaudeTransport,
+        types::{CallOptions, StructuredClient, StructuredRequest},
     };
     let dir = tempfile::tempdir().unwrap();
     let client = ClaudeTransport::new(
@@ -187,9 +185,9 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
 
 #[tokio::test]
 async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_body() {
-    use nekos::{
-        claude_code::ClaudeTransport,
-        llm::{CallOptions, StructuredClient, StructuredRequest},
+    use nekos::inference::{
+        backends::claude_code::ClaudeTransport,
+        types::{CallOptions, StructuredClient, StructuredRequest},
     };
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("partition");
@@ -202,8 +200,12 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
     .unwrap();
     let input = format!("CURRENT USER\nEVIDENCE={}", capture.display());
     let mut logical = nekos::inference::LogicalContext::snapshot(input.clone().into(), None);
-    logical.fixed = vec![nekos::llm::ModelContent::user_text("STATIC CATALOG")];
-    logical.history = vec![nekos::llm::ModelContent::user_text("SELECTED HISTORY")];
+    logical.fixed = vec![nekos::inference::types::ModelContent::user_text(
+        "STATIC CATALOG",
+    )];
+    logical.history = vec![nekos::inference::types::ModelContent::user_text(
+        "SELECTED HISTORY",
+    )];
     let request = StructuredRequest {
         logical_context: Some(logical),
         name: "fixture".into(),

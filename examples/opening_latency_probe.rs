@@ -2,9 +2,11 @@
 //! Usage: opening_latency_probe <artifact-directory> <repeats> [concurrency=1]
 use futures::{StreamExt, stream};
 use nekos::{
-    antigravity::AntigravityTransport,
-    drama_events::Openings,
-    llm::{StructuredClient, StructuredRequest},
+    domain::drama::events::Openings,
+    inference::{
+        backends::antigravity::AntigravityTransport,
+        types::{StructuredClient, StructuredRequest},
+    },
     prompt_config::PromptConfig,
 };
 use serde::Deserialize;
@@ -67,7 +69,7 @@ async fn main() -> nekos::Result<()> {
                     developer_instructions: String::new(),
                     input: serde_json::to_string(&input)?.into(),
                     schema: schema.clone(),
-                    options: nekos::llm::CallOptions {
+                    options: nekos::inference::types::CallOptions {
                         thinking_enabled: Some(true),
                         ..Default::default()
                     },

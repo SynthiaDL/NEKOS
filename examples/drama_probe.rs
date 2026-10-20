@@ -2,7 +2,7 @@
 use clap::{Parser, ValueEnum};
 use nekos::{
     Result,
-    llm::{StructuredClient, StructuredRequest},
+    inference::types::{StructuredClient, StructuredRequest},
 };
 use std::{path::PathBuf, sync::Arc};
 #[derive(Clone, Copy, ValueEnum)]
@@ -50,10 +50,12 @@ async fn main() -> Result<()> {
         Phase::Payoff => "payoff",
     };
     let schema = match args.phase {
-        Phase::Setups => {
-            serde_json::to_value(schemars::schema_for!(nekos::drama_events::HookProposals))?
-        }
-        _ => serde_json::to_value(schemars::schema_for!(nekos::drama_events::Openings))?,
+        Phase::Setups => serde_json::to_value(schemars::schema_for!(
+            nekos::domain::drama::events::HookProposals
+        ))?,
+        _ => serde_json::to_value(schemars::schema_for!(
+            nekos::domain::drama::events::Openings
+        ))?,
     };
     let mut input: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(args.input)?)?;
     input["phase"] = phase.into();
@@ -65,7 +67,7 @@ async fn main() -> Result<()> {
         developer_instructions: String::new(),
         input: serde_json::to_string(&input)?.into(),
         schema,
-        options: nekos::llm::CallOptions {
+        options: nekos::inference::types::CallOptions {
             thinking_enabled: Some(true),
             ..Default::default()
         },
@@ -74,11 +76,13 @@ async fn main() -> Result<()> {
     if args.call {
         dotenvy::dotenv().ok();
         let client: Arc<dyn StructuredClient> = match args.backend {
-            Backend::Antigravity => Arc::new(nekos::antigravity::AntigravityTransport::new(
-                args.antigravity_bin,
-                args.model,
-                args.effort,
-            )?),
+            Backend::Antigravity => Arc::new(
+                nekos::inference::backends::antigravity::AntigravityTransport::new(
+                    args.antigravity_bin,
+                    args.model,
+                    args.effort,
+                )?,
+            ),
             Backend::Gemini => {
                 let key = std::env::var("GEMINI_API_KEY").map_err(|_| {
                     nekos::Error::InvalidPromptConfig(
@@ -87,14 +91,16 @@ async fn main() -> Result<()> {
                 })?;
                 let base = std::env::var("NEKOS_GEMINI_API_BASE")
                     .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into());
-                Arc::new(nekos::model_client::GeminiClient::new_with_network(
-                    key,
-                    &base,
-                    &args.model,
-                    1,
-                    None,
-                    None,
-                )?)
+                Arc::new(
+                    nekos::inference::backends::http::GeminiClient::new_with_network(
+                        key,
+                        &base,
+                        &args.model,
+                        1,
+                        None,
+                        None,
+                    )?,
+                )
             }
         };
         let result = tokio::time::timeout(

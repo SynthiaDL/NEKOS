@@ -2,8 +2,8 @@
 use super::tasks::PlanningRequest;
 use crate::{
     Error, Result,
-    llm::{ModelMetrics, ModelOutput, StructuredClient, StructuredRequest},
-    runtime_types::Usage,
+    contracts::Usage,
+    inference::types::{ModelMetrics, ModelOutput, StructuredClient, StructuredRequest},
     storage::Storage,
 };
 use serde::Serialize;
@@ -211,7 +211,7 @@ impl PreparedCall<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{background_planner::PlanningTask, llm::CallOptions};
+    use crate::{components::planning::PlanningTask, inference::types::CallOptions};
     use serde::Deserialize;
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct Client {

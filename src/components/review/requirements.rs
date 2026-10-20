@@ -2,8 +2,11 @@
 use super::feedback::ReviewFeedback;
 use crate::{
     Result,
-    proposal_feedback::{ProposalRejection, RejectionRecord},
-    runtime_types::{AuditResult, TurnDraft, VerificationResult},
+    components::review::types::{AuditResult, VerificationResult},
+    domain::{
+        narrative::TurnDraft,
+        proposal_feedback::{ProposalRejection, RejectionRecord},
+    },
 };
 use std::fmt::Write as _;
 
@@ -119,7 +122,7 @@ fn rejection_requirements(records: &[RejectionRecord]) -> String {
     }
     format!(
         "\n必须消除以下被否决提案的错误前提，保留既定事实与相容内容，不按原提案恢复。终验检查实际消除错误，不要求逐字落实建议：\n{}",
-        crate::proposal_feedback::feedback_input(records)
+        crate::domain::proposal_feedback::feedback_input(records)
     )
 }
 
@@ -151,7 +154,9 @@ impl RevisionState {
     }
     fn with_feedback(&self, original: String) -> String {
         match &self.review {
-            Some(review) => crate::model_input::verification_repair_instructions(&original, review),
+            Some(review) => crate::components::review::inputs::verification_repair_instructions(
+                &original, review,
+            ),
             None => original,
         }
     }
@@ -194,7 +199,7 @@ pub(crate) fn merge_findings(
     feedback: &mut ReviewFeedback<'_>,
 ) -> Result<()> {
     for finding in findings {
-        crate::proposal_feedback::validate(
+        crate::domain::proposal_feedback::validate(
             &finding.rejections,
             &feedback.proposals,
             finding.requires_revision,

@@ -9,3 +9,8 @@ pub(crate) mod requirements;
 pub(crate) mod verification;
 mod writer_context;
 pub(crate) mod writing;
+
+pub mod client;
+pub mod inputs;
+pub mod types;
+pub(crate) mod wire;

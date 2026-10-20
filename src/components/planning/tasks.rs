@@ -1,9 +1,8 @@
 //! Task semantics are independent of diagnostic names and inference lanes.
 use crate::{
     Error, Result,
-    inference::{Authority, LogicalContext},
-    llm::StructuredRequest,
-    runtime_types::ContextDraft,
+    domain::turns::ContextDraft,
+    inference::{Authority, LogicalContext, types::StructuredRequest},
 };
 use serde::{Deserialize, Serialize};
 
@@ -120,28 +119,28 @@ impl PlanningRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PersonaResult {
-    pub appearances: Vec<crate::drama::AppearanceBatch>,
-    pub eligibility: Vec<crate::drama::Eligibility>,
+    pub appearances: Vec<crate::domain::drama::AppearanceBatch>,
+    pub eligibility: Vec<crate::domain::drama::Eligibility>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionResult {
-    pub topology_turns: Vec<crate::drama_topology::Turn>,
-    pub required_actors: Vec<crate::drama_topology::RequiredActor>,
+    pub topology_turns: Vec<crate::domain::drama::topology::Turn>,
+    pub required_actors: Vec<crate::domain::drama::topology::RequiredActor>,
     #[serde(default)]
-    pub pending_requests: Vec<crate::drama_topology::PendingRequest>,
+    pub pending_requests: Vec<crate::domain::drama::topology::PendingRequest>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventsResult {
-    pub reviews: Vec<crate::drama::Review>,
-    pub facts: crate::drama_events::FactReview,
+    pub reviews: Vec<crate::domain::drama::Review>,
+    pub facts: crate::domain::drama::events::FactReview,
     pub block_new_reason: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MetricsResult {
-    pub metrics: Option<crate::drama::Metrics>,
+    pub metrics: Option<crate::domain::drama::Metrics>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -155,7 +154,7 @@ pub enum RecognitionResult {
     Events(EventsResult),
     Metrics(MetricsResult),
     Characterizations(CharacterizationsResult),
-    Coupling(crate::drama::ActivityCoupling),
+    Coupling(crate::domain::drama::ActivityCoupling),
 }
 impl RecognitionResult {
     pub fn decode(task: PlanningTask, value: serde_json::Value) -> Result<Self> {

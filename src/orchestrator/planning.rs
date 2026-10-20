@@ -2,21 +2,21 @@
 use super::{PlannedWorld, trace::AttemptTrace};
 use crate::{
     Error, Result,
-    background_planner::{BackgroundPlanner, PlanningRequest, PlanningRole, PlanningTask},
     components::planning::{
+        BackgroundPlanner, PlanningRequest, PlanningRole, PlanningTask,
         prepared::{CallEvent, OutputOrigin, PreparedCall},
         recognition::Recognizing,
     },
-    llm::{ModelMetrics, StructuredClient},
+    domain::turns::ContextDraft,
+    inference::types::{ModelMetrics, StructuredClient},
     prompt_config::render_player_character,
-    runtime_types::ContextDraft,
     storage::Storage,
 };
 mod creative;
 
 pub(super) struct PlanningPrompts<'a> {
     pub(super) planner: Option<&'a crate::prompt_config::PlannerPrompt>,
-    pub(super) drama_designer: Option<&'a crate::drama::ValidatedDramaConfig>,
+    pub(super) drama_designer: Option<&'a crate::domain::drama::ValidatedDramaConfig>,
 }
 pub(super) struct PlanningPipeline<'a> {
     pub(super) storage: &'a Storage,
@@ -28,8 +28,8 @@ pub(super) struct PlanningPipeline<'a> {
     pub(super) event_designer: Option<&'a dyn StructuredClient>,
 }
 struct RecognizedWorld {
-    background: crate::background::BackgroundUpdate,
-    results: Vec<crate::background_planner::RecognitionResult>,
+    background: crate::domain::background::BackgroundUpdate,
+    results: Vec<crate::components::planning::RecognitionResult>,
     deferred: Option<crate::components::planning::recognition::CharacterizationTemplate>,
 }
 impl PlanningPipeline<'_> {
@@ -263,7 +263,7 @@ mod tests {
         Error, PlanningPipeline, PlanningPrompts, PlanningRequest, PlanningTask, Result, Storage,
         StructuredClient,
     };
-    use crate::llm::{CallOptions, StructuredRequest};
+    use crate::inference::types::{CallOptions, StructuredRequest};
     struct NamedClient(&'static str);
     impl StructuredClient for NamedClient {
         fn model_name(&self) -> &str {
@@ -277,8 +277,9 @@ mod tests {
             _: &'a StructuredRequest,
         ) -> std::pin::Pin<
             Box<
-                dyn std::future::Future<Output = Result<crate::llm::ModelOutput<serde_json::Value>>>
-                    + Send
+                dyn std::future::Future<
+                        Output = Result<crate::inference::types::ModelOutput<serde_json::Value>>,
+                    > + Send
                     + 'a,
             >,
         > {

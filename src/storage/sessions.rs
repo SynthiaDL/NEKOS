@@ -1,12 +1,13 @@
 //! Scene imports, session configuration and atomic branch creation.
-use super::Storage;
-use super::documents::{validate_documents, write_documents};
-use crate::Error;
-use crate::Result;
-use crate::contracts::persistence::{Document, SceneRecord};
-use crate::contracts::persistence::{Scene, Session};
-use tokio_rusqlite::rusqlite;
-use tokio_rusqlite::rusqlite::OptionalExtension;
+use super::{
+    Storage,
+    documents::{validate_documents, write_documents},
+};
+use crate::{
+    Error, Result,
+    contracts::persistence::{Document, Scene, SceneRecord, Session},
+};
+use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 use uuid::Uuid;
 
 impl Storage {

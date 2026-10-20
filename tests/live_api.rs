@@ -2,9 +2,9 @@ use nekos::repository::Repository;
 use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
+    components::review::client::{CorrectorClient, GeminiWriterClient, OpenAiCorrectorClient},
     orchestrator::Orchestrator,
     prompt_config::PromptConfig,
-    role_client::{CorrectorClient, GeminiWriterClient, OpenAiCorrectorClient},
     storage::Storage,
 };
 
@@ -113,19 +113,21 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
 
     let audit = corrector
         .audit_task(
-            nekos::role_client::AuditTask::Continuity,
+            nekos::components::review::client::AuditTask::Continuity,
             "audit",
             "",
             &nekos::inference::LogicalContext {
                 kind: nekos::inference::ContextKind::Snapshot,
-                fixed: vec![nekos::llm::ModelContent::user_text(
+                fixed: vec![nekos::inference::types::ModelContent::user_text(
                     "共享且足够长的审查上下文。",
                 )],
-                history: vec![nekos::llm::ModelContent::user_text("已经提交的历史。")],
+                history: vec![nekos::inference::types::ModelContent::user_text(
+                    "已经提交的历史。",
+                )],
                 ..nekos::inference::LogicalContext::snapshot(
-                    nekos::llm::CallInput::Parts(vec![
-                        nekos::llm::InputPart::cached("本轮 Writer 候选。"),
-                        nekos::llm::InputPart::text(
+                    nekos::inference::types::CallInput::Parts(vec![
+                        nekos::inference::types::InputPart::cached("本轮 Writer 候选。"),
+                        nekos::inference::types::InputPart::text(
                             "专项审校：候选与既定事实冲突。请要求修复，并使用 revise。",
                         ),
                     ]),
@@ -151,14 +153,16 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
             "",
             &nekos::inference::LogicalContext {
                 kind: nekos::inference::ContextKind::Snapshot,
-                fixed: vec![nekos::llm::ModelContent::user_text(
+                fixed: vec![nekos::inference::types::ModelContent::user_text(
                     "共享且足够长的审查上下文。",
                 )],
-                history: vec![nekos::llm::ModelContent::user_text("已经提交的历史。")],
+                history: vec![nekos::inference::types::ModelContent::user_text(
+                    "已经提交的历史。",
+                )],
                 ..nekos::inference::LogicalContext::snapshot(
-                    nekos::llm::CallInput::Parts(vec![
-                        nekos::llm::InputPart::cached("本轮 Writer 候选。"),
-                        nekos::llm::InputPart::text(
+                    nekos::inference::types::CallInput::Parts(vec![
+                        nekos::inference::types::InputPart::cached("本轮 Writer 候选。"),
+                        nekos::inference::types::InputPart::text(
                             "终验任务：问题已经修复，请通过，并使用 pass。",
                         ),
                     ]),

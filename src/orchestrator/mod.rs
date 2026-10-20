@@ -7,31 +7,31 @@ use planning::{PlanningPipeline, PlanningPrompts};
 use review::ReviewPipeline;
 use trace::AttemptTrace;
 
-use crate::Error;
-use crate::Result;
-use crate::prompt_config::PromptConfig;
-use crate::role_client::{CorrectorClient, WriterClient};
-use crate::runtime_types::{CompletedTurn, ContextDraft, GenerationAttempt, PendingTurn};
-use crate::storage::Storage;
-use std::sync::Arc;
-use std::time::Instant;
-use time::format_description::well_known::Rfc3339;
-use time::{Duration, OffsetDateTime};
+use crate::{
+    Error, Result,
+    components::review::client::{CorrectorClient, WriterClient},
+    contracts::persistence::GenerationAttempt,
+    domain::turns::{CompletedTurn, ContextDraft, PendingTurn},
+    prompt_config::PromptConfig,
+    storage::Storage,
+};
+use std::{sync::Arc, time::Instant};
+use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::components::planning::PlannedWorld;
 
 pub struct Orchestrator<W, C> {
-    planner: Option<Arc<dyn crate::llm::StructuredClient>>,
-    background_planner: Option<Arc<dyn crate::llm::StructuredClient>>,
-    drama_assessment: Option<Arc<dyn crate::llm::StructuredClient>>,
-    persona: Option<Arc<dyn crate::llm::StructuredClient>>,
-    event_designer: Option<Arc<dyn crate::llm::StructuredClient>>,
+    planner: Option<Arc<dyn crate::inference::types::StructuredClient>>,
+    background_planner: Option<Arc<dyn crate::inference::types::StructuredClient>>,
+    drama_assessment: Option<Arc<dyn crate::inference::types::StructuredClient>>,
+    persona: Option<Arc<dyn crate::inference::types::StructuredClient>>,
+    event_designer: Option<Arc<dyn crate::inference::types::StructuredClient>>,
     storage: Storage,
     writer: W,
     corrector: C,
     prompts: PromptConfig,
-    drama: Option<crate::drama::ValidatedDramaConfig>,
+    drama: Option<crate::domain::drama::ValidatedDramaConfig>,
 }
 
 impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
@@ -68,7 +68,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     }
 
     #[must_use]
-    pub fn with_planner(mut self, planner: Arc<dyn crate::llm::StructuredClient>) -> Self {
+    pub fn with_planner(
+        mut self,
+        planner: Arc<dyn crate::inference::types::StructuredClient>,
+    ) -> Self {
         self.planner = Some(crate::inference::ManagedClient::bind(
             planner,
             self.storage.clone(),
@@ -80,7 +83,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     #[must_use]
     pub fn with_background_planner(
         mut self,
-        client: Arc<dyn crate::llm::StructuredClient>,
+        client: Arc<dyn crate::inference::types::StructuredClient>,
     ) -> Self {
         self.background_planner = Some(crate::inference::ManagedClient::bind(
             client,
@@ -91,7 +94,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
 
     /// Override persona and event recognition, including their repairs and caches.
     #[must_use]
-    pub fn with_drama_assessment(mut self, client: Arc<dyn crate::llm::StructuredClient>) -> Self {
+    pub fn with_drama_assessment(
+        mut self,
+        client: Arc<dyn crate::inference::types::StructuredClient>,
+    ) -> Self {
         self.drama_assessment = Some(crate::inference::ManagedClient::bind(
             client,
             self.storage.clone(),
@@ -101,7 +107,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
 
     /// Override persona recognition, its repairs and prepared-cache identity only.
     #[must_use]
-    pub fn with_persona(mut self, client: Arc<dyn crate::llm::StructuredClient>) -> Self {
+    pub fn with_persona(
+        mut self,
+        client: Arc<dyn crate::inference::types::StructuredClient>,
+    ) -> Self {
         self.persona = Some(crate::inference::ManagedClient::bind(
             client,
             self.storage.clone(),
@@ -114,7 +123,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     }
 
     #[must_use]
-    pub fn with_event_designer(mut self, client: Arc<dyn crate::llm::StructuredClient>) -> Self {
+    pub fn with_event_designer(
+        mut self,
+        client: Arc<dyn crate::inference::types::StructuredClient>,
+    ) -> Self {
         self.event_designer = Some(crate::inference::ManagedClient::bind(
             client,
             self.storage.clone(),
@@ -265,7 +277,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .await?;
         let mut world_snapshot = plan.snapshot;
         if let Some(state) = world_snapshot.as_mut().and_then(|s| s.drama.as_mut()) {
-            crate::proposal_feedback::apply(state, &proposal_rejections);
+            crate::domain::proposal_feedback::apply(state, &proposal_rejections);
         }
         if !proposal_rejections.is_empty() {
             trace
@@ -274,7 +286,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                     "local",
                     "proposal_feedback",
                     &serde_json::to_string(&proposal_rejections)?,
-                    crate::llm::ModelMetrics::default(),
+                    crate::inference::types::ModelMetrics::default(),
                 )
                 .await?;
         }
@@ -288,8 +300,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .as_ref()
             .and_then(|s| s.through_time.as_deref())
             .unwrap_or(&context.current_time);
-        if crate::world::timestamp(narrative_start)?
-            < crate::world::timestamp(&context.current_time)?
+        if crate::domain::world::timestamp(narrative_start)?
+            < crate::domain::world::timestamp(&context.current_time)?
         {
             return Err(Error::InvalidModelOutput(
                 "narrative start precedes committed time; nothing committed".into(),
@@ -299,7 +311,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         if let Some(at) = world_snapshot
             .as_ref()
             .and_then(|s| s.through_time.as_ref())
-            && crate::world::timestamp(at)? > crate::world::timestamp(&end_time)?
+            && crate::domain::world::timestamp(at)? > crate::domain::world::timestamp(&end_time)?
         {
             return Err(Error::InvalidModelOutput(
                 "audited turn time precedes world timeline; nothing committed".into(),

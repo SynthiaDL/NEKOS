@@ -5,7 +5,7 @@ use crate::{
     contracts::persistence::{Boundary, Document},
 };
 use std::collections::{BTreeMap, BTreeSet};
-use tokio_rusqlite::rusqlite::{self, OptionalExtension};
+use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 
 pub(super) fn validate_documents(documents: &[Document]) -> Result<()> {
     let mut kinds = BTreeSet::new();

@@ -5,7 +5,7 @@ impl PlanningPipeline<'_> {
     pub(super) async fn design_creative(
         &self,
         planner: &mut BackgroundPlanner,
-        config: &crate::drama::ValidatedDramaConfig,
+        config: &crate::domain::drama::ValidatedDramaConfig,
         context: &ContextDraft,
         input: &str,
         root: &str,

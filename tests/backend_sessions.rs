@@ -1,8 +1,10 @@
 //! Native transport tests for the common session manager, independent of business role schemas.
-use nekos::repository::Repository;
 use nekos::{
-    inference::{Authority, Backend, LogicalContext, Runtime},
-    llm::{CallOptions, ModelContent, StructuredRequest},
+    inference::{
+        Authority, Backend, LogicalContext, Runtime,
+        types::{CallOptions, ModelContent, StructuredRequest},
+    },
+    repository::Repository,
     storage::Storage,
 };
 use serde_json::json;
@@ -10,7 +12,7 @@ use std::sync::Arc;
 fn backend(kind: &str) -> Arc<dyn Backend> {
     match kind {
         "codex" => Arc::new(
-            nekos::codex_app_server::CodexTransport::new(
+            nekos::inference::backends::codex_app_server::CodexTransport::new(
                 env!("CARGO_BIN_EXE_fake_codex").into(),
                 "fixture".into(),
                 "low".into(),
@@ -18,7 +20,7 @@ fn backend(kind: &str) -> Arc<dyn Backend> {
             .unwrap(),
         ),
         "claude" => Arc::new(
-            nekos::claude_code::ClaudeTransport::new(
+            nekos::inference::backends::claude_code::ClaudeTransport::new(
                 env!("CARGO_BIN_EXE_fake_claude").into(),
                 "fixture".into(),
                 "low".into(),
@@ -27,7 +29,7 @@ fn backend(kind: &str) -> Arc<dyn Backend> {
             .unwrap(),
         ),
         "agy" => Arc::new(
-            nekos::antigravity::AntigravityTransport::new(
+            nekos::inference::backends::antigravity::AntigravityTransport::new(
                 env!("CARGO_BIN_EXE_fake_agy").into(),
                 "fixture".into(),
                 "low".into(),
@@ -264,7 +266,7 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
         let make = || -> Arc<dyn Backend> {
             if kind == "claude" {
                 Arc::new(
-                    nekos::claude_code::ClaudeTransport::new(
+                    nekos::inference::backends::claude_code::ClaudeTransport::new(
                         env!("CARGO_BIN_EXE_fake_claude").into(),
                         "restore-missing".into(),
                         "low".into(),
@@ -274,7 +276,7 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
                 )
             } else {
                 Arc::new(
-                    nekos::antigravity::AntigravityTransport::new(
+                    nekos::inference::backends::antigravity::AntigravityTransport::new(
                         env!("CARGO_BIN_EXE_fake_agy").into(),
                         "restore-missing".into(),
                         "low".into(),
@@ -326,7 +328,7 @@ async fn binding_a_managed_client_twice_preserves_its_lifecycle_owner() {
     let dir = tempfile::tempdir().unwrap();
     let s = Storage::open(dir.path().join("db")).await.unwrap();
     let raw = Arc::new(
-        nekos::codex_app_server::CodexTransport::new(
+        nekos::inference::backends::codex_app_server::CodexTransport::new(
             env!("CARGO_BIN_EXE_fake_codex").into(),
             "fixture".into(),
             "low".into(),

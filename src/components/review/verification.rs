@@ -5,11 +5,14 @@ use super::{
 };
 use crate::{
     Result,
-    llm::{CallInput, InputPart},
-    model_input::{corrector_context_input, verification_input},
+    components::review::{
+        client::{CorrectorClient, CorrectorOutput},
+        inputs::{corrector_context_input, verification_input},
+        types::VerificationResult,
+    },
+    domain::narrative::TurnDraft,
+    inference::types::{CallInput, InputPart},
     prompt_config::CorrectorPrompt,
-    role_client::{CorrectorClient, CorrectorOutput},
-    runtime_types::{TurnDraft, VerificationResult},
 };
 pub(crate) struct Verification<'a, C> {
     pub(crate) client: &'a C,

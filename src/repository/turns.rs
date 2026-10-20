@@ -1,13 +1,13 @@
 use super::{NARRATIVE, WORLD, WRITER_RESPONSE, world_document};
 use crate::{
     Error, Result,
-    contracts::persistence::{ArchivedTurn, Boundary, CommitBatch, Document},
-    llm::ModelContent,
-    runtime_types::{
-        CompletedTurn, ContextDraft, PendingTurn, Session, SuggestedOption, TranscriptTurn,
-        TurnDraft,
+    contracts::persistence::{ArchivedTurn, Boundary, CommitBatch, Document, Session},
+    domain::{
+        narrative::{SuggestedOption, TurnDraft},
+        turns::{CompletedTurn, ContextDraft, PendingTurn, TranscriptTurn},
+        world::WorldState,
     },
-    world::WorldState,
+    inference::types::ModelContent,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
