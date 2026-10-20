@@ -18,11 +18,7 @@ use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-#[derive(Default)]
-struct PlannedWorld {
-    snapshot: Option<crate::world::WorldState>,
-    inputs: Option<crate::model_input::WorldInputs>,
-}
+use crate::components::planning::PlannedWorld;
 
 pub struct Orchestrator<W, C> {
     planner: Option<Arc<dyn crate::llm::StructuredClient>>,
@@ -230,7 +226,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             persona: self.persona.as_deref(),
             event_designer: self.event_designer.as_deref(),
         };
-        let plan = planning.plan_world(context, input, &mut trace).await?;
+        let plan = Box::pin(planning.plan_world(context, input, &mut trace)).await?;
         let review = ReviewPipeline {
             storage: &self.storage,
             writer: &self.writer,

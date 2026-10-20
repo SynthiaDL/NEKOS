@@ -748,3 +748,132 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
         5
     );
 }
+
+#[test]
+fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplicate_batches() {
+    use nekos::background_planner::{PlanningTask, RecognitionResult};
+    use serde_json::json;
+    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let characters = config.planner.unwrap().characters;
+    let background = BackgroundUpdate {
+        target_time: "2026-01-01T00:00:00Z".into(),
+        foreground: characters.clone(),
+        updates: vec![],
+        visible: vec![],
+    };
+    let persona = json!({"appearances":[],"eligibility":characters.iter().map(|actor| json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()});
+    let interaction = json!({"topology_turns":[],"required_actors":[],"pending_requests":[]});
+    let events = json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":"no new direction"});
+    let parts = vec![
+        RecognitionResult::decode(PlanningTask::Persona, persona.clone()).unwrap(),
+        RecognitionResult::decode(PlanningTask::Interaction, interaction.clone()).unwrap(),
+        RecognitionResult::decode(PlanningTask::Events, events.clone()).unwrap(),
+    ];
+    let mut expected = planner_with_drama(true);
+    expected
+        .accept(
+            &serde_json::from_value(json!({"background":background,"appearances":[],"drama":{
+                "metrics":null,"characterizations":[],"eligibility":persona["eligibility"],
+                "topology_turns":[],"required_actors":[],"pending_requests":[],
+                "reviews":[],"facts":events["facts"],"block_new_reason":events["block_new_reason"]
+            }}))
+            .unwrap(),
+        )
+        .unwrap();
+    let mut actual = planner_with_drama(true);
+    let mut reversed = parts.clone();
+    reversed.reverse();
+    actual
+        .accept_recognitions(background.clone(), reversed)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&actual.state).unwrap(),
+        serde_json::to_value(expected.state).unwrap()
+    );
+    for invalid in [
+        vec![parts[0].clone(), parts[1].clone()],
+        vec![
+            parts[0].clone(),
+            parts[0].clone(),
+            parts[1].clone(),
+            parts[2].clone(),
+        ],
+    ] {
+        let mut rejected = planner_with_drama(true);
+        let before = serde_json::to_value(&rejected.state).unwrap();
+        assert!(
+            rejected
+                .accept_recognitions(background.clone(), invalid)
+                .is_err()
+        );
+        assert_eq!(serde_json::to_value(rejected.state).unwrap(), before);
+    }
+    assert!(RecognitionResult::decode(PlanningTask::Events, persona).is_err());
+}
+
+#[test]
+fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundaries() {
+    use nekos::{
+        background_planner::{PlanningRequest, PlanningTask},
+        llm::{CallOptions, StructuredRequest},
+        runtime_types::{ArchivedTurn, TranscriptTurn},
+    };
+    let context = ContextDraft {
+        session: Session {
+            id: "session".into(),
+            player_character: "player".into(),
+            last_turn_id: Some("turn-3".into()),
+            context_revision: 7,
+            scene_id: None,
+            parent_session_id: None,
+            parent_session_last_turn_id: None,
+        },
+        current_time: "2026-01-01T00:00:00Z".into(),
+        scene_context: String::new(),
+        character_canon: String::new(),
+        transcript: (1..=3)
+            .map(|turn| TranscriptTurn {
+                turn: ArchivedTurn {
+                    id: format!("turn-{turn}"),
+                    session_id: "session".into(),
+                    parent_turn_id: None,
+                    request_id: format!("request-{turn}"),
+                    turn_sequence: turn,
+                    user_input: String::new(),
+                    end_time: "2026-01-01T00:00:00Z".into(),
+                },
+                narrative: "committed".into(),
+            })
+            .collect(),
+    };
+    let mut task = PlanningRequest {
+        task: PlanningTask::Events,
+        committed_turns: vec![2],
+        request: StructuredRequest {
+            logical_context: None,
+            name: "renamed_persona_replay".into(),
+            instructions: "instructions".into(),
+            developer_instructions: String::new(),
+            input: "{}".into(),
+            schema: serde_json::json!({}),
+            options: CallOptions::default(),
+        },
+    };
+    task.bind(&context, "attempt", "request").unwrap();
+    let authority = task
+        .request
+        .logical_context
+        .as_ref()
+        .unwrap()
+        .authority
+        .as_ref()
+        .unwrap();
+    assert_eq!(authority.committed_turn_ids, vec!["turn-2"]);
+    assert_eq!(authority.parent_turn_id.as_deref(), Some("turn-3"));
+    assert_eq!(authority.context_revision, 7);
+    assert_eq!(authority.lane, "renamed_persona_replay");
+    task.committed_turns = vec![99];
+    assert!(task.bind(&context, "attempt", "request").is_err());
+    task.committed_turns = vec![2, 2];
+    assert!(task.bind(&context, "attempt", "request").is_err());
+}

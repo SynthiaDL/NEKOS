@@ -15,7 +15,8 @@ The runtime has three stages:
 | Module | Responsibility |
 | --- | --- |
 | `orchestrator/mod.rs` | Request idempotency, business attempt lifecycle, turn timing, final gameplay commit and generic inference lifecycle notifications. |
-| `orchestrator/planning.rs` | `PlanningPipeline`: background recognition, protocol repairs, creative calls and preparation replay. It borrows only planning configuration and structured clients; it has no Writer/Corrector generic dependency. Its `PlannedWorld` result is tentative. |
+| `orchestrator/planning.rs` and `planning/creative.rs` | `PlanningPipeline`: typed client assignment, task dependencies, concurrent collection, deadlines and durable diagnostics. Its `PlannedWorld` result is tentative. |
+| `components/planning/` and `background_planner/recognition.rs` | Typed task/result contracts, component protocol correction and preparation replay, recognition validation/assembly, draw-scoped characterization, creative task construction, candidate selection and tentative state application. |
 | `orchestrator/review.rs` and `review/` | `ReviewPipeline<W, C>`: stage order, concurrent collection, diagnostic persistence and the three-round revision policy. It returns an accepted draft and native response without committing gameplay. |
 | `components/review/` | Writing, specialist auditing, Balance recognition, verification, proposal feedback and acceptance rules. Components select their inputs, construct model requests and interpret results. `writer_context.rs` rebuilds selected native history and strips earlier-attempt signatures. |
 | `orchestrator/trace.rs` | `AttemptTrace`: stage sequence, durable diagnostics and per-model usage. Model recording persists one stage and adds one usage entry; diagnostic events always have zero usage and do not add entries. Preparation replays keep zero usage. A failed write advances neither the sequence nor accounting. |
@@ -103,6 +104,54 @@ re-parsing of rendered text as a missing contract to investigate. Do not replace
 arbitrary text with enums mechanically: introduce types where they make a business
 choice or invariant explicit. Regression tests should vary labels, order and lanes
 independently of task semantics.
+
+### Planning task and result boundaries
+
+`PlanningTask` explicitly selects a capability; its `PlanningRole` selects a client
+assignment in the workflow. Background, Persona, Assessment, Planner and Designer
+assignments keep their existing fallbacks. Coupling and creative generation require
+an independent Designer. A request name remains a label and cache identity input;
+renaming it does not select a different client, decoder or validator.
+
+Components construct `PlanningRequest` with the exact selected committed turn
+sequences before rendering the request. Binding maps those sequences to the pinned
+context's turn IDs and rejects missing or duplicate selections. Workflow code does
+not scan JSON prompt text to discover its history authority. The generic inference
+layer still projects fixed/history fields when rendering a logical snapshot.
+
+`RecognitionResult` has distinct Persona, Interaction, Events, Metrics,
+Characterizations and Coupling variants. Per-component validation uses typed
+neutral placeholders on a disposable preview. Final assembly requires Persona,
+Interaction and Events when Drama is enabled, rejects duplicate components, and
+atomically applies the batch to a cloned planner. It does not merge arbitrary JSON
+object keys. Missing components cannot silently inherit another task's defaults.
+The old `recognition_requests` and `validate_recognition_component(name, ...)`
+methods remain compatibility facades; production uses `recognition_tasks` and the
+typed result. The schema/JSON projection and prompt-section extraction inside
+`BackgroundPlanner` remain model-boundary code, preserving v16 wire payloads and
+sampling seeds.
+
+`CharacterizationTemplate` captures the offered domain candidates from the
+committed context before casting. It narrows them against actual drawn selections,
+then renders the narrowed request and validates unique verdict IDs. It never
+reconstructs candidate identity from model-facing JSON fields in the workflow.
+
+`CreativePlanning` owns a tentative Drama state, task payloads, casting constraints,
+seed, selected opening and lifecycle changes. Setup and opening generation can run
+concurrently; their validation does not mutate this state. The component filters
+eligible candidates, draws once, constructs optional review/revision tasks and
+requires revisions to preserve the selected actors. New-direction blocking comes
+from the accepted assessment, never from diagnostic trace JSON. Only after all
+required calls succeed does it return its tentative changes to the planner.
+
+`PreparedCall` is a component-local helper for the existing preparation protocol:
+original request identities, per-component schema/semantic validation, two protocol
+repairs, cache writes and creative call timeouts. `CallEvent` distinguishes model
+output, prepared replay and validation failure explicitly. The workflow persists
+these diagnostics and usage; a name ending in `_replay` cannot change its source or
+billing treatment. Successful siblings and completed protocol-call diagnostics are
+retained before a failure propagates. Preparations remain outside authoritative
+world commits, so a Writer failure can reuse them without advancing gameplay.
 
 Planning passes `WorldInputs` (background endpoint and timing data) to review.
 Proposal feedback updates tentative state before Writer and Corrector views are

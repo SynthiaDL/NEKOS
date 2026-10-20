@@ -1,4 +1,8 @@
 //! Parallel v16 background authorship and committed narrative recognition.
+pub use crate::components::planning::tasks::{
+    CharacterizationsResult, EventsResult, InteractionResult, MetricsResult, PersonaResult,
+    PlanningRequest, PlanningRole, PlanningTask, RecognitionResult,
+};
 use crate::{
     Error, Result,
     background::BackgroundOutput,
@@ -7,6 +11,8 @@ use crate::{
     runtime_types::ContextDraft,
     world::{WorldState, timestamp},
 };
+mod recognition;
+
 fn invalid(message: &str) -> Error {
     Error::InvalidModelOutput(format!("background planner: {message}"))
 }
@@ -358,6 +364,13 @@ impl BackgroundPlanner {
     /// Recognition templates over one committed boundary. Characterization is
     /// narrowed and executed only after casting by the planning pipeline.
     pub fn recognition_requests(&self, instructions: &str) -> Result<Vec<StructuredRequest>> {
+        Ok(self
+            .recognition_tasks(instructions)?
+            .into_iter()
+            .map(|task| task.request)
+            .collect())
+    }
+    pub fn recognition_tasks(&self, instructions: &str) -> Result<Vec<PlanningRequest>> {
         let (_, full) = self.parallel_requests(instructions)?;
         let section = |start: &str, end: Option<&str>| -> Result<&str> {
             let begin = instructions
@@ -368,7 +381,7 @@ impl BackgroundPlanner {
         };
         let specifications = [
             (
-                "drama_persona",
+                PlanningTask::Persona,
                 vec!["appearances", "eligibility"],
                 vec!["metric_window", "appearance_turns", "catalog"],
                 format!(
@@ -378,25 +391,25 @@ impl BackgroundPlanner {
                 ),
             ),
             (
-                "drama_interaction",
+                PlanningTask::Interaction,
                 vec!["topology_turns", "required_actors", "pending_requests"],
                 vec!["topology_turns", "previous_scenes", "state"],
                 section("### 逐轮互动结构", Some("### 逐人物侧面重复"))?.into(),
             ),
             (
-                "drama_events",
+                PlanningTask::Events,
                 vec!["reviews", "facts", "block_new_reason"],
                 vec!["state"],
                 section("### 方向反馈", None)?.into(),
             ),
             (
-                "drama_metrics",
+                PlanningTask::Metrics,
                 vec!["metrics"],
                 vec!["metric_window", "metrics_ready"],
                 section("### 逐人物侧面重复", Some("### 当前侧面与合法候选"))?.into(),
             ),
             (
-                "drama_characterizations",
+                PlanningTask::Characterizations,
                 vec!["characterizations"],
                 vec![
                     "metric_window",
@@ -420,21 +433,27 @@ impl BackgroundPlanner {
             }
             None => 0,
         };
-        for (name, fields, input_fields, rules) in specifications {
-            let full_input: serde_json::Value = serde_json::from_str(&full.input.text())?;
-            if (name == "drama_metrics" && full_input["drama"]["metrics_ready"] != true)
-                || (name == "drama_characterizations" && !self.config.characterizations.enabled)
+        for (task, fields, input_fields, rules) in specifications {
+            let metrics_ready = self
+                .context
+                .transcript
+                .len()
+                .min(self.config.intervention.window)
+                >= self.config.intervention.minimum_samples;
+            if (task == PlanningTask::Metrics && !metrics_ready)
+                || (task == PlanningTask::Characterizations
+                    && !self.config.characterizations.enabled)
             {
                 continue;
             }
-            let input =
-                self.recognition_input(&full.input.text(), name, &input_fields, event_start)?;
+            let (input, committed_turns) =
+                self.recognition_input(&full.input.text(), task, &input_fields, event_start)?;
             let schema = recognition_schema(&full.schema, &fields);
-            requests.push(StructuredRequest { logical_context: None,
-                name: name.into(), schema,
+            requests.push(PlanningRequest { task, committed_turns, request: StructuredRequest { logical_context: None,
+                name: task.label().into(), schema,
                 instructions: format!("只返回本任务 schema 的顶层字段，不包裹 drama，不输出其他任务的字段。各任务仅读取同一已提交边界，不预测其他调用结果。committed_turns 仅含本任务所需正文，drama 内各窗口的 {{turn}} 引用它并限定处理范围。foreground 是已提交现场。事件任务只识别 event_turns 中的新增已提交事实；较早事实沿用事件、方向与伏笔账本，不因省略旧正文重建、撤销或遗忘。current_input 尚未提交，不作已发生事实的证据。\n{rules}"),
                 input: serde_json::to_string(&input)?.into(), ..full.clone()
-            });
+            }});
         }
         Ok(requests)
     }
@@ -442,22 +461,22 @@ impl BackgroundPlanner {
     fn recognition_input(
         &self,
         full_input: &str,
-        name: &str,
+        task: PlanningTask,
         input_fields: &[&str],
         event_start: usize,
-    ) -> Result<serde_json::Value> {
+    ) -> Result<(serde_json::Value, Vec<u64>)> {
         let mut input: serde_json::Value = serde_json::from_str(full_input)?;
-        input["phase"] = name.into();
+        input["phase"] = task.label().into();
         input["drama"]
             .as_object_mut()
             .unwrap()
             .retain(|key, _| input_fields.contains(&key.as_str()) || key == "enabled");
         let mut turns = std::collections::BTreeSet::new();
         if matches!(
-            name,
-            "drama_persona" | "drama_metrics" | "drama_characterizations"
+            task,
+            PlanningTask::Persona | PlanningTask::Metrics | PlanningTask::Characterizations
         ) {
-            let fields: &[&str] = if name == "drama_persona" {
+            let fields: &[&str] = if task == PlanningTask::Persona {
                 &["metric_window", "appearance_turns"]
             } else {
                 &["metric_window"]
@@ -472,7 +491,7 @@ impl BackgroundPlanner {
                 );
             }
         }
-        if name == "drama_interaction" {
+        if task == PlanningTask::Interaction {
             input["drama"]["state"] = serde_json::json!({"creative": {
                 "events": input["drama"]["state"]["creative"]["events"]
             }});
@@ -490,7 +509,7 @@ impl BackgroundPlanner {
                 turns.insert(last.turn.turn_sequence);
             }
         }
-        if name == "drama_events" {
+        if task == PlanningTask::Events {
             turns.extend(
                 self.context.transcript[event_start..]
                     .iter()
@@ -536,13 +555,13 @@ impl BackgroundPlanner {
         });
         if (self.config.characterizations.enabled || !self.context.transcript.is_empty())
             && matches!(
-                name,
-                "drama_persona" | "drama_metrics" | "drama_characterizations"
+                task,
+                PlanningTask::Persona | PlanningTask::Metrics | PlanningTask::Characterizations
             )
         {
             input.as_object_mut().unwrap().remove("current_input");
         }
-        Ok(input)
+        Ok((input, turns.into_iter().collect()))
     }
 
     /// Reuse all production semantic checks on a disposable preview. Other tasks
@@ -553,67 +572,9 @@ impl BackgroundPlanner {
         value: &serde_json::Value,
         background: &crate::background::BackgroundUpdate,
     ) -> Result<()> {
-        if name == "activity_coupling" {
-            return serde_json::from_value::<crate::drama::ActivityCoupling>(value.clone())?
-                .validate();
-        }
-        if name == "drama_characterizations" && self.config.characterizations.enabled {
-            let verdicts: Vec<String> = serde_json::from_value(
-                value
-                    .get("characterizations")
-                    .cloned()
-                    .ok_or_else(|| invalid("missing characterization verdicts"))?,
-            )?;
-            self.config
-                .characterizations
-                .validate_verdicts(&self.characterization_candidates(), &verdicts)?;
-        }
-        let mut preview = self.clone();
-        if name != "drama_events" {
-            let state = preview
-                .state
-                .drama
-                .as_mut()
-                .ok_or_else(|| invalid("missing drama state"))?;
-            state.directions.clear();
-        }
-        let input: serde_json::Value = serde_json::from_str(&self.input()?)?;
-        let metrics = if input["drama"]["metrics_ready"] == true {
-            serde_json::json!({"actors":self.characters.iter().filter(|a| *a != &self.context.session.player_character)
-                .map(|actor|serde_json::json!({"actor":actor,"persona_facets":"mostly_changing","evidence":[]})).collect::<Vec<_>>()})
-        } else {
-            serde_json::Value::Null
-        };
-        let mut assessment = serde_json::json!({"metrics":metrics,"reviews":[],
-            "characterizations": [],
-            "eligibility":self.characters.iter().filter(|a| *a != &self.context.session.player_character)
-                .map(|actor|serde_json::json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-            "block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},
-            "topology_turns":input["drama"]["topology_turns"].as_array().unwrap().iter().map(|t|serde_json::json!({"turn":t["turn"],"structures":[],"scenes":[]})).collect::<Vec<_>>(),
-            "required_actors":[]});
-        let appearances = value.get("appearances").cloned().unwrap_or_else(|| {
-            serde_json::json!(
-                input["drama"]["appearance_turns"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|t| serde_json::json!({"turn":t["turn"],"facets":[]}))
-                    .collect::<Vec<_>>()
-            )
-        });
-        for (key, field) in value
-            .as_object()
-            .ok_or_else(|| invalid("recognition component must be an object"))?
-        {
-            if key != "appearances" {
-                assessment[key] = field.clone();
-            }
-        }
-        preview.accept(&crate::background::BackgroundOutput {
-            background: background.clone(),
-            drama: Some(serde_json::from_value(assessment)?),
-            appearances: serde_json::from_value(appearances)?,
-        })
+        let result =
+            RecognitionResult::decode(PlanningTask::from_legacy_name(name)?, value.clone())?;
+        self.validate_recognition(&result, background)
     }
 
     fn input(&self) -> Result<String> {
