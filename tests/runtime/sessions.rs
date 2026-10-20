@@ -1,5 +1,6 @@
 use super::support::{FakeCorrector, FakeWriter, bakery_scene, database, prompts};
-use nekos::{orchestrator::Orchestrator, repository::Repository};
+use crate::common::fixture_runtime;
+use nekos::repository::Repository;
 
 #[tokio::test]
 async fn scene_supplies_context_canon_and_time_without_synthetic_turn() {
@@ -37,7 +38,7 @@ async fn empty_input_runs_the_normal_writer_corrector_pipeline() {
         .unwrap();
     let writer = FakeWriter::successful(1);
     let inputs = writer.writes.clone();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         writer,
         FakeCorrector::passing(1),

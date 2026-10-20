@@ -20,6 +20,8 @@ pub(crate) struct Writing<'a, W> {
 }
 pub(crate) struct WritingSession {
     pub(crate) history: Vec<ModelContent>,
+    pub(crate) history_model: String,
+    pub(crate) history_backend: &'static str,
     pub(crate) draft_input: String,
     pub(crate) expression_draws: Option<Vec<crate::domain::expression::Draw>>,
 }
@@ -49,6 +51,8 @@ impl<W: WriterClient> Writing<'_, W> {
         let text = prepared.text;
         let expression_draws = prepared.expression_draws;
         Ok(WritingSession {
+            history_model: self.client.model_name().to_owned(),
+            history_backend: self.client.backend_name(),
             history,
             draft_input: text,
             expression_draws,
@@ -102,8 +106,33 @@ impl<W: WriterClient> Writing<'_, W> {
         scope: &ReviewTurn<'_>,
         feedback: &ReviewFeedback<'_>,
         state: &RevisionState,
-        history: &mut Vec<ModelContent>,
+        session: &mut WritingSession,
     ) -> Result<Written> {
+        if session.history_model != self.client.model_name()
+            || session.history_backend != self.client.backend_name()
+        {
+            for message in &mut session.history {
+                let text = message
+                    .parts
+                    .iter()
+                    .filter(|p| p["thought"] != true)
+                    .filter_map(|p| p["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if text.is_empty() {
+                    return Err(crate::Error::InvalidModelOutput("cannot transfer a native message without visible text to a different Writer model".into()));
+                }
+                *message = ModelContent::text(&message.role, text);
+            }
+            session.history_model = self.client.model_name().into();
+            session.history_backend = self.client.backend_name();
+        }
+        if !self.prompt.revision_thought_signatures {
+            for message in &mut session.history {
+                *message = message.clone().without_thought_signatures();
+            }
+        }
+        let history = &mut session.history;
         let mut input = crate::components::review::inputs::writer_revision_input(
             scope.context,
             scope.committed_boundary,
@@ -117,7 +146,7 @@ impl<W: WriterClient> Writing<'_, W> {
         let output = self
             .client
             .write_context(
-                &scope.writer_instructions,
+                &scope.revision_instructions,
                 &scope.writer_context(history, &input),
                 self.prompt.options_enabled,
                 self.prompt.thinking_enabled,

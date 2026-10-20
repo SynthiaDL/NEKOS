@@ -24,13 +24,13 @@ Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../src/inferen
 
 先在终端完成 `claude auth login`，用 `claude auth status` 检查。适配器要求本机 `claude.ai` 登录，不接受 API key、云供应商或网关认证。子进程清除认证覆盖环境变量，保留 CLI 读取登录所需的 HOME/配置路径，不复制登录 token。
 
-设置 `NEKOS_CLAUDE_BIN` 和所选角色的 `*_BACKEND=claude-code`，同时显式给该角色设置 Claude 模型，避免沿用其他 provider 的模型默认值。参数详见 [.env.example](../.env.example) 与 [args.rs](../src/cli/args.rs)。适配器依赖 Claude Code 2.1.296+ 所用的认证状态及结构化协议；这不是对所有后续 CLI 版本的兼容承诺。effort 由适配器及上游模型校验，不隐式降级。显式禁用 thinking、`max_output_tokens` 和应用显式 `cache_key` 不受支持。
+在 `runtime.toml` 的基础设施中声明 `claude_bin`，并为每项选用 Claude 的功能分别填写 backend、model 和推理选项。字段见 [显式配置](configuration.md)。适配器依赖 Claude Code 2.1.296+ 所用的认证状态及结构化协议；这不是对所有后续 CLI 版本的兼容承诺。effort 由适配器及上游模型校验，不隐式降级。显式禁用 thinking、`max_output_tokens` 和应用显式 `cache_key` 不受支持。
 
-Snapshot 判定调用新建物理会话，History 在原生前缀兼容时可复用。配置/分支/历史改变或失败时由权威输入重建。普通 Snapshot 不进行经济轮换；可复用历史会话的硬阈值由 `NEKOS_CLAUDE_ROTATION_INPUT_LIMIT` 设置，默认 128000。阈值不会截断完整历史，也不保证冷启动输入能装入上游上下文。
+Snapshot 判定调用新建物理会话，History 在原生前缀兼容时可复用。配置/分支/历史改变或失败时由权威输入重建。普通 Snapshot 不进行经济轮换；可复用历史会话的硬阈值由 `infrastructure.claude_rotation_input_limit` 显式设置；示例为 128000。阈值不会截断完整历史，也不保证冷启动输入能装入上游上下文。
 
 ### Antigravity
 
-先使用 `agy` 完成本机登录。设置 `NEKOS_ANTIGRAVITY_BIN` 及各角色的模型/effort；不作模型替换。子进程移除 `GEMINI_API_KEY` 和 `OPENAI_API_KEY`，避免其他 HTTP 后端的 key 改变认证来源。
+先使用 `agy` 完成本机登录。在 `runtime.toml` 声明 `antigravity_bin` 及各功能的模型/effort；不作模型替换。子进程移除 `GEMINI_API_KEY` 和 `OPENAI_API_KEY`，避免其他 HTTP 后端的 key 改变认证来源。
 
 Agent 使用 `excludeDefaultComponents`，独立临时工作目录，关闭 slash commands，仅允许 `finish` 作为结构化返回协议。不会修改用户全局配置；上游环境包装、账号策略及 hooks 仍可能存在，不能据此声称完全等同于裸 API。启动工具列表不是实际权限的可靠证明；运行中的非 finish 工具或 subagent 事件按失败处理。
 
@@ -46,7 +46,7 @@ Codex/Antigravity 的经济轮换是依据配置的缓存价格比、干净输�
 
 ## HTTP 后端
 
-[http.rs](../src/inference/backends/http.rs) 提供 Gemini、OpenAI、OpenRouter 和 DeepSeek（OpenAI 兼容协议）适配；CLI 允许哪些角色选择它们由参数类型定义。API key、base URL、OpenRouter provider 设置见 [.env.example](../.env.example) 与 [args.rs](../src/cli/args.rs)（含 `DEEPSEEK_API_KEY` 和 `NEKOS_DEEPSEEK_API_BASE`）。OpenRouter 固定所选 provider，不自动回退到另一 provider。
+[http.rs](../src/inference/backends/http.rs) 提供 Gemini、OpenAI、OpenRouter 和 DeepSeek（OpenAI 兼容协议）适配；CLI 允许哪些角色选择它们由参数类型定义。凭据环境变量名及 base URL 在 `runtime.toml` 的基础设施中显式声明，OpenRouter provider 在各功能的调用配置中分别给出。OpenRouter 固定所选 provider，不自动回退到另一 provider。
 
 连接期限 10 秒；Gemini、OpenAI 和 OpenRouter 完整请求 120 秒，DeepSeek 为 300 秒，均包括读取正文。超时不自动重试；其他可重试错误有有限次数和退避上限。每次请求的显式选项覆盖已配置默认；不支持的选项在发送前明确失败。缓存句柄与原生响应属于通用 inference 数据，不泄漏为业务角色专用接口。
 

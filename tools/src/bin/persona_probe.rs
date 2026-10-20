@@ -18,7 +18,7 @@ struct Args {
     fixture: PathBuf,
     #[arg(long)]
     output_dir: PathBuf,
-    #[arg(long, default_value = "prompts.toml")]
+    #[arg(long)]
     config: PathBuf,
     /// Validate a `structured_probe` result without further model calls.
     #[arg(long)]
@@ -81,7 +81,7 @@ fn prepare(
 ) -> Result<(
     BackgroundPlanner,
     nekos::domain::background::BackgroundUpdate,
-    String,
+    nekos::prompt_config::PlanningInstructions,
 )> {
     let drama = cfg
         .drama_designer

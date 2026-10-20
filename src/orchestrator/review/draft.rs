@@ -23,6 +23,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     ) -> Result<Drafted> {
         let writing = self.writing();
         let balance_component = self.balance();
+        let balance_component = balance_component.as_ref();
         let mut session = writing.prepare(scope, feedback).await?;
         if let Some(draws) = &session.expression_draws {
             trace
@@ -35,11 +36,14 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 )
                 .await?;
         }
-        let recognizer = scope.recognizer(self.prompts.corrector.sliding_window_turns);
+        let recognizer = scope.recognizer(self.prompts.corrector.balance_history_window);
         let balance = self.prompts.corrector.balance.as_ref();
         let mut balance_history = match balance {
             Some(config) => Some(
                 balance_component
+                    .ok_or_else(|| {
+                        crate::Error::InvalidPromptConfig("missing Balance client".into())
+                    })?
                     .balance_history(scope.context, config)
                     .await?,
             ),
@@ -48,6 +52,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         let backfill = async {
             match (balance, &balance_history) {
                 (Some(config), Some(history)) if !history.missing.is_empty() => balance_component
+                    .expect("Balance client checked with history")
                     .recognize(&recognizer, config, "", &history.missing)
                     .await
                     .map(Some),
@@ -59,8 +64,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             trace
                 .record_model_stage(
                     "writer_draft",
-                    self.writer.backend_name(),
-                    self.writer.model_name(),
+                    self.clients.draft.backend_name(),
+                    self.clients.draft.model_name(),
                     output,
                 )
                 .await?;
@@ -69,8 +74,16 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             trace
                 .record_model_stage(
                     "balance_recognition_history",
-                    self.corrector.backend_name(),
-                    self.corrector.model_name(),
+                    self.clients
+                        .balance
+                        .as_ref()
+                        .expect("recognized Balance")
+                        .backend_name(),
+                    self.clients
+                        .balance
+                        .as_ref()
+                        .expect("recognized Balance")
+                        .model_name(),
                     &recognized.diagnostics,
                 )
                 .await?;

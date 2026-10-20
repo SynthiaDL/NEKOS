@@ -1,4 +1,5 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
+use crate::common::fixture_runtime;
 use nekos::{
     Error, Result,
     components::review::{
@@ -6,7 +7,6 @@ use nekos::{
         types::{AuditResult, VerificationResult},
     },
     inference::LogicalContext,
-    orchestrator::Orchestrator,
     prompt_config::PromptConfig,
     repository::Repository,
 };
@@ -43,7 +43,6 @@ impl CorrectorClient for BalanceCorrector {
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(2),
-            voice_style: None,
         })))
     }
     fn recognize_balance(
@@ -145,7 +144,7 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     ]);
     let writes = writer.writes.clone();
     let corrector = BalanceCorrector::default();
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config).unwrap();
+    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
     for i in 0..3 {
         runtime
             .run_turn(&session.id, "继续", Some(&format!("balance-{i}")))
@@ -212,7 +211,7 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
     ]);
     let writes = writer.writes.clone();
     let corrector = BalanceCorrector::default();
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config).unwrap();
+    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
     runtime
         .run_turn(
             &session.id,
@@ -269,7 +268,7 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
     ]);
     let writes = writer.writes.clone();
     let corrector = BalanceCorrector::default();
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config).unwrap();
+    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
     for i in 0..3 {
         runtime
             .run_turn(&session.id, "继续", Some(&format!("no-sign-{i}")))
@@ -355,7 +354,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    Orchestrator::new(
+    fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
@@ -365,7 +364,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     .run_turn(&session.id, "hello", Some("seed"))
     .await
     .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("draft failed".into()))]),
         BalanceCorrector::default(),
@@ -400,7 +399,7 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FailingBalanceAudits::default(),

@@ -1,12 +1,12 @@
 # Drama 识别、选角与创作
 
-当前实现使用 v16 世界状态，领域代码在 [domain/drama/](../src/domain/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。配置入口为 [prompts.toml](../prompts.toml)。
+当前实现使用 v16 世界状态，领域代码在 [domain/drama/](../src/domain/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [prompts.toml](../prompts.toml)。
 
 ## 识别与规划
 
 背景规划负责稀疏的后台活动终点；人物、互动、事件、指标与 coupling 分为显式任务。识别依据已提交上下文，玩家本轮尚未提交的输入不能充当已发生事件的证据。部件校验结果后才组装临时规划，后续失败不会推进世界。
 
-角色任务由 `PlanningTask` 和 `PlanningRole` 映射到已配置客户端。Background、Persona、Assessment、Planner 和 Designer 可承担不同调用；共享模型不代表它们共享结果契约。Persona 未单独配置时沿用 Assessment 客户端。Coupling 与 creative 使用独立 Designer。
+任务由 `PlanningTask` 直接选择其独立配置的客户端。Background、Persona、Interaction、Events、Metrics、Characterizations、Coupling 及各项 creative 分别绑定，不存在 Persona→Assessment→Planner 回退。
 
 `ValidatedDramaConfig` 固定已校验配置与人物名册，`AdvanceCtx` 承载推进所需输入。校验、选角、生命周期、调度、brief 和 trace 分开实现；trace 和 brief 有类型。不能从 trace JSON 反推运行时决策。
 

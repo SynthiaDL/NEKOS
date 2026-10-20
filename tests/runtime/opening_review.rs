@@ -2,10 +2,8 @@ use super::support::{
     CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, event_prompts, output,
     warmup_drama,
 };
-use nekos::{
-    Error, Result, inference::types::ModelOutput, orchestrator::Orchestrator,
-    repository::Repository,
-};
+use crate::common::{PlanningFixture, fixture_runtime};
+use nekos::{Error, Result, inference::types::ModelOutput, repository::Repository};
 use std::{
     future::Future,
     sync::{Arc, Mutex},
@@ -134,11 +132,11 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
             .opening_review_enabled = true;
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
-        let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
+        let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
             .unwrap()
-            .with_planner(Arc::new(EndpointClient::default()))
-            .with_drama_assessment(Arc::new(reviewer.clone()))
-            .with_event_designer(Arc::new(creator.clone()));
+            .with_fixture_recognition(Arc::new(EndpointClient::default()))
+            .with_fixture_assessment(Arc::new(reviewer.clone()))
+            .with_fixture_creative(Arc::new(creator.clone()));
         runtime
             .run_turn(&session.id, "", Some("pass"))
             .await
@@ -177,16 +175,16 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
         .unwrap()
         .event_designer
         .opening_review_enabled = true;
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
         FakeCorrector::passing(1),
         config.clone(),
     )
     .unwrap()
-    .with_planner(Arc::new(EndpointClient::default()))
-    .with_drama_assessment(Arc::new(reviewer.clone()))
-    .with_event_designer(Arc::new(creator.clone()));
+    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .with_fixture_assessment(Arc::new(reviewer.clone()))
+    .with_fixture_creative(Arc::new(creator.clone()));
     assert!(
         runtime
             .run_turn(&session.id, "", Some("fail"))
@@ -202,11 +200,11 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     );
     let writer = FakeWriter::successful(1);
     let inputs = writer.writes.clone();
-    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
+    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
         .unwrap()
-        .with_planner(Arc::new(EndpointClient::default()))
-        .with_drama_assessment(Arc::new(reviewer.clone()))
-        .with_event_designer(Arc::new(creator.clone()));
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_assessment(Arc::new(reviewer.clone()))
+        .with_fixture_creative(Arc::new(creator.clone()));
     runtime
         .run_turn(&session.id, "", Some("retry"))
         .await
@@ -276,11 +274,11 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
             .opening_review_enabled = true;
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
-        let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
+        let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
             .unwrap()
-            .with_planner(Arc::new(EndpointClient::default()))
-            .with_drama_assessment(Arc::new(reviewer.clone()))
-            .with_event_designer(Arc::new(creator.clone()));
+            .with_fixture_recognition(Arc::new(EndpointClient::default()))
+            .with_fixture_assessment(Arc::new(reviewer.clone()))
+            .with_fixture_creative(Arc::new(creator.clone()));
         assert!(
             runtime
                 .run_turn(&session.id, "", Some("fail-review"))

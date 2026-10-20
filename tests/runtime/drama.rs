@@ -2,9 +2,10 @@ use super::support::{
     CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, endpoint_prompts, output,
     warmup_drama,
 };
+use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::{
     Error, Result, domain::drama::ExitKind, inference::types::ModelOutput,
-    orchestrator::Orchestrator, prompt_config::PromptConfig, repository::Repository,
+    prompt_config::PromptConfig, repository::Repository,
 };
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
@@ -30,14 +31,14 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
         .unwrap()
         .intervention
         .cooldown_turns = 2;
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
         FakeCorrector::passing(1),
         config.clone(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(
         runtime
             .run_turn(&session.id, "", Some("failed"))
@@ -52,14 +53,14 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
         initial
     );
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
         FakeCorrector::passing(2),
         config,
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     let first = runtime
         .run_turn(&session.id, "", Some("first"))
         .await
@@ -126,14 +127,14 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
     };
     let writer = FakeWriter::successful(1);
     let writes = writer.writes.clone();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         writer,
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     let turn = runtime.run_turn(&session.id, "跳时", None).await.unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
     assert_eq!(
@@ -208,14 +209,14 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     )
     .unwrap();
     let config = endpoint_prompts();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
         FakeCorrector::passing(1),
         config.clone(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(
         runtime
             .run_turn(&session.id, "", Some("topology-fail"))
@@ -231,9 +232,9 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     );
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
-    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
+    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(2), config)
         .unwrap()
-        .with_planner(Arc::new(planner.clone()));
+        .with_fixture_recognition(Arc::new(planner.clone()));
     let first = runtime
         .run_turn(&session.id, "", Some("topology-retry"))
         .await
@@ -359,10 +360,10 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         .clone();
     let writer = FakeWriter::successful(2);
     let inputs = writer.writes.clone();
-    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
+    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(2), config)
         .unwrap()
-        .with_planner(Arc::new(planner.clone()))
-        .with_event_designer(Arc::new(client));
+        .with_fixture_recognition(Arc::new(planner.clone()))
+        .with_fixture_creative(Arc::new(client));
     let _first = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         runtime.run_turn(&session.id, "共同操作", Some("strong")),
@@ -488,14 +489,14 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     }
     let total = drama.characterizations.candidates.len();
     let planner = EndpointClient::default();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
         FakeCorrector::passing(1),
         config.clone(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(
         runtime
             .run_turn(&session.id, "", Some("characterization-fail"))
@@ -527,14 +528,14 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     assert!(!candidates.is_empty() && candidates.len() < total);
     assert!(checks[0].get("current_input").is_none());
     let calls_before = calls.len();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         config,
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     runtime
         .run_turn(&session.id, "", Some("characterization-retry"))
         .await

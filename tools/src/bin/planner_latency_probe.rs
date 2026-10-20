@@ -7,11 +7,9 @@ use nekos::{
         turns::{ContextDraft, TranscriptTurn},
         world::WorldState,
     },
-    inference::types::StructuredClient,
-    prompt_config::PromptConfig,
 };
 use serde::Deserialize;
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{path::PathBuf, time::Instant};
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum Component {
     #[value(name = "drama_persona")]
@@ -38,7 +36,7 @@ impl Component {
 }
 #[derive(Parser)]
 struct Args {
-    #[arg(long, default_value = "codex")]
+    #[arg(long)]
     backend: String,
     #[arg(long)]
     fixture: PathBuf,
@@ -47,13 +45,13 @@ struct Args {
     /// Replay exact frozen instructions/input/schema instead of current prompt text.
     #[arg(long)]
     request_file: Option<PathBuf>,
-    #[arg(long, default_value = "gpt-6.1-sol")]
+    #[arg(long)]
     model: String,
-    #[arg(long, default_value = "medium")]
+    #[arg(long)]
     effort: String,
-    #[arg(long, default_value_t = 3)]
+    #[arg(long)]
     repeats: usize,
-    #[arg(long, default_value = "drama_events")]
+    #[arg(long)]
     component: Component,
     /// Append controlled committed turns and rebuild component windows between calls.
     #[arg(long)]
@@ -79,14 +77,11 @@ struct Fixture {
 }
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
-    dotenvy::dotenv().ok();
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::new("nekos=info"))
-        .with_writer(std::io::stderr)
-        .init();
     let args = Args::parse();
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(&args.fixture)?)?;
-    let prompts = PromptConfig::load(std::path::Path::new("prompts.toml"))?;
+    let runtime = nekos_tools::runtime_configuration()?;
+    nekos_tools::init_logging(&runtime)?;
+    let prompts = runtime.prompts.clone();
     let prompt = prompts.planner.unwrap();
     if args.continuous && args.request_file.is_some() {
         return Err(nekos::Error::InvalidPromptConfig(
@@ -158,37 +153,29 @@ async fn main() -> nekos::Result<()> {
         "name":task.request.name,"instructions":task.request.instructions,"developer_instructions":task.request.developer_instructions,
         "input":serde_json::from_str::<serde_json::Value>(&task.request.input.text())?,"schema":task.request.schema}))?,
     )?;
-    let client: Arc<dyn StructuredClient> = match args.backend.as_str() {
-        "codex" => Arc::new(
-            nekos::inference::backends::codex_app_server::CodexTransport::new(
-                std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
-                args.model.clone(),
-                args.effort.clone(),
-            )?,
-        ),
-        "antigravity" => Arc::new(
-            nekos::inference::backends::antigravity::AntigravityTransport::new(
-                std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
-                args.model.clone(),
-                args.effort.clone(),
-            )?,
-        ),
-        "claude-code" => Arc::new(
-            nekos::inference::backends::claude_code::ClaudeTransport::new(
-                std::env::var("NEKOS_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
-                args.model.clone(),
-                args.effort.clone(),
-                128_000,
-            )?,
-        ),
+    let mut client_config = runtime
+        .planning
+        .get(&args.component.task())
+        .ok_or_else(|| {
+            nekos::Error::InvalidPromptConfig(
+                "missing selected recognition function configuration".into(),
+            )
+        })?
+        .clone();
+    client_config.backend = match args.backend.as_str() {
+        "codex" => nekos::config::BackendConfig::CodexAppServer,
+        "antigravity" => nekos::config::BackendConfig::Antigravity,
+        "claude-code" => nekos::config::BackendConfig::ClaudeCode,
         _ => {
             return Err(nekos::Error::InvalidPromptConfig(
                 "probe backend must be codex, antigravity or claude-code".into(),
             ));
         }
     };
+    client_config.model = args.model.clone();
+    client_config.reasoning_effort = args.effort.clone();
     let probe_store = nekos::storage::Storage::open(args.output_dir.join("probe.sqlite3")).await?;
-    let client = nekos::inference::ManagedClient::bind(client, probe_store);
+    let client = client_config.build_structured(&runtime.infrastructure, Some(&probe_store))?;
     for index in 1..=args.repeats {
         if args.continuous && index > 1 {
             let last = context.transcript.last().ok_or_else(|| {

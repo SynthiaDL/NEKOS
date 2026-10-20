@@ -1,5 +1,6 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, prompts};
-use nekos::{orchestrator::Orchestrator, repository::Repository};
+use crate::common::fixture_runtime;
+use nekos::repository::Repository;
 
 #[tokio::test]
 async fn fork_excludes_target_turn_and_inherits_boundary() {
@@ -8,7 +9,7 @@ async fn fork_excludes_target_turn_and_inherits_boundary() {
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
         FakeCorrector::passing(2),
@@ -51,7 +52,7 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
         Ok(draft(1, "香草：分支轮。")),
     ]);
     let histories = writer.histories.clone();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         writer.clone(),
         FakeCorrector::passing(3),
@@ -99,7 +100,7 @@ async fn history_search_is_confined_to_turn_chain() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),

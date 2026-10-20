@@ -159,7 +159,7 @@ pub enum Impact {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct DiversityConfig {
     pub appearance_window: usize,
     pub miss_bonus_step: u64,
@@ -324,7 +324,9 @@ pub struct DramaConfig {
     pub minute_cap: f64,
     pub minutes_per_pressure: f64,
     pub probability_divisor: f64,
-    pub history_window: usize,
+    pub actor_history_window: usize,
+    pub facet_history_window: usize,
+    pub input_windows: BTreeMap<crate::domain::planning::PlanningTask, usize>,
     pub cast_weights: [u32; 3],
 }
 
@@ -371,25 +373,44 @@ impl DramaConfig {
 
     pub fn validate(&self, characters: &[String]) -> Result<()> {
         self.characterizations.validate(&self.facets, characters)?;
-        if self.event_designer.candidate_count == 0
-            || self.event_designer.candidate_count > 20
-            || self.event_designer.recent_events == 0
-            || self.event_designer.recent_events > 1000
-            || self.event_designer.timeout_seconds == 0
-            || self.event_designer.instructions.trim().is_empty()
-            || (self.event_designer.opening_review_enabled
-                && (self
-                    .event_designer
-                    .opening_review_instructions
-                    .trim()
-                    .is_empty()
-                    || self
-                        .event_designer
-                        .opening_revision_instructions
-                        .trim()
-                        .is_empty()))
+        for c in [
+            &self.event_designer.opening,
+            &self.event_designer.setups,
+            &self.event_designer.payoff,
+            &self.event_designer.review,
+            &self.event_designer.revision,
+        ] {
+            if c.candidate_count == 0
+                || c.candidate_count > 20
+                || c.recent_events == 0
+                || c.recent_events > 1000
+                || c.history_window == 0
+                || c.history_window > 1000
+                || c.timeout_seconds == 0
+                || c.instructions.trim().is_empty()
+            {
+                return Err(invalid("invalid event designer function configuration"));
+            }
+        }
+        if self.event_designer.review.candidate_count != 1
+            || self.event_designer.revision.candidate_count != 1
         {
-            return Err(invalid("invalid event designer configuration"));
+            return Err(invalid(
+                "review and revision operate on exactly one selected opening",
+            ));
+        }
+        for task in [
+            crate::domain::planning::PlanningTask::Background,
+            crate::domain::planning::PlanningTask::Persona,
+            crate::domain::planning::PlanningTask::Interaction,
+            crate::domain::planning::PlanningTask::Events,
+            crate::domain::planning::PlanningTask::Metrics,
+            crate::domain::planning::PlanningTask::Characterizations,
+            crate::domain::planning::PlanningTask::Coupling,
+        ] {
+            if !self.input_windows.get(&task).is_some_and(|w| *w <= 1000) {
+                return Err(invalid("missing or invalid function input window"));
+            }
         }
         self.intervention.validate()?;
         let gate = &self.intervention.activity_coupling;
@@ -420,8 +441,10 @@ impl DramaConfig {
             || self.minutes_per_pressure <= 0.0
             || !self.probability_divisor.is_finite()
             || self.probability_divisor <= 0.0
-            || self.history_window == 0
-            || self.history_window > 1000
+            || self.actor_history_window == 0
+            || self.facet_history_window == 0
+            || self.actor_history_window > 1000
+            || self.facet_history_window > 1000
             || self.cast_weights.iter().map(|v| u64::from(*v)).sum::<u64>() == 0
         {
             return Err(invalid("invalid sampling configuration"));
@@ -1337,7 +1360,20 @@ mod tests {
             minute_cap: 30.0,
             minutes_per_pressure: 5.0,
             probability_divisor: 10.0,
-            history_window: 8,
+            actor_history_window: 8,
+            facet_history_window: 8,
+            input_windows: [
+                crate::domain::planning::PlanningTask::Background,
+                crate::domain::planning::PlanningTask::Persona,
+                crate::domain::planning::PlanningTask::Interaction,
+                crate::domain::planning::PlanningTask::Events,
+                crate::domain::planning::PlanningTask::Metrics,
+                crate::domain::planning::PlanningTask::Characterizations,
+                crate::domain::planning::PlanningTask::Coupling,
+            ]
+            .into_iter()
+            .map(|t| (t, 8))
+            .collect(),
             cast_weights: [1, 2, 1],
         };
         let assessment = InterventionAssessment {

@@ -299,7 +299,6 @@ mod tests {
     fn repair_instructions_preserve_only_failing_audits_in_order() {
         let pass = AuditResult {
             proposal_rejections: Vec::new(),
-            voice_style: None,
 
             requires_revision: false,
             review: "通过。".into(),
@@ -307,7 +306,6 @@ mod tests {
         };
         let first = AuditResult {
             proposal_rejections: Vec::new(),
-            voice_style: None,
 
             requires_revision: true,
             review: "修复连续性。".into(),
@@ -315,7 +313,6 @@ mod tests {
         };
         let second = AuditResult {
             proposal_rejections: Vec::new(),
-            voice_style: None,
 
             requires_revision: true,
             review: "降低触发频率。".into(),
@@ -374,7 +371,6 @@ mod tests {
         };
         let audit = AuditResult {
             proposal_rejections: Vec::new(),
-            voice_style: None,
 
             requires_revision: true,
             review: "补足拿回手机的动作，保留合照笑点。".into(),

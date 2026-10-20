@@ -164,12 +164,16 @@ impl InterventionState {
         self.record_misses(selections, eligibility, config);
         self.history
             .push(selections.iter().map(|s| s.actor.clone()).collect());
-        self.history
-            .drain(..self.history.len().saturating_sub(config.history_window));
+        self.history.drain(
+            ..self
+                .history
+                .len()
+                .saturating_sub(config.actor_history_window),
+        );
         for s in selections {
             let history = self.facet_history.entry(s.actor.clone()).or_default();
             history.push(s.facet.id.clone());
-            history.drain(..history.len().saturating_sub(config.history_window));
+            history.drain(..history.len().saturating_sub(config.facet_history_window));
         }
         let topology_allocation = direction.topology_allocation;
         self.assign(direction, eligibility, turn);

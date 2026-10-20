@@ -1,6 +1,8 @@
 //! Public turn lifecycle and the single gameplay commit boundary.
 use crate::repository::Repository;
+mod clients;
 mod planning;
+pub use clients::Clients;
 mod review;
 mod trace;
 use planning::{PlanningPipeline, PlanningPrompts};
@@ -22,14 +24,8 @@ use uuid::Uuid;
 use crate::components::planning::PlannedWorld;
 
 pub struct Orchestrator<W, C> {
-    planner: Option<Arc<dyn crate::inference::types::StructuredClient>>,
-    background_planner: Option<Arc<dyn crate::inference::types::StructuredClient>>,
-    drama_assessment: Option<Arc<dyn crate::inference::types::StructuredClient>>,
-    persona: Option<Arc<dyn crate::inference::types::StructuredClient>>,
-    event_designer: Option<Arc<dyn crate::inference::types::StructuredClient>>,
+    clients: Clients<W, C>,
     storage: Storage,
-    writer: W,
-    corrector: C,
     prompts: PromptConfig,
     drama: Option<crate::domain::drama::ValidatedDramaConfig>,
 }
@@ -37,8 +33,7 @@ pub struct Orchestrator<W, C> {
 impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     pub fn new(
         storage: Storage,
-        writer: W,
-        corrector: C,
+        mut clients: Clients<W, C>,
         mut prompts: PromptConfig,
     ) -> Result<Self> {
         let drama = prompts
@@ -53,84 +48,54 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 config.into_validated(&planner.characters)
             })
             .transpose()?;
+        for audit in &prompts.corrector.audits {
+            if !clients.audits.contains_key(&audit.name) {
+                return Err(Error::InvalidPromptConfig(format!(
+                    "missing client for audit {}",
+                    audit.name
+                )));
+            }
+        }
+        if prompts.corrector.balance.is_some() && clients.balance.is_none() {
+            return Err(Error::InvalidPromptConfig(
+                "enabled Balance requires its own client".into(),
+            ));
+        }
+        if prompts.corrector.voice_monitor.is_some() && clients.voice.is_none() {
+            return Err(Error::InvalidPromptConfig(
+                "enabled Voice requires its own client".into(),
+            ));
+        }
+        clients.planning = clients
+            .planning
+            .into_iter()
+            .map(|(task, client)| {
+                (
+                    task,
+                    crate::inference::ManagedClient::bind(client, storage.clone()),
+                )
+            })
+            .collect();
         Ok(Self {
-            planner: None,
-            background_planner: None,
-            drama_assessment: None,
-            persona: None,
-            event_designer: None,
+            clients,
             storage,
-            writer,
-            corrector,
             prompts,
             drama,
         })
     }
-
-    #[must_use]
-    pub fn with_planner(
-        mut self,
-        planner: Arc<dyn crate::inference::types::StructuredClient>,
-    ) -> Self {
-        self.planner = Some(crate::inference::ManagedClient::bind(
-            planner,
-            self.storage.clone(),
-        ));
-        self
-    }
-
-    /// Override background authorship while retaining the recognition client.
-    #[must_use]
-    pub fn with_background_planner(
-        mut self,
-        client: Arc<dyn crate::inference::types::StructuredClient>,
-    ) -> Self {
-        self.background_planner = Some(crate::inference::ManagedClient::bind(
-            client,
-            self.storage.clone(),
-        ));
-        self
-    }
-
-    /// Override persona and event recognition, including their repairs and caches.
-    #[must_use]
-    pub fn with_drama_assessment(
-        mut self,
-        client: Arc<dyn crate::inference::types::StructuredClient>,
-    ) -> Self {
-        self.drama_assessment = Some(crate::inference::ManagedClient::bind(
-            client,
-            self.storage.clone(),
-        ));
-        self
-    }
-
-    /// Override persona recognition, its repairs and prepared-cache identity only.
-    #[must_use]
-    pub fn with_persona(
-        mut self,
-        client: Arc<dyn crate::inference::types::StructuredClient>,
-    ) -> Self {
-        self.persona = Some(crate::inference::ManagedClient::bind(
-            client,
-            self.storage.clone(),
-        ));
-        self
-    }
-
     pub fn planner_enabled(&self) -> bool {
         self.prompts.planner.is_some()
     }
-
     #[must_use]
-    pub fn with_event_designer(
+    pub fn with_planning_client(
         mut self,
+        task: crate::components::planning::PlanningTask,
         client: Arc<dyn crate::inference::types::StructuredClient>,
     ) -> Self {
-        self.event_designer = Some(crate::inference::ManagedClient::bind(
-            client,
-            self.storage.clone(),
-        ));
+        self.clients.planning.insert(
+            task,
+            crate::inference::ManagedClient::bind(client, self.storage.clone()),
+        );
         self
     }
 
@@ -155,7 +120,11 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             self.repository()
                 .world_state(&initial_context.session)
                 .await?;
-            if self.planner.is_none() {
+            if !self
+                .clients
+                .planning
+                .contains_key(&crate::components::planning::PlanningTask::Interaction)
+            {
                 return Err(Error::InvalidPromptConfig(
                     "planner is enabled but no client is configured".into(),
                 ));
@@ -254,20 +223,16 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 planner: self.prompts.planner.as_ref(),
                 drama_designer: self.drama.as_ref(),
             },
-            planner: self.planner.as_deref(),
-            background_planner: self.background_planner.as_deref(),
-            drama_assessment: self.drama_assessment.as_deref(),
-            persona: self.persona.as_deref(),
-            event_designer: self.event_designer.as_deref(),
+            clients: &self.clients.planning,
         };
         let plan = Box::pin(planning.plan_world(context, input, &mut trace)).await?;
         let review = ReviewPipeline {
             storage: &self.storage,
-            writer: &self.writer,
-            corrector: &self.corrector,
+            clients: &self.clients,
             prompts: &self.prompts,
         };
         let review::Reviewed {
+            writer_model,
             draft: final_result,
             response: final_writer_response,
             balance_labels,
@@ -331,7 +296,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 result: final_result,
                 usage: trace.into_usage(),
                 attempt_id: attempt_id.to_owned(),
-                writer_model: self.writer.model_name().to_owned(),
+                writer_model,
                 // Persist visible model history, but not opaque reasoning state. Subsequent turns
                 // already receive the committed narrative and should reason afresh from it.
                 writer_response: final_writer_response.without_thought_signatures(),
@@ -360,29 +325,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     }
 
     fn inference_runtimes(&self) -> Vec<&crate::inference::Runtime> {
-        let mut runtimes = vec![];
-        if let Some(r) = self.writer.runtime() {
-            runtimes.push(r)
-        }
-        if let Some(r) = self.corrector.runtime() {
-            runtimes.push(r)
-        }
-        for c in [
-            &self.planner,
-            &self.background_planner,
-            &self.drama_assessment,
-            &self.persona,
-            &self.event_designer,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if let Some(r) = c.runtime() {
-                runtimes.push(r)
-            }
-        }
-        runtimes
+        self.clients.runtimes()
     }
+
     async fn notify_inference_attempt(&self, attempt: &str, committed: Option<&str>) {
         for r in self.inference_runtimes() {
             if let Err(e) = r.finish_attempt(attempt, committed).await {

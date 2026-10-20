@@ -2,13 +2,12 @@
 //! Voice handling and full/sliding history follow the selected audit configuration.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    components::review::client::{CodexAppServerClient, CorrectorClient},
+    components::review::client::CorrectorClient,
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
         narrative::TurnDraft,
         turns::{ContextDraft, TranscriptTurn},
     },
-    prompt_config::PromptConfig,
 };
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -30,30 +29,39 @@ struct Fixture {
 }
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
-    dotenvy::dotenv().ok();
     let mut args = std::env::args().skip(1);
     let dir = PathBuf::from(args.next().expect("artifact directory"));
-    let repeat: usize = args.next().map_or(1, |r| r.parse().unwrap());
+    let repeat: usize = args
+        .next()
+        .expect("explicit repeat count")
+        .parse()
+        .expect("repeat count");
     let names: Vec<String> = args.collect();
-    let prompts = PromptConfig::load(std::path::Path::new("prompts.toml"))?;
+    let runtime = nekos_tools::runtime_configuration()?;
+    nekos_tools::init_logging(&runtime)?;
+    let prompts = &runtime.prompts;
     let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
-    let client = CodexAppServerClient::new(
-        store,
-        std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
-        std::env::var("NEKOS_CORRECTOR_MODEL").unwrap_or_else(|_| "gpt-6.1-sol".into()),
-        std::env::var("NEKOS_CORRECTOR_REASONING_EFFORT").unwrap_or_else(|_| "medium".into()),
-    )?;
     // Select an audit explicitly; instruction and question variants are independent controls.
-    let audit_name = std::env::var("PROBE_AUDIT").unwrap_or_else(|_| "stable_character".into());
-    let base_instructions = variant_instructions(&prompts.corrector.instructions)?;
+    let audit_name =
+        std::env::var("PROBE_AUDIT").expect("PROBE_AUDIT must select the audited function");
     let audit = prompts
         .corrector
         .audits
         .iter()
         .find(|a| a.name == audit_name)
         .expect("production audit");
+    let base_instructions = variant_instructions(&audit.instructions)?;
+    let client = runtime
+        .audits
+        .get(&audit_name)
+        .ok_or_else(|| nekos::Error::InvalidPromptConfig("missing selected audit client".into()))?
+        .build_role(
+            &runtime.infrastructure,
+            &store,
+            nekos::config::ClientPurpose::Corrector,
+        )?;
     // Variant B: PROBE_APPEND names a file appended to the production question.
-    let variant = std::env::var("PROBE_VARIANT").unwrap_or_else(|_| "A".into());
+    let variant = std::env::var("PROBE_VARIANT").expect("PROBE_VARIANT must label the experiment");
     let append = std::env::var("PROBE_APPEND")
         .map_or_else(|_| Ok(String::new()), std::fs::read_to_string)?;
     let mut pending = FuturesUnordered::new();
@@ -78,12 +86,10 @@ async fn main() -> nekos::Result<()> {
         let state: nekos::domain::world::WorldState =
             nekos::domain::world::WorldState::decode(&fixture.state.to_string())?;
         let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
-        let mut variant_prompts = prompts.clone();
-        variant_prompts
-            .corrector
-            .instructions
-            .clone_from(&base_instructions);
+        let variant_prompts = prompts.clone();
+
         let mut variant_audit = audit.clone();
+        variant_audit.instructions.clone_from(&base_instructions);
         variant_audit.question.push_str(&append);
         for run in 1..=repeat {
             let out = dir.join(format!("run-{variant}-{name}-{run}.json"));

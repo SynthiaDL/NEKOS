@@ -6,43 +6,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanningTask {
-    Background,
-    Persona,
-    Interaction,
-    Events,
-    Metrics,
-    Characterizations,
-    Coupling,
-    Setups,
-    Opening,
-    Payoff,
-    OpeningReview,
-    OpeningRevision,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanningRole {
-    Background,
-    Persona,
-    Assessment,
-    Planner,
-    Designer,
-}
+pub use crate::domain::planning::PlanningTask;
 impl PlanningTask {
-    pub fn role(self) -> PlanningRole {
-        match self {
-            Self::Background => PlanningRole::Background,
-            Self::Persona | Self::Metrics | Self::Characterizations => PlanningRole::Persona,
-            Self::Events | Self::OpeningReview => PlanningRole::Assessment,
-            Self::Interaction => PlanningRole::Planner,
-            Self::Coupling
-            | Self::Setups
-            | Self::Opening
-            | Self::Payoff
-            | Self::OpeningRevision => PlanningRole::Designer,
-        }
-    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Background => "background_update",

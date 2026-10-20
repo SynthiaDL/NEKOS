@@ -1,6 +1,7 @@
 use super::support::{
     FakeCorrector, FakeWriter, database, draft, output, prompts, prompts_with_audit_count,
 };
+use crate::common::fixture_runtime;
 use nekos::{
     Error, Result,
     components::review::{
@@ -8,7 +9,6 @@ use nekos::{
         types::{AuditResult, VerificationResult},
     },
     inference::LogicalContext,
-    orchestrator::Orchestrator,
     repository::Repository,
 };
 use std::{
@@ -24,7 +24,7 @@ async fn passing_continuity_audit_overrides_writer_elapsed_time() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Ok(draft(99, "香草：很快就好。"))]),
         FakeCorrector::passing(1),
@@ -44,14 +44,13 @@ async fn every_configured_audit_is_executed_and_recorded() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector {
             audits: Arc::new(Mutex::new(VecDeque::from_iter((0..5).map(|_| {
                 Ok(AuditResult {
                     proposal_rejections: Vec::new(),
-                    voice_style: None,
                     requires_revision: false,
                     review: "通过。".into(),
                     elapsed_minutes: Some(1),
@@ -96,21 +95,18 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
             Err(Error::InvalidModelOutput("audit failed".into())),
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
-                voice_style: None,
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
             }),
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
-                voice_style: None,
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
             }),
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
-                voice_style: None,
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -118,7 +114,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
         ]))),
         verification: Arc::new(Mutex::new(VecDeque::new())),
     };
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         corrector,
@@ -143,7 +139,6 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     let pass = || {
         Ok(AuditResult {
             proposal_rejections: Vec::new(),
-            voice_style: None,
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -158,7 +153,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
         ]))),
         verification: Arc::new(Mutex::new(VecDeque::new())),
     };
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         corrector,
@@ -203,7 +198,6 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             }
             Ok(output(AuditResult {
                 proposal_rejections: Vec::new(),
-                voice_style: None,
                 requires_revision: false,
                 review: "pass".into(),
                 elapsed_minutes: Some(1),
@@ -226,7 +220,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         .await
         .unwrap();
     let release = Arc::new(tokio::sync::Notify::new());
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         Gated {

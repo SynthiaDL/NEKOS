@@ -2,6 +2,8 @@
 
 NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模型调用与持久存储提供稳定的通用契约，使新增业务任务通常无需修改每个 backend 或数据库实现。
 
+本文描述当前实现。后续扩展、契约调整及例外处理遵守 [开发规则](development.md)；具体文件布局与阶段数量可以随需求演进。
+
 ## 职责与依赖
 
 | 部分 | 当前实现 | 职责 |
@@ -10,11 +12,11 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 | 业务部件 | [components/](../src/components/) 与 [domain/](../src/domain/) | 输入选择、prompt/schema、结果解释、领域不变量和单项能力的执行 |
 | 模型调用 | [inference/](../src/inference/) | 通用结构化请求、provider 协议、原生响应、会话与缓存 |
 | 持久化 | [storage/](../src/storage/) 与 [contracts/persistence.rs](../src/contracts/persistence.rs) | 提交、分支、版本化不透明文档、诊断、准备结果及后端状态 |
-| 命令行 | [cli/](../src/cli/) | 参数解析和校验、客户端装配、REPL 与结果展示 |
+| 命令行 | [cli/](../src/cli/) | 参数入口、客户端装配、REPL 与结果展示；通用配置解析在 `config/` |
 
 [repository/](../src/repository/) 将领域对象编码为存储文档，提供世界状态、正文、标签和场景操作。它依赖中立存储，不含 SQL 或 provider 协议；`Storage` 不附带业务便捷方法。`contracts/` 只保存共享的持久化和 usage 契约。
 
-运行时装配指把用户配置转换成客户端和角色分配，再构造 `Orchestrator`。它是 CLI 的启动工作；一个任务使用哪个已配置角色，由 workflow 的显式任务映射决定。
+运行时装配指把用户配置转换成客户端和角色分配，再构造 `Orchestrator`。它是 CLI 的启动工作；每项功能的配置在 `runtime.toml` 明确声明，workflow 使用按功能建立的客户端绑定。
 
 ## 控制流归属
 
@@ -25,7 +27,7 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 ## 一轮执行
 
 1. `plan_world` 组织背景、人物、互动、事件和指标识别；并发结果保留各自诊断，完成后原子组装到临时状态。角色化判断在选角后按实际候选收窄。仅在需要时执行 opening、setups 或 payoff 创作。
-2. `generate_reviewed` 生成 draft，并发运行配置的审校，按配置执行 Balance，最多进行三轮 Writer 返修。每次返修后的 verification 和 continuity 并发执行；两者必须通过，continuity 提供最终经过时间。
+2. `generate_reviewed` 生成 draft，并发运行配置的审校，按配置并行执行 Balance 与独立 Voice 识别，按显式预算进行 Writer 返修。每次返修后的 verification 和 continuity 并发执行；两者必须通过，continuity 提供最终经过时间。
 3. 外层 attempt 生命周期一次提交终稿、世界文档、usage 和请求身份。生成、审校或提交失败不推进 gameplay head；已记录诊断和准备结果可保留。
 
 [review/](../src/orchestrator/review/) 分为 draft、audit、revision 和 verification 阶段；业务操作在 [components/review/](../src/components/review/)。`ReviewTurn` 固定所选已提交上下文，`ReviewFeedback` 保存临时 proposal 调整，`RevisionState` 保留候选和验证反馈，到调用模型时才渲染文本。
@@ -36,11 +38,13 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 影响行为的意义必须由类型或字段表达，字符串只承载内容、标识和展示名称。
 
-- `PlanningTask` 选择能力与结果契约，`PlanningRole` 选择配置角色。lane 用于历史隔离及诊断，不能用来猜 schema 或任务种类。
-- `AuditTask` 在配置边界显式解码。审校名称只是唯一标签；continuity 的权威来自任务类型，不来自名称、列表位置或 prompt 内容。配置要求恰好一项 continuity；启用 voice monitor 时也要求一项 character 审校。
+- `PlanningTask` 选择能力与结果契约，也用于查找其明确配置的客户端。lane 用于历史隔离及诊断，不能用来猜 schema 或任务种类。
+- `AuditTask` 在配置边界显式解码。审校名称只是唯一标签；continuity 的权威来自任务类型，不来自名称、列表位置或 prompt 内容。配置要求恰好一项 continuity。
 - `RecognitionResult` 有独立 Persona、Interaction、Events、Metrics、Characterizations 和 Coupling 变体。组装拒绝重复及缺失的必要部件，在克隆状态上原子应用，不通过拼接 JSON 字段隐式继承默认值。
 - `PlanningRequest` 在渲染前声明所选已提交回合序号，再绑定到固定上下文的 turn ID。缺失或重复选择应报错，workflow 不扫描 prompt JSON 猜历史权限。
 - 领域判断保留结构化数据，调用边界再渲染。不要通过搜索修复说明、lane 名称或诊断 trace 恢复业务状态。JSON 适合协议、存储和诊断边界，内部决策优先使用类型。
+
+模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
 
 审查中发现字符串判断时，先查它是否在代替缺失契约。不要机械地把所有文字改成 enum；对真正影响行为的语义建立契约。测试应能独立改变标签、顺序和 lane 而不改变业务含义。
 
@@ -60,6 +64,6 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 新增能力本身不要求给每个 backend 加方法，或给 SQLite 增加领域字段。新增模型协议或改变事务语义才涉及这两层自己的扩展。共享抽象应从真实重复中提取；当前不引入预设 workflow 图或插件注册表。
 
-当前配置与世界版本为 16。旧版本拒绝；已知 v16 存储形状的规范化集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
+当前 runtime 配置为 v1、prompt 配置为 v17，世界版本仍为 v16。旧配置形状拒绝；已知 v16 存储形状的规范化集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
 
 验证入口：[组件边界](../tests/component_boundaries.rs)、[通用结构化调用](../tests/structured_calls.rs)、[推理](../tests/inference.rs)、[运行时](../tests/runtime.rs)、[存储文档迁移](../tests/document_migration.rs)。离线测试验证接线与不变量，不证明模型输出的文学质量。

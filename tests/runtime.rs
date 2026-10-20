@@ -5,6 +5,7 @@ mod audits;
 mod balance;
 #[path = "runtime/commit.rs"]
 mod commit;
+mod common;
 #[path = "runtime/creative.rs"]
 mod creative;
 #[path = "runtime/drama.rs"]

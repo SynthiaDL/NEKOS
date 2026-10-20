@@ -1,7 +1,7 @@
 //! Isolated designer probe: default is request export, not a paid call.
 use clap::{Parser, ValueEnum};
-use nekos::{Result, inference::types::StructuredClient};
-use std::{path::PathBuf, sync::Arc};
+use nekos::Result;
+use std::path::PathBuf;
 #[derive(Clone, Copy, ValueEnum)]
 enum Backend {
     Antigravity,
@@ -21,16 +21,14 @@ struct Args {
     input: PathBuf,
     #[arg(long)]
     output: PathBuf,
-    #[arg(long, default_value = "prompts.toml")]
+    #[arg(long)]
     config: PathBuf,
-    #[arg(long, value_enum, default_value = "antigravity")]
-    backend: Backend,
-    #[arg(long, default_value = "gemini-3.8-flash-low")]
-    model: String,
-    #[arg(long, default_value = "low")]
-    effort: String,
-    #[arg(long, default_value = "agy")]
-    antigravity_bin: String,
+    #[arg(long, value_enum)]
+    backend: Option<Backend>,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long)]
+    effort: Option<String>,
     /// Explicit model-call opt-in (uses API or account quota); never commits gameplay.
     #[arg(long)]
     call: bool,
@@ -55,37 +53,43 @@ async fn main() -> Result<()> {
     let input: serde_json::Value = serde_json::from_str(&request.input.text())?;
     let mut artifact = serde_json::json!({"instructions":request.instructions,"input":input,"schema":request.schema,"called":false});
     if args.call {
-        dotenvy::dotenv().ok();
-        let client: Arc<dyn StructuredClient> = match args.backend {
-            Backend::Antigravity => Arc::new(
-                nekos::inference::backends::antigravity::AntigravityTransport::new(
-                    args.antigravity_bin,
-                    args.model,
-                    args.effort,
-                )?,
-            ),
-            Backend::Gemini => {
-                let key = std::env::var("GEMINI_API_KEY").map_err(|_| {
-                    nekos::Error::InvalidPromptConfig(
-                        "GEMINI_API_KEY required only with --call --backend gemini".into(),
-                    )
-                })?;
-                let base = std::env::var("NEKOS_GEMINI_API_BASE")
-                    .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into());
-                Arc::new(
-                    nekos::inference::backends::http::GeminiClient::new_with_network(
-                        key,
-                        &base,
-                        &args.model,
-                        1,
-                        None,
-                        None,
-                    )?,
-                )
+        let runtime = nekos_tools::runtime_configuration()?;
+        nekos_tools::init_logging(&runtime)?;
+        let task = match phase {
+            nekos::components::planning::designer::DesignerPhase::Opening => {
+                nekos::components::planning::PlanningTask::Opening
+            }
+            nekos::components::planning::designer::DesignerPhase::Setups => {
+                nekos::components::planning::PlanningTask::Setups
+            }
+            nekos::components::planning::designer::DesignerPhase::Payoff => {
+                nekos::components::planning::PlanningTask::Payoff
             }
         };
+        let mut client_config = runtime
+            .planning
+            .get(&task)
+            .ok_or_else(|| {
+                nekos::Error::InvalidPromptConfig(
+                    "missing selected creative function configuration".into(),
+                )
+            })?
+            .clone();
+        if let Some(backend) = args.backend {
+            client_config.backend = match backend {
+                Backend::Antigravity => nekos::config::BackendConfig::Antigravity,
+                Backend::Gemini => nekos::config::BackendConfig::Gemini,
+            };
+        }
+        if let Some(model) = args.model {
+            client_config.model = model;
+        }
+        if let Some(effort) = args.effort {
+            client_config.reasoning_effort = effort;
+        }
+        let client = client_config.build_structured(&runtime.infrastructure, None)?;
         let result = tokio::time::timeout(
-            std::time::Duration::from_secs(config.event_designer.timeout_seconds),
+            std::time::Duration::from_secs(phase.settings(&config.event_designer).timeout_seconds),
             client.complete(&request),
         )
         .await

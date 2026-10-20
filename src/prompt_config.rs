@@ -1,23 +1,33 @@
-use std::path::{Path, PathBuf};
-
+//! Function-owned prompt loading; every source is explicitly declared by that function.
+use crate::{
+    Error, Result,
+    components::{planning::PlanningTask, review::client::AuditTask},
+};
 use serde::Deserialize;
-
-use crate::{Error, Result};
-
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+pub type PlanningInstructions = BTreeMap<PlanningTask, String>;
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowConfig {
+    pub max_revision_rounds: usize,
+}
 #[derive(Debug, Clone)]
 pub struct PromptConfig {
+    pub workflow: WorkflowConfig,
     pub drama_designer: Option<crate::domain::drama::DramaConfig>,
     pub planner: Option<PlannerPrompt>,
     pub writer: WriterPrompt,
+    pub revision: WriterPrompt,
     pub corrector: CorrectorPrompt,
 }
-
 #[derive(Debug, Clone)]
 pub struct PlannerPrompt {
-    pub instructions: String,
+    pub instructions: PlanningInstructions,
     pub characters: Vec<String>,
 }
-
 #[derive(Debug, Clone)]
 pub struct WriterPrompt {
     pub instructions: String,
@@ -25,449 +35,507 @@ pub struct WriterPrompt {
     pub options_enabled: bool,
     pub thinking_enabled: bool,
     pub revision_thought_signatures: bool,
-    /// Appended to every draft and revision input; rules here act on the current turn.
     pub turn_reminder: Option<String>,
 }
-
 #[derive(Debug, Clone)]
 pub struct CorrectorPrompt {
-    pub instructions: String,
+    pub voice_recognition: VoicePrompt,
+    /// Instructions and input window owned only by Balance recognition.
+    pub balance_instructions: String,
+    pub balance_history_window: usize,
     pub voice_monitor: Option<crate::domain::voice_monitor::Config>,
-    /// Shared-category suppression and relation recognition (docs/voice-stance-balance.md).
     pub balance: Option<crate::domain::balance::Config>,
     pub audits: Vec<AuditPrompt>,
-    pub sliding_window_turns: usize,
     pub verification: String,
+    pub verification_instructions: String,
+    pub verification_window: usize,
+    pub verification_full_context: bool,
+    pub revision_continuity: AuditPrompt,
 }
-
+#[derive(Debug, Clone)]
+pub struct VoicePrompt {
+    pub instructions: String,
+    pub question: String,
+}
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AuditPrompt {
     pub name: String,
-    pub task: crate::components::review::client::AuditTask,
+    pub task: AuditTask,
+    pub instructions: String,
     pub question: String,
-    #[serde(default)]
     pub full_context: bool,
+    pub history_window: usize,
 }
 impl CorrectorPrompt {
     pub fn continuity(&self) -> Result<&AuditPrompt> {
-        let mut matching = self
+        let mut tasks = self
             .audits
             .iter()
-            .filter(|p| p.task == crate::components::review::client::AuditTask::Continuity);
-        let prompt = matching
+            .filter(|p| p.task == AuditTask::Continuity);
+        let task = tasks
             .next()
             .ok_or_else(|| Error::InvalidPromptConfig("missing continuity audit task".into()))?;
-        if matching.next().is_some() {
+        if tasks.next().is_some() {
             return Err(Error::InvalidPromptConfig(
                 "duplicate continuity audit task".into(),
             ));
         }
-        Ok(prompt)
+        Ok(task)
     }
 }
-
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawPromptConfig {
-    drama_designer: Option<RawDrama>,
+    workflow: WorkflowConfig,
     version: u32,
-    shared_instructions_file: PathBuf,
-    writer: RawWriterPrompt,
-    corrector: RawCorrectorPrompt,
-    planner: Option<RawPlannerPrompt>,
+    planner: RawPlanner,
+    drama_designer: RawDrama,
+    writer: RawWriter,
+    revision: RawRevision,
+    corrector: RawCorrector,
 }
-
-#[derive(Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlanner {
+    enabled: bool,
+    characters: Vec<String>,
+    instructions_files: BTreeMap<PlanningTask, Vec<PathBuf>>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWriter {
+    instructions_files: Vec<PathBuf>,
+    options_enabled: bool,
+    thinking_enabled: bool,
+    revision_thought_signatures: bool,
+    turn_reminder_file: String,
+    expression_styles: RawExpression,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawExpression {
+    enabled: bool,
+    shared_catalog_file: PathBuf,
+    character_catalog_files: Vec<PathBuf>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAudit {
+    name: String,
+    task: AuditTask,
+    instructions_files: Vec<PathBuf>,
+    question_file: PathBuf,
+    history_window: HistoryWindow,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawInput {
+    instructions_files: Vec<PathBuf>,
+    history_window: usize,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVerification {
+    instructions_files: Vec<PathBuf>,
+    question_file: PathBuf,
+    history_window: HistoryWindow,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCorrector {
+    voice_recognition: RawVoice,
+    voice_monitor: crate::domain::voice_monitor::Config,
+    balance: crate::domain::balance::RawConfig,
+    balance_recognition: RawInput,
+    audits: Vec<RawAudit>,
+    verification: RawVerification,
+    revision_continuity: RawAudit,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawDrama {
-    event_designer: crate::domain::drama::events::DesignerConfig,
-    event_instructions_file: Option<PathBuf>,
-    opening_review_instructions_file: Option<PathBuf>,
-    opening_revision_instructions_file: Option<PathBuf>,
-    coupling_instructions_file: Option<PathBuf>,
-    intervention: Option<crate::domain::drama::InterventionConfig>,
     enabled: bool,
     catalog_file: PathBuf,
-    characterization_catalog_file: Option<PathBuf>,
     characterizations_enabled: bool,
+    characterization_catalog_file: PathBuf,
+
+    event_designer: RawDesigner,
+    intervention: RawIntervention,
     turn_pressure: f64,
     minute_cap: f64,
     minutes_per_pressure: f64,
-    probability_divisor: Option<f64>,
-    history_window: usize,
+    probability_divisor: f64,
+    actor_history_window: usize,
+    facet_history_window: usize,
+    input_windows: BTreeMap<PlanningTask, usize>,
     cast_weights: [u32; 3],
 }
-
-impl Default for RawDrama {
-    fn default() -> Self {
-        Self {
-            event_designer: crate::domain::drama::events::DesignerConfig::default(),
-            event_instructions_file: None,
-            opening_review_instructions_file: None,
-            opening_revision_instructions_file: None,
-            coupling_instructions_file: None,
-            intervention: None,
-            enabled: true,
-            catalog_file: PathBuf::new(),
-            characterization_catalog_file: None,
-            characterizations_enabled: false,
-            turn_pressure: 1.0,
-            minute_cap: 30.0,
-            minutes_per_pressure: 5.0,
-            probability_divisor: None,
-            history_window: 8,
-            cast_weights: [1, 2, 1],
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawPlannerPrompt {
-    #[serde(default = "default_true")]
-    enabled: bool,
-    instructions_file: PathBuf,
-    characters: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawWriterPrompt {
-    instructions_file: PathBuf,
-    expression_styles: Option<RawExpressionStyles>,
-    #[serde(default)]
-    options_enabled: bool,
-    #[serde(default = "default_true")]
-    thinking_enabled: bool,
-    #[serde(default = "default_true")]
-    revision_thought_signatures: bool,
-    turn_reminder_file: Option<PathBuf>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawExpressionStyles {
-    #[serde(default = "default_true")]
-    enabled: bool,
-    shared_catalog_file: PathBuf,
-    #[serde(default)]
-    character_catalog_files: Vec<PathBuf>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawCorrectorPrompt {
-    instructions_file: PathBuf,
-    voice_monitor: Option<crate::domain::voice_monitor::Config>,
-    balance: Option<crate::domain::balance::RawConfig>,
-    audits: Vec<AuditPrompt>,
-    #[serde(default = "default_sliding_window_turns")]
-    sliding_window_turns: usize,
-    verification: String,
-}
-
-const fn default_sliding_window_turns() -> usize {
-    5
-}
-const fn default_true() -> bool {
-    true
-}
-
-impl PromptConfig {
-    #[allow(clippy::too_many_lines)]
-    pub fn load(path: &Path) -> Result<Self> {
-        let source = std::fs::read_to_string(path)?;
-        let raw: RawPromptConfig = toml::from_str(&source)?;
-        if raw.version != 16 {
-            return Err(Error::InvalidPromptConfig(format!(
-                "unsupported version {}; only v16 is supported",
-                raw.version
-            )));
-        }
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
-        let shared = read_prompt(base, &raw.shared_instructions_file)?;
-        let writer = WriterPrompt {
-            instructions: combine(&shared, &read_prompt(base, &raw.writer.instructions_file)?),
-            expression_styles: raw
-                .writer
-                .expression_styles
-                .filter(|s| s.enabled)
-                .map(|s| {
-                    crate::domain::expression::ExpressionConfig::load(
-                        &base.join(s.shared_catalog_file),
-                        &s.character_catalog_files
-                            .into_iter()
-                            .map(|p| base.join(p))
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .transpose()?,
-            options_enabled: raw.writer.options_enabled,
-            thinking_enabled: raw.writer.thinking_enabled,
-            revision_thought_signatures: raw.writer.revision_thought_signatures,
-            turn_reminder: raw
-                .writer
-                .turn_reminder_file
-                .map(|path| read_prompt(base, &path))
-                .transpose()?,
-        };
-        let mut corrector = CorrectorPrompt {
-            voice_monitor: raw.corrector.voice_monitor.filter(|c| c.enabled),
-            balance: raw
-                .corrector
-                .balance
-                .map(|b| crate::domain::balance::Config::load(base, &b))
-                .transpose()?
-                .flatten(),
-            instructions: combine(
-                &shared,
-                &read_prompt(base, &raw.corrector.instructions_file)?,
-            ),
-            audits: raw.corrector.audits,
-            sliding_window_turns: raw.corrector.sliding_window_turns,
-            verification: raw.corrector.verification,
-        };
-        let planner = raw
-            .planner
-            .filter(|p| p.enabled)
-            .map(|p| {
-                let unique: std::collections::BTreeSet<_> = p.characters.iter().collect();
-                if unique.is_empty()
-                    || unique.len() != p.characters.len()
-                    || unique.iter().any(|c| c.trim().is_empty())
-                {
-                    return Err(Error::InvalidPromptConfig(
-                        "planner.characters requires unique nonempty names".into(),
-                    ));
-                }
-                Ok(PlannerPrompt {
-                    instructions: combine(&shared, &read_prompt(base, &p.instructions_file)?),
-                    characters: p.characters,
-                })
-            })
-            .transpose()?;
-        let drama_designer = raw
-            .drama_designer
-            .map(|d| -> Result<_> {
-                let planner = planner.as_ref().ok_or_else(|| {
-                    Error::InvalidPromptConfig("drama_designer requires planner".into())
-                })?;
-                let mut intervention = d.intervention.unwrap_or_default();
-                if let Some(path) = &d.coupling_instructions_file {
-                    intervention.activity_coupling.instructions = read_prompt(base, path)?;
-                }
-                let config = crate::domain::drama::DramaConfig {
-                    characterizations: crate::domain::characterization::Config {
-                        enabled: d.characterizations_enabled,
-                        candidates: match &d.characterization_catalog_file {
-                            Some(path) => serde_json::from_str(&read_prompt(base, path)?)?,
-                            None if d.characterizations_enabled => return Err(Error::InvalidPromptConfig("enabled characterizations require characterization_catalog_file".into())),
-                            None => vec![],
-                        },
-                    },
-                    event_designer: crate::domain::drama::events::DesignerConfig {
-                        opening_review_instructions: combine(
-                            &shared,
-                            &match &d.opening_review_instructions_file {
-                                Some(path) => read_prompt(base, path)?,
-                                None => d.event_designer.opening_review_instructions.clone(),
-                            },
-                        ),
-                        opening_revision_instructions: match &d.opening_revision_instructions_file {
-                            Some(path) => read_prompt(base, path)?,
-                            None => d.event_designer.opening_revision_instructions.clone(),
-                        },
-                        instructions: combine(
-                            &shared,
-                            &match &d.event_instructions_file {
-                                Some(path) => read_prompt(base, path)?,
-                                None => d.event_designer.instructions.clone(),
-                            },
-                        ),
-                        ..d.event_designer
-                    },
-                    intervention,
-                    enabled: d.enabled,
-                    facets: serde_json::from_str(&read_prompt(base, &d.catalog_file)?)?,
-                    turn_pressure: d.turn_pressure,
-                    minute_cap: d.minute_cap,
-                    minutes_per_pressure: d.minutes_per_pressure,
-                    probability_divisor: d.probability_divisor.unwrap_or(12.0),
-                    history_window: d.history_window,
-                    cast_weights: d.cast_weights,
-                };
-                config.validate(&planner.characters)?;
-                Ok(config)
-            })
-            .transpose()?;
-        if planner.is_some() && drama_designer.is_none() {
-            return Err(Error::InvalidPromptConfig(
-                "v16 planner requires drama_designer (use enabled=false to disable drama)".into(),
-            ));
-        }
-        if let (Some(styles), Some(planner)) = (&writer.expression_styles, &planner) {
-            styles.validate_actors(&planner.characters)?;
-        }
-        if writer.expression_styles.is_some() {
-            corrector.instructions.push_str("\n\n表达签只是 Writer 的局部表达提示，不是世界事实、出场配额、情绪触发或人设响应义务。合理未使用表达签不要求返修；相容的短句、重复、幽默等表达变化不因不同于近期写法而自动视为 OOC。仍按完整人设、当前实际刺激、事实与玩家边界审校，不为兑现签恢复被 omit 的人物或创造表达落点。");
-        }
-        if drama_designer.is_some() {
-            corrector.instructions.push_str("\n\nDrama 组合只是假设性的创作方向，不是世界事实、玩家承诺或人设响应义务。不为兑现侧面而创造事故、强迫误解、恢复被修掉的失真或补写未选人物的戏份。只按实际正文、历史和完整人设审校。Writer 合理改变自主活动时，以实际终稿为准，不因缺少后台抽签否认已发生的行动。");
-            corrector.instructions.push_str("\n事件 opening、optional_setups、payoff_opening 均为创作提议，不是已经发生的事实。伏笔的 future_direction 不是保证发生的结果。正文未落实或因真实冲突放弃这些提议时，不要求恢复；方向槽位退出不取消已发生事件、愿望或承诺。只有终稿证据支持的事件和已建立细节才用于事实连续性核查。");
-        }
-        corrector
-            .instructions
-            .push_str(crate::components::review::inputs::INSTRUCTIONS);
-        let config = Self {
-            drama_designer,
-            planner,
-            writer,
-            corrector,
-        };
-        config.validate()?;
-        Ok(config)
-    }
-
-    fn validate(&self) -> Result<()> {
-        if let Some(config) = &self.corrector.voice_monitor {
-            config.validate()?;
-        }
-        require("writer.instructions", &self.writer.instructions)?;
-        require("corrector.instructions", &self.corrector.instructions)?;
-        require("corrector.verification", &self.corrector.verification)?;
-        let mut names = std::collections::BTreeSet::new();
-        if self.corrector.audits.iter().any(|a| !names.insert(&a.name)) {
-            return Err(Error::InvalidPromptConfig("duplicate audit name".into()));
-        }
-        self.corrector.continuity()?;
-        if self.corrector.voice_monitor.is_some()
-            && self
-                .corrector
-                .audits
-                .iter()
-                .filter(|a| a.task == crate::components::review::client::AuditTask::Character)
-                .count()
-                != 1
-        {
-            return Err(Error::InvalidPromptConfig(
-                "voice monitor requires exactly one character audit task".into(),
-            ));
-        }
-        if self.corrector.sliding_window_turns == 0 {
-            return Err(Error::InvalidPromptConfig(
-                "corrector.sliding_window_turns must be greater than zero".into(),
-            ));
-        }
-        for audit in &self.corrector.audits {
-            require("corrector.audit.name", &audit.name)?;
-            require("corrector.audit.question", &audit.question)?;
-        }
-        Ok(())
-    }
-}
-
-fn read_prompt(base: &Path, path: &Path) -> Result<String> {
-    let resolved = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        base.join(path)
-    };
-    std::fs::read_to_string(&resolved).map_err(|error| {
-        Error::InvalidPromptConfig(format!("cannot read {}: {error}", resolved.display()))
+fn read(base: &Path, path: &Path) -> Result<String> {
+    std::fs::read_to_string(base.join(path)).map_err(|e| {
+        Error::InvalidPromptConfig(format!("cannot read {}: {e}", base.join(path).display()))
     })
 }
-
-fn require(name: &str, value: &str) -> Result<()> {
-    if value.trim().is_empty() {
-        Err(Error::InvalidPromptConfig(format!(
-            "{name} must not be empty"
-        )))
-    } else {
+fn instructions(base: &Path, paths: &[PathBuf]) -> Result<String> {
+    if paths.is_empty() {
+        return Err(Error::InvalidPromptConfig(
+            "instructions_files must not be empty".into(),
+        ));
+    }
+    Ok(paths
+        .iter()
+        .map(|p| read(base, p))
+        .collect::<Result<Vec<_>>>()?
+        .join("\n\n"))
+}
+fn writer(base: &Path, r: RawWriter) -> Result<WriterPrompt> {
+    Ok(WriterPrompt {
+        instructions: instructions(base, &r.instructions_files)?,
+        options_enabled: r.options_enabled,
+        thinking_enabled: r.thinking_enabled,
+        revision_thought_signatures: r.revision_thought_signatures,
+        turn_reminder: if r.turn_reminder_file == "none" {
+            None
+        } else {
+            Some(read(base, Path::new(&r.turn_reminder_file))?)
+        },
+        expression_styles: if r.expression_styles.enabled {
+            Some(crate::domain::expression::ExpressionConfig::load(
+                &base.join(r.expression_styles.shared_catalog_file),
+                &r.expression_styles
+                    .character_catalog_files
+                    .into_iter()
+                    .map(|p| base.join(p))
+                    .collect::<Vec<_>>(),
+            )?)
+        } else {
+            None
+        },
+    })
+}
+fn audit(base: &Path, r: RawAudit) -> Result<AuditPrompt> {
+    Ok(AuditPrompt {
+        name: r.name,
+        task: r.task,
+        instructions: instructions(base, &r.instructions_files)?,
+        question: read(base, &r.question_file)?,
+        full_context: r.history_window.resolve()?.0,
+        history_window: r.history_window.resolve()?.1,
+    })
+}
+impl PromptConfig {
+    pub fn load(path: &Path) -> Result<Self> {
+        Self::parse(
+            &std::fs::read_to_string(path)?,
+            path.parent().unwrap_or_else(|| Path::new(".")),
+        )
+    }
+    pub fn parse(source: &str, base: &Path) -> Result<Self> {
+        let r: RawPromptConfig = toml::from_str(source)?;
+        if r.version != 17 {
+            return Err(Error::InvalidPromptConfig(format!(
+                "unsupported prompt config version {}; only v17 is supported",
+                r.version
+            )));
+        }
+        let planner = if r.planner.enabled {
+            let unique: std::collections::BTreeSet<_> = r.planner.characters.iter().collect();
+            if unique.is_empty()
+                || unique.len() != r.planner.characters.len()
+                || unique.iter().any(|c| c.trim().is_empty())
+            {
+                return Err(Error::InvalidPromptConfig(
+                    "planner.characters requires unique nonempty names".into(),
+                ));
+            }
+            let mut loaded = BTreeMap::new();
+            for task in [
+                PlanningTask::Background,
+                PlanningTask::Persona,
+                PlanningTask::Interaction,
+                PlanningTask::Events,
+                PlanningTask::Metrics,
+                PlanningTask::Characterizations,
+            ] {
+                let files = r.planner.instructions_files.get(&task).ok_or_else(|| {
+                    Error::InvalidPromptConfig(format!("missing instructions for {task:?}"))
+                })?;
+                loaded.insert(task, instructions(base, files)?);
+            }
+            Some(PlannerPrompt {
+                instructions: loaded,
+                characters: r.planner.characters,
+            })
+        } else {
+            None
+        };
+        let config = drama(base, r.drama_designer)?;
+        if let Some(p) = &planner {
+            config.validate(&p.characters)?;
+        } else if config.enabled {
+            return Err(Error::InvalidPromptConfig(
+                "enabled drama requires planner".into(),
+            ));
+        }
+        let c = r.corrector;
+        let loaded = Self {
+            workflow: r.workflow,
+            writer: writer(base, r.writer)?,
+            revision: revision(base, &r.revision)?,
+            planner,
+            drama_designer: if config.enabled || r.planner.enabled {
+                Some(config)
+            } else {
+                None
+            },
+            corrector: CorrectorPrompt {
+                voice_recognition: VoicePrompt {
+                    instructions: instructions(base, &c.voice_recognition.instructions_files)?,
+                    question: read(base, &c.voice_recognition.question_file)?,
+                },
+                balance_instructions: instructions(
+                    base,
+                    &c.balance_recognition.instructions_files,
+                )?,
+                balance_history_window: c.balance_recognition.history_window,
+                voice_monitor: if c.voice_monitor.enabled {
+                    Some(c.voice_monitor)
+                } else {
+                    None
+                },
+                balance: crate::domain::balance::Config::load(base, &c.balance)?,
+                audits: c
+                    .audits
+                    .into_iter()
+                    .map(|a| audit(base, a))
+                    .collect::<Result<_>>()?,
+                verification: read(base, &c.verification.question_file)?,
+                verification_instructions: instructions(base, &c.verification.instructions_files)?,
+                verification_window: c.verification.history_window.resolve()?.1,
+                verification_full_context: c.verification.history_window.resolve()?.0,
+                revision_continuity: audit(base, c.revision_continuity)?,
+            },
+        };
+        loaded.validate()?;
+        Ok(loaded)
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.workflow.max_revision_rounds == 0 || self.workflow.max_revision_rounds > 10 {
+            return Err(Error::InvalidPromptConfig(
+                "max_revision_rounds must be in 1..10".into(),
+            ));
+        }
+        self.corrector.continuity()?;
+        let mut names = std::collections::BTreeSet::new();
+        for a in self
+            .corrector
+            .audits
+            .iter()
+            .chain([&self.corrector.revision_continuity])
+        {
+            if a.name.trim().is_empty()
+                || a.instructions.trim().is_empty()
+                || a.question.trim().is_empty()
+                || (!a.full_context && a.history_window == 0)
+            {
+                return Err(Error::InvalidPromptConfig(
+                    "audit requires instructions, question, name and positive history_window"
+                        .into(),
+                ));
+            }
+        }
+        for a in &self.corrector.audits {
+            if !names.insert(&a.name) {
+                return Err(Error::InvalidPromptConfig("duplicate audit name".into()));
+            }
+        }
+        if self.corrector.revision_continuity.task != AuditTask::Continuity {
+            return Err(Error::InvalidPromptConfig(
+                "revision continuity must declare continuity task".into(),
+            ));
+        }
+        if let Some(v) = &self.corrector.voice_monitor {
+            v.validate()?;
+        }
+        for w in [&self.writer, &self.revision] {
+            if w.instructions.trim().is_empty() {
+                return Err(Error::InvalidPromptConfig(
+                    "writer instructions must not be empty".into(),
+                ));
+            }
+            if let (Some(styles), Some(p)) = (&w.expression_styles, &self.planner) {
+                styles.validate_actors(&p.characters)?;
+            }
+        }
+        if self.corrector.balance_instructions.trim().is_empty()
+            || self.corrector.verification_instructions.trim().is_empty()
+            || self.corrector.verification.trim().is_empty()
+            || self.corrector.balance_history_window == 0
+            || (!self.corrector.verification_full_context
+                && self.corrector.verification_window == 0)
+        {
+            return Err(Error::InvalidPromptConfig(
+                "review functions require instructions and positive windows".into(),
+            ));
+        }
         Ok(())
     }
 }
-
-fn combine(shared: &str, role_specific: &str) -> String {
-    format!("{}\n\n{}", shared.trim_end(), role_specific.trim_start())
-}
-
 pub fn render_player_character(instructions: &str, player_character: &str) -> String {
     instructions.replace("{{PLAYER_CHARACTER}}", player_character.trim())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn shared_character_guide_reaches_every_role() {
-        let config = PromptConfig::load(Path::new("prompts.toml")).unwrap();
-        assert_eq!(config.corrector.audits.len(), 6);
-        assert!(config.writer.expression_styles.is_none());
-        let voice = config.corrector.voice_monitor.as_ref().unwrap();
-        assert_eq!(voice.window, 8);
-        assert!((voice.rejection_step - 0.25).abs() < f64::EPSILON);
-        assert!(
-            config
-                .planner
-                .as_ref()
-                .unwrap()
-                .instructions
-                .contains("Appraisal priors")
-        );
-        assert!(config.writer.instructions.contains("Appraisal priors"));
-        assert!(config.corrector.instructions.contains("Appraisal priors"));
-    }
-    #[test]
-    fn decoded_tasks_survive_prompt_reordering_and_duplicates_are_rejected() {
-        let mut config = PromptConfig::load(Path::new("prompts.toml")).unwrap();
-        config.corrector.audits.reverse();
-        config.validate().unwrap();
-        assert_eq!(
-            config.corrector.continuity().unwrap().name,
-            "continuity_reality"
-        );
-        config
-            .corrector
-            .audits
-            .push(config.corrector.continuity().unwrap().clone());
-        assert!(config.corrector.continuity().is_err());
-        assert!(config.validate().is_err());
-    }
-    #[test]
-    fn audit_task_is_required_and_names_do_not_select_semantics() {
-        let missing = r#"name="stable_character"
-question="check"
-"#;
-        assert!(toml::from_str::<AuditPrompt>(missing).is_err());
-        let explicit = format!("{missing}task=\"general\"\n");
-        let audit: AuditPrompt = toml::from_str(&explicit).unwrap();
-        assert_eq!(
-            audit.task,
-            crate::components::review::client::AuditTask::General
-        );
-        let mut config = PromptConfig::load(Path::new("prompts.toml")).unwrap();
-        for (index, audit) in config.corrector.audits.iter_mut().enumerate() {
-            audit.name = format!("display-{index}");
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCreative {
+    candidate_count: usize,
+    recent_events: usize,
+    history_window: usize,
+    timeout_seconds: u64,
+    instructions_files: Vec<PathBuf>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDesigner {
+    opening_review_enabled: bool,
+    opening: RawCreative,
+    setups: RawCreative,
+    payoff: RawCreative,
+    review: RawCreative,
+    revision: RawCreative,
+}
+fn creative(
+    base: &Path,
+    r: &RawCreative,
+) -> Result<crate::domain::drama::events::CreativeFunction> {
+    Ok(crate::domain::drama::events::CreativeFunction {
+        candidate_count: r.candidate_count,
+        recent_events: r.recent_events,
+        history_window: r.history_window,
+        timeout_seconds: r.timeout_seconds,
+        instructions: instructions(base, &r.instructions_files)?,
+    })
+}
+fn designer(base: &Path, r: &RawDesigner) -> Result<crate::domain::drama::events::DesignerConfig> {
+    Ok(crate::domain::drama::events::DesignerConfig {
+        opening_review_enabled: r.opening_review_enabled,
+        opening: creative(base, &r.opening)?,
+        setups: creative(base, &r.setups)?,
+        payoff: creative(base, &r.payoff)?,
+        review: creative(base, &r.review)?,
+        revision: creative(base, &r.revision)?,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCoupling {
+    enabled: bool,
+    verbal_facets: Vec<String>,
+    instructions_files: Vec<PathBuf>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawIntervention {
+    activity_coupling: RawCoupling,
+    diversity: crate::domain::drama::DiversityConfig,
+    window: usize,
+    minimum_samples: usize,
+    persona_pressure: f64,
+    cooldown_turns: usize,
+    activity_time: crate::domain::drama::time::ActivityTimeConfig,
+    max_direction_actors: usize,
+    sampling_seed: String,
+    co_observe_permille: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum HistoryWindow {
+    Mode(String),
+    Recent(usize),
+}
+impl HistoryWindow {
+    fn resolve(&self) -> Result<(bool, usize)> {
+        match self {
+            Self::Mode(s) if s == "full" => Ok((true, 0)),
+            Self::Recent(n) if *n > 0 && *n <= 1000 => Ok((false, *n)),
+            _ => Err(Error::InvalidPromptConfig(
+                "history_window must be full or a number in 1..1000".into(),
+            )),
         }
-        config.validate().unwrap();
-        assert!(
-            config
-                .corrector
-                .continuity()
-                .unwrap()
-                .name
-                .starts_with("display-")
-        );
     }
-    #[test]
-    fn player_control_placeholders_are_rendered() {
-        assert_eq!(
-            render_player_character(
-                "{{PLAYER_CHARACTER}} 是主控；不创建 {{PLAYER_CHARACTER}}：发言块。",
-                "枫"
-            ),
-            "枫 是主控；不创建 枫：发言块。"
-        );
-    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRevision {
+    instructions_files: Vec<PathBuf>,
+    options_enabled: bool,
+    thinking_enabled: bool,
+    revision_thought_signatures: bool,
+    turn_reminder_file: String,
+}
+fn revision(base: &Path, r: &RawRevision) -> Result<WriterPrompt> {
+    Ok(WriterPrompt {
+        instructions: instructions(base, &r.instructions_files)?,
+        options_enabled: r.options_enabled,
+        thinking_enabled: r.thinking_enabled,
+        revision_thought_signatures: r.revision_thought_signatures,
+        turn_reminder: if r.turn_reminder_file == "none" {
+            None
+        } else {
+            Some(read(base, Path::new(&r.turn_reminder_file))?)
+        },
+        expression_styles: None,
+    })
+}
+
+fn drama(base: &Path, d: RawDrama) -> Result<crate::domain::drama::DramaConfig> {
+    let v = d.intervention;
+    let intervention = crate::domain::drama::InterventionConfig {
+        activity_coupling: crate::domain::drama::ActivityCouplingConfig {
+            enabled: v.activity_coupling.enabled,
+            verbal_facets: v.activity_coupling.verbal_facets,
+            instructions: instructions(base, &v.activity_coupling.instructions_files)?,
+        },
+        diversity: v.diversity,
+        window: v.window,
+        minimum_samples: v.minimum_samples,
+        persona_pressure: v.persona_pressure,
+        cooldown_turns: v.cooldown_turns,
+        activity_time: v.activity_time,
+        max_direction_actors: v.max_direction_actors,
+        sampling_seed: if v.sampling_seed == "branch" {
+            None
+        } else {
+            Some(v.sampling_seed)
+        },
+        co_observe_permille: v.co_observe_permille,
+    };
+    Ok(crate::domain::drama::DramaConfig {
+        characterizations: crate::domain::characterization::Config {
+            enabled: d.characterizations_enabled,
+            candidates: serde_json::from_str(&read(base, &d.characterization_catalog_file)?)?,
+        },
+        event_designer: designer(base, &d.event_designer)?,
+        intervention,
+        enabled: d.enabled,
+        facets: serde_json::from_str(&read(base, &d.catalog_file)?)?,
+        turn_pressure: d.turn_pressure,
+        minute_cap: d.minute_cap,
+        minutes_per_pressure: d.minutes_per_pressure,
+        probability_divisor: d.probability_divisor,
+        actor_history_window: d.actor_history_window,
+        facet_history_window: d.facet_history_window,
+        input_windows: d.input_windows,
+        cast_weights: d.cast_weights,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVoice {
+    instructions_files: Vec<PathBuf>,
+    question_file: PathBuf,
 }

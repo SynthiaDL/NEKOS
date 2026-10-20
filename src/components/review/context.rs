@@ -20,7 +20,9 @@ pub(crate) struct ReviewTurn<'a> {
     pub(crate) request_id: &'a str,
     pub(crate) attempt_id: &'a str,
     pub(crate) writer_instructions: String,
-    pub(crate) corrector_instructions: String,
+    pub(crate) revision_instructions: String,
+    pub(crate) verification_question: String,
+    pub(crate) balance_instructions: String,
     pub(crate) verification_instructions: String,
     pub(crate) committed_boundary: usize,
     pub(crate) boundary: String,
@@ -48,9 +50,10 @@ impl ReviewTurn<'_> {
             input: input.into(),
         }
     }
-    pub(crate) fn full_snapshot(
+    pub(crate) fn snapshot(
         &self,
         lane: &str,
+        full_context: bool,
         window_turns: usize,
         input: CallInput,
     ) -> LogicalContext {
@@ -61,19 +64,23 @@ impl ReviewTurn<'_> {
                 self.attempt_id,
                 self.request_id,
                 lane,
-                true,
+                full_context,
                 window_turns,
             )),
             kind: ContextKind::Snapshot,
             fixed: vec![ModelContent::user_text(&self.corrector_cache_prefix)],
-            history: vec![ModelContent::user_text(&self.corrector_committed_history)],
+            history: vec![ModelContent::user_text(if full_context {
+                self.corrector_committed_history.clone()
+            } else {
+                recent_transcript_input(self.context, window_turns)
+            })],
             input,
         }
     }
     pub(crate) fn recognizer(&self, window_turns: usize) -> super::balance::Recognizer<'_> {
         super::balance::Recognizer {
             context: self.context,
-            instructions: &self.corrector_instructions,
+            instructions: &self.balance_instructions,
             request_id: self.request_id,
             attempt_id: self.attempt_id,
             cache_prefix: &self.corrector_cache_prefix,
@@ -106,19 +113,21 @@ impl<'a> ReviewTurn<'a> {
             committed_boundary,
             boundary,
             writer_instructions: render_player_character(&prompts.writer.instructions, player),
-            corrector_instructions: render_player_character(
-                &prompts.corrector.instructions,
+            revision_instructions: render_player_character(&prompts.revision.instructions, player),
+            verification_question: render_player_character(&prompts.corrector.verification, player),
+            balance_instructions: render_player_character(
+                &prompts.corrector.balance_instructions,
                 player,
             ),
             verification_instructions: render_player_character(
-                &prompts.corrector.verification,
+                &prompts.corrector.verification_instructions,
                 player,
             ),
             corrector_cache_prefix: context_cache_prefix(context),
             corrector_committed_history: anchored_transcript_input(context, committed_boundary),
             recent_history: recent_transcript_input(
                 context,
-                prompts.corrector.sliding_window_turns,
+                prompts.corrector.balance_history_window,
             ),
         }
     }

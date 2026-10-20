@@ -143,7 +143,6 @@ impl FakeCorrector {
                     .map(|_| {
                         Ok(AuditResult {
                             proposal_rejections: Vec::new(),
-                            voice_style: None,
                             requires_revision: false,
                             review: "通过。".into(),
                             elapsed_minutes: Some(1),
@@ -199,6 +198,9 @@ impl CorrectorClient for FakeCorrector {
 
 pub(crate) fn prompts() -> PromptConfig {
     PromptConfig {
+        workflow: nekos::prompt_config::WorkflowConfig {
+            max_revision_rounds: 3,
+        },
         drama_designer: None,
         planner: None,
         writer: WriterPrompt {
@@ -209,12 +211,26 @@ pub(crate) fn prompts() -> PromptConfig {
             revision_thought_signatures: true,
             turn_reminder: None,
         },
+        revision: WriterPrompt {
+            instructions: "writer style".into(),
+            expression_styles: None,
+            options_enabled: false,
+            thinking_enabled: true,
+            revision_thought_signatures: true,
+            turn_reminder: None,
+        },
         corrector: CorrectorPrompt {
-            instructions: "critic".into(),
+            voice_recognition: nekos::prompt_config::VoicePrompt {
+                instructions: "voice classifier".into(),
+                question: "classify speech".into(),
+            },
+            balance_instructions: "critic".into(),
             voice_monitor: None,
             balance: None,
             audits: (0..4)
                 .map(|index| AuditPrompt {
+                    instructions: "critic".into(),
+                    history_window: 5,
                     name: format!("audit_{index}"),
                     task: if index == 0 {
                         nekos::components::review::client::AuditTask::Continuity
@@ -225,8 +241,19 @@ pub(crate) fn prompts() -> PromptConfig {
                     full_context: index == 0,
                 })
                 .collect(),
-            sliding_window_turns: 5,
+            balance_history_window: 5,
             verification: "verify".into(),
+            verification_instructions: "critic".into(),
+            verification_window: 5,
+            verification_full_context: true,
+            revision_continuity: AuditPrompt {
+                name: "revision_continuity".into(),
+                task: nekos::components::review::client::AuditTask::Continuity,
+                instructions: "critic".into(),
+                question: "question 0".into(),
+                full_context: true,
+                history_window: 5,
+            },
         },
     }
 }
@@ -235,6 +262,8 @@ pub(crate) fn prompts_with_audit_count(count: usize) -> PromptConfig {
     let mut prompts = prompts();
     prompts.corrector.audits = (0..count)
         .map(|index| AuditPrompt {
+            instructions: "critic".into(),
+            history_window: 5,
             name: format!("audit_{index}"),
             task: if index == 0 {
                 nekos::components::review::client::AuditTask::Continuity

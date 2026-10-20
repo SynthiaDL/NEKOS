@@ -1,14 +1,18 @@
 # 命令行与交互
 
-[args.rs](../src/cli/args.rs) 解析参数与环境变量，[validation.rs](../src/cli/validation.rs) 校验组合，[assembly.rs](../src/cli/assembly.rs) 构建客户端与 runtime，[repl/](../src/cli/repl/) 提供交互。模型、凭据及不支持选项的配置错误在打开数据库前检查。
+[args.rs](../src/cli/args.rs) 只解析 `--config` / `NEKOS_CONFIG`；[config/](../src/config/) 负责读取完整配置、解析凭据来源及校验，[assembly.rs](../src/cli/assembly.rs) 构建客户端与 runtime，[repl/](../src/cli/repl/) 提供交互。配置及 transport 构造错误在打开数据库前检查。
 
-配置示例见 [.env.example](../.env.example)，prompt 与领域开关见 [prompts.toml](../prompts.toml)。运行 `cargo run -- --help` 查看当前参数，不在文档中复制所有默认模型。Persona 可显式覆盖；不覆盖时使用 Assessment 分配。
+```sh
+cargo run -- --config runtime.toml
+```
+
+模型调用及基础设施设置在 [runtime.toml](../runtime.toml)，prompt 与领域策略在 [prompts.toml](../prompts.toml)。各功能独立配置，没有旧角色组、默认补齐或 Persona 继承。程序不自动读取 `.env`。字段语义、禁用条件及来源见 [配置设计](configuration.md)。
 
 ## 会话命令
 
 | 命令 | 含义 |
 | --- | --- |
-| `:new` 或 `:new <canon>` | 新建会话，可设置补充事实 |
+| `:new` 或 `:new <scene-id>` | 新建空白会话或从指定场景新建会话 |
 | `:scene list`、`:scene load <path>` | 列出或加载场景 |
 | `:load`、`:load <session-id>` | 列出或加载会话 |
 | `:player`、`:player <name>` | 查看或设置玩家人物 |

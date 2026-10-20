@@ -1,8 +1,8 @@
 //! Workflow owns the bounded revision policy, not the acceptance semantics.
 use super::{
-    AttemptTrace, Audited, CorrectorClient, Drafted, Error, MAX_REVISION_ROUNDS, Result,
-    ReviewFeedback, ReviewPipeline, ReviewTurn, Reviewed, RevisionCheck, RevisionDecision,
-    RevisionState, WriterClient, log_writer_completion,
+    AttemptTrace, Audited, CorrectorClient, Drafted, Error, Result, ReviewFeedback, ReviewPipeline,
+    ReviewTurn, Reviewed, RevisionCheck, RevisionDecision, RevisionState, WriterClient,
+    log_writer_completion,
 };
 impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     pub(super) async fn revise_and_verify(
@@ -13,13 +13,19 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         mut audit: Audited,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Reviewed> {
+        let max_revision_rounds = self.prompts.workflow.max_revision_rounds;
         let (final_result, response) = if let Some(requirements) = audit.report.repair.take() {
+            if max_revision_rounds == 0 {
+                return Err(Error::InvalidModelOutput(
+                    "draft requires repair but revision budget is zero".into(),
+                ));
+            }
             let mut state = RevisionState::new(requirements, draft.output.value.clone());
             let mut accepted = None;
-            for round in 1..=MAX_REVISION_ROUNDS {
+            for round in 1..=max_revision_rounds {
                 let written = self
-                    .writing()
-                    .revise(scope, feedback, &state, &mut draft.session.history)
+                    .revision_writing()
+                    .revise(scope, feedback, &state, &mut draft.session)
                     .await?;
                 let diagnostic_name = if round == 1 {
                     "writer_revision".into()
@@ -29,8 +35,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 trace
                     .record_model_stage(
                         &diagnostic_name,
-                        self.writer.backend_name(),
-                        self.writer.model_name(),
+                        self.clients.revision.backend_name(),
+                        self.clients.revision.model_name(),
                         &written.output,
                     )
                     .await?;
@@ -59,9 +65,9 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                         break;
                     }
                     RevisionDecision::Rejected { source, review } => {
-                        if round == MAX_REVISION_ROUNDS {
+                        if round == max_revision_rounds {
                             return Err(Error::InvalidModelOutput(format!(
-                                "{source} failed after {MAX_REVISION_ROUNDS} revision rounds: {review}"
+                                "{source} failed after {max_revision_rounds} revision rounds: {review}"
                             )));
                         }
                         state.retry(written.output.value, review);
@@ -75,8 +81,10 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 draft.response,
             )
         };
+        let writer_model = draft.session.history_model.clone();
         let balance_labels = audit.candidate_labels.for_draft(&final_result);
         Ok(Reviewed {
+            writer_model,
             draft: final_result,
             response,
             balance_labels,

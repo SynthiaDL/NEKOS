@@ -21,7 +21,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         Assessment,
     )> {
         let component = self.verification();
-        let auditing = self.auditing();
+        let auditing = self.auditing(&*self.clients.revision_continuity);
         let (verification, continuity) = futures::join!(
             component.verify(scope, feedback, check.original, check.revised, check.state),
             auditing.continuity(scope, feedback, check.revised)
@@ -35,8 +35,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             trace
                 .record_model_stage(
                     &stage,
-                    self.corrector.backend_name(),
-                    self.corrector.model_name(),
+                    self.clients.verification.backend_name(),
+                    self.clients.verification.model_name(),
                     output,
                 )
                 .await?;
@@ -45,15 +45,17 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             trace
                 .record_model_stage(
                     &format!("revision_continuity_{}", check.round),
-                    self.corrector.backend_name(),
-                    self.corrector.model_name(),
+                    self.clients.revision_continuity.backend_name(),
+                    self.clients.revision_continuity.model_name(),
                     output,
                 )
                 .await?;
         }
         let verification = verification?;
-        let continuity =
-            Assessment::from_output(self.prompts.corrector.continuity()?, &continuity?.value);
+        let continuity = Assessment::from_output(
+            &self.prompts.corrector.revision_continuity,
+            &continuity?.value,
+        );
         Ok((verification.value, continuity))
     }
 }

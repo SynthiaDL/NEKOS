@@ -4,11 +4,11 @@
 
 ## 运行
 
-配置入口见 [.env.example](.env.example) 与 [prompts.toml](prompts.toml)。将需要的环境变量写入本地 `.env`，完成所选 CLI 后端的登录，或提供对应 HTTP 后端的凭据。
+配置入口见 [runtime.toml](runtime.toml) 与 [prompts.toml](prompts.toml)。完成所选 CLI 后端的登录，或按 [.env.example](.env.example) 显式导出 HTTP 凭据；程序不自动读取 `.env`。
 
 ```sh
 cargo run -- --help
-cargo run
+cargo run -- --config runtime.toml
 ```
 
 模型调用会使用所配置账号或 API 的额度。默认角色分工和可选后端以 CLI 参数定义及配置示例为准。

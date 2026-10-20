@@ -9,7 +9,7 @@ use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
     components::review::{
-        client::{AntigravityClient, WriterClient},
+        client::WriterClient,
         inputs::{writer_context_cache_prefix, writer_revision_input},
     },
     contracts::persistence::{ArchivedTurn, Session},
@@ -19,7 +19,7 @@ use nekos::{
         world::WorldState,
     },
     inference::{Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent},
-    prompt_config::{PromptConfig, render_player_character},
+    prompt_config::render_player_character,
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -52,18 +52,30 @@ struct Fixture {
 }
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
-    dotenvy::dotenv().ok();
     let args = Args::parse();
     let dir = args.directory;
     let variant = args.variant;
     let repeat = args.repeat;
     let fixtures = args.fixtures;
-    let prompts = PromptConfig::load(std::path::Path::new("prompts.toml"))?;
+    let runtime = nekos_tools::runtime_configuration()?;
+    nekos_tools::init_logging(&runtime)?;
+    let prompts = &runtime.prompts;
+    let is_revision = dir.join(format!("variant-{variant}.revise.json")).exists();
+    let writer_prompt = if is_revision {
+        &prompts.revision
+    } else {
+        &prompts.writer
+    };
+    let writer_config = if is_revision {
+        &runtime.revision
+    } else {
+        &runtime.draft
+    };
     let base_instructions =
         match std::fs::read_to_string(dir.join(format!("variant-{variant}.instructions.txt"))) {
             Ok(value) => value,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                prompts.writer.instructions.clone()
+                writer_prompt.instructions.clone()
             }
             Err(error) => return Err(error.into()),
         };
@@ -71,11 +83,10 @@ async fn main() -> nekos::Result<()> {
         None
     } else {
         let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
-        Some(AntigravityClient::new(
-            store,
-            std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
-            std::env::var("NEKOS_WRITER_MODEL").unwrap_or_else(|_| "gemini-4-argon-low".into()),
-            std::env::var("NEKOS_WRITER_REASONING_EFFORT").unwrap_or_else(|_| "low".into()),
+        Some(writer_config.build_role(
+            &runtime.infrastructure,
+            &store,
+            nekos::config::ClientPurpose::Writer,
         )?)
     };
     let history_file = dir.join(format!("variant-{variant}.history.json"));
@@ -94,11 +105,11 @@ async fn main() -> nekos::Result<()> {
     let turn_reminder = if dir.join(format!("variant-{variant}.no-reminder")).exists() {
         None
     } else {
-        prompts.writer.turn_reminder.clone()
+        writer_prompt.turn_reminder.clone()
     };
     let options =
-        prompts.writer.options_enabled || dir.join(format!("variant-{variant}.options")).exists();
-    let thinking = prompts.writer.thinking_enabled;
+        writer_prompt.options_enabled || dir.join(format!("variant-{variant}.options")).exists();
+    let thinking = writer_prompt.thinking_enabled;
     let mut pending = FuturesUnordered::new();
     for name in &fixtures {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
@@ -141,7 +152,7 @@ async fn main() -> nekos::Result<()> {
             world.push_str("\n\n");
             world.push_str(extra.trim_end());
         }
-        let mut writer_prompt = prompts.writer.clone();
+        let mut writer_prompt = writer_prompt.clone();
         writer_prompt.options_enabled = options;
         writer_prompt.turn_reminder.clone_from(&turn_reminder);
         let boundary = format!(

@@ -104,11 +104,13 @@ fn main() {
                 value["options"] = json!([{"label":"Next","input":"continue"}]);
             }
             value
+        } else if props.get("voice_style").is_some() {
+            json!({"voice_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
         } else if props.get("passed").is_some() {
             json!({"passed":true,"review":"verified"})
         } else if props.get("requires_revision").is_some() {
             let mut value = json!({"requires_revision":false,"review":"audited"});
-            for key in ["elapsed_minutes", "voice_style"] {
+            for key in ["elapsed_minutes"] {
                 if props.get(key).is_some() {
                     value[key] = Value::Null;
                 }

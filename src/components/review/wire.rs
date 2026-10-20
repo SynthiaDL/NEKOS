@@ -14,14 +14,6 @@ pub fn specialize_audit_task(
             required.retain(|value| value.as_str() != Some("elapsed_minutes"));
         }
     }
-    if task != AuditTask::Character {
-        if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-            props.remove("voice_style");
-        }
-        if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
-            required.retain(|value| value.as_str() != Some("voice_style"));
-        }
-    }
 }
 
 /// Shared process-backend wire shape; provider strictness is enforced on its schema.
@@ -33,8 +25,6 @@ pub(crate) struct AuditWire {
     pub review: String,
     #[serde(default)]
     pub elapsed_minutes: Option<u32>,
-    #[serde(default)]
-    pub voice_style: Option<crate::domain::voice_monitor::Assessment>,
 }
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct VerificationWire {
@@ -50,7 +40,6 @@ impl From<AuditWire> for crate::components::review::types::AuditResult {
             requires_revision: value.requires_revision,
             review: value.review,
             elapsed_minutes: value.elapsed_minutes,
-            voice_style: value.voice_style,
         }
     }
 }
@@ -86,10 +75,7 @@ mod tests {
                 props.contains_key("elapsed_minutes"),
                 task == AuditTask::Continuity
             );
-            assert_eq!(
-                props.contains_key("voice_style"),
-                task == AuditTask::Character
-            );
+            assert!(!props.contains_key("voice_style"));
             assert!(!props.contains_key("balance"));
             assert!(props.contains_key("requires_revision") && props.contains_key("review"));
             assert!(props.contains_key("proposal_rejections"));

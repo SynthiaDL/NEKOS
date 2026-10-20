@@ -70,7 +70,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
         c.audit_task(
             AuditTask::Character,
             "base instructions",
-            nekos::domain::voice_monitor::INSTRUCTIONS,
+            include_str!("../prompts/review/voice-question.md"),
             &logical,
         )
         .await

@@ -21,6 +21,33 @@ fn opening_input() -> Value {
 fn command(binary: &str) -> Command {
     let mut command = Command::new(binary);
     command.current_dir(root());
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let directory = root().join("worklog/offline-tool-tests");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!(
+        "runtime-{}-{}.toml",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let source = include_str!("../../runtime.toml")
+        .replace(
+            "prompt_config = \"prompts.toml\"",
+            &format!("prompt_config = {:?}", root().join("prompts.toml")),
+        )
+        .replace(
+            "antigravity_bin = \"agy\"",
+            "antigravity_bin = \"/nonexistent/nekos-offline-agy\"",
+        )
+        .replace(
+            "codex_bin = \"codex\"",
+            "codex_bin = \"/nonexistent/nekos-offline-codex\"",
+        )
+        .replace(
+            "claude_bin = \"claude\"",
+            "claude_bin = \"/nonexistent/nekos-offline-claude\"",
+        );
+    std::fs::write(&path, source).unwrap();
+    command.env("NEKOS_CONFIG", path);
     command.env("NEKOS_ANTIGRAVITY_BIN", "/nonexistent/nekos-offline-agy");
     command.env("NEKOS_CODEX_BIN", "/nonexistent/nekos-offline-codex");
     command
@@ -32,6 +59,8 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     let out = dir.path().join("request.json");
     std::fs::write(&input, serde_json::to_vec(&opening_input()).unwrap()).unwrap();
     let result = command(env!("CARGO_BIN_EXE_drama_probe"))
+        .arg("--config")
+        .arg(root().join("prompts.toml"))
         .args(["--phase", "opening", "--input"])
         .arg(&input)
         .arg("--output")
@@ -53,6 +82,7 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     .unwrap();
     let result = command(env!("CARGO_BIN_EXE_opening_latency_probe"))
         .arg(dir.path())
+        .args(["1", "1"])
         .arg("--export-only")
         .output()
         .unwrap();
@@ -74,10 +104,8 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
 }
 #[test]
 fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
-    let config = nekos::domain::drama::events::DesignerConfig {
-        candidate_count: 1,
-        ..Default::default()
-    };
+    let mut config = nekos::domain::drama::events::DesignerConfig::default();
+    config.opening.candidate_count = 1;
     let request = designer_request(DesignerPhase::Opening, &config, opening_input()).unwrap();
     let mut candidate = json!({"beginning":"巧克力邀请香草一起挖沙。","new_details":[],"actors":["巧克力","香草"],"selection_actors":["巧克力"],"unresolved":"香草是否一起挖沙"});
     assert_eq!(
@@ -121,6 +149,8 @@ fn persona_export_is_a_persona_contract() {
     )
     .unwrap();
     let result = command(env!("CARGO_BIN_EXE_persona_probe"))
+        .arg("--config")
+        .arg(root().join("prompts.toml"))
         .arg("--fixture")
         .arg(input)
         .arg("--output-dir")

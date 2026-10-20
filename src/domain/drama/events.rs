@@ -11,38 +11,74 @@ fn invalid(s: &str) -> Error {
     Error::InvalidModelOutput(format!("drama events: {s}"))
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct DesignerConfig {
+#[serde(deny_unknown_fields)]
+pub struct CreativeFunction {
     pub candidate_count: usize,
     pub recent_events: usize,
+    pub history_window: usize,
     pub timeout_seconds: u64,
     pub instructions: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DesignerConfig {
     pub opening_review_enabled: bool,
-    pub opening_review_instructions: String,
-    pub opening_revision_instructions: String,
+    pub opening: CreativeFunction,
+    pub setups: CreativeFunction,
+    pub payoff: CreativeFunction,
+    pub review: CreativeFunction,
+    pub revision: CreativeFunction,
 }
 impl Default for DesignerConfig {
     fn default() -> Self {
-        Self {
+        let generation = CreativeFunction {
             candidate_count: 5,
             recent_events: 8,
+            history_window: 8,
             timeout_seconds: 180,
             instructions: include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/prompts/nekopara-event-designer.md"
+                "/prompts/planning/opening.md"
             ))
             .into(),
+        };
+        Self {
             opening_review_enabled: false,
-            opening_review_instructions: include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/prompts/nekopara-event-opening-review.md"
-            ))
-            .into(),
-            opening_revision_instructions: include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/prompts/nekopara-event-opening-revision.md"
-            ))
-            .into(),
+            opening: generation.clone(),
+            setups: CreativeFunction {
+                instructions: include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/prompts/planning/setups.md"
+                ))
+                .into(),
+                ..generation.clone()
+            },
+            payoff: CreativeFunction {
+                instructions: include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/prompts/planning/payoff.md"
+                ))
+                .into(),
+                ..generation.clone()
+            },
+            review: CreativeFunction {
+                candidate_count: 1,
+                instructions: include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/prompts/nekopara-event-opening-review.md"
+                ))
+                .into(),
+                ..generation.clone()
+            },
+            revision: CreativeFunction {
+                candidate_count: 1,
+                instructions: include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/prompts/nekopara-event-opening-revision.md"
+                ))
+                .into(),
+                ..generation
+            },
         }
     }
 }

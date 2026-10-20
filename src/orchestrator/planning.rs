@@ -3,7 +3,7 @@ use super::{PlannedWorld, trace::AttemptTrace};
 use crate::{
     Error, Result,
     components::planning::{
-        BackgroundPlanner, PlanningRequest, PlanningRole, PlanningTask,
+        BackgroundPlanner, PlanningRequest, PlanningTask,
         prepared::{CallEvent, OutputOrigin, PreparedCall},
         recognition::Recognizing,
     },
@@ -21,11 +21,8 @@ pub(super) struct PlanningPrompts<'a> {
 pub(super) struct PlanningPipeline<'a> {
     pub(super) storage: &'a Storage,
     pub(super) prompts: PlanningPrompts<'a>,
-    pub(super) planner: Option<&'a dyn StructuredClient>,
-    pub(super) background_planner: Option<&'a dyn StructuredClient>,
-    pub(super) drama_assessment: Option<&'a dyn StructuredClient>,
-    pub(super) persona: Option<&'a dyn StructuredClient>,
-    pub(super) event_designer: Option<&'a dyn StructuredClient>,
+    pub(super) clients:
+        &'a std::collections::BTreeMap<PlanningTask, std::sync::Arc<dyn StructuredClient>>,
 }
 struct RecognizedWorld {
     background: crate::domain::background::BackgroundUpdate,
@@ -34,25 +31,14 @@ struct RecognizedWorld {
 }
 impl PlanningPipeline<'_> {
     fn client(&self, task: &PlanningRequest) -> Result<&dyn StructuredClient> {
-        let client = match task.task.role() {
-            PlanningRole::Background => self.background_planner.or(self.planner),
-            PlanningRole::Persona => self.persona.or(self.drama_assessment).or(self.planner),
-            PlanningRole::Assessment => self.drama_assessment.or(self.planner),
-            PlanningRole::Planner => self.planner,
-            PlanningRole::Designer => self.event_designer,
-        };
-        client.ok_or_else(|| {
-            Error::InvalidPromptConfig(match task.task {
-                PlanningTask::Coupling => {
-                    "activity coupling requires an event designer client".into()
-                }
-                _ if task.task.role() == PlanningRole::Designer => {
-                    "event-level drama requires an independent event designer client".into()
-                }
-                _ => "planner is enabled but no client is configured".into(),
+        self.clients
+            .get(&task.task)
+            .map(std::convert::AsRef::as_ref)
+            .ok_or_else(|| {
+                Error::InvalidPromptConfig(format!("missing client for {:?}", task.task))
             })
-        })
     }
+
     fn call(&self, task: &PlanningRequest) -> Result<PreparedCall<'_>> {
         Ok(PreparedCall {
             client: self.client(task)?,
@@ -72,8 +58,16 @@ impl PlanningPipeline<'_> {
             Error::InvalidPromptConfig("planner requires drama configuration".into())
         })?;
         let root = self.storage.root_session_id(&context.session.id).await?;
-        let instructions =
-            render_player_character(&prompt.instructions, &context.session.player_character);
+        let instructions = prompt
+            .instructions
+            .iter()
+            .map(|(task, text)| {
+                (
+                    *task,
+                    render_player_character(text, &context.session.player_character),
+                )
+            })
+            .collect();
         let mut planner = BackgroundPlanner::new(
             crate::repository::Repository::new(self.storage)
                 .world_state(&context.session)
@@ -126,7 +120,7 @@ impl PlanningPipeline<'_> {
     async fn recognize_world(
         &self,
         planner: &BackgroundPlanner,
-        instructions: &str,
+        instructions: &crate::prompt_config::PlanningInstructions,
         enabled: bool,
         context: &ContextDraft,
         trace: &mut AttemptTrace<'_>,
@@ -254,115 +248,5 @@ impl PlanningPipeline<'_> {
             }
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        Error, PlanningPipeline, PlanningPrompts, PlanningRequest, PlanningTask, Result, Storage,
-        StructuredClient,
-    };
-    use crate::inference::types::{CallOptions, StructuredRequest};
-    struct NamedClient(&'static str);
-    impl StructuredClient for NamedClient {
-        fn model_name(&self) -> &str {
-            self.0
-        }
-        fn backend_name(&self) -> &'static str {
-            "fixture"
-        }
-        fn complete<'a>(
-            &'a self,
-            _: &'a StructuredRequest,
-        ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<
-                        Output = Result<crate::inference::types::ModelOutput<serde_json::Value>>,
-                    > + Send
-                    + 'a,
-            >,
-        > {
-            Box::pin(std::future::ready(Err(Error::InvalidModelOutput(
-                "routing test must not make model calls".into(),
-            ))))
-        }
-    }
-    #[tokio::test]
-    async fn task_assignment_ignores_names_and_retains_explicit_fallbacks() {
-        let directory = tempfile::tempdir().unwrap();
-        let storage = Storage::open(directory.path().join("db")).await.unwrap();
-        let planner = NamedClient("planner");
-        let background = NamedClient("background");
-        let persona = NamedClient("persona");
-        let assessment = NamedClient("assessment");
-        let designer = NamedClient("designer");
-        let mut pipeline = PlanningPipeline {
-            storage: &storage,
-            prompts: PlanningPrompts {
-                planner: None,
-                drama_designer: None,
-            },
-            planner: Some(&planner),
-            background_planner: Some(&background),
-            persona: Some(&persona),
-            drama_assessment: Some(&assessment),
-            event_designer: Some(&designer),
-        };
-        for (task, expected) in [
-            (PlanningTask::Background, "background"),
-            (PlanningTask::Persona, "persona"),
-            (PlanningTask::Metrics, "persona"),
-            (PlanningTask::Characterizations, "persona"),
-            (PlanningTask::Events, "assessment"),
-            (PlanningTask::OpeningReview, "assessment"),
-            (PlanningTask::Interaction, "planner"),
-            (PlanningTask::Coupling, "designer"),
-            (PlanningTask::Setups, "designer"),
-            (PlanningTask::Opening, "designer"),
-            (PlanningTask::Payoff, "designer"),
-            (PlanningTask::OpeningRevision, "designer"),
-        ] {
-            let request = PlanningRequest {
-                task,
-                committed_turns: vec![],
-                request: StructuredRequest {
-                    logical_context: None,
-                    name: "background_update_replay".into(),
-                    instructions: String::new(),
-                    developer_instructions: String::new(),
-                    input: "{}".into(),
-                    schema: serde_json::json!({}),
-                    options: CallOptions::default(),
-                },
-            };
-            assert_eq!(pipeline.client(&request).unwrap().model_name(), expected);
-            if task == PlanningTask::Persona {
-                pipeline.persona = None;
-                assert_eq!(
-                    pipeline.client(&request).unwrap().model_name(),
-                    "assessment"
-                );
-                pipeline.drama_assessment = None;
-                assert_eq!(pipeline.client(&request).unwrap().model_name(), "planner");
-                pipeline.persona = Some(&persona);
-                pipeline.drama_assessment = Some(&assessment);
-            }
-        }
-        pipeline.event_designer = None;
-        let request = PlanningRequest {
-            task: PlanningTask::Coupling,
-            committed_turns: vec![],
-            request: StructuredRequest {
-                logical_context: None,
-                name: "background_update".into(),
-                instructions: String::new(),
-                developer_instructions: String::new(),
-                input: "{}".into(),
-                schema: serde_json::json!({}),
-                options: CallOptions::default(),
-            },
-        };
-        assert!(pipeline.client(&request).is_err());
     }
 }

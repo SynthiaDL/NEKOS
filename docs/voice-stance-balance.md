@@ -1,10 +1,12 @@
 # 人物表现与频率平衡
 
-当前保留 Voice monitor、Balance 台词/关系识别、具体违例及频率漂移修订。未表达某种偏爱或斗嘴本身不构成违例；运行链没有因关系缺席而随机补签的 gate、sign 或 stance 重生成机制。
+当前保留独立 Voice 识别调用与领域 monitor、Balance 台词/关系识别、具体违例及频率漂移修订。未表达某种偏爱或斗嘴本身不构成违例；运行链没有因关系缺席而随机补签的 gate、sign 或 stance 重生成机制。
 
 ## 职责
 
 [Voice monitor](../src/domain/voice_monitor.rs) 处理其配置的表达漂移。[Balance 领域规则](../src/domain/balance.rs) 与 [识别部件](../src/components/review/balance.rs) 使用 [balance.json](../prompts/balance.json) 中的类别与关系定义。共享类别处理说法及叙事功能的频率，关系识别保留具体互动的证据。
+
+Voice 与 Balance 各自拥有模型绑定、prompt 和结构化识别结果。Voice 结果不再附在人物审校中；识别后由领域规则根据证据、窗口和抽样决定是否修订。有香草发言的初稿会增加一次 Voice 调用，与审校并行，无相应发言则跳过。
 
 Balance 是独立的识别能力，返回结构化识别结果；它不是审校 verdict，也不要求 backend 认识“Balance”。编排根据识别结果和领域规则构造返修要求。标签、speaker、类别、关系及证据在决策结束前保留为数据，不通过搜索 prompt 判断状态。
 

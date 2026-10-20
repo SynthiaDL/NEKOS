@@ -15,7 +15,7 @@ const SPANS: [Span; 5] = [
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct ActivityTimeConfig {
     /// Lowest per-mille weight for approaching an NPC busy elsewhere or unable to act.
     pub approach_floor_permille: u32,

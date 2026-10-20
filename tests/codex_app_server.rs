@@ -1,5 +1,5 @@
 use nekos::{
-    components::review::client::{AuditTask, CodexAppServerClient, CorrectorClient},
+    components::review::client::{CodexAppServerClient, CorrectorClient},
     repository::Repository,
     storage::Storage,
 };
@@ -53,10 +53,9 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
             nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
         client
-            .audit_task(
-                AuditTask::Character,
+            .recognize_voice(
                 "base",
-                nekos::domain::voice_monitor::INSTRUCTIONS,
+                include_str!("../prompts/review/voice-question.md"),
                 &logical,
             )
             .await

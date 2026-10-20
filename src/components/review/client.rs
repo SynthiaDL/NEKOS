@@ -48,6 +48,17 @@ pub trait CorrectorClient: Send + Sync {
     fn runtime(&self) -> Option<&crate::inference::Runtime> {
         None
     }
+    fn recognize_voice(
+        &self,
+        _instructions: &str,
+        _question: &str,
+        _context: &crate::inference::LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<crate::domain::voice_monitor::Assessment>>> + Send
+    {
+        std::future::ready(Err(crate::Error::InvalidModelOutput(
+            "client does not implement voice recognition".into(),
+        )))
+    }
     fn recognize_balance(
         &self,
         _instructions: &str,
@@ -86,8 +97,6 @@ struct CorrectorAuditWireResult {
     content: String,
     #[schemars(required)]
     elapsed_minutes: Option<u32>,
-    #[serde(default)]
-    voice_style: Option<crate::domain::voice_monitor::Assessment>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -115,6 +124,7 @@ struct ComponentClient {
     outcome_wire: bool,
     claim_ledger: bool,
     writer_max_output_tokens: Option<u32>,
+    call_options: CallOptions,
 }
 
 /// Per-turn structure: the audit must commit to literal readings of explicit claims before
@@ -127,6 +137,7 @@ impl ComponentClient {
             outcome_wire,
             claim_ledger: false,
             writer_max_output_tokens: None,
+            call_options: CallOptions::default(),
         }
     }
     async fn writer(
@@ -148,8 +159,11 @@ impl ComponentClient {
                 serde_json::to_value(schema_for!(WriterResult))?
             },
             options: CallOptions {
-                thinking_enabled: Some(thinking),
-                max_output_tokens: self.writer_max_output_tokens,
+                thinking_enabled: self.call_options.thinking_enabled.or(Some(thinking)),
+                max_output_tokens: self
+                    .call_options
+                    .max_output_tokens
+                    .or(self.writer_max_output_tokens),
                 ..Default::default()
             },
         };
@@ -202,13 +216,6 @@ impl ComponentClient {
                 required.insert(0, "claims".into());
             }
         }
-        let question = if task_kind == AuditTask::Character {
-            format!(
-                "{question}\nException: Runtime voice classification data has its own independent speech window. Classify every supplied history entry, including entries outside the canonical turn ids above, only for voice_style; do not use them to expand the other audit checks."
-            )
-        } else {
-            question.to_owned()
-        };
         let task = StructuredRequest {
             logical_context: None,
             name: lane.into(),
@@ -216,7 +223,7 @@ impl ComponentClient {
             developer_instructions: question.into(),
             input: c.input.clone(),
             schema,
-            options: Default::default(),
+            options: self.call_options.clone(),
         };
         let out = self.runtime.execute(&task, c).await?;
         let out = task.decode::<Value>(out.output)?;
@@ -230,13 +237,36 @@ impl ComponentClient {
                 requires_revision: w.outcome == CorrectorOutcome::Revise,
                 review: w.content,
                 elapsed_minutes: w.elapsed_minutes,
-                voice_style: w.voice_style,
             }
         } else {
             serde_json::from_value::<crate::components::review::wire::AuditWire>(out.value.clone())?
                 .into()
         };
         Ok(out.map(|_| value))
+    }
+    async fn recognize_voice(
+        &self,
+        instructions: &str,
+        question: &str,
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<crate::domain::voice_monitor::Assessment>> {
+        #[derive(Serialize, Deserialize, JsonSchema)]
+        struct VoiceWire {
+            voice_style: crate::domain::voice_monitor::Assessment,
+        }
+        let task = StructuredRequest {
+            logical_context: None,
+            name: "voice_recognition".into(),
+            instructions: instructions.into(),
+            developer_instructions: question.into(),
+            input: context.input.clone(),
+            schema: serde_json::to_value(schema_for!(VoiceWire))?,
+            options: self.call_options.clone(),
+        };
+        let output = self.runtime.execute(&task, context).await?;
+        Ok(task
+            .decode::<VoiceWire>(output.output)?
+            .map(|v| v.voice_style))
     }
     async fn recognize_balance(
         &self,
@@ -262,7 +292,7 @@ impl ComponentClient {
             developer_instructions: question,
             input: context.input.clone(),
             schema: serde_json::to_value(schema_for!(RecognitionWire))?,
-            options: CallOptions::default(),
+            options: self.call_options.clone(),
         };
         let output = self.runtime.execute(&task, context).await?;
         Ok(task
@@ -289,7 +319,7 @@ impl ComponentClient {
             developer_instructions: question.into(),
             input: c.input.clone(),
             schema,
-            options: Default::default(),
+            options: self.call_options.clone(),
         };
         let out = self.runtime.execute(&task, c).await?;
         let out = task.decode::<Value>(out.output)?;
@@ -327,8 +357,14 @@ impl RoleClient {
                 outcome_wire: matches!(format, AuditFormat::Outcome),
                 claim_ledger: false,
                 writer_max_output_tokens: None,
+                call_options: CallOptions::default(),
             },
         }
+    }
+    #[must_use]
+    pub fn with_call_options(mut self, options: CallOptions) -> Self {
+        self.core.call_options = options;
+        self
     }
     #[must_use]
     pub fn with_writer_max_output_tokens(mut self, limit: u32) -> Self {
@@ -527,6 +563,14 @@ macro_rules! corrector_adapter {
             fn runtime(&self) -> Option<&Runtime> {
                 Some(&self.core.runtime)
             }
+            async fn recognize_voice(
+                &self,
+                i: &str,
+                q: &str,
+                c: &LogicalContext,
+            ) -> Result<CorrectorOutput<crate::domain::voice_monitor::Assessment>> {
+                self.core.recognize_voice(i, q, c).await
+            }
             async fn recognize_balance(
                 &self,
                 i: &str,
@@ -639,14 +683,13 @@ mod task_contract_tests {
                 let props = &request.schema["properties"];
                 let mut value = if props.get("requires_revision").is_some() {
                     serde_json::json!({"requires_revision":false,"review":"ok"})
+                } else if props.get("voice_style").is_some() {
+                    serde_json::json!({"voice_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
                 } else {
                     serde_json::json!({"balance":{"items":[]}})
                 };
                 if props.get("elapsed_minutes").is_some() {
                     value["elapsed_minutes"] = 3.into();
-                }
-                if props.get("voice_style").is_some() {
-                    value["voice_style"] = Value::Null;
                 }
                 Ok(BackendResponse {
                     output: ModelOutput {
@@ -701,15 +744,23 @@ mod task_contract_tests {
             .await
             .unwrap();
         assert!(labels.value.items.is_empty());
+        let voice = client
+            .recognize_voice("instructions", "question", &context)
+            .await
+            .unwrap();
+        assert!(voice.value.history.is_empty());
         let schemas = schemas.lock().unwrap();
         let continuity = &schemas[0]["properties"];
         assert!(continuity.get("elapsed_minutes").is_some());
         assert!(continuity.get("balance").is_none());
         let character = &schemas[1]["properties"];
-        assert!(character.get("voice_style").is_some());
+        assert!(character.get("voice_style").is_none());
         assert!(character.get("elapsed_minutes").is_none());
         let recognition = schemas[2]["properties"].as_object().unwrap();
         assert_eq!(recognition.len(), 1);
         assert!(recognition.contains_key("balance"));
+        let voice = schemas[3]["properties"].as_object().unwrap();
+        assert_eq!(voice.len(), 1);
+        assert!(voice.contains_key("voice_style"));
     }
 }

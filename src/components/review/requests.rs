@@ -36,13 +36,7 @@ pub fn audit_request(
         prompts,
     );
     let candidate = Candidate::new(&prompts.corrector, &scope, input.authority, input.draft);
-    candidate.request(
-        &prompts.corrector,
-        &scope,
-        input.authority,
-        input.draft,
-        audit,
-    )
+    candidate.request(&scope, input.authority, input.draft, audit)
 }
 pub struct WriterInput {
     pub text: String,

@@ -1,6 +1,7 @@
 use super::support::{
     FakeCorrector, FakeWriter, database, draft, expression_config, output, prompts,
 };
+use crate::common::fixture_runtime;
 use nekos::{
     Error, Result,
     components::review::{
@@ -8,7 +9,6 @@ use nekos::{
         types::{AuditResult, VerificationResult},
     },
     inference::LogicalContext,
-    orchestrator::Orchestrator,
     repository::Repository,
 };
 use std::{
@@ -34,7 +34,6 @@ async fn revision_is_written_once_and_verified_before_commit() {
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
-        voice_style: None,
         requires_revision: true,
         review: "需要修复。".into(),
         elapsed_minutes: Some(4),
@@ -42,7 +41,6 @@ async fn revision_is_written_once_and_verified_before_commit() {
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
             proposal_rejections: Vec::new(),
-            voice_style: None,
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -50,7 +48,6 @@ async fn revision_is_written_once_and_verified_before_commit() {
     }
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
-        voice_style: None,
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(7),
@@ -65,7 +62,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     };
     let mut config = prompts();
     config.writer.expression_styles = Some(expression_config());
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config).unwrap();
+    let runtime = fixture_runtime(storage.clone(), writer, corrector, config).unwrap();
     let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
     assert_eq!(turn.narrative, "香草：修订稿。");
     assert_eq!(turn.end_time, "2026-09-03T12:07:00+09:00");
@@ -127,7 +124,6 @@ async fn failed_verification_gets_another_targeted_revision() {
     let mut audits = VecDeque::new();
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
-        voice_style: None,
         requires_revision: true,
         review: "删除职责表达。".into(),
         elapsed_minutes: Some(4),
@@ -135,7 +131,6 @@ async fn failed_verification_gets_another_targeted_revision() {
     for _ in 0..3 {
         audits.push_back(Ok(AuditResult {
             proposal_rejections: Vec::new(),
-            voice_style: None,
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -144,14 +139,12 @@ async fn failed_verification_gets_another_targeted_revision() {
     // The rejected first revision now receives its own parallel continuity check.
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
-        voice_style: None,
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(1),
     }));
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
-        voice_style: None,
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(9),
@@ -171,7 +164,7 @@ async fn failed_verification_gets_another_targeted_revision() {
             }),
         ]))),
     };
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector, prompts()).unwrap();
+    let runtime = fixture_runtime(storage.clone(), writer, corrector, prompts()).unwrap();
 
     let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
 
@@ -231,7 +224,7 @@ impl CorrectorClient for ParallelRevisionCorrector {
     ) -> Result<CorrectorOutput<AuditResult>> {
         let scope = context.authority.as_ref().unwrap();
 
-        let revision = scope.lane == "audit:continuity_reality";
+        let revision = scope.lane == "revision_continuity";
         if revision {
             self.barrier.wait().await;
             if self.continuity_errors {
@@ -249,7 +242,6 @@ impl CorrectorClient for ParallelRevisionCorrector {
             },
             review: "核查本轮状态。".into(),
             elapsed_minutes: Some(if revision { 7 } else { 1 }),
-            voice_style: None,
         }))
     }
     async fn verify_context(
@@ -280,7 +272,7 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
             .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
             .await
             .unwrap();
-        let runtime = Orchestrator::new(
+        let runtime = fixture_runtime(
             storage.clone(),
             FakeWriter::successful(4),
             ParallelRevisionCorrector {
@@ -334,7 +326,7 @@ impl CorrectorClient for TypedAuditCorrector {
     ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
         let lane = context.authority.as_ref().unwrap().lane.clone();
         self.tasks.lock().unwrap().push((task, lane.clone()));
-        let revision = lane == "audit:continuity_reality";
+        let revision = lane == "revision_continuity";
         std::future::ready(Ok(output(AuditResult {
             proposal_rejections: vec![],
             requires_revision: task == nekos::components::review::client::AuditTask::Continuity
@@ -342,7 +334,6 @@ impl CorrectorClient for TypedAuditCorrector {
             review: "repair".into(),
             elapsed_minutes: (task == nekos::components::review::client::AuditTask::Continuity)
                 .then_some(if revision { 7 } else { 4 }),
-            voice_style: None,
         })))
     }
 
@@ -373,7 +364,7 @@ async fn renamed_and_reordered_audits_keep_explicit_semantics_through_revision()
     let corrector = TypedAuditCorrector::default();
     let tasks = corrector.tasks.clone();
     let writer = FakeWriter::successful(2);
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config).unwrap();
+    let runtime = fixture_runtime(storage.clone(), writer, corrector, config).unwrap();
     let turn = runtime
         .run_turn(&session.id, "继续", Some("typed-review"))
         .await
@@ -385,5 +376,140 @@ async fn renamed_and_reordered_audits_keep_explicit_semantics_through_revision()
         && lane == "audit:a display label unrelated to continuity"));
     assert!(tasks.iter().any(|(task, lane)| *task
         == nekos::components::review::client::AuditTask::Continuity
-        && lane == "audit:continuity_reality"));
+        && lane == "revision_continuity"));
+}
+
+struct FunctionWriter {
+    inner: FakeWriter,
+    model: &'static str,
+    instructions: Arc<Mutex<Vec<String>>>,
+}
+impl nekos::components::review::client::WriterClient for FunctionWriter {
+    fn model_name(&self) -> &str {
+        self.model
+    }
+    fn backend_name(&self) -> &'static str {
+        if self.model == "draft-model" {
+            "gemini"
+        } else {
+            "openrouter"
+        }
+    }
+    async fn write_context(
+        &self,
+        instructions: &str,
+        context: &LogicalContext,
+        options: bool,
+        thinking: bool,
+    ) -> Result<nekos::components::review::client::WriterOutput<nekos::domain::narrative::TurnDraft>>
+    {
+        self.instructions.lock().unwrap().push(instructions.into());
+        self.inner
+            .write_context(instructions, context, options, thinking)
+            .await
+    }
+}
+#[tokio::test]
+async fn function_clients_keep_revision_prompts_signatures_and_final_model_separate() {
+    for (draft_model, revision_model, preserve_signatures) in [
+        ("draft-model", "revision-model", true),
+        ("same-model", "same-model", false),
+    ] {
+        let (_dir, storage) = database().await;
+        let session = Repository::new(&storage)
+            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .await
+            .unwrap();
+        let draft_writer = FunctionWriter {
+            inner: FakeWriter::successful(1),
+            model: draft_model,
+            instructions: Default::default(),
+        };
+        let revision_writer = FunctionWriter {
+            inner: FakeWriter::successful(1),
+            model: revision_model,
+            instructions: Default::default(),
+        };
+        let revision_history = revision_writer.inner.histories.clone();
+        let revision_instructions = revision_writer.instructions.clone();
+        let original = Arc::new(FakeCorrector::passing(1));
+        original.audits.lock().unwrap()[0]
+            .as_mut()
+            .unwrap()
+            .requires_revision = true;
+        let verify = Arc::new(FakeCorrector::passing(0));
+        verify
+            .verification
+            .lock()
+            .unwrap()
+            .push_back(Ok(VerificationResult {
+                proposal_rejections: vec![],
+                passed: true,
+                review: "通过".into(),
+            }));
+        let continuity = Arc::new(FakeCorrector::passing(1));
+        let mut p = prompts();
+        p.revision.instructions = "revision instructions only".into();
+        p.revision.revision_thought_signatures = preserve_signatures;
+        let clients = nekos::orchestrator::Clients {
+            draft: Arc::new(draft_writer),
+            revision: Arc::new(revision_writer),
+            audits: p
+                .corrector
+                .audits
+                .iter()
+                .map(|a| (a.name.clone(), original.clone()))
+                .collect(),
+            verification: verify.clone(),
+            revision_continuity: continuity.clone(),
+            balance: None,
+            voice: None,
+            planning: Default::default(),
+        };
+        let runtime = nekos::orchestrator::Orchestrator::new(storage.clone(), clients, p).unwrap();
+        let turn = runtime.run_turn(&session.id, "继续", None).await.unwrap();
+        assert_eq!(
+            *revision_instructions.lock().unwrap(),
+            vec!["revision instructions only"]
+        );
+        assert!(
+            revision_history.lock().unwrap()[0]
+                .iter()
+                .flat_map(|m| &m.parts)
+                .all(|p| p.get("thoughtSignature").is_none())
+        );
+        let repo = Repository::new(&storage);
+        assert!(
+            repo.writer_response(&turn.turn_id, revision_model)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            repo.writer_response(&turn.turn_id, "unused-model")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+        let stages = storage.stages(&attempt.id).await.unwrap();
+        assert_eq!(
+            stages
+                .iter()
+                .find(|s| s.stage == "writer_draft")
+                .unwrap()
+                .model,
+            draft_model
+        );
+        assert_eq!(
+            stages
+                .iter()
+                .find(|s| s.stage == "writer_revision")
+                .unwrap()
+                .model,
+            revision_model
+        );
+        assert_eq!(continuity.audits.lock().unwrap().len(), 5);
+        assert!(verify.verification.lock().unwrap().is_empty());
+    }
 }

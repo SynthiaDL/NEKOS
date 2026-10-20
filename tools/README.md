@@ -3,7 +3,7 @@
 Run from the repository root:
 
 ```sh
-cargo run -p nekos-tools --bin TOOL -- ARGS
+NEKOS_CONFIG=runtime.toml cargo run -p nekos-tools --bin TOOL -- ARGS
 ```
 
 The root package is the workspace default. Ordinary `cargo build` and `cargo test`
@@ -18,18 +18,28 @@ Calls use account/API quota when an executable is invoked in its call mode. No t
 opens the gameplay database. Process-backed experiments keep their backend sessions
 in their output directory. Export-only paths do not start a model process.
 
+Model-call tools require an explicit `NEKOS_CONFIG` pointing to a complete runtime
+file. Production replay uses the selected function's settings. Backend/model
+comparison tools keep their explicit experiment overrides; network addresses,
+credentials, binaries, retry and rotation settings come from the declared
+infrastructure. Backend changes do not translate incompatible model options.
+Export-only Persona and Drama take an explicit `--config` prompt file; Writer and
+opening-pair exports use the runtime file and start no backend. The Claude latency
+experiment requires Claude Code to be selected for each audited function.
+No executable automatically imports `.env`.
+
 ## Entrypoints
 
 | Binary | Arguments | Purpose |
 | --- | --- | --- |
-| `structured_probe` | `--backend … --model … --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; optional `--developer-instructions FILE`. |
+| `structured_probe` | `--backend … --model … --effort … --thinking backend\|enabled\|disabled --max-output-tokens N --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; optional `--developer-instructions FILE`. |
 | `planner_latency_probe` | `--fixture FILE --output-dir DIR --component drama_events --backend codex --model … --effort … --repeats 3` | Current typed recognition tasks and semantic validation. `--request-file FILE` replays archived instructions/input/schema; `--continuous` appends controlled history. |
-| `persona_probe` | `--fixture FILE --output-dir DIR [--config FILE] [--result FILE]` | Export the current **Persona** task. Optional structured-probe result is validated offline. No model call. |
-| `drama_probe` | `--phase opening\|setups\|payoff --input FILE --output FILE [--config FILE]` | Export a creative request through the production builder. `--call` invokes a model and adds output validation. |
-| `opening_latency_probe` | `DIR [REPEATS] [CONCURRENCY] [--model MODEL] [--export-only]` | Paired one/five-candidate experiment, alternating order. Export mode writes both requests without a call. |
-| `corrector_backend_probe` | `DIR deepseek\|codex\|claude MODEL EFFORT LABEL [PARALLEL_SESSIONS]` | Full-context audit lanes run concurrently; attempts within a session run in order. Results live under `DIR/runs/LABEL`. |
-| `corrector_latency_probe` | `DIR` | Three rounds of Claude full/sliding audits, native-session reuse, per-lane metrics and voice validation. |
-| `stable_character_probe` | `DIR [REPEAT] FIXTURE…` | A/B prompt comparisons on one selected audit, using the production history and voice input builder. |
+| `persona_probe` | `--fixture FILE --output-dir DIR --config FILE [--result FILE]` | Export the current **Persona** task. Optional structured-probe result is validated offline. No model call. |
+| `drama_probe` | `--phase opening\|setups\|payoff --input FILE --output FILE --config FILE` | Export a creative request through the production builder. `--call` invokes a model and adds output validation. |
+| `opening_latency_probe` | `DIR REPEATS CONCURRENCY [--model MODEL] [--export-only]` | Paired one/five-candidate experiment, alternating order. Export mode writes both requests without a call. |
+| `corrector_backend_probe` | `DIR deepseek\|codex\|claude MODEL EFFORT LABEL PARALLEL_SESSIONS` | Full-context audit lanes run concurrently; attempts within a session run in order. Results live under `DIR/runs/LABEL`. |
+| `corrector_latency_probe` | `DIR` | Three rounds of Claude full/sliding audits, native-session reuse, per-lane metrics; independent Voice recognition is outside this audit-only experiment. |
+| `stable_character_probe` | `DIR REPEAT FIXTURE…` | A/B prompt comparisons on one selected audit, using the production history and voice input builder. |
 | `writer_draft_probe` | `DIR VARIANT REPEAT FIXTURE… [--export-only]` | Writer first drafts or revisions with production world projection, feedback filtering, expression draws and committed native history. |
 | `balance_recognition_probe` | `--context FILE --catalog FILE --output FILE [--turns N]` | Reclassify frozen committed speech with a selected catalog. Input is `ContextDraft` JSON, not a database path. |
 | `brief_dump` | JSONL on stdin | Emit `{key,directions:[{actor,facet,new}]}` from `{key,turn,world}`. Incompatible or malformed snapshots fail with a line number. |
@@ -89,14 +99,15 @@ Backend comparisons read `fixtures/*.json` with those fields plus
 
 For single-audit comparisons:
 
-- `PROBE_AUDIT`: selected audit name (default `stable_character`).
-- `PROBE_VARIANT`: output label (default `A`).
+- `PROBE_AUDIT`: required selected audit name.
+- `PROBE_VARIANT`: required output label.
 - `PROBE_INSTRUCTIONS`: file replacing the full Corrector instructions.
 - `PROBE_APPEND`: file appended to the selected audit question.
 - `PROBE_REPAIR_RULE`: file appended to the Corrector instructions, without a magic-text anchor.
 
-`NEKOS_PROMPT_CONFIG` selects a prompt config for backend comparisons. Other tools
-use `prompts.toml` unless they expose `--config`. Provider binaries/models use the
+`NEKOS_PROMPT_CONFIG` selects a prompt config for backend comparisons. Other export tools
+use `prompts.toml` unless they expose `--config`; production replay tools use the
+prompt file selected by `NEKOS_CONFIG`. Provider binaries/models use the
 existing `NEKOS_*` settings where supported by each entrypoint.
 
 ## Removed experiments

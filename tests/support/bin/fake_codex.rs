@@ -54,6 +54,11 @@ fn main() {
                     json!({"jsonrpc":"2.0","method":"future/unknown","params":{"turnId":turn_id}}),
                 );
                 let mut output = if params
+                    .pointer("/outputSchema/properties/voice_style")
+                    .is_some()
+                {
+                    json!({"voice_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
+                } else if params
                     .pointer("/outputSchema/properties/greeting")
                     .is_some()
                 {

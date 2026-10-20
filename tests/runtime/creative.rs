@@ -2,7 +2,8 @@ use super::support::{
     CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, draft, endpoint_prompts,
     event_prompts, warmup_drama,
 };
-use nekos::{Error, orchestrator::Orchestrator, repository::Repository};
+use crate::common::{PlanningFixture, fixture_runtime};
+use nekos::{Error, repository::Repository};
 use std::sync::Arc;
 use tokio::sync::Barrier;
 
@@ -28,15 +29,15 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .world_state(&session)
         .await
         .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
         FakeCorrector::passing(1),
         config.clone(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()))
-    .with_event_designer(Arc::new(creator.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()))
+    .with_fixture_creative(Arc::new(creator.clone()));
     assert!(
         runtime
             .run_turn(&session.id, "", Some("fail"))
@@ -53,10 +54,10 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
-    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
+    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(2), config)
         .unwrap()
-        .with_planner(Arc::new(planner.clone()))
-        .with_event_designer(Arc::new(creator.clone()));
+        .with_fixture_recognition(Arc::new(planner.clone()))
+        .with_fixture_creative(Arc::new(creator.clone()));
     let first = runtime
         .run_turn(&session.id, "", Some("retry"))
         .await
@@ -111,15 +112,15 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
         empty: true,
         ..Default::default()
     };
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         event_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(EndpointClient::default()))
-    .with_event_designer(Arc::new(creator));
+    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .with_fixture_creative(Arc::new(creator));
     runtime
         .run_turn(&session.id, "", Some("one"))
         .await
@@ -155,16 +156,17 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         .as_mut()
         .unwrap()
         .event_designer
+        .opening
         .timeout_seconds = 1;
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         p,
     )
     .unwrap()
-    .with_planner(Arc::new(EndpointClient::default()))
-    .with_event_designer(Arc::new(CreativeClient {
+    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .with_fixture_creative(Arc::new(CreativeClient {
         slow: true,
         ..Default::default()
     }));
@@ -204,10 +206,10 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         Ok(draft(1, "香草：看到了，很好看。")),
     ]);
     let received_inputs = writer.writes.clone();
-    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(5), p)
+    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(5), p)
         .unwrap()
-        .with_planner(Arc::new(planner.clone()))
-        .with_event_designer(Arc::new(creator.clone()));
+        .with_fixture_recognition(Arc::new(planner.clone()))
+        .with_fixture_creative(Arc::new(creator.clone()));
     runtime
         .run_turn(&session.id, "", Some("start"))
         .await
@@ -331,21 +333,40 @@ async fn designer_setups_and_opening_run_concurrently() {
         ready: Some(Arc::new(Barrier::new(2))),
         ..Default::default()
     };
-    let runtime = Orchestrator::new(
+    // Concurrency must not depend on drawing a player counterpart outside the current scene.
+    let mut prompts = event_prompts();
+    let config = prompts.drama_designer.as_mut().unwrap();
+    config.facets.truncate(1);
+    config.facets[0].characters = vec!["巧克力".into()];
+    config.facets[0].profiles = vec![nekos::domain::drama::realization::Profile {
+        scale: nekos::domain::drama::realization::Scale::MultiBeat,
+        scale_weight: 1,
+        relation_weight: 1,
+        required: false,
+        relation: nekos::domain::drama::realization::Relation::Participation,
+        target: nekos::domain::drama::realization::Target::SceneNpc,
+    }];
+    config.characterizations.candidates.clear();
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
-        event_prompts(),
+        prompts,
     )
     .unwrap()
-    .with_planner(Arc::new(planner))
-    .with_event_designer(Arc::new(creator.clone()));
+    .with_fixture_recognition(Arc::new(planner))
+    .with_fixture_creative(Arc::new(creator.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
         runtime.run_turn(&session.id, "", Some("parallel-designer")),
     )
     .await
-    .unwrap()
+    .unwrap_or_else(|e| {
+        panic!(
+            "concurrent designer calls timed out: {e}; started={:?}",
+            creator.calls.lock().unwrap()
+        )
+    })
     .unwrap();
     let calls = creator.calls.lock().unwrap();
     assert_eq!(calls.len(), 2);

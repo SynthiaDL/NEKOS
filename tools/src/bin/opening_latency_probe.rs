@@ -4,21 +4,16 @@ use clap::Parser;
 #[derive(Parser)]
 struct Args {
     directory: PathBuf,
-    #[arg(default_value_t = 1)]
     repeats: usize,
-    #[arg(default_value_t = 1, value_parser = clap::value_parser!(usize))]
+    #[arg(value_parser = clap::value_parser!(usize))]
     concurrency: usize,
     #[arg(long)]
     export_only: bool,
-    #[arg(long, default_value = "gemini-3.8-flash-low")]
-    model: String,
+    #[arg(long)]
+    model: Option<String>,
 }
 use futures::{StreamExt, stream};
-use nekos::{
-    domain::drama::events::Openings,
-    inference::{backends::antigravity::AntigravityTransport, types::StructuredClient},
-    prompt_config::PromptConfig,
-};
+use nekos::domain::drama::events::Openings;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 
@@ -30,7 +25,6 @@ struct Case {
 
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
-    dotenvy::dotenv().ok();
     let args = Args::parse();
     let dir = args.directory;
     let repeats = args.repeats;
@@ -42,22 +36,28 @@ async fn main() -> nekos::Result<()> {
     }
     let cases: Vec<Case> =
         serde_json::from_str(&std::fs::read_to_string(dir.join("latency-cases.json"))?)?;
-    let prompts = PromptConfig::load(std::path::Path::new("prompts.toml"))?;
+    let runtime = nekos_tools::runtime_configuration()?;
+    nekos_tools::init_logging(&runtime)?;
+    let prompts = runtime.prompts.clone();
     let config = prompts
         .drama_designer
         .ok_or_else(|| nekos::Error::InvalidPromptConfig("drama configuration required".into()))?
         .event_designer;
-    std::fs::write(dir.join("latency-instructions.txt"), &config.instructions)?;
+    std::fs::write(
+        dir.join("latency-instructions.txt"),
+        &config.opening.instructions,
+    )?;
     if args.export_only {
         export_requests(&cases, &config, &dir)?;
         return Ok(());
     }
-    let model = args.model.as_str();
-    let client = AntigravityTransport::new(
-        std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
-        model.into(),
-        "low".into(),
-    )?;
+    let mut client_config =
+        runtime.planning[&nekos::components::planning::PlanningTask::Opening].clone();
+    if let Some(model) = args.model {
+        client_config.model = model;
+    }
+    let model = client_config.model.as_str();
+    let client = client_config.build_structured(&runtime.infrastructure, None)?;
     let mut jobs = Vec::new();
     for rep in 1..=repeats {
         for (index, case) in cases.iter().enumerate() {
@@ -73,7 +73,7 @@ async fn main() -> nekos::Result<()> {
                 let path = dir.join(format!("latency-{}-r{rep}-n{count}.json", case.key));
                 if path.exists() { continue; }
                 let mut run_config = config.clone();
-                run_config.candidate_count = count;
+                run_config.opening.candidate_count = count;
                 let request = nekos::components::planning::designer::designer_request(
                     nekos::components::planning::designer::DesignerPhase::Opening, &run_config, case.input.clone())?;
                 let started = Instant::now();
@@ -127,7 +127,7 @@ fn export_requests(
     for case in cases {
         for count in [1, 5] {
             let mut run_config = config.clone();
-            run_config.candidate_count = count;
+            run_config.opening.candidate_count = count;
             let request = nekos::components::planning::designer::designer_request(
                 nekos::components::planning::designer::DesignerPhase::Opening,
                 &run_config,

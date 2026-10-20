@@ -1,5 +1,6 @@
 use super::support::{EndpointClient, FakeCorrector, FakeWriter, database, endpoint_prompts};
-use nekos::{orchestrator::Orchestrator, repository::Repository};
+use crate::common::{PlanningFixture, fixture_runtime};
+use nekos::repository::Repository;
 use std::sync::Arc;
 use tokio::sync::Barrier;
 
@@ -15,15 +16,15 @@ async fn background_override_routes_repairs_independently_from_drama() {
         ..EndpointClient::default()
     };
     let recognition = EndpointClient::default();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage,
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(recognition.clone()))
-    .with_background_planner(Arc::new(background.clone()));
+    .with_fixture_recognition(Arc::new(recognition.clone()))
+    .with_fixture_background(Arc::new(background.clone()));
     runtime
         .run_turn(&session.id, "继续", Some("split-planner"))
         .await
@@ -65,15 +66,15 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
         invalid_component: Some("drama_persona"),
         ..Default::default()
     };
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(interaction.clone()))
-    .with_drama_assessment(Arc::new(assessment.clone()));
+    .with_fixture_recognition(Arc::new(interaction.clone()))
+    .with_fixture_assessment(Arc::new(assessment.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
         runtime.run_turn(&session.id, "继续", Some("assessment-routing")),
@@ -147,16 +148,16 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
         invalid_component: Some("drama_persona"),
         ..Default::default()
     };
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(interaction.clone()))
-    .with_drama_assessment(Arc::new(assessment.clone()))
-    .with_persona(Arc::new(persona.clone()));
+    .with_fixture_recognition(Arc::new(interaction.clone()))
+    .with_fixture_assessment(Arc::new(assessment.clone()))
+    .with_fixture_persona(Arc::new(persona.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
         runtime.run_turn(&session.id, "继续", Some("persona-routing")),

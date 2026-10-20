@@ -29,9 +29,10 @@ impl<C: CorrectorClient> Verification<'_, C> {
     ) -> Result<CorrectorOutput<VerificationResult>> {
         let shared = corrector_context_input(scope.context, scope.committed_boundary, scope.input)
             + &feedback.authority;
-        let context = scope.full_snapshot(
+        let context = scope.snapshot(
             "verification",
-            self.prompt.sliding_window_turns,
+            self.prompt.verification_full_context,
+            self.prompt.verification_window,
             CallInput::Parts(vec![
                 InputPart::cached(shared),
                 InputPart::text(verification_input(
@@ -45,8 +46,8 @@ impl<C: CorrectorClient> Verification<'_, C> {
         checked_verification(
             self.client,
             &feedback.proposals,
-            &scope.corrector_instructions,
             &scope.verification_instructions,
+            &scope.verification_question,
             &context,
         )
         .await

@@ -1,10 +1,8 @@
 use super::support::{
     EndpointClient, FakeCorrector, FakeWriter, database, endpoint_prompts, warmup_drama,
 };
-use nekos::{
-    Error, Result, inference::types::ModelOutput, orchestrator::Orchestrator,
-    repository::Repository,
-};
+use crate::common::{PlanningFixture, fixture_runtime};
+use nekos::{Error, Result, inference::types::ModelOutput, repository::Repository};
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
 
@@ -19,14 +17,14 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
         malformed: true,
         ..Default::default()
     };
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     runtime.run_turn(&session.id, "", None).await.unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 8);
     let stages = storage
@@ -59,14 +57,14 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     };
     let writer = FakeWriter::successful(1);
     let generated = writer.writes.clone();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         writer,
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(runtime.run_turn(&session.id, "", None).await.is_err());
     assert_eq!(planner.calls.lock().unwrap().len(), 6);
     assert!(generated.lock().unwrap().is_empty());
@@ -104,14 +102,14 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
         invalid: true,
         ..Default::default()
     };
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
         runtime.run_turn(&session.id, "", Some("parallel")),
@@ -153,14 +151,14 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
         invalid_component: Some("drama_interaction"),
         ..Default::default()
     };
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
         runtime.run_turn(&session.id, "", Some("recognition-repair")),
@@ -217,14 +215,14 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
     };
     let writer = FakeWriter::successful(1);
     let received_inputs = writer.writes.clone();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         writer,
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(
         runtime
             .run_turn(&session.id, "", Some("bad-interaction"))
@@ -246,14 +244,14 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
     assert!(stages.iter().any(|s| s.stage == "drama_persona"));
     assert!(stages.iter().any(|s| s.stage == "drama_events"));
     let retry = EndpointClient::default();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(retry.clone()));
+    .with_fixture_recognition(Arc::new(retry.clone()));
     runtime
         .run_turn(&session.id, "", Some("retry-interaction"))
         .await
@@ -291,28 +289,28 @@ async fn preparations_are_not_persisted_without_client_identity() {
         .await
         .unwrap();
     let client = Arc::new(UncachedEndpoint(EndpointClient::default()));
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(client.clone());
+    .with_fixture_recognition(client.clone());
     assert!(
         runtime
             .run_turn(&session.id, "", Some("failed"))
             .await
             .is_err()
     );
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage,
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
-    .with_planner(client.clone());
+    .with_fixture_recognition(client.clone());
     runtime
         .run_turn(&session.id, "", Some("retry"))
         .await
@@ -368,16 +366,16 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
     };
     let writer = FakeWriter::successful(1);
     let writes = writer.writes.clone();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         writer,
         FakeCorrector::passing(1),
         config.clone(),
     )
     .unwrap()
-    .with_planner(Arc::new(planner.clone()))
-    .with_drama_assessment(Arc::new(assessment.clone()))
-    .with_persona(Arc::new(persona.clone()));
+    .with_fixture_recognition(Arc::new(planner.clone()))
+    .with_fixture_assessment(Arc::new(assessment.clone()))
+    .with_fixture_persona(Arc::new(persona.clone()));
     assert!(
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -438,22 +436,22 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         model: Some("split-persona"),
         ..Default::default()
     };
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         config,
     )
     .unwrap()
-    .with_planner(Arc::new(EndpointClient {
+    .with_fixture_recognition(Arc::new(EndpointClient {
         model: Some("split-planning"),
         ..Default::default()
     }))
-    .with_drama_assessment(Arc::new(EndpointClient {
+    .with_fixture_assessment(Arc::new(EndpointClient {
         model: Some("split-events"),
         ..Default::default()
     }))
-    .with_persona(Arc::new(retry.clone()));
+    .with_fixture_persona(Arc::new(retry.clone()));
     runtime
         .run_turn(&session.id, "", Some("split-retry"))
         .await

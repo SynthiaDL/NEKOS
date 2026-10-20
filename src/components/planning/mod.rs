@@ -9,7 +9,7 @@ pub(crate) use output::PlannedWorld;
 pub use planner::BackgroundPlanner;
 pub use tasks::{
     CharacterizationsResult, EventsResult, InteractionResult, MetricsResult, PersonaResult,
-    PlanningRequest, PlanningRole, PlanningTask, RecognitionResult,
+    PlanningRequest, PlanningTask, RecognitionResult,
 };
 
 pub mod designer;

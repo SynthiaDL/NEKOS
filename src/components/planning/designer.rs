@@ -20,6 +20,16 @@ pub enum DesignerPhase {
     Payoff,
 }
 impl DesignerPhase {
+    pub fn settings(
+        self,
+        config: &DesignerConfig,
+    ) -> &crate::domain::drama::events::CreativeFunction {
+        match self {
+            Self::Opening => &config.opening,
+            Self::Setups => &config.setups,
+            Self::Payoff => &config.payoff,
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Opening => "opening",
@@ -38,6 +48,7 @@ pub fn designer_request(
     struct Player {
         player_character: String,
     }
+    let config = phase.settings(config);
     let player: Player = serde_json::from_value(payload.clone())?;
     payload["phase"] = phase.label().into();
     payload["candidate_count"] = config.candidate_count.into();
@@ -52,7 +63,6 @@ pub fn designer_request(
             _ => serde_json::to_value(schemars::schema_for!(Openings))?,
         },
         options: CallOptions {
-            thinking_enabled: Some(true),
             ..Default::default()
         },
     })

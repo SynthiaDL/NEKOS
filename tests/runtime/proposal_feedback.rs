@@ -2,6 +2,7 @@ use super::support::{
     CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, draft, event_prompts,
     output, warmup_drama,
 };
+use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::{
     Error, Result,
     components::review::{
@@ -9,7 +10,6 @@ use nekos::{
         types::{AuditResult, VerificationResult},
     },
     inference::{LogicalContext, types::ModelOutput},
-    orchestrator::Orchestrator,
     repository::Repository,
 };
 use std::{
@@ -75,7 +75,6 @@ impl CorrectorClient for ProposalCorrector {
             requires_revision: false,
             review: "通过".into(),
             elapsed_minutes: Some(1),
-            voice_style: None,
         };
         if scope.lane == "audit:audit_0" {
             let mut calls = self.audit_calls.lock().unwrap();
@@ -177,10 +176,10 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         )),
     ]);
     let writes = writer.writes.clone();
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), event_prompts())
+    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
         .unwrap()
-        .with_planner(Arc::new(EndpointClient::default()))
-        .with_event_designer(Arc::new(creator.clone()));
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_creative(Arc::new(creator.clone()));
     let result = runtime
         .run_turn(&session.id, "今天先看看，不一定做。", Some("reject-supply"))
         .await
@@ -221,15 +220,15 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         .unwrap();
     assert_eq!(same.turn_id, result.turn_id);
     assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
-    let next = Orchestrator::new(
+    let next = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         event_prompts(),
     )
     .unwrap()
-    .with_planner(Arc::new(EndpointClient::default()))
-    .with_event_designer(Arc::new(creator));
+    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .with_fixture_creative(Arc::new(creator));
     let later = next
         .run_turn(&session.id, "继续看看", Some("after-rejection"))
         .await
@@ -262,10 +261,10 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         Ok(draft(1, "时雨：那我们先替哥哥安排赶工。")),
         Ok(draft(1, "时雨：先看看委托内容吧。")),
     ]);
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), event_prompts())
+    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
         .unwrap()
-        .with_planner(Arc::new(EndpointClient::default()))
-        .with_event_designer(Arc::new(creator.clone()));
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_creative(Arc::new(creator.clone()));
     runtime
         .run_turn(&session.id, "今天先看看，不一定做。", Some("verify-supply"))
         .await
@@ -305,11 +304,10 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             Ok(draft(1, "时雨：哥哥已经接单。")),
             Err(Error::InvalidModelOutput("revision failed".into())),
         ]);
-        let runtime =
-            Orchestrator::new(storage.clone(), writer, corrector.clone(), event_prompts())
-                .unwrap()
-                .with_planner(Arc::new(EndpointClient::default()))
-                .with_event_designer(Arc::new(creator.clone()));
+        let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
+            .unwrap()
+            .with_fixture_recognition(Arc::new(EndpointClient::default()))
+            .with_fixture_creative(Arc::new(creator.clone()));
         assert!(
             runtime
                 .run_turn(&session.id, "今天先看看，不一定做。", Some("failed-supply"))
@@ -329,15 +327,15 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             if protocol_failure { 3 } else { 1 }
         );
         // A clean retry reuses the preparation, with no failed rejection state leaked.
-        let retry = Orchestrator::new(
+        let retry = fixture_runtime(
             storage.clone(),
             FakeWriter::successful(1),
             FakeCorrector::passing(1),
             event_prompts(),
         )
         .unwrap()
-        .with_planner(Arc::new(EndpointClient::default()))
-        .with_event_designer(Arc::new(creator.clone()));
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_creative(Arc::new(creator.clone()));
         retry
             .run_turn(&session.id, "今天先看看，不一定做。", Some("failed-supply"))
             .await

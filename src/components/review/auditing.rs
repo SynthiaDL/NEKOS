@@ -21,12 +21,8 @@ use crate::{
 };
 
 pub(crate) enum Evidence {
-    Continuity {
-        elapsed_minutes: Option<u32>,
-    },
-    Character {
-        voice_style: Option<crate::domain::voice_monitor::Assessment>,
-    },
+    Continuity { elapsed_minutes: Option<u32> },
+    Character,
     General,
 }
 pub(crate) struct Assessment {
@@ -39,9 +35,7 @@ impl Assessment {
             AuditTask::Continuity => Evidence::Continuity {
                 elapsed_minutes: value.elapsed_minutes,
             },
-            AuditTask::Character => Evidence::Character {
-                voice_style: value.voice_style.clone(),
-            },
+            AuditTask::Character => Evidence::Character,
             AuditTask::General => Evidence::General,
         };
         Self {
@@ -66,12 +60,12 @@ pub(crate) struct Auditing<'a, C> {
     pub(crate) client: &'a C,
     pub(crate) prompt: &'a CorrectorPrompt,
 }
-struct VoiceCheck<'a> {
-    window: crate::domain::voice_monitor::Window,
+pub(crate) struct VoiceCheck<'a> {
+    pub(crate) window: crate::domain::voice_monitor::Window,
     config: &'a crate::domain::voice_monitor::Config,
 }
 pub(crate) struct Candidate<'a> {
-    voice: Option<VoiceCheck<'a>>,
+    pub(crate) voice: Option<VoiceCheck<'a>>,
     pub(crate) speech: Vec<crate::domain::balance::Speech>,
     pub(crate) recognition: crate::domain::balance::Request,
     pub(crate) recent_shared: String,
@@ -99,7 +93,7 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         feedback: &ReviewFeedback<'_>,
         revised: &TurnDraft,
     ) -> Result<CorrectorOutput<AuditResult>> {
-        let prompt = self.prompt.continuity()?;
+        let prompt = &self.prompt.revision_continuity;
         let question =
             render_player_character(&prompt.question, &scope.context.session.player_character);
         let shared = corrector_shared_input(
@@ -108,9 +102,10 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
             scope.input,
             revised,
         ) + &feedback.authority;
-        let context = scope.full_snapshot(
-            "audit:continuity_reality",
-            self.prompt.sliding_window_turns,
+        let context = scope.snapshot(
+            "revision_continuity",
+            prompt.full_context,
+            prompt.history_window,
             CallInput::Parts(vec![
                 InputPart::cached(shared),
                 InputPart::text(audit_input()),
@@ -120,7 +115,10 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
             self.client,
             AuditTask::Continuity,
             &feedback.proposals,
-            &scope.corrector_instructions,
+            &render_player_character(
+                &prompt.instructions,
+                &scope.context.session.player_character,
+            ),
             &question,
             &context,
         )
@@ -143,7 +141,7 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         prompt: &AuditPrompt,
         candidate: &Candidate<'_>,
     ) -> Result<CorrectorOutput<AuditResult>> {
-        let request = candidate.request(self.prompt, scope, &feedback.authority, draft, prompt)?;
+        let request = candidate.request(scope, &feedback.authority, draft, prompt)?;
         checked_audit(
             self.client,
             request.task,
@@ -161,21 +159,14 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         audits: &[Assessment],
         history: Option<&super::balance::History>,
         labels: &[crate::domain::balance::Label],
+        voice_assessment: Option<crate::domain::voice_monitor::Assessment>,
     ) -> Result<LocalDecisions> {
         let mut findings = audits.iter().map(|a| a.finding.clone()).collect::<Vec<_>>();
         let mut notes = Vec::new();
         let voice = if let Some(voice) = &candidate.voice {
-            let assessment = audits
-                .iter()
-                .find_map(|a| match &a.evidence {
-                    Evidence::Character { voice_style } => voice_style.clone(),
-                    _ => None,
-                })
-                .ok_or_else(|| {
-                    Error::InvalidModelOutput(
-                        "stable_character did not return required voice_style assessment".into(),
-                    )
-                })?;
+            let assessment = voice_assessment.ok_or_else(|| {
+                Error::InvalidModelOutput("missing voice recognition result".into())
+            })?;
             let decision = voice
                 .window
                 .decide(assessment, voice.config, &scope.boundary)?;
@@ -285,38 +276,34 @@ impl<'a> Candidate<'a> {
     }
     pub(crate) fn request(
         &self,
-        corrector: &CorrectorPrompt,
         scope: &ReviewTurn<'_>,
         authority: &str,
         draft: &TurnDraft,
         prompt: &AuditPrompt,
     ) -> Result<super::requests::AuditRequest> {
-        let mut question =
+        let question =
             render_player_character(&prompt.question, &scope.context.session.player_character);
-        let mut shared = if prompt.full_context {
+        let shared = if prompt.full_context {
             corrector_shared_input(scope.context, scope.committed_boundary, scope.input, draft)
                 + authority
         } else {
             self.recent_shared.clone()
         };
-        if prompt.task == AuditTask::Character {
-            if corrector.voice_monitor.is_some() {
-                question.push_str(crate::domain::voice_monitor::INSTRUCTIONS);
-            } else {
-                question.push_str("\n没有 runtime 声线识别任务时 voice_style 返回 null。");
-            }
-            if let Some(voice) = &self.voice {
-                shared.push_str(&voice.window.input()?);
-            }
-        }
+        let recent_history = crate::components::review::inputs::recent_transcript_input(
+            scope.context,
+            prompt.history_window,
+        );
         let history = if prompt.full_context {
             &scope.corrector_committed_history
         } else {
-            &scope.recent_history
+            &recent_history
         };
         Ok(super::requests::AuditRequest {
             task: prompt.task,
-            instructions: super::protocol::feedback_instructions(&scope.corrector_instructions),
+            instructions: super::protocol::feedback_instructions(&render_player_character(
+                &prompt.instructions,
+                &scope.context.session.player_character,
+            )),
             question,
             context: LogicalContext {
                 input_binding: crate::inference::InputBinding::Whole,
@@ -326,7 +313,7 @@ impl<'a> Candidate<'a> {
                     scope.request_id,
                     &format!("audit:{}", prompt.name),
                     prompt.full_context,
-                    corrector.sliding_window_turns,
+                    prompt.history_window,
                 )),
                 kind: ContextKind::Snapshot,
                 fixed: vec![ModelContent::user_text(&scope.corrector_cache_prefix)],

@@ -7,6 +7,7 @@ pub(crate) mod feedback;
 mod protocol;
 pub(crate) mod requirements;
 pub(crate) mod verification;
+pub(crate) mod voice;
 mod writer_context;
 pub(crate) mod writing;
 

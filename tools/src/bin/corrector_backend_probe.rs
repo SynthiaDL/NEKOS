@@ -1,5 +1,5 @@
 //! Replay frozen long-context drafts through the full-context Corrector audits on one backend.
-//! Usage: `[NEKOS_PROMPT_CONFIG=path] corrector_backend_probe <dir> <deepseek|codex|claude> <model> <effort> <label> [parallel_sessions]`
+//! Usage: `[NEKOS_PROMPT_CONFIG=path] corrector_backend_probe <dir> <deepseek|codex|claude> <model> <effort> <label> <parallel_sessions>`
 //! Sessions run concurrently; attempts within a session run in order, lanes in parallel.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
@@ -175,30 +175,35 @@ async fn run_all<C: CorrectorClient>(
 
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
-    dotenvy::dotenv().ok();
-    tracing_subscriber::fmt()
-        .with_env_filter("nekos=info")
-        .with_writer(std::io::stderr)
-        .init();
+    let runtime = nekos_tools::runtime_configuration()?;
+    nekos_tools::init_logging(&runtime)?;
     let args: Vec<String> = std::env::args().collect();
     let dir = PathBuf::from(&args[1]);
     let (backend, model, effort, label) = (&args[2], &args[3], &args[4], &args[5]);
     let parallel = args
         .get(6)
-        .map_or(4, |p| p.parse().expect("parallel sessions"));
+        .expect("explicit parallel session count")
+        .parse()
+        .expect("parallel sessions");
     // NEKOS_PROMPT_CONFIG lets a backend-specific prompt variant replay without editing prompts.toml.
-    let prompt_path =
-        std::env::var("NEKOS_PROMPT_CONFIG").unwrap_or_else(|_| "prompts.toml".into());
-    let prompts = PromptConfig::load(Path::new(&prompt_path))?;
+    let prompt_path = std::env::var_os("NEKOS_PROMPT_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| runtime.prompt_config.clone());
+    let prompts = PromptConfig::load(&prompt_path)?;
+    if backend == "deepseek" && runtime.infrastructure.deepseek_api_key.trim().is_empty() {
+        return Err(nekos::Error::InvalidPromptConfig(
+            "configured DeepSeek credential environment variable must be set".into(),
+        ));
+    }
     let out = dir.join("runs").join(label);
     std::fs::create_dir_all(&out)?;
     match backend.as_str() {
         "deepseek" => {
             let client = OpenAiCorrectorClient::new(
-                std::env::var("DEEPSEEK_API_KEY").expect("DEEPSEEK_API_KEY"),
-                "https://api.deepseek.com",
+                runtime.infrastructure.deepseek_api_key.clone(),
+                &runtime.infrastructure.deepseek_api_base,
                 model.clone(),
-                3,
+                runtime.infrastructure.max_attempts,
                 effort.clone(),
             )?
             .with_deepseek()?;
@@ -213,21 +218,21 @@ async fn main() -> nekos::Result<()> {
             let store = nekos::storage::Storage::open(out.join("probe.sqlite3")).await?;
             let client = CodexAppServerClient::new(
                 store,
-                std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
+                runtime.infrastructure.codex_bin.clone(),
                 model.clone(),
                 effort.clone(),
             )?
-            .with_cache_read_ratio(0.1)?;
+            .with_cache_read_ratio(runtime.infrastructure.codex_cache_read_ratio)?;
             run_all(&client, &prompts, &dir, &out, parallel).await
         }
         "claude" => {
             let store = nekos::storage::Storage::open(out.join("probe.sqlite3")).await?;
             let client = ClaudeCodeClient::new(
                 store,
-                std::env::var("NEKOS_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
+                runtime.infrastructure.claude_bin.clone(),
                 model.clone(),
                 effort.clone(),
-                128_000,
+                runtime.infrastructure.claude_rotation_input_limit,
             )?;
             run_all(&client, &prompts, &dir, &out, parallel).await
         }

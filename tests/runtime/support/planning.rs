@@ -1,7 +1,8 @@
 use super::clients::{FakeCorrector, FakeWriter, output, prompts};
+use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::{
-    Result, inference::types::ModelOutput, orchestrator::Orchestrator, prompt_config::PromptConfig,
-    repository::Repository, storage::Storage,
+    Result, inference::types::ModelOutput, prompt_config::PromptConfig, repository::Repository,
+    storage::Storage,
 };
 use std::{
     future::Future,
@@ -156,14 +157,14 @@ pub(crate) async fn warmup_drama(
     config.turn_pressure = 0.0;
     config.minute_cap = 0.0;
     config.intervention.persona_pressure = 0.0;
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(3),
         FakeCorrector::passing(3),
         warmup,
     )
     .unwrap()
-    .with_planner(Arc::new(EndpointClient::default()));
+    .with_fixture_recognition(Arc::new(EndpointClient::default()));
     for turn in 0..3 {
         runtime
             .run_turn(&session.id, "", Some(&format!("warmup-{turn}")))
@@ -208,14 +209,14 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
     {
         Box::pin(async move {
+            let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
+            self.calls.lock().unwrap().push(input.clone());
             if let Some(ready) = &self.ready {
                 ready.wait().await;
             }
             if self.slow {
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
-            let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
-            self.calls.lock().unwrap().push(input.clone());
             let value = if input["phase"] == "setups" {
                 serde_json::json!({"events": input["task"].as_array().unwrap().iter().map(|e| serde_json::json!({"event_id":e["id"],"candidates":[{
                     "detail":"巧克力收好贝壳挂件", "existing_evidence":null, "future_direction":"向大家展示挂件", "earliest_time":null,

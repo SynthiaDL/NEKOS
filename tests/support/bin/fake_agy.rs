@@ -84,13 +84,12 @@ fn main() {
                 v["options"] = json!([{"label":"Next", "input":"continue"}]);
             }
             v
+        } else if properties.get("voice_style").is_some() {
+            json!({"voice_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
         } else if properties.get("passed").is_some() {
             json!({"passed":true,"review":"verified"})
         } else if properties.get("requires_revision").is_some() {
             let mut v = json!({"requires_revision":false,"review":"audited"});
-            if properties.get("voice_style").is_some() {
-                v["voice_style"] = Value::Null;
-            }
             if properties.get("elapsed_minutes").is_some() {
                 v["elapsed_minutes"] = Value::Null;
             }

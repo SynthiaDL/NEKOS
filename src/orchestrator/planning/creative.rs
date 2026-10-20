@@ -40,9 +40,12 @@ impl PlanningPipeline<'_> {
             match &setup_task {
                 Some(task) => self
                     .call(task)?
-                    .creative(task, creative.timeout_seconds(), &mut setup_events, |raw| {
-                        creative.prepare_setups(raw)
-                    })
+                    .creative(
+                        task,
+                        creative.timeout_seconds(task.task),
+                        &mut setup_events,
+                        |raw| creative.prepare_setups(raw),
+                    )
                     .await
                     .map(Some),
                 None => Ok(None),
@@ -54,7 +57,7 @@ impl PlanningPipeline<'_> {
                     .call(task)?
                     .creative(
                         task,
-                        creative.timeout_seconds(),
+                        creative.timeout_seconds(task.task),
                         &mut opening_events,
                         |raw| creative.choose(plan, raw),
                     )
@@ -82,7 +85,7 @@ impl PlanningPipeline<'_> {
             let mut events = Vec::new();
             let call = self.call(&task)?;
             let result = tokio::time::timeout(
-                std::time::Duration::from_secs(creative.timeout_seconds()),
+                std::time::Duration::from_secs(creative.timeout_seconds(task.task)),
                 async {
                     let raw = call.start(&task).await?;
                     call.finish(&task, raw, &mut events, decode_opening_review)
@@ -96,9 +99,12 @@ impl PlanningPipeline<'_> {
                 let mut events = Vec::new();
                 let result = self
                     .call(&task)?
-                    .creative(&task, creative.timeout_seconds(), &mut events, |value| {
-                        selected.prepare_revision(value)
-                    })
+                    .creative(
+                        &task,
+                        creative.timeout_seconds(task.task),
+                        &mut events,
+                        |value| selected.prepare_revision(value),
+                    )
                     .await;
                 self.record_events(&task, events, trace).await?;
                 selected.accept_revision(result?);

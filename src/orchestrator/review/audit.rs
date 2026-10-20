@@ -20,13 +20,17 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         draft: &Drafted,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Audited> {
-        let auditing = self.auditing();
+        let auditing = self.auditing(&*self.clients.revision_continuity);
         let candidate = auditing.candidate(scope, feedback, &draft.output.value);
-        let recognizer = scope.recognizer(self.prompts.corrector.sliding_window_turns);
+        let recognizer = scope.recognizer(self.prompts.corrector.balance_history_window);
         let balance = self.balance();
         let recognition = async {
             match &self.prompts.corrector.balance {
                 Some(config) if !candidate.recognition.is_empty() => balance
+                    .as_ref()
+                    .ok_or_else(|| {
+                        crate::Error::InvalidPromptConfig("missing Balance client".into())
+                    })?
                     .recognize(
                         &recognizer,
                         config,
@@ -38,16 +42,52 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 _ => Ok(None),
             }
         };
-        let (audits, recognition) = futures::join!(
+        let voice = async {
+            if let Some(check) = &candidate.voice {
+                let client = self.clients.voice.as_deref().ok_or_else(|| {
+                    crate::Error::InvalidPromptConfig("missing Voice client".into())
+                })?;
+                crate::components::review::voice::VoiceRecognition {
+                    client,
+                    prompt: &self.prompts.corrector.voice_recognition,
+                }
+                .recognize(scope, &check.window)
+                .await
+                .map(Some)
+            } else {
+                Ok(None)
+            }
+        };
+        let (audits, recognition, voice) = futures::join!(
             self.run_audits(scope, feedback, draft, &candidate, trace),
-            recognition
+            recognition,
+            voice
         );
+        if let Ok(Some(output)) = &voice {
+            let client = self.clients.voice.as_ref().expect("recognized Voice");
+            trace
+                .record_model_stage(
+                    "voice_recognition",
+                    client.backend_name(),
+                    client.model_name(),
+                    output,
+                )
+                .await?;
+        }
         if let Ok(Some(recognized)) = &recognition {
             trace
                 .record_model_stage(
                     "balance_recognition",
-                    self.corrector.backend_name(),
-                    self.corrector.model_name(),
+                    self.clients
+                        .balance
+                        .as_ref()
+                        .expect("recognized Balance")
+                        .backend_name(),
+                    self.clients
+                        .balance
+                        .as_ref()
+                        .expect("recognized Balance")
+                        .model_name(),
                     &recognized.diagnostics,
                 )
                 .await?;
@@ -60,6 +100,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             &audits,
             draft.balance_history.as_ref(),
             &candidate_labels,
+            voice?.map(|o| o.value),
         )?;
         if let Some(voice) = &decisions.voice {
             trace
@@ -103,7 +144,6 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         candidate: &Candidate<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Vec<Assessment>> {
-        let auditing = self.auditing();
         let requests = self
             .prompts
             .corrector
@@ -111,7 +151,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             .iter()
             .enumerate()
             .map(|(index, prompt)| {
-                let auditing = &auditing;
+                let client = &*self.clients.audits[&prompt.name];
+                let auditing = self.auditing(client);
                 async move {
                     tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.name, "corrector audit started");
                     (
@@ -133,8 +174,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     trace
                         .record_model_stage(
                             &format!("audit_{}", prompt.name),
-                            self.corrector.backend_name(),
-                            self.corrector.model_name(),
+                            self.clients.audits[&prompt.name].backend_name(),
+                            self.clients.audits[&prompt.name].model_name(),
                             &output,
                         )
                         .await?;
@@ -145,8 +186,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     trace
                         .record_stage(
                             &format!("audit_{}_error", prompt.name),
-                            self.corrector.backend_name(),
-                            self.corrector.model_name(),
+                            self.clients.audits[&prompt.name].backend_name(),
+                            self.clients.audits[&prompt.name].model_name(),
                             &error.to_string(),
                             ModelMetrics::default(),
                         )

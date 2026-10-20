@@ -6,12 +6,10 @@ use sha2::{Digest, Sha256};
 
 use crate::{Error, Result, domain::turns::ContextDraft};
 
-pub const INSTRUCTIONS: &str = "\n\n## Runtime 声线频率识别（只识别，不自行裁决频率）\n请在 voice_style 返回 history 与 candidate 的识别结果。history 对上述每个已提交 (turn, utterance) 发言块恰好返回一次，candidate 对当前候选返回一次。Runtime 声线识别数据是独立的发言窗口，不受人格审校的最近轮次滑窗或 authoritative canonical turn ids 范围限制；其中较早的发言也必须逐项识别。这些额外发言只用于 voice_style 分类，不扩大其他人格审校的历史范围。以本次 Runtime 数据为准，不沿用上一请求的识别列表。仅识别香草本人说出口的技术腔：把日常感受、愿望或回应写成参数测量、公式关系、系统/机能运行或技术检测报告式表达。不是看关键词；普通的冷热、数量、时间描述，真实工作所需的技术说明，或单说“失误”“更正”不自动算技术腔。角色动作、旁白分析和其他人的话不计。technical=true 时 evidence 必须逐字引用所给发言中的代表性原句；false 时 evidence 为空。只报告是否出现，不计算次数或概率，不因为过去出现过或本轮出现技术腔就在 requires_revision/review 中要求修复；runtime 独立决定该风格是否拒绝。其他身份、关系、称呼与人格问题照常审查。没有此识别任务时 voice_style 返回 null。";
-
 pub const INPUT_MARKER: &str = "\n\nRuntime 声线识别数据：\n";
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub enabled: bool,
     pub window: usize,

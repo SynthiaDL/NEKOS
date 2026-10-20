@@ -74,7 +74,20 @@ pub(super) fn fixture(
         minute_cap: 30.0,
         minutes_per_pressure: 5.0,
         probability_divisor: 12.0,
-        history_window: 8,
+        actor_history_window: 8,
+        facet_history_window: 8,
+        input_windows: [
+            nekos::components::planning::PlanningTask::Background,
+            nekos::components::planning::PlanningTask::Persona,
+            nekos::components::planning::PlanningTask::Interaction,
+            nekos::components::planning::PlanningTask::Events,
+            nekos::components::planning::PlanningTask::Metrics,
+            nekos::components::planning::PlanningTask::Characterizations,
+            nekos::components::planning::PlanningTask::Coupling,
+        ]
+        .into_iter()
+        .map(|t| (t, 8))
+        .collect(),
         cast_weights: [1, 2, 1],
     };
     let assessment = InterventionAssessment {

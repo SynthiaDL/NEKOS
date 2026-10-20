@@ -93,22 +93,25 @@ impl Recognitions {
     }
 }
 impl BackgroundPlanner {
-    pub fn background_task(&self, instructions: &str) -> Result<PlanningRequest> {
+    pub fn background_task(
+        &self,
+        instructions: &crate::prompt_config::PlanningInstructions,
+    ) -> Result<PlanningRequest> {
         let (request, _) = self.parallel_requests(instructions)?;
         Ok(PlanningRequest {
             task: PlanningTask::Background,
             request,
-            committed_turns: self.recent_turns(),
+            committed_turns: self.recent_turns(PlanningTask::Background),
         })
     }
     pub fn coupling_task(&self) -> Result<Option<PlanningRequest>> {
         Ok(self.coupling_request()?.map(|request| PlanningRequest {
             task: PlanningTask::Coupling,
             request,
-            committed_turns: self.recent_turns(),
+            committed_turns: self.recent_turns(PlanningTask::Coupling),
         }))
     }
-    fn recent_turns(&self) -> Vec<u64> {
+    fn recent_turns(&self, task: PlanningTask) -> Vec<u64> {
         self.context
             .transcript
             .iter()
@@ -116,7 +119,7 @@ impl BackgroundPlanner {
                 self.context
                     .transcript
                     .len()
-                    .saturating_sub(self.config.intervention.window),
+                    .saturating_sub(self.config.input_windows[&task]),
             )
             .map(|t| t.turn.turn_sequence)
             .collect()

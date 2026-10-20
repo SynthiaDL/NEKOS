@@ -209,7 +209,7 @@ impl BackgroundPlanner {
             schema: serde_json::to_value(schemars::schema_for!(crate::domain::drama::ActivityCoupling))?,
             input: serde_json::to_string(&serde_json::json!({
                 "scene":self.context.scene_context,"player_character":self.context.session.player_character,
-                "current_input":self.input,"committed_turns":self.metric_window(self.config.intervention.window)
+                "current_input":self.input,"committed_turns":self.metric_window(self.config.input_windows[&PlanningTask::Coupling])
             }))?.into(),
         }))
     }
@@ -262,13 +262,10 @@ impl BackgroundPlanner {
     }
     pub fn parallel_requests(
         &self,
-        instructions: &str,
+        instructions: &crate::prompt_config::PlanningInstructions,
     ) -> Result<(StructuredRequest, StructuredRequest)> {
-        let full = self.request(instructions)?;
+        let full = self.request("")?;
         let input: serde_json::Value = serde_json::from_str(&full.input.text())?;
-        let background_end = instructions.find("## 终稿侧面").ok_or_else(|| {
-            invalid("planner prompt needs separate background and recognition sections")
-        })?;
         let mut input = input;
         // Latest facts and the explicit unprocessed batches suffice; avoid sending
         // the entire session again on both parallel lanes.
@@ -276,7 +273,11 @@ impl BackgroundPlanner {
         input["committed_turns"] = serde_json::to_value(
             recent
                 .iter()
-                .skip(recent.len().saturating_sub(self.config.intervention.window))
+                .skip(
+                    recent
+                        .len()
+                        .saturating_sub(self.config.input_windows[&PlanningTask::Background]),
+                )
                 .cloned()
                 .collect::<Vec<_>>(),
         )?;
@@ -301,10 +302,10 @@ impl BackgroundPlanner {
         let background = StructuredRequest {
             logical_context: None,
             name: "background_update".into(),
-            instructions: format!(
-                "只返回后台现场对象 target_time/foreground/updates/visible。\n{}",
-                &instructions[instructions.find("## 后台行动").unwrap_or(0)..background_end]
-            ),
+            instructions: instructions
+                .get(&PlanningTask::Background)
+                .ok_or_else(|| invalid("missing background instructions"))?
+                .clone(),
             input: serde_json::to_string(&background_input)?.into(),
             schema: serde_json::to_value(schemars::schema_for!(
                 crate::domain::background::BackgroundUpdate
@@ -350,10 +351,7 @@ impl BackgroundPlanner {
         let recognition = StructuredRequest {
             logical_context: None,
             name: "drama_assessment".into(),
-            instructions: format!(
-                "只返回 {{drama,appearances}}。仅识别已提交事实；available 按已提交现场判断，后台更新后的可用人物由程序收紧。不可预测另一并行调用的结果。committed_turns 按轮次提供唯一的正文与用户输入；drama.metric_window、topology_turns、appearance_turns 仅用 {{turn}} 引用它，分别限定各项识别范围，不因共享正文扩大处理范围。\n{}",
-                &instructions[background_end..]
-            ),
+            instructions: String::new(),
             input: serde_json::to_string(&recognition_input)?.into(),
             schema: drama_schema,
             ..full
@@ -363,43 +361,31 @@ impl BackgroundPlanner {
 
     /// Recognition templates over one committed boundary. Characterization is
     /// narrowed and executed only after casting by the planning pipeline.
-    pub fn recognition_tasks(&self, instructions: &str) -> Result<Vec<PlanningRequest>> {
+    pub fn recognition_tasks(
+        &self,
+        instructions: &crate::prompt_config::PlanningInstructions,
+    ) -> Result<Vec<PlanningRequest>> {
         let (_, full) = self.parallel_requests(instructions)?;
-        let section = |start: &str, end: Option<&str>| -> Result<&str> {
-            let begin = instructions
-                .find(start)
-                .ok_or_else(|| invalid("missing recognition prompt section"))?;
-            let rest = &instructions[begin..];
-            Ok(&rest[..end.and_then(|s| rest.find(s)).unwrap_or(rest.len())])
-        };
         let specifications = [
             (
                 PlanningTask::Persona,
                 vec!["appearances", "eligibility"],
                 vec!["metric_window", "appearance_turns", "catalog"],
-                format!(
-                    "{}\n{}",
-                    section("## 终稿侧面", Some("## Drama 输出"))?,
-                    section("### 当前侧面与合法候选", Some("### 单人取向兼容判定"))?
-                ),
             ),
             (
                 PlanningTask::Interaction,
                 vec!["topology_turns", "required_actors", "pending_requests"],
                 vec!["topology_turns", "previous_scenes", "state"],
-                section("### 逐轮互动结构", Some("### 逐人物侧面重复"))?.into(),
             ),
             (
                 PlanningTask::Events,
                 vec!["reviews", "facts", "block_new_reason"],
                 vec!["state"],
-                section("### 方向反馈", None)?.into(),
             ),
             (
                 PlanningTask::Metrics,
                 vec!["metrics"],
                 vec!["metric_window", "metrics_ready"],
-                section("### 逐人物侧面重复", Some("### 当前侧面与合法候选"))?.into(),
             ),
             (
                 PlanningTask::Characterizations,
@@ -409,7 +395,6 @@ impl BackgroundPlanner {
                     "characterization_candidates",
                     "characterization_context",
                 ],
-                section("### 单人取向兼容判定", Some("### 方向反馈"))?.into(),
             ),
         ];
         let mut requests = Vec::new();
@@ -426,7 +411,10 @@ impl BackgroundPlanner {
             }
             None => 0,
         };
-        for (task, fields, input_fields, rules) in specifications {
+        for (task, fields, input_fields) in specifications {
+            let rules = instructions
+                .get(&task)
+                .ok_or_else(|| invalid("missing function instructions"))?;
             let metrics_ready = self
                 .context
                 .transcript
@@ -464,6 +452,17 @@ impl BackgroundPlanner {
             .as_object_mut()
             .unwrap()
             .retain(|key, _| input_fields.contains(&key.as_str()) || key == "enabled");
+        if matches!(
+            task,
+            PlanningTask::Persona | PlanningTask::Characterizations
+        ) {
+            input["drama"]["metric_window"] = serde_json::to_value(
+                self.metric_window(self.config.input_windows[&task])
+                    .into_iter()
+                    .map(|v| serde_json::json!({"turn":v["turn"]}))
+                    .collect::<Vec<_>>(),
+            )?;
+        }
         let mut turns = std::collections::BTreeSet::new();
         if matches!(
             task,
@@ -523,6 +522,14 @@ impl BackgroundPlanner {
                 .unwrap()
                 .retain(|key, _| ["events", "hooks"].contains(&key.as_str()));
         }
+        turns.extend(
+            self.context
+                .transcript
+                .iter()
+                .rev()
+                .take(self.config.input_windows[&task])
+                .map(|t| t.turn.turn_sequence),
+        );
         input["committed_turns"] = serde_json::json!(self.context.transcript.iter()
                 .filter(|t| turns.contains(&t.turn.turn_sequence))
                 .map(|t|serde_json::json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative}))

@@ -1,5 +1,6 @@
 use super::support::{FakeCorrector, FakeWriter, database, prompts};
-use nekos::{Error, orchestrator::Orchestrator, repository::Repository, storage::Storage};
+use crate::common::fixture_runtime;
+use nekos::{Error, repository::Repository, storage::Storage};
 
 #[tokio::test]
 async fn legacy_global_request_id_constraint_is_migrated() {
@@ -33,7 +34,7 @@ async fn legacy_global_request_id_constraint_is_migrated() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
         FakeCorrector::passing(2),

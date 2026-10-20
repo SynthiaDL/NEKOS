@@ -106,9 +106,9 @@ impl<'a> CreativePlanning<'a> {
         let mut foreground = planner.state.background.foreground.clone();
         foreground.retain(|a| !state.topology.omitted().contains(a));
         foreground.push(context.session.player_character.clone());
-        let dc = &config.event_designer;
+        let dc = &config.event_designer.opening;
         let seed = serde_json::to_string(
-            &json!({"boundary":context.session.last_turn_id,"input":input,"state":state,"config":config,"root":root}),
+            &json!({"boundary":context.session.last_turn_id,"input":input,"state":state,"root":root}),
         )?;
         let base = json!({"scene":context.scene_context,"canon":context.character_canon,
             "current_time":planner.state.through_time,"foreground":foreground,"visible_changes":planner.visible_changes(),
@@ -179,8 +179,21 @@ impl<'a> CreativePlanning<'a> {
             opening,
         }))
     }
-    pub(crate) fn timeout_seconds(&self) -> u64 {
-        self.config.event_designer.timeout_seconds
+    pub(crate) fn settings(
+        &self,
+        task: PlanningTask,
+    ) -> &crate::domain::drama::events::CreativeFunction {
+        match task {
+            PlanningTask::Opening => &self.config.event_designer.opening,
+            PlanningTask::Setups => &self.config.event_designer.setups,
+            PlanningTask::Payoff => &self.config.event_designer.payoff,
+            PlanningTask::OpeningReview => &self.config.event_designer.review,
+            PlanningTask::OpeningRevision => &self.config.event_designer.revision,
+            _ => unreachable!("creative task"),
+        }
+    }
+    pub(crate) fn timeout_seconds(&self, task: PlanningTask) -> u64 {
+        self.settings(task).timeout_seconds
     }
     fn task(
         &self,
@@ -189,6 +202,23 @@ impl<'a> CreativePlanning<'a> {
         schema: Value,
         instructions: String,
     ) -> Result<PlanningRequest> {
+        let settings = self.settings(kind);
+        let selected: Vec<_> = self
+            .context
+            .transcript
+            .iter()
+            .skip(
+                self.context
+                    .transcript
+                    .len()
+                    .saturating_sub(settings.history_window),
+            )
+            .collect();
+        let mut payload = payload.clone();
+        payload["committed_turns"]=serde_json::to_value(selected.iter().map(|t|json!({"turn":t.turn.turn_sequence,"user_input":t.turn.user_input,"narrative":t.narrative})).collect::<Vec<_>>())?;
+        payload["recent_events"] =
+            serde_json::to_value(self.state.creative.recent(settings.recent_events))?;
+        payload["candidate_count"] = settings.candidate_count.into();
         let mut task = PlanningRequest {
             task: kind,
             committed_turns: self
@@ -199,7 +229,7 @@ impl<'a> CreativePlanning<'a> {
                     self.context
                         .transcript
                         .len()
-                        .saturating_sub(self.config.intervention.window),
+                        .saturating_sub(settings.history_window),
                 )
                 .map(|t| t.turn.turn_sequence)
                 .collect(),
@@ -222,10 +252,9 @@ impl<'a> CreativePlanning<'a> {
                     instructions,
                     developer_instructions: String::new(),
                     options: CallOptions {
-                        thinking_enabled: Some(true),
                         ..Default::default()
                     },
-                    input: serde_json::to_string(payload)?.into(),
+                    input: serde_json::to_string(&payload)?.into(),
                     schema,
                 },
             },
@@ -233,9 +262,9 @@ impl<'a> CreativePlanning<'a> {
         task.bind(self.context, self.attempt, self.request_id)?;
         Ok(task)
     }
-    fn instructions(&self) -> String {
+    fn instructions(&self, task: PlanningTask) -> String {
         render_player_character(
-            &self.config.event_designer.instructions,
+            &self.settings(task).instructions,
             &self.context.session.player_character,
         )
     }
@@ -251,7 +280,7 @@ impl<'a> CreativePlanning<'a> {
             PlanningTask::Setups,
             &payload,
             serde_json::to_value(schemars::schema_for!(HookProposals))?,
-            self.instructions(),
+            self.instructions(PlanningTask::Setups),
         )
         .map(Some)
     }
@@ -261,7 +290,7 @@ impl<'a> CreativePlanning<'a> {
         next.accept_hooks(
             &value,
             &self.committed,
-            self.config.event_designer.candidate_count,
+            self.config.event_designer.setups.candidate_count,
             &self.seed,
             self.turn,
         )?;
@@ -295,7 +324,7 @@ impl<'a> CreativePlanning<'a> {
             phase,
             &result,
             &constraints,
-            self.config.event_designer.candidate_count,
+            self.settings(plan.kind.task()).candidate_count,
         )?;
         let valid: Vec<_> = indices
             .into_iter()
@@ -353,7 +382,7 @@ impl OpeningPlan {
             self.kind.task(),
             &creative.opening_payload(self)?,
             serde_json::to_value(schemars::schema_for!(Openings))?,
-            creative.instructions(),
+            creative.instructions(self.kind.task()),
         )
     }
 }
@@ -381,7 +410,7 @@ impl SelectedOpening {
                 &payload,
                 serde_json::to_value(schemars::schema_for!(OpeningReview))?,
                 render_player_character(
-                    &creative.config.event_designer.opening_review_instructions,
+                    &creative.config.event_designer.review.instructions,
                     &creative.context.session.player_character,
                 ),
             )
@@ -400,12 +429,7 @@ impl SelectedOpening {
         payload["diagnosis"] = serde_json::to_value(diagnosis)?;
         payload["phase"] = "revision".into();
         payload["candidate_count"] = 1.into();
-        let instructions = creative.instructions()
-            + "\n\n"
-            + &render_player_character(
-                &creative.config.event_designer.opening_revision_instructions,
-                &creative.context.session.player_character,
-            );
+        let instructions = creative.instructions(PlanningTask::OpeningRevision);
         creative
             .task(
                 PlanningTask::OpeningRevision,

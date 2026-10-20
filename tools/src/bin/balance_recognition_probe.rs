@@ -14,47 +14,55 @@ struct Args {
 }
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    components::review::{
-        client::{CodexAppServerClient, CorrectorClient},
-        inputs::context_cache_prefix,
-    },
+    components::review::{client::CorrectorClient, inputs::context_cache_prefix},
     domain::balance::{Config, RawConfig, Request},
     domain::turns::ContextDraft,
     inference::{
         Authority, ContextKind, InputBinding, LogicalContext,
         types::{CallInput, InputPart, ModelContent},
     },
-    prompt_config::{PromptConfig, render_player_character},
+    prompt_config::render_player_character,
 };
 
 const BATCH: usize = 40;
 
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
-    dotenvy::dotenv().ok();
     let args = Args::parse();
     let limit = args.turns;
     let catalog = &args.catalog;
     let out = &args.output;
-    let prompts = PromptConfig::load(std::path::Path::new("prompts.toml"))?;
+    let runtime = nekos_tools::runtime_configuration()?;
+    nekos_tools::init_logging(&runtime)?;
+    let prompts = &runtime.prompts;
+    let production = prompts.corrector.balance.as_ref().ok_or_else(|| {
+        nekos::Error::InvalidPromptConfig(
+            "Balance probe requires its own enabled recognition configuration".into(),
+        )
+    })?;
     let config = Config::load(
         std::path::Path::new("."),
         &RawConfig {
             catalog_file: catalog.clone(),
-            ..RawConfig::default()
+            enabled: true,
+            window: production.window,
+            min_window: production.min_window,
+            total_window: production.total_window,
+            rejection_step: production.rejection_step,
+            horizon_turns: production.horizon_turns,
         },
     )?
     .unwrap();
     let context: ContextDraft = serde_json::from_str(&std::fs::read_to_string(args.context)?)?;
     let player = context.session.player_character.clone();
     let Corpus { request, sources } = speech_corpus(&context, &config, limit);
-    let client = CodexAppServerClient::new(
-        nekos::storage::Storage::open(out.with_extension("sqlite3")).await?,
-        std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
-        std::env::var("NEKOS_CORRECTOR_MODEL").unwrap_or_else(|_| "gpt-6.1-sol".into()),
-        std::env::var("NEKOS_CORRECTOR_REASONING_EFFORT").unwrap_or_else(|_| "medium".into()),
+    let store = nekos::storage::Storage::open(out.with_extension("sqlite3")).await?;
+    let client = runtime.balance.build_role(
+        &runtime.infrastructure,
+        &store,
+        nekos::config::ClientPurpose::Corrector,
     )?;
-    let instructions = render_player_character(&prompts.corrector.instructions, &player);
+    let instructions = render_player_character(&prompts.corrector.balance_instructions, &player);
     let question = config.catalog.recognition_question();
     let prefix = context_cache_prefix(&context);
     let batches: Vec<Request> = request

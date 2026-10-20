@@ -18,7 +18,7 @@ use std::{
 pub const INPUT_MARKER: &str = "\n\nRuntime 台词识别数据：\n";
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct RawConfig {
     pub enabled: bool,
     /// Per-speaker window of recent labeled speech blocks.

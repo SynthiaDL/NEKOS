@@ -60,7 +60,7 @@ impl InterventionState {
                             .into_iter()
                             .flatten()
                             .rev()
-                            .take(config.history_window)
+                            .take(config.facet_history_window)
                             .filter(|id| **id == f.id)
                             .count();
                         let misses = self
@@ -187,7 +187,7 @@ pub(super) fn sample_cast(
                     history
                         .iter()
                         .rev()
-                        .take(config.history_window)
+                        .take(config.actor_history_window)
                         .filter(|h| h.contains(actor))
                         .count(),
                 ) * if repeating_actors.contains(actor) {
@@ -213,7 +213,7 @@ pub(super) fn sample_cast(
                         .into_iter()
                         .flatten()
                         .rev()
-                        .take(config.history_window)
+                        .take(config.facet_history_window)
                         .filter(|id| **id == f.id)
                         .count(),
                 )

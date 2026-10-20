@@ -262,9 +262,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
 
     async fn create_session(&mut self, scene_id: Option<&str>) -> Result<()> {
         if self.configured_player_character.trim().is_empty() {
-            eprintln!(
-                "cannot create session: start NEKOS with --player-character <character> or set NEKOS_PLAYER_CHARACTER"
-            );
+            eprintln!("cannot create session: set player_character in the runtime configuration");
             return Ok(());
         }
         let session = if let Some(scene_id) = scene_id {

@@ -20,8 +20,7 @@ use crate::{
 
 pub(super) struct ReviewPipeline<'a, W, C> {
     pub(super) storage: &'a Storage,
-    pub(super) writer: &'a W,
-    pub(super) corrector: &'a C,
+    pub(super) clients: &'a super::Clients<W, C>,
     pub(super) prompts: &'a PromptConfig,
 }
 mod audit;
@@ -64,10 +63,9 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     }
 }
 
-const MAX_REVISION_ROUNDS: usize = 3;
-
 /// Committed-turn result of the review pipeline.
 pub(super) struct Reviewed {
+    pub(super) writer_model: String,
     pub(super) proposal_rejections: Vec<crate::domain::proposal_feedback::RejectionRecord>,
     pub(super) draft: crate::domain::narrative::TurnDraft,
     pub(super) response: ModelContent,
@@ -101,26 +99,36 @@ fn log_writer_completion(
 impl<W, C> ReviewPipeline<'_, W, C> {
     fn writing(&self) -> Writing<'_, W> {
         Writing {
-            client: self.writer,
+            client: &*self.clients.draft,
             prompt: &self.prompts.writer,
             storage: self.storage,
         }
     }
-    fn auditing(&self) -> Auditing<'_, C> {
+    fn auditing<'a>(&'a self, client: &'a C) -> Auditing<'a, C> {
         Auditing {
-            client: self.corrector,
+            client,
             prompt: &self.prompts.corrector,
         }
     }
-    fn balance(&self) -> BalanceRecognition<'_, C> {
-        BalanceRecognition {
-            corrector: self.corrector,
+    fn balance(&self) -> Option<BalanceRecognition<'_, C>> {
+        self.clients
+            .balance
+            .as_deref()
+            .map(|client| BalanceRecognition {
+                corrector: client,
+                storage: self.storage,
+            })
+    }
+    fn revision_writing(&self) -> Writing<'_, W> {
+        Writing {
+            client: &*self.clients.revision,
+            prompt: &self.prompts.revision,
             storage: self.storage,
         }
     }
     fn verification(&self) -> Verification<'_, C> {
         Verification {
-            client: self.corrector,
+            client: &*self.clients.verification,
             prompt: &self.prompts.corrector,
         }
     }

@@ -1,14 +1,13 @@
 //! Replay frozen real drafts through six concurrent Claude audits; no gameplay writes.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    components::review::client::{ClaudeCodeClient, CorrectorClient},
+    components::review::client::CorrectorClient,
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
         narrative::TurnDraft,
         turns::{ContextDraft, TranscriptTurn},
         world::WorldState,
     },
-    prompt_config::PromptConfig,
 };
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
@@ -30,21 +29,15 @@ struct Fixture {
 }
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
-    dotenvy::dotenv().ok();
-    tracing_subscriber::fmt()
-        .with_env_filter("nekos=info")
-        .with_writer(std::io::stderr)
-        .init();
     let dir = PathBuf::from(std::env::args().nth(1).expect("artifact directory"));
-    let prompts = PromptConfig::load(std::path::Path::new("prompts.toml"))?;
+    let runtime = nekos_tools::runtime_configuration()?;
+    nekos_tools::init_logging(&runtime)?;
+    let prompts = &runtime.prompts;
     let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
-    let client = ClaudeCodeClient::new(
-        store,
-        std::env::var("NEKOS_CLAUDE_BIN").unwrap_or_else(|_| "claude".into()),
-        "claude-opus-5-5".into(),
-        "medium".into(),
-        128_000,
-    )?;
+    let clients=runtime.audits.iter().map(|(name,config)|{
+        if config.backend!=nekos::config::BackendConfig::ClaudeCode {return Err(nekos::Error::InvalidPromptConfig("corrector_latency_probe requires explicit Claude Code settings for each audited function".into()));}
+        Ok((name.clone(),config.build_role(&runtime.infrastructure,&store,nekos::config::ClientPurpose::Corrector)?))
+    }).collect::<nekos::Result<std::collections::BTreeMap<_,_>>>()?;
     for round in 1..=3 {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{round}.json")),
@@ -64,9 +57,6 @@ async fn main() -> nekos::Result<()> {
             character_canon: fixture.character_canon,
         };
         let (_, world) = nekos_tools::world_inputs(&context, &fixture.state, None)?;
-        let voice = prompts.corrector.voice_monitor.as_ref().and_then(|c| {
-            nekos::domain::voice_monitor::Window::new(&context, &fixture.draft.narrative, c)
-        });
         let mut requests = Vec::new();
         for audit in &prompts.corrector.audits {
             let attempt = format!("corrector-probe-{round}");
@@ -97,7 +87,7 @@ async fn main() -> nekos::Result<()> {
         let mut pending: FuturesUnordered<_> = requests
             .into_iter()
             .map(|(name, request)| {
-                let client = &client;
+                let client = &clients[&name];
                 async move {
                     let started = Instant::now();
                     let result = tokio::time::timeout(
@@ -116,7 +106,7 @@ async fn main() -> nekos::Result<()> {
             .collect();
         let mut outcomes = Vec::new();
         while let Some((name, wall_ms, result)) = pending.next().await {
-            let mut record = match result {
+            let record = match result {
                 Ok(Ok(output)) => {
                     serde_json::json!({"name":name,"wall_ms":wall_ms,"value":output.value,"usage":output.usage,"duration_ms":output.metrics.duration_ms,"request_attempts":output.metrics.request_attempts,"retry_wait_ms":output.metrics.retry_wait_ms,"ok":true})
                 }
@@ -127,30 +117,6 @@ async fn main() -> nekos::Result<()> {
                     serde_json::json!({"name":name,"wall_ms":wall_ms,"error":e.to_string(),"ok":false})
                 }
             };
-            if prompts.corrector.audits.iter().any(|audit| {
-                audit.name == name
-                    && audit.task == nekos::components::review::client::AuditTask::Character
-            }) && record["ok"] == true
-                && let Some(v) = &voice
-            {
-                {
-                    let check = record["value"]["voice_style"].clone();
-                    let valid = serde_json::from_value(check)
-                        .map_err(|e| e.to_string())
-                        .and_then(|a| {
-                            v.decide(
-                                a,
-                                prompts.corrector.voice_monitor.as_ref().unwrap(),
-                                "probe",
-                            )
-                            .map_err(|e| e.to_string())
-                        });
-                    record["voice_validation"] = match valid {
-                        Ok(d) => serde_json::json!({"ok":true,"decision":d}),
-                        Err(e) => serde_json::json!({"ok":false,"error":e}),
-                    };
-                }
-            }
             std::fs::write(
                 dir.join(format!("run-{round}-{name}.json")),
                 serde_json::to_string_pretty(&record)?,
@@ -167,13 +133,15 @@ async fn main() -> nekos::Result<()> {
             serde_json::to_string_pretty(&record)?,
         )?;
         println!("round={round} all_audits_wall_ms={}", record["wall_ms"]);
-        if let Some(runtime) = client.runtime() {
-            runtime
-                .finish_attempt(
-                    &format!("corrector-probe-{round}"),
-                    Some("frozen-reference"),
-                )
-                .await?;
+        for client in clients.values() {
+            if let Some(runtime) = client.runtime() {
+                runtime
+                    .finish_attempt(
+                        &format!("corrector-probe-{round}"),
+                        Some("frozen-reference"),
+                    )
+                    .await?;
+            }
         }
     }
     Ok(())

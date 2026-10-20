@@ -1,5 +1,6 @@
 use super::support::{FakeCorrector, FakeWriter, database, prompts};
-use nekos::{Error, orchestrator::Orchestrator, repository::Repository};
+use crate::common::fixture_runtime;
+use nekos::{Error, repository::Repository};
 use std::sync::Arc;
 use tokio::sync::Barrier;
 
@@ -13,7 +14,7 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
     let writer = FakeWriter::successful(2);
     let creations = writer.cache_creations.clone();
     let histories = writer.histories.clone();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         writer,
         FakeCorrector::passing(2),
@@ -67,7 +68,7 @@ async fn request_id_is_idempotent_and_committed_once() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
@@ -97,7 +98,7 @@ async fn request_id_is_scoped_to_session() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(
+    let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
         FakeCorrector::passing(2),
@@ -127,14 +128,14 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(2));
-    let first = Orchestrator::new(
+    let first = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready.clone()),
         FakeCorrector::passing(1),
         prompts(),
     )
     .unwrap();
-    let second = Orchestrator::new(
+    let second = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready),
         FakeCorrector::passing(1),
@@ -159,14 +160,14 @@ async fn concurrent_retries_share_result_and_close_both_attempts() {
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(2));
-    let first = Orchestrator::new(
+    let first = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready.clone()),
         FakeCorrector::passing(1),
         prompts(),
     )
     .unwrap();
-    let second = Orchestrator::new(
+    let second = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready),
         FakeCorrector::passing(1),

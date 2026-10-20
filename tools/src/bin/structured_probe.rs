@@ -1,13 +1,7 @@
 //! Opt-in experiment runner: explicit input artifacts, storage-free transports, no gameplay commit.
 use clap::{Parser, ValueEnum};
-use nekos::{
-    Result,
-    inference::{
-        backends::http::{GeminiClient, OpenAiClient},
-        types::{StructuredClient, StructuredRequest},
-    },
-};
-use std::{path::PathBuf, sync::Arc};
+use nekos::{Result, inference::types::StructuredRequest};
+use std::path::PathBuf;
 #[derive(Clone, ValueEnum)]
 enum Backend {
     Openai,
@@ -22,7 +16,7 @@ struct Args {
     backend: Backend,
     #[arg(long)]
     model: String,
-    #[arg(long, default_value = "medium")]
+    #[arg(long)]
     effort: String,
     #[arg(long)]
     instructions: PathBuf,
@@ -34,16 +28,18 @@ struct Args {
     schema: PathBuf,
     #[arg(long)]
     output: PathBuf,
-    #[arg(long, default_value = "io-net")]
-    provider: String,
-}
-fn key(name: &str) -> Result<String> {
-    std::env::var(name).map_err(|_| nekos::Error::InvalidPromptConfig(format!("{name} required")))
+    #[arg(long)]
+    provider: Option<String>,
+    #[arg(long,value_parser=["backend","enabled","disabled"])]
+    thinking: String,
+    #[arg(long)]
+    max_output_tokens: u32,
 }
 #[tokio::main]
 async fn main() -> Result<()> {
-    dotenvy::dotenv().ok();
     let args = Args::parse();
+    let runtime = nekos_tools::runtime_configuration()?;
+    nekos_tools::init_logging(&runtime)?;
     let request = StructuredRequest {
         logical_context: None,
         options: nekos::inference::types::CallOptions::default(),
@@ -57,48 +53,31 @@ async fn main() -> Result<()> {
         input: std::fs::read_to_string(args.input)?.into(),
         schema: serde_json::from_str(&std::fs::read_to_string(args.schema)?)?,
     };
-    let client: Arc<dyn StructuredClient> = match args.backend {
-        Backend::Openai => Arc::new(OpenAiClient::new(
-            key("OPENAI_API_KEY")?,
-            "https://api.openai.com/v1",
-            args.model,
-            1,
-            args.effort,
-        )?),
-        Backend::Openrouter => Arc::new(nekos::inference::backends::http::OpenRouterClient::new(
-            key("OPENROUTER_API_KEY")?,
-            "https://openrouter.ai/api/v1",
-            args.model,
-            args.provider,
-            args.effort,
-            1,
-        )?),
-        Backend::Gemini => Arc::new(
-            GeminiClient::new_with_network(
-                key("GEMINI_API_KEY")?,
-                "https://generativelanguage.googleapis.com/v1beta",
-                &args.model,
-                1,
-                None,
-                None,
-            )?
-            .with_thinking(true),
-        ),
-        Backend::Codex => Arc::new(
-            nekos::inference::backends::codex_app_server::CodexTransport::new(
-                std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
-                args.model,
-                args.effort,
-            )?,
-        ),
-        Backend::Antigravity => Arc::new(
-            nekos::inference::backends::antigravity::AntigravityTransport::new(
-                std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
-                args.model,
-                args.effort,
-            )?,
-        ),
+    use nekos::config::{BackendConfig, ClientConfig};
+    let backend = match args.backend {
+        Backend::Openai => BackendConfig::Openai,
+        Backend::Openrouter => BackendConfig::Openrouter,
+        Backend::Gemini => BackendConfig::Gemini,
+        Backend::Codex => BackendConfig::CodexAppServer,
+        Backend::Antigravity => BackendConfig::Antigravity,
     };
+    let config = ClientConfig {
+        backend,
+        model: args.model,
+        reasoning_effort: args.effort,
+        thinking_enabled: match args.thinking.as_str() {
+            "enabled" => Some(true),
+            "disabled" => Some(false),
+            _ => None,
+        },
+        provider: args.provider,
+        max_output_tokens: if args.max_output_tokens == 0 {
+            None
+        } else {
+            Some(args.max_output_tokens)
+        },
+    };
+    let client = config.build_structured(&runtime.infrastructure, None)?;
     let result = request.decode::<serde_json::Value>(client.complete(&request).await?)?;
     let artifact = serde_json::json!({"value":result.value,"usage":result.usage,"metrics":{"duration_ms":result.metrics.duration_ms,"request_attempts":result.metrics.request_attempts,"retry_wait_ms":result.metrics.retry_wait_ms}});
     std::fs::write(args.output, serde_json::to_string_pretty(&artifact)?)?;

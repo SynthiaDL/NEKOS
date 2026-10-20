@@ -1,5 +1,6 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, expression_config, prompts};
-use nekos::{Error, orchestrator::Orchestrator, repository::Repository};
+use crate::common::fixture_runtime;
+use nekos::{Error, repository::Repository};
 
 #[tokio::test]
 async fn expression_draw_reaches_writer_without_planner_and_replays_after_failure() {
@@ -16,7 +17,7 @@ async fn expression_draw_reaches_writer_without_planner_and_replays_after_failur
     ]);
     let inputs = writer.writes.clone();
     let runtime =
-        Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config).unwrap();
+        fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config).unwrap();
     assert!(
         runtime
             .run_turn(&session.id, "大家想吃什么？", Some("expression-failure"))

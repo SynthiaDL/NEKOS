@@ -2,10 +2,14 @@
 
 仓库区分持久文档和 worklog。持久文档解释当前实现、设计约束与已采纳的证据，随代码进入 Git。`worklog/` 是被忽略的本地目录，保存 agent 的 session 笔记、短期跨 session 交接、实验输入输出、测量及临时结论，可以过时，无需定期清理。
 
+后续开发如何定位改动、演进接口及处理规则例外，见 [开发规则与设计变更](development.md)。
+
 ## 当前文档
 
 | 文档 | 内容 | 应随哪些变化更新 |
 | --- | --- | --- |
+| [开发规则](development.md) | 后续改动归属、契约演进、验证及规则变更流程 | 开发约定或架构约束的调整 |
+| [配置设计与迁移](configuration.md) | 完整配置、功能边界、加载与装配 | 配置契约、装配及配置版本 |
 | [运行时架构](runtime-architecture.md) | 五块职责、控制流归属、类型与扩展边界 | 模块依赖、workflow、组件或调用契约 |
 | [持久化](persistence.md) | 提交边界、分支读取、版本与迁移 | 文档存取、事务、分支、数据库迁移 |
 | [Drama 规划](drama-designer.md) | 识别、选角、方向、事件与创作 | 规划阶段、领域约束、抽样与 creative 生命周期 |
@@ -17,7 +21,7 @@
 | [评估原则](authoring/evaluation.md) | 可复现实验、质量维度、结论边界 | 评估方法、采纳标准 |
 | [角色化来源证据](reference/characterization-evidence.json) | 当前候选及已采纳 facet 解释的原作摘录 | 对应候选或 facet 解释及其证据 |
 
-工具的参数和输入约束维护在 [tools/README.md](../tools/README.md)，场景数据维护在 [scenes/README.md](../scenes/README.md)。具体 prompt、目录与默认值以 [prompts.toml](../prompts.toml)、[prompts/](../prompts/) 和 [.env.example](../.env.example) 为准，避免在多份文档中维护副本。
+工具的参数和输入约束维护在 [tools/README.md](../tools/README.md)，场景数据维护在 [scenes/README.md](../scenes/README.md)。具体模型、基础设施设置见 [runtime.toml](../runtime.toml)；prompt、目录与推荐值以 [prompts.toml](../prompts.toml)、[prompts/](../prompts/) 和 [.env.example](../.env.example) 为准，避免在多份文档中维护副本。
 
 ## 维护规则
 
