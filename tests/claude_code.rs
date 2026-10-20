@@ -1,6 +1,6 @@
 use nekos::{
     role_client::ClaudeCodeClient,
-    role_client::{CorrectorClient, CorrectorScope},
+    role_client::{AuditTask, CorrectorClient},
     storage::Storage,
 };
 use serde_json::Value;
@@ -14,19 +14,26 @@ fn client(storage: &Storage, model: &str) -> ClaudeCodeClient {
     )
     .unwrap()
 }
-fn scope(session: &str, attempt: &str, lane: &str) -> CorrectorScope {
-    CorrectorScope {
-        session_id: session.into(),
-        attempt_id: attempt.into(),
-        request_id: attempt.into(),
-        lane: lane.into(),
-        parent_turn_id: None,
-        context_revision: 0,
-        config_fingerprint: "fixture".into(),
-        full_context: false,
-        authoritative_turn_ids: vec![],
-        base_instructions: "base instructions".into(),
-        developer_instructions: "lane instructions".into(),
+fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
+    use nekos::{
+        inference::{Authority, ContextKind, InputBinding, LogicalContext},
+        llm::ModelContent,
+    };
+    LogicalContext {
+        input_binding: InputBinding::Whole,
+        kind: ContextKind::Snapshot,
+        authority: Some(Authority {
+            session_id: session.into(),
+            attempt_id: Some(attempt.into()),
+            request_id: attempt.into(),
+            lane: lane.into(),
+            parent_turn_id: None,
+            context_revision: 0,
+            committed_turn_ids: vec!["recent-turn".into()],
+        }),
+        fixed: vec![ModelContent::user_text("prefix")],
+        history: vec![ModelContent::user_text("history")],
+        input: "".into(),
     }
 }
 async fn fixture() -> (tempfile::TempDir, Storage, String) {
@@ -50,21 +57,22 @@ fn evidence(dir: &std::path::Path) -> Vec<Value> {
 async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let (dir, storage, session) = fixture().await;
     let c = client(&storage, "audit");
-    let mut sc = scope(&session, "voice", "audit:stable_character");
-    sc.authoritative_turn_ids = vec!["recent-turn".into()];
-    sc.developer_instructions = nekos::voice_monitor::INSTRUCTIONS.into();
+    let mut logical = context(&session, "voice", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
         nekos::voice_monitor::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));
-        c.audit_scoped(
-            sc.clone(),
-            "prefix",
-            "history",
-            &shared,
-            &format!("EVIDENCE={}", capture.display()),
+        logical.input = nekos::llm::CallInput::Parts(vec![
+            nekos::llm::InputPart::cached(&shared),
+            nekos::llm::InputPart::text(format!("EVIDENCE={}", capture.display())),
+        ]);
+        c.audit_task(
+            AuditTask::Character,
+            "base instructions",
+            nekos::voice_monitor::INSTRUCTIONS,
+            &logical,
         )
         .await
         .unwrap();

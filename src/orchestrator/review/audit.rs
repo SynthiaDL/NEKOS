@@ -138,7 +138,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                             &output,
                         )
                         .await?;
-                    Assessment::from_output(prompt, &output.value)
+                    Ok(Assessment::from_output(prompt, &output.value))
                 }
                 Err(error) => {
                     tracing::error!(attempt_id = scope.attempt_id, audit = %prompt.name, %error, "corrector audit failed");

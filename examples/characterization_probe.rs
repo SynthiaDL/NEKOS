@@ -2,7 +2,7 @@
 use clap::Parser;
 use nekos::{
     Result,
-    background_planner::BackgroundPlanner,
+    background_planner::{BackgroundPlanner, PlanningTask, RecognitionResult},
     prompt_config::PromptConfig,
     runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn},
     world::WorldState,
@@ -100,10 +100,11 @@ fn main() -> Result<()> {
         "probe".into(),
     )?;
     let request = p
-        .recognition_requests(&cfg.planner.unwrap().instructions)?
+        .recognition_tasks(&cfg.planner.unwrap().instructions)?
         .into_iter()
-        .find(|r| r.name == "drama_persona")
-        .unwrap();
+        .find(|r| r.task == PlanningTask::Persona)
+        .unwrap()
+        .request;
     std::fs::create_dir_all(&args.output_dir)?;
     std::fs::write(
         args.output_dir.join("instructions.txt"),
@@ -119,7 +120,8 @@ fn main() -> Result<()> {
         let value = &result["value"];
         jsonschema::validate(&request.schema, value)
             .map_err(|e| nekos::Error::InvalidModelOutput(e.to_string()))?;
-        let semantic = p.validate_recognition_component("drama_persona", value, &bg);
+        let semantic = RecognitionResult::decode(PlanningTask::Persona, value.clone())
+            .and_then(|result| p.validate_recognition(&result, &bg));
         std::fs::write(
             args.output_dir.join("validation.json"),
             serde_json::to_string_pretty(

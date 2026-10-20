@@ -1,32 +1,14 @@
 //! Provider-facing audit contract adjustments.
 use serde_json::Value;
 
-pub fn specialize_audit(schema: &mut Value, lane: &str) {
-    specialize_audit_task(
-        schema,
-        crate::role_client::AuditTask::from_legacy_lane(lane),
-    );
-}
-
 pub fn specialize_audit_task(schema: &mut Value, task: crate::role_client::AuditTask) {
     use crate::role_client::AuditTask;
-    if task == AuditTask::Generic {
-        return;
-    }
     if task != AuditTask::Continuity {
         if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
             props.remove("elapsed_minutes");
         }
         if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
             required.retain(|value| value.as_str() != Some("elapsed_minutes"));
-        }
-    }
-    if task != AuditTask::Balance {
-        if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-            props.remove("balance");
-        }
-        if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
-            required.retain(|value| value.as_str() != Some("balance"));
         }
     }
     if task != AuditTask::Character {
@@ -50,8 +32,6 @@ pub(crate) struct AuditWire {
     pub elapsed_minutes: Option<u32>,
     #[serde(default)]
     pub voice_style: Option<crate::voice_monitor::Assessment>,
-    #[serde(default)]
-    pub balance: Option<crate::balance::Recognition>,
 }
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct VerificationWire {
@@ -68,7 +48,6 @@ impl From<AuditWire> for crate::runtime_types::AuditResult {
             review: value.review,
             elapsed_minutes: value.elapsed_minutes,
             voice_style: value.voice_style,
-            balance: value.balance,
         }
     }
 }
@@ -87,26 +66,24 @@ mod tests {
     use crate::model_client::normalize_strict_schema_for_provider;
     #[test]
     fn audit_lane_schemas_keep_only_meaningful_fields() {
-        for lane in [
-            "continuity_reality",
-            "provenance_authority",
-            "stable_character",
-            "response_selection_drift",
-            "conditional_performance",
-            "interaction_continuity",
+        use crate::role_client::AuditTask;
+        for task in [
+            AuditTask::Continuity,
+            AuditTask::Character,
+            AuditTask::General,
         ] {
             let mut schema =
                 serde_json::to_value(schemars::schema_for!(crate::wire_schema::AuditWire)).unwrap();
-            crate::wire_schema::specialize_audit(&mut schema, &format!("audit:{lane}:plan1"));
+            crate::wire_schema::specialize_audit_task(&mut schema, task);
             normalize_strict_schema_for_provider(&mut schema);
             let props = schema["properties"].as_object().unwrap();
             assert_eq!(
                 props.contains_key("elapsed_minutes"),
-                lane == "continuity_reality"
+                task == AuditTask::Continuity
             );
             assert_eq!(
                 props.contains_key("voice_style"),
-                lane == "stable_character"
+                task == AuditTask::Character
             );
             assert!(!props.contains_key("balance"));
             assert!(props.contains_key("requires_revision") && props.contains_key("review"));
@@ -120,13 +97,13 @@ mod tests {
             );
             assert_eq!(schema["additionalProperties"], false);
             let mut payload = serde_json::json!({"requires_revision": false, "review": "pass"});
-            if lane == "continuity_reality" {
+            if task == AuditTask::Continuity {
                 payload["elapsed_minutes"] = 2.into();
             }
             let decoded: crate::wire_schema::AuditWire = serde_json::from_value(payload).unwrap();
             assert_eq!(
                 decoded.elapsed_minutes,
-                (lane == "continuity_reality").then_some(2)
+                (task == AuditTask::Continuity).then_some(2)
             );
         }
     }

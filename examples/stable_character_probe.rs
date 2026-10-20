@@ -90,7 +90,7 @@ async fn main() -> nekos::Result<()> {
         let player = context.session.player_character.clone();
         let instructions = render_player_character(&base_instructions, &player);
         let mut question = render_player_character(&format!("{}{append}", audit.question), &player);
-        if audit_name == "stable_character" {
+        if audit.task == nekos::role_client::AuditTask::Character {
             question.push_str("\n没有 runtime 声线识别任务时 voice_style 返回 null。");
         }
         let world = format!(
@@ -112,7 +112,7 @@ async fn main() -> nekos::Result<()> {
                 kind: ContextKind::Snapshot,
                 authority: Some(Authority {
                     session_id: context.session.id.clone(),
-                    lane: format!("audit:stable_character:{variant}{name}{run}"),
+                    lane: format!("audit:{}:{variant}{name}{run}", audit.name),
                     context_revision: context.session.context_revision,
                     parent_turn_id: context.session.last_turn_id.clone(),
                     attempt_id: Some(attempt.clone()),
@@ -134,7 +134,7 @@ async fn main() -> nekos::Result<()> {
             pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
-                    client.audit_context(&instructions, &question, &logical),
+                    client.audit_task(audit.task, &instructions, &question, &logical),
                 )
                 .await;
                 let record = match result {

@@ -4,25 +4,13 @@ use crate::{
     role_client::{AuditTask, CorrectorClient, CorrectorOutput},
     runtime_types::AuditResult,
 };
-trait VerificationCall: CorrectorClient {
-    async fn verify_task(
-        &self,
-        _task: AuditTask,
-        i: &str,
-        q: &str,
-        c: &LogicalContext,
-    ) -> crate::Result<CorrectorOutput<crate::runtime_types::VerificationResult>> {
-        self.verify_context(i, q, c).await
-    }
-}
-impl<C: CorrectorClient> VerificationCall for C {}
 // Match the planner's bounded protocol-correction allowance. Normal successful
 // audits still use one call; retries never become gameplay state or a new draw.
 macro_rules! checked_feedback {
-    ($name:ident, $method:ident, $ty:ty, $flag:ident, $revision_value:expr) => {
+    ($name:ident, $method:ident, $ty:ty, $flag:ident, $revision_value:expr $(, $task:ident)?) => {
         pub(crate) async fn $name<C: CorrectorClient>(
             client: &C,
-            task: AuditTask,
+            $( $task: AuditTask, )?
             proposals: &[crate::proposal_feedback::Proposal],
             instructions: &str,
             question: &str,
@@ -35,7 +23,7 @@ macro_rules! checked_feedback {
             let mut retry_wait_ms = 0;
             let instructions = if instructions.contains(crate::proposal_feedback::INSTRUCTIONS) { instructions.to_owned() } else { format!("{instructions}{}", crate::proposal_feedback::INSTRUCTIONS) };
             for round in 0..=2 {
-                let result = client.$method(task, &instructions, question, &repair).await;
+                let result = client.$method($( $task, )? &instructions, question, &repair).await;
                 let (error, rejected) = match result {
                     Ok(mut output) => {
                         usage += &output.usage;
@@ -69,11 +57,12 @@ checked_feedback!(
     audit_task,
     AuditResult,
     requires_revision,
-    true
+    true,
+    task
 );
 checked_feedback!(
     checked_verification,
-    verify_task,
+    verify_context,
     crate::runtime_types::VerificationResult,
     passed,
     false

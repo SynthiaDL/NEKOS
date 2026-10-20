@@ -1,7 +1,7 @@
 //! Replay a captured planner component without opening or modifying gameplay storage.
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use nekos::{
-    background_planner::BackgroundPlanner,
+    background_planner::{BackgroundPlanner, PlanningTask, RecognitionResult},
     llm::StructuredClient,
     prompt_config::PromptConfig,
     runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn},
@@ -9,6 +9,30 @@ use nekos::{
 };
 use serde::Deserialize;
 use std::{path::PathBuf, sync::Arc, time::Instant};
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum Component {
+    #[value(name = "drama_persona")]
+    Persona,
+    #[value(name = "drama_interaction")]
+    Interaction,
+    #[value(name = "drama_events")]
+    Events,
+    #[value(name = "drama_metrics")]
+    Metrics,
+    #[value(name = "drama_characterizations")]
+    Characterizations,
+}
+impl Component {
+    fn task(self) -> PlanningTask {
+        match self {
+            Self::Persona => PlanningTask::Persona,
+            Self::Interaction => PlanningTask::Interaction,
+            Self::Events => PlanningTask::Events,
+            Self::Metrics => PlanningTask::Metrics,
+            Self::Characterizations => PlanningTask::Characterizations,
+        }
+    }
+}
 #[derive(Parser)]
 struct Args {
     #[arg(long, default_value = "codex")]
@@ -27,7 +51,7 @@ struct Args {
     #[arg(long, default_value_t = 3)]
     repeats: usize,
     #[arg(long, default_value = "drama_events")]
-    component: String,
+    component: Component,
     /// Append controlled committed turns and rebuild component windows between calls.
     #[arg(long)]
     continuous: bool,
@@ -94,38 +118,41 @@ async fn main() -> nekos::Result<()> {
         )
     };
     let mut planner = build_planner(context.clone())?;
-    let mut request = planner
-        .recognition_requests(&prompt.instructions)?
+    let mut task = planner
+        .recognition_tasks(&prompt.instructions)?
         .into_iter()
-        .find(|r| r.name == args.component)
+        .find(|r| r.task == args.component.task())
         .ok_or_else(|| {
-            nekos::Error::InvalidPromptConfig(format!("unknown component {}", args.component))
+            nekos::Error::InvalidPromptConfig(format!(
+                "component {:?} is not applicable at this boundary",
+                args.component
+            ))
         })?;
     // Use the exact captured payload, not a newly reconstructed approximation.
     if let Some(input) = &fixture.request_input {
-        request.input = serde_json::to_string(input)?.into();
+        task.request.input = serde_json::to_string(input)?.into();
     }
     if let Some(path) = &args.request_file {
         let frozen: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-        request.instructions = frozen["instructions"]
+        task.request.instructions = frozen["instructions"]
             .as_str()
             .ok_or_else(|| {
                 nekos::Error::InvalidPromptConfig("frozen request missing instructions".into())
             })?
             .into();
-        request.developer_instructions = frozen["developer_instructions"]
+        task.request.developer_instructions = frozen["developer_instructions"]
             .as_str()
             .unwrap_or("")
             .into();
-        request.input = serde_json::to_string(&frozen["input"])?.into();
-        request.schema = frozen["schema"].clone();
+        task.request.input = serde_json::to_string(&frozen["input"])?.into();
+        task.request.schema = frozen["schema"].clone();
     }
     std::fs::create_dir_all(&args.output_dir)?;
     std::fs::write(
         args.output_dir.join("request.json"),
         serde_json::to_string_pretty(&serde_json::json!({
-        "name":request.name,"instructions":request.instructions,"developer_instructions":request.developer_instructions,
-        "input":serde_json::from_str::<serde_json::Value>(&request.input.text())?,"schema":request.schema}))?,
+        "name":task.request.name,"instructions":task.request.instructions,"developer_instructions":task.request.developer_instructions,
+        "input":serde_json::from_str::<serde_json::Value>(&task.request.input.text())?,"schema":task.request.schema}))?,
     )?;
     let client: Arc<dyn StructuredClient> = match args.backend.as_str() {
         "codex" => Arc::new(nekos::codex_app_server::CodexTransport::new(
@@ -177,48 +204,22 @@ async fn main() -> nekos::Result<()> {
                 narrative: narrative.into(),
             });
             planner = build_planner(context.clone())?;
-            request = planner
-                .recognition_requests(&prompt.instructions)?
+            task = planner
+                .recognition_tasks(&prompt.instructions)?
                 .into_iter()
-                .find(|r| r.name == args.component)
+                .find(|r| r.task == args.component.task())
                 .unwrap();
         }
         let attempt = format!("probe-attempt-{index}");
-        request.logical_context = Some(nekos::inference::LogicalContext::json_snapshot(
-            request.input.clone(),
-            Some(nekos::inference::Authority {
-                session_id: context.session.id.clone(),
-                lane: request.name.clone(),
-                context_revision: context.session.context_revision,
-                parent_turn_id: context.session.last_turn_id.clone(),
-                attempt_id: Some(attempt.clone()),
-                request_id: format!("probe-request-{index}"),
-                committed_turn_ids: context
-                    .transcript
-                    .iter()
-                    .map(|t| t.turn.id.clone())
-                    .collect(),
-            }),
-            &[
-                "protocol",
-                "phase",
-                "characters",
-                "player_character",
-                "scene",
-                "session_canon",
-                "drama.catalog",
-                "drama.characterization_candidates",
-            ],
-            &["committed_turns"],
-        )?);
+        task.bind(&context, &attempt, &format!("probe-request-{index}"))?;
         std::fs::write(
             args.output_dir.join(format!("request-{index}.json")),
             serde_json::to_string_pretty(
-                &serde_json::json!({"name":request.name,"instructions":request.instructions,"developer_instructions":request.developer_instructions,"input":serde_json::from_str::<serde_json::Value>(&request.input.text())?,"schema":request.schema,"logical_context_fingerprint":request.logical_context.as_ref().unwrap().fingerprint()}),
+                &serde_json::json!({"name":task.request.name,"instructions":task.request.instructions,"developer_instructions":task.request.developer_instructions,"input":serde_json::from_str::<serde_json::Value>(&task.request.input.text())?,"schema":task.request.schema,"logical_context_fingerprint":task.request.logical_context.as_ref().unwrap().fingerprint()}),
             )?,
         )?;
         let started = Instant::now();
-        let result = match client.complete(&request).await {
+        let result = match client.complete(&task.request).await {
             Ok(result) => result,
             Err(error) => {
                 std::fs::write(
@@ -231,20 +232,18 @@ async fn main() -> nekos::Result<()> {
             }
         };
         let wall_ms = started.elapsed().as_millis() as u64;
-        let schema = request
+        let schema = task
+            .request
             .decode::<serde_json::Value>(result.clone())
             .map(|_| ());
         let semantic = if schema.is_ok() {
-            planner.validate_recognition_component(
-                &request.name,
-                &result.value,
-                &fixture.background,
-            )
+            RecognitionResult::decode(task.task, result.value.clone())
+                .and_then(|value| planner.validate_recognition(&value, &fixture.background))
         } else {
             Err(nekos::Error::InvalidModelOutput("schema failed".into()))
         };
         let artifact = serde_json::json!({"run":index,"model":args.model,"effort":args.effort,"wall_ms":wall_ms,
-            "duration_ms":result.metrics.duration_ms,"usage":result.usage,"input_bytes":request.input.text().len(),"continuous":args.continuous,"logical_context_fingerprint":request.logical_context.as_ref().unwrap().fingerprint(),
+            "duration_ms":result.metrics.duration_ms,"usage":result.usage,"input_bytes":task.request.input.text().len(),"continuous":args.continuous,"logical_context_fingerprint":task.request.logical_context.as_ref().unwrap().fingerprint(),
             "schema_passed":schema.is_ok(),"semantic_passed":semantic.is_ok(),
             "schema_error":schema.err().map(|e|e.to_string()),"semantic_error":semantic.err().map(|e|e.to_string()),"value":result.value});
         std::fs::write(

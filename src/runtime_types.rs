@@ -124,8 +124,6 @@ pub struct AuditResult {
     pub elapsed_minutes: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_style: Option<crate::voice_monitor::Assessment>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub balance: Option<crate::balance::Recognition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

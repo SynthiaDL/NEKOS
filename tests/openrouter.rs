@@ -1,3 +1,4 @@
+mod common;
 use std::io::{Read, Write};
 
 use nekos::{
@@ -83,13 +84,15 @@ async fn writer_pins_io_net_and_converts_history() {
     )
     .unwrap();
     let output = writer
-        .write(
+        .write_context(
             "writer instructions",
-            &[
-                ModelContent::user_text("old input"),
-                ModelContent::model_text(r#"{"narrative":"old output"}"#),
-            ],
-            "new input",
+            &common::history_context(
+                &[
+                    ModelContent::user_text("old input"),
+                    ModelContent::model_text(r#"{"narrative":"old output"}"#),
+                ],
+                "new input",
+            ),
             false,
             true,
         )
@@ -156,7 +159,12 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
     .unwrap();
 
     let output = writer
-        .write("instructions", &[], "input", false, false)
+        .write_context(
+            "instructions",
+            &common::history_context(&[], "input"),
+            false,
+            false,
+        )
         .await
         .unwrap();
     let (_, request) = request.join().unwrap();
@@ -179,7 +187,12 @@ async fn writer_can_disable_reasoning() {
     )
     .unwrap();
     writer
-        .write("instructions", &[], "input", false, false)
+        .write_context(
+            "instructions",
+            &common::history_context(&[], "input"),
+            false,
+            false,
+        )
         .await
         .unwrap();
     let (_, request) = request.join().unwrap();
@@ -207,10 +220,9 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
     )
     .unwrap();
     let draft = writer
-        .write(
+        .write_context(
             "只写一句简短的中文角色对白。输出必须符合给定 schema。",
-            &[],
-            "角色巧克力向客人问好。",
+            &common::history_context(&[], "角色巧克力向客人问好。"),
             false,
             true,
         )
@@ -255,25 +267,31 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
         nekos::role_client::CorrectorClient::backend_name(&client),
         "deepseek"
     );
-    let output = nekos::role_client::CorrectorClient::audit_scoped(
+    let output = nekos::role_client::CorrectorClient::audit_task(
         &client,
-        nekos::role_client::CorrectorScope {
-            session_id: "s".into(),
-            attempt_id: "a".into(),
-            request_id: "r".into(),
-            lane: "audit:provenance_authority".into(),
-            parent_turn_id: None,
-            context_revision: 0,
-            config_fingerprint: "f".into(),
-            full_context: true,
-            authoritative_turn_ids: vec![],
-            base_instructions: "审校。".into(),
-            developer_instructions: "只检查来源。".into(),
+        nekos::role_client::AuditTask::General,
+        "审校。",
+        "只检查来源。",
+        &nekos::inference::LogicalContext {
+            kind: nekos::inference::ContextKind::Snapshot,
+            fixed: vec![nekos::llm::ModelContent::user_text("前缀")],
+            history: vec![nekos::llm::ModelContent::user_text("历史")],
+            ..nekos::inference::LogicalContext::snapshot(
+                nekos::llm::CallInput::Parts(vec![
+                    nekos::llm::InputPart::cached("候选"),
+                    nekos::llm::InputPart::text("输出审校。"),
+                ]),
+                Some(nekos::inference::Authority {
+                    session_id: "s".into(),
+                    attempt_id: Some("a".into()),
+                    request_id: "r".into(),
+                    lane: "audit:provenance_authority".into(),
+                    parent_turn_id: None,
+                    context_revision: 0,
+                    committed_turn_ids: vec![],
+                }),
+            )
         },
-        "前缀",
-        "历史",
-        "候选",
-        "输出审校。",
     )
     .await
     .unwrap();

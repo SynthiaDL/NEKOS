@@ -8,7 +8,7 @@ use crate::{
     llm::{CallInput, InputPart},
     model_input::{corrector_context_input, verification_input},
     prompt_config::CorrectorPrompt,
-    role_client::{AuditTask, CorrectorClient, CorrectorOutput},
+    role_client::{CorrectorClient, CorrectorOutput},
     runtime_types::{TurnDraft, VerificationResult},
 };
 pub(crate) struct Verification<'a, C> {
@@ -41,7 +41,6 @@ impl<C: CorrectorClient> Verification<'_, C> {
         );
         checked_verification(
             self.client,
-            AuditTask::General,
             &feedback.proposals,
             &scope.corrector_instructions,
             &scope.verification_instructions,

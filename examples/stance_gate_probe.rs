@@ -118,7 +118,12 @@ async fn main() -> nekos::Result<()> {
             pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
-                    client.audit_context(&instructions, &question, &logical),
+                    client.audit_task(
+                        nekos::role_client::AuditTask::General,
+                        &instructions,
+                        &question,
+                        &logical,
+                    ),
                 )
                 .await;
                 let record = match result {

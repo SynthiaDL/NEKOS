@@ -99,7 +99,7 @@ async fn main() -> nekos::Result<()> {
             } else {
                 recent_shared.clone()
             };
-            if audit.name == "stable_character" {
+            if audit.task == nekos::role_client::AuditTask::Character {
                 if prompts.corrector.voice_monitor.is_some() {
                     question.push_str(nekos::voice_monitor::INSTRUCTIONS);
                 } else {
@@ -152,19 +152,19 @@ async fn main() -> nekos::Result<()> {
                     &serde_json::json!({"instructions":instructions,"question":question,"fixed":logical.fixed,"history":logical.history,"input":logical.input.text(),"authority":logical.authority,"fingerprint":logical.fingerprint()}),
                 )?,
             )?;
-            requests.push((audit.name.clone(), question, logical));
+            requests.push((audit.task, audit.name.clone(), question, logical));
         }
         let wall = Instant::now();
         let mut pending: FuturesUnordered<_> = requests
             .into_iter()
-            .map(|(name, question, logical)| {
+            .map(|(task, name, question, logical)| {
                 let client = &client;
                 let instructions = &instructions;
                 async move {
                     let started = Instant::now();
                     let result = tokio::time::timeout(
                         std::time::Duration::from_secs(180),
-                        client.audit_context(instructions, &question, &logical),
+                        client.audit_task(task, instructions, &question, &logical),
                     )
                     .await;
                     (name, started.elapsed().as_millis() as u64, result)

@@ -1,3 +1,4 @@
+mod common;
 use nekos::{
     Result,
     llm::{StructuredClient, StructuredRequest},
@@ -389,16 +390,20 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
         None,
     )?;
     let first = writer
-        .write("writer instructions", &[], "input", false, true)
+        .write_context(
+            "writer instructions",
+            &common::history_context(&[], "input"),
+            false,
+            true,
+        )
         .await?;
     let history = first.context.unwrap();
     assert_eq!(history.parts[1]["thoughtSignature"], "opaque-signature");
     assert_eq!(first.value.narrative, "draft");
     let second = writer
-        .write(
+        .write_context(
             "writer instructions",
-            &[history],
-            "revision request",
+            &common::history_context(&[history], "revision request"),
             true,
             false,
         )

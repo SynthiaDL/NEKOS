@@ -1,6 +1,6 @@
 use nekos::{
     background::{BackgroundOutput, BackgroundUpdate},
-    background_planner::BackgroundPlanner,
+    background_planner::{BackgroundPlanner, PlanningTask},
     prompt_config::PromptConfig,
     runtime_types::{ContextDraft, Session},
     world::WorldState,
@@ -287,9 +287,12 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     assert_eq!(state.creative.events[0].status, EventStatus::Active);
     assert!(state.creative.events[0].unresolved.is_empty());
     let instructions = config.planner.unwrap().instructions;
-    let requests = next.recognition_requests(&instructions).unwrap();
-    let events_request = requests.iter().find(|r| r.name == "drama_events").unwrap();
-    assert!(events_request.schema.to_string().contains("paused"));
+    let requests = next.recognition_tasks(&instructions).unwrap();
+    let events_request = requests
+        .iter()
+        .find(|r| r.task == PlanningTask::Events)
+        .unwrap();
+    assert!(events_request.request.schema.to_string().contains("paused"));
 }
 #[test]
 fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
@@ -558,10 +561,10 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
     );
     let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let tasks = planner
-        .recognition_requests(&config.planner.unwrap().instructions)
+        .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
     for task in tasks {
-        let text = task.input.text();
+        let text = task.request.input.text();
         let input: serde_json::Value = serde_json::from_str(&text).unwrap();
         let turns: Vec<_> = input["committed_turns"]
             .as_array()
@@ -569,13 +572,13 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             .iter()
             .map(|t| t["turn"].as_u64().unwrap())
             .collect();
-        match task.name.as_str() {
-            "drama_persona" | "drama_metrics" => {
+        match task.task {
+            PlanningTask::Persona | PlanningTask::Metrics => {
                 assert_eq!(turns, (5..=12).collect::<Vec<_>>());
                 assert!(input.get("current_input").is_none());
             }
-            "drama_interaction" => assert_eq!(turns, (1..=12).collect::<Vec<_>>()),
-            "drama_events" => {
+            PlanningTask::Interaction => assert_eq!(turns, (1..=12).collect::<Vec<_>>()),
+            PlanningTask::Events => {
                 assert_eq!(turns, vec![10, 11, 12]);
                 assert_eq!(
                     input["drama"]["event_turns"],
@@ -597,16 +600,25 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
     planner.state.drama.as_mut().unwrap().topology.through = 12;
     let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let tasks = planner
-        .recognition_requests(&config.planner.unwrap().instructions)
+        .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
-    let events: serde_json::Value = serde_json::from_str(&tasks[2].input.text()).unwrap();
+    let events: serde_json::Value = serde_json::from_str(
+        &tasks
+            .iter()
+            .find(|task| task.task == PlanningTask::Events)
+            .unwrap()
+            .request
+            .input
+            .text(),
+    )
+    .unwrap();
     assert_eq!(events["committed_turns"][0]["turn"], 2);
     assert_eq!(events["committed_turns"].as_array().unwrap().len(), 11);
     planner.state.observed_through_turn_id = Some("other-branch-turn".into());
     let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     assert!(
         planner
-            .recognition_requests(&config.planner.unwrap().instructions)
+            .recognition_tasks(&config.planner.unwrap().instructions)
             .is_err()
     );
 }
@@ -616,21 +628,25 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
     let planner = planner_with_drama(true);
     let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let tasks = planner
-        .recognition_requests(&config.planner.unwrap().instructions)
+        .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
     assert_eq!(tasks.len(), 3);
     let expected = [
-        ("drama_persona", vec!["appearances", "eligibility"]),
+        (PlanningTask::Persona, vec!["appearances", "eligibility"]),
         (
-            "drama_interaction",
+            PlanningTask::Interaction,
             vec!["pending_requests", "required_actors", "topology_turns"],
         ),
-        ("drama_events", vec!["block_new_reason", "facts", "reviews"]),
+        (
+            PlanningTask::Events,
+            vec!["block_new_reason", "facts", "reviews"],
+        ),
     ];
-    for (request, (name, fields)) in tasks.iter().zip(expected) {
-        assert_eq!(request.name, name);
+    for (request, (kind, fields)) in tasks.iter().zip(expected) {
+        assert_eq!(request.task, kind);
+        assert_eq!(request.request.name, kind.label());
         assert_eq!(
-            request.schema["properties"]
+            request.request.schema["properties"]
                 .as_object()
                 .unwrap()
                 .keys()
@@ -638,30 +654,30 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
                 .collect::<Vec<_>>(),
             fields
         );
-        let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
-        assert_eq!(input["phase"], name);
+        let input: serde_json::Value = serde_json::from_str(&request.request.input.text()).unwrap();
+        assert_eq!(input["phase"], kind.label());
         assert_eq!(
             input["drama"].get("catalog").is_some(),
-            name == "drama_persona"
+            kind == PlanningTask::Persona
         );
         assert_eq!(
             input["drama"].get("state").is_some(),
-            name != "drama_persona"
+            kind != PlanningTask::Persona
         );
         assert_eq!(
-            request.instructions.contains("### 方向反馈"),
-            name == "drama_events"
+            request.request.instructions.contains("### 方向反馈"),
+            kind == PlanningTask::Events
         );
         assert_eq!(
-            request.instructions.contains("### 逐轮互动结构"),
-            name == "drama_interaction"
+            request.request.instructions.contains("### 逐轮互动结构"),
+            kind == PlanningTask::Interaction
         );
         assert_eq!(
-            request.instructions.contains("### 逐人物侧面重复"),
-            name == "drama_metrics"
+            request.request.instructions.contains("### 逐人物侧面重复"),
+            kind == PlanningTask::Metrics
         );
         assert!(
-            request.schema["$defs"]
+            request.request.schema["$defs"]
                 .get("InterventionAssessment")
                 .is_none()
         );

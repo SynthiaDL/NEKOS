@@ -29,7 +29,7 @@ pub(crate) struct Assessment {
     pub(crate) evidence: Evidence,
 }
 impl Assessment {
-    pub(crate) fn from_output(prompt: &AuditPrompt, value: &AuditResult) -> Result<Self> {
+    pub(crate) fn from_output(prompt: &AuditPrompt, value: &AuditResult) -> Self {
         let evidence = match prompt.task {
             AuditTask::Continuity => Evidence::Continuity {
                 elapsed_minutes: value.elapsed_minutes,
@@ -37,17 +37,12 @@ impl Assessment {
             AuditTask::Character => Evidence::Character {
                 voice_style: value.voice_style.clone(),
             },
-            AuditTask::General | AuditTask::Generic => Evidence::General,
-            AuditTask::Balance => {
-                return Err(Error::InvalidPromptConfig(
-                    "balance recognition is not a specialist audit".into(),
-                ));
-            }
+            AuditTask::General => Evidence::General,
         };
-        Ok(Self {
+        Self {
             finding: Finding::from_audit(&prompt.name, value),
             evidence,
-        })
+        }
     }
     pub(crate) fn elapsed_minutes(&self) -> Result<u32> {
         match self.evidence {

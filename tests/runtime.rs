@@ -11,12 +11,13 @@ use tokio::sync::Barrier;
 
 use nekos::{
     Error, Result,
+    inference::LogicalContext,
     llm::ModelContent,
     llm::{CacheFuture, CacheOutput, ExplicitCache},
     llm::{ModelMetrics, ModelOutput},
     orchestrator::Orchestrator,
     prompt_config::{AuditPrompt, CorrectorPrompt, PromptConfig, WriterPrompt},
-    role_client::{CorrectorClient, CorrectorScope, WriterClient},
+    role_client::{AuditTask, CorrectorClient, WriterClient},
     runtime_types::{AuditResult, TurnDraft, Usage, VerificationResult},
     scene_file::SceneFile,
     storage::Storage,
@@ -89,11 +90,10 @@ impl WriterClient for FakeWriter {
         }
     }
 
-    fn write(
+    fn write_context(
         &self,
         _: &str,
-        history: &[ModelContent],
-        input: &str,
+        context: &LogicalContext,
         _: bool,
         _: bool,
     ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send {
@@ -101,8 +101,8 @@ impl WriterClient for FakeWriter {
         let writes = self.writes.clone();
         let histories = self.histories.clone();
         let ready = self.ready.clone();
-        let input = input.to_owned();
-        let history = history.to_vec();
+        let input = context.input.text();
+        let history = context.messages();
         async move {
             writes.lock().unwrap().push(input);
             histories.lock().unwrap().push(history);
@@ -145,7 +145,7 @@ impl FakeCorrector {
                         Ok(AuditResult {
                             proposal_rejections: Vec::new(),
                             voice_style: None,
-                            balance: None,
+
                             requires_revision: false,
                             review: "通过。".into(),
                             elapsed_minutes: Some(1),
@@ -163,13 +163,12 @@ impl CorrectorClient for FakeCorrector {
         "fake-corrector"
     }
 
-    fn audit_scoped(
+    fn audit_task(
         &self,
-        _: CorrectorScope,
+        _: AuditTask,
         _: &str,
         _: &str,
-        _: &str,
-        _: &str,
+        _: &LogicalContext,
     ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
         let audits = self.audits.clone();
         async move {
@@ -182,13 +181,11 @@ impl CorrectorClient for FakeCorrector {
         }
     }
 
-    fn verify_scoped(
+    fn verify_context(
         &self,
-        _: CorrectorScope,
         _: &str,
         _: &str,
-        _: &str,
-        _: &str,
+        _: &LogicalContext,
     ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
         let verification = self.verification.clone();
         async move {
@@ -706,7 +703,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
                 Ok(AuditResult {
                     proposal_rejections: Vec::new(),
                     voice_style: None,
-                    balance: None,
+
                     requires_revision: false,
                     review: "通过。".into(),
                     elapsed_minutes: Some(1),
@@ -751,7 +748,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
                 voice_style: None,
-                balance: None,
+
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -759,7 +756,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
                 voice_style: None,
-                balance: None,
+
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -767,7 +764,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
                 voice_style: None,
-                balance: None,
+
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -800,7 +797,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
         Ok(AuditResult {
             proposal_rejections: Vec::new(),
             voice_style: None,
-            balance: None,
+
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -846,13 +843,12 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         fn model_name(&self) -> &'static str {
             "gated"
         }
-        async fn audit_scoped(
+        async fn audit_task(
             &self,
-            _: CorrectorScope,
+            _: AuditTask,
             _: &str,
             _: &str,
-            _: &str,
-            _: &str,
+            _: &LogicalContext,
         ) -> Result<CorrectorOutput<AuditResult>> {
             if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                 self.release.notified().await;
@@ -861,19 +857,17 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             Ok(output(AuditResult {
                 proposal_rejections: Vec::new(),
                 voice_style: None,
-                balance: None,
+
                 requires_revision: false,
                 review: "pass".into(),
                 elapsed_minutes: Some(1),
             }))
         }
-        fn verify_scoped(
+        fn verify_context(
             &self,
-            _: CorrectorScope,
             _: &str,
             _: &str,
-            _: &str,
-            _: &str,
+            _: &LogicalContext,
         ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
             std::future::ready(Err(Error::InvalidModelOutput(
                 "unexpected verification".into(),
@@ -938,7 +932,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-        balance: None,
+
         requires_revision: true,
         review: "需要修复。".into(),
         elapsed_minutes: Some(4),
@@ -947,7 +941,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
         audits.push_back(Ok(AuditResult {
             proposal_rejections: Vec::new(),
             voice_style: None,
-            balance: None,
+
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -956,7 +950,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-        balance: None,
+
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(7),
@@ -1034,7 +1028,7 @@ async fn failed_verification_gets_another_targeted_revision() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-        balance: None,
+
         requires_revision: true,
         review: "删除职责表达。".into(),
         elapsed_minutes: Some(4),
@@ -1043,7 +1037,7 @@ async fn failed_verification_gets_another_targeted_revision() {
         audits.push_back(Ok(AuditResult {
             proposal_rejections: Vec::new(),
             voice_style: None,
-            balance: None,
+
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -1053,7 +1047,7 @@ async fn failed_verification_gets_another_targeted_revision() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-        balance: None,
+
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(1),
@@ -1061,7 +1055,7 @@ async fn failed_verification_gets_another_targeted_revision() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-        balance: None,
+
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(9),
@@ -2747,29 +2741,44 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
 }
 
 /// Semantic recognition is stubbed here; production classification uses the audit model.
+#[derive(Clone, PartialEq)]
+struct CapturedAudit {
+    instructions: String,
+    question: String,
+    fixed: Vec<ModelContent>,
+    kind: nekos::inference::ContextKind,
+}
 struct VoiceCorrector {
     inner: FakeCorrector,
-    stable_scopes: Arc<Mutex<Vec<CorrectorScope>>>,
+    stable_scopes: Arc<Mutex<Vec<CapturedAudit>>>,
 }
 impl CorrectorClient for VoiceCorrector {
     fn model_name(&self) -> &'static str {
         "voice-test-corrector"
     }
-    async fn audit_scoped(
+    async fn audit_task(
         &self,
-        scope: CorrectorScope,
-        prefix: &str,
-        history: &str,
-        shared: &str,
-        input: &str,
+        task: AuditTask,
+        instructions: &str,
+        question: &str,
+        context: &LogicalContext,
     ) -> Result<CorrectorOutput<AuditResult>> {
         let mut output = self
             .inner
-            .audit_scoped(scope.clone(), prefix, history, shared, input)
+            .audit_task(task, instructions, question, context)
             .await?;
-        if scope.lane.starts_with("audit:stable_character") {
-            self.stable_scopes.lock().unwrap().push(scope);
-            if let Some((_, data)) = shared.rsplit_once(nekos::voice_monitor::INPUT_MARKER) {
+        if task == AuditTask::Character {
+            self.stable_scopes.lock().unwrap().push(CapturedAudit {
+                instructions: instructions.into(),
+                question: question.into(),
+                fixed: context.fixed.clone(),
+                kind: context.kind,
+            });
+            if let Some((_, data)) = context
+                .input
+                .text()
+                .rsplit_once(nekos::voice_monitor::INPUT_MARKER)
+            {
                 use nekos::voice_monitor::{Assessment, Detection, HistoricalDetection};
                 let value: serde_json::Value = serde_json::from_str(data).unwrap();
                 let detect = |text: &str| Detection {
@@ -2797,16 +2806,14 @@ impl CorrectorClient for VoiceCorrector {
         }
         Ok(output)
     }
-    async fn verify_scoped(
+    async fn verify_context(
         &self,
-        scope: CorrectorScope,
-        prefix: &str,
-        history: &str,
-        shared: &str,
-        input: &str,
+        instructions: &str,
+        question: &str,
+        context: &LogicalContext,
     ) -> Result<CorrectorOutput<VerificationResult>> {
         self.inner
-            .verify_scoped(scope, prefix, history, shared, input)
+            .verify_context(instructions, question, context)
             .await
     }
 }
@@ -2867,16 +2874,8 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
     assert_eq!(history.len(), 3);
     let scopes = stable_scopes.lock().unwrap().clone();
     assert_eq!(scopes.len(), 3);
-    assert!(
-        scopes
-            .windows(2)
-            .all(|pair| pair[0].config_fingerprint == pair[1].config_fingerprint)
-    );
-    assert!(
-        scopes
-            .iter()
-            .all(|s| !s.developer_instructions.contains("机能停止。"))
-    );
+    assert!(scopes.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(scopes.iter().all(|s| !s.question.contains("机能停止。")));
     let captured_inputs = captured_inputs.lock().unwrap().clone();
     assert_eq!(captured_inputs.len(), 4);
     assert!(captured_inputs[2].contains("runtime 本轮拒绝香草的技术腔"));
@@ -3169,8 +3168,8 @@ async fn preparations_are_not_persisted_without_client_identity() {
     );
 }
 
-/// Lane-aware corrector for the balance flow: every specialist passes, recognition labels
-/// "最可爱" as Vanilla's fondness and "快走" as dispatch, and the gate always lands.
+/// Specialists pass independently; speech recognition labels "最可爱" as Vanilla's
+/// fondness and "快走" as dispatch through its dedicated result contract.
 #[derive(Clone, Default)]
 struct BalanceCorrector {
     lanes: Arc<Mutex<Vec<String>>>,
@@ -3180,72 +3179,77 @@ impl CorrectorClient for BalanceCorrector {
     fn model_name(&self) -> &'static str {
         "balance-test-corrector"
     }
-    async fn audit_scoped(
+    fn audit_task(
         &self,
-        scope: CorrectorScope,
+        _: AuditTask,
         _: &str,
         _: &str,
-        shared: &str,
-        input: &str,
-    ) -> Result<CorrectorOutput<AuditResult>> {
-        self.lanes.lock().unwrap().push(scope.lane.clone());
-        let mut result = AuditResult {
-            proposal_rejections: Vec::new(),
+        context: &LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
+        self.lanes
+            .lock()
+            .unwrap()
+            .push(context.authority.as_ref().unwrap().lane.clone());
+        std::future::ready(Ok(output(AuditResult {
+            proposal_rejections: vec![],
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(2),
             voice_style: None,
-            balance: None,
-        };
-        if scope.lane.starts_with("audit:balance_gate") {
-            result.requires_revision = true;
-        } else if scope.lane.starts_with("audit:balance") {
-            let data = [input, shared]
-                .into_iter()
-                .find_map(|t| t.rsplit_once(nekos::balance::INPUT_MARKER))
-                .unwrap()
-                .1;
-            let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
-            result.balance = Some(nekos::balance::Recognition {
-                items: items
-                    .iter()
-                    .map(|i| {
-                        let line = i["line"].as_str().unwrap();
-                        nekos::balance::RecognizedItem {
-                            id: i["id"].as_str().unwrap().into(),
-                            categories: if line.contains("昨天吃了两份蛋糕") {
-                                vec!["vanilla_chocola_expose".into()]
-                            } else if line.contains("快走") {
-                                vec!["dispatch".into()]
-                            } else {
-                                vec![]
-                            },
-                            relations: if line.contains("最可爱") {
-                                vec!["vanilla_chocola_fond".into()]
-                            } else {
-                                vec![]
-                            },
-                        }
-                    })
-                    .collect(),
-            });
-        }
-        Ok(output(result))
+        })))
     }
-    async fn verify_scoped(
+    fn recognize_balance(
         &self,
-        _: CorrectorScope,
         _: &str,
         _: &str,
+        context: &LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<nekos::balance::Recognition>>> + Send {
+        self.lanes
+            .lock()
+            .unwrap()
+            .push(context.authority.as_ref().unwrap().lane.clone());
+        let input = context.input.text();
+        let data = input.rsplit_once(nekos::balance::INPUT_MARKER).unwrap().1;
+        let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
+        std::future::ready(Ok(output(nekos::balance::Recognition {
+            items: items
+                .iter()
+                .map(|i| {
+                    let line = i["line"].as_str().unwrap();
+                    nekos::balance::RecognizedItem {
+                        id: i["id"].as_str().unwrap().into(),
+                        categories: if line.contains("昨天吃了两份蛋糕") {
+                            vec!["vanilla_chocola_expose".into()]
+                        } else if line.contains("快走") {
+                            vec!["dispatch".into()]
+                        } else {
+                            vec![]
+                        },
+                        relations: if line.contains("最可爱") {
+                            vec!["vanilla_chocola_fond".into()]
+                        } else {
+                            vec![]
+                        },
+                    }
+                })
+                .collect(),
+        })))
+    }
+    fn verify_context(
+        &self,
         _: &str,
-        input: &str,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
-        self.verifications.lock().unwrap().push(input.to_owned());
-        Ok(output(VerificationResult {
-            proposal_rejections: Vec::new(),
+        _: &str,
+        context: &LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
+        self.verifications
+            .lock()
+            .unwrap()
+            .push(context.input.text());
+        std::future::ready(Ok(output(VerificationResult {
+            proposal_rejections: vec![],
             passed: true,
             review: "通过。".into(),
-        }))
+        })))
     }
 }
 
@@ -3985,14 +3989,15 @@ impl CorrectorClient for ParallelRevisionCorrector {
     fn model_name(&self) -> &'static str {
         "parallel-revision-fixture"
     }
-    async fn audit_scoped(
+    async fn audit_task(
         &self,
-        scope: CorrectorScope,
+        task: AuditTask,
         _: &str,
         _: &str,
-        _: &str,
-        _: &str,
+        context: &LogicalContext,
     ) -> Result<CorrectorOutput<AuditResult>> {
+        let scope = context.authority.as_ref().unwrap();
+
         let revision = scope.lane == "audit:continuity_reality";
         if revision {
             self.barrier.wait().await;
@@ -4007,21 +4012,18 @@ impl CorrectorClient for ParallelRevisionCorrector {
             requires_revision: if revision {
                 !self.continuity_passes
             } else {
-                scope.lane.ends_with("audit_0")
+                task == AuditTask::Continuity
             },
             review: "核查本轮状态。".into(),
             elapsed_minutes: Some(if revision { 7 } else { 1 }),
             voice_style: None,
-            balance: None,
         }))
     }
-    async fn verify_scoped(
+    async fn verify_context(
         &self,
-        _: CorrectorScope,
         _: &str,
         _: &str,
-        _: &str,
-        _: &str,
+        _: &LogicalContext,
     ) -> Result<CorrectorOutput<VerificationResult>> {
         self.barrier.wait().await;
         Ok(output(VerificationResult {
@@ -4120,21 +4122,21 @@ impl CorrectorClient for ProposalCorrector {
     fn model_name(&self) -> &'static str {
         "proposal-feedback-fixture"
     }
-    async fn audit_scoped(
+    async fn audit_task(
         &self,
-        scope: CorrectorScope,
+        _: AuditTask,
         _: &str,
         _: &str,
-        shared: &str,
-        _: &str,
+        context: &LogicalContext,
     ) -> Result<CorrectorOutput<AuditResult>> {
+        let scope = context.authority.as_ref().unwrap();
+        let shared = context.input.text();
         let mut result = AuditResult {
             proposal_rejections: vec![],
             requires_revision: false,
             review: "通过".into(),
             elapsed_minutes: Some(1),
             voice_style: None,
-            balance: None,
         };
         if scope.lane == "audit:audit_0" {
             let mut calls = self.audit_calls.lock().unwrap();
@@ -4147,7 +4149,7 @@ impl CorrectorClient for ProposalCorrector {
                         if *calls <= self.invalid_attempts {
                             "opening:missing".into()
                         } else {
-                            proposal_reference(shared)
+                            proposal_reference(&shared)
                         },
                         false,
                     ));
@@ -4156,14 +4158,13 @@ impl CorrectorClient for ProposalCorrector {
         }
         Ok(output(result))
     }
-    async fn verify_scoped(
+    async fn verify_context(
         &self,
-        _: CorrectorScope,
         _: &str,
         _: &str,
-        shared: &str,
-        _: &str,
+        context: &LogicalContext,
     ) -> Result<CorrectorOutput<VerificationResult>> {
+        let shared = context.input.text();
         let mut calls = self.verification_calls.lock().unwrap();
         *calls += 1;
         let reject = self.reject_in_verification && *calls == 1;
@@ -4176,7 +4177,7 @@ impl CorrectorClient for ProposalCorrector {
             }
             .into(),
             proposal_rejections: if reject {
-                vec![supply_rejection(proposal_reference(shared), true)]
+                vec![supply_rejection(proposal_reference(&shared), true)]
             } else {
                 vec![]
             },
@@ -4393,33 +4394,32 @@ impl CorrectorClient for FailingBalanceAudits {
     fn model_name(&self) -> &'static str {
         "failing-balance-audits"
     }
-    async fn audit_scoped(
+    fn audit_task(
         &self,
-        scope: CorrectorScope,
-        instructions: &str,
-        question: &str,
-        shared: &str,
-        input: &str,
-    ) -> Result<CorrectorOutput<AuditResult>> {
-        if scope.lane == "audit:balance" {
-            self.0
-                .audit_scoped(scope, instructions, question, shared, input)
-                .await
-        } else {
-            Err(Error::InvalidModelOutput("specialist failed".into()))
-        }
+        _: AuditTask,
+        _: &str,
+        _: &str,
+        _: &LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
+        std::future::ready(Err(Error::InvalidModelOutput("specialist failed".into())))
     }
-    async fn verify_scoped(
+    async fn recognize_balance(
         &self,
-        scope: CorrectorScope,
         instructions: &str,
         question: &str,
-        shared: &str,
-        input: &str,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<nekos::balance::Recognition>> {
         self.0
-            .verify_scoped(scope, instructions, question, shared, input)
+            .recognize_balance(instructions, question, context)
             .await
+    }
+    async fn verify_context(
+        &self,
+        instructions: &str,
+        question: &str,
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        self.0.verify_context(instructions, question, context).await
     }
 }
 
@@ -4509,8 +4509,7 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 
-/// This fixture intentionally rejects the legacy path: production review must
-/// pass semantics explicitly instead of expecting the client to parse its lane.
+/// Captures the explicit task independently of the diagnostic lane.
 #[derive(Clone, Default)]
 struct TypedAuditCorrector {
     tasks: Arc<Mutex<Vec<(nekos::role_client::AuditTask, String)>>>,
@@ -4536,28 +4535,14 @@ impl CorrectorClient for TypedAuditCorrector {
             elapsed_minutes: (task == nekos::role_client::AuditTask::Continuity)
                 .then_some(if revision { 7 } else { 4 }),
             voice_style: None,
-            balance: None,
         })))
     }
-    fn audit_scoped(
+
+    fn verify_context(
         &self,
-        _: CorrectorScope,
         _: &str,
         _: &str,
-        _: &str,
-        _: &str,
-    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
-        std::future::ready(Err(Error::InvalidModelOutput(
-            "typed workflow must not use the legacy lane adapter".into(),
-        )))
-    }
-    fn verify_scoped(
-        &self,
-        _: CorrectorScope,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
+        _: &LogicalContext,
     ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
         std::future::ready(Ok(output(VerificationResult {
             proposal_rejections: vec![],

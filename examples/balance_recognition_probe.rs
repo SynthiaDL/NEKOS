@@ -87,13 +87,15 @@ async fn main() -> nekos::Result<()> {
         };
         let (client, instructions, question) = (&client, &instructions, &question);
         pending.push(async move {
-            let output = client.audit_context(instructions, question, &logical).await;
+            let output = client
+                .recognize_balance(instructions, question, &logical)
+                .await;
             (index, output)
         });
     }
     let mut labels = vec![None; request.items.len()];
     while let Some((index, output)) = pending.next().await {
-        let recognition = output?.value.balance.expect("balance labels");
+        let recognition = output?.value;
         let (turns, _) = batches[index].labels(&recognition, &config.catalog)?;
         for (offset, (turn, speech)) in batches[index].items.iter().enumerate() {
             let label = turns[turn.as_ref().unwrap()]

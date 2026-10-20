@@ -1,7 +1,8 @@
+mod common;
 use nekos::{
     llm::ModelContent,
     role_client::AntigravityClient,
-    role_client::{CorrectorClient, CorrectorScope, WriterClient},
+    role_client::{AuditTask, CorrectorClient, WriterClient},
     storage::Storage,
 };
 use serde_json::Value;
@@ -14,19 +15,26 @@ fn client(storage: &Storage, model: &str) -> AntigravityClient {
     )
     .unwrap()
 }
-fn scope(session: &str, attempt: &str, lane: &str) -> CorrectorScope {
-    CorrectorScope {
-        session_id: session.into(),
-        attempt_id: attempt.into(),
-        request_id: attempt.into(),
-        lane: lane.into(),
-        parent_turn_id: None,
-        context_revision: 0,
-        config_fingerprint: "fixture".into(),
-        full_context: false,
-        authoritative_turn_ids: vec![],
-        base_instructions: "base instructions".into(),
-        developer_instructions: "lane instructions".into(),
+fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
+    use nekos::{
+        inference::{Authority, ContextKind, InputBinding, LogicalContext},
+        llm::ModelContent,
+    };
+    LogicalContext {
+        input_binding: InputBinding::Whole,
+        kind: ContextKind::Snapshot,
+        authority: Some(Authority {
+            session_id: session.into(),
+            attempt_id: Some(attempt.into()),
+            request_id: attempt.into(),
+            lane: lane.into(),
+            parent_turn_id: None,
+            context_revision: 0,
+            committed_turn_ids: vec!["recent-turn".into()],
+        }),
+        fixed: vec![ModelContent::user_text("prefix")],
+        history: vec![ModelContent::user_text("history")],
+        input: "".into(),
     }
 }
 async fn fixture() -> (tempfile::TempDir, Storage, String) {
@@ -50,21 +58,22 @@ fn evidence(dir: &std::path::Path) -> Vec<Value> {
 async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let (dir, storage, session) = fixture().await;
     let c = client(&storage, "audit");
-    let mut sc = scope(&session, "voice", "audit:stable_character");
-    sc.authoritative_turn_ids = vec!["recent-turn".into()];
-    sc.developer_instructions = nekos::voice_monitor::INSTRUCTIONS.into();
+    let mut logical = context(&session, "voice", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
         nekos::voice_monitor::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));
-        c.audit_scoped(
-            sc.clone(),
-            "prefix",
-            "history",
-            &shared,
-            &format!("EVIDENCE={}", capture.display()),
+        logical.input = nekos::llm::CallInput::Parts(vec![
+            nekos::llm::InputPart::cached(&shared),
+            nekos::llm::InputPart::text(format!("EVIDENCE={}", capture.display())),
+        ]);
+        c.audit_task(
+            AuditTask::Character,
+            "base instructions",
+            nekos::voice_monitor::INSTRUCTIONS,
+            &logical,
         )
         .await
         .unwrap();
@@ -89,7 +98,12 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
         dir.path().join("evidence").display()
     );
     let output = c
-        .write("writer instructions", &history, &input, false, true)
+        .write_context(
+            "writer instructions",
+            &common::history_context(&history, &input),
+            false,
+            true,
+        )
         .await
         .unwrap();
     let rows = evidence(&dir.path().join("evidence"));
@@ -119,10 +133,12 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
         ModelContent::user_text(&input),
         output.context.unwrap(),
     ];
-    c.write(
+    c.write_context(
         "writer instructions",
-        &resumed_history,
-        &format!("EVIDENCE={}\nsecond repair", capture.display()),
+        &common::history_context(
+            &resumed_history,
+            &format!("EVIDENCE={}\nsecond repair", capture.display()),
+        ),
         false,
         true,
     )
@@ -138,7 +154,12 @@ async fn oversized_current_writer_request_fails_before_cli_truncation() {
     let (_, storage, _) = fixture().await;
     let c = client(&storage, "writer");
     let error = c
-        .write("instructions", &[], &"字".repeat(50_000), false, true)
+        .write_context(
+            "instructions",
+            &common::history_context(&[], &"字".repeat(50_000)),
+            false,
+            true,
+        )
         .await
         .unwrap_err();
     assert!(error.to_string().contains("safe inline limit"));
@@ -149,7 +170,12 @@ async fn turn_without_finish_rejects_stale_structured_output() {
     let (_, storage, _) = fixture().await;
     let c = client(&storage, "writer");
     let error = c
-        .write("instructions", &[], "PROBE_NO_FINISH", false, true)
+        .write_context(
+            "instructions",
+            &common::history_context(&[], "PROBE_NO_FINISH"),
+            false,
+            true,
+        )
         .await
         .unwrap_err();
     assert!(error.to_string().contains("without calling finish"));
@@ -168,17 +194,21 @@ async fn writer_inline_options_history_and_per_step_usage() {
         dir.path().join("evidence").display()
     );
     let a = c
-        .write(
+        .write_context(
             "writer instructions: 不得调用工具。",
-            &history,
-            &input,
+            &common::history_context(&history, &input),
             true,
             true,
         )
         .await
         .unwrap();
     let b = c
-        .write("writer instructions", &history, &input, false, true)
+        .write_context(
+            "writer instructions",
+            &common::history_context(&history, &input),
+            false,
+            true,
+        )
         .await
         .unwrap();
     assert_eq!(a.value.options.len(), 1);

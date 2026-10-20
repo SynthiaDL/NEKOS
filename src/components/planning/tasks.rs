@@ -60,26 +60,6 @@ impl PlanningTask {
             Self::OpeningRevision => "drama_opening_revision",
         }
     }
-    /// Compatibility boundary for existing probes. Production constructs the enum directly.
-    pub fn from_legacy_name(name: &str) -> Result<Self> {
-        [
-            Self::Background,
-            Self::Persona,
-            Self::Interaction,
-            Self::Events,
-            Self::Metrics,
-            Self::Characterizations,
-            Self::Coupling,
-            Self::Setups,
-            Self::Opening,
-            Self::Payoff,
-            Self::OpeningReview,
-            Self::OpeningRevision,
-        ]
-        .into_iter()
-        .find(|task| task.label() == name)
-        .ok_or_else(|| Error::InvalidModelOutput(format!("unknown planning task {name}")))
-    }
 }
 #[derive(Debug, Clone)]
 pub struct PlanningRequest {

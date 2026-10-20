@@ -363,13 +363,6 @@ impl BackgroundPlanner {
 
     /// Recognition templates over one committed boundary. Characterization is
     /// narrowed and executed only after casting by the planning pipeline.
-    pub fn recognition_requests(&self, instructions: &str) -> Result<Vec<StructuredRequest>> {
-        Ok(self
-            .recognition_tasks(instructions)?
-            .into_iter()
-            .map(|task| task.request)
-            .collect())
-    }
     pub fn recognition_tasks(&self, instructions: &str) -> Result<Vec<PlanningRequest>> {
         let (_, full) = self.parallel_requests(instructions)?;
         let section = |start: &str, end: Option<&str>| -> Result<&str> {
@@ -562,19 +555,6 @@ impl BackgroundPlanner {
             input.as_object_mut().unwrap().remove("current_input");
         }
         Ok((input, turns.into_iter().collect()))
-    }
-
-    /// Reuse all production semantic checks on a disposable preview. Other tasks
-    /// contribute neutral placeholders, never invented facts or committed effects.
-    pub fn validate_recognition_component(
-        &self,
-        name: &str,
-        value: &serde_json::Value,
-        background: &crate::background::BackgroundUpdate,
-    ) -> Result<()> {
-        let result =
-            RecognitionResult::decode(PlanningTask::from_legacy_name(name)?, value.clone())?;
-        self.validate_recognition(&result, background)
     }
 
     fn input(&self) -> Result<String> {

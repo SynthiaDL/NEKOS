@@ -121,7 +121,7 @@ async fn run_attempt<C: CorrectorClient>(
                 let started = Instant::now();
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(600),
-                    client.audit_context(instructions, &question, &logical),
+                    client.audit_task(audit.task, instructions, &question, &logical),
                 )
                 .await;
                 (

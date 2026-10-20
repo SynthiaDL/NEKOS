@@ -159,19 +159,21 @@ fn characterization_task_alone_receives_candidates_and_validates_complete_verdic
     let cfg = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let p = planner(true);
     let tasks = p
-        .recognition_requests(&cfg.planner.unwrap().instructions)
+        .recognition_tasks(&cfg.planner.unwrap().instructions)
         .unwrap();
     for task in &tasks {
-        let input: Value = serde_json::from_str(&task.input.text()).unwrap();
+        let input: Value = serde_json::from_str(&task.request.input.text()).unwrap();
         assert_eq!(
             input["drama"].get("characterization_candidates").is_some(),
-            task.name == "drama_characterizations"
+            task.task == nekos::background_planner::PlanningTask::Characterizations
         );
         assert_eq!(
-            task.schema["properties"].get("characterizations").is_some(),
-            task.name == "drama_characterizations"
+            task.request.schema["properties"]
+                .get("characterizations")
+                .is_some(),
+            task.task == nekos::background_planner::PlanningTask::Characterizations
         );
-        if task.name == "drama_characterizations" {
+        if task.task == nekos::background_planner::PlanningTask::Characterizations {
             assert!(input.get("current_input").is_none());
             let cs = input["drama"]["characterization_candidates"]
                 .as_array()
@@ -201,24 +203,38 @@ fn characterization_task_alone_receives_candidates_and_validates_complete_verdic
                     .collect(),
                 visible: vec![],
             };
-            p.validate_recognition_component("drama_characterizations", &fields, &bg)
-                .unwrap();
+            nekos::background_planner::RecognitionResult::decode(
+                nekos::background_planner::PlanningTask::Characterizations,
+                fields.clone(),
+            )
+            .and_then(|value| p.validate_recognition(&value, &bg))
+            .unwrap();
             let mut missing = fields.clone();
             missing.as_object_mut().unwrap().remove("characterizations");
             assert!(
-                p.validate_recognition_component("drama_characterizations", &missing, &bg)
-                    .is_err()
+                nekos::background_planner::RecognitionResult::decode(
+                    nekos::background_planner::PlanningTask::Characterizations,
+                    missing
+                )
+                .and_then(|value| p.validate_recognition(&value, &bg))
+                .is_err()
             );
         }
     }
     let cfg = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let task = planner(false)
-        .recognition_requests(&cfg.planner.unwrap().instructions)
+        .recognition_tasks(&cfg.planner.unwrap().instructions)
         .unwrap()
-        .remove(0);
-    let input: Value = serde_json::from_str(&task.input.text()).unwrap();
+        .into_iter()
+        .find(|task| task.task == nekos::background_planner::PlanningTask::Persona)
+        .unwrap();
+    let input: Value = serde_json::from_str(&task.request.input.text()).unwrap();
     assert!(input["drama"].get("characterization_candidates").is_none());
-    assert!(task.schema["properties"].get("characterizations").is_none());
+    assert!(
+        task.request.schema["properties"]
+            .get("characterizations")
+            .is_none()
+    );
 }
 #[test]
 fn old_selection_and_mixed_direction_lifetime() {
@@ -412,15 +428,15 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
     });
     let cfg = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let requests = p
-        .recognition_requests(&cfg.planner.unwrap().instructions)
+        .recognition_tasks(&cfg.planner.unwrap().instructions)
         .unwrap();
     for request in requests {
-        let input: Value = serde_json::from_str(&request.input.text()).unwrap();
+        let input: Value = serde_json::from_str(&request.request.input.text()).unwrap();
         assert_eq!(
             input["drama"].get("characterization_context").is_some(),
-            request.name == "drama_characterizations"
+            request.task == nekos::background_planner::PlanningTask::Characterizations
         );
-        if request.name == "drama_characterizations" {
+        if request.task == nekos::background_planner::PlanningTask::Characterizations {
             let turns: Vec<_> = input["committed_turns"]
                 .as_array()
                 .unwrap()
@@ -434,7 +450,7 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
             );
             assert!(input["drama"]["characterization_context"]["events"].is_array());
             assert_eq!(
-                request.schema["properties"]["characterizations"]["items"]["type"],
+                request.request.schema["properties"]["characterizations"]["items"]["type"],
                 "string"
             );
         }

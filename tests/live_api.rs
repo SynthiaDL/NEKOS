@@ -111,48 +111,67 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
     let corrector = live_corrector(&prompts);
 
     let audit = corrector
-        .audit_scoped(
-            nekos::role_client::CorrectorScope {
-                session_id: "live".into(),
-                attempt_id: "live".into(),
-                request_id: "live".into(),
-                lane: "audit:continuity_reality".into(),
-                parent_turn_id: None,
-                context_revision: 0,
-                config_fingerprint: "live".into(),
-                full_context: true,
-                authoritative_turn_ids: vec![],
-                base_instructions: "audit".into(),
-                developer_instructions: String::new(),
+        .audit_task(
+            nekos::role_client::AuditTask::Continuity,
+            "audit",
+            "",
+            &nekos::inference::LogicalContext {
+                kind: nekos::inference::ContextKind::Snapshot,
+                fixed: vec![nekos::llm::ModelContent::user_text(
+                    "共享且足够长的审查上下文。",
+                )],
+                history: vec![nekos::llm::ModelContent::user_text("已经提交的历史。")],
+                ..nekos::inference::LogicalContext::snapshot(
+                    nekos::llm::CallInput::Parts(vec![
+                        nekos::llm::InputPart::cached("本轮 Writer 候选。"),
+                        nekos::llm::InputPart::text(
+                            "专项审校：候选与既定事实冲突。请要求修复，并使用 revise。",
+                        ),
+                    ]),
+                    Some(nekos::inference::Authority {
+                        session_id: "live".into(),
+                        attempt_id: Some("live".into()),
+                        request_id: "live".into(),
+                        lane: "audit:continuity_reality".into(),
+                        parent_turn_id: None,
+                        context_revision: 0,
+                        committed_turn_ids: vec![],
+                    }),
+                )
             },
-            "共享且足够长的审查上下文。",
-            "已经提交的历史。",
-            "本轮 Writer 候选。",
-            "专项审校：候选与既定事实冲突。请要求修复，并使用 revise。",
         )
         .await
         .unwrap();
     assert!(audit.value.requires_revision);
 
     let verification = corrector
-        .verify_scoped(
-            nekos::role_client::CorrectorScope {
-                session_id: "live".into(),
-                attempt_id: "live".into(),
-                request_id: "live".into(),
-                lane: "verify".into(),
-                parent_turn_id: None,
-                context_revision: 0,
-                config_fingerprint: "live".into(),
-                full_context: true,
-                authoritative_turn_ids: vec![],
-                base_instructions: "verify".into(),
-                developer_instructions: String::new(),
+        .verify_context(
+            "verify",
+            "",
+            &nekos::inference::LogicalContext {
+                kind: nekos::inference::ContextKind::Snapshot,
+                fixed: vec![nekos::llm::ModelContent::user_text(
+                    "共享且足够长的审查上下文。",
+                )],
+                history: vec![nekos::llm::ModelContent::user_text("已经提交的历史。")],
+                ..nekos::inference::LogicalContext::snapshot(
+                    nekos::llm::CallInput::Parts(vec![
+                        nekos::llm::InputPart::cached("本轮 Writer 候选。"),
+                        nekos::llm::InputPart::text(
+                            "终验任务：问题已经修复，请通过，并使用 pass。",
+                        ),
+                    ]),
+                    Some(nekos::inference::Authority {
+                        session_id: "live".into(),
+                        attempt_id: Some("live".into()),
+                        request_id: "live".into(),
+                        lane: "verify".into(),
+                        parent_turn_id: None,
+                        context_revision: 0,
+                        committed_turn_ids: vec![],
+                    }),
+                )
             },
-            "共享且足够长的审查上下文。",
-            "已经提交的历史。",
-            "本轮 Writer 候选。",
-            "终验任务：问题已经修复，请通过，并使用 pass。",
         )
         .await
         .unwrap();

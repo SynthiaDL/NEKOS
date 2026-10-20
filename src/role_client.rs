@@ -2,7 +2,7 @@
 use crate::llm::ModelContent;
 use crate::{
     Result,
-    llm::{CallInput, CallOptions, InputPart, ModelOutput, StructuredRequest},
+    llm::{CallOptions, ModelOutput, StructuredRequest},
     model_client::{GeminiClient, OpenAiClient, OpenRouterClient},
     runtime_types::{
         AuditResult, TurnDraft, VerificationResult, WriterResult, WriterResultWithOptions,
@@ -16,21 +16,6 @@ use std::{future::Future, net::IpAddr};
 pub type WriterOutput<T> = ModelOutput<T, Option<ModelContent>>;
 pub type CorrectorOutput<T> = ModelOutput<T>;
 
-#[derive(Debug, Clone)]
-pub struct CorrectorScope {
-    pub session_id: String,
-    pub attempt_id: String,
-    pub request_id: String,
-    pub lane: String,
-    pub parent_turn_id: Option<String>,
-    pub context_revision: u64,
-    pub config_fingerprint: String,
-    pub full_context: bool,
-    pub authoritative_turn_ids: Vec<String>,
-    pub base_instructions: String,
-    pub developer_instructions: String,
-}
-
 pub trait WriterClient: Send + Sync {
     fn runtime(&self) -> Option<&crate::inference::Runtime> {
         None
@@ -41,31 +26,12 @@ pub trait WriterClient: Send + Sync {
         context: &crate::inference::LogicalContext,
         options_enabled: bool,
         thinking_enabled: bool,
-    ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send {
-        async move {
-            self.write(
-                instructions,
-                &context.messages(),
-                &context.input.text(),
-                options_enabled,
-                thinking_enabled,
-            )
-            .await
-        }
-    }
+    ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send;
 
     fn model_name(&self) -> &str;
     fn backend_name(&self) -> &'static str {
         "gemini"
     }
-    fn write(
-        &self,
-        instructions: &str,
-        history: &[ModelContent],
-        input: &str,
-        options_enabled: bool,
-        thinking_enabled: bool,
-    ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send;
 }
 
 /// Business task, independent of tracing lanes and provider selection.
@@ -74,104 +40,38 @@ pub enum AuditTask {
     General,
     Continuity,
     Character,
-    Balance,
-    /// Compatibility callers that have not selected a task explicitly.
-    Generic,
 }
-impl AuditTask {
-    /// Parse only at the old public API boundary. Production components pass a task.
-    pub fn from_legacy_lane(lane: &str) -> Self {
-        let name = lane
-            .strip_prefix("audit:")
-            .and_then(|v| v.split(':').next())
-            .or_else(|| lane.strip_prefix("audit_"));
-        match name {
-            Some("continuity_reality") => Self::Continuity,
-            Some("stable_character") => Self::Character,
-            Some("balance") => Self::Balance,
-            Some(_) => Self::General,
-            None => Self::Generic,
-        }
-    }
-}
-
 pub trait CorrectorClient: Send + Sync {
     fn runtime(&self) -> Option<&crate::inference::Runtime> {
         None
     }
     fn recognize_balance(
         &self,
-        instructions: &str,
-        question: &str,
-        context: &crate::inference::LogicalContext,
+        _instructions: &str,
+        _question: &str,
+        _context: &crate::inference::LogicalContext,
     ) -> impl Future<Output = Result<CorrectorOutput<crate::balance::Recognition>>> + Send {
-        async move {
-            let output = self
-                .audit_task(AuditTask::Balance, instructions, question, context)
-                .await?;
-            let recognition = output.value.balance.clone().ok_or_else(|| {
-                crate::Error::InvalidModelOutput("balance recognition returned no labels".into())
-            })?;
-            Ok(output.map(|_| recognition))
-        }
+        std::future::ready(Err(crate::Error::InvalidModelOutput(
+            "client does not implement balance recognition".into(),
+        )))
     }
     fn audit_task(
         &self,
-        _task: AuditTask,
+        task: AuditTask,
         instructions: &str,
         question: &str,
         context: &crate::inference::LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
-        // Compatibility for existing test/application adapters.
-        self.audit_context(instructions, question, context)
-    }
-    fn audit_context(
-        &self,
-        instructions: &str,
-        question: &str,
-        context: &crate::inference::LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
-        async move {
-            let scope = legacy_scope(instructions, question, context)?;
-            let (prefix, history, shared, input) = legacy_parts(context);
-            self.audit_scoped(scope, &prefix, &history, &shared, &input)
-                .await
-        }
-    }
+    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send;
     fn verify_context(
         &self,
         instructions: &str,
         question: &str,
         context: &crate::inference::LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
-        async move {
-            let scope = legacy_scope(instructions, question, context)?;
-            let (prefix, history, shared, input) = legacy_parts(context);
-            self.verify_scoped(scope, &prefix, &history, &shared, &input)
-                .await
-        }
-    }
-
+    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send;
     fn model_name(&self) -> &str;
     fn backend_name(&self) -> &'static str {
         "openai"
     }
-    fn audit_scoped(
-        &self,
-        scope: CorrectorScope,
-        cache_prefix: &str,
-        anchored_history: &str,
-        shared_input: &str,
-        input: &str,
-    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send;
-    fn verify_scoped(
-        &self,
-        scope: CorrectorScope,
-        cache_prefix: &str,
-        anchored_history: &str,
-        shared_input: &str,
-        input: &str,
-    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send;
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -184,8 +84,6 @@ struct CorrectorAuditWireResult {
     elapsed_minutes: Option<u32>,
     #[serde(default)]
     voice_style: Option<crate::voice_monitor::Assessment>,
-    #[serde(default)]
-    balance: Option<crate::balance::Recognition>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -203,7 +101,7 @@ enum CorrectorOutcome {
     Revise,
 }
 
-use crate::inference::{Authority, Backend, ContextKind, LogicalContext, Runtime};
+use crate::inference::{Backend, LogicalContext, Runtime};
 use crate::storage::Storage;
 use std::sync::Arc;
 struct ComponentClient {
@@ -302,10 +200,6 @@ impl ComponentClient {
             format!(
                 "{question}\nException: Runtime voice classification data has its own independent speech window. Classify every supplied history entry, including entries outside the canonical turn ids above, only for voice_style; do not use them to expand the other audit checks."
             )
-        } else if task_kind == AuditTask::Balance {
-            format!(
-                "{question}\nException: Runtime speech recognition data lists its own speech blocks, including ones outside the canonical turn ids above. Label every supplied item only for balance; do not use them to expand any other check."
-            )
         } else {
             question.to_owned()
         };
@@ -331,7 +225,6 @@ impl ComponentClient {
                 review: w.content,
                 elapsed_minutes: w.elapsed_minutes,
                 voice_style: w.voice_style,
-                balance: w.balance,
             }
         } else {
             serde_json::from_value::<crate::wire_schema::AuditWire>(out.value.clone())?.into()
@@ -405,78 +298,6 @@ impl ComponentClient {
         Ok(out.map(|_| value))
     }
 }
-fn legacy_scope(instructions: &str, question: &str, c: &LogicalContext) -> Result<CorrectorScope> {
-    let a = c
-        .authority
-        .as_ref()
-        .ok_or_else(|| crate::Error::InvalidModelOutput("audit authority missing".into()))?;
-    Ok(CorrectorScope {
-        session_id: a.session_id.clone(),
-        attempt_id: a.attempt_id.clone().unwrap_or_default(),
-        request_id: a.request_id.clone(),
-        lane: a.lane.clone(),
-        parent_turn_id: a.parent_turn_id.clone(),
-        context_revision: a.context_revision,
-        config_fingerprint: crate::llm::configuration_fingerprint(&serde_json::json!([
-            instructions,
-            question,
-            c.fixed,
-            c.kind
-        ])),
-        full_context: true,
-        authoritative_turn_ids: a.committed_turn_ids.clone(),
-        base_instructions: instructions.into(),
-        developer_instructions: question.into(),
-    })
-}
-fn legacy_parts(c: &LogicalContext) -> (String, String, String, String) {
-    let text = |v: &[ModelContent]| {
-        v.iter()
-            .flat_map(|m| &m.parts)
-            .filter_map(|p| p["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    };
-    let (parts, input) = match &c.input {
-        CallInput::Text(s) => (String::new(), s.clone()),
-        CallInput::Parts(p) => {
-            let (last, rest) = p.split_last().unwrap();
-            (
-                rest.iter()
-                    .map(|p| p.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n\n"),
-                last.text.clone(),
-            )
-        }
-    };
-    (text(&c.fixed), text(&c.history), parts, input)
-}
-fn legacy_context(
-    scope: &CorrectorScope,
-    prefix: &str,
-    history: &str,
-    shared: &str,
-    input: &str,
-) -> LogicalContext {
-    LogicalContext {
-        input_binding: crate::inference::InputBinding::Whole,
-        authority: Some(Authority {
-            session_id: scope.session_id.clone(),
-            lane: scope.lane.clone(),
-            context_revision: scope.context_revision,
-            parent_turn_id: scope.parent_turn_id.clone(),
-            attempt_id: Some(scope.attempt_id.clone()),
-            request_id: scope.request_id.clone(),
-            committed_turn_ids: scope.authoritative_turn_ids.clone(),
-        }),
-        kind: ContextKind::Snapshot,
-        fixed: vec![ModelContent::user_text(prefix)],
-        history: vec![ModelContent::user_text(history)],
-        input: CallInput::Parts(vec![InputPart::cached(shared), InputPart::text(input)]),
-    }
-}
-
 /// Business wire choice, independent of which provider executes the request.
 #[derive(Debug, Clone, Copy)]
 pub enum AuditFormat {
@@ -674,24 +495,6 @@ macro_rules! writer_adapter {
             ) -> Result<WriterOutput<TurnDraft>> {
                 self.core.writer(i, c, o, t).await
             }
-            async fn write(
-                &self,
-                i: &str,
-                h: &[ModelContent],
-                input: &str,
-                o: bool,
-                t: bool,
-            ) -> Result<WriterOutput<TurnDraft>> {
-                let c = LogicalContext {
-                    input_binding: crate::inference::InputBinding::Whole,
-                    authority: None,
-                    kind: ContextKind::History,
-                    fixed: vec![],
-                    history: h.to_vec(),
-                    input: input.into(),
-                };
-                self.core.writer(i, &c, o, t).await
-            }
         }
     };
 }
@@ -724,16 +527,6 @@ macro_rules! corrector_adapter {
             ) -> Result<CorrectorOutput<AuditResult>> {
                 self.core.audit(task, i, q, c).await
             }
-            async fn audit_context(
-                &self,
-                i: &str,
-                q: &str,
-                c: &LogicalContext,
-            ) -> Result<CorrectorOutput<AuditResult>> {
-                let task =
-                    AuditTask::from_legacy_lane(c.authority.as_ref().map_or("", |a| &a.lane));
-                self.core.audit(task, i, q, c).await
-            }
             async fn verify_context(
                 &self,
                 i: &str,
@@ -741,39 +534,6 @@ macro_rules! corrector_adapter {
                 c: &LogicalContext,
             ) -> Result<CorrectorOutput<VerificationResult>> {
                 self.core.verify(i, q, c).await
-            }
-            async fn audit_scoped(
-                &self,
-                s: CorrectorScope,
-                p: &str,
-                h: &str,
-                shared: &str,
-                input: &str,
-            ) -> Result<CorrectorOutput<AuditResult>> {
-                self.core
-                    .audit(
-                        AuditTask::from_legacy_lane(&s.lane),
-                        &s.base_instructions,
-                        &s.developer_instructions,
-                        &legacy_context(&s, p, h, shared, input),
-                    )
-                    .await
-            }
-            async fn verify_scoped(
-                &self,
-                s: CorrectorScope,
-                p: &str,
-                h: &str,
-                shared: &str,
-                input: &str,
-            ) -> Result<CorrectorOutput<VerificationResult>> {
-                self.core
-                    .verify(
-                        &s.base_instructions,
-                        &s.developer_instructions,
-                        &legacy_context(&s, p, h, shared, input),
-                    )
-                    .await
             }
         }
     };

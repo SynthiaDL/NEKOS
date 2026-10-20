@@ -93,11 +93,14 @@ an explicit representation in an input, output or enum. In particular:
 
 The current v16 TOML names are decoded into `AuditTask` once by `AuditPrompt`'s
 configuration deserializer. In-memory prompt construction supplies the task
-explicitly. Names remain labels after decoding. Legacy `audit_context`,
-`audit_scoped` and `wire_schema::specialize_audit` entry points retain a single
-lane-to-task adapter for existing callers and probes; production review calls
-`audit_task` explicitly, while Balance uses `recognize_balance`. New component code
-must not add more lane/name interpretation to that compatibility path.
+explicitly. Names remain labels after decoding. All production code, test clients
+and probes call `audit_task` with an explicit task and `LogicalContext`;
+verification calls `verify_context`, and speech recognition calls
+`recognize_balance` with its own result type. `WriterClient` takes a complete
+`LogicalContext` through `write_context`. There are no split-context role methods,
+lane-to-task adapters or fallback interfaces. An implementation must handle the
+typed audit and verification contracts directly; clients without Balance support
+return an explicit unsupported-capability error.
 
 During review, treat a name-dependent branch, positional capability selection or
 re-parsing of rendered text as a missing contract to investigate. Do not replace
@@ -125,9 +128,10 @@ neutral placeholders on a disposable preview. Final assembly requires Persona,
 Interaction and Events when Drama is enabled, rejects duplicate components, and
 atomically applies the batch to a cloned planner. It does not merge arbitrary JSON
 object keys. Missing components cannot silently inherit another task's defaults.
-The old `recognition_requests` and `validate_recognition_component(name, ...)`
-methods remain compatibility facades; production uses `recognition_tasks` and the
-typed result. The schema/JSON projection and prompt-section extraction inside
+Production, tests and probes use `recognition_tasks` and `validate_recognition`
+with typed results. The replay probe decodes its CLI component choice into an enum
+at the argument boundary. No name-based request or validation compatibility
+facades remain. The schema/JSON projection and prompt-section extraction inside
 `BackgroundPlanner` remain model-boundary code, preserving v16 wire payloads and
 sampling seeds.
 
