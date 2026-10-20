@@ -1,0 +1,31 @@
+# 文档索引与维护约定
+
+仓库区分持久文档和 worklog。持久文档解释当前实现、设计约束与已采纳的证据，随代码进入 Git。`worklog/` 是被忽略的本地目录，保存 agent 的 session 笔记、短期跨 session 交接、实验输入输出、测量及临时结论，可以过时，无需定期清理。
+
+## 当前文档
+
+| 文档 | 内容 | 应随哪些变化更新 |
+| --- | --- | --- |
+| [运行时架构](runtime-architecture.md) | 五块职责、控制流归属、类型与扩展边界 | 模块依赖、workflow、组件或调用契约 |
+| [持久化](persistence.md) | 提交边界、分支读取、版本与迁移 | 文档存取、事务、分支、数据库迁移 |
+| [Drama 规划](drama-designer.md) | 识别、选角、方向、事件与创作 | 规划阶段、领域约束、抽样与 creative 生命周期 |
+| [人物表现平衡](voice-stance-balance.md) | Voice、Balance 识别及压制 | 识别类别、窗口、修订接线 |
+| [台词密度](line-density.md) | 回合提醒的作用与边界 | Writer 提醒及其注入方式 |
+| [后端](backends.md) | CLI/HTTP 协议、会话复用、失败与计量 | 传输、认证、会话策略、超时 |
+| [命令行](cli.md) | 配置装配、继续、分支、导出 | CLI 参数、命令与交互语义 |
+| [人物指南编写](authoring/characters.md) | 事实与演出层次、分类、证据 | 人物指南结构、候选及原作解释 |
+| [评估原则](authoring/evaluation.md) | 可复现实验、质量维度、结论边界 | 评估方法、采纳标准 |
+| [角色化来源证据](reference/characterization-evidence.json) | 当前候选及已采纳 facet 解释的原作摘录 | 对应候选或 facet 解释及其证据 |
+
+工具的参数和输入约束维护在 [tools/README.md](../tools/README.md)，场景数据维护在 [scenes/README.md](../scenes/README.md)。具体 prompt、目录与默认值以 [prompts.toml](../prompts.toml)、[prompts/](../prompts/) 和 [.env.example](../.env.example) 为准，避免在多份文档中维护副本。
+
+## 维护规则
+
+1. 修改接口、行为或配置时，在同一提交边界更新受影响的文档。实现与说明一起供 review；不要累计到下一次文档清理。
+2. 文档描述当前行为，并说明关键取舍和限制。已移除功能的历史过程从 Git 历史查询，不继续混在当前说明里。
+3. 实验先写到 `worklog/<日期>-<主题>/`，短期交接也放这里。不要在 `docs/` 或 `analysis/` 新建 session 报告。
+4. 采纳实验结论时，提炼决策、理由、适用条件与尚未验证的部分；需要支撑长期决策的最小证据也必须进入 Git。持久文档不能依赖某台机器上的报告才能读懂。
+5. 可复用的测试和工具 fixture 仍放各自目录。原作证据可以持久保存；完整模型响应、重复 prompt 快照和逐次测量留在 worklog。
+6. 只有本地文件不需要迁移保证。worklog 无清理义务，也不作为产品规范；缺失 worklog 不应影响构建、测试或理解当前设计。
+
+本次整理前的 `analysis/` 及旧 `docs/`、`specs/` 原文已保留到本地 worklog。它们不属于当前设计入口。

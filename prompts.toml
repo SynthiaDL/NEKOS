@@ -93,7 +93,7 @@ enabled = true
 window = 8
 rejection_step = 0.25
 
-# Shared-category suppression and relation-stance supplements (docs/voice-stance-balance.md).
+# Shared-category suppression and relation recognition (docs/voice-stance-balance.md).
 # Limits, steps and caps are placeholders to calibrate on replayed sessions.
 [corrector.balance]
 enabled = true

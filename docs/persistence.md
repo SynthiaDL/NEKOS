@@ -1,0 +1,31 @@
+# 持久化与分支边界
+
+[contracts/persistence.rs](../src/contracts/persistence.rs) 定义 `Boundary`、`Document`、`CommitBatch`、`CommitReceipt` 和 `CommitStore`。存储实现见 [storage/](../src/storage/)，领域编码见 [repository/](../src/repository/)。
+
+## 文档与原子提交
+
+存储接受带 kind 和显式 schema version 的不透明文档，不解释世界、Drama 或 Balance。Repository 定义 `nekos.world`、`nekos.narrative` 和 `nekos.response.writer` 等业务文档及其解码校验。新部件可增加文档，不要求存储理解其结果类型。
+
+一个批次原子保存所有文档，检查预期 head 和 context revision，推进分支并完成 attempt。相同请求重复提交返回原收据，不能替换原文档。失败不保存半批世界状态。诊断、准备结果、物理会话状态和可重算派生缓存有各自用途，不等同于已提交剧情。
+
+## 读取必须固定边界
+
+读取使用 `Boundary { session_id, head, context_revision }`，不能仅按 session 和文档名取“最新值”。例如父分支在 A 后分成 B 与 C：固定在 B 的读取只能看到 A→B 上的文档，不能读到 C 的更新，父分支后续的 D 也不能渗入旧边界。
+
+文档允许稀疏更新：当前提交没写某文档时，沿所选 parent 链继承；tombstone 明确停止继承。空分支的初始文档在 fork 时复制。正文历史也按选定 head 的 parent 链读取，包含分支之前的共同历史。业务上下文变更由 context revision 参与冲突检查，不能在生成中途换成新配置上下文继续提交。
+
+Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承其他分支后来的状态。增加文档的部件也必须遵守同一读取及提交约束。
+
+## 版本与迁移
+
+世界与配置仅支持 v16；v15 及更早世界会明确拒绝，不推断补全也不重写为新版本。已知 v16 旧形状的加载规范化集中在 [world/migrate.rs](../src/domain/world/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
+
+SQLite 布局迁移是另一个边界，见 [storage/migrations.rs](../src/storage/migrations.rs)。迁移在启动时执行并记录具名 marker，失败事务回滚；普通读写不检查旧布局，也不向旧业务表镜像写入。
+
+- `component-documents-v1` 将已有数据导入 `initial_documents`、`commit_documents`，保留其版本。旧业务表仍是历史数据；导入不代表旧世界版本变为受支持。
+- `canonical-scene-layout-v1` 备份并重建场景布局，检查外键并原子记录 marker。日常导入只有当前布局一种写法。
+- `narrative-newlines-and-history-v1` 转换旧正文中的字面换行转义，备份受影响原文及原生 Writer 响应，并使相关历史/缓存失效。合法字面反斜杠也可能受影响，因此备份是恢复依据；marker 防止再次启动重复转换。不会在远端删除 provider 会话或缓存。
+
+原生响应与终稿不一致时不能恢复进活跃 Writer 历史；缺失原生响应时可以由已提交正文构建历史。若需恢复旧文本，应先停止 runtime 并备份数据库，再在事务中恢复选定 narrative 文档、使相应原生响应及派生/会话缓存失效，保留迁移 marker。具体表结构和迁移行为以源码与迁移测试为准。
+
+验证入口：[document_migration](../tests/document_migration.rs)、[history_migration](../tests/history_migration.rs)、[runtime commit](../tests/runtime/commit.rs)、[runtime history](../tests/runtime/history.rs)。

@@ -39,6 +39,16 @@ They retain distinct datasets and schedules: ordered-session backend comparisons
 versus three rounds across all audit lanes on one frozen candidate. These measure
 isolated calls; they do not execute workflow revision/retry/commit decisions.
 
+## Artifact lifetime
+
+Write experiment directories and output files under local `worklog/`, for example
+`worklog/2026-10-20-persona/`. This directory is ignored by Git; raw responses,
+measurements, prompt variants and temporary conclusions need no ongoing upkeep.
+Reusable regression fixtures belong in the test/tool fixture locations. When a
+result changes the maintained design, distill the decision and necessary evidence
+into the relevant [documentation](../docs/README.md) in the same change. Maintained
+documents must not require a local experiment directory to be understandable.
+
 ## Artifacts and variants
 
 Current business replay requires v16 world snapshots and the current typed response
