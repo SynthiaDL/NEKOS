@@ -41,9 +41,6 @@ impl Default for DesignerConfig {
 #[serde(deny_unknown_fields)]
 pub struct Citation {
     pub turn: usize,
-    #[serde(default, skip_serializing)]
-    #[schemars(skip)]
-    pub quote: String,
 }
 impl Citation {
     pub fn validate(&self, committed: &[(usize, String)]) -> Result<()> {
@@ -234,7 +231,6 @@ pub struct Hook {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct CreativeState {
-    #[serde(default)]
     pub proposal_rejections: Vec<crate::proposal_feedback::RejectionRecord>,
     pub events: Vec<ActualEvent>,
     pub hooks: Vec<Hook>,

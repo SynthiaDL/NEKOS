@@ -265,7 +265,6 @@ fn old_selection_and_mixed_direction_lifetime() {
             created_at: "2026-01-01T00:00:00Z".into(),
             status: Status::Pending,
             evidence: vec![],
-            established_interaction: String::new(),
             reason: String::new(),
         },
         topology_allocation: false,
@@ -277,7 +276,9 @@ fn old_selection_and_mixed_direction_lifetime() {
     let ss = &state.directions[0].episode.selections;
     assert!(ss[0].characterization.is_none());
     assert!(ss[1].characterization.is_some());
-    let brief = state.writer_brief(2).to_string();
+    let brief = serde_json::to_value(state.writer_projection(2))
+        .unwrap()
+        .to_string();
     assert!(brief.contains("想相伴"));
     assert!(!brief.contains("想逗妹妹"));
     assert!(!brief.contains("prerequisite"));
@@ -325,16 +326,18 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     let assessment:nekos::drama::InterventionAssessment=serde_json::from_value(json!({"metrics":null,"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"topology_turns":[],"required_actors":[],"characterizations":cfg.characterizations.candidates.iter().map(|c|c.id.clone()).collect::<Vec<_>>()})).unwrap();
     let mut ordinary = InterventionState::default();
     ordinary
-        .advance(
-            &cfg,
+        .advance_with(
+            nekos::drama::AdvanceCtx {
+                config: &cfg,
+                characters: &chars,
+                player: "嘉祥",
+                seed: "ordinary",
+                turn: 1,
+                at: "2026-01-01T00:00:00Z",
+                minutes: 0.0,
+                window_turns: &[],
+            },
             &assessment,
-            &chars,
-            "嘉祥",
-            "ordinary",
-            1,
-            "2026-01-01T00:00:00Z",
-            0.0,
-            &[],
         )
         .unwrap();
     let d = &ordinary.directions[0];
@@ -350,16 +353,18 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     off.characterizations.enabled = false;
     let mut ordinary_off = InterventionState::default();
     ordinary_off
-        .advance(
-            &off,
+        .advance_with(
+            nekos::drama::AdvanceCtx {
+                config: &off,
+                characters: &chars,
+                player: "嘉祥",
+                seed: "ordinary",
+                turn: 1,
+                at: "2026-01-01T00:00:00Z",
+                minutes: 0.0,
+                window_turns: &[],
+            },
             &assessment,
-            &chars,
-            "嘉祥",
-            "ordinary",
-            1,
-            "2026-01-01T00:00:00Z",
-            0.0,
-            &[],
         )
         .unwrap();
     let mut with = baseline.directions[0].clone();
@@ -378,7 +383,6 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
                     participants: vec!["红豆".into()],
                     initiators: vec!["红豆".into()],
                     matter: "红豆独自评论点心".into(),
-                    duration: None,
                     shortest: None,
                     longest: None,
                     duration_basis: None,
@@ -388,16 +392,18 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
             .collect();
         state.topology.through = 2;
         state
-            .advance(
-                &cfg,
+            .advance_with(
+                nekos::drama::AdvanceCtx {
+                    config: &cfg,
+                    characters: &chars,
+                    player: "嘉祥",
+                    seed: &n.to_string(),
+                    turn: 3,
+                    at: "2026-01-01T00:00:00Z",
+                    minutes: 0.0,
+                    window_turns: &[],
+                },
                 &assessment,
-                &chars,
-                "嘉祥",
-                &n.to_string(),
-                3,
-                "2026-01-01T00:00:00Z",
-                0.0,
-                &[],
             )
             .unwrap();
         if let Some(d) = state.directions.iter().find(|d| d.topology_allocation) {
@@ -420,7 +426,6 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
             created_at: "2026-01-01T00:00:00Z".into(),
             status: Status::Pending,
             evidence: vec![],
-            established_interaction: String::new(),
             reason: String::new(),
         },
         topology_allocation: false,

@@ -13,10 +13,7 @@ fn fixture() -> InterventionState {
         unresolved: vec![],
         player_dependency: None,
         status: EventStatus::Completed,
-        evidence: vec![Citation {
-            turn: 1,
-            quote: "你当时可没这么说".into(),
-        }],
+        evidence: vec![Citation { turn: 1 }],
     });
     s.creative.hooks.push(Hook {
         id: "approval".into(),
@@ -30,10 +27,7 @@ fn fixture() -> InterventionState {
             invalidating_conditions: vec![],
         },
         status: HookStatus::Ready,
-        evidence: vec![Citation {
-            turn: 2,
-            quote: "试吃通过".into(),
-        }],
+        evidence: vec![Citation { turn: 2 }],
         ready_since: Some(3),
         created_turn: 2,
         reason: "记录已见".into(),
@@ -146,7 +140,7 @@ fn setup_rejection_does_not_cancel_parent_event_and_is_hidden_from_writer() {
     apply(&mut s, &records);
     assert_eq!(s.creative.events.len(), 1);
     assert!(
-        s.writer_brief(2)["optional_setups"]
+        serde_json::to_value(s.writer_projection(2)).unwrap()["optional_setups"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -204,7 +198,6 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
                 created_at: "2026-09-03T12:00:00+09:00".into(),
                 status: Status::Pending,
                 evidence: vec![],
-                established_interaction: String::new(),
                 reason: String::new(),
             },
         });

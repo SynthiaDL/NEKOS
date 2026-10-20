@@ -1,3 +1,4 @@
+use nekos::repository::Repository;
 use nekos::{
     role_client::ClaudeCodeClient,
     role_client::{AuditTask, CorrectorClient},
@@ -39,7 +40,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::Logica
 async fn fixture() -> (tempfile::TempDir, Storage, String) {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("db.sqlite")).await.unwrap();
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-01-01T00:00:00Z", "", "player")
         .await
         .unwrap();

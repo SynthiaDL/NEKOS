@@ -14,17 +14,6 @@ impl InterventionState {
         self.directions.iter()
     }
 
-    /// Fold two-slot snapshots into the direction list.
-    pub fn normalize_legacy(&mut self) {
-        let legacy: Vec<_> = [self.legacy_main.take(), self.legacy_parallel.take()]
-            .into_iter()
-            .flatten()
-            .collect();
-        if !legacy.is_empty() {
-            self.directions.splice(0..0, legacy);
-        }
-    }
-
     /// Each NPC's live direction membership: selection actor or required counterpart.
     pub fn occupancy(&self, player: &str) -> BTreeMap<String, String> {
         let mut occupied = BTreeMap::new();
@@ -137,7 +126,6 @@ impl InterventionState {
     /// Single-beat emphasis expires after its committed Writer beat, even if unused.
     /// This never closes an actual event or invents a completion fact.
     pub fn expire_single_beat(&mut self, turn: usize) {
-        self.normalize_legacy();
         for mut direction in std::mem::take(&mut self.directions) {
             if direction.episode.created_turn < turn
                 && direction
@@ -270,9 +258,6 @@ impl Episode {
         }
         e.status = r.status.clone();
         e.evidence = evidence;
-        e.established_interaction
-            .clone_from(&r.established_interaction);
-        e.reason.clone_from(&r.reason);
         Ok(())
     }
 }
@@ -294,7 +279,7 @@ impl InterventionState {
                     Status::Paused => ExitKind::Paused,
                     _ => ExitKind::Interrupted,
                 };
-                self.retire(d, exit, turn, &review.reason);
+                self.retire(d, exit, turn, "direction lifecycle review");
             } else {
                 self.directions.push(d);
             }

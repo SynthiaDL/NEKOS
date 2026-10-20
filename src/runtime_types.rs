@@ -1,6 +1,5 @@
 pub use crate::contracts::{
     Usage,
-    legacy::{CorrectorThread, WriterCache},
     persistence::{ArchivedTurn, GenerationAttempt, GenerationStage, Scene, Session},
 };
 /// Text following a named speaker at the start of a dialogue line.

@@ -1,5 +1,5 @@
 //! Print the drama directions each committed turn handed to the Writer, using production
-//! `writer_brief`. Reads JSON lines `{"key":..,"turn":<turn_sequence>,"world":<WorldState>}` on
+//! `writer_projection`. Reads JSON lines `{"key":..,"turn":<turn_sequence>,"world":<WorldState>}` on
 //! stdin; writes `{"key":..,"directions":[{"actor","facet","new"}]}` lines. No gameplay access.
 use nekos::world::WorldState;
 use std::io::BufRead;
@@ -7,10 +7,13 @@ use std::io::BufRead;
 fn main() {
     for line in std::io::stdin().lock().lines() {
         let row: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
-        let world: Result<WorldState, _> = serde_json::from_value(row["world"].clone());
+        let world: Result<WorldState, _> = WorldState::decode(&row["world"].to_string());
         let directions = match world.ok().and_then(|w| w.drama) {
             Some(drama) => {
-                let brief = drama.writer_brief(row["turn"].as_u64().unwrap() as usize);
+                let brief = serde_json::to_value(
+                    drama.writer_projection(row["turn"].as_u64().unwrap() as usize),
+                )
+                .unwrap();
                 brief["directions_by_actor"]
                     .as_array()
                     .cloned()

@@ -3,8 +3,7 @@
 //!
 //! Every committed speech block is recognized once and its labels are cached per turn. All
 //! suppression decisions read stored labels and deterministic seeds only, using recent
-//! per-speaker and all-speaker category frequency. Legacy supplement helpers and catalog
-//! fields remain for compatibility and historical probes, not the live review pipeline.
+//! per-speaker and all-speaker category frequency. Relations are recognition labels only.
 use crate::{Error, Result};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use schemars::JsonSchema;
@@ -66,10 +65,6 @@ pub struct Catalog {
     pub recognition: String,
     pub categories: Vec<Category>,
     pub relations: Vec<Relation>,
-    /// Gate question; `{actor}`, `{target}` and `{stance}` are filled per relation.
-    pub gate: String,
-    /// Sign block appended to the Writer input; `{signs}` receives the JSON list.
-    pub sign: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -101,10 +96,6 @@ pub struct Relation {
     pub actor: String,
     pub target: String,
     pub definition: String,
-    pub stance: String,
-    pub min_absent: usize,
-    pub supplement_step: f64,
-    pub cap: f64,
 }
 
 impl Config {
@@ -163,11 +154,8 @@ impl Config {
             || speakers.len() != c.speakers.len()
             || c.aliases.values().any(|v| !speakers.contains(v))
             || c.recognition.trim().is_empty()
-            || !c.sign.contains("{signs}")
         {
-            return bad(
-                "needs distinct speakers, aliases onto them, recognition text and a {signs} placeholder",
-            );
+            return bad("needs distinct speakers, aliases onto them, recognition text");
         }
         let mut ids = BTreeSet::new();
         for category in &c.categories {
@@ -184,13 +172,8 @@ impl Config {
                 || !speakers.contains(&relation.target)
                 || relation.actor == relation.target
                 || relation.definition.trim().is_empty()
-                || relation.stance.trim().is_empty()
-                || !(0.0..=1.0).contains(&relation.supplement_step)
-                || !(0.0..=1.0).contains(&relation.cap)
             {
-                return bad(
-                    "relations need unique ids, two different listed speakers, definition, stance and step/cap in [0,1]",
-                );
+                return bad("relations need unique ids, two different listed speakers, definition");
             }
         }
         Ok(())
@@ -308,20 +291,6 @@ impl Catalog {
             );
         }
         text
-    }
-
-    pub fn gate_question(&self, relation: &Relation) -> String {
-        self.gate
-            .replace("{actor}", &relation.actor)
-            .replace("{target}", &relation.target)
-            .replace("{stance}", &relation.stance)
-    }
-
-    pub fn sign(&self, relation: &Relation) -> String {
-        let signs = serde_json::json!([{
-            "actor": relation.actor, "counterpart": relation.target, "stance": relation.stance
-        }]);
-        self.sign.replace("{signs}", &signs.to_string())
     }
 }
 
@@ -471,19 +440,6 @@ pub struct Suppression {
     pub evidence: Vec<String>,
 }
 
-/// A listed relation's absence and draw for this boundary.
-#[derive(Debug, Clone, Serialize)]
-pub struct Draw {
-    pub relation: String,
-    pub actor: String,
-    pub target: String,
-    pub absent: usize,
-    pub probability: f64,
-    pub roll: f64,
-    pub drawn: bool,
-    pub skipped: Option<&'static str>,
-}
-
 impl Config {
     /// `history` is oldest first, one entry per labeled committed turn of the horizon.
     pub fn suppress(
@@ -589,67 +545,6 @@ impl Config {
         }
         (!text.is_empty()).then_some(text)
     }
-
-    /// Absence-based draw of at most one relation sign. `directed` actors already received a
-    /// new drama direction this turn and get no sign.
-    pub fn draw(
-        &self,
-        history: &[Vec<Label>],
-        player: &str,
-        directed: &BTreeSet<String>,
-        boundary: &str,
-    ) -> (Vec<Draw>, Option<&Relation>) {
-        let player = self.catalog.speaker(player).unwrap_or(player);
-        let mut draws = Vec::new();
-        let mut chosen = None;
-        for relation in &self.catalog.relations {
-            let mut absent = 0;
-            for turn in history.iter().rev() {
-                if turn
-                    .iter()
-                    .any(|l| l.speaker == relation.actor && l.relations.contains(&relation.id))
-                {
-                    break;
-                }
-                if turn.iter().any(|l| l.speaker == relation.actor)
-                    && turn.iter().any(|l| l.speaker == relation.target)
-                {
-                    absent += 1;
-                }
-            }
-            let probability = if absent < relation.min_absent {
-                0.0
-            } else {
-                (count_f64(absent - relation.min_absent + 1) * relation.supplement_step)
-                    .min(relation.cap)
-            };
-            let skipped = if relation.actor == player || relation.target == player {
-                Some("player plays a party of this relation")
-            } else if directed.contains(&relation.actor) {
-                Some("actor received a new drama direction this turn")
-            } else if chosen.is_some() {
-                Some("one sign per turn")
-            } else {
-                None
-            };
-            let roll = roll(boundary, &relation.actor, &relation.id);
-            let hit = skipped.is_none() && roll < probability;
-            if hit {
-                chosen = Some(relation);
-            }
-            draws.push(Draw {
-                relation: relation.id.clone(),
-                actor: relation.actor.clone(),
-                target: relation.target.clone(),
-                absent,
-                probability,
-                roll,
-                drawn: hit,
-                skipped,
-            });
-        }
-        (draws, chosen)
-    }
 }
 
 #[cfg(test)]
@@ -686,9 +581,6 @@ mod tests {
                 .recognition_question()
                 .contains("vanilla_chocola_fond（香草 → 巧克力）")
         );
-        let fond = &c.catalog.relations[0];
-        assert!(c.catalog.gate_question(fond).contains("香草对巧克力"));
-        assert!(c.catalog.sign(fond).contains("\"actor\":\"香草\""));
     }
 
     #[test]
@@ -827,37 +719,5 @@ mod tests {
         assert_eq!(d.len(), 1);
         assert!(d[0].requires_revision && d[0].probability == 1.0);
         assert!(c.repair(&d).unwrap().contains("香草揭巧克力的短"));
-    }
-
-    #[test]
-    fn relation_draw_counts_only_shared_turns_since_the_last_expression() {
-        let c = config();
-        let none = BTreeSet::new();
-        let shared = || vec![label(0, "香草", &[], &[]), label(1, "巧克力", &[], &[])];
-        let alone = || vec![label(0, "香草", &[], &[])];
-        let fond = || {
-            vec![
-                label(0, "香草", &[], &["vanilla_chocola_fond"]),
-                label(1, "巧克力", &[], &[]),
-            ]
-        };
-        let mut history = vec![shared(), fond(), shared(), alone(), shared()];
-        let (draws, _) = c.draw(&history, "嘉祥", &none, "b");
-        assert_eq!((draws[0].absent, draws[0].probability), (2, 0.0));
-        history.push(shared());
-        let (draws, _) = c.draw(&history, "嘉祥", &none, "b");
-        assert_eq!((draws[0].absent, draws[0].probability), (3, 0.35));
-        history.extend([shared(), shared(), shared()]);
-        let (draws, chosen) = c.draw(&history, "嘉祥", &none, "b");
-        assert_eq!((draws[0].absent, draws[0].probability), (6, 0.6));
-        assert_eq!(chosen.is_some(), draws[0].roll < 0.6);
-        let (draws, chosen) = c.draw(&history, "香草", &none, "b");
-        assert!(chosen.is_none() && draws[0].skipped.is_some());
-        let directed = BTreeSet::from(["香草".to_owned()]);
-        assert!(c.draw(&history, "嘉祥", &directed, "b").1.is_none());
-        let hits = (0..400)
-            .filter(|i| c.draw(&history, "嘉祥", &none, &i.to_string()).1.is_some())
-            .count();
-        assert!((190..290).contains(&hits), "{hits}");
     }
 }

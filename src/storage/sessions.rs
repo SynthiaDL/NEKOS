@@ -1,7 +1,6 @@
 //! Scene imports, session configuration and atomic branch creation.
 use super::Storage;
 use super::documents::{validate_documents, write_documents};
-use super::migrations::table_has_column;
 use crate::Error;
 use crate::Result;
 use crate::contracts::persistence::{Document, SceneRecord};
@@ -55,41 +54,19 @@ impl Storage {
             id: scene.id.clone(),
             title: scene.title.clone(),
         };
-        let has_legacy_time_columns = self
-            .connection
-            .call(|db| {
-                Ok(table_has_column(db, "scenes", "initial_time")?
-                    && table_has_column(db, "scenes", "end_time")?)
-            })
-            .await?;
         self.connection
             .call(move |db| {
-                if has_legacy_time_columns {
-                    db.execute(
-                        "INSERT INTO scenes
-                         (id, title, character_canon, initial_time, end_time, in_world_time, context)
-                         VALUES (?1, ?2, ?3, ?4, ?4, ?4, ?5)",
-                        rusqlite::params![
-                            scene.id,
-                            scene.title,
-                            scene.character_canon,
-                            scene.current_time,
-                            scene.context
-                        ],
-                    )?;
-                } else {
-                    db.execute(
-                        "INSERT INTO scenes(id, title, character_canon, in_world_time, context)
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                        rusqlite::params![
-                            scene.id,
-                            scene.title,
-                            scene.character_canon,
-                            scene.current_time,
-                            scene.context
-                        ],
-                    )?;
-                }
+                db.execute(
+                    "INSERT INTO scenes(id, title, character_canon, in_world_time, context)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    rusqlite::params![
+                        scene.id,
+                        scene.title,
+                        scene.character_canon,
+                        scene.current_time,
+                        scene.context
+                    ],
+                )?;
                 Ok(())
             })
             .await?;

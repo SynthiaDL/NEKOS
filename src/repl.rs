@@ -1,3 +1,4 @@
+use nekos::repository::Repository;
 use std::{
     collections::HashSet,
     io::{self, IsTerminal, Write},
@@ -8,9 +9,7 @@ use nekos::{
     Error, Result,
     orchestrator::Orchestrator,
     role_client::{CorrectorClient, WriterClient},
-    runtime_types::{
-        AuditResult, GenerationStage, TurnDraft, Usage, VerificationResult, WriterCache,
-    },
+    runtime_types::{AuditResult, GenerationStage, TurnDraft, Usage, VerificationResult},
     scene_file::SceneFile,
 };
 use rustyline::{DefaultEditor, error::ReadlineError};
@@ -156,6 +155,15 @@ pub async fn run<W: WriterClient, C: CorrectorClient>(
     Ok(())
 }
 
+/// Decode historical stage logs only; active caches use the inference contract.
+#[derive(serde::Deserialize)]
+struct HistoricalCacheDiagnostic {
+    cache_name: String,
+    cached_tokens: u64,
+    expires_at: String,
+    anchor_turn_id: Option<String>,
+}
+
 fn read_line(editor: &mut Option<DefaultEditor>, current: Option<&str>) -> Result<Option<String>> {
     let prompt = format!("{}> ", current.map_or("no-session", short_id));
     if let Some(editor) = editor {
@@ -212,7 +220,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                     .storage()
                     .get_session(self.current_session_id()?)
                     .await?;
-                let state = self.runtime.storage().world_state(&session).await?;
+                let state = self.runtime.repository().world_state(&session).await?;
                 println!("World state:\n{}", serde_json::to_string_pretty(&state)?);
             }
             Command::DebugDrama(view) => {
@@ -221,8 +229,8 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                     .storage()
                     .get_session(self.current_session_id()?)
                     .await?;
-                let state = self.runtime.storage().world_state(&session).await?;
-                let context = self.runtime.storage().load_context(&session.id).await?;
+                let state = self.runtime.repository().world_state(&session).await?;
+                let context = self.runtime.repository().load_context(&session.id).await?;
                 let turn = context
                     .transcript
                     .last()
@@ -265,7 +273,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             let initial_time = now_world_time()?;
             let session = self
                 .runtime
-                .storage()
+                .repository()
                 .create_session(
                     &initial_time,
                     self.initial_canon,
@@ -288,7 +296,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
     ) -> Result<Option<nekos::runtime_types::Session>> {
         let session = match self
             .runtime
-            .storage()
+            .repository()
             .create_session_from_scene(scene_id, self.configured_player_character)
             .await
         {
@@ -299,10 +307,10 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                     eprintln!("Use :scene list to inspect available files, or :scene load <path>.");
                     return Ok(None);
                 };
-                let imported = self.runtime.storage().import_scene(scene).await?;
+                let imported = self.runtime.repository().import_scene(scene).await?;
                 println!("Imported scene {} from {}", imported.id, path.display());
                 self.runtime
-                    .storage()
+                    .repository()
                     .create_session_from_scene(scene_id, self.configured_player_character)
                     .await?
             }
@@ -310,7 +318,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
         };
         let current_time = self
             .runtime
-            .storage()
+            .repository()
             .load_context(&session.id)
             .await?
             .current_time;
@@ -324,7 +332,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
     async fn load_scene(&self, path: &Path) -> Result<()> {
         let scene = self
             .runtime
-            .storage()
+            .repository()
             .import_scene(SceneFile::load(path)?)
             .await?;
         println!("Loaded scene {} ({})", scene.id, scene.title);
@@ -369,7 +377,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
         for session in self.runtime.storage().list_sessions().await? {
             let current_time = self
                 .runtime
-                .storage()
+                .repository()
                 .load_context(&session.id)
                 .await?
                 .current_time;
@@ -391,7 +399,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
     async fn load_session(&mut self, id: &str) -> Result<()> {
         let session = self.runtime.storage().get_session(id).await?;
         if self.runtime.planner_enabled() {
-            self.runtime.storage().world_state(&session).await?;
+            self.runtime.repository().world_state(&session).await?;
         }
         self.current = Some(session.id);
         println!("Loaded session {id}");
@@ -427,7 +435,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
     async fn fork(&mut self, turn: &str) -> Result<()> {
         let session = if self.runtime.planner_enabled() {
             self.runtime
-                .storage()
+                .repository()
                 .fork_before_with_world(self.current_session_id()?, turn)
                 .await?
         } else {
@@ -482,7 +490,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
     async fn debug_history(&self) -> Result<()> {
         for entry in self
             .runtime
-            .storage()
+            .repository()
             .transcript(self.current_session_id()?)
             .await?
         {
@@ -632,7 +640,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
 
     async fn context(&self) -> Result<nekos::runtime_types::ContextDraft> {
         self.runtime
-            .storage()
+            .repository()
             .load_context(self.current_session_id()?)
             .await
     }
@@ -643,7 +651,7 @@ async fn export_session(
     session_id: &str,
     path: &Path,
 ) -> Result<usize> {
-    let transcript = storage.transcript(session_id).await?;
+    let transcript = Repository::new(storage).transcript(session_id).await?;
     let mut markdown = Vec::new();
     writeln!(markdown, "# NEKOS session {session_id}\n")?;
     writeln!(markdown, "Turns: {}\n", transcript.len())?;
@@ -771,7 +779,7 @@ fn print_stage_detail(stage: &GenerationStage) {
             return;
         }
     } else if (stage.stage == "cache_create" || stage.stage == "cache_renew")
-        && let Ok(cache) = serde_json::from_str::<WriterCache>(&stage.output)
+        && let Ok(cache) = serde_json::from_str::<HistoricalCacheDiagnostic>(&stage.output)
     {
         println!(
             "cache: {} tokens={} expires={} anchor={}",
@@ -788,6 +796,7 @@ fn print_stage_detail(stage: &GenerationStage) {
 #[cfg(test)]
 mod tests {
     use super::{Command, export_session, find_scene_file, scene_files};
+    use nekos::repository::Repository;
     use nekos::{runtime_types::Usage, scene_file::SceneFile};
     use std::{collections::HashSet, path::Path};
 
@@ -856,11 +865,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("game.sqlite3");
         let storage = Storage::open(&database).await.unwrap();
-        let parent = storage
+        let parent = Repository::new(&storage)
             .create_session("2026-10-01T09:00:00Z", "canon", "嘉祥")
             .await
             .unwrap();
-        let branch = storage
+        let branch = Repository::new(&storage)
             .create_session("2026-10-01T09:00:00Z", "canon", "嘉祥")
             .await
             .unwrap();
@@ -929,7 +938,7 @@ mod tests {
         assert!(export_session(&storage, &branch.id, &output).await.is_err());
         assert_eq!(std::fs::read_to_string(&output).unwrap(), text);
 
-        let empty = storage
+        let empty = Repository::new(&storage)
             .create_session("2026-10-01T09:00:00Z", "canon", "嘉祥")
             .await
             .unwrap();

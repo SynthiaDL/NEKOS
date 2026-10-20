@@ -459,7 +459,6 @@ impl InterventionState {
                     created_at: at.into(),
                     status: Status::Pending,
                     evidence: vec![],
-                    established_interaction: String::new(),
                     reason: "mandatory topology adjustment".into(),
                 },
                 topology_allocation: true,

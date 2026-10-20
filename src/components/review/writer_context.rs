@@ -1,4 +1,5 @@
 //! Rebuild the component-selected committed Writer history.
+use crate::repository::Repository;
 use crate::{
     Result, llm::ModelContent, role_client::WriterClient, runtime_types::ContextDraft,
     storage::Storage,
@@ -21,8 +22,7 @@ impl<W: WriterClient> WriterContext<'_, W> {
                 .saturating_mul(2),
         );
         let selected = &context.transcript[after..];
-        let mut responses = self
-            .storage
+        let mut responses = Repository::new(self.storage)
             .writer_responses(
                 selected.iter().map(|entry| entry.turn.id.clone()).collect(),
                 self.writer.model_name(),

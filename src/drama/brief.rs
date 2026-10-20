@@ -7,7 +7,7 @@ use crate::drama_events::{ActualEvent, EventStatus, Hook, HookStatus, Opening};
 use crate::drama_topology::Adjustment;
 
 #[derive(Serialize)]
-pub(crate) struct FacetBrief<'a> {
+pub struct FacetBrief<'a> {
     id: &'a str,
     characters: &'a [String],
     description: &'a str,
@@ -29,7 +29,7 @@ impl<'a> From<&'a Facet> for FacetBrief<'a> {
     }
 }
 #[derive(Serialize)]
-pub(crate) struct SelectionBrief<'a> {
+pub struct SelectionBrief<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     characterization: Option<&'a crate::characterization::Chosen>,
     actor: &'a str,
@@ -39,7 +39,7 @@ pub(crate) struct SelectionBrief<'a> {
     stays_in: Option<&'a str>,
 }
 #[derive(Serialize)]
-pub(crate) struct EpisodeBrief<'a> {
+pub struct EpisodeBrief<'a> {
     id: &'a str,
     selections: Vec<SelectionBrief<'a>>,
     created_turn: usize,
@@ -49,13 +49,13 @@ pub(crate) struct EpisodeBrief<'a> {
     reason: &'a str,
 }
 #[derive(Serialize)]
-pub(crate) struct DirectionBrief<'a> {
+pub struct DirectionBrief<'a> {
     episode: EpisodeBrief<'a>,
     topology_allocation: bool,
     pub(crate) opening: Option<&'a Opening>,
 }
 impl Direction {
-    pub(crate) fn projection(&self) -> DirectionBrief<'_> {
+    pub fn projection(&self) -> DirectionBrief<'_> {
         let e = &self.episode;
         DirectionBrief {
             episode: EpisodeBrief {
@@ -83,14 +83,10 @@ impl Direction {
                 .flatten(),
         }
     }
-    /// JSON compatibility facade; internal consumers use the typed projection.
-    pub fn brief(&self) -> serde_json::Value {
-        serde_json::json!(self.projection())
-    }
 }
 
 #[derive(Serialize)]
-pub(crate) struct ActorDirection<'a> {
+pub struct ActorDirection<'a> {
     actor: &'a str,
     episode_id: &'a str,
     new: bool,
@@ -101,17 +97,17 @@ pub(crate) struct ActorDirection<'a> {
     opening: Option<&'a Opening>,
 }
 #[derive(Serialize)]
-pub(crate) struct SuspendedDirection<'a> {
+pub struct SuspendedDirection<'a> {
     episode_id: &'a str,
     reason: &'static str,
 }
 #[derive(Serialize)]
-pub(crate) struct ReplacedActor<'a> {
+pub struct ReplacedActor<'a> {
     actor: &'a str,
     reason: &'static str,
 }
 #[derive(Serialize)]
-pub(crate) struct WriterBrief<'a> {
+pub struct WriterBrief<'a> {
     directions_by_actor: Vec<ActorDirection<'a>>,
     actual_events: Vec<&'a ActualEvent>,
     paused_events: Vec<&'a ActualEvent>,
@@ -146,7 +142,7 @@ impl InterventionState {
                     })
                 }))
     }
-    pub(crate) fn writer_projection(&self, turn: usize) -> WriterBrief<'_> {
+    pub fn writer_projection(&self, turn: usize) -> WriterBrief<'_> {
         WriterBrief {
             directions_by_actor: self.directions().filter(|d| !self.suspended(d, turn)).flat_map(|d| {
                 d.episode.selections.iter().map(move |s| {
@@ -168,10 +164,6 @@ impl InterventionState {
             activity_coupling: self.activity_coupling.as_ref(), proposal_rejections: crate::proposal_feedback::feedback_input(&self.creative.proposal_rejections),
             contract: CONTRACT,
         }
-    }
-    /// JSON compatibility facade; internal consumers use the typed projection.
-    pub fn writer_brief(&self, turn: usize) -> serde_json::Value {
-        serde_json::json!(self.writer_projection(turn))
     }
 }
 

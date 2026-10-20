@@ -573,7 +573,7 @@ impl BackgroundPlanner {
         })).collect();
         let state_view = self.state.drama.as_ref().map(|s| {
             serde_json::json!({
-                "directions":s.directions.iter().map(crate::drama::Direction::brief).collect::<Vec<_>>(),
+                "directions":s.directions.iter().map(crate::drama::Direction::projection).collect::<Vec<_>>(),
                 "protected_actors":s.protected_actors,"topology":s.topology,
                 "creative": {
                     "events":s.creative.events.iter().filter(|event| event.status.is_open()).collect::<Vec<_>>(),
@@ -785,26 +785,7 @@ impl BackgroundPlanner {
                         event.source_direction.as_deref() == Some(review.episode_id.as_str())
                     })
                     .collect();
-                let outstanding: Vec<_> = related
-                    .iter()
-                    .flat_map(|event| &event.unresolved)
-                    .cloned()
-                    .collect();
                 validate_direction_events(&review.status, &related)?;
-                review.established_interaction = if matches!(
-                    review.status,
-                    crate::drama::Status::Active
-                        | crate::drama::Status::Paused
-                        | crate::drama::Status::Waiting
-                ) {
-                    outstanding.join("；")
-                } else {
-                    related
-                        .iter()
-                        .map(|event| event.matter.as_str())
-                        .collect::<Vec<_>>()
-                        .join("；")
-                };
             }
             state.advance_with(
                 crate::drama::AdvanceCtx {

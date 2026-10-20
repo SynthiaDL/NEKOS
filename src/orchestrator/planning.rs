@@ -75,7 +75,9 @@ impl PlanningPipeline<'_> {
         let instructions =
             render_player_character(&prompt.instructions, &context.session.player_character);
         let mut planner = BackgroundPlanner::new(
-            self.storage.world_state(&context.session).await?,
+            crate::repository::Repository::new(self.storage)
+                .world_state(&context.session)
+                .await?,
             prompt.characters.clone(),
             config.clone(),
             context.clone(),

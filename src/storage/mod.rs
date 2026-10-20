@@ -8,7 +8,6 @@ mod attempts;
 mod backend;
 mod cache;
 mod commit;
-mod corrector;
 mod derived;
 mod documents;
 mod history;

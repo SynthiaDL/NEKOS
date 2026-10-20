@@ -1,3 +1,4 @@
+use nekos::repository::Repository;
 use nekos::storage::Storage;
 use std::path::Path;
 use tokio_rusqlite::rusqlite::{Connection, params};
@@ -8,7 +9,7 @@ const NATIVE: &str = r#"{"role":"model","parts":[{"text":"old native output"}]}"
 
 async fn seeded_database(path: &Path, legacy: bool) -> String {
     let storage = Storage::open(path).await.unwrap();
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
@@ -88,11 +89,16 @@ async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
         .unwrap();
     let storage = Storage::open(&path).await.unwrap();
     assert_eq!(
-        storage.load_context(&session_id).await.unwrap().transcript[0].narrative,
+        Repository::new(&storage)
+            .load_context(&session_id)
+            .await
+            .unwrap()
+            .transcript[0]
+            .narrative,
         "巧克力：一。\n香草：二。\n"
     );
     assert!(
-        storage
+        Repository::new(&storage)
             .writer_response("turn", "model")
             .await
             .unwrap()

@@ -3,6 +3,7 @@ use crate::Result;
 use crate::balance::{Config, Label, Request};
 use crate::inference::{ContextKind, LogicalContext};
 use crate::llm::{CallInput, InputPart, ModelContent};
+use crate::repository::Repository;
 use crate::role_client::{CorrectorClient, CorrectorOutput};
 use crate::runtime_types::ContextDraft;
 use std::collections::BTreeMap;
@@ -93,8 +94,7 @@ impl<C: CorrectorClient> BalanceRecognition<'_, C> {
             .saturating_sub(config.horizon_turns);
         let horizon = &context.transcript[start..];
         let turn_ids: Vec<String> = horizon.iter().map(|t| t.turn.id.clone()).collect();
-        let cached = self
-            .storage
+        let cached = Repository::new(self.storage)
             .balance_labels(&config.version, &turn_ids)
             .await?;
         let mut missing = Request::default();

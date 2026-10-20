@@ -1,4 +1,4 @@
-> 当前运行方式：已移除关系缺席后的随机正向补签、gate 与带签重生成。保留台词识别、具体违例及频率漂移的修订与证据反馈；未表达偏爱或斗嘴本身不算违例。Writer 默认改为 `gemini-4-argon-low`。下文补签流程与数据保留为历史设计及实验记录，不代表当前运行链。依据见 `analysis/vanilla-argon-stance-20261018/`、`analysis/azuki-coconut-argon-stance-20261018/`、`analysis/vanilla-evidence-rewrite-20261019/`。
+> 当前运行方式：已移除关系缺席后的随机正向补签、gate 与带签重生成。相应旧 helper 和配置字段（`gate`、`sign`、`stance`、`min_absent`、`supplement_step`、`cap`）也已删除，当前 catalog 只保留关系识别所需信息。保留台词识别、具体违例及频率漂移的修订与证据反馈；未表达偏爱或斗嘴本身不算违例。Writer 默认改为 `gemini-4-argon-low`。下文补签流程与数据保留为历史设计及实验记录，不代表当前运行链。依据见 `analysis/vanilla-argon-stance-20261018/`、`analysis/azuki-coconut-argon-stance-20261018/`、`analysis/vanilla-evidence-rewrite-20261019/`。
 
 > v1 已实现（2026-10-16）：`src/balance.rs`、`src/components/review/balance.rs`、`prompts/balance.json`，拓扑 `co_observe`／`pair` 在 `src/drama_topology.rs`、`src/drama.rs`。上限、步长与概率均为占位值，待按“验证计划”校准。实验依据见 `analysis/` 下各 20261015／20261016 目录。
 

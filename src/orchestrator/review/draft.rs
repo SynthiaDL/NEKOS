@@ -80,7 +80,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             (balance, balance_history.as_mut(), backfill?)
         {
             let labels = history.complete(recognized.turns);
-            self.storage
+            crate::repository::Repository::new(self.storage)
                 .save_balance_labels(&config.version, &labels)
                 .await?;
         }

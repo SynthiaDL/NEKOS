@@ -10,7 +10,7 @@ pub mod model_client;
 pub mod model_input;
 pub mod orchestrator;
 pub mod prompt_config;
-mod repository;
+pub mod repository;
 pub mod runtime_types;
 pub mod scene_file;
 pub mod storage;

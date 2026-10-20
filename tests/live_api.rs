@@ -1,3 +1,4 @@
+use nekos::repository::Repository;
 use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
@@ -53,7 +54,7 @@ async fn live_corrector_writer_turn() {
     let storage = Storage::open(directory.path().join("live-eval.sqlite3"))
         .await
         .unwrap();
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-06T09:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -68,7 +69,7 @@ async fn live_corrector_writer_turn() {
         .await
         .unwrap();
     println!("{}\n\n[end_time={}]", turn.narrative, turn.end_time);
-    let first_response = storage
+    let first_response = Repository::new(&storage)
         .writer_response(&turn.turn_id, writer_model.trim_start_matches("models/"))
         .await
         .unwrap()

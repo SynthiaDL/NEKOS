@@ -1,4 +1,5 @@
 //! Native transport tests for the common session manager, independent of business role schemas.
+use nekos::repository::Repository;
 use nekos::{
     inference::{Authority, Backend, LogicalContext, Runtime},
     llm::{CallOptions, ModelContent, StructuredRequest},
@@ -215,13 +216,11 @@ async fn migration_invalidates_legacy_handles_once_without_changing_story() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let s = Storage::open(&path).await.unwrap();
-    let session = s
+    let session = Repository::new(&s)
         .create_session("2026-01-01T00:00:00Z", "canon", "player")
         .await
         .unwrap();
-    s.replace_corrector_thread(&session.id, "audit", "old-handle", "old-fingerprint", true)
-        .await
-        .unwrap();
+    insert_old_thread(&path, &session.id, "old-handle");
     drop(s);
     {
         let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
@@ -232,14 +231,13 @@ async fn migration_invalidates_legacy_handles_once_without_changing_story() {
         .unwrap();
     }
     let s = Storage::open(&path).await.unwrap();
-    assert!(
-        s.active_corrector_thread(&session.id, "audit")
+    assert_eq!(active_old_threads(&path), 0);
+    assert_eq!(
+        Repository::new(&s)
+            .load_context(&session.id)
             .await
             .unwrap()
-            .is_none()
-    );
-    assert_eq!(
-        s.load_context(&session.id).await.unwrap().character_canon,
+            .character_canon,
         "canon"
     );
     assert!(s.history(&session.id).await.unwrap().is_empty());
@@ -252,17 +250,10 @@ async fn migration_invalidates_legacy_handles_once_without_changing_story() {
             "old-handle"
         );
     }
-    s.replace_corrector_thread(&session.id, "audit", "diagnostic-new", "new", true)
-        .await
-        .unwrap();
+    insert_old_thread(&path, &session.id, "diagnostic-new");
     drop(s);
-    let s = Storage::open(path).await.unwrap();
-    assert!(
-        s.active_corrector_thread(&session.id, "audit")
-            .await
-            .unwrap()
-            .is_some()
-    );
+    let _s = Storage::open(&path).await.unwrap();
+    assert_eq!(active_old_threads(&path), 1);
 }
 
 #[tokio::test]
@@ -346,4 +337,18 @@ async fn binding_a_managed_client_twice_preserves_its_lifecycle_owner() {
     let second = nekos::inference::ManagedClient::bind(first.clone(), s);
     assert!(Arc::ptr_eq(&first, &second));
     assert!(second.runtime().is_some());
+}
+
+fn insert_old_thread(path: &std::path::Path, session: &str, handle: &str) {
+    let db = tokio_rusqlite::rusqlite::Connection::open(path).unwrap();
+    db.execute("INSERT INTO corrector_threads(session_id,lane,thread_id,fingerprint,full_context) VALUES(?1,'audit',?2,'old',1)", [session,handle]).unwrap();
+}
+fn active_old_threads(path: &std::path::Path) -> i64 {
+    let db = tokio_rusqlite::rusqlite::Connection::open(path).unwrap();
+    db.query_row(
+        "SELECT count(*) FROM corrector_threads WHERE active=1",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap()
 }

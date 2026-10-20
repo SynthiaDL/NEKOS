@@ -130,9 +130,8 @@ pub struct ActorMetrics {
     /// Committed-window turn references supporting the per-actor comparison.
     pub evidence: Vec<MetricEvidence>,
 }
-// Unknown fields are accepted when loading older persisted metrics with quote.
-// Serialization and the model schema expose only the turn reference.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct MetricEvidence {
     pub turn: usize,
 }
@@ -174,9 +173,6 @@ impl Default for DiversityConfig {
 pub struct Appearance {
     pub actor: String,
     pub facet_id: String,
-    #[serde(default, skip_serializing)]
-    #[schemars(skip)]
-    pub quote: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -204,7 +200,6 @@ pub struct InterventionAssessment {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Direction {
     pub episode: Episode,
-    #[serde(default)]
     pub topology_allocation: bool,
     pub opening: Option<crate::drama_events::Opening>,
 }
@@ -252,48 +247,36 @@ pub struct RetiredDirection {
 
 /// Independent dramatic lifecycle, persisted with committed world state.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct InterventionState {
-    /// Recomputed at each boundary; older saved worlds have no gate decision.
-    #[serde(default)]
+    /// Recomputed at each boundary; stored at the current boundary.
     pub activity_coupling: Option<ActivityCoupling>,
     pub topology: crate::drama_topology::State,
     pub creative: crate::drama_events::CreativeState,
     pub pending_allocation: Option<PendingAllocation>,
-    #[serde(default)]
     pub appearances: Vec<AppearanceBatch>,
-    #[serde(default)]
     pub appearances_through: usize,
-    #[serde(default)]
     pub missed_facets: BTreeMap<String, BTreeMap<String, u64>>,
     pub pressure: f64,
     pub cooldown_remaining: usize,
     /// Live creative directions in creation order. Each NPC belongs to at most one, as a
     /// selection actor or a required counterpart.
-    #[serde(default)]
     pub directions: Vec<Direction>,
-    /// Two-slot snapshots only; folded into `directions` by `normalize_legacy`.
-    #[serde(default, skip_serializing, rename = "main")]
-    pub legacy_main: Option<Direction>,
-    #[serde(default, skip_serializing, rename = "parallel")]
-    pub legacy_parallel: Option<Direction>,
     /// Committed time of the previous draw; activity hazards cover the interval since.
-    #[serde(default)]
     pub decided_at: Option<String>,
     /// NPCs whose old emphasis a new direction replaced in the latest draw.
-    #[serde(default)]
     pub replaced: Vec<Replacement>,
     pub history: Vec<Vec<String>>,
     pub facet_history: BTreeMap<String, Vec<String>>,
     pub ended: Vec<RetiredDirection>,
     pub window_turns: Vec<usize>,
     pub metrics: Option<Metrics>,
-    #[serde(default)]
     pub protected_actors: BTreeSet<String>,
     pub last_trace: Option<serde_json::Value>,
 }
 
 mod advance;
-pub(crate) mod brief;
+pub mod brief;
 mod casting;
 mod lifecycle;
 mod schedule;
@@ -451,9 +434,6 @@ pub struct Evidence {
     pub realized: bool,
     /// Committed turn number, or null when reporting only the current explicit input.
     pub turn: Option<usize>,
-    #[serde(default, skip_serializing)]
-    #[schemars(skip)]
-    pub observation: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -463,12 +443,6 @@ pub struct Review {
     pub status: Status,
     /// New evidence only; omitted actor/facet pairs retain their stored evidence.
     pub evidence: Vec<Evidence>,
-    #[serde(default, skip_serializing)]
-    #[schemars(skip)]
-    pub established_interaction: String,
-    #[serde(default, skip_serializing)]
-    #[schemars(skip)]
-    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -521,6 +495,7 @@ pub struct Selection {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Episode {
     pub id: String,
     pub selections: Vec<Selection>,
@@ -528,7 +503,6 @@ pub struct Episode {
     pub created_at: String,
     pub status: Status,
     pub evidence: Vec<Evidence>,
-    pub established_interaction: String,
     pub reason: String,
 }
 
@@ -589,7 +563,6 @@ mod tests {
                 facets: vec![Appearance {
                     actor: "a".into(),
                     facet_id: "f0".into(),
-                    quote: "first".into(),
                 }],
             },
             AppearanceBatch {
@@ -597,7 +570,6 @@ mod tests {
                 facets: vec![Appearance {
                     actor: "b".into(),
                     facet_id: "unknown".into(),
-                    quote: String::new(),
                 }],
             },
         ];
@@ -635,7 +607,6 @@ mod tests {
             facets: vec![Appearance {
                 actor: "a".into(),
                 facet_id: "f0".into(),
-                quote: "actual, not assigned".into(),
             }],
         });
         assert_eq!(s.diversity_weights(&c, &a.eligibility)["a"]["f0"], 666);
@@ -745,11 +716,8 @@ mod tests {
                         facet_id: s.facet.id.clone(),
                         realized: false,
                         turn: None,
-                        observation: "not yet performed".into(),
                     })
                     .collect(),
-                established_interaction: d.episode.established_interaction.clone(),
-                reason: "still pending".into(),
             })
             .collect();
     }
@@ -763,16 +731,18 @@ mod tests {
         minutes: f64,
     ) -> Result<()> {
         let window: Vec<_> = (turn.saturating_sub(8).max(1)..turn).collect();
-        s.advance(
-            c,
+        s.advance_with(
+            crate::drama::AdvanceCtx {
+                config: c,
+                characters: actors,
+                player: "player",
+                seed: &format!("seed-{turn}"),
+                turn,
+                at: "2026-09-06T08:00:00+09:00",
+                minutes,
+                window_turns: &window,
+            },
             a,
-            actors,
-            "player",
-            &format!("seed-{turn}"),
-            turn,
-            "2026-09-06T08:00:00+09:00",
-            minutes,
-            &window,
         )
     }
 
@@ -810,7 +780,6 @@ mod tests {
                     },
                 }],
                 evidence: vec![],
-                established_interaction: String::new(),
                 reason: "test".into(),
             },
             topology_allocation: false,
@@ -840,10 +809,7 @@ mod tests {
                 unresolved: vec!["request to swap roles".into()],
                 player_dependency: None,
                 status: crate::drama_events::EventStatus::Paused,
-                evidence: vec![crate::drama_events::Citation {
-                    turn: 1,
-                    quote: String::new(),
-                }],
+                evidence: vec![crate::drama_events::Citation { turn: 1 }],
             });
         review_intervention(&state, &mut assessment);
         assessment.reviews[0].status = Status::Paused;
@@ -851,7 +817,7 @@ mod tests {
         advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();
         assert!(state.directions.is_empty());
         assert_eq!(state.ended[0].exit, ExitKind::Paused);
-        let brief = state.writer_brief(2);
+        let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
         assert_eq!(brief["actual_events"], serde_json::json!([]));
         assert_eq!(
             brief["paused_events"][0]["unresolved"][0],
@@ -864,7 +830,6 @@ mod tests {
     fn writer_gets_pending_opening_but_not_consumed_opening_or_duplicate_progress() {
         let (config, _, _) = intervention_fixture();
         let mut direction = test_direction(&config, "a", "game");
-        direction.episode.established_interaction = "old duplicated request".into();
         direction.opening = Some(crate::drama_events::Opening {
             beginning: "pick up rope".into(),
             new_details: vec![],
@@ -877,11 +842,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            state.writer_brief(2)["directions_by_actor"][0]["opening"]["beginning"],
+            serde_json::to_value(state.writer_projection(2)).unwrap()["directions_by_actor"][0]["opening"]
+                ["beginning"],
             "pick up rope"
         );
         state.directions[0].episode.status = Status::Active;
-        let brief = state.writer_brief(2);
+        let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
         assert!(brief["directions_by_actor"][0]["opening"].is_null());
         assert!(
             brief["directions_by_actor"][0]
@@ -921,7 +887,7 @@ mod tests {
                 matter: None,
             });
         let before = state.clone();
-        let brief = state.writer_brief(2);
+        let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
         assert_eq!(brief["directions_by_actor"].as_array().unwrap().len(), 1);
         assert_eq!(brief["directions_by_actor"][0]["episode_id"], "new");
         assert_eq!(brief["directions_by_actor"][0]["new"], true);
@@ -932,7 +898,7 @@ mod tests {
         state.directions[0].episode.selections[0]
             .facet
             .planner_interruptible = false;
-        let protected_brief = state.writer_brief(2);
+        let protected_brief = serde_json::to_value(state.writer_projection(2)).unwrap();
         assert_eq!(
             protected_brief["directions_by_actor"][0]["episode_id"],
             "old"
@@ -978,16 +944,18 @@ mod tests {
         for seed in 0..100 {
             let mut state = InterventionState::default();
             state
-                .advance(
-                    &c,
+                .advance_with(
+                    crate::drama::AdvanceCtx {
+                        config: &c,
+                        characters: &actors,
+                        player: "player",
+                        seed: &seed.to_string(),
+                        turn: 4,
+                        at: "2026-09-06T08:00:00+09:00",
+                        minutes: 0.0,
+                        window_turns: &[1, 2, 3],
+                    },
                     &a,
-                    &actors,
-                    "player",
-                    &seed.to_string(),
-                    4,
-                    "2026-09-06T08:00:00+09:00",
-                    0.0,
-                    &[1, 2, 3],
                 )
                 .unwrap();
             drawn.insert(state.directions[0].episode.selections[0].actor.clone());
@@ -1056,24 +1024,23 @@ mod tests {
         a.metrics = Some(all_repeating());
         a.eligibility[0].active_facets.push(ActiveFacet {
             facet_id: "f0".into(),
-            evidence: vec![crate::drama_events::Citation {
-                turn: 1,
-                quote: "ongoing desire".into(),
-            }],
+            evidence: vec![crate::drama_events::Citation { turn: 1 }],
         });
         for seed in 0..100 {
             let mut state = InterventionState::default();
             state
-                .advance(
-                    &c,
+                .advance_with(
+                    crate::drama::AdvanceCtx {
+                        config: &c,
+                        characters: &actors,
+                        player: "player",
+                        seed: &seed.to_string(),
+                        turn: 4,
+                        at: "2026-09-06T08:00:00+09:00",
+                        minutes: 0.0,
+                        window_turns: &[1, 2, 3],
+                    },
                     &a,
-                    &actors,
-                    "player",
-                    &seed.to_string(),
-                    4,
-                    "2026-09-06T08:00:00+09:00",
-                    0.0,
-                    &[1, 2, 3],
                 )
                 .unwrap();
             for selected in &state.directions[0].episode.selections {
@@ -1186,7 +1153,6 @@ mod tests {
         state.directions.push(test_direction(&c, "b", "long"));
         review_intervention(&state, &mut a);
         a.reviews[0].status = Status::Waiting;
-        a.reviews[0].established_interaction = "waiting for player's choice".into();
         a.reviews[0].evidence[0].realized = true;
         a.reviews[0].evidence[0].turn = Some(1);
         a.metrics = Some(all_repeating());
@@ -1306,14 +1272,11 @@ mod tests {
         let mut review = Review {
             episode_id: "delta".into(),
             status: Status::Active,
-            established_interaction: "ongoing".into(),
-            reason: "new committed action".into(),
             evidence: vec![Evidence {
                 actor: "a".into(),
                 facet_id: "f0".into(),
                 realized: true,
                 turn: Some(1),
-                observation: "first action".into(),
             }],
         };
         episode.apply_review(&review, 2).unwrap();
@@ -1327,7 +1290,6 @@ mod tests {
             facet_id: "f0".into(),
             realized: true,
             turn: Some(3),
-            observation: "later action".into(),
         }];
         episode.apply_review(&review, 4).unwrap();
         episode.apply_review(&review, 4).unwrap();
@@ -1335,7 +1297,7 @@ mod tests {
         review.evidence.clear();
         review.status = Status::Completed;
         episode.apply_review(&review, 4).unwrap();
-        assert_eq!(episode.evidence[0].observation, "first action");
+        assert_eq!(episode.evidence[0].turn, Some(1));
     }
 
     #[test]
@@ -1352,7 +1314,6 @@ mod tests {
             facet_id: "f0".into(),
             realized: true,
             turn: Some(1),
-            observation: String::new(),
         });
         let original = episode.clone();
         review.evidence[0].turn = Some(2);
@@ -1361,7 +1322,6 @@ mod tests {
         review.evidence[0].turn = Some(1);
         episode.apply_review(&review, 2).unwrap();
         assert_eq!(episode.status, Status::Completed);
-        assert!(episode.established_interaction.is_empty());
     }
 
     #[test]
@@ -1382,10 +1342,8 @@ mod tests {
         assert_eq!(state, original);
         let mut unperformed = assessment.clone();
         unperformed.reviews[0].status = Status::Completed;
-        unperformed.reviews[0].established_interaction = "finished".into();
         assert!(advance_intervention(&mut state, &config, &unperformed, &actors, 2, 0.0).is_err());
         assessment.reviews[0].status = Status::Active;
-        assessment.reviews[0].established_interaction = "committed interaction".into();
         assessment.reviews[0].evidence[0].realized = true;
         assessment.reviews[0].evidence[0].turn = Some(1);
         advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();

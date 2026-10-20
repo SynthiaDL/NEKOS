@@ -256,7 +256,6 @@ pub(super) fn sample_cast(
         created_at: at.into(),
         status: Status::Pending,
         evidence: vec![],
-        established_interaction: String::new(),
         reason: String::new(),
     };
     Some((

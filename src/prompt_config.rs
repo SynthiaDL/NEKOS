@@ -33,46 +33,21 @@ pub struct WriterPrompt {
 pub struct CorrectorPrompt {
     pub instructions: String,
     pub voice_monitor: Option<crate::voice_monitor::Config>,
-    /// Shared-category suppression and relation supplements (docs/voice-stance-balance.md).
+    /// Shared-category suppression and relation recognition (docs/voice-stance-balance.md).
     pub balance: Option<crate::balance::Config>,
     pub audits: Vec<AuditPrompt>,
     pub sliding_window_turns: usize,
     pub verification: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuditPrompt {
     pub name: String,
     pub task: crate::role_client::AuditTask,
     pub question: String,
+    #[serde(default)]
     pub full_context: bool,
-}
-impl<'de> Deserialize<'de> for AuditPrompt {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Wire {
-            name: String,
-            question: String,
-            #[serde(default)]
-            full_context: bool,
-        }
-        let wire = Wire::deserialize(deserializer)?;
-        // Legacy config uses the stable names to declare task semantics. Decode once here.
-        let task = match wire.name.as_str() {
-            "continuity_reality" => crate::role_client::AuditTask::Continuity,
-            "stable_character" => crate::role_client::AuditTask::Character,
-            _ => crate::role_client::AuditTask::General,
-        };
-        Ok(Self {
-            name: wire.name,
-            task,
-            question: wire.question,
-            full_context: wire.full_context,
-        })
-    }
 }
 impl CorrectorPrompt {
     pub fn continuity(&self) -> Result<&AuditPrompt> {
@@ -191,15 +166,6 @@ struct RawCorrectorPrompt {
     sliding_window_turns: usize,
     verification: String,
 }
-
-const REQUIRED_AUDITS: [&str; 6] = [
-    "continuity_reality",
-    "provenance_authority",
-    "stable_character",
-    "response_selection_drift",
-    "conditional_performance",
-    "interaction_continuity",
-];
 
 const fn default_sliding_window_turns() -> usize {
     5
@@ -370,20 +336,23 @@ impl PromptConfig {
         require("writer.instructions", &self.writer.instructions)?;
         require("corrector.instructions", &self.corrector.instructions)?;
         require("corrector.verification", &self.corrector.verification)?;
-        let mut names = self
-            .corrector
-            .audits
-            .iter()
-            .map(|audit| audit.name.as_str())
-            .collect::<Vec<_>>();
-        names.sort_unstable();
-        let mut required = REQUIRED_AUDITS;
-        required.sort_unstable();
-        if names != required {
-            return Err(Error::InvalidPromptConfig(format!(
-                "corrector.audits must contain these specialist questions exactly once: {}",
-                REQUIRED_AUDITS.join(", ")
-            )));
+        let mut names = std::collections::BTreeSet::new();
+        if self.corrector.audits.iter().any(|a| !names.insert(&a.name)) {
+            return Err(Error::InvalidPromptConfig("duplicate audit name".into()));
+        }
+        self.corrector.continuity()?;
+        if self.corrector.voice_monitor.is_some()
+            && self
+                .corrector
+                .audits
+                .iter()
+                .filter(|a| a.task == crate::role_client::AuditTask::Character)
+                .count()
+                != 1
+        {
+            return Err(Error::InvalidPromptConfig(
+                "voice monitor requires exactly one character audit task".into(),
+            ));
         }
         if self.corrector.sliding_window_turns == 0 {
             return Err(Error::InvalidPromptConfig(
@@ -464,6 +433,29 @@ mod tests {
             .push(config.corrector.continuity().unwrap().clone());
         assert!(config.corrector.continuity().is_err());
         assert!(config.validate().is_err());
+    }
+    #[test]
+    fn audit_task_is_required_and_names_do_not_select_semantics() {
+        let missing = r#"name="stable_character"
+question="check"
+"#;
+        assert!(toml::from_str::<AuditPrompt>(missing).is_err());
+        let explicit = format!("{missing}task=\"general\"\n");
+        let audit: AuditPrompt = toml::from_str(&explicit).unwrap();
+        assert_eq!(audit.task, crate::role_client::AuditTask::General);
+        let mut config = PromptConfig::load(Path::new("prompts.toml")).unwrap();
+        for (index, audit) in config.corrector.audits.iter_mut().enumerate() {
+            audit.name = format!("display-{index}");
+        }
+        config.validate().unwrap();
+        assert!(
+            config
+                .corrector
+                .continuity()
+                .unwrap()
+                .name
+                .starts_with("display-")
+        );
     }
     #[test]
     fn player_control_placeholders_are_rendered() {

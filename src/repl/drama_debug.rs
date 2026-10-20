@@ -151,7 +151,6 @@ fn label(key: &str) -> &str {
         "existing_evidence" => "已有证据",
         "ready_since" => "可回收起始轮",
         "event_id" => "事件 ID",
-        "established_interaction" => "旧版互动记录",
         "persona_facets" => "侧面重复度",
         _ => key,
     }
@@ -523,7 +522,7 @@ mod tests {
         let direction: Direction = serde_json::from_value(json!({
             "episode": {
                 "id":"d23", "created_turn":23, "created_at":"2026-10-19T10:35:00Z",
-                "status":"active", "reason":"测试方向", "established_interaction":"",
+                "status":"active", "reason":"测试方向",
                 "selections":[{
                     "actor":"巧克力",
                     "facet":{"id":"attention", "characters":["巧克力"], "description":"争取关注",
@@ -533,7 +532,7 @@ mod tests {
                     "characterization":{"id":"c1", "characterization":"主动展示刚完成的工作"}
                 }],
                 "evidence":[{"actor":"巧克力", "facet_id":"attention", "realized":true, "turn":24}]
-            }, "opening":null
+            }, "topology_allocation":false, "opening":null
         })).unwrap();
         let mut s = InterventionState::default();
         s.directions.push(direction);

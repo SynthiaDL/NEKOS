@@ -5,6 +5,7 @@
 //! Usage: balance_recognition_probe <database> <session-id> <catalog.json> <out.json> [turns]
 //! `turns` limits recognition to the last N committed turns.
 use futures::{StreamExt, stream::FuturesUnordered};
+use nekos::repository::Repository;
 use nekos::{
     balance::{Config, RawConfig, Request},
     inference::{Authority, ContextKind, InputBinding, LogicalContext},
@@ -34,7 +35,7 @@ async fn main() -> nekos::Result<()> {
     )?
     .unwrap();
     let storage = nekos::storage::Storage::open(database).await?;
-    let context = storage.load_context(session).await?;
+    let context = Repository::new(&storage).load_context(session).await?;
     let player = context.session.player_character.clone();
     let start = limit.map_or(0, |n| context.transcript.len().saturating_sub(n));
     let mut request = Request::default();

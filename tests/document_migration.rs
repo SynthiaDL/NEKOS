@@ -1,3 +1,4 @@
+use nekos::repository::Repository;
 use nekos::{
     contracts::persistence::{Boundary, Document},
     storage::Storage,
@@ -11,7 +12,7 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("legacy.db");
     let storage = Storage::open(&path).await.unwrap();
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-10-01T12:00:00Z", "canon", "player")
         .await
         .unwrap();
@@ -28,13 +29,24 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
     seed_legacy(&db, &session.id, &initial, &snapshot, &native);
     let storage = Storage::open(&path).await.unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
-    assert_eq!(storage.world_state(&current).await.unwrap(), later);
     assert_eq!(
-        storage.load_context(&session.id).await.unwrap().transcript[0].narrative,
+        Repository::new(&storage)
+            .world_state(&current)
+            .await
+            .unwrap(),
+        later
+    );
+    assert_eq!(
+        Repository::new(&storage)
+            .load_context(&session.id)
+            .await
+            .unwrap()
+            .transcript[0]
+            .narrative,
         "正文"
     );
     assert_eq!(
-        storage
+        Repository::new(&storage)
             .writer_response("old", "model")
             .await
             .unwrap()
@@ -43,7 +55,7 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
         "preserved"
     );
     assert_eq!(
-        storage
+        Repository::new(&storage)
             .balance_labels("definitions", &["old".into()])
             .await
             .unwrap()
@@ -59,17 +71,23 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
         document,
         Document::encode("nekos.world", 16, &later).unwrap()
     );
-    let fork = storage
+    let fork = Repository::new(&storage)
         .fork_before_with_world(&session.id, "old")
         .await
         .unwrap();
     assert_eq!(
-        storage.world_state(&fork).await.unwrap(),
+        Repository::new(&storage).world_state(&fork).await.unwrap(),
         WorldState::default()
     );
     drop(storage);
     let reopened = Storage::open(&path).await.unwrap();
-    assert_eq!(reopened.world_state(&current).await.unwrap(), later);
+    assert_eq!(
+        Repository::new(&reopened)
+            .world_state(&current)
+            .await
+            .unwrap(),
+        later
+    );
     assert_eq!(
         db.query_row::<String, _, _>("SELECT state_json FROM world_snapshots", [], |r| r.get(0))
             .unwrap(),
@@ -130,7 +148,7 @@ async fn failed_document_import_rolls_back_payloads_and_marker_then_can_be_retri
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("failed-import.db");
     let storage = Storage::open(&path).await.unwrap();
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-10-01T12:00:00Z", "", "player")
         .await
         .unwrap();
@@ -164,7 +182,7 @@ async fn failed_document_import_rolls_back_payloads_and_marker_then_can_be_retri
         .unwrap();
     let recovered = Storage::open(&path).await.unwrap();
     assert_eq!(
-        recovered
+        Repository::new(&recovered)
             .load_context(&session.id)
             .await
             .unwrap()

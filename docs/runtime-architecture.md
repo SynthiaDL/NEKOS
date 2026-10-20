@@ -161,13 +161,16 @@ Planning passes `WorldInputs` (background endpoint and timing data) to review.
 Proposal feedback updates tentative state before Writer and Corrector views are
 rendered; no workflow reparses rendered prompt lines to find JSON payloads.
 
-`drama.rs` retains the public domain types and compatibility facades. Its state
+`drama.rs` defines the current public domain types. Its state
 operations live in `drama/validate.rs`, `casting.rs`, `lifecycle.rs`, `schedule.rs`,
 `advance.rs` and `brief.rs`. Production advancement uses `AdvanceCtx` and a checked
 assessment before mutating a cloned state. A failed transition still leaves its
 caller unchanged. Draw traces and model-facing briefs are built from typed values;
-the stored diagnostic JSON and public JSON brief methods retain their existing
-format. Existing v16 defaults and two-slot normalization remain supported.
+the stored diagnostic JSON retains its existing format. Public projections return
+serializable types; callers serialize only at output boundaries. There are no JSON
+brief wrappers or positional advancement entry points. Historical v16 shape conversion
+lives exclusively in `world/migrate.rs`, called by `WorldState::decode` before domain
+deserialization. Live model results do not pass through this conversion.
 
 `cli_transport.rs` shares reference-history synchronization, call preparation,
 option validation, session lookup/closure and streaming input writes between
@@ -219,7 +222,7 @@ The monitor adds data to the existing audit input, not another model call. Class
 
 `ModelOutput<T>` contains value, usage, metrics and unit context. Writer's typed context carries opaque `ModelContent`; Corrector returns business results without native conversation receipts. Native messages retain `role`, `parts`, signatures and other provider fields within an attempt. Previously committed messages lose only thought signatures.
 
-`src/role_client.rs` selects schemas using explicit business tasks, decodes wire results and owns the independent voice-window exception. `components/review/` selects full or sliding audit history and candidate draft; its `writer_context.rs` rebuilds the full Writer history. The orchestrator schedules these operations without constructing prompts or interpreting response fields. Components pass `LogicalContext`, never a native thread ID, cache object name or cache anchor. Unscoped convenience methods accept ordinary context only and execute cold; production supplies scope metadata.
+`src/role_client.rs` selects schemas using explicit business tasks, decodes wire results and owns the independent voice-window exception. `components/review/` selects full or sliding audit history and candidate draft; its `writer_context.rs` rebuilds the full Writer history. The orchestrator schedules these operations without constructing prompts or interpreting response fields. Components pass `LogicalContext`, never a native thread ID, cache object name or cache anchor. Business calls use `LogicalContext` directly; production supplies scope metadata.
 
 `src/inference.rs` owns execution and physical-session policy. `LogicalContext` separates fixed reference data, component-selected history and current input, with the actual business session, lane, context revision, parent commit, request and attempt. Component-selected JSON projections preserve the full canonical request in `StructuredRequest.input` for preparation/replay, while rendering fixed fields before selected history and dynamic data. Rebinding a repair preserves every field and rejects changed fixed/history data unless the component rebuilds its context. Backends cannot fetch or widen a story window.
 
@@ -316,11 +319,41 @@ Define its input and output types in the owning business module. Generate its sc
 
 A new call does not need another method on every provider, another optional field on `BackgroundOutput`, or another version branch in the planner. If it needs history or session reuse, construct a scoped `LogicalContext` and use inference execution; component code selects authority and history, while the backend/session manager selects persistence and caching. Retry/replay and stage logging belong to the workflow using the call. Extract a common workflow helper when multiple real calls share those rules. The current implementation does not introduce a speculative workflow graph or plugin registry.
 
+## Compatibility boundaries
+
+Configuration declares each audit's required `task` (`general`, `continuity`, or
+`character`) separately from its diagnostic `name`. Names are unique labels;
+renaming one does not select a schema or change domain authority. Validation requires
+one continuity task and, when the voice monitor is enabled, one character task.
+There is no implicit task inference or fallback to legacy names. Existing local
+configuration files must add explicit tasks as shown in `prompts.toml`.
+
+Current execution APIs have one representation each. Old Corrector-thread operations,
+Writer-cache operations and their exported legacy record types are removed. The CLI
+alone retains a small decoder for historical cache stage logs. Migration tests seed
+old SQL rows directly. Balance retains relation recognition and category suppression;
+absence-based relation draws, gate/sign helpers and their configuration fields are
+removed, including from the production catalog. Historical probe reports describe
+past experiments rather than supported execution paths.
+
+Historical data compatibility belongs at explicit boundaries. `WorldState::decode`
+accepts historical v16 shapes via `world/migrate.rs`: two-slot directions, old duration
+buckets, renamed topology matter, earlier evidence text and added-field defaults.
+The converter targets known stored fields and leaves diagnostic payloads intact.
+Domain types contain only current fields; model output validation never uses the
+converter. Unsupported world versions are still rejected without rewriting history.
+Database migrations remain one-time startup work, with preserved historical data;
+normal reads/writes must not inspect old layouts or mirror writes into old tables.
+The `canonical-scene-layout-v1` migration backs up old scene rows, rebuilds the current
+scene layout, verifies foreign keys and records its marker atomically. Failure rolls
+back the layout and backup, and restores FK enforcement. Daily imports use one INSERT
+shape for both migrated and fresh databases.
+
 ## Storage and configuration migration
 
 v16 snapshots require per-actor persona metrics, committed topology records and per-beat adjustments. v15 and earlier snapshots are rejected without rewriting them. Active business payloads live in `initial_documents` and `commit_documents`, keyed by kind and explicit schema version. The one-time `component-documents-v1` migration imports existing v16 worlds, narratives, native Writer responses and Balance labels without rewriting the original tables. Older world versions retain their version and are still rejected by the business decoder. The old business tables remain historical data; new commits do not mirror writes into them. Preparations retain the existing `activity_planner_steps` table, and recomputable labels now use `derived_documents`. The preparation store also caches creative requests with schema, instructions, configuration, model, branch state and input fingerprints. Gameplay and creative lifecycle are committed atomically with final text; failures preserve prepared results but do not consume draws. Forks inherit their actual boundary, not later events or hooks.
 
-The legacy diagnostic helper `canonical_markers_after` reads only the selected branch suffix with a recursive metadata query, then fetches its narrative documents in batches. It does not load the entire transcript or issue another query per marker.
+Business reads and writes are exposed by `repository::Repository`, constructed from a borrowed neutral `Storage`. No business methods are attached to `Storage`. Workflows use the repository for world, narrative and label codecs, and the neutral store for commit metadata, inference records and preparations. Obsolete planner-step and canonical-marker convenience entry points have been removed; pinned commit history is available through `Storage::history_from_head`.
 
 Rename `NEKOS_ACTIVITY_PLANNER_*` to `NEKOS_PLANNER_*` and CLI `--activity-planner-*` to `--planner-*`. Removed `NEKOS_DIRECTOR_*` and `--director-*` settings are no longer used. Debug the committed state with `:debug world` or `:debug drama`. Old version configuration and the ineffective `max_probability` setting are rejected.
 
@@ -339,7 +372,7 @@ Other supported backends are `antigravity`, `gemini`, `openai` and `openrouter`.
 
 For the new business schemas use `examples/drama_probe.rs` with `--phase opening|setups|payoff --input input.json --output request.json`. By default this exports instructions/input/schema without networking. Add `--call` only to explicitly run an isolated model probe using account/API quota; default backend is `antigravity`, or select `--backend gemini --model gemini-3.8-flash`. Input supplies scene, foreground, player boundary, committed turns and phase-specific task (selected direction, closed events or established hook). The probe never opens a gameplay database. Mock tests validate wiring, not narrative quality; live Writer/Corrector acceptance remains unrun.
 
-Evidence references contain only committed turn numbers, checked against the branch (or the configured metric window). Appearance records contain actor/facet IDs and their enclosing turn. Model-facing schemas omit quote text, direction evidence observations, and review reason/established_interaction. The event ledger supplies direction progress from its matter and unresolved actions. Internal legacy text fields remain readable but are not emitted in v16. Topology keeps its concrete matter to prevent accidental merging of unrelated interactions.
+Evidence references contain only committed turn numbers, checked against the branch (or the configured metric window). Appearance records contain actor/facet IDs and their enclosing turn. Model-facing schemas omit quote text, direction evidence observations, and review reason/established_interaction. The event ledger supplies direction progress from its matter and unresolved actions. Historical v16 text fields are removed at the stored-world decode boundary; they are absent from current domain types. Topology keeps its concrete matter to prevent accidental merging of unrelated interactions.
 
 Background and recognition receive recent committed context plus explicit unprocessed recognition batches and existing state. Recognition no longer receives historical topology records, since repetition is computed locally. Required-actor and exclusion reasons remain operational constraints, not a chain-of-thought report.
 

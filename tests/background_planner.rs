@@ -108,7 +108,6 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
                 },
             }],
             evidence: vec![],
-            established_interaction: String::new(),
             reason: String::new(),
         },
         topology_allocation: false,
@@ -124,10 +123,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         unresolved: vec!["巧克力请求交换持绳角色，香草尚未回应。".into()],
         player_dependency: None,
         status: EventStatus::Active,
-        evidence: vec![Citation {
-            turn: 1,
-            quote: String::new(),
-        }],
+        evidence: vec![Citation { turn: 1 }],
     });
     let update = EventUpdate {
         id: "game".into(),
@@ -135,10 +131,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         changes: vec!["香草交回流苏并暂离吃葡萄。".into()],
         unresolved: vec!["巧克力请求交换持绳角色，香草尚未回应。".into()],
         player_dependency: None,
-        evidence: vec![Citation {
-            turn: 2,
-            quote: String::new(),
-        }],
+        evidence: vec![Citation { turn: 2 }],
     };
     let output = BackgroundOutput {
         background: BackgroundUpdate {
@@ -164,8 +157,6 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
                 episode_id: "game-direction".into(),
                 status: Status::Paused,
                 evidence: vec![],
-                established_interaction: String::new(),
-                reason: String::new(),
             }],
             eligibility: actors
                 .into_iter()
@@ -276,10 +267,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     update.status = EventStatus::Active;
     update.unresolved.clear();
     update.changes = vec!["香草持绳，巧克力扑抓，角色交换已落实。".into()];
-    update.evidence = vec![Citation {
-        turn: 3,
-        quote: String::new(),
-    }];
+    update.evidence = vec![Citation { turn: 3 }];
     next.accept(&resume).unwrap();
     let state = next.state.drama.as_ref().unwrap();
     assert!(state.directions.is_empty());
@@ -420,7 +408,7 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
             "evidence":if a=="巧克力" {serde_json::json!([{"turn":1},{"turn":2}])} else {serde_json::json!([])}})).collect::<Vec<_>>()},
             "reviews":[],"eligibility":characters.iter().map(|a|serde_json::json!({"actor":a,"available":true,
                 "exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-            "block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"required_actors":[],"topology_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"structures":[]})).collect::<Vec<_>>()},
+            "block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"required_actors":[],"topology_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"structures":[],"scenes":[]})).collect::<Vec<_>>()},
         "appearances":(1..=3).map(|turn|serde_json::json!({"turn":turn,"facets":[]})).collect::<Vec<_>>()
     })).unwrap();
     let original = planner.state.clone();
@@ -450,16 +438,11 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
         .active_facets
         .push(nekos::drama::ActiveFacet {
             facet_id: "shared_play".into(),
-            evidence: vec![nekos::drama_events::Citation {
-                turn: 4,
-                quote: "第2次玩弄线球".into(),
-            }],
+            evidence: vec![nekos::drama_events::Citation { turn: 4 }],
         });
     assert!(planner.accept(&result).is_err());
     assert_eq!(planner.state, original);
     result.drama.as_mut().unwrap().eligibility[0].active_facets[0].evidence[0].turn = 3;
-    result.drama.as_mut().unwrap().eligibility[0].active_facets[0].evidence[0].quote =
-        "第3次玩弄线球".into();
     planner.accept(&result).unwrap();
 }
 

@@ -6,7 +6,7 @@ impl Storage {
         let session = self.get_session(session_id).await?;
         self.history_from_head(session.last_turn_id, None).await
     }
-    pub(crate) async fn history_from_head(
+    pub async fn history_from_head(
         &self,
         head: Option<String>,
         after: Option<String>,

@@ -261,11 +261,8 @@ fn profile_scale_is_not_weighted_by_number_of_relation_options() {
     }
     assert!(counts.iter().all(|n| (1300..1700).contains(n)));
 }
-fn citation(turn: usize, text: &str) -> Citation {
-    Citation {
-        turn,
-        quote: text.into(),
-    }
+fn citation(turn: usize) -> Citation {
+    Citation { turn }
 }
 fn event(status: EventStatus) -> ActualEvent {
     ActualEvent {
@@ -282,7 +279,7 @@ fn event(status: EventStatus) -> ActualEvent {
         },
         player_dependency: None,
         status,
-        evidence: vec![citation(1, "ball")],
+        evidence: vec![citation(1)],
     }
 }
 
@@ -316,7 +313,7 @@ fn paused_activity_preserves_requests_resumes_with_evidence_and_closes_normally(
     let mut update = EventUpdate::from(original);
     update.status = EventStatus::Paused;
     update.changes = vec!["handed back rope".into()];
-    update.evidence = vec![citation(2, "")];
+    update.evidence = vec![citation(2)];
     let mut review = FactReview {
         event_updates: vec![update],
         ..Default::default()
@@ -349,7 +346,7 @@ fn paused_activity_preserves_requests_resumes_with_evidence_and_closes_normally(
             .is_err()
     );
     assert_eq!(state, paused);
-    review.event_updates[0].evidence = vec![citation(99, "")];
+    review.event_updates[0].evidence = vec![citation(99)];
     assert!(
         state
             .reconcile(
@@ -362,7 +359,7 @@ fn paused_activity_preserves_requests_resumes_with_evidence_and_closes_normally(
             .is_err()
     );
     assert_eq!(state, paused);
-    review.event_updates[0].evidence = vec![citation(3, "")];
+    review.event_updates[0].evidence = vec![citation(3)];
     review.event_updates[0].changes = vec!["playing again; swapped roles".into()];
     state
         .reconcile(
@@ -376,7 +373,7 @@ fn paused_activity_preserves_requests_resumes_with_evidence_and_closes_normally(
     assert_eq!(state.events[0].status, EventStatus::Active);
     assert!(state.events[0].unresolved.is_empty());
     review.event_updates[0].status = EventStatus::Completed;
-    review.event_updates[0].evidence = vec![citation(4, "")];
+    review.event_updates[0].evidence = vec![citation(4)];
     state
         .reconcile(
             &review,
@@ -408,7 +405,6 @@ fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
     for status in [EventStatus::Active, EventStatus::Paused] {
         let mut activity = event(status);
         activity.unresolved.clear();
-        activity.evidence[0].quote.clear();
         let mut state = CreativeState::default();
         state
             .reconcile(
@@ -428,8 +424,7 @@ fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
         assert_eq!(nekos::world::WorldState::decode(&stored).unwrap(), world);
     }
     // Existing v16 fields and status spellings require no data migration.
-    let mut legacy = event(EventStatus::Active);
-    legacy.evidence[0].quote.clear();
+    let legacy = event(EventStatus::Active);
     let encoded = serde_json::to_value(&legacy).unwrap();
     assert_eq!(encoded["status"], "active");
     assert_eq!(
@@ -479,7 +474,7 @@ fn actual_events_survive_slot_exit_and_only_committed_text_can_register_them() {
     );
     assert_eq!(s, before);
     let mut bad = r;
-    bad.events[0].evidence = vec![citation(2, "uncommitted")];
+    bad.events[0].evidence = vec![citation(2)];
     assert!(
         s.reconcile(&bad, &committed, &["a".into()], "2026-10-04T10:00:00Z", 3)
             .is_err()
@@ -527,7 +522,7 @@ fn hook_can_have_no_condition_checklist_and_be_invalidated_by_committed_change()
         (1, "ball shell".into()),
         (2, "finished playing and went home".into()),
     ];
-    let mut proposals = hook_candidates(Some(citation(1, "shell")));
+    let mut proposals = hook_candidates(Some(citation(1)));
     proposals.events[0].candidates[0]
         .required_conditions
         .clear();
@@ -542,7 +537,7 @@ fn hook_can_have_no_condition_checklist_and_be_invalidated_by_committed_change()
         hooks: vec![HookReview {
             id: state.hooks[0].id.clone(),
             status: HookStatus::Invalidated,
-            evidence: vec![citation(2, "finished playing and went home")],
+            evidence: vec![citation(2)],
             reason: "the original play opportunity ended when everyone went home".into(),
         }],
         ..Default::default()
@@ -568,7 +563,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     };
     let committed = vec![(1, "ball shell".into()), (2, "made a necklace".into())];
     s.accept_hooks(
-        &hook_candidates(Some(citation(1, "shell"))),
+        &hook_candidates(Some(citation(1))),
         &committed,
         5,
         "seed",
@@ -582,7 +577,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
         hooks: vec![HookReview {
             id: id.clone(),
             status: HookStatus::Ready,
-            evidence: vec![citation(1, "shell")],
+            evidence: vec![citation(1)],
             reason: "has shell".into(),
         }],
     };
@@ -606,9 +601,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
         )
         .is_err()
     );
-    recovered.hooks[0]
-        .evidence
-        .push(citation(2, "made a necklace"));
+    recovered.hooks[0].evidence.push(citation(2));
     s.reconcile(
         &recovered,
         &committed,
@@ -627,11 +620,11 @@ fn metrics_are_per_actor_and_obsolete_global_schema_is_rejected() {
     assert!(!schema.contains("interaction_topology"));
     assert!(schema.contains("ActorMetrics"));
     assert!(!schema.contains("quote"));
-    let legacy: MetricEvidence =
-        serde_json::from_value(serde_json::json!({"turn": 19, "quote": "legacy excerpt"})).unwrap();
-    assert_eq!(
-        serde_json::to_value(legacy).unwrap(),
-        serde_json::json!({"turn": 19})
+    assert!(
+        serde_json::from_value::<MetricEvidence>(
+            serde_json::json!({"turn":19,"quote":"legacy excerpt"})
+        )
+        .is_err()
     );
     assert!(serde_json::from_value::<Metrics>(serde_json::json!({"expression":"mostly_changing","persona_facets":"mostly_changing","interaction_topology":"mostly_changing","scene_focus":"mostly_repeating"})).is_err());
 }
@@ -668,22 +661,24 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         event_id: "closed".into(),
         proposal: hook_candidates(None).events.remove(0).candidates.remove(0),
         status: HookStatus::Ready,
-        evidence: vec![citation(1, "shell")],
+        evidence: vec![citation(1)],
         ready_since: Some(2),
         created_turn: 1,
         reason: "conditions met".into(),
     });
     state
-        .advance(
-            &c,
+        .advance_with(
+            nekos::drama::AdvanceCtx {
+                config: &c,
+                characters: &characters,
+                player: "嘉祥",
+                seed: "seed",
+                turn: 2,
+                at: "2026-10-05T10:00:00Z",
+                minutes: 5.0,
+                window_turns: &[1],
+            },
             &assessment,
-            &characters,
-            "嘉祥",
-            "seed",
-            2,
-            "2026-10-05T10:00:00Z",
-            5.0,
-            &[1],
         )
         .unwrap();
     assert!(state.history.is_empty());
@@ -695,16 +690,18 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     state.cooldown_remaining = 0;
     assessment.block_new_reason = Some("玩家明确拒绝新介入".into());
     state
-        .advance(
-            &c,
+        .advance_with(
+            nekos::drama::AdvanceCtx {
+                config: &c,
+                characters: &characters,
+                player: "嘉祥",
+                seed: "seed",
+                turn: 3,
+                at: "2026-10-05T10:00:00Z",
+                minutes: 5.0,
+                window_turns: &[1, 2],
+            },
             &assessment,
-            &characters,
-            "嘉祥",
-            "seed",
-            3,
-            "2026-10-05T10:00:00Z",
-            5.0,
-            &[1, 2],
         )
         .unwrap();
     assert_eq!(state.creative.ready_hook().unwrap().id, "ready");
@@ -739,7 +736,7 @@ fn event_deltas_preserve_stable_fields_and_append_only_new_history() {
             changes: vec!["retrieved".into()],
             unresolved: vec![],
             player_dependency: None,
-            evidence: vec![citation(2, "retrieved ball")],
+            evidence: vec![citation(2)],
         }],
         ..FactReview::default()
     };
@@ -748,10 +745,7 @@ fn event_deltas_preserve_stable_fields_and_append_only_new_history() {
         .unwrap();
     assert_eq!(state.events[0].cause, "found a ball");
     assert_eq!(state.events[0].actors, vec!["a"]);
-    assert_eq!(
-        state.events[0].evidence,
-        vec![citation(1, "ball"), citation(2, "retrieved ball")]
-    );
+    assert_eq!(state.events[0].evidence, vec![citation(1), citation(2)]);
     // Duplicate delivery deduplicates changes and citations, without rewriting provenance.
     state
         .reconcile(&delta, &committed, &["a".into()], "2026-10-04T10:00:00Z", 3)
@@ -784,7 +778,7 @@ fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
     let committed = vec![(1, "ball shell".into()), (2, "made a necklace".into())];
     state
         .accept_hooks(
-            &hook_candidates(Some(citation(1, "shell"))),
+            &hook_candidates(Some(citation(1))),
             &committed,
             5,
             "seed",
@@ -819,7 +813,7 @@ fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
             3,
         )
         .unwrap();
-    assert_eq!(state.hooks[0].evidence, vec![citation(1, "shell")]);
+    assert_eq!(state.hooks[0].evidence, vec![citation(1)]);
     review.hooks[0].status = HookStatus::Recovered;
     let before = state.clone();
     assert!(
@@ -834,7 +828,7 @@ fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
             .is_err()
     );
     assert_eq!(state, before);
-    review.hooks[0].evidence = vec![citation(2, "made a necklace")];
+    review.hooks[0].evidence = vec![citation(2)];
     state
         .reconcile(
             &review,
@@ -866,14 +860,10 @@ fn compact_topology_schema_rejects_removed_analysis_fields() {
 #[test]
 fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
     let committed = vec![(1, "line one\nline two".into())];
-    citation(1, "line one\\nline two")
-        .validate(&committed)
-        .unwrap();
-    citation(1, "brief account of both lines")
-        .validate(&committed)
-        .unwrap();
-    assert!(citation(2, "line one").validate(&committed).is_err());
-    citation(1, "").validate(&committed).unwrap();
+    citation(1).validate(&committed).unwrap();
+    citation(1).validate(&committed).unwrap();
+    assert!(citation(2).validate(&committed).is_err());
+    citation(1).validate(&committed).unwrap();
     let mut topology = nekos::drama_topology::State::default();
     topology
         .refresh(
@@ -887,7 +877,6 @@ fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
                     matter: "line one\\nline two".into(),
                     shortest: Some(nekos::drama_topology::Span::FewMinutes),
                     longest: Some(nekos::drama_topology::Span::QuarterHour),
-                    duration: None,
                     duration_basis: Some(nekos::drama_topology::DurationBasis::CommonSense),
                     since: None,
                 }],

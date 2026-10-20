@@ -37,7 +37,7 @@ struct Fixture {
     scene_context: String,
     character_canon: String,
     current_input: String,
-    world: WorldState,
+    world: serde_json::Value,
     background: BackgroundUpdate,
 }
 #[tokio::main]
@@ -101,6 +101,7 @@ async fn main() -> nekos::Result<()> {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{name}.json")),
         )?)?;
+        let snapshot = WorldState::decode(&fixture.world.to_string())?;
         let context = ContextDraft {
             session: fixture.session,
             transcript: fixture
@@ -136,14 +137,14 @@ async fn main() -> nekos::Result<()> {
             "\n\n## 后台已发生的可感知变化与独立 Drama 方向\n{}",
             serde_json::to_string(&serde_json::json!({
                 "current_time":bg.target_time,"foreground":bg.foreground,"visible_changes":bg.visible,
-                "drama_directions":fixture.world.drama.as_ref().map(|s| s.writer_brief(context.transcript.len()+1)),
+                "drama_directions":snapshot.drama.as_ref().map(|s| s.writer_projection(context.transcript.len()+1)),
                 "boundary":"未选人物仍可参与。后台变化已发生，仅可感知部分能进入正文；不重新表演离屏经过。先承接玩家，不代替玩家决定。没有背景更新不表示人物冻结。创作方向结束不取消事实与承诺。"
             }))?
         );
         for (old, new) in &patches {
             world = world.replace(old.as_str(), new.as_str());
         }
-        let start = fixture.world.through_time.clone().unwrap();
+        let start = snapshot.through_time.clone().unwrap();
         world.push_str(&format!(
             "\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。",
             context.current_time, start, start

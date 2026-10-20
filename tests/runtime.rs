@@ -1,3 +1,4 @@
+use nekos::repository::Repository;
 use nekos::role_client::CorrectorOutput;
 use nekos::role_client::WriterOutput;
 use std::{
@@ -145,7 +146,6 @@ impl FakeCorrector {
                         Ok(AuditResult {
                             proposal_rejections: Vec::new(),
                             voice_style: None,
-
                             requires_revision: false,
                             review: "通过。".into(),
                             elapsed_minutes: Some(1),
@@ -262,7 +262,7 @@ fn expression_config() -> nekos::expression::ExpressionConfig {
 #[tokio::test]
 async fn expression_draw_reaches_writer_without_planner_and_replays_after_failure() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "桂")
         .await
         .unwrap();
@@ -372,7 +372,7 @@ fn bakery_scene() -> SceneFile {
 #[tokio::test]
 async fn successful_turn_atomically_commits_with_complete_logical_history() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
@@ -394,7 +394,10 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
         .run_turn(&session.id, "嘉祥：下午好。", Some("request-2"))
         .await
         .unwrap();
-    let context = storage.load_context(&session.id).await.unwrap();
+    let context = Repository::new(&storage)
+        .load_context(&session.id)
+        .await
+        .unwrap();
 
     assert_eq!(first.end_time, "2026-09-03T12:01:00+09:00");
     assert_eq!(second.end_time, "2026-09-03T12:02:00+09:00");
@@ -425,7 +428,7 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
 #[tokio::test]
 async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
@@ -473,7 +476,7 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
 #[tokio::test]
 async fn committed_signature_is_stripped_from_storage_and_later_history() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
@@ -495,7 +498,7 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
         .await
         .unwrap();
 
-    let stored = storage
+    let stored = Repository::new(&storage)
         .writer_response(&first.turn_id, "fake-writer")
         .await
         .unwrap()
@@ -509,7 +512,7 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
 #[tokio::test]
 async fn passing_continuity_audit_overrides_writer_elapsed_time() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -528,7 +531,7 @@ async fn passing_continuity_audit_overrides_writer_elapsed_time() {
 #[tokio::test]
 async fn writer_component_context_is_independent_of_explicit_cache_capability() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
@@ -584,7 +587,7 @@ async fn writer_component_context_is_independent_of_explicit_cache_capability() 
 #[tokio::test]
 async fn request_id_is_idempotent_and_committed_once() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -609,11 +612,11 @@ async fn request_id_is_idempotent_and_committed_once() {
 #[tokio::test]
 async fn request_id_is_scoped_to_session() {
     let (_directory, storage) = database().await;
-    let first_session = storage
+    let first_session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let second_session = storage
+    let second_session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -662,11 +665,11 @@ async fn legacy_global_request_id_constraint_is_migrated() {
             .unwrap();
     }
     let storage = Storage::open(&path).await.unwrap();
-    let first_session = storage
+    let first_session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let second_session = storage
+    let second_session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -691,7 +694,7 @@ async fn legacy_global_request_id_constraint_is_migrated() {
 #[tokio::test]
 async fn every_configured_audit_is_executed_and_recorded() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -703,7 +706,6 @@ async fn every_configured_audit_is_executed_and_recorded() {
                 Ok(AuditResult {
                     proposal_rejections: Vec::new(),
                     voice_style: None,
-
                     requires_revision: false,
                     review: "通过。".into(),
                     elapsed_minutes: Some(1),
@@ -738,7 +740,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
 #[tokio::test]
 async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostics() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -748,7 +750,6 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
                 voice_style: None,
-
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -756,7 +757,6 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
                 voice_style: None,
-
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -764,7 +764,6 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
                 voice_style: None,
-
                 requires_revision: false,
                 review: "通过。".into(),
                 elapsed_minutes: Some(1),
@@ -789,7 +788,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
 #[tokio::test]
 async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -797,7 +796,6 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
         Ok(AuditResult {
             proposal_rejections: Vec::new(),
             voice_style: None,
-
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -857,7 +855,6 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             Ok(output(AuditResult {
                 proposal_rejections: Vec::new(),
                 voice_style: None,
-
                 requires_revision: false,
                 review: "pass".into(),
                 elapsed_minutes: Some(1),
@@ -875,7 +872,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         }
     }
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -918,7 +915,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
 #[tokio::test]
 async fn revision_is_written_once_and_verified_before_commit() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -932,7 +929,6 @@ async fn revision_is_written_once_and_verified_before_commit() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-
         requires_revision: true,
         review: "需要修复。".into(),
         elapsed_minutes: Some(4),
@@ -941,7 +937,6 @@ async fn revision_is_written_once_and_verified_before_commit() {
         audits.push_back(Ok(AuditResult {
             proposal_rejections: Vec::new(),
             voice_style: None,
-
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -950,7 +945,6 @@ async fn revision_is_written_once_and_verified_before_commit() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(7),
@@ -991,7 +985,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
             "signature:香草：初稿。"
         );
     }
-    let stored = storage
+    let stored = Repository::new(&storage)
         .writer_response(&turn.turn_id, "fake-writer")
         .await
         .unwrap()
@@ -1013,7 +1007,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
 #[tokio::test]
 async fn failed_verification_gets_another_targeted_revision() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -1028,7 +1022,6 @@ async fn failed_verification_gets_another_targeted_revision() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-
         requires_revision: true,
         review: "删除职责表达。".into(),
         elapsed_minutes: Some(4),
@@ -1037,7 +1030,6 @@ async fn failed_verification_gets_another_targeted_revision() {
         audits.push_back(Ok(AuditResult {
             proposal_rejections: Vec::new(),
             voice_style: None,
-
             requires_revision: false,
             review: "通过。".into(),
             elapsed_minutes: Some(1),
@@ -1047,7 +1039,6 @@ async fn failed_verification_gets_another_targeted_revision() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(1),
@@ -1055,7 +1046,6 @@ async fn failed_verification_gets_another_targeted_revision() {
     audits.push_back(Ok(AuditResult {
         proposal_rejections: Vec::new(),
         voice_style: None,
-
         requires_revision: false,
         review: "通过。".into(),
         elapsed_minutes: Some(9),
@@ -1117,7 +1107,7 @@ async fn failed_verification_gets_another_targeted_revision() {
 #[tokio::test]
 async fn concurrent_turns_from_same_parent_cannot_both_commit() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -1147,7 +1137,7 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
 #[tokio::test]
 async fn concurrent_retries_share_result_and_close_both_attempts() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -1189,7 +1179,7 @@ async fn concurrent_retries_share_result_and_close_both_attempts() {
 #[tokio::test]
 async fn fork_excludes_target_turn_and_inherits_boundary() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
@@ -1211,7 +1201,10 @@ async fn fork_excludes_target_turn_and_inherits_boundary() {
         .fork_before(&session.id, &second.turn_id)
         .await
         .unwrap();
-    let context = storage.load_context(&fork.id).await.unwrap();
+    let context = Repository::new(&storage)
+        .load_context(&fork.id)
+        .await
+        .unwrap();
     assert_eq!(fork.player_character, "嘉祥");
     assert_eq!(fork.last_turn_id.as_deref(), Some(first.turn_id.as_str()));
     assert_eq!(context.transcript.len(), 1);
@@ -1222,7 +1215,7 @@ async fn fork_excludes_target_turn_and_inherits_boundary() {
 #[tokio::test]
 async fn fork_rebuilds_complete_writer_history_without_component_cache_selection() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
         .await
         .unwrap();
@@ -1258,7 +1251,11 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
         .unwrap();
     assert_eq!(*writer.cache_creations.lock().unwrap(), 0);
     assert_eq!(
-        storage.load_context(&fork.id).await.unwrap().transcript[0]
+        Repository::new(&storage)
+            .load_context(&fork.id)
+            .await
+            .unwrap()
+            .transcript[0]
             .turn
             .id,
         first.turn_id
@@ -1271,7 +1268,7 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
 #[tokio::test]
 async fn history_search_is_confined_to_turn_chain() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -1286,7 +1283,7 @@ async fn history_search_is_confined_to_turn_chain() {
         .await
         .unwrap();
     assert_eq!(
-        storage
+        Repository::new(&storage)
             .search_history(&session.id, "钥匙")
             .await
             .unwrap()
@@ -1298,7 +1295,7 @@ async fn history_search_is_confined_to_turn_chain() {
         .await
         .unwrap();
     assert!(
-        storage
+        Repository::new(&storage)
             .search_history(&fork.id, "钥匙")
             .await
             .unwrap()
@@ -1309,13 +1306,24 @@ async fn history_search_is_confined_to_turn_chain() {
 #[tokio::test]
 async fn scene_supplies_context_canon_and_time_without_synthetic_turn() {
     let (_directory, storage) = database().await;
-    storage.import_scene(bakery_scene()).await.unwrap();
-    assert!(storage.import_scene(bakery_scene()).await.is_err());
-    let session = storage
+    Repository::new(&storage)
+        .import_scene(bakery_scene())
+        .await
+        .unwrap();
+    assert!(
+        Repository::new(&storage)
+            .import_scene(bakery_scene())
+            .await
+            .is_err()
+    );
+    let session = Repository::new(&storage)
         .create_session_from_scene("bakery-noon", "嘉祥")
         .await
         .unwrap();
-    let context = storage.load_context(&session.id).await.unwrap();
+    let context = Repository::new(&storage)
+        .load_context(&session.id)
+        .await
+        .unwrap();
     assert_eq!(context.current_time, "2026-09-03T12:00:00+09:00");
     assert!(context.scene_context.contains("嘉祥回到店里"));
     assert_eq!(context.character_canon, "巧克力很活泼。");
@@ -1325,7 +1333,7 @@ async fn scene_supplies_context_canon_and_time_without_synthetic_turn() {
 #[tokio::test]
 async fn empty_input_runs_the_normal_writer_corrector_pipeline() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -1386,12 +1394,12 @@ async fn legacy_director_database_is_rejected_without_modification() {
 async fn session_requires_and_persists_player_character() {
     let (_directory, storage) = database().await;
     assert!(
-        storage
+        Repository::new(&storage)
             .create_session("2026-09-03T12:00:00+09:00", "", "")
             .await
             .is_err()
     );
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -1555,7 +1563,7 @@ impl nekos::llm::StructuredClient for EndpointClient {
             let assessment = serde_json::json!({"metrics":metrics,"reviews":reviews,
                 "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
                 "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-                "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"pending_requests":[],"topology_turns":input["drama"]["topology_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"structures":if self.repeat_topology {serde_json::json!([{"kind":"independent_environment","participants":["巧克力"],"initiators":["巧克力"],"matter":input["committed_turns"].as_array().unwrap().iter().find(|entry|entry["turn"] == t["turn"]).unwrap()["narrative"]}])} else {serde_json::json!([])}})).collect::<Vec<_>>()});
+                "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"pending_requests":[],"topology_turns":input["drama"]["topology_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"scenes":[],"structures":if self.repeat_topology {serde_json::json!([{"kind":"independent_environment","participants":["巧克力"],"initiators":["巧克力"],"matter":input["committed_turns"].as_array().unwrap().iter().find(|entry|entry["turn"] == t["turn"]).unwrap()["narrative"]}])} else {serde_json::json!([])}})).collect::<Vec<_>>()});
             let mut fields = assessment.as_object().unwrap().clone();
             fields.insert(
                 "appearances".into(),
@@ -1632,7 +1640,7 @@ async fn warmup_drama(
     }
     let current = storage.get_session(&session.id).await.unwrap();
     assert!(
-        storage
+        Repository::new(storage)
             .world_state(&current)
             .await
             .unwrap()
@@ -1713,7 +1721,7 @@ fn event_prompts() -> PromptConfig {
 #[tokio::test]
 async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "海滩", "嘉祥")
         .await
         .unwrap();
@@ -1728,7 +1736,10 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .unwrap()
         .intervention
         .cooldown_turns = 2;
-    let initial = storage.world_state(&session).await.unwrap();
+    let initial = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
     let runtime = Orchestrator::new(
         storage.clone(),
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
@@ -1743,7 +1754,13 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
             .await
             .is_err()
     );
-    assert_eq!(storage.world_state(&session).await.unwrap(), initial);
+    assert_eq!(
+        Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap(),
+        initial
+    );
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
@@ -1760,7 +1777,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
     assert_eq!(planner.calls.lock().unwrap().len(), 10);
-    let state = storage
+    let state = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
@@ -1777,21 +1794,24 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     assert!(!writer_input.contains("persona_facets\":\"mostly_"));
     assert!(writer_input.contains("开端"));
     assert!(!writer_input.contains("相容细节4") || !writer_input.contains("相容细节3")); // Only selected candidate.
-    let fork = storage
+    let fork = Repository::new(&storage)
         .fork_before_with_world(&session.id, &second.turn_id)
         .await
         .unwrap();
     let mut boundary = storage.get_session(&session.id).await.unwrap();
     boundary.last_turn_id = Some(first.turn_id);
     assert_eq!(
-        storage.world_state(&fork).await.unwrap(),
-        storage.world_state(&boundary).await.unwrap()
+        Repository::new(&storage).world_state(&fork).await.unwrap(),
+        Repository::new(&storage)
+            .world_state(&boundary)
+            .await
+            .unwrap()
     );
 }
 #[tokio::test]
 async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -1812,7 +1832,7 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
         .run_turn(&session.id, "", Some("one"))
         .await
         .unwrap();
-    let state = storage
+    let state = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -1828,12 +1848,15 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
 #[tokio::test]
 async fn creative_timeout_does_not_commit_world_or_consume_draws() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = storage.world_state(&session).await.unwrap();
+    let before = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
     let mut p = event_prompts();
     p.drama_designer
         .as_mut()
@@ -1855,7 +1878,13 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         runtime.run_turn(&session.id, "", Some("timeout")).await,
         Err(Error::RequestTimeout(_))
     ));
-    assert_eq!(storage.world_state(&session).await.unwrap(), before);
+    assert_eq!(
+        Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap(),
+        before
+    );
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 3);
 }
 
@@ -1864,7 +1893,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
 async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_text() {
     use nekos::drama_events::*;
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -1888,10 +1917,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         .run_turn(&session.id, "", Some("start"))
         .await
         .unwrap();
-    let cite = |turn, quote: &str| Citation {
-        turn,
-        quote: quote.into(),
-    };
+    let cite = |turn| Citation { turn };
     let mut actual = ActualEvent {
         id: "shell-event".into(),
         source_direction: None,
@@ -1902,7 +1928,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         unresolved: vec!["制作挂件".into()],
         player_dependency: None,
         status: EventStatus::Active,
-        evidence: vec![cite(1, "发现贝壳了，我想做挂件。")],
+        evidence: vec![cite(1)],
     };
     planner.facts.lock().unwrap().events = vec![actual.clone()];
     runtime
@@ -1912,14 +1938,14 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     actual.status = EventStatus::Completed;
     actual.unresolved.clear();
     actual.changes.push("挂件做好".into());
-    actual.evidence.push(cite(2, "挂件做好了。"));
+    actual.evidence.push(cite(2));
     planner.facts.lock().unwrap().events.clear();
     planner.facts.lock().unwrap().event_updates = vec![actual.into()];
     runtime
         .run_turn(&session.id, "", Some("setup"))
         .await
         .unwrap();
-    let state = storage
+    let state = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -1935,7 +1961,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     planner.facts.lock().unwrap().hooks = vec![HookReview {
         id: id.clone(),
         status: HookStatus::Ready,
-        evidence: vec![cite(3, "我把挂件收好了。")],
+        evidence: vec![cite(3)],
         reason: "挂件已收好，可以展示".into(),
     }];
     runtime
@@ -1944,7 +1970,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         .unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 2);
     assert_eq!(creator.calls.lock().unwrap()[1]["phase"], "payoff");
-    let state = storage
+    let state = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -1966,14 +1992,14 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     planner.facts.lock().unwrap().hooks = vec![HookReview {
         id,
         status: HookStatus::Recovered,
-        evidence: vec![cite(3, "我把挂件收好了。"), cite(4, "大家看看我的挂件！")],
+        evidence: vec![cite(3), cite(4)],
         reason: "已经实际展示".into(),
     }];
     runtime
         .run_turn(&session.id, "", Some("record"))
         .await
         .unwrap();
-    let state = storage
+    let state = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -1986,12 +2012,15 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
 #[tokio::test]
 async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let initial = storage.world_state(&session).await.unwrap();
+    let initial = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
     let planner = EndpointClient::default();
     let mut config = endpoint_prompts();
     // This replay fixture needs a quiet next turn; production cooldown is now zero.
@@ -2014,7 +2043,13 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
             .await
             .is_err()
     );
-    assert_eq!(storage.world_state(&session).await.unwrap(), initial);
+    assert_eq!(
+        Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap(),
+        initial
+    );
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
     let runtime = Orchestrator::new(
         storage.clone(),
@@ -2028,7 +2063,7 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         .await
         .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
-    let state = storage
+    let state = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
@@ -2037,7 +2072,7 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         .run_turn(&session.id, "继续", Some("second"))
         .await
         .unwrap();
-    let next_state = storage
+    let next_state = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -2047,35 +2082,38 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
     assert_eq!(next_state.history.len(), 1);
     assert_eq!(next_state.ended[0].exit, nekos::drama::ExitKind::Superseded);
     let markers = storage
-        .canonical_markers_after(&session.id, Some(&first.turn_id))
+        .history_from_head(Some(second.turn_id.clone()), Some(first.turn_id.clone()))
         .await
         .unwrap();
     assert_eq!(markers.len(), 1);
-    assert_eq!(markers[0].0, second.turn_id);
+    assert_eq!(markers[0].id, second.turn_id);
     assert!(
         storage
-            .canonical_markers_after(&session.id, Some(&second.turn_id))
+            .history_from_head(Some(second.turn_id.clone()), Some(second.turn_id.clone()))
             .await
             .unwrap()
             .is_empty()
     );
-    let fork = storage
+    let fork = Repository::new(&storage)
         .fork_before_with_world(&session.id, &second.turn_id)
         .await
         .unwrap();
-    assert_eq!(storage.world_state(&fork).await.unwrap(), state);
+    assert_eq!(
+        Repository::new(&storage).world_state(&fork).await.unwrap(),
+        state
+    );
     let markers = storage
-        .canonical_markers_after(&fork.id, None)
+        .history_from_head(fork.last_turn_id.clone(), None)
         .await
         .unwrap();
     assert_eq!(markers.len(), 4);
-    assert_eq!(markers.last().unwrap().0, first.turn_id);
+    assert_eq!(markers.last().unwrap().id, first.turn_id);
 }
 #[tokio::test]
 #[allow(clippy::similar_names)]
 async fn v10_endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2112,7 +2150,7 @@ async fn v10_endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
 #[tokio::test]
 async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     let (dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2124,7 +2162,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     )
     .unwrap();
     assert!(matches!(
-        storage.world_state(&session).await,
+        Repository::new(&storage).world_state(&session).await,
         Err(Error::IncompatibleWorldState)
     ));
     let mut legacy = legacy;
@@ -2135,7 +2173,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     )
     .unwrap();
     assert!(matches!(
-        storage.world_state(&session).await,
+        Repository::new(&storage).world_state(&session).await,
         Err(Error::IncompatibleWorldState)
     ));
 }
@@ -2143,7 +2181,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
 #[tokio::test]
 async fn schema_errors_use_the_same_bounded_repair_path() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2175,11 +2213,14 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
 #[tokio::test]
 async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let before = storage.world_state(&session).await.unwrap();
+    let before = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
     let planner = EndpointClient {
         invalid: true,
         persistent_invalid: true,
@@ -2198,19 +2239,13 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     assert_eq!(planner.calls.lock().unwrap().len(), 6);
     assert!(generated.lock().unwrap().is_empty());
     assert_eq!(
-        storage
+        Repository::new(&storage)
             .world_state(&storage.get_session(&session.id).await.unwrap())
             .await
             .unwrap(),
         before
     );
-    assert!(
-        storage
-            .canonical_markers_after(&session.id, None)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(storage.history(&session.id).await.unwrap().is_empty());
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     assert_eq!(attempt.status, "failed");
     assert_eq!(
@@ -2229,12 +2264,15 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
 #[allow(clippy::too_many_lines)]
 async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary() {
     let (dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = storage.world_state(&session).await.unwrap();
+    let before = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
     let planner = EndpointClient {
         repeat_topology: true,
         ..Default::default()
@@ -2242,7 +2280,11 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     // Backfill identifies the existing committed comparison turns; no new facts are invented.
     // Warmup saved empty recognitions, so make a branch-compatible initial recognition fixture.
     let mut prepared = before.clone();
-    let committed = storage.load_context(&session.id).await.unwrap().transcript;
+    let committed = Repository::new(&storage)
+        .load_context(&session.id)
+        .await
+        .unwrap()
+        .transcript;
     let topology = prepared.drama.as_mut().unwrap();
     let through = topology.topology.through;
     topology.topology.turns = committed
@@ -2256,7 +2298,6 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
                 participants: vec!["巧克力".into()],
                 initiators: vec!["巧克力".into()],
                 matter: t.narrative.clone(),
-                duration: None,
                 shortest: None,
                 longest: None,
                 duration_basis: None,
@@ -2288,7 +2329,13 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
             .await
             .is_err()
     );
-    assert_eq!(storage.world_state(&session).await.unwrap(), prepared);
+    assert_eq!(
+        Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap(),
+        prepared
+    );
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
     let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
@@ -2299,7 +2346,7 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
         .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
     assert!(received_inputs.lock().unwrap()[0].contains("topology_adjustments"));
-    let boundary = storage
+    let boundary = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
@@ -2315,18 +2362,21 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
         .run_turn(&session.id, "", Some("topology-next"))
         .await
         .unwrap();
-    let fork = storage
+    let fork = Repository::new(&storage)
         .fork_before_with_world(&session.id, &second.turn_id)
         .await
         .unwrap();
-    assert_eq!(storage.world_state(&fork).await.unwrap(), boundary);
+    assert_eq!(
+        Repository::new(&storage).world_state(&fork).await.unwrap(),
+        boundary
+    );
     assert_eq!(fork.last_turn_id.as_deref(), Some(first.turn_id.as_str()));
 }
 
 #[tokio::test]
 async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2374,7 +2424,7 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
 #[tokio::test]
 async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2431,11 +2481,14 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
 #[tokio::test]
 async fn failed_recognition_keeps_sibling_preparations_without_committing_world() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let before = storage.world_state(&session).await.unwrap();
+    let before = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
     let planner = EndpointClient {
         invalid_component: Some("drama_interaction"),
         persistent_invalid: true,
@@ -2456,7 +2509,13 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
             .await
             .is_err()
     );
-    assert_eq!(storage.world_state(&session).await.unwrap(), before);
+    assert_eq!(
+        Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap(),
+        before
+    );
     assert!(received_inputs.lock().unwrap().is_empty());
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
@@ -2488,7 +2547,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
 async fn designer_setups_and_opening_run_concurrently() {
     use nekos::drama_events::{ActualEvent, Citation, EventStatus};
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2504,10 +2563,7 @@ async fn designer_setups_and_opening_run_concurrently() {
         unresolved: vec![],
         player_dependency: None,
         status: EventStatus::Completed,
-        evidence: vec![Citation {
-            turn: 3,
-            quote: String::new(),
-        }],
+        evidence: vec![Citation { turn: 3 }],
     }];
     let creator = CreativeClient {
         ready: Some(Arc::new(Barrier::new(2))),
@@ -2537,7 +2593,7 @@ async fn designer_setups_and_opening_run_concurrently() {
 #[tokio::test]
 async fn background_override_routes_repairs_independently_from_drama() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "海滩", "嘉祥")
         .await
         .unwrap();
@@ -2579,7 +2635,7 @@ async fn background_override_routes_repairs_independently_from_drama() {
 #[tokio::test]
 async fn assessment_override_routes_persona_events_and_repairs_to_selected_model() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2655,7 +2711,7 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
 #[tokio::test]
 async fn persona_override_routes_only_persona_and_its_repairs() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2821,7 +2877,7 @@ impl CorrectorClient for VoiceCorrector {
 #[tokio::test]
 async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2912,7 +2968,7 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
 #[tokio::test]
 async fn missing_voice_assessment_does_not_commit_candidate() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2978,7 +3034,7 @@ impl nekos::llm::StructuredClient for CouplingClient {
 async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_turn() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -2999,10 +3055,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         unresolved: vec![],
         player_dependency: None,
         status: nekos::drama_events::EventStatus::Completed,
-        evidence: vec![nekos::drama_events::Citation {
-            turn: 3,
-            quote: String::new(),
-        }],
+        evidence: vec![nekos::drama_events::Citation { turn: 3 }],
     }];
     let strong = Arc::new(AtomicBool::new(true));
     let creator = CreativeClient::default();
@@ -3045,7 +3098,12 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     .unwrap();
     assert!(creator.calls.lock().unwrap().is_empty()); // Includes deferred setups, not only opening.
     let current = storage.get_session(&session.id).await.unwrap();
-    let state = storage.world_state(&current).await.unwrap().drama.unwrap();
+    let state = Repository::new(&storage)
+        .world_state(&current)
+        .await
+        .unwrap()
+        .drama
+        .unwrap();
     assert!(state.strongly_coupled());
     assert!(state.pending_allocation.is_none());
     assert!(!state.history.is_empty());
@@ -3090,7 +3148,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
     assert!(
-        !storage
+        !Repository::new(&storage)
             .world_state(&current)
             .await
             .unwrap()
@@ -3128,7 +3186,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
         }
     }
     let (directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -3256,7 +3314,7 @@ impl CorrectorClient for BalanceCorrector {
 #[tokio::test]
 async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -3272,10 +3330,8 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     )
     .unwrap()
     .unwrap();
-    // Even a certain positive-relation draw must not run; suppression still revises
+    // Relation recognition is independent of category suppression, which still revises
     // the third turn after an earlier dispatch.
-    let fond = &mut balance.catalog.relations[0];
-    (fond.min_absent, fond.supplement_step, fond.cap) = (2, 1.0, 1.0);
     for category in &mut balance.catalog.categories {
         category.limit = 0;
     }
@@ -3304,7 +3360,10 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     }
     let history = storage.history(&session.id).await.unwrap();
     let ids: Vec<String> = history.iter().map(|t| t.id.clone()).collect();
-    let cached = storage.balance_labels(&version, &ids).await.unwrap();
+    let cached = Repository::new(&storage)
+        .balance_labels(&version, &ids)
+        .await
+        .unwrap();
     // Unrevised turns cache the recognized candidate; the revised third turn waits for backfill.
     assert_eq!(cached.len(), 2);
     assert_eq!(cached[&ids[0]][2].categories, vec!["dispatch"]);
@@ -3328,7 +3387,10 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     assert!(verifications[0].contains("runtime 本轮限制人物承担叙事调度"));
     assert!(verifications[0].contains("已授权的软调整（不作落实检查）"));
     assert!(verifications[0].contains("不得要求恢复原本被调整的表现"));
-    let narrative = storage.transcript(&session.id).await.unwrap()[2]
+    let narrative = Repository::new(&storage)
+        .transcript(&session.id)
+        .await
+        .unwrap()[2]
         .narrative
         .clone();
     assert!(narrative.contains("我去开门"));
@@ -3337,7 +3399,7 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
 #[tokio::test]
 async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -3378,7 +3440,10 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
             .iter()
             .any(|l| l.starts_with("audit:balance_gate"))
     );
-    let transcript = storage.transcript(&session.id).await.unwrap();
+    let transcript = Repository::new(&storage)
+        .transcript(&session.id)
+        .await
+        .unwrap();
     assert!(transcript[0].narrative.contains("主人别逗巧克力了"));
     assert!(!transcript[0].narrative.contains("昨天吃了两份蛋糕"));
 }
@@ -3477,7 +3542,7 @@ impl nekos::llm::StructuredClient for OpeningReviser {
 async fn opening_review_passes_or_skips_empty_pool_without_revision() {
     for empty in [false, true] {
         let (_dir, storage) = database().await;
-        let session = storage
+        let session = Repository::new(&storage)
             .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
             .await
             .unwrap();
@@ -3523,12 +3588,15 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
 #[tokio::test]
 async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = storage.world_state(&session).await.unwrap();
+    let before = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
     let reviewer = OpeningReviewer {
         planner: EndpointClient::default(),
         calls: Default::default(),
@@ -3558,7 +3626,13 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
             .await
             .is_err()
     );
-    assert_eq!(storage.world_state(&session).await.unwrap(), before);
+    assert_eq!(
+        Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap(),
+        before
+    );
     let writer = FakeWriter::successful(1);
     let inputs = writer.writes.clone();
     let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
@@ -3606,12 +3680,15 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
 async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_writer() {
     for fail_review in [false, true] {
         let (_dir, storage) = database().await;
-        let session = storage
+        let session = Repository::new(&storage)
             .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
-        let before = storage.world_state(&session).await.unwrap();
+        let before = Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap();
         let reviewer = OpeningReviewer {
             planner: EndpointClient::default(),
             calls: Default::default(),
@@ -3641,7 +3718,13 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
                 .await
                 .is_err()
         );
-        assert_eq!(storage.world_state(&session).await.unwrap(), before);
+        assert_eq!(
+            Repository::new(&storage)
+                .world_state(&session)
+                .await
+                .unwrap(),
+            before
+        );
         assert!(inputs.lock().unwrap().is_empty());
         assert_eq!(
             creator.revisions.lock().unwrap().len(),
@@ -3654,12 +3737,15 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
 #[allow(clippy::too_many_lines)]
 async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = storage.world_state(&session).await.unwrap();
+    let before = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
     let mut config = endpoint_prompts();
     let drama = config.drama_designer.as_mut().unwrap();
     drama.characterizations.enabled = true;
@@ -3705,7 +3791,13 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         .unwrap()
         .is_err()
     );
-    assert_eq!(storage.world_state(&session).await.unwrap(), before);
+    assert_eq!(
+        Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap(),
+        before
+    );
     assert!(writes.lock().unwrap().is_empty());
     let calls: Vec<serde_json::Value> = persona
         .calls
@@ -3805,12 +3897,15 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
 #[allow(clippy::too_many_lines)]
 async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_failure() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = storage.world_state(&session).await.unwrap();
+    let before = Repository::new(&storage)
+        .world_state(&session)
+        .await
+        .unwrap();
     let mut config = endpoint_prompts();
     let characters = config.planner.as_ref().unwrap().characters.clone();
     let drama = config.drama_designer.as_mut().unwrap();
@@ -3857,7 +3952,13 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
             .await
             .is_err()
     );
-    assert_eq!(storage.world_state(&session).await.unwrap(), before);
+    assert_eq!(
+        Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap(),
+        before
+    );
     let calls: Vec<serde_json::Value> = planner
         .calls
         .lock()
@@ -3888,7 +3989,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
         .await
         .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), calls_before);
-    let state = storage
+    let state = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -3922,7 +4023,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
 #[tokio::test]
 async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -3938,8 +4039,6 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
     .unwrap()
     .unwrap();
     balance.catalog.relations.truncate(1);
-    let fond = &mut balance.catalog.relations[0];
-    (fond.min_absent, fond.supplement_step, fond.cap) = (1, 1.0, 1.0);
     config.corrector.balance = Some(balance);
     let writer = FakeWriter::new(vec![
         Ok(draft(1, "香草：我想喝茶。\n巧克力：好呀。")),
@@ -4043,7 +4142,7 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
         (true, true, true),
     ] {
         let (_directory, storage) = database().await;
-        let session = storage
+        let session = Repository::new(&storage)
             .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
             .await
             .unwrap();
@@ -4217,7 +4316,7 @@ impl nekos::llm::StructuredClient for SupplyCreator {
 #[tokio::test]
 async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -4258,7 +4357,10 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
             .all(|d| d["opening"].is_null())
     );
     let current = storage.get_session(&session.id).await.unwrap();
-    let world = storage.world_state(&current).await.unwrap();
+    let world = Repository::new(&storage)
+        .world_state(&current)
+        .await
+        .unwrap();
     let state = world.drama.as_ref().unwrap();
     assert_eq!(state.creative.proposal_rejections.len(), 1);
     assert!(state.creative.events.is_empty());
@@ -4291,12 +4393,15 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         .fork_before(&session.id, &later.turn_id)
         .await
         .unwrap();
-    assert_eq!(storage.world_state(&fork).await.unwrap(), world);
+    assert_eq!(
+        Repository::new(&storage).world_state(&fork).await.unwrap(),
+        world
+    );
 }
 #[tokio::test]
 async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
     let (_dir, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -4318,7 +4423,7 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         .run_turn(&session.id, "今天先看看，不一定做。", Some("verify-supply"))
         .await
         .unwrap();
-    let state = storage
+    let state = Repository::new(&storage)
         .world_state(&storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -4334,12 +4439,15 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
 async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
     for protocol_failure in [false, true] {
         let (_dir, storage) = database().await;
-        let session = storage
+        let session = Repository::new(&storage)
             .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
-        let before = storage.world_state(&session).await.unwrap();
+        let before = Repository::new(&storage)
+            .world_state(&session)
+            .await
+            .unwrap();
         let creator = SupplyCreator::default();
         let corrector = ProposalCorrector {
             invalid_attempts: if protocol_failure { 9 } else { 0 },
@@ -4360,7 +4468,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
                 .is_err()
         );
         assert_eq!(
-            storage
+            Repository::new(&storage)
                 .world_state(&storage.get_session(&session.id).await.unwrap())
                 .await
                 .unwrap(),
@@ -4439,7 +4547,7 @@ fn balance_diagnostic_prompts() -> PromptConfig {
 #[tokio::test]
 async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -4482,7 +4590,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
 #[tokio::test]
 async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
@@ -4554,7 +4662,7 @@ impl CorrectorClient for TypedAuditCorrector {
 #[tokio::test]
 async fn renamed_and_reordered_audits_keep_explicit_semantics_through_revision() {
     let (_directory, storage) = database().await;
-    let session = storage
+    let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();

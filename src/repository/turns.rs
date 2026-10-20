@@ -7,7 +7,6 @@ use crate::{
         CompletedTurn, ContextDraft, PendingTurn, Session, SuggestedOption, TranscriptTurn,
         TurnDraft,
     },
-    storage::Storage,
     world::WorldState,
 };
 use serde::{Deserialize, Serialize};
@@ -17,9 +16,10 @@ struct NativeReceipt {
     model: String,
     message: ModelContent,
 }
-impl Storage {
+impl super::Repository<'_> {
     pub async fn world_state(&self, session: &Session) -> Result<WorldState> {
         let document = self
+            .storage
             .document_at(&Boundary::from(session), WORLD)
             .await?
             .ok_or(Error::IncompatibleWorldState)?;
@@ -52,6 +52,7 @@ impl Storage {
             documents.push(world_document(&world)?);
         }
         let receipt = self
+            .storage
             .commit_batch(CommitBatch {
                 expected: Boundary {
                     session_id: pending.session_id,
@@ -89,20 +90,21 @@ impl Storage {
         session_id: &str,
         request_id: &str,
     ) -> Result<Option<CompletedTurn>> {
-        match self.turn_by_request(session_id, request_id).await? {
+        match self.storage.turn_by_request(session_id, request_id).await? {
             Some(turn) => Ok(Some(self.completed_turn(turn).await?)),
             None => Ok(None),
         }
     }
     async fn narratives(&self, ids: &[String]) -> Result<BTreeMap<String, TurnDraft>> {
-        self.documents_at_turns(ids, NARRATIVE)
+        self.storage
+            .documents_at_turns(ids, NARRATIVE)
             .await?
             .into_iter()
             .map(|(id, doc)| Ok((id, doc.decode(1)?)))
             .collect()
     }
     pub async fn transcript(&self, session_id: &str) -> Result<Vec<TranscriptTurn>> {
-        let turns = self.history(session_id).await?;
+        let turns = self.storage.history(session_id).await?;
         let ids = turns.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
         let mut texts = self.narratives(&ids).await?;
         turns
@@ -119,19 +121,19 @@ impl Storage {
             .collect()
     }
     pub async fn load_context(&self, session_id: &str) -> Result<ContextDraft> {
-        let session = self.get_session(session_id).await?;
+        let session = self.storage.get_session(session_id).await?;
         // Pin history to the head captured above, even if a different request commits concurrently.
         let transcript = self.transcript_at(&session).await?;
-        let initial_time = self.session_initial_time(session_id).await?;
+        let initial_time = self.storage.session_initial_time(session_id).await?;
         let current_time = transcript
             .last()
             .map_or(initial_time, |t| t.turn.end_time.clone());
         let scene_context = match &session.scene_id {
-            Some(id) => self.scene_context(id).await?,
+            Some(id) => self.storage.scene_context(id).await?,
             None => String::new(),
         };
         Ok(ContextDraft {
-            character_canon: self.character_canon(session_id).await?,
+            character_canon: self.storage.character_canon(session_id).await?,
             session,
             current_time,
             scene_context,
@@ -140,6 +142,7 @@ impl Storage {
     }
     async fn transcript_at(&self, session: &Session) -> Result<Vec<TranscriptTurn>> {
         let turns = self
+            .storage
             .history_from_head(session.last_turn_id.clone(), None)
             .await?;
         let mut texts = self
@@ -175,7 +178,7 @@ impl Storage {
             .collect())
     }
     pub async fn last_options(&self, session_id: &str) -> Result<Vec<SuggestedOption>> {
-        let session = self.get_session(session_id).await?;
+        let session = self.storage.get_session(session_id).await?;
         let Some(id) = session.last_turn_id else {
             return Ok(vec![]);
         };
@@ -201,7 +204,11 @@ impl Storage {
         model: &str,
     ) -> Result<BTreeMap<String, ModelContent>> {
         let mut responses = BTreeMap::new();
-        for (id, doc) in self.documents_at_turns(&turn_ids, WRITER_RESPONSE).await? {
+        for (id, doc) in self
+            .storage
+            .documents_at_turns(&turn_ids, WRITER_RESPONSE)
+            .await?
+        {
             let receipt: NativeReceipt = doc.decode(1)?;
             if receipt.model == model {
                 responses.insert(id, receipt.message);
@@ -209,61 +216,4 @@ impl Storage {
         }
         Ok(responses)
     }
-    pub async fn planner_step(
-        &self,
-        key: &str,
-        request: &str,
-        candidate: Option<&crate::background::BackgroundOutput>,
-    ) -> Result<Option<crate::background::BackgroundOutput>> {
-        let value = candidate.map(serde_json::to_value).transpose()?;
-        self.prepared_step(key, request, value.as_ref())
-            .await?
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(Into::into)
-    }
-    pub async fn canonical_turn_marker(&self, turn_id: &str) -> Result<String> {
-        let turn = self.turn(turn_id).await?;
-        let narrative = self
-            .narratives(std::slice::from_ref(&turn.id))
-            .await?
-            .remove(&turn.id)
-            .ok_or_else(|| Error::InvalidStoredDocument("missing committed narrative".into()))?
-            .narrative;
-        Ok(canonical_marker(
-            &turn.id,
-            &turn.user_input,
-            &narrative,
-            &turn.end_time,
-        ))
-    }
-    pub async fn canonical_markers_after(
-        &self,
-        session_id: &str,
-        after: Option<&str>,
-    ) -> Result<Vec<(String, String)>> {
-        let session = self.get_session(session_id).await?;
-        let turns = self
-            .history_from_head(session.last_turn_id, after.map(str::to_owned))
-            .await?;
-        let mut texts = self
-            .narratives(&turns.iter().map(|t| t.id.clone()).collect::<Vec<_>>())
-            .await?;
-        turns
-            .into_iter()
-            .map(|turn| {
-                let text = texts.remove(&turn.id).ok_or_else(|| {
-                    Error::InvalidStoredDocument("missing committed narrative".into())
-                })?;
-                let marker =
-                    canonical_marker(&turn.id, &turn.user_input, &text.narrative, &turn.end_time);
-                Ok((turn.id, marker))
-            })
-            .collect()
-    }
-}
-fn canonical_marker(id: &str, input: &str, narrative: &str, end_time: &str) -> String {
-    format!(
-        "[NEKOS_CANONICAL_TURN id={id}] Repeated markers with this id denote the same canonical turn and must not be counted twice. Earlier candidates and audit reviews for this turn are revision-process records only. FINAL replaces those candidates; issues resolved in FINAL must not be treated as defects in later turns. Only FINAL is canonical.\nUSER:\n{input}\nFINAL:\n{narrative}\nEND_TIME:{end_time}"
-    )
 }

@@ -1,4 +1,6 @@
 //! Committed v16 state. Older sessions are preserved but require a new session to run.
+mod migrate;
+
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -31,7 +33,7 @@ impl WorldState {
         if value["version"] != 16 || !value["background"].is_object() {
             return Err(Error::IncompatibleWorldState);
         }
-        let state: Self = serde_json::from_value(value)?;
+        let state: Self = serde_json::from_value(migrate::normalize(value))?;
         if let Some(t) = &state.through_time {
             timestamp(t)?;
         }

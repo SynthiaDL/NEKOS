@@ -36,34 +36,6 @@ impl InterventionState {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn advance(
-        &mut self,
-        config: &DramaConfig,
-        assessment: &InterventionAssessment,
-        characters: &[String],
-        player: &str,
-        seed: &str,
-        turn: usize,
-        at: &str,
-        minutes: f64,
-        window_turns: &[usize],
-    ) -> Result<()> {
-        self.advance_with(
-            AdvanceCtx {
-                config,
-                characters,
-                player,
-                seed,
-                turn,
-                at,
-                minutes,
-                window_turns,
-            },
-            assessment,
-        )
-    }
-
     fn advance_inner(
         &mut self,
         ctx: &AdvanceCtx<'_>,

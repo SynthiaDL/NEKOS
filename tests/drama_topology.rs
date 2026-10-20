@@ -11,7 +11,6 @@ fn structure(kind: Kind, names: &[&str], _turn: usize) -> Structure {
         shortest: activity.then_some(Span::FewMinutes),
         longest: activity.then_some(Span::QuarterHour),
         duration_basis: activity.then_some(DurationBasis::CommonSense),
-        duration: None,
         since: None,
     }
 }
@@ -64,7 +63,19 @@ fn distinct_matters_preserve_local_pairs_and_repeat_each_relation_once() {
 #[test]
 fn historical_quote_snapshots_load_but_serialize_as_matter() {
     let old = serde_json::json!({"kind":"dyadic","participants":["a","b"],"initiators":["a"],"quote":"递茶关照"});
-    let record: Structure = serde_json::from_value(old).unwrap();
+    assert!(serde_json::from_value::<Structure>(old.clone()).is_err());
+    let mut world = serde_json::to_value(nekos::world::WorldState::default()).unwrap();
+    world["drama"]["topology"]["turns"] =
+        serde_json::json!([{"turn":1,"structures":[old],"scenes":[]}]);
+    let record = nekos::world::WorldState::decode(&world.to_string())
+        .unwrap()
+        .drama
+        .unwrap()
+        .topology
+        .turns
+        .remove(0)
+        .structures
+        .remove(0);
     assert_eq!(record.matter, "递茶关照");
     let saved = serde_json::to_value(record).unwrap();
     assert_eq!(saved["matter"], "递茶关照");
@@ -291,16 +302,18 @@ fn advance(
     seed: usize,
 ) {
     state
-        .advance(
-            config,
+        .advance_with(
+            nekos::drama::AdvanceCtx {
+                config,
+                characters: actors,
+                player: "player",
+                seed: &seed.to_string(),
+                turn: 3,
+                at: DRAW_AT,
+                minutes: 0.0,
+                window_turns: &[1, 2],
+            },
             assessment,
-            actors,
-            "player",
-            &seed.to_string(),
-            3,
-            DRAW_AT,
-            0.0,
-            &[1, 2],
         )
         .unwrap();
 }
@@ -347,10 +360,7 @@ fn protected_and_required_actors_are_completely_exempt_and_illegal_rewire_omits(
     config.facets[0].planner_interruptible = false;
     assessment.eligibility[0].active_facets = vec![ActiveFacet {
         facet_id: "play".into(),
-        evidence: vec![Citation {
-            turn: 2,
-            quote: "committed".into(),
-        }],
+        evidence: vec![Citation { turn: 2 }],
     }];
     assessment.required_actors = vec![RequiredActor {
         actor: "b".into(),
@@ -400,7 +410,7 @@ fn overlapping_structures_share_one_action_and_omit_never_mutates_world_facts() 
     assert_eq!(state.creative, creative);
     assert!(state.history.is_empty());
     assert_eq!(
-        state.writer_brief(3)["omitted_actors"],
+        serde_json::to_value(state.writer_projection(3)).unwrap()["omitted_actors"],
         serde_json::json!(["a"])
     );
 }
@@ -966,9 +976,13 @@ fn two_slot_snapshots_load_into_the_direction_list() {
     let mut legacy = serde_json::to_value(&state).unwrap();
     legacy["main"] = serde_json::to_value(&drawn).unwrap();
     legacy.as_object_mut().unwrap().remove("directions");
-    let mut loaded: InterventionState = serde_json::from_value(legacy).unwrap();
-    assert!(loaded.directions.is_empty());
-    loaded.normalize_legacy();
+    assert!(serde_json::from_value::<InterventionState>(legacy.clone()).is_err());
+    let mut world = serde_json::to_value(nekos::world::WorldState::default()).unwrap();
+    world["drama"] = legacy;
+    let loaded = nekos::world::WorldState::decode(&world.to_string())
+        .unwrap()
+        .drama
+        .unwrap();
     assert_eq!(loaded.directions, vec![drawn]);
     let saved = serde_json::to_value(&loaded).unwrap();
     assert!(saved.get("main").is_none());
@@ -1076,7 +1090,19 @@ fn single_bucket_snapshots_load_as_ranges() {
     let old = serde_json::json!({"kind":"dyadic","participants":["a","b"],"initiators":["a"],
         "matter":"queue","duration":"until_condition","duration_basis":"common_sense",
         "since":{"turn":1,"at":null,"estimate":"few_minutes"}});
-    let record: Structure = serde_json::from_value(old).unwrap();
+    assert!(serde_json::from_value::<Structure>(old.clone()).is_err());
+    let mut world = serde_json::to_value(nekos::world::WorldState::default()).unwrap();
+    world["drama"]["topology"]["turns"] =
+        serde_json::json!([{"turn":1,"structures":[old],"scenes":[]}]);
+    let record = nekos::world::WorldState::decode(&world.to_string())
+        .unwrap()
+        .drama
+        .unwrap()
+        .topology
+        .turns
+        .remove(0)
+        .structures
+        .remove(0);
     assert_eq!(
         record.estimate(),
         Some(Estimate {

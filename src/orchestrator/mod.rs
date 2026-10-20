@@ -1,4 +1,5 @@
 //! Public turn lifecycle and the single gameplay commit boundary.
+use crate::repository::Repository;
 mod planning;
 mod review;
 mod trace;
@@ -112,15 +113,17 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let input = self.resolve_option(session_id, input).await?;
         let request_id = request_id.map_or_else(|| Uuid::now_v7().to_string(), str::to_owned);
         if let Some(existing) = self
-            .storage
+            .repository()
             .completed_by_request(session_id, &request_id)
             .await?
         {
             return Ok(existing);
         }
-        let initial_context = self.storage.load_context(session_id).await?;
+        let initial_context = self.repository().load_context(session_id).await?;
         if self.planner_enabled() {
-            self.storage.world_state(&initial_context.session).await?;
+            self.repository()
+                .world_state(&initial_context.session)
+                .await?;
             if self.planner.is_none() {
                 return Err(Error::InvalidPromptConfig(
                     "planner is enabled but no client is configured".into(),
@@ -131,7 +134,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             crate::inference::attempt_lease(&self.inference_runtimes(), session_id).await;
         let _session_guard = if let Some(guard) = session_lease {
             if let Some(existing) = self
-                .storage
+                .repository()
                 .completed_by_request(session_id, &request_id)
                 .await?
             {
@@ -146,7 +149,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             None
         };
         let context = if _session_guard.is_some() {
-            self.storage.load_context(session_id).await?
+            self.repository().load_context(session_id).await?
         } else {
             initial_context
         };
@@ -284,7 +287,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             ));
         }
         let completed = self
-            .storage
+            .repository()
             .commit_turn(PendingTurn {
                 world_snapshot,
                 turn_id: pending_turn_id.clone(),
@@ -307,7 +310,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         if let (Some(config), Some(labels)) = (&self.prompts.corrector.balance, balance_labels)
             && completed.turn_id == pending_turn_id
             && let Err(error) = self
-                .storage
+                .repository()
                 .save_balance_labels(
                     &config.version,
                     &[(completed.turn_id.clone(), labels)].into_iter().collect(),
@@ -365,10 +368,14 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         if number == 0 {
             return Ok(input.to_owned());
         }
-        let options = self.storage.last_options(session_id).await?;
+        let options = self.repository().last_options(session_id).await?;
         Ok(options
             .get(number - 1)
             .map_or_else(|| input.to_owned(), |option| option.input.clone()))
+    }
+
+    pub fn repository(&self) -> Repository<'_> {
+        Repository::new(&self.storage)
     }
 
     pub fn storage(&self) -> &Storage {

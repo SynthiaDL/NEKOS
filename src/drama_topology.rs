@@ -20,17 +20,6 @@ pub enum Kind {
     /// third party or the scene) as one side; neither joins the commented matter.
     CoObserve,
 }
-/// Length of an interaction as stored by earlier snapshots: one typical bucket. Read only.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum TypicalDuration {
-    FewMinutes,
-    QuarterHour,
-    HalfHour,
-    Hour,
-    Hours,
-    UntilCondition,
-}
 /// One end of a recognized plausible length.
 #[derive(
     Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
@@ -50,47 +39,11 @@ pub enum DurationBasis {
     CommonSense,
 }
 /// Shortest and longest plausible length of an activity, as recognized when it begins.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Estimate {
     pub shortest: Span,
     pub longest: Span,
-}
-impl From<TypicalDuration> for Estimate {
-    fn from(legacy: TypicalDuration) -> Self {
-        let span = match legacy {
-            TypicalDuration::FewMinutes => Span::FewMinutes,
-            TypicalDuration::QuarterHour => Span::QuarterHour,
-            TypicalDuration::HalfHour => Span::HalfHour,
-            TypicalDuration::Hour => Span::Hour,
-            TypicalDuration::Hours => Span::Hours,
-            TypicalDuration::UntilCondition => {
-                return Self {
-                    shortest: Span::QuarterHour,
-                    longest: Span::Hour,
-                };
-            }
-        };
-        Self {
-            shortest: span,
-            longest: span,
-        }
-    }
-}
-impl<'de> Deserialize<'de> for Estimate {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Stored {
-            Range { shortest: Span, longest: Span },
-            Legacy(TypicalDuration),
-        }
-        Ok(match Stored::deserialize(deserializer)? {
-            Stored::Range { shortest, longest } => Self { shortest, longest },
-            Stored::Legacy(legacy) => legacy.into(),
-        })
-    }
 }
 /// Program-carried start of the run a dyad, group or scene belongs to.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -105,8 +58,6 @@ pub struct Structure {
     pub kind: Kind,
     pub participants: Vec<String>,
     pub initiators: Vec<String>,
-    // Read earlier persisted snapshots; all new output and schemas use matter.
-    #[serde(alias = "quote")]
     pub matter: String,
     /// Required for dyads and groups; ignored for solo structures.
     #[serde(default)]
@@ -115,10 +66,6 @@ pub struct Structure {
     pub longest: Option<Span>,
     #[serde(default)]
     pub duration_basis: Option<DurationBasis>,
-    /// Single-bucket estimate of earlier snapshots.
-    #[serde(default, skip_serializing)]
-    #[schemars(skip)]
-    pub duration: Option<TypicalDuration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub since: Option<Since>,
@@ -152,7 +99,6 @@ impl Scene {
 pub struct Turn {
     pub turn: usize,
     pub structures: Vec<Structure>,
-    #[serde(default)]
     pub scenes: Vec<Scene>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -162,11 +108,11 @@ pub struct Key {
     pub initiators: Vec<String>,
 }
 impl Structure {
-    /// The recognized plausible length, or the single bucket of an earlier snapshot.
+    /// The recognized plausible length.
     pub fn estimate(&self) -> Option<Estimate> {
         match (self.shortest, self.longest) {
             (Some(shortest), Some(longest)) => Some(Estimate { shortest, longest }),
-            _ => self.duration.map(Estimate::from),
+            _ => None,
         }
     }
     pub fn key(&self) -> Key {

@@ -1,5 +1,5 @@
 //! Business codecs and convenience repositories. No SQL or provider protocols belong here.
-//! Inherent compatibility methods keep existing callers working while storage stays neutral.
+//! Business operations compose the neutral store through an explicit repository.
 mod balance;
 mod sessions;
 mod turns;
@@ -9,4 +9,14 @@ pub const NARRATIVE: &str = "nekos.narrative";
 pub const WRITER_RESPONSE: &str = "nekos.response.writer";
 fn world_document(state: &WorldState) -> Result<Document> {
     Document::encode(WORLD, state.version, state)
+}
+
+#[derive(Clone, Copy)]
+pub struct Repository<'a> {
+    storage: &'a crate::storage::Storage,
+}
+impl<'a> Repository<'a> {
+    pub fn new(storage: &'a crate::storage::Storage) -> Self {
+        Self { storage }
+    }
 }
