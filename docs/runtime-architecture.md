@@ -382,10 +382,10 @@ Rename `NEKOS_ACTIVITY_PLANNER_*` to `NEKOS_PLANNER_*` and CLI `--activity-plann
 
 ## Reproducible model experiments
 
-One-off probes depending on random temporary directories or a personal gameplay database have been removed from the default Cargo targets. Their historical source remains in Git. Use `examples/structured_probe.rs` with explicit instruction, input and schema files and an explicit output path. It uses storage-free transports, never commits gameplay, and executes a model call only when invoked:
+One-off probes depending on random temporary directories or a personal gameplay database have been removed from the default Cargo targets. Their historical source remains in Git. Use `tools/src/bin/structured_probe.rs` with explicit instruction, input and schema files and an explicit output path. It uses storage-free transports, never commits gameplay, and executes a model call only when invoked:
 
 ```sh
-cargo run --example structured_probe -- \
+cargo run -p nekos-tools --bin structured_probe -- \
   --backend codex --model YOUR_MODEL \
   --instructions instructions.txt --input input.json \
   --schema schema.json --output result.json
@@ -393,7 +393,7 @@ cargo run --example structured_probe -- \
 
 Other supported backends are `antigravity`, `gemini`, `openai` and `openrouter`. HTTP backends read their API keys from environment variables. Store reproducible input artifacts alongside experiment results; do not depend on a random `/tmp` path.
 
-For the new business schemas use `examples/drama_probe.rs` with `--phase opening|setups|payoff --input input.json --output request.json`. By default this exports instructions/input/schema without networking. Add `--call` only to explicitly run an isolated model probe using account/API quota; default backend is `antigravity`, or select `--backend gemini --model gemini-3.8-flash`. Input supplies scene, foreground, player boundary, committed turns and phase-specific task (selected direction, closed events or established hook). The probe never opens a gameplay database. Mock tests validate wiring, not narrative quality; live Writer/Corrector acceptance remains unrun.
+For the new business schemas use `tools/src/bin/drama_probe.rs` with `--phase opening|setups|payoff --input input.json --output request.json`. By default this exports instructions/input/schema without networking. Add `--call` only to explicitly run an isolated model probe using account/API quota; default backend is `antigravity`, or select `--backend gemini --model gemini-3.8-flash`. Input supplies scene, foreground, player boundary, committed turns and phase-specific task (selected direction, closed events or established hook). The probe never opens a gameplay database. Mock tests validate wiring, not narrative quality; live Writer/Corrector acceptance remains unrun.
 
 Evidence references contain only committed turn numbers, checked against the branch (or the configured metric window). Appearance records contain actor/facet IDs and their enclosing turn. Model-facing schemas omit quote text, direction evidence observations, and review reason/established_interaction. The event ledger supplies direction progress from its matter and unresolved actions. Historical v16 text fields are removed at the stored-world decode boundary; they are absent from current domain types. Topology keeps its concrete matter to prevent accidental merging of unrelated interactions.
 

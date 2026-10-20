@@ -39,24 +39,15 @@ impl<W: WriterClient> Writing<'_, W> {
         }
         .writer_history(scope.context, 0)
         .await?;
-        let mut text = crate::components::review::inputs::writer_tail(
+        let prepared = super::requests::writer_draft_input(
             scope.context,
-            scope.committed_boundary,
             scope.input,
-            self.prompt.options_enabled,
-        );
-        text.push_str(&feedback.writer);
-        let expression_draws =
-            self.prompt.expression_styles.as_ref().map(|styles| {
-                styles.draw(&scope.boundary, &scope.context.session.player_character)
-            });
-        if let Some(draws) = &expression_draws {
-            let draws_json = serde_json::to_string(draws)?;
-            text.push_str("\n\n## 本轮独立表达签\n");
-            text.push_str(&draws_json);
-            text.push_str("\n表达签只用于人物本轮实际发生的表达，不要求人物出场、发言或使用。不需要先抽中人设侧面；先依完整人设、当前情境与已有方向形成反应，再在相容落点局部采用。没有落点或与当前状态冲突时可不用。不得为了兑现签新增情绪、欲望、疑问、事件或互动对象；保留实际需要的回应、感谢与赞美。omit 与玩家控制边界优先，不借表达签恢复被省略人物的独立对白、动作或静默姿态。自然表达不另加手法，不默认每轮重演旧的表达套路。签是创作提示，不是世界事实或必须兑现的审校要求。");
-        }
-        push_turn_reminder(&mut text, self.prompt);
+            &feedback.writer,
+            self.prompt,
+            &scope.boundary,
+        )?;
+        let text = prepared.text;
+        let expression_draws = prepared.expression_draws;
         Ok(WritingSession {
             history,
             draft_input: text,
@@ -122,7 +113,7 @@ impl<W: WriterClient> Writing<'_, W> {
             self.prompt.options_enabled,
         );
         input.push_str(&feedback.writer);
-        push_turn_reminder(&mut input, self.prompt);
+        super::requests::append_turn_reminder(&mut input, self.prompt);
         let output = self
             .client
             .write_context(
@@ -133,11 +124,5 @@ impl<W: WriterClient> Writing<'_, W> {
             )
             .await?;
         self.accept(scope, history, input, output)
-    }
-}
-fn push_turn_reminder(input: &mut String, writer: &WriterPrompt) {
-    if let Some(reminder) = &writer.turn_reminder {
-        input.push_str("\n\n");
-        input.push_str(reminder.trim_end());
     }
 }

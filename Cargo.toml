@@ -37,10 +37,13 @@ tokio = { version = "1", features = ["test-util"] }
 lto = "thin"
 strip = "symbols"
 
-[lints.rust]
+[lints]
+workspace = true
+
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 cast_possible_truncation = "allow"
@@ -50,3 +53,29 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 struct_field_names = "allow"
+
+[workspace]
+members = ["tools"]
+default-members = ["."]
+resolver = "3"
+
+[[bin]]
+name = "fake_claude"
+path = "tests/support/bin/fake_claude.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "fake_agy"
+path = "tests/support/bin/fake_agy.rs"
+test = false
+bench = false
+doc = false
+
+[[bin]]
+name = "fake_codex"
+path = "tests/support/bin/fake_codex.rs"
+test = false
+bench = false
+doc = false

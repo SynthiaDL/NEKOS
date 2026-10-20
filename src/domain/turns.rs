@@ -7,13 +7,13 @@ use crate::{
     domain::narrative::{SuggestedOption, TurnDraft},
     inference::types::ModelContent,
 };
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TranscriptTurn {
     pub turn: ArchivedTurn,
     pub narrative: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ContextDraft {
     pub session: Session,
     pub current_time: String,

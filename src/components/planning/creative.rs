@@ -203,17 +203,31 @@ impl<'a> CreativePlanning<'a> {
                 )
                 .map(|t| t.turn.turn_sequence)
                 .collect(),
-            request: StructuredRequest {
-                logical_context: None,
-                name: kind.label().into(),
-                instructions,
-                developer_instructions: String::new(),
-                options: CallOptions {
-                    thinking_enabled: Some(true),
-                    ..Default::default()
+            request: match kind {
+                PlanningTask::Opening | PlanningTask::Setups | PlanningTask::Payoff => {
+                    let phase = match kind {
+                        PlanningTask::Opening => super::designer::DesignerPhase::Opening,
+                        PlanningTask::Setups => super::designer::DesignerPhase::Setups,
+                        _ => super::designer::DesignerPhase::Payoff,
+                    };
+                    super::designer::designer_request(
+                        phase,
+                        &self.config.event_designer,
+                        payload.clone(),
+                    )?
+                }
+                _ => StructuredRequest {
+                    logical_context: None,
+                    name: kind.label().into(),
+                    instructions,
+                    developer_instructions: String::new(),
+                    options: CallOptions {
+                        thinking_enabled: Some(true),
+                        ..Default::default()
+                    },
+                    input: serde_json::to_string(payload)?.into(),
+                    schema,
                 },
-                input: serde_json::to_string(payload)?.into(),
-                schema,
             },
         };
         task.bind(self.context, self.attempt, self.request_id)?;
@@ -268,26 +282,24 @@ impl<'a> CreativePlanning<'a> {
     }
     pub(crate) fn choose(&self, plan: &OpeningPlan, raw: Value) -> Result<OpeningSelection> {
         let result: Openings = serde_json::from_value(raw)?;
-        if !result.candidates.is_empty()
-            && result.candidates.len() != self.config.event_designer.candidate_count
-        {
-            return Err(Error::InvalidModelOutput(
-                "return configured candidate count or an empty list".into(),
-            ));
-        }
-        let mut beginnings = BTreeSet::new();
-        let valid: Vec<_> = result
-            .candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| {
-                beginnings.insert(p.beginning.trim())
-                    && match plan.kind {
-                        OpeningKind::Payoff { .. } => p.validate_payoff(&plan.foreground),
-                        OpeningKind::Opening => p.validate(&plan.foreground, &plan.required),
-                    }
-                    && plan.counterparts.iter().all(|a| p.actors.contains(a))
-            })
+        let constraints = super::designer::OpeningConstraints {
+            foreground: plan.foreground.clone(),
+            required: plan.required.clone(),
+            counterparts: plan.counterparts.clone(),
+        };
+        let phase = match plan.kind {
+            OpeningKind::Opening => super::designer::OpeningMode::Opening,
+            OpeningKind::Payoff { .. } => super::designer::OpeningMode::Payoff,
+        };
+        let indices = super::designer::valid_opening_indices(
+            phase,
+            &result,
+            &constraints,
+            self.config.event_designer.candidate_count,
+        )?;
+        let valid: Vec<_> = indices
+            .into_iter()
+            .map(|i| (i, &result.candidates[i]))
             .collect();
         let phase = plan.kind.phase();
         let (trace, outcome) = if valid.is_empty() {

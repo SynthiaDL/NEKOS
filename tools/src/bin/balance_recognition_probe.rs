@@ -1,9 +1,17 @@
-//! Recognize every cat-girl speech block of a session with a balance catalog, as production's
-//! `audit:balance` lane does, to compare category definitions. Point it at a database copy:
-//! opening runs migrations. No gameplay writes.
-//!
-//! Usage: balance_recognition_probe <database> <session-id> <catalog.json> <out.json> [turns]
-//! `turns` limits recognition to the last N committed turns.
+//! Compare balance catalogs against a frozen `ContextDraft` JSON file. The gameplay database is never opened.
+use clap::Parser;
+use std::path::PathBuf;
+#[derive(Parser)]
+struct Args {
+    #[arg(long)]
+    context: PathBuf,
+    #[arg(long)]
+    catalog: PathBuf,
+    #[arg(long)]
+    output: PathBuf,
+    #[arg(long)]
+    turns: Option<usize>,
+}
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
     components::review::{
@@ -11,12 +19,12 @@ use nekos::{
         inputs::context_cache_prefix,
     },
     domain::balance::{Config, RawConfig, Request},
+    domain::turns::ContextDraft,
     inference::{
         Authority, ContextKind, InputBinding, LogicalContext,
         types::{CallInput, InputPart, ModelContent},
     },
     prompt_config::{PromptConfig, render_player_character},
-    repository::Repository,
 };
 
 const BATCH: usize = 40;
@@ -24,38 +32,24 @@ const BATCH: usize = 40;
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
     dotenvy::dotenv().ok();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let [database, session, catalog, out] = &args[..4] else {
-        panic!("usage: <database> <session-id> <catalog.json> <out.json> [turns]");
-    };
-    let limit: Option<usize> = args.get(4).map(|n| n.parse().unwrap());
+    let args = Args::parse();
+    let limit = args.turns;
+    let catalog = &args.catalog;
+    let out = &args.output;
     let prompts = PromptConfig::load(std::path::Path::new("prompts.toml"))?;
     let config = Config::load(
         std::path::Path::new("."),
         &RawConfig {
-            catalog_file: catalog.into(),
+            catalog_file: catalog.clone(),
             ..RawConfig::default()
         },
     )?
     .unwrap();
-    let storage = nekos::storage::Storage::open(database).await?;
-    let context = Repository::new(&storage).load_context(session).await?;
+    let context: ContextDraft = serde_json::from_str(&std::fs::read_to_string(args.context)?)?;
     let player = context.session.player_character.clone();
-    let start = limit.map_or(0, |n| context.transcript.len().saturating_sub(n));
-    let mut request = Request::default();
-    let mut sources = Vec::new();
-    for turn in &context.transcript[start..] {
-        for speech in config.catalog.speeches(&turn.narrative, &player) {
-            sources.push((
-                turn.turn.turn_sequence,
-                speech.speaker.clone(),
-                speech.text.clone(),
-            ));
-            request.items.push((Some(turn.turn.id.clone()), speech));
-        }
-    }
+    let Corpus { request, sources } = speech_corpus(&context, &config, limit);
     let client = CodexAppServerClient::new(
-        nekos::storage::Storage::open(format!("{out}.sqlite3")).await?,
+        nekos::storage::Storage::open(out.with_extension("sqlite3")).await?,
         std::env::var("NEKOS_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
         std::env::var("NEKOS_CORRECTOR_MODEL").unwrap_or_else(|_| "gpt-6.1-sol".into()),
         std::env::var("NEKOS_CORRECTOR_REASONING_EFFORT").unwrap_or_else(|_| "medium".into()),
@@ -81,7 +75,17 @@ async fn main() -> nekos::Result<()> {
                 parent_turn_id: context.session.last_turn_id.clone(),
                 attempt_id: Some(attempt.clone()),
                 request_id: attempt,
-                committed_turn_ids: vec![],
+                committed_turn_ids: context
+                    .transcript
+                    .iter()
+                    .filter(|turn| {
+                        batch
+                            .items
+                            .iter()
+                            .any(|(id, _)| id.as_ref() == Some(&turn.turn.id))
+                    })
+                    .map(|t| t.turn.id.clone())
+                    .collect(),
             }),
             fixed: vec![ModelContent::user_text(prefix.clone())],
             history: vec![],
@@ -114,12 +118,39 @@ async fn main() -> nekos::Result<()> {
     let rows: Vec<_> = sources
         .iter()
         .zip(&labels)
-        .map(|((turn, speaker, text), label)| {
-            serde_json::json!({"turn": turn, "speaker": speaker, "line": text,
+        .map(|(source, label)| {
+            serde_json::json!({"turn": source.turn, "speaker": source.speaker, "line": source.text,
                 "categories": label.as_ref().map(|l| l.categories.clone()),
                 "relations": label.as_ref().map(|l| l.relations.clone())})
         })
         .collect();
     std::fs::write(out, serde_json::to_string_pretty(&rows)?)?;
     Ok(())
+}
+
+struct SpeechSource {
+    turn: u64,
+    speaker: String,
+    text: String,
+}
+struct Corpus {
+    request: Request,
+    sources: Vec<SpeechSource>,
+}
+fn speech_corpus(context: &ContextDraft, config: &Config, limit: Option<usize>) -> Corpus {
+    let player = &context.session.player_character;
+    let start = limit.map_or(0, |n| context.transcript.len().saturating_sub(n));
+    let mut request = Request::default();
+    let mut sources = Vec::new();
+    for turn in &context.transcript[start..] {
+        for speech in config.catalog.speeches(&turn.narrative, player) {
+            sources.push(SpeechSource {
+                turn: turn.turn.turn_sequence,
+                speaker: speech.speaker.clone(),
+                text: speech.text.clone(),
+            });
+            request.items.push((Some(turn.turn.id.clone()), speech));
+        }
+    }
+    Corpus { request, sources }
 }

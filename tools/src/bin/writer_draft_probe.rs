@@ -1,20 +1,16 @@
-//! Replay a production Writer first draft from a committed turn's world snapshot, optionally with
-//! a variant shared guide and literal patches to the drama brief. The writer input is rebuilt the
-//! same way as `BackgroundPlanner::writer_input` (expression styles are disabled in production).
-//! No gameplay writes.
-//!
-//! Usage: writer_draft_probe <dir> <variant> <repeat> <fixture-name>...
-//! `<dir>/variant-<variant>.guide.md` replaces the production shared guide when present;
-//! `<dir>/variant-<variant>.patches.json` ([[old, new], ...]) is applied to the drama brief;
-//! `<dir>/variant-<variant>.history.json` replaces the committed writer history when present;
-//! `<dir>/variant-<variant>[-<fixture>].append.txt` is appended to the writer input after the drama brief;
-//! `<dir>/variant-<variant>.revise.json` ({draft_variant, repair}) revises that variant's drafts.
-//! `<dir>/variant-<variant>.options` switches the Writer to the schema with suggested options.
+//! Replay Writer drafts using production input projections and frozen native history.
+//! Usage: `writer_draft_probe <dir> <variant> <repeat> <fixture-name>...`
+//! Variant files: .instructions.txt overrides the full prompt, .world.json overrides typed world
+//! state, .history.json overrides native committed history, .append.txt appends explicit controls.
+//! `.revise.json {draft_variant, repair}` requires the earlier artifact's native context.
+//! .options and .no-reminder control the Writer options; .per-run requires per-run append files.
+//! No gameplay database is opened; calls use the experiment's own backend-session database.
+use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
     components::review::{
         client::{AntigravityClient, WriterClient},
-        inputs::*,
+        inputs::{writer_context_cache_prefix, writer_revision_input},
     },
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
@@ -27,6 +23,16 @@ use nekos::{
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
+#[derive(Parser)]
+struct Args {
+    directory: PathBuf,
+    variant: String,
+    repeat: usize,
+    #[arg(required = true, num_args = 1..)]
+    fixtures: Vec<String>,
+    #[arg(long)]
+    export_only: bool,
+}
 #[derive(Deserialize)]
 struct Turn {
     turn: ArchivedTurn,
@@ -34,6 +40,7 @@ struct Turn {
 }
 #[derive(Deserialize)]
 struct Fixture {
+    root_session_id: String,
     session: Session,
     transcript: Vec<Turn>,
     current_time: String,
@@ -46,38 +53,31 @@ struct Fixture {
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
     dotenvy::dotenv().ok();
-    let mut args = std::env::args().skip(1);
-    let dir = PathBuf::from(args.next().expect("artifact directory"));
-    let variant = args.next().expect("variant name");
-    let repeat: usize = args.next().expect("repeat").parse().unwrap();
-    let fixtures: Vec<String> = args.collect();
+    let args = Args::parse();
+    let dir = args.directory;
+    let variant = args.variant;
+    let repeat = args.repeat;
+    let fixtures = args.fixtures;
     let prompts = PromptConfig::load(std::path::Path::new("prompts.toml"))?;
-    let production_guide = std::fs::read_to_string("prompts/nekopara-shared-sequence-guide.md")?;
-    let mut base_instructions = prompts.writer.instructions.clone();
-    if let Ok(guide) = std::fs::read_to_string(dir.join(format!("variant-{variant}.guide.md"))) {
-        assert!(base_instructions.contains(production_guide.trim_end()));
-        base_instructions =
-            base_instructions.replace(production_guide.trim_end(), guide.trim_end());
-    }
-    // `<dir>/variant-<variant>.writer.md` replaces the production Writer instructions file.
-    if let Ok(writer_text) =
-        std::fs::read_to_string(dir.join(format!("variant-{variant}.writer.md")))
-    {
-        let production_writer = std::fs::read_to_string("prompts/nekopara-background-writer.md")?;
-        assert!(base_instructions.contains(production_writer.trim()));
-        base_instructions = base_instructions.replace(production_writer.trim(), writer_text.trim());
-    }
-    let patches: Vec<(String, String)> =
-        std::fs::read_to_string(dir.join(format!("variant-{variant}.patches.json")))
-            .map(|s| serde_json::from_str(&s).unwrap())
-            .unwrap_or_default();
-    let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
-    let writer = AntigravityClient::new(
-        store,
-        std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
-        std::env::var("NEKOS_WRITER_MODEL").unwrap_or_else(|_| "gemini-4-argon-low".into()),
-        std::env::var("NEKOS_WRITER_REASONING_EFFORT").unwrap_or_else(|_| "low".into()),
-    )?;
+    let base_instructions =
+        match std::fs::read_to_string(dir.join(format!("variant-{variant}.instructions.txt"))) {
+            Ok(value) => value,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                prompts.writer.instructions.clone()
+            }
+            Err(error) => return Err(error.into()),
+        };
+    let writer = if args.export_only {
+        None
+    } else {
+        let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
+        Some(AntigravityClient::new(
+            store,
+            std::env::var("NEKOS_ANTIGRAVITY_BIN").unwrap_or_else(|_| "agy".into()),
+            std::env::var("NEKOS_WRITER_MODEL").unwrap_or_else(|_| "gemini-4-argon-low".into()),
+            std::env::var("NEKOS_WRITER_REASONING_EFFORT").unwrap_or_else(|_| "low".into()),
+        )?)
+    };
     let history_file = dir.join(format!("variant-{variant}.history.json"));
     let history_file = if history_file.exists() {
         history_file
@@ -104,7 +104,12 @@ async fn main() -> nekos::Result<()> {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{name}.json")),
         )?)?;
-        let snapshot = WorldState::decode(&fixture.world.to_string())?;
+        let override_path = dir.join(format!("variant-{variant}.world.json"));
+        let snapshot = if override_path.exists() {
+            WorldState::decode(&std::fs::read_to_string(override_path)?)?
+        } else {
+            WorldState::decode(&fixture.world.to_string())?
+        };
         let context = ContextDraft {
             session: fixture.session,
             transcript: fixture
@@ -121,57 +126,37 @@ async fn main() -> nekos::Result<()> {
         };
         let instructions =
             render_player_character(&base_instructions, &context.session.player_character);
-        let mut history = Vec::new();
-        for entry in &context.transcript {
-            history.push(ModelContent::user_text(format!(
-                "## 已提交回合\n\n### 用户输入\n\n{}\n\n### 回合结束时间\n\n{}",
-                entry.turn.user_input, entry.turn.end_time
-            )));
-            history.push(
-                responses
-                    .get(&entry.turn.id)
-                    .cloned()
-                    .unwrap_or_else(|| ModelContent::model_text(entry.narrative.clone()))
-                    .without_thought_signatures(),
-            );
-        }
-        let bg = &fixture.background;
-        let mut world = format!(
-            "\n\n## 后台已发生的可感知变化与独立 Drama 方向\n{}",
-            serde_json::to_string(&serde_json::json!({
-                "current_time":bg.target_time,"foreground":bg.foreground,"visible_changes":bg.visible,
-                "drama_directions":snapshot.drama.as_ref().map(|s| s.writer_projection(context.transcript.len()+1)),
-                "boundary":"未选人物仍可参与。后台变化已发生，仅可感知部分能进入正文；不重新表演离屏经过。先承接玩家，不代替玩家决定。没有背景更新不表示人物冻结。创作方向结束不取消事实与承诺。"
-            }))?
+        let history = nekos::components::review::requests::committed_writer_history(
+            &context.transcript,
+            responses.clone(),
         );
-        for (old, new) in &patches {
-            world = world.replace(old.as_str(), new.as_str());
-        }
-        let start = snapshot.through_time.clone().unwrap();
-        world.push_str(&format!(
-            "\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。",
-            context.current_time, start, start
-        ));
-        let mut input = writer_tail(
-            &context,
-            context.transcript.len(),
-            &fixture.current_input,
-            options,
-        );
-        input.push_str(&world);
+        let (mut world, _) =
+            nekos_tools::world_inputs(&context, &snapshot, Some(&fixture.background))?;
         if let Ok(extra) =
             std::fs::read_to_string(dir.join(format!("variant-{variant}-{name}.append.txt")))
                 .or_else(|_| {
                     std::fs::read_to_string(dir.join(format!("variant-{variant}.append.txt")))
                 })
         {
-            input.push_str("\n\n");
-            input.push_str(extra.trim_end());
+            world.push_str("\n\n");
+            world.push_str(extra.trim_end());
         }
-        if let Some(reminder) = &turn_reminder {
-            input.push_str("\n\n");
-            input.push_str(reminder.trim_end());
-        }
+        let mut writer_prompt = prompts.writer.clone();
+        writer_prompt.options_enabled = options;
+        writer_prompt.turn_reminder.clone_from(&turn_reminder);
+        let boundary = format!(
+            "{}:{}",
+            fixture.root_session_id,
+            context.session.last_turn_id.as_deref().unwrap_or("initial")
+        );
+        let input = nekos::components::review::requests::writer_draft_input(
+            &context,
+            &fixture.current_input,
+            &world,
+            &writer_prompt,
+            &boundary,
+        )?
+        .text;
         std::fs::write(dir.join(format!("input-{variant}-{name}.txt")), &input)?;
         std::fs::write(
             dir.join(format!("instructions-{variant}.txt")),
@@ -179,12 +164,10 @@ async fn main() -> nekos::Result<()> {
         )?;
         for run in 1..=repeat {
             let out = dir.join(format!("run-{variant}-{name}-{run}.json"));
-            if out.exists() {
+            if out.exists() && writer.is_some() {
                 continue;
             }
             // Revision mode: replay production's revision call on an earlier variant's draft.
-            // Approximation: the draft response is replayed as plain JSON text, without the
-            // in-attempt thought signature production keeps.
             let (history, input) = if let Some(revise) = &revise {
                 let draft_variant = revise["draft_variant"].as_str().unwrap();
                 let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
@@ -199,9 +182,17 @@ async fn main() -> nekos::Result<()> {
                     std::fs::read_to_string(dir.join(format!("input-{draft_variant}-{name}.txt")))?;
                 let mut history = history.clone();
                 history.push(ModelContent::user_text(draft_input));
-                history.push(ModelContent::model_text(serde_json::to_string(
-                    &record["value"],
-                )?));
+                let response: ModelContent =
+                    serde_json::from_value(record.get("context").cloned().ok_or_else(|| {
+                        nekos::Error::InvalidModelOutput(
+                            "revision artifact must contain the original model context".into(),
+                        )
+                    })?)?;
+                history.push(if writer_prompt.revision_thought_signatures {
+                    response
+                } else {
+                    response.without_thought_signatures()
+                });
                 let mut revision = writer_revision_input(
                     &context,
                     context.transcript.len(),
@@ -222,17 +213,15 @@ async fn main() -> nekos::Result<()> {
                 let per_run = dir.join(format!("variant-{variant}-{name}-{run}.append.txt"));
                 match std::fs::read_to_string(&per_run) {
                     Ok(extra) => {
-                        let mut run_input = input.clone();
-                        let tail = turn_reminder
-                            .as_ref()
-                            .map(|r| format!("\n\n{}", r.trim_end()))
-                            .unwrap_or_default();
-                        if !tail.is_empty() && run_input.ends_with(&tail) {
-                            run_input.truncate(run_input.len() - tail.len());
-                        }
-                        run_input.push_str("\n\n");
-                        run_input.push_str(extra.trim_end());
-                        run_input.push_str(&tail);
+                        let run_world = format!("{world}\n\n{}", extra.trim_end());
+                        let run_input = nekos::components::review::requests::writer_draft_input(
+                            &context,
+                            &fixture.current_input,
+                            &run_world,
+                            &writer_prompt,
+                            &boundary,
+                        )?
+                        .text;
                         (history.clone(), run_input)
                     }
                     Err(_) if dir.join(format!("variant-{variant}.per-run")).exists() => continue,
@@ -262,7 +251,19 @@ async fn main() -> nekos::Result<()> {
                 history,
                 input: input.into(),
             };
-            let (writer, instructions) = (&writer, instructions.clone());
+            let Some(writer) = writer.as_ref() else {
+                std::fs::write(
+                    dir.join(format!("request-{variant}-{name}-{run}.json")),
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"instructions":instructions,"fixed":logical.fixed,
+                        "history":logical.history,"input":logical.input.text(),"authority":logical.authority,
+                        "boundary":boundary,"options_enabled":options,"thinking_enabled":thinking}),
+                    )?,
+                )?;
+                continue;
+            };
+            let instructions = instructions.clone();
+            let player = context.session.player_character.clone();
             pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
@@ -270,10 +271,12 @@ async fn main() -> nekos::Result<()> {
                 )
                 .await;
                 let record = match result {
-                    Ok(Ok(o)) => serde_json::json!({
-                        "ok":true,"value":o.value,"usage":o.usage,
-                        "duration_ms":o.metrics.duration_ms,
-                    }),
+                    Ok(Ok(o)) => {
+                        let validation = o.value.validate(options, &player);
+                        serde_json::json!({"ok":validation.is_ok(),"error":validation.err().map(|e|e.to_string()),
+                            "value":o.value,"usage":o.usage,"duration_ms":o.metrics.duration_ms,
+                            "context":o.context,"model":writer.model_name(),"backend":writer.backend_name()})
+                    },
                     Ok(Err(e)) => serde_json::json!({"ok":false,"error":e.to_string()}),
                     Err(e) => serde_json::json!({"ok":false,"error":e.to_string()}),
                 };

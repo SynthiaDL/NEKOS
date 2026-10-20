@@ -11,3 +11,5 @@ pub use tasks::{
     CharacterizationsResult, EventsResult, InteractionResult, MetricsResult, PersonaResult,
     PlanningRequest, PlanningRole, PlanningTask, RecognitionResult,
 };
+
+pub mod designer;

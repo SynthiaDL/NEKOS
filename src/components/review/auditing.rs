@@ -132,32 +132,9 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         feedback: &ReviewFeedback<'_>,
         draft: &TurnDraft,
     ) -> Candidate<'a> {
-        let voice = self.prompt.voice_monitor.as_ref().and_then(|config| {
-            crate::domain::voice_monitor::Window::new(scope.context, &draft.narrative, config)
-                .map(|window| VoiceCheck { window, config })
-        });
-        let speech = self
-            .prompt
-            .balance
-            .as_ref()
-            .map(|config| {
-                config
-                    .catalog
-                    .speeches(&draft.narrative, &scope.context.session.player_character)
-            })
-            .unwrap_or_default();
-        let recognition = crate::domain::balance::Request {
-            items: speech.iter().cloned().map(|s| (None, s)).collect(),
-        };
-        let recent_shared =
-            corrector_candidate_input(scope.context, scope.input, draft) + &feedback.authority;
-        Candidate {
-            voice,
-            speech,
-            recognition,
-            recent_shared,
-        }
+        Candidate::new(self.prompt, scope, &feedback.authority, draft)
     }
+
     pub(crate) async fn audit(
         &self,
         scope: &ReviewTurn<'_>,
@@ -166,53 +143,14 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         prompt: &AuditPrompt,
         candidate: &Candidate<'_>,
     ) -> Result<CorrectorOutput<AuditResult>> {
-        let mut question =
-            render_player_character(&prompt.question, &scope.context.session.player_character);
-        let mut shared = if prompt.full_context {
-            corrector_shared_input(scope.context, scope.committed_boundary, scope.input, draft)
-                + &feedback.authority
-        } else {
-            candidate.recent_shared.clone()
-        };
-        if prompt.task == AuditTask::Character {
-            if self.prompt.voice_monitor.is_some() {
-                question.push_str(crate::domain::voice_monitor::INSTRUCTIONS);
-            } else {
-                question.push_str("\n没有 runtime 声线识别任务时 voice_style 返回 null。");
-            }
-            if let Some(voice) = &candidate.voice {
-                shared.push_str(&voice.window.input()?);
-            }
-        }
-        let history = if prompt.full_context {
-            &scope.corrector_committed_history
-        } else {
-            &scope.recent_history
-        };
+        let request = candidate.request(self.prompt, scope, &feedback.authority, draft, prompt)?;
         checked_audit(
             self.client,
-            prompt.task,
+            request.task,
             &feedback.proposals,
-            &scope.corrector_instructions,
-            &question,
-            &LogicalContext {
-                input_binding: crate::inference::InputBinding::Whole,
-                authority: Some(logical_authority(
-                    scope.context,
-                    scope.attempt_id,
-                    scope.request_id,
-                    &format!("audit:{}", prompt.name),
-                    prompt.full_context,
-                    self.prompt.sliding_window_turns,
-                )),
-                kind: ContextKind::Snapshot,
-                fixed: vec![ModelContent::user_text(&scope.corrector_cache_prefix)],
-                history: vec![ModelContent::user_text(history)],
-                input: CallInput::Parts(vec![
-                    InputPart::cached(&shared),
-                    InputPart::text(audit_input()),
-                ]),
-            },
+            &request.instructions,
+            &request.question,
+            &request.context,
         )
         .await
     }
@@ -309,6 +247,95 @@ impl ReviewReport {
                 decisions.notes,
                 feedback.new_rejections(),
             ),
+        })
+    }
+}
+
+impl<'a> Candidate<'a> {
+    pub(crate) fn new(
+        prompt: &'a CorrectorPrompt,
+        scope: &ReviewTurn<'_>,
+        authority: &str,
+        draft: &TurnDraft,
+    ) -> Self {
+        let voice = prompt.voice_monitor.as_ref().and_then(|config| {
+            crate::domain::voice_monitor::Window::new(scope.context, &draft.narrative, config)
+                .map(|window| VoiceCheck { window, config })
+        });
+        let speech = prompt
+            .balance
+            .as_ref()
+            .map(|config| {
+                config
+                    .catalog
+                    .speeches(&draft.narrative, &scope.context.session.player_character)
+            })
+            .unwrap_or_default();
+        let recognition = crate::domain::balance::Request {
+            items: speech.iter().cloned().map(|s| (None, s)).collect(),
+        };
+        let recent_shared =
+            corrector_candidate_input(scope.context, scope.input, draft) + authority;
+        Candidate {
+            voice,
+            speech,
+            recognition,
+            recent_shared,
+        }
+    }
+    pub(crate) fn request(
+        &self,
+        corrector: &CorrectorPrompt,
+        scope: &ReviewTurn<'_>,
+        authority: &str,
+        draft: &TurnDraft,
+        prompt: &AuditPrompt,
+    ) -> Result<super::requests::AuditRequest> {
+        let mut question =
+            render_player_character(&prompt.question, &scope.context.session.player_character);
+        let mut shared = if prompt.full_context {
+            corrector_shared_input(scope.context, scope.committed_boundary, scope.input, draft)
+                + authority
+        } else {
+            self.recent_shared.clone()
+        };
+        if prompt.task == AuditTask::Character {
+            if corrector.voice_monitor.is_some() {
+                question.push_str(crate::domain::voice_monitor::INSTRUCTIONS);
+            } else {
+                question.push_str("\n没有 runtime 声线识别任务时 voice_style 返回 null。");
+            }
+            if let Some(voice) = &self.voice {
+                shared.push_str(&voice.window.input()?);
+            }
+        }
+        let history = if prompt.full_context {
+            &scope.corrector_committed_history
+        } else {
+            &scope.recent_history
+        };
+        Ok(super::requests::AuditRequest {
+            task: prompt.task,
+            instructions: super::protocol::feedback_instructions(&scope.corrector_instructions),
+            question,
+            context: LogicalContext {
+                input_binding: crate::inference::InputBinding::Whole,
+                authority: Some(logical_authority(
+                    scope.context,
+                    scope.attempt_id,
+                    scope.request_id,
+                    &format!("audit:{}", prompt.name),
+                    prompt.full_context,
+                    corrector.sliding_window_turns,
+                )),
+                kind: ContextKind::Snapshot,
+                fixed: vec![ModelContent::user_text(&scope.corrector_cache_prefix)],
+                history: vec![ModelContent::user_text(history)],
+                input: CallInput::Parts(vec![
+                    InputPart::cached(&shared),
+                    InputPart::text(audit_input()),
+                ]),
+            },
         })
     }
 }

@@ -18,9 +18,9 @@ struct Args {
     fixture: PathBuf,
     #[arg(long)]
     output_dir: PathBuf,
-    #[arg(long)]
-    disable: bool,
-    /// Validate a structured_probe result without further model calls.
+    #[arg(long, default_value = "prompts.toml")]
+    config: PathBuf,
+    /// Validate a `structured_probe` result without further model calls.
     #[arg(long)]
     result: Option<PathBuf>,
 }
@@ -38,10 +38,58 @@ struct Turn {
 fn main() -> Result<()> {
     let args = Args::parse();
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(args.fixture)?)?;
-    let cfg = PromptConfig::load(std::path::Path::new("prompts.toml"))?;
-    let mut drama = cfg.drama_designer.unwrap();
-    drama.characterizations.enabled = !args.disable;
-    let chars = cfg.planner.as_ref().unwrap().characters.clone();
+    let cfg = PromptConfig::load(&args.config)?;
+    let (p, bg, instructions) = prepare(fixture, cfg)?;
+    let request = p
+        .recognition_tasks(&instructions)?
+        .into_iter()
+        .find(|r| r.task == PlanningTask::Persona)
+        .ok_or_else(|| nekos::Error::InvalidModelOutput("persona task is unavailable".into()))?
+        .request;
+    std::fs::create_dir_all(&args.output_dir)?;
+    std::fs::write(
+        args.output_dir.join("instructions.txt"),
+        &request.instructions,
+    )?;
+    std::fs::write(args.output_dir.join("input.json"), request.input.text())?;
+    std::fs::write(
+        args.output_dir.join("schema.json"),
+        serde_json::to_string_pretty(&request.schema)?,
+    )?;
+    if let Some(path) = args.result {
+        let result: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        let value = &result["value"];
+        jsonschema::validate(&request.schema, value)
+            .map_err(|e| nekos::Error::InvalidModelOutput(e.to_string()))?;
+        let semantic = RecognitionResult::decode(PlanningTask::Persona, value.clone())
+            .and_then(|result| p.validate_recognition(&result, &bg));
+        std::fs::write(
+            args.output_dir.join("validation.json"),
+            serde_json::to_string_pretty(
+                &serde_json::json!({"schema":true,"semantic":semantic.is_ok(),"error":semantic.as_ref().err().map(ToString::to_string)}),
+            )?,
+        )?;
+        semantic?;
+    }
+    Ok(())
+}
+use serde_json::Value;
+
+fn prepare(
+    fixture: Fixture,
+    cfg: PromptConfig,
+) -> Result<(
+    BackgroundPlanner,
+    nekos::domain::background::BackgroundUpdate,
+    String,
+)> {
+    let drama = cfg
+        .drama_designer
+        .ok_or_else(|| nekos::Error::InvalidPromptConfig("drama configuration required".into()))?;
+    let planner = cfg.planner.as_ref().ok_or_else(|| {
+        nekos::Error::InvalidPromptConfig("planner configuration required".into())
+    })?;
+    let chars = planner.characters.clone();
     let time = "2026-01-01T15:00:00Z";
     let mut state = WorldState::default();
     state.background.foreground = fixture.foreground;
@@ -82,7 +130,7 @@ fn main() -> Result<()> {
         .collect();
     let p = BackgroundPlanner::new(
         state,
-        (drama).into_validated(&(chars)).unwrap(),
+        drama.into_validated(&chars)?,
         ContextDraft {
             session: Session {
                 id: "probe".into(),
@@ -101,37 +149,5 @@ fn main() -> Result<()> {
         "（继续旁观，没有插话。）".into(),
         "probe".into(),
     )?;
-    let request = p
-        .recognition_tasks(&cfg.planner.unwrap().instructions)?
-        .into_iter()
-        .find(|r| r.task == PlanningTask::Persona)
-        .unwrap()
-        .request;
-    std::fs::create_dir_all(&args.output_dir)?;
-    std::fs::write(
-        args.output_dir.join("instructions.txt"),
-        &request.instructions,
-    )?;
-    std::fs::write(args.output_dir.join("input.json"), request.input.text())?;
-    std::fs::write(
-        args.output_dir.join("schema.json"),
-        serde_json::to_string_pretty(&request.schema)?,
-    )?;
-    if let Some(path) = args.result {
-        let result: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-        let value = &result["value"];
-        jsonschema::validate(&request.schema, value)
-            .map_err(|e| nekos::Error::InvalidModelOutput(e.to_string()))?;
-        let semantic = RecognitionResult::decode(PlanningTask::Persona, value.clone())
-            .and_then(|result| p.validate_recognition(&result, &bg));
-        std::fs::write(
-            args.output_dir.join("validation.json"),
-            serde_json::to_string_pretty(
-                &serde_json::json!({"schema":true,"semantic":semantic.is_ok(),"error":semantic.as_ref().err().map(ToString::to_string)}),
-            )?,
-        )?;
-        semantic?;
-    }
-    Ok(())
+    Ok((p, bg, planner.instructions.clone()))
 }
-use serde_json::Value;
