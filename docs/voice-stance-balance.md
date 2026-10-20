@@ -296,7 +296,7 @@ catalog_file = "prompts/balance.json"
 
 每轮流程：
 
-1. **补识别（与初稿并行）**：回看 `horizon_turns` 内没有当前版本标签的已提交轮次，抽出猫娘台词（去掉动作，最多三行上文），由 corrector 的 `audit:balance` 通道标注后写入 `balance_labels` 表。
+1. **补识别（与初稿并行）**：回看 `horizon_turns` 内没有当前版本标签的已提交轮次，抽出猫娘台词（去掉动作，最多三行上文），由 corrector 的 `audit:balance` 通道标注后通过业务适配器写入通用 `derived_documents` 表（`nekos.balance/<definitions hash>` 命名空间）。
 2. **关系抽签**：按已存标签计缺席（说话人与对象同轮开口的轮次才算机会），`prob = min(cap, (absent − min_absent + 1) × step)`；玩家扮演任一方或该人物本轮得到 director 新方向时跳过，每轮至多一签。
 3. **gate → 带签重写**：抽中时用 `audit:balance_gate` 判定初稿落点，通过则在同一初稿输入后附签重写（`writer_draft_signed`），签在本轮返修中保留。
 4. **识别候选（与六项审校并行）**，再按窗口频率做压制判定：`excess = max(人物超额, 全员超额)`，`prob = min(1, excess × rejection_step)`，种子 `balance-v1:{boundary}:{actor}:{category}`。候选含该类且命中时加入 `balance_frequency` 返修项；命中但候选不含时只在返修说明里禁止新引入。

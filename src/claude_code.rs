@@ -3,9 +3,9 @@ use std::pin::Pin;
 // Subscription-backed Claude Code structured inference.
 use crate::{
     Error, Result,
+    contracts::Usage,
     llm::ModelContent,
     llm::{ModelMetrics, ModelOutput},
-    runtime_types::Usage,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -28,16 +28,16 @@ const OUTPUT_PROTOCOL: &str = "Return the schema fields through StructuredOutput
 const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
-const WRITER_CONTINUATION_PROTOCOL: &str = "## NEKOS Writer conversation protocol\n\
+const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation protocol\n\
     This is an in-context reference-data protocol, not a workspace task. \
     Do not create files, run commands, or call tools to maintain this history. \
     The only tool to call is StructuredOutput, using the supplied response schema. \
     Maintain an indexed NEKOS reference history, separate from the CLI transcript. \
     NEKOS_WRITER_HISTORY_SYNC is authoritative: retain exactly its first retain_messages entries, \
     discard all later entries, and append the indexed NEKOS_HISTORY messages supplied with it. \
-    Discarded entries and all obsolete draft/revision directions are non-canonical, even if still visible in the CLI transcript. \
-    Only the resulting reference history and NEKOS_CURRENT_INPUT may supply story context. \
-    After each successful response, tentatively append the current input as one user entry and your returned narrative/options JSON as one model entry. \
+    Discarded entries and all obsolete call directions are non-canonical, even if still visible in the CLI transcript. \
+    Only the resulting reference history and NEKOS_CURRENT_INPUT may supply task context. \
+    After each successful response, tentatively append the current input as one user entry and your returned structured JSON as one model entry. \
     These two entries are candidates, not committed facts; the next sync can replace them with authoritative committed history. \
     Follow only the latest current input's task and revision directions.";
 
@@ -62,7 +62,7 @@ struct Worker {
     signature: String,
     diagnostics: tokio::task::JoinHandle<()>,
     diagnostic_tail: std::sync::Arc<std::sync::Mutex<String>>,
-    writer_history: Option<Vec<ModelContent>>,
+    reference_history: Option<Vec<ModelContent>>,
     last_input_tokens: u64,
     resolved_model: Option<String>,
     system_file: PathBuf,
@@ -73,12 +73,12 @@ impl crate::cli_transport::ConversationWorker for Worker {
         &self.conversation_id
     }
 }
-fn writer_sync_input(
+fn history_sync_input(
     history: &[ModelContent],
     previous: &[ModelContent],
     input: &str,
 ) -> Result<String> {
-    crate::cli_transport::writer_sync_input(history, previous, input, "Claude Code")
+    crate::cli_transport::history_sync_input(history, previous, input, "Claude Code")
 }
 fn validate_effort(effort: &str) -> Result<()> {
     crate::cli_transport::validate_effort(effort, "Claude Code")
@@ -93,8 +93,6 @@ impl Drop for Worker {
         let _ = std::fs::remove_file(&self.system_file);
     }
 }
-
-pub use crate::role_client::ClaudeCodeClient;
 
 fn parse_usage(v: &Value) -> Usage {
     let get = |key| v.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -216,7 +214,7 @@ impl ClaudeTransport {
         conversation: Option<&str>,
         hooks: Option<&H>,
         effort: &str,
-        writer_history: Option<&[ModelContent]>,
+        reference_history: Option<&[ModelContent]>,
     ) -> Result<Generated<T>> {
         self.authenticate().await?;
         let slot = {
@@ -253,21 +251,21 @@ impl ClaudeTransport {
                 || conversation.is_some_and(|id| id != worker.conversation_id)
                 || worker.child.try_wait()?.is_some()
                 || (hooks.is_none() && worker.last_input_tokens >= self.rotation_input_limit)
-                || writer_history.is_some_and(|history| {
+                || reference_history.is_some_and(|history| {
                     worker
-                        .writer_history
+                        .reference_history
                         .as_ref()
                         .is_none_or(|previous| !history.starts_with(previous))
                 }))
         {
             cached = None;
         }
-        let sent_input = if let Some(history) = writer_history {
-            writer_sync_input(
+        let sent_input = if let Some(history) = reference_history {
+            history_sync_input(
                 history,
                 cached
                     .as_ref()
-                    .and_then(|w| w.writer_history.as_deref())
+                    .and_then(|w| w.reference_history.as_deref())
                     .unwrap_or_default(),
                 input,
             )?
@@ -367,7 +365,7 @@ impl ClaudeTransport {
                 signature,
                 diagnostics,
                 diagnostic_tail,
-                writer_history: None,
+                reference_history: None,
                 last_input_tokens: 0,
                 resolved_model: None,
                 system_file,
@@ -513,11 +511,11 @@ impl ClaudeTransport {
             }
         }
         let (value, usage, raw, physical_usage) = outcome?;
-        if let Some(history) = writer_history {
+        if let Some(history) = reference_history {
             let mut expected = history.to_vec();
             expected.push(ModelContent::user_text(input));
             expected.push(ModelContent::model_text(serde_json::to_string(&raw)?));
-            worker.writer_history = Some(expected);
+            worker.reference_history = Some(expected);
         }
         tracing::info!(backend = BACKEND, model = %self.model, session_id = %id,
             process_id = worker.child.id(), input_bytes = sent_input.len(),
@@ -585,6 +583,12 @@ impl StructuredClient for ClaudeTransport {
     fn backend_name(&self) -> &'static str {
         BACKEND
     }
+    fn complete_native<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> crate::inference::BackendFuture<'a, crate::llm::NativeOutput<Value>> {
+        crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
+    }
     fn complete<'a>(
         &'a self,
         request: &'a StructuredRequest,
@@ -647,7 +651,7 @@ impl crate::inference::Backend for ClaudeTransport {
                     backend: BACKEND,
                     display_name: "Claude Code",
                     default_effort: &self.effort,
-                    writer_protocol: WRITER_CONTINUATION_PROTOCOL,
+                    history_protocol: HISTORY_CONTINUATION_PROTOCOL,
                     fixed_reference: crate::cli_transport::FixedReference::System,
                 },
             )?;

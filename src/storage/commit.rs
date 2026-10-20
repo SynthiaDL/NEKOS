@@ -1,122 +1,82 @@
-//! The single atomic gameplay commit, including concurrency and idempotency checks.
-use super::Storage;
-use crate::Error;
-use crate::Result;
-use crate::runtime_types::{CompletedTurn, PendingTurn};
-use tokio_rusqlite::rusqlite;
+//! Atomic commits of opaque business documents, with branch/revision CAS and request idempotency.
+use super::{
+    Storage,
+    documents::{validate_documents, write_documents},
+};
+use crate::{
+    Error, Result,
+    contracts::persistence::{ArchivedTurn, CommitBatch, CommitReceipt, CommitStore},
+};
+use tokio_rusqlite::rusqlite::{self, OptionalExtension};
 
 impl Storage {
-    #[allow(clippy::too_many_lines)]
-    pub async fn commit_turn(&self, pending: PendingTurn) -> Result<CompletedTurn> {
-        let activity_json = pending
-            .world_snapshot
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-        let expected_parent = pending.parent_turn_id.clone();
-        let options_json = serde_json::to_string(&pending.result.options)?;
-        let usage_json = serde_json::to_string(&pending.usage)?;
-        let writer_response_json = serde_json::to_string(&pending.writer_response)?;
-        let completed = CompletedTurn {
-            turn_id: pending.turn_id.clone(),
-            request_id: pending.request_id.clone(),
-            narrative: pending.result.narrative.clone(),
-            options: pending.result.options.clone(),
-            end_time: pending.end_time.clone(),
-        };
-        let request_id = pending.request_id.clone();
-        let session_id = pending.session_id.clone();
-        let attempt_id = pending.attempt_id.clone();
-        let result = self
-            .connection
-            .call(move |db| {
-                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let (current_last, current_revision) = tx.query_row(
-                    "SELECT h.last_turn_id, s.context_revision
-                     FROM session_last_turns h JOIN sessions s ON s.id = h.session_id
-                     WHERE h.session_id = ?1",
-                    [&pending.session_id],
-                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, i64>(1)?)),
-                )?;
-                if current_last != expected_parent
-                    || u64::try_from(current_revision).unwrap_or(0) != pending.context_revision
-                {
-                    return Ok(false);
-                }
-                tx.execute(
-                    "INSERT INTO turns
-                     (id, session_id, parent_turn_id, request_id, turn_sequence, user_input, end_time, usage_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    rusqlite::params![
-                        pending.turn_id,
-                        pending.session_id,
-                        pending.parent_turn_id,
-                        pending.request_id,
-                        pending.turn_sequence as i64,
-                        pending.user_input,
-                        pending.end_time,
-                        usage_json
-                    ],
-                )?;
-                tx.execute(
-                    "INSERT INTO narrative_outputs(turn_id, natural_language_text, options_json)
-                     VALUES (?1, ?2, ?3)",
-                    rusqlite::params![pending.turn_id, pending.result.narrative, options_json],
-                )?;
-                tx.execute(
-                    "INSERT INTO writer_responses(turn_id, model, content_json)
-                     VALUES (?1, ?2, ?3)",
-                    rusqlite::params![
-                        pending.turn_id,
-                        pending.writer_model,
-                        writer_response_json
-                    ],
-                )?;
-                tx.execute(
-                    "UPDATE session_last_turns SET last_turn_id = ?2 WHERE session_id = ?1",
-                    rusqlite::params![pending.session_id, pending.turn_id],
-                )?;
-
-                if let Some(state) = &activity_json {
-                    tx.execute("INSERT INTO world_snapshots(turn_id, state_json) VALUES (?1, ?2)",
-                        rusqlite::params![pending.turn_id, state])?;
-                }
-                tx.execute(
-                    "UPDATE generation_attempts
-                     SET status = 'completed', linked_turn_id = ?2, finished_at = unixepoch()
-                     WHERE id = ?1",
-                    rusqlite::params![pending.attempt_id, pending.turn_id],
-                )?;
+    pub async fn commit_batch(&self, batch: CommitBatch) -> Result<CommitReceipt> {
+        validate_documents(&batch.documents)?;
+        let usage = serde_json::to_string(&batch.usage)?;
+        let receipt = self.connection.call(move |db| {
+            let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if let Some(turn)=turn_by_request(&tx,&batch.expected.session_id,&batch.request_id)? {
+                tx.execute("UPDATE generation_attempts SET status='duplicate',linked_turn_id=?2,finished_at=unixepoch() WHERE id=?1",rusqlite::params![batch.attempt_id,turn.id])?;
                 tx.commit()?;
-                Ok(true)
-            })
-            .await;
-        match result {
-            Ok(true) => Ok(completed),
-            Ok(false) => {
-                if let Some(existing) = self.completed_by_request(&session_id, &request_id).await? {
-                    self.mark_attempt_duplicate(&attempt_id, &existing.turn_id)
-                        .await?;
-                    Ok(existing)
-                } else {
-                    Err(Error::ConcurrentTurnConflict)
-                }
+                return Ok(Some(CommitReceipt{turn,inserted:false}));
             }
-            Err(error) if is_unique_request_error(&error) => {
-                let existing = self
-                    .completed_by_request(&session_id, &request_id)
-                    .await?
-                    .ok_or(error)?;
-                self.mark_attempt_duplicate(&attempt_id, &existing.turn_id)
-                    .await?;
-                Ok(existing)
-            }
-            Err(error) => Err(error.into()),
-        }
+            let (head,revision):(Option<String>,u64)=tx.query_row("SELECT h.last_turn_id,s.context_revision FROM session_last_turns h JOIN sessions s ON s.id=h.session_id WHERE h.session_id=?1",[&batch.expected.session_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            if head!=batch.expected.head || revision!=batch.expected.context_revision { return Ok(None); }
+            let turn=ArchivedTurn { id:batch.turn_id,session_id:batch.expected.session_id,parent_turn_id:batch.expected.head,request_id:batch.request_id,turn_sequence:batch.turn_sequence,user_input:batch.user_input,end_time:batch.end_time };
+            tx.execute("INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",rusqlite::params![turn.id,turn.session_id,turn.parent_turn_id,turn.request_id,turn.turn_sequence,turn.user_input,turn.end_time,usage])?;
+            write_documents(&tx,&turn.id,false,&batch.documents)?;
+            tx.execute("UPDATE session_last_turns SET last_turn_id=?2 WHERE session_id=?1",rusqlite::params![turn.session_id,turn.id])?;
+            tx.execute("UPDATE generation_attempts SET status='completed',linked_turn_id=?2,finished_at=unixepoch() WHERE id=?1",rusqlite::params![batch.attempt_id,turn.id])?;
+            tx.commit()?;
+            Ok(Some(CommitReceipt{turn,inserted:true}))
+        }).await?;
+        receipt.ok_or(Error::ConcurrentTurnConflict)
+    }
+    pub async fn turn_by_request(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<Option<ArchivedTurn>> {
+        let session = session_id.to_owned();
+        let request = request_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| turn_by_request(db, &session, &request))
+            .await?)
+    }
+    pub async fn turn(&self, turn_id: &str) -> Result<ArchivedTurn> {
+        let id = turn_id.to_owned();
+        let missing = id.clone();
+        self.connection.call(move|db| db.query_row("SELECT id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time FROM turns WHERE id=?1",[id],turn_from_row).optional()).await?.ok_or(Error::TurnNotFound(missing))
     }
 }
-
-fn is_unique_request_error(error: &tokio_rusqlite::Error) -> bool {
-    matches!(error, tokio_rusqlite::Error::Error(rusqlite::Error::SqliteFailure(code, _))
-        if code.code == rusqlite::ErrorCode::ConstraintViolation)
+fn turn_by_request(
+    db: &rusqlite::Connection,
+    session: &str,
+    request: &str,
+) -> rusqlite::Result<Option<ArchivedTurn>> {
+    db.query_row("SELECT id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time FROM turns WHERE session_id=?1 AND request_id=?2",rusqlite::params![session,request],turn_from_row).optional()
+}
+pub(super) fn turn_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArchivedTurn> {
+    Ok(ArchivedTurn {
+        id: r.get(0)?,
+        session_id: r.get(1)?,
+        parent_turn_id: r.get(2)?,
+        request_id: r.get(3)?,
+        turn_sequence: r.get(4)?,
+        user_input: r.get(5)?,
+        end_time: r.get(6)?,
+    })
+}
+impl CommitStore for Storage {
+    async fn document_at(
+        &self,
+        boundary: &crate::contracts::persistence::Boundary,
+        kind: &str,
+    ) -> Result<Option<crate::contracts::persistence::Document>> {
+        Storage::document_at(self, boundary, kind).await
+    }
+    async fn commit_batch(&self, batch: CommitBatch) -> Result<CommitReceipt> {
+        Storage::commit_batch(self, batch).await
+    }
 }

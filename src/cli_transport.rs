@@ -45,7 +45,7 @@ pub(crate) async fn close_conversation<W: ConversationWorker>(workers: &Workers<
     }
 }
 
-pub(crate) fn writer_history_text(
+pub(crate) fn history_text(
     history: &[ModelContent],
     start: usize,
     backend: &str,
@@ -59,7 +59,7 @@ pub(crate) fn writer_history_text(
             .collect();
         if texts.len() != message.parts.len() {
             return Err(Error::InvalidModelOutput(format!(
-                "{backend} Writer only supports text history"
+                "{backend} reference conversations only support text history"
             )));
         }
         let _ = writeln!(
@@ -72,7 +72,7 @@ pub(crate) fn writer_history_text(
     Ok(body)
 }
 
-pub(crate) fn writer_sync_input(
+pub(crate) fn history_sync_input(
     history: &[ModelContent],
     previous: &[ModelContent],
     input: &str,
@@ -87,7 +87,7 @@ pub(crate) fn writer_sync_input(
         "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={} append_messages={}]\n{}[NEKOS_CURRENT_INPUT]\n{input}",
         previous.len() - retained,
         history.len() - retained,
-        writer_history_text(history, retained, backend)?
+        history_text(history, retained, backend)?
     ))
 }
 
@@ -150,7 +150,7 @@ pub(crate) struct CallProfile<'a> {
     pub backend: &'static str,
     pub display_name: &'static str,
     pub default_effort: &'a str,
-    pub writer_protocol: &'static str,
+    pub history_protocol: &'static str,
     pub fixed_reference: FixedReference,
 }
 pub(crate) struct PreparedCall<'a> {
@@ -196,7 +196,7 @@ pub(crate) fn prepare_call<'a>(
         request.instructions,
         request.developer_instructions,
         if history.is_some() {
-            profile.writer_protocol
+            profile.history_protocol
         } else {
             "Each request is independent. Only its supplied authority and context are valid; old native-session requests and results must not supply facts."
         },

@@ -899,7 +899,7 @@ mod tests {
             )
             .unwrap();
             db.execute(
-                "INSERT INTO narrative_outputs VALUES (?1, ?2, '[]')",
+                "INSERT INTO commit_documents VALUES (?1, 'nekos.narrative', 1, json_object('narrative', ?2, 'options', json('[]')))",
                 params![id, narrative],
             )
             .unwrap();

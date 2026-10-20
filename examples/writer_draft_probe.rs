@@ -12,12 +12,12 @@
 //! `<dir>/variant-<variant>.options` switches the Writer to the schema with suggested options.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    antigravity::AntigravityClient,
     background::BackgroundUpdate,
     inference::{Authority, ContextKind, InputBinding, LogicalContext},
     llm::ModelContent,
     model_input::*,
     prompt_config::{PromptConfig, render_player_character},
+    role_client::AntigravityClient,
     role_client::WriterClient,
     runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn},
     world::WorldState,

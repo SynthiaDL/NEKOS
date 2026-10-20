@@ -14,6 +14,19 @@ async fn seeded_database(path: &Path, legacy: bool) -> String {
         .unwrap();
     drop(storage);
     let db = Connection::open(path).unwrap();
+    db.execute(
+        "DELETE FROM schema_migrations WHERE name='component-documents-v1'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO activity_initial_states(session_id,state_json) VALUES(?1,?2)",
+        params![
+            session.id,
+            serde_json::to_string(&nekos::world::WorldState::default()).unwrap()
+        ],
+    )
+    .unwrap();
     if legacy {
         db.execute("DELETE FROM schema_migrations WHERE name=?1", [MIGRATION])
             .unwrap();

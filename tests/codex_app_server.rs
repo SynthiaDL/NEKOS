@@ -1,5 +1,5 @@
 use nekos::{
-    codex_app_server::CodexAppServerClient,
+    role_client::CodexAppServerClient,
     role_client::{CorrectorClient, CorrectorScope},
     storage::Storage,
 };

@@ -157,6 +157,7 @@ struct ComponentClient {
     runtime: Runtime,
     outcome_wire: bool,
     claim_ledger: bool,
+    writer_max_output_tokens: Option<u32>,
 }
 
 /// Per-turn structure: the audit must commit to literal readings of explicit claims before
@@ -168,6 +169,7 @@ impl ComponentClient {
             runtime: Runtime::new(backend, store),
             outcome_wire,
             claim_ledger: false,
+            writer_max_output_tokens: None,
         }
     }
     async fn writer(
@@ -190,8 +192,7 @@ impl ComponentClient {
             },
             options: CallOptions {
                 thinking_enabled: Some(thinking),
-                max_output_tokens: (self.runtime.backend().name() == "openrouter")
-                    .then_some(16_384),
+                max_output_tokens: self.writer_max_output_tokens,
                 ..Default::default()
             },
         };
@@ -391,6 +392,34 @@ fn legacy_context(
     }
 }
 
+/// Business wire choice, independent of which provider executes the request.
+#[derive(Debug, Clone, Copy)]
+pub enum AuditFormat {
+    Review,
+    Outcome,
+}
+/// One role adapter can use any configured inference implementation.
+pub struct RoleClient {
+    core: ComponentClient,
+}
+impl RoleClient {
+    pub fn new(client: crate::inference::InferenceClient, format: AuditFormat) -> Self {
+        Self {
+            core: ComponentClient {
+                runtime: client.into_runtime(),
+                outcome_wire: matches!(format, AuditFormat::Outcome),
+                claim_ledger: false,
+                writer_max_output_tokens: None,
+            },
+        }
+    }
+    #[must_use]
+    pub fn with_writer_max_output_tokens(mut self, limit: u32) -> Self {
+        self.core.writer_max_output_tokens = Some(limit);
+        self
+    }
+}
+
 pub struct GeminiWriterClient {
     core: ComponentClient,
 }
@@ -443,7 +472,7 @@ impl OpenRouterWriterClient {
         effort: String,
         attempts: u32,
     ) -> Result<Self> {
-        Ok(Self {
+        let mut client = Self {
             core: ComponentClient::new(
                 Arc::new(OpenRouterClient::new(
                     key, base, model, provider, effort, attempts,
@@ -451,7 +480,9 @@ impl OpenRouterWriterClient {
                 None,
                 false,
             ),
-        })
+        };
+        client.core.writer_max_output_tokens = Some(16_384);
+        Ok(client)
     }
 }
 impl OpenAiCorrectorClient {
@@ -642,6 +673,8 @@ macro_rules! corrector_adapter {
         }
     };
 }
+writer_adapter!(RoleClient);
+corrector_adapter!(RoleClient);
 writer_adapter!(GeminiWriterClient);
 writer_adapter!(OpenRouterWriterClient);
 writer_adapter!(ClaudeCodeClient);

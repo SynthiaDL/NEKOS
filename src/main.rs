@@ -4,16 +4,8 @@ use std::{net::IpAddr, path::PathBuf, sync::Arc};
 
 use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 use nekos::{
-    Result,
-    antigravity::AntigravityClient,
-    claude_code::{ClaudeCodeClient, ClaudeTransport},
-    codex_app_server::CodexAppServerClient,
-    orchestrator::Orchestrator,
-    prompt_config::PromptConfig,
-    role_client::{
-        GeminiWriterClient, OpenAiCorrectorClient, OpenRouterWriterClient, WriterClient,
-    },
-    storage::Storage,
+    Result, claude_code::ClaudeTransport, orchestrator::Orchestrator, prompt_config::PromptConfig,
+    role_client::WriterClient, storage::Storage,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -297,51 +289,104 @@ async fn main() -> Result<()> {
     } else {
         None
     };
-    match args.writer_backend {
-        WriterBackend::ClaudeCode => {
-            let writer = ClaudeCodeClient::new(
-                storage.clone(),
-                args.claude_bin.clone(),
-                args.writer_model.clone(),
-                args.writer_reasoning_effort.clone(),
-                args.claude_rotation_input_limit,
-            )?;
-            Box::pin(run_with_writer(args, storage, planner, prompts, writer)).await
-        }
-        WriterBackend::Antigravity => {
-            let writer = AntigravityClient::new(
-                storage.clone(),
-                args.antigravity_bin.clone(),
-                args.writer_model.clone(),
-                args.writer_reasoning_effort.clone(),
-            )?;
-            Box::pin(run_with_writer(args, storage, planner, prompts, writer)).await
-        }
-        WriterBackend::Gemini => {
-            let writer = GeminiWriterClient::new_with_network(
-                args.gemini_api_key.clone(),
-                &args.gemini_api_base,
-                &args.writer_model,
+    let writer = build_writer(&args, &storage)?;
+    run_with_writer(args, storage, planner, prompts, writer).await
+}
+
+fn build_writer(args: &Args, storage: &Storage) -> Result<nekos::role_client::RoleClient> {
+    use nekos::{
+        inference::{Backend, InferenceClient},
+        role_client::{AuditFormat, RoleClient},
+    };
+    let backend: Arc<dyn Backend> = match args.writer_backend {
+        WriterBackend::ClaudeCode => Arc::new(ClaudeTransport::new(
+            args.claude_bin.clone(),
+            args.writer_model.clone(),
+            args.writer_reasoning_effort.clone(),
+            args.claude_rotation_input_limit,
+        )?),
+        WriterBackend::Antigravity => Arc::new(nekos::antigravity::AntigravityTransport::new(
+            args.antigravity_bin.clone(),
+            args.writer_model.clone(),
+            args.writer_reasoning_effort.clone(),
+        )?),
+        WriterBackend::Gemini => Arc::new(gemini_client(args, &args.writer_model)?),
+        WriterBackend::Openrouter => Arc::new(nekos::model_client::OpenRouterClient::new(
+            args.openrouter_api_key.clone(),
+            &args.openrouter_api_base,
+            args.writer_model.clone(),
+            writer_openrouter_provider(args).to_owned(),
+            args.writer_reasoning_effort.clone(),
+            args.max_attempts,
+        )?),
+    };
+    let writer = RoleClient::new(
+        InferenceClient::new(backend, Some(storage.clone())),
+        AuditFormat::Review,
+    );
+    Ok(
+        if matches!(args.writer_backend, WriterBackend::Openrouter) {
+            writer.with_writer_max_output_tokens(16_384)
+        } else {
+            writer
+        },
+    )
+}
+
+fn build_corrector(args: &Args, storage: &Storage) -> Result<nekos::role_client::RoleClient> {
+    use nekos::{
+        inference::{Backend, InferenceClient},
+        role_client::{AuditFormat, RoleClient},
+    };
+    let backend: Arc<dyn Backend> = match args.corrector_backend {
+        CorrectorBackend::ClaudeCode => Arc::new(ClaudeTransport::new(
+            args.claude_bin.clone(),
+            args.corrector_model.clone(),
+            args.corrector_reasoning_effort.clone(),
+            args.claude_rotation_input_limit,
+        )?),
+        CorrectorBackend::Antigravity => Arc::new(nekos::antigravity::AntigravityTransport::new(
+            args.antigravity_bin.clone(),
+            args.corrector_model.clone(),
+            args.corrector_reasoning_effort.clone(),
+        )?),
+        CorrectorBackend::CodexAppServer => Arc::new(nekos::codex_app_server::CodexTransport::new(
+            args.codex_bin.clone(),
+            args.corrector_model.clone(),
+            args.corrector_reasoning_effort.clone(),
+        )?),
+        CorrectorBackend::Openai => Arc::new(nekos::model_client::OpenAiClient::new(
+            args.openai_api_key.clone(),
+            &args.openai_api_base,
+            args.corrector_model.clone(),
+            args.max_attempts,
+            args.corrector_reasoning_effort.clone(),
+        )?),
+        CorrectorBackend::Deepseek => Arc::new(
+            nekos::model_client::OpenAiClient::new(
+                args.deepseek_api_key.clone(),
+                &args.deepseek_api_base,
+                args.corrector_model.clone(),
                 args.max_attempts,
-                args.gemini_proxy.as_deref(),
-                args.gemini_bind_address,
+                args.corrector_reasoning_effort.clone(),
             )?
-            .with_storage(storage.clone());
-            Box::pin(run_with_writer(args, storage, planner, prompts, writer)).await
-        }
-        WriterBackend::Openrouter => {
-            let provider = writer_openrouter_provider(&args).to_owned();
-            let writer = OpenRouterWriterClient::new(
-                args.openrouter_api_key.clone(),
-                &args.openrouter_api_base,
-                args.writer_model.clone(),
-                provider,
-                args.writer_reasoning_effort.clone(),
-                args.max_attempts,
-            )?;
-            Box::pin(run_with_writer(args, storage, planner, prompts, writer)).await
-        }
+            .with_deepseek()?,
+        ),
+    };
+    let mut client = InferenceClient::new(backend, Some(storage.clone()));
+    if matches!(args.corrector_backend, CorrectorBackend::CodexAppServer) {
+        let mut policy = client.runtime().policy().clone();
+        policy.cache_read_ratio = Some(args.codex_cache_read_ratio);
+        client = client.with_policy(policy)?;
     }
+    Ok(RoleClient::new(
+        client,
+        if matches!(args.corrector_backend, CorrectorBackend::Openai) {
+            AuditFormat::Outcome
+        } else {
+            AuditFormat::Review
+        },
+    ))
 }
 
 struct PlannerClients {
@@ -375,12 +420,12 @@ impl PlannerClients {
     }
 }
 
-async fn run_with_writer<W: WriterClient>(
+async fn run_with_writer(
     args: Args,
     storage: Storage,
     planner: Option<Arc<dyn nekos::llm::StructuredClient>>,
     prompts: PromptConfig,
-    writer: W,
+    writer: nekos::role_client::RoleClient,
 ) -> Result<()> {
     let drama_assessment = if prompts.planner.is_some()
         && prompts
@@ -445,63 +490,9 @@ async fn run_with_writer<W: WriterClient>(
         background: background_planner,
         designer: event_designer,
     };
-    match args.corrector_backend {
-        CorrectorBackend::ClaudeCode => {
-            let corrector = ClaudeCodeClient::new(
-                storage.clone(),
-                args.claude_bin.clone(),
-                args.corrector_model.clone(),
-                args.corrector_reasoning_effort.clone(),
-                args.claude_rotation_input_limit,
-            )?;
-            let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts));
-            repl::run(&runtime, &args.character_canon, &args.player_character).await
-        }
-        CorrectorBackend::Antigravity => {
-            let corrector = AntigravityClient::new(
-                storage.clone(),
-                args.antigravity_bin.clone(),
-                args.corrector_model.clone(),
-                args.corrector_reasoning_effort.clone(),
-            )?;
-            let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts));
-            repl::run(&runtime, &args.character_canon, &args.player_character).await
-        }
-        CorrectorBackend::Openai => {
-            let corrector = OpenAiCorrectorClient::new(
-                args.openai_api_key,
-                &args.openai_api_base,
-                args.corrector_model,
-                args.max_attempts,
-                args.corrector_reasoning_effort,
-            )?;
-            let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts));
-            repl::run(&runtime, &args.character_canon, &args.player_character).await
-        }
-        CorrectorBackend::Deepseek => {
-            let corrector = OpenAiCorrectorClient::new(
-                args.deepseek_api_key,
-                &args.deepseek_api_base,
-                args.corrector_model,
-                args.max_attempts,
-                args.corrector_reasoning_effort,
-            )?
-            .with_deepseek()?;
-            let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts));
-            repl::run(&runtime, &args.character_canon, &args.player_character).await
-        }
-        CorrectorBackend::CodexAppServer => {
-            let corrector = CodexAppServerClient::new(
-                storage.clone(),
-                args.codex_bin,
-                args.corrector_model,
-                args.corrector_reasoning_effort,
-            )?
-            .with_cache_read_ratio(args.codex_cache_read_ratio)?;
-            let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts));
-            repl::run(&runtime, &args.character_canon, &args.player_character).await
-        }
-    }
+    let corrector = build_corrector(&args, &storage)?;
+    let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts));
+    repl::run(&runtime, &args.character_canon, &args.player_character).await
 }
 
 fn build_planner(args: &Args) -> Result<Arc<dyn nekos::llm::StructuredClient>> {

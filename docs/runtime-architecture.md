@@ -22,7 +22,27 @@ The runtime has three stages:
 
 Parallel calls still return through their existing collection paths before recording. Recognition and creative work retain their existing repair/deadline behavior; audit diagnostics are persisted as each result arrives. There is no shared mutable trace inside concurrent model calls. Only the facade invokes gameplay commit and notifies inference of commit/failure/cancellation. After each Writer revision, repair verification and reality/continuity auditing run concurrently over that same revision in separate lanes. Both must pass before commit, and the continuity audit supplies the final elapsed time. Both successful outputs are recorded before a sibling error propagates. This adds a continuity call on revisions whose verification fails, trading those extra calls for a shorter successful verification path.
 
-`nekos::storage::Storage` remains the public persistence facade, sharing the original `tokio_rusqlite::Connection` across clones. Its implementation lives in `src/storage/`: `sessions` owns scenes, configuration and forks; `history` owns branch/context/world reads; `commit` owns the complete atomic turn transaction; `attempts` owns generation diagnostics; `cache` owns Writer/preparation persistence; `backend` owns generic backend sessions and explicit prefix caches; `corrector` retains legacy diagnostic record access; and `migrations` owns the existing schema/data initialization sequence. Row conversions stay with their owning module. Cross-module helpers have internal visibility, and the connection is not exposed.
+`nekos::storage::Storage` shares one SQLite connection across clones. Its core
+in `src/storage/` stores branch/session metadata, versioned opaque documents,
+attempt diagnostics, prepared results and physical backend state. It imports no
+world, Drama, Balance, scene-file or role-adapter types. `contracts/persistence.rs`
+defines `Boundary`, `Document`, `CommitBatch`, `CommitReceipt` and the small
+`CommitStore` port; usage accounting is in `contracts/usage.rs`.
+
+`src/repository/` owns business codecs, v16 validation, scene-file validation,
+default worlds, narrative projections and Balance cache definitions. Existing
+`Storage::world_state`, `commit_turn`, `transcript` and similar convenience methods
+remain available as business-side inherent adapters. They contain no SQL. New
+workflows can add documents through `commit_turn_with_documents`, or use
+`CommitStore` directly, without adding business methods to SQLite.
+
+A commit batch atomically stores all component documents, checks the expected head
+and context revision, advances the branch and marks its attempt completed.
+Duplicate requests return the original receipt without replacing documents.
+Document reads use an explicit `Boundary`: historical reads cannot see newer or
+sibling commits. Sparse updates inherit only along the selected parent chain;
+tombstones stop inheritance. Initial documents are copied when making an empty
+fork. Recomputable derived caches remain separate from committed state.
 
 The review facade delegates to `review/draft.rs`, `review/audit.rs`,
 `review/revision.rs` and `review/verification.rs`. `ReviewTurn` holds the selected
@@ -45,10 +65,23 @@ caller unchanged. Draw traces and model-facing briefs are built from typed value
 the stored diagnostic JSON and public JSON brief methods retain their existing
 format. Existing v16 defaults and two-slot normalization remain supported.
 
-`cli_transport.rs` shares text-history synchronization, call preparation, option
-validation, session lookup/closure and streaming input writes between Claude Code
-and Antigravity. Each transport still owns process startup, cancellation cleanup,
-provider events, completion checks, usage interpretation and rotation policy.
+`cli_transport.rs` shares reference-history synchronization, call preparation,
+option validation, session lookup/closure and streaming input writes between
+Claude Code and Antigravity. History synchronization is selected by the generic
+`ContextKind::History`, for any component. The historical
+`NEKOS_WRITER_HISTORY_SYNC` wire marker is retained for compatibility; it does not
+select a Writer role or output schema. Each transport owns process startup,
+cancellation cleanup, provider events, completion checks, usage interpretation and
+rotation policy.
+
+`InferenceClient` executes arbitrary `StructuredRequest` values through the
+existing inference runtime. `StructuredClient::complete_native` returns an optional
+native receipt for every component; `llm::execute_typed<T>` checks the business
+schema and decodes `T` without discarding that receipt or usage. `RoleClient` is a
+business adapter over a configured inference client; the CLI chooses the backend
+and business audit wire format. Backend modules no longer re-export business role
+clients. Existing specialized constructors remain in `role_client` for probes and
+library callers.
 
 Logical context/session separation adds `backend_conversations` and `backend_prefix_caches` through `inference-separation-v1`. Existing scene, story, native visible responses, branches and v16 world snapshots remain intact. Old Corrector handles are marked inactive/stale once and retained diagnostically; legacy Writer caches are never consulted by the new cache protocol. Preparation cache format changes to `nekos-preparation-v3-logical-context`, preventing reuse of earlier protocol artifacts.
 
@@ -72,7 +105,7 @@ Runtime sets rejection probability to `min(1, prior_occurrences * rejection_step
 
 The monitor adds data to the existing audit input, not another model call. Classifier instructions remain static so changing history does not invalidate the audit configuration fingerprint. Only the stable-character provider schema includes the optional `voice_style` result; missing required classification or invalid evidence fails the attempt instead of silently allowing the candidate. Restart after changing the monitor configuration.
 
-`[corrector.balance]` extends frequency control to shared categories of every cat-girl (appraisal, dispatch, peer supervision) and supplements listed relation stances (Vanilla → Chocola, Coconut → Azuki); see `docs/voice-stance-balance.md`. Unlike the voice monitor it is a separate `audit:balance` recognition call, run beside the draft (backfilling unlabeled committed turns) and beside the six audits (the candidate). Labels are cached per turn in `balance_labels`, keyed by a hash of the recognition definitions. A relation drawn by absence is gated on the draft (`audit:balance_gate`) and, when it lands, the draft is rewritten once with a stance sign that revisions keep. Before the model gate, the existing speech-block parser checks that the drawn actor actually speaks in the draft. Otherwise `balance_gate_skipped` records the local reason, with no replacement draw or signed redraft; mentioning the actor in narration or another speaker's line does not qualify. Suppression repairs are soft in final verification, like the voice monitor.
+`[corrector.balance]` extends frequency control to shared categories of every cat-girl (appraisal, dispatch, peer supervision) and supplements listed relation stances (Vanilla → Chocola, Coconut → Azuki); see `docs/voice-stance-balance.md`. Unlike the voice monitor it is a separate `audit:balance` recognition call, run beside the draft (backfilling unlabeled committed turns) and beside the six audits (the candidate). Labels are cached per turn in `derived_documents`, under `nekos.balance/<definitions hash>`. A relation drawn by absence is gated on the draft (`audit:balance_gate`) and, when it lands, the draft is rewritten once with a stance sign that revisions keep. Before the model gate, the existing speech-block parser checks that the drawn actor actually speaks in the draft. Otherwise `balance_gate_skipped` records the local reason, with no replacement draw or signed redraft; mentioning the actor in narration or another speaker's line does not qualify. Suppression repairs are soft in final verification, like the voice monitor.
 
 ## Business contract versus transport
 
@@ -181,9 +214,9 @@ A new call does not need another method on every provider, another optional fiel
 
 ## Storage and configuration migration
 
-v16 snapshots require per-actor persona metrics, committed topology records and per-beat adjustments. v15 and earlier snapshots are rejected without rewriting them. Existing SQLite `activity_initial_states`, `world_snapshots` and `activity_planner_steps` names remain physical storage identifiers. The preparation store also caches creative requests with schema, instructions, configuration, model, branch state and input fingerprints. Gameplay and creative lifecycle are committed atomically with final text; failures preserve prepared results but do not consume draws. Forks inherit their actual boundary, not later events or hooks.
+v16 snapshots require per-actor persona metrics, committed topology records and per-beat adjustments. v15 and earlier snapshots are rejected without rewriting them. Active business payloads live in `initial_documents` and `commit_documents`, keyed by kind and explicit schema version. The one-time `component-documents-v1` migration imports existing v16 worlds, narratives, native Writer responses and Balance labels without rewriting the original tables. Older world versions retain their version and are still rejected by the business decoder. The old business tables remain historical data; new commits do not mirror writes into them. Preparations retain the existing `activity_planner_steps` table, and recomputable labels now use `derived_documents`. The preparation store also caches creative requests with schema, instructions, configuration, model, branch state and input fingerprints. Gameplay and creative lifecycle are committed atomically with final text; failures preserve prepared results but do not consume draws. Forks inherit their actual boundary, not later events or hooks.
 
-The legacy diagnostic helper `canonical_markers_after` uses one recursive SQL query to read only the current branch suffix, stopping at the supplied committed boundary and formatting markers in a batch. It does not load the entire transcript and issue another query per marker.
+The legacy diagnostic helper `canonical_markers_after` reads only the selected branch suffix with a recursive metadata query, then fetches its narrative documents in batches. It does not load the entire transcript or issue another query per marker.
 
 Rename `NEKOS_ACTIVITY_PLANNER_*` to `NEKOS_PLANNER_*` and CLI `--activity-planner-*` to `--planner-*`. Removed `NEKOS_DIRECTOR_*` and `--director-*` settings are no longer used. Debug the committed state with `:debug world` or `:debug drama`. Old version configuration and the ineffective `max_probability` setting are rejected.
 
@@ -218,22 +251,23 @@ Opening an older database applies the named `narrative-newlines-and-history-v1` 
 
 The migration deletes `writer_responses`, `writer_caches` and `activity_planner_steps`, and deactivates Corrector threads. Writer history then falls back to committed narrative text; Corrector conversations are rebuilt from canonical context. Provider-side cache objects and conversations are not deleted remotely. World snapshots and generation diagnostics remain unchanged. Backup writes, text conversion, local invalidation and the `schema_migrations` marker are committed in one transaction; failure rolls them all back. Reopening does not repeat conversion or discard newly established caches. The next generation may pay the cost of rebuilding context.
 
-To recover a literal backslash passage, stop all runtime processes, copy the database with SQLite's backup mechanism, and inspect the matching backup row. Restore the selected turn's `original_text` inside a transaction, delete its Writer response, clear `writer_caches` and `activity_planner_steps`, and deactivate Corrector threads before committing. Keep the migration marker so the restored passage is not converted again. For example, after replacing `TURN_ID` with the intended turn:
+To recover a literal backslash passage, stop all runtime processes, copy the database with SQLite's backup mechanism, and inspect the matching backup row. Restore the selected turn's `original_text` into its `nekos.narrative` document inside a transaction, delete its `nekos.response.writer` document, clear derived labels, `writer_caches` and `activity_planner_steps`, and deactivate Corrector threads before committing. Keep the migration marker so the restored passage is not converted again. For example, after replacing `TURN_ID` with the intended turn:
 
 ```sql
 BEGIN IMMEDIATE;
-UPDATE narrative_outputs
-SET natural_language_text = (
+UPDATE commit_documents
+SET payload_json = json_set(payload_json, '$.narrative', (
     SELECT original_text FROM narrative_migration_backups b
-    WHERE b.turn_id = narrative_outputs.turn_id
+    WHERE b.turn_id = commit_documents.turn_id
       AND b.migration_name = 'narrative-newlines-and-history-v1'
-)
-WHERE turn_id = 'TURN_ID' AND EXISTS (
+))
+WHERE turn_id = 'TURN_ID' AND kind = 'nekos.narrative' AND EXISTS (
     SELECT 1 FROM narrative_migration_backups b
-    WHERE b.turn_id = narrative_outputs.turn_id
+    WHERE b.turn_id = commit_documents.turn_id
       AND b.migration_name = 'narrative-newlines-and-history-v1'
 );
-DELETE FROM writer_responses WHERE turn_id = 'TURN_ID';
+DELETE FROM commit_documents WHERE turn_id = 'TURN_ID' AND kind = 'nekos.response.writer';
+DELETE FROM derived_documents;
 DELETE FROM writer_caches;
 DELETE FROM activity_planner_steps;
 UPDATE corrector_threads SET active = 0, updated_at = unixepoch() WHERE active = 1;

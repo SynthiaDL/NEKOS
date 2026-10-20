@@ -2115,7 +2115,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
     let legacy = serde_json::json!({"version":1,"background":{"actors":{},"foreground":[]},"drama_v2":nekos::drama::InterventionState::default(),"drama":null,"activities":[],"draws":[],"events":[],"focus_history":[],"through_time":null,"observed_through_turn_id":null});
     db.execute(
-        "UPDATE activity_initial_states SET state_json=?1 WHERE session_id=?2",
+        "UPDATE initial_documents SET payload_json=?1 WHERE session_id=?2 AND kind='nekos.world'",
         tokio_rusqlite::rusqlite::params![legacy.to_string(), session.id],
     )
     .unwrap();
@@ -2126,7 +2126,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     let mut legacy = legacy;
     legacy["background"] = serde_json::Value::Null;
     db.execute(
-        "UPDATE activity_initial_states SET state_json=?1 WHERE session_id=?2",
+        "UPDATE initial_documents SET payload_json=?1 WHERE session_id=?2 AND kind='nekos.world'",
         tokio_rusqlite::rusqlite::params![legacy.to_string(), session.id],
     )
     .unwrap();
@@ -2263,7 +2263,7 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     // Exercise real storage/prepare/replay, using the actual snapshot table at this boundary.
     let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
     db.execute(
-        "UPDATE world_snapshots SET state_json=?1 WHERE turn_id=?2",
+        "UPDATE commit_documents SET payload_json=?1 WHERE turn_id=?2 AND kind='nekos.world'",
         tokio_rusqlite::rusqlite::params![
             serde_json::to_string(&prepared).unwrap(),
             session.last_turn_id

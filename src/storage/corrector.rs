@@ -4,7 +4,7 @@
 use super::Storage;
 use crate::Error;
 use crate::Result;
-use crate::runtime_types::CorrectorThread;
+use crate::contracts::legacy::CorrectorThread;
 use tokio_rusqlite::rusqlite;
 use tokio_rusqlite::rusqlite::OptionalExtension;
 
@@ -215,7 +215,7 @@ impl Storage {
     pub async fn update_corrector_usage(
         &self,
         id: i64,
-        usage: &crate::runtime_types::Usage,
+        usage: &crate::contracts::Usage,
         cold_seed: bool,
         clean_input_chars: u64,
     ) -> Result<()> {

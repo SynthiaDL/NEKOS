@@ -1,5 +1,5 @@
 use nekos::{
-    claude_code::ClaudeCodeClient,
+    role_client::ClaudeCodeClient,
     role_client::{CorrectorClient, CorrectorScope},
     storage::Storage,
 };

@@ -31,7 +31,7 @@ async fn main() -> nekos::Result<()> {
         .find(|a| a.name == "conditional_performance")
         .unwrap();
     let history = query(&format!(
-        "SELECT t.turn_sequence,t.user_input,t.end_time,n.natural_language_text FROM turns t JOIN narrative_outputs n ON n.turn_id=t.id WHERE t.session_id='{session}' AND t.turn_sequence<{turn} AND t.turn_sequence>={} ORDER BY t.turn_sequence",
+        "SELECT t.turn_sequence,t.user_input,t.end_time,json_extract(n.payload_json,'$.narrative') FROM turns t JOIN commit_documents n ON n.turn_id=t.id AND n.kind='nekos.narrative' WHERE t.session_id='{session}' AND t.turn_sequence<{turn} AND t.turn_sequence>={} ORDER BY t.turn_sequence",
         turn.saturating_sub(p.corrector.sliding_window_turns)
     ));
     let rows = query(&format!(

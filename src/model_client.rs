@@ -1,11 +1,11 @@
 //! HTTP provider transports. Business roles and their output contracts live above this layer.
 use crate::{
     Error, Result,
+    contracts::Usage,
     llm::{
         CacheFuture, CacheOutput, ExplicitCache, ModelContent, ModelMetrics, ModelOutput,
         NativeOutput, StructuredClient, StructuredRequest,
     },
-    runtime_types::Usage,
 };
 use reqwest::header::RETRY_AFTER;
 use secrecy::{ExposeSecret, SecretString};
@@ -1055,6 +1055,12 @@ impl StructuredClient for GeminiClient {
     fn backend_name(&self) -> &'static str {
         "gemini"
     }
+    fn complete_native<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> crate::inference::BackendFuture<'a, crate::llm::NativeOutput<Value>> {
+        crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
+    }
     fn complete<'a>(
         &'a self,
         r: &'a StructuredRequest,
@@ -1082,6 +1088,12 @@ impl StructuredClient for OpenAiClient {
     fn backend_name(&self) -> &'static str {
         self.backend_name()
     }
+    fn complete_native<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> crate::inference::BackendFuture<'a, crate::llm::NativeOutput<Value>> {
+        crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
+    }
     fn complete<'a>(
         &'a self,
         r: &'a StructuredRequest,
@@ -1106,6 +1118,12 @@ impl StructuredClient for OpenRouterClient {
     }
     fn backend_name(&self) -> &'static str {
         "openrouter"
+    }
+    fn complete_native<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> crate::inference::BackendFuture<'a, crate::llm::NativeOutput<Value>> {
+        crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
     }
     fn complete<'a>(
         &'a self,
@@ -1173,8 +1191,12 @@ mod tests {
         GeminiUsage, OpenAiUsage, chat_completion_text, gemini_thinking_config,
         parse_gemini_content, request_content,
     };
+    use crate::contracts::Usage;
     use crate::llm::ModelContent;
-    use crate::runtime_types::{TurnDraft, Usage, WriterResult};
+    #[derive(serde::Deserialize)]
+    struct ProbeResult {
+        narrative: String,
+    }
 
     #[test]
     fn gemini_usage_preserves_visible_and_reasoning_split() {
@@ -1217,7 +1239,7 @@ mod tests {
             ]
         });
         let content: ModelContent = serde_json::from_value(raw.clone()).unwrap();
-        let draft: WriterResult = parse_gemini_content(&content).unwrap();
+        let draft: ProbeResult = parse_gemini_content(&content).unwrap();
 
         assert_eq!(draft.narrative, "香草：完成。");
         assert_eq!(serde_json::to_value(&content).unwrap(), raw);
@@ -1235,7 +1257,7 @@ mod tests {
         }))
         .unwrap();
 
-        assert!(parse_gemini_content::<TurnDraft>(&content).is_err());
+        assert!(parse_gemini_content::<ProbeResult>(&content).is_err());
     }
 
     #[test]

@@ -227,6 +227,11 @@ pub struct BackendResponse {
     pub response: Option<ModelContent>,
     pub handle: Option<String>,
 }
+impl BackendResponse {
+    pub fn into_native(self) -> crate::llm::NativeOutput<Value> {
+        self.output.with_context(self.response)
+    }
+}
 pub trait Backend: Send + Sync {
     fn name(&self) -> &'static str;
     fn model(&self) -> &str;
@@ -711,6 +716,22 @@ impl crate::llm::StructuredClient for ManagedClient {
     fn runtime(&self) -> Option<&Runtime> {
         self.runtime.as_ref()
     }
+    fn complete_native<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> BackendFuture<'a, crate::llm::NativeOutput<Value>> {
+        Box::pin(async move {
+            if let (Some(runtime), Some(context)) = (&self.runtime, &request.logical_context) {
+                let mut task = request.clone();
+                task.options = self.inner.effective_options(&request.options);
+                let mut context = context.clone();
+                context.bind_input(&request.input)?;
+                Ok(runtime.execute(&task, &context).await?.into_native())
+            } else {
+                self.inner.complete_native(request).await
+            }
+        })
+    }
     fn complete<'a>(
         &'a self,
         request: &'a StructuredRequest,
@@ -831,11 +852,12 @@ fn remove_json_path(value: &mut Value, path: &[String]) -> Option<Value> {
 }
 
 /// Standalone clients can honor a logical request without depending on gameplay storage.
-/// Callers that need persistent scoped reuse bind ManagedClient or retain a Runtime.
-pub fn complete_unmanaged<'a>(
+/// Callers that need persistent scoped reuse bind `ManagedClient` or retain a `Runtime`.
+/// Standalone native execution is equally available to every business component.
+pub fn complete_unmanaged_native(
     backend: Arc<dyn Backend>,
-    request: &'a StructuredRequest,
-) -> BackendFuture<'a, ModelOutput<Value>> {
+    request: &StructuredRequest,
+) -> BackendFuture<'_, crate::llm::NativeOutput<Value>> {
     Box::pin(async move {
         let mut context = request
             .logical_context
@@ -845,6 +867,80 @@ pub fn complete_unmanaged<'a>(
         Ok(Runtime::new(backend, None)
             .execute(request, &context)
             .await?
-            .output)
+            .into_native())
+    })
+}
+
+/// A backend-independent client for arbitrary structured business calls and native receipts.
+#[derive(Clone)]
+pub struct InferenceClient {
+    runtime: Runtime,
+}
+impl InferenceClient {
+    pub fn new(backend: Arc<dyn Backend>, store: Option<Storage>) -> Self {
+        Self {
+            runtime: Runtime::new(backend, store),
+        }
+    }
+    pub fn with_policy(mut self, policy: SessionPolicy) -> Result<Self> {
+        self.runtime = self.runtime.with_policy(policy)?;
+        Ok(self)
+    }
+    pub fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+    pub fn into_runtime(self) -> Runtime {
+        self.runtime
+    }
+}
+impl crate::llm::StructuredClient for InferenceClient {
+    fn backend_adapter(&self) -> Option<Arc<dyn Backend>> {
+        Some(self.runtime.backend.clone())
+    }
+    fn runtime(&self) -> Option<&Runtime> {
+        Some(&self.runtime)
+    }
+    fn cache_identity(&self) -> Option<String> {
+        Some(self.runtime.identity())
+    }
+    fn model_name(&self) -> &str {
+        self.runtime.backend.model()
+    }
+    fn backend_name(&self) -> &'static str {
+        self.runtime.backend.name()
+    }
+    fn complete_native<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> BackendFuture<'a, crate::llm::NativeOutput<Value>> {
+        Box::pin(async move {
+            let mut context = request
+                .logical_context
+                .clone()
+                .unwrap_or_else(|| LogicalContext::snapshot(request.input.clone(), None));
+            context.bind_input(&request.input)?;
+            Ok(self.runtime.execute(request, &context).await?.into_native())
+        })
+    }
+    fn complete<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> BackendFuture<'a, ModelOutput<Value>> {
+        Box::pin(async move {
+            Ok(crate::llm::StructuredClient::complete_native(self, request)
+                .await?
+                .into_completion())
+        })
+    }
+}
+
+pub fn complete_unmanaged(
+    backend: Arc<dyn Backend>,
+    request: &StructuredRequest,
+) -> BackendFuture<'_, ModelOutput<Value>> {
+    Box::pin(async move {
+        Ok(complete_unmanaged_native(backend, request)
+            .await?
+            .into_completion())
     })
 }

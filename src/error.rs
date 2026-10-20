@@ -2,6 +2,8 @@ use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid stored document: {0}")]
+    InvalidStoredDocument(String),
     #[error("invalid LLM call options: {0}")]
     InvalidCallOptions(String),
     #[error("{backend} does not support LLM call option {option}")]

@@ -1,23 +1,25 @@
 //! Scene imports, session configuration and atomic branch creation.
 use super::Storage;
+use super::documents::{validate_documents, write_documents};
 use super::migrations::table_has_column;
 use crate::Error;
 use crate::Result;
-use crate::runtime_types::{Scene, Session};
-use crate::scene_file::SceneFile;
+use crate::contracts::persistence::{Document, SceneRecord};
+use crate::contracts::persistence::{Scene, Session};
 use tokio_rusqlite::rusqlite;
 use tokio_rusqlite::rusqlite::OptionalExtension;
 use uuid::Uuid;
 
 impl Storage {
-    pub async fn create_session(
+    pub async fn create_session_with_documents(
         &self,
         initial_time: &str,
         canon: &str,
         player_character: &str,
+        initial_documents: Vec<Document>,
     ) -> Result<Session> {
         validate_player_character(player_character)?;
-        let activity_json = serde_json::to_string(&crate::world::WorldState::default())?;
+        validate_documents(&initial_documents)?;
         let id = Uuid::now_v7().to_string();
         let values = (
             id.clone(),
@@ -40,8 +42,7 @@ impl Storage {
                     "INSERT INTO character_canon(session_id, natural_language_text) VALUES (?1, ?2)",
                     rusqlite::params![values.0, values.3],
                 )?;
-                tx.execute("INSERT INTO activity_initial_states(session_id, state_json) VALUES (?1, ?2)",
-                    rusqlite::params![values.0, activity_json])?;
+                write_documents(&tx, &values.0, true, &initial_documents)?;
                 tx.commit()?;
                 Ok(())
             })
@@ -49,8 +50,7 @@ impl Storage {
         self.get_session(&id).await
     }
 
-    pub async fn import_scene(&self, scene: SceneFile) -> Result<Scene> {
-        scene.validate()?;
+    pub async fn import_scene_record(&self, scene: SceneRecord) -> Result<Scene> {
         let result = Scene {
             id: scene.id.clone(),
             title: scene.title.clone(),
@@ -114,13 +114,14 @@ impl Storage {
             .await?)
     }
 
-    pub async fn create_session_from_scene(
+    pub async fn create_session_from_scene_with_documents(
         &self,
         scene_id: &str,
         player_character: &str,
+        initial_documents: Vec<Document>,
     ) -> Result<Session> {
         validate_player_character(player_character)?;
-        let activity_json = serde_json::to_string(&crate::world::WorldState::default())?;
+        validate_documents(&initial_documents)?;
         let id = Uuid::now_v7().to_string();
         let values = (
             id.clone(),
@@ -154,8 +155,7 @@ impl Storage {
                     "INSERT INTO character_canon(session_id, natural_language_text) VALUES (?1, ?2)",
                     rusqlite::params![values.0, canon],
                 )?;
-                tx.execute("INSERT INTO activity_initial_states(session_id, state_json) VALUES (?1, ?2)",
-                    rusqlite::params![values.0, activity_json])?;
+                write_documents(&tx, &values.0, true, &initial_documents)?;
                 tx.commit()?;
                 Ok(true)
             })
@@ -222,22 +222,6 @@ impl Storage {
             .await?)
     }
 
-    pub async fn fork_before_with_world(
-        &self,
-        session_id: &str,
-        target_turn_id: &str,
-    ) -> Result<Session> {
-        let mut boundary = self.get_session(session_id).await?;
-        let history = self.history(session_id).await?;
-        let target = history
-            .iter()
-            .find(|t| t.id == target_turn_id)
-            .ok_or_else(|| Error::TurnNotFound(target_turn_id.into()))?;
-        boundary.last_turn_id.clone_from(&target.parent_turn_id);
-        self.world_state(&boundary).await?;
-        self.fork_before(session_id, target_turn_id).await
-    }
-
     pub async fn fork_before(&self, session_id: &str, target_turn_id: &str) -> Result<Session> {
         let source = self.get_session(session_id).await?;
         let chain = self.history(session_id).await?;
@@ -279,8 +263,8 @@ impl Storage {
                     rusqlite::params![values.0, values.6],
                 )?;
                 // For an empty fork inherit the source's initial state, never its future.
-                tx.execute("INSERT INTO activity_initial_states(session_id, state_json)
-                    SELECT ?1, state_json FROM activity_initial_states WHERE session_id = ?2",
+                tx.execute("INSERT INTO initial_documents(session_id,kind,version,payload_json)
+                    SELECT ?1,kind,version,payload_json FROM initial_documents WHERE session_id=?2",
                     rusqlite::params![values.0, values.4])?;
                 tx.commit()?;
                 Ok(())
@@ -344,7 +328,7 @@ impl Storage {
         Ok(())
     }
 
-    pub(super) async fn character_canon(&self, session_id: &str) -> Result<String> {
+    pub(crate) async fn character_canon(&self, session_id: &str) -> Result<String> {
         let session_id = session_id.to_owned();
         Ok(self
             .connection
@@ -358,7 +342,7 @@ impl Storage {
             .await?)
     }
 
-    pub(super) async fn scene_context(&self, scene_id: &str) -> Result<String> {
+    pub(crate) async fn scene_context(&self, scene_id: &str) -> Result<String> {
         let scene_id = scene_id.to_owned();
         Ok(self
             .connection
@@ -372,7 +356,7 @@ impl Storage {
             .await?)
     }
 
-    pub(super) async fn session_initial_time(&self, session_id: &str) -> Result<String> {
+    pub(crate) async fn session_initial_time(&self, session_id: &str) -> Result<String> {
         let session_id = session_id.to_owned();
         Ok(self
             .connection

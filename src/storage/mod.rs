@@ -6,10 +6,11 @@ use tokio_rusqlite::Connection;
 
 mod attempts;
 mod backend;
-mod balance;
 mod cache;
 mod commit;
 mod corrector;
+mod derived;
+mod documents;
 mod history;
 mod migrations;
 mod sessions;

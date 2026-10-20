@@ -10,11 +10,11 @@
 //! `NEKOS_OPTIONS_MODEL` / `NEKOS_OPTIONS_EFFORT` (defaults: gpt-6.1-sol / low).
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    antigravity::AntigravityClient,
     inference::{Authority, ContextKind, InputBinding, LogicalContext},
     llm::{CallOptions, ModelContent, StructuredClient, StructuredRequest},
     model_input::*,
     prompt_config::{PromptConfig, render_player_character},
+    role_client::AntigravityClient,
     role_client::WriterClient,
     runtime_types::{ArchivedTurn, ContextDraft, Session, SuggestedOption, TranscriptTurn},
 };

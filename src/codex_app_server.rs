@@ -21,8 +21,8 @@ use tokio::{
 
 use crate::{
     Error, Result,
+    contracts::Usage,
     llm::{ModelMetrics, ModelOutput},
-    runtime_types::Usage,
 };
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -272,7 +272,6 @@ pub struct CodexTransport {
     cwd: PathBuf,
     cache_read_ratio: f64,
 }
-pub use crate::role_client::CodexAppServerClient;
 
 fn turn_failure_detail(params: &Value) -> String {
     let error = params
@@ -589,6 +588,12 @@ impl StructuredClient for CodexTransport {
     }
     fn backend_name(&self) -> &'static str {
         "codex-app-server"
+    }
+    fn complete_native<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> crate::inference::BackendFuture<'a, crate::llm::NativeOutput<Value>> {
+        crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
     }
     fn complete<'a>(
         &'a self,

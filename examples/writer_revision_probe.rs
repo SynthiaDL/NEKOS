@@ -3,11 +3,11 @@
 //! the draft and revision inputs. No gameplay writes.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    antigravity::AntigravityClient,
     inference::{Authority, ContextKind, InputBinding, LogicalContext},
     llm::ModelContent,
     model_input::*,
     prompt_config::{PromptConfig, render_player_character},
+    role_client::AntigravityClient,
     role_client::WriterClient,
     runtime_types::{ArchivedTurn, ContextDraft, Session, TranscriptTurn, TurnDraft},
 };

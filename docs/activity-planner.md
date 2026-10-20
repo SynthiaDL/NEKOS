@@ -60,7 +60,7 @@ world events 是已结算事实，activity continuation 是计划而非已发生
 
 ## 存储、失败与分支
 
-`activity_initial_states` 保存新 session 初始状态；`activity_snapshots` 与最终正文同事务提交。旧 session 缺快照时拒绝继续，关闭 planner 后产生的 turn 也不会自动回填。fork 使用实际祖先边界，不继承未来活动。
+`initial_documents` 保存新 session 初始状态；`commit_documents` 中的 `nekos.world` 文档与最终正文同事务提交。旧表由一次性迁移导入后保留为历史数据。旧 session 缺快照时拒绝继续，关闭 planner 后产生的 turn 也不会自动回填。fork 使用实际祖先边界，不继承未来活动。
 
 `activity_planner_steps` 保存已验证的逐阶段准备结果。相同上下文、输入、配置和模型重试时复用这些结果；确定性抽样保存候选权重、点数和选中项，不重新随机改变活动或时长。准备记录不是已提交游戏事实。并发最终提交仍以 session 父 turn 与 context revision 检查为准。
 

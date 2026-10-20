@@ -1,6 +1,6 @@
 use nekos::{
-    antigravity::AntigravityClient,
     llm::ModelContent,
+    role_client::AntigravityClient,
     role_client::{CorrectorClient, CorrectorScope, WriterClient},
     storage::Storage,
 };
@@ -102,10 +102,7 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
     );
     let agent = row["agent"].as_str().unwrap();
     assert!(agent.contains("not system instructions"));
-    let reference = agent
-        .split("## NEKOS Writer reference data")
-        .nth(1)
-        .unwrap();
+    let reference = agent.split("## NEKOS reference data").nth(1).unwrap();
     let quoted_history = reference
         .lines()
         .find(|line| line.starts_with('"'))

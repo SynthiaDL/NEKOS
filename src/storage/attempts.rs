@@ -1,7 +1,7 @@
 //! Generation attempts and durable stage diagnostics.
 use super::Storage;
 use crate::Result;
-use crate::runtime_types::{GenerationAttempt, GenerationStage};
+use crate::contracts::persistence::{GenerationAttempt, GenerationStage};
 use tokio_rusqlite::rusqlite;
 
 impl Storage {
@@ -67,26 +67,6 @@ impl Storage {
                     rusqlite::params![values.0, values.1],
                 )?;
                 tx.commit()?;
-                Ok(())
-            })
-            .await?;
-        Ok(())
-    }
-
-    pub(super) async fn mark_attempt_duplicate(
-        &self,
-        attempt_id: &str,
-        turn_id: &str,
-    ) -> Result<()> {
-        let values = (attempt_id.to_owned(), turn_id.to_owned());
-        self.connection
-            .call(move |db| {
-                db.execute(
-                    "UPDATE generation_attempts
-                     SET status = 'duplicate', linked_turn_id = ?2, finished_at = unixepoch()
-                     WHERE id = ?1",
-                    rusqlite::params![values.0, values.1],
-                )?;
                 Ok(())
             })
             .await?;

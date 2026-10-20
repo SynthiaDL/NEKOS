@@ -172,6 +172,7 @@ impl Storage {
                      DROP TABLE IF EXISTS scene_timeline_entries;
                      DROP TABLE IF EXISTS compacted_states;",
                 )?;
+                migrate_documents(db)?;
                 Ok(())
             })
             .await?;
@@ -430,3 +431,37 @@ pub(super) fn table_has_column(
 }
 
 const NARRATIVE_HISTORY_MIGRATION: &str = "narrative-newlines-and-history-v1";
+
+/// Compatibility import only. Active storage code never interprets these business payloads.
+fn migrate_documents(db: &mut rusqlite::Connection) -> rusqlite::Result<()> {
+    let migrated: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name='component-documents-v1')",
+        [],
+        |r| r.get(0),
+    )?;
+    if migrated {
+        return Ok(());
+    }
+    let tx = db.transaction()?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS commit_documents (
+        turn_id TEXT NOT NULL REFERENCES turns(id),kind TEXT NOT NULL,version INTEGER NOT NULL CHECK(version>0),payload_json TEXT,
+        PRIMARY KEY(turn_id,kind));
+        CREATE TABLE IF NOT EXISTS initial_documents (
+        session_id TEXT NOT NULL REFERENCES sessions(id),kind TEXT NOT NULL,version INTEGER NOT NULL CHECK(version>0),payload_json TEXT,
+        PRIMARY KEY(session_id,kind));
+        CREATE TABLE IF NOT EXISTS derived_documents (
+        namespace TEXT NOT NULL,cache_key TEXT NOT NULL,kind TEXT NOT NULL,version INTEGER NOT NULL CHECK(version>0),payload_json TEXT NOT NULL,
+        PRIMARY KEY(namespace,cache_key));")?;
+    tx.execute_batch("INSERT OR IGNORE INTO commit_documents(turn_id,kind,version,payload_json)
+        SELECT turn_id,'nekos.narrative',1,json_object('narrative',natural_language_text,'options',json(options_json)) FROM narrative_outputs;
+        INSERT OR IGNORE INTO commit_documents(turn_id,kind,version,payload_json)
+        SELECT turn_id,'nekos.response.writer',1,json_object('model',model,'message',json(content_json)) FROM writer_responses;
+        INSERT OR IGNORE INTO commit_documents(turn_id,kind,version,payload_json)
+        SELECT turn_id,'nekos.world',CASE WHEN json_valid(state_json) THEN max(1,coalesce(json_extract(state_json,'$.version'),16)) ELSE 16 END,state_json FROM world_snapshots;
+        INSERT OR IGNORE INTO initial_documents(session_id,kind,version,payload_json)
+        SELECT session_id,'nekos.world',CASE WHEN json_valid(state_json) THEN max(1,coalesce(json_extract(state_json,'$.version'),16)) ELSE 16 END,state_json FROM activity_initial_states;
+        INSERT OR IGNORE INTO derived_documents(namespace,cache_key,kind,version,payload_json)
+        SELECT 'nekos.balance/' || version,turn_id,'nekos.balance',1,labels_json FROM balance_labels;
+        INSERT INTO schema_migrations(name) VALUES('component-documents-v1');")?;
+    tx.commit()
+}

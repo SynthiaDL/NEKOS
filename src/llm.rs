@@ -1,5 +1,5 @@
 //! Provider-independent structured requests and completion metadata.
-use crate::{Error, Result, runtime_types::Usage};
+use crate::{Error, Result, contracts::Usage};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -184,6 +184,13 @@ pub trait StructuredClient: Send + Sync {
 
     fn model_name(&self) -> &str;
     fn backend_name(&self) -> &'static str;
+    /// Native conversation receipts are optional for every structured component.
+    fn complete_native<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<NativeOutput<Value>>> + Send + 'a>> {
+        Box::pin(async move { Ok(self.complete(request).await?.with_context(None)) })
+    }
     fn complete<'a>(
         &'a self,
         request: &'a StructuredRequest,
@@ -234,7 +241,7 @@ pub struct CacheOutput {
 }
 
 pub type CacheFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
-/// Optional provider capability; inline writers never implement unsupported cache methods.
+/// Optional provider capability; inline clients do not implement remote prefix caches.
 pub trait ExplicitCache: Send + Sync {
     fn create_cache<'a>(
         &'a self,
@@ -286,6 +293,16 @@ impl StructuredClient for ConfiguredClient {
             "inner": self.inner.cache_identity()?, "defaults": self.defaults,
         })))
     }
+    fn complete_native<'a>(
+        &'a self,
+        request: &'a StructuredRequest,
+    ) -> CacheFuture<'a, NativeOutput<Value>> {
+        Box::pin(async move {
+            let mut request = request.clone();
+            request.options = self.effective_options(&request.options);
+            self.inner.complete_native(&request).await
+        })
+    }
     fn complete<'a>(
         &'a self,
         request: &'a StructuredRequest,
@@ -311,4 +328,16 @@ impl StructuredClient for ConfiguredClient {
             self.inner.complete(&request).await
         })
     }
+}
+
+/// Shared typed boundary: schema checking and decoding happen outside provider transports.
+pub async fn execute_typed<T: DeserializeOwned>(
+    client: &dyn StructuredClient,
+    request: &StructuredRequest,
+) -> Result<NativeOutput<T>> {
+    let output = client.complete_native(request).await?;
+    let receipt = output.context.clone();
+    Ok(request
+        .decode(output.into_completion())?
+        .with_context(receipt))
 }
