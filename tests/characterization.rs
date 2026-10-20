@@ -44,8 +44,9 @@ fn planner_with_turns(enabled: bool, turns: u64) -> BackgroundPlanner {
     });
     BackgroundPlanner::new(
         state,
-        cfg.planner.unwrap().characters,
-        drama,
+        (drama)
+            .into_validated(&(cfg.planner.unwrap().characters))
+            .unwrap(),
         ContextDraft {
             session: Session {
                 id: "test".into(),
@@ -328,8 +329,7 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     ordinary
         .advance_with(
             nekos::drama::AdvanceCtx {
-                config: &cfg,
-                characters: &chars,
+                config: &(cfg).clone().into_validated(&chars).unwrap(),
                 player: "嘉祥",
                 seed: "ordinary",
                 turn: 1,
@@ -355,8 +355,7 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     ordinary_off
         .advance_with(
             nekos::drama::AdvanceCtx {
-                config: &off,
-                characters: &chars,
+                config: &(off).clone().into_validated(&chars).unwrap(),
                 player: "嘉祥",
                 seed: "ordinary",
                 turn: 1,
@@ -394,8 +393,7 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
         state
             .advance_with(
                 nekos::drama::AdvanceCtx {
-                    config: &cfg,
-                    characters: &chars,
+                    config: &(cfg).clone().into_validated(&chars).unwrap(),
                     player: "嘉祥",
                     seed: &n.to_string(),
                     turn: 3,

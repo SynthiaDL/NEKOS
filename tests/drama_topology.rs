@@ -304,8 +304,7 @@ fn advance(
     state
         .advance_with(
             nekos::drama::AdvanceCtx {
-                config,
-                characters: actors,
+                config: &(config).clone().into_validated(actors).unwrap(),
                 player: "player",
                 seed: &seed.to_string(),
                 turn: 3,

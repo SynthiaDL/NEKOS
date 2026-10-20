@@ -188,13 +188,13 @@ impl InterventionState {
     ) -> Result<()> {
         let AdvanceCtx {
             config,
-            characters,
             player,
             seed,
             turn,
             at,
             ..
         } = *ctx;
+        let characters = config.characters();
         self.topology.adjustments.clear();
         let mut required = BTreeSet::new();
         for entry in &assessment.required_actors {
@@ -334,7 +334,7 @@ impl InterventionState {
                     .scene_of(&actor)
                     .filter(|_| !leave.get(&actor).is_some_and(|l| l.leave_scene));
                 // Sample a partner first, then retain facet diversity and independent scale weights.
-                let pool = self.draw_pool(config, &eligibility, characters, player)?;
+                let pool = self.draw_pool(config, &eligibility, player);
                 let mut partners: BTreeMap<String, Vec<Facet>> = BTreeMap::new();
                 for facet in pool.get(&actor).into_iter().flatten() {
                     for profile in crate::drama_realization::legal_profiles(

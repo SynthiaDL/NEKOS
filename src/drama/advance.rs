@@ -1,13 +1,11 @@
 //! Atomic boundary advancement and ordinary casting orchestration.
 use super::{
-    BTreeSet, DramaConfig, DramaTrace, InterventionAssessment, InterventionState, Repetition,
-    Result, invalid,
+    BTreeSet, DramaTrace, InterventionAssessment, InterventionState, Repetition, Result, invalid,
 };
 
 #[derive(Clone, Copy)]
 pub struct AdvanceCtx<'a> {
-    pub config: &'a DramaConfig,
-    pub characters: &'a [String],
+    pub config: &'a super::ValidatedDramaConfig,
     pub player: &'a str,
     pub seed: &'a str,
     pub turn: usize,
@@ -23,7 +21,6 @@ impl InterventionState {
         ctx: AdvanceCtx<'_>,
         assessment: &InterventionAssessment,
     ) -> Result<()> {
-        ctx.config.validate(ctx.characters)?;
         crate::world::timestamp(ctx.at)?;
         if ctx.turn == 0 {
             return Err(invalid("turn numbers start at one"));

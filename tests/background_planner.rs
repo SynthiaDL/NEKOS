@@ -35,8 +35,9 @@ fn planner_with_history(
     };
     BackgroundPlanner::new(
         WorldState::default(),
-        p.planner.unwrap().characters,
-        p.drama_designer.unwrap(),
+        (p.drama_designer.unwrap())
+            .into_validated(&(p.planner.unwrap().characters))
+            .unwrap(),
         context,
         String::new(),
         "seed".into(),

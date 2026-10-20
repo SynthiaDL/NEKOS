@@ -172,6 +172,29 @@ brief wrappers or positional advancement entry points. Historical v16 shape conv
 lives exclusively in `world/migrate.rs`, called by `WorldState::decode` before domain
 deserialization. Live model results do not pass through this conversion.
 
+Runtime configuration and model results cross validation boundaries once. Mutable
+`DramaConfig` is an authoring value; `into_validated` consumes it into an immutable,
+shared `ValidatedDramaConfig` bound to the checked character roster. Its serialized
+form is identical to the catalog, preserving draw seeds and preparation identities.
+`Orchestrator::new` is fallible and freezes the configured catalog during assembly;
+`BackgroundPlanner::new` and `AdvanceCtx` require the checked value and cannot accept
+an unrelated roster. Editing an authoring value requires another explicit validation.
+Per-turn advancement checks changing world/model data, without repeating catalog
+validation. Eligibility checks validate IDs and coverage without constructing or
+cloning candidate pools; sampling builds pools after those checks.
+
+Prepared planning calls validate the wire schema, then decode directly into the
+component's result or prepared state transition. Recognition retains the decoded
+`RecognitionResult`. Setup preparation produces a checked hook transition that is
+applied once; selected openings own their plan, and only selected-opening objects
+can request review or prepare a revision. A prepared revision is accepted without
+repeating semantic validation. Empty candidate lists remain explicit domain outcomes.
+Voice checks carry their window and the exact configuration that built it together.
+Persistent preparation arbitration remains authoritative: a cached winner different
+from the current output is decoded and checked against the current component context;
+an unchanged winner reuses the already checked result. None of these changes bypass
+branch evidence, cross-component consistency or atomic-commit validation.
+
 `cli_transport.rs` shares reference-history synchronization, call preparation,
 option validation, session lookup/closure and streaming input writes between
 Claude Code and Antigravity. History synchronization is selected by the generic

@@ -6,7 +6,7 @@ use crate::{
     runtime_types::Usage,
     storage::Storage,
 };
-use serde::{Serialize, de::DeserializeOwned};
+use serde::Serialize;
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,20 +75,19 @@ impl PreparedCall<'_> {
         tracing::info!(component = %request.name, elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), succeeded = result.is_ok(), "planner component returned");
         result
     }
-    pub(crate) async fn finish<T: DeserializeOwned>(
+    pub(crate) async fn finish<T>(
         &self,
         task: &PlanningRequest,
         mut raw: ModelOutput<Value>,
         events: &mut Vec<CallEvent>,
-        validate: impl Fn(&T) -> Result<()>,
+        decode: impl Fn(Value) -> Result<T>,
     ) -> Result<T> {
         let request = &task.request;
         let original = request.input.text();
         for round in 0..=2 {
-            let decoded = request.decode::<T>(raw.clone()).and_then(|output| {
-                validate(&output.value)?;
-                Ok(output.value)
-            });
+            let decoded = request
+                .validate_output(&raw.value)
+                .and_then(|()| decode(raw.value.clone()));
             events.push(CallEvent::Output {
                 label: if decoded.is_ok() {
                     request.name.clone()
@@ -101,9 +100,17 @@ impl PreparedCall<'_> {
             match decoded {
                 Ok(value) => {
                     if let Some(key) = request.preparation_key(self.client)? {
-                        self.storage
+                        let winner = self
+                            .storage
                             .prepared_step(&key, &original, Some(&raw.value))
-                            .await?;
+                            .await?
+                            .ok_or_else(|| {
+                                Error::InvalidModelOutput("preparation was not saved".into())
+                            })?;
+                        if winner != raw.value {
+                            request.validate_output(&winner)?;
+                            return decode(winner);
+                        }
                     }
                     return Ok(value);
                 }
@@ -129,12 +136,12 @@ impl PreparedCall<'_> {
         }
         unreachable!()
     }
-    pub(crate) async fn creative<T: DeserializeOwned>(
+    pub(crate) async fn creative<T>(
         &self,
         task: &PlanningRequest,
         timeout_seconds: u64,
         events: &mut Vec<CallEvent>,
-        validate: impl Fn(&T) -> Result<()>,
+        decode: impl Fn(Value) -> Result<T>,
     ) -> Result<T> {
         let request = &task.request;
         let original = request.input.text();
@@ -142,8 +149,8 @@ impl PreparedCall<'_> {
         if let Some(key) = &key
             && let Some(value) = self.storage.prepared_step(key, &original, None).await?
         {
-            let value: T = serde_json::from_value(value)?;
-            validate(&value)?;
+            request.validate_output(&value)?;
+            let value = decode(value)?;
             events.push(CallEvent::Output {
                 label: format!("{}_replay", request.name),
                 origin: OutputOrigin::PreparedReplay,
@@ -165,10 +172,9 @@ impl PreparedCall<'_> {
                     origin: OutputOrigin::Model,
                     output: raw.clone(),
                 });
-                let decoded = request.decode::<T>(raw.clone()).and_then(|out| {
-                    validate(&out.value)?;
-                    Ok(out)
-                });
+                let decoded = request
+                    .validate_output(&raw.value)
+                    .and_then(|()| decode(raw.value.clone()));
                 match decoded {
                     Ok(output) => {
                         if let Some(key) = &key {
@@ -179,11 +185,12 @@ impl PreparedCall<'_> {
                                 .ok_or_else(|| {
                                     Error::InvalidModelOutput("preparation was not saved".into())
                                 })?;
-                            let value: T = serde_json::from_value(value)?;
-                            validate(&value)?;
-                            return Ok(value);
+                            if value != raw.value {
+                                request.validate_output(&value)?;
+                                return decode(value);
+                            }
                         }
-                        return Ok(output.value);
+                        return Ok(output);
                     }
                     Err(error) if round < 2 => {
                         repair = corrected(request, &raw.value, &error, None)?;
@@ -242,18 +249,8 @@ mod tests {
     struct Output {
         accepted: bool,
     }
-    #[tokio::test]
-    async fn replay_provenance_is_explicit_even_when_model_label_looks_like_a_replay() {
-        let directory = tempfile::tempdir().unwrap();
-        let storage = Storage::open(directory.path().join("db")).await.unwrap();
-        let client = Client {
-            calls: AtomicUsize::new(0),
-        };
-        let call = PreparedCall {
-            client: &client,
-            storage: &storage,
-        };
-        let task = PlanningRequest {
+    fn task() -> PlanningRequest {
+        PlanningRequest {
             task: PlanningTask::Opening,
             committed_turns: vec![],
             request: StructuredRequest {
@@ -265,10 +262,93 @@ mod tests {
                 schema: serde_json::json!({"type":"object","properties":{"accepted":{"type":"boolean"}},"required":["accepted"]}),
                 options: CallOptions::default(),
             },
+        }
+    }
+    // The mapped domain value deliberately has no Deserialize implementation.
+    struct Accepted;
+    fn accepted(raw: Value) -> Result<Accepted> {
+        let wire: Output = serde_json::from_value(raw)?;
+        if !wire.accepted {
+            return Err(Error::InvalidModelOutput("rejected semantic value".into()));
+        }
+        Ok(Accepted)
+    }
+
+    #[tokio::test]
+    async fn successful_calls_decode_once_and_keep_the_mapped_domain_value() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Storage::open(directory.path().join("db")).await.unwrap();
+        let client = Client {
+            calls: AtomicUsize::new(0),
         };
+        let call = PreparedCall {
+            client: &client,
+            storage: &storage,
+        };
+        let mut task = task();
+        let decodes = AtomicUsize::new(0);
+        let decode = |raw| {
+            decodes.fetch_add(1, Ordering::Relaxed);
+            accepted(raw)
+        };
+        let raw = call.start(&task).await.unwrap();
+        let _: Accepted = call.finish(&task, raw, &mut vec![], &decode).await.unwrap();
+        assert_eq!(decodes.load(Ordering::Relaxed), 1);
+        task.request.name = "fresh-creative".into();
+        let _: Accepted = call.creative(&task, 5, &mut vec![], &decode).await.unwrap();
+        assert_eq!(decodes.load(Ordering::Relaxed), 2);
+        let _: Accepted = call.creative(&task, 5, &mut vec![], &decode).await.unwrap();
+        assert_eq!(decodes.load(Ordering::Relaxed), 3);
+        assert_eq!(client.calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn a_different_preparation_winner_is_validated_without_overwriting_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Storage::open(directory.path().join("db")).await.unwrap();
+        let client = Client {
+            calls: AtomicUsize::new(0),
+        };
+        let call = PreparedCall {
+            client: &client,
+            storage: &storage,
+        };
+        let task = task();
+        let raw = call.start(&task).await.unwrap();
+        let key = task.request.preparation_key(&client).unwrap().unwrap();
+        let winner = serde_json::json!({"accepted": false});
+        // Another executor wins between our read/model call and our insert.
+        storage
+            .prepared_step(&key, "{}", Some(&winner))
+            .await
+            .unwrap();
+        assert!(matches!(
+            call.finish(&task, raw, &mut vec![], accepted).await,
+            Err(Error::InvalidModelOutput(_))
+        ));
+        assert_eq!(
+            storage.prepared_step(&key, "{}", None).await.unwrap(),
+            Some(winner)
+        );
+    }
+
+    #[tokio::test]
+    async fn replay_provenance_is_explicit_even_when_model_label_looks_like_a_replay() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Storage::open(directory.path().join("db")).await.unwrap();
+        let client = Client {
+            calls: AtomicUsize::new(0),
+        };
+        let call = PreparedCall {
+            client: &client,
+            storage: &storage,
+        };
+        let task = task();
         let mut first = vec![];
         let output: Output = call
-            .creative(&task, 5, &mut first, |_: &Output| Ok(()))
+            .creative(&task, 5, &mut first, |raw| {
+                Ok(serde_json::from_value::<Output>(raw)?)
+            })
             .await
             .unwrap();
         assert!(output.accepted);
@@ -277,7 +357,9 @@ mod tests {
         );
         let mut replay = vec![];
         let output: Output = call
-            .creative(&task, 5, &mut replay, |_: &Output| Ok(()))
+            .creative(&task, 5, &mut replay, |raw| {
+                Ok(serde_json::from_value::<Output>(raw)?)
+            })
             .await
             .unwrap();
         assert!(output.accepted);

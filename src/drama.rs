@@ -283,7 +283,6 @@ mod schedule;
 mod trace;
 mod validate;
 pub use advance::AdvanceCtx;
-use casting::eligible_pool;
 use trace::DramaTrace;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -321,7 +320,47 @@ pub struct DramaConfig {
     pub cast_weights: [u32; 3],
 }
 
+/// Immutable runtime configuration, validated against its own character roster.
+#[derive(Debug, Clone)]
+pub struct ValidatedDramaConfig {
+    config: std::sync::Arc<DramaConfig>,
+    characters: std::sync::Arc<[String]>,
+}
+impl std::ops::Deref for ValidatedDramaConfig {
+    type Target = DramaConfig;
+    fn deref(&self) -> &DramaConfig {
+        &self.config
+    }
+}
+impl Serialize for ValidatedDramaConfig {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.config.serialize(serializer)
+    }
+}
+impl ValidatedDramaConfig {
+    pub fn characters(&self) -> &[String] {
+        &self.characters
+    }
+}
+
 impl DramaConfig {
+    pub fn into_validated(self, characters: &[String]) -> Result<ValidatedDramaConfig> {
+        if characters.is_empty()
+            || characters.iter().any(|c| c.trim().is_empty())
+            || characters.iter().collect::<BTreeSet<_>>().len() != characters.len()
+        {
+            return Err(invalid("characters require unique nonempty names"));
+        }
+        self.validate(characters)?;
+        Ok(ValidatedDramaConfig {
+            config: std::sync::Arc::new(self),
+            characters: characters.into(),
+        })
+    }
+
     pub fn validate(&self, characters: &[String]) -> Result<()> {
         self.characterizations.validate(&self.facets, characters)?;
         if self.event_designer.candidate_count == 0
@@ -549,6 +588,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn runtime_configuration_is_an_immutable_snapshot_with_stable_seed_serialization() {
+        let (mut raw, _, actors) = intervention_fixture();
+        let expected = serde_json::to_value(&raw).unwrap();
+        let checked = raw.clone().into_validated(&actors).unwrap();
+        raw.turn_pressure += 10.0;
+        assert_eq!(serde_json::to_value(&checked).unwrap(), expected);
+        assert_eq!(checked.characters(), actors);
+        assert!(raw.clone().into_validated(&[]).is_err());
+        let mut duplicate = actors.clone();
+        duplicate.push(actors[0].clone());
+        assert!(raw.clone().into_validated(&duplicate).is_err());
+        raw.probability_divisor = 0.0;
+        assert!(raw.into_validated(&actors).is_err());
+    }
+
+    #[test]
+    fn eligibility_is_checked_even_when_cooldown_prevents_casting() {
+        let (config, assessment, actors) = intervention_fixture();
+        let mut cases = Vec::new();
+        let mut missing = assessment.clone();
+        missing.eligibility.pop();
+        cases.push(missing);
+        let mut duplicate = assessment.clone();
+        duplicate.eligibility.push(duplicate.eligibility[0].clone());
+        cases.push(duplicate);
+        let mut exclusion = assessment.clone();
+        exclusion.eligibility[0].exclusions.push(Exclusion {
+            facet_id: "unknown".into(),
+            reason: "invalid ID".into(),
+        });
+        cases.push(exclusion);
+        for invalid in cases {
+            let mut state = InterventionState {
+                cooldown_remaining: 100,
+                ..Default::default()
+            };
+            let before = state.clone();
+            assert!(advance_intervention(&mut state, &config, &invalid, &actors, 3, 0.0).is_err());
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
     fn v10_appearance_evidence_is_committed_atomic_and_idempotent() {
         let (mut c, _, _) = intervention_fixture();
         c.intervention.diversity = DiversityConfig {
@@ -680,9 +762,8 @@ mod tests {
                 .all(|s| s.facet.id == "f0"
                     && s.realization.scale == crate::drama_realization::Scale::SingleBeat)
         );
-        let weak = InterventionState::default()
-            .draw_pool(&config, &assessment.eligibility, &actors, "player")
-            .unwrap();
+        let weak =
+            InterventionState::default().draw_pool(&config, &assessment.eligibility, "player");
         assert!(weak.values().flatten().any(|f| f.id != "f0"));
         assert!(weak.values().flatten().any(|f| {
             f.profiles
@@ -731,10 +812,10 @@ mod tests {
         minutes: f64,
     ) -> Result<()> {
         let window: Vec<_> = (turn.saturating_sub(8).max(1)..turn).collect();
+        let config = c.clone().into_validated(actors)?;
         s.advance_with(
             crate::drama::AdvanceCtx {
-                config: c,
-                characters: actors,
+                config: &config,
                 player: "player",
                 seed: &format!("seed-{turn}"),
                 turn,
@@ -946,8 +1027,7 @@ mod tests {
             state
                 .advance_with(
                     crate::drama::AdvanceCtx {
-                        config: &c,
-                        characters: &actors,
+                        config: &(c).clone().into_validated(&actors).unwrap(),
                         player: "player",
                         seed: &seed.to_string(),
                         turn: 4,
@@ -1031,8 +1111,7 @@ mod tests {
             state
                 .advance_with(
                     crate::drama::AdvanceCtx {
-                        config: &c,
-                        characters: &actors,
+                        config: &(c).clone().into_validated(&actors).unwrap(),
                         player: "player",
                         seed: &seed.to_string(),
                         turn: 4,

@@ -58,7 +58,7 @@ async fn live_corrector_writer_turn() {
         .create_session("2026-09-06T09:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector, prompts);
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, prompts).unwrap();
     let input = env::var("NEKOS_EVAL_INPUT").unwrap_or_else(|_| {
         "[周日早晨，大家在 La Soleil 的餐桌旁吃早餐。]\n嘉祥：今天休息，吃完以后大家想去哪里？"
             .into()

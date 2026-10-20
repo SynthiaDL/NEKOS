@@ -3,7 +3,7 @@ use super::tasks::{PlanningRequest, PlanningTask};
 use crate::{
     Error, Result,
     background_planner::BackgroundPlanner,
-    drama::{DramaConfig, InterventionState},
+    drama::{InterventionState, ValidatedDramaConfig},
     drama_events::{HookProposals, Opening, OpeningReview, Openings},
     llm::{CallOptions, StructuredRequest},
     prompt_config::render_player_character,
@@ -31,7 +31,8 @@ impl OpeningKind {
         }
     }
 }
-struct OpeningPlan {
+#[derive(Clone)]
+pub(crate) struct OpeningPlan {
     kind: OpeningKind,
     payload: Value,
     foreground: Vec<String>,
@@ -40,7 +41,7 @@ struct OpeningPlan {
 }
 pub(crate) struct CreativePlanning<'a> {
     state: InterventionState,
-    config: &'a DramaConfig,
+    config: &'a ValidatedDramaConfig,
     context: &'a ContextDraft,
     seed: String,
     base: Value,
@@ -49,12 +50,34 @@ pub(crate) struct CreativePlanning<'a> {
     attempt: &'a str,
     request_id: &'a str,
     opening: Option<OpeningPlan>,
-    chosen: Option<Opening>,
+}
+/// A successfully prepared hook transition; application does not repeat validation or draws.
+pub(crate) struct PreparedSetups(crate::drama_events::CreativeState);
+pub(crate) struct SelectedOpening {
+    plan: OpeningPlan,
+    opening: Opening,
+}
+pub(crate) struct RevisedOpening(Opening);
+enum OpeningOutcome {
+    Empty(OpeningKind),
+    Selected(Box<SelectedOpening>),
+}
+pub(crate) struct OpeningSelection {
+    trace: Value,
+    outcome: OpeningOutcome,
+}
+impl OpeningSelection {
+    pub(crate) fn selected_mut(&mut self) -> Option<&mut SelectedOpening> {
+        match &mut self.outcome {
+            OpeningOutcome::Selected(selected) => Some(selected),
+            OpeningOutcome::Empty(_) => None,
+        }
+    }
 }
 impl<'a> CreativePlanning<'a> {
     pub(crate) fn new(
         planner: &BackgroundPlanner,
-        config: &'a DramaConfig,
+        config: &'a ValidatedDramaConfig,
         context: &'a ContextDraft,
         input: &str,
         root: &str,
@@ -148,7 +171,6 @@ impl<'a> CreativePlanning<'a> {
             attempt,
             request_id,
             opening,
-            chosen: None,
         }))
     }
     pub(crate) fn timeout_seconds(&self) -> u64 {
@@ -213,62 +235,40 @@ impl<'a> CreativePlanning<'a> {
         )
         .map(Some)
     }
-    pub(crate) fn validate_setups(&self, value: &HookProposals) -> Result<()> {
-        self.state.creative.clone().accept_hooks(
-            value,
+    pub(crate) fn prepare_setups(&self, raw: Value) -> Result<PreparedSetups> {
+        let value: HookProposals = serde_json::from_value(raw)?;
+        let mut next = self.state.creative.clone();
+        next.accept_hooks(
+            &value,
             &self.committed,
             self.config.event_designer.candidate_count,
             &self.seed,
             self.turn,
-        )
+        )?;
+        Ok(PreparedSetups(next))
     }
-    pub(crate) fn accept_setups(&mut self, value: &HookProposals) -> Result<()> {
-        self.state.creative.accept_hooks(
-            value,
-            &self.committed,
-            self.config.event_designer.candidate_count,
-            &self.seed,
-            self.turn,
-        )
+    pub(crate) fn accept_setups(&mut self, prepared: PreparedSetups) {
+        self.state.creative = prepared.0;
     }
-    fn opening_payload(&self) -> Result<Value> {
-        let plan = self
-            .opening
-            .as_ref()
-            .ok_or_else(|| Error::InvalidModelOutput("no creative opening task".into()))?;
+    pub(crate) fn opening_plan(&self) -> Option<&OpeningPlan> {
+        self.opening.as_ref()
+    }
+    fn opening_payload(&self, plan: &OpeningPlan) -> Result<Value> {
         let mut payload = self.base.clone();
         payload["phase"] = plan.kind.phase().into();
         payload["task"] = plan.payload.clone();
         payload["foreground"] = serde_json::to_value(&plan.foreground)?;
         Ok(payload)
     }
-    pub(crate) fn opening_task(&self) -> Result<Option<PlanningRequest>> {
-        let Some(plan) = &self.opening else {
-            return Ok(None);
-        };
-        self.task(
-            plan.kind.task(),
-            &self.opening_payload()?,
-            serde_json::to_value(schemars::schema_for!(Openings))?,
-            self.instructions(),
-        )
-        .map(Some)
-    }
-    pub(crate) fn validate_openings(&self, value: &Openings) -> Result<()> {
-        if !value.candidates.is_empty()
-            && value.candidates.len() != self.config.event_designer.candidate_count
+    pub(crate) fn choose(&self, plan: &OpeningPlan, raw: Value) -> Result<OpeningSelection> {
+        let result: Openings = serde_json::from_value(raw)?;
+        if !result.candidates.is_empty()
+            && result.candidates.len() != self.config.event_designer.candidate_count
         {
             return Err(Error::InvalidModelOutput(
                 "return configured candidate count or an empty list".into(),
             ));
         }
-        Ok(())
-    }
-    pub(crate) fn choose(&mut self, result: &Openings) -> Result<()> {
-        let plan = self
-            .opening
-            .as_ref()
-            .ok_or_else(|| Error::InvalidModelOutput("no creative opening task".into()))?;
         let mut beginnings = BTreeSet::new();
         let valid: Vec<_> = result
             .candidates
@@ -284,93 +284,128 @@ impl<'a> CreativePlanning<'a> {
             })
             .collect();
         let phase = plan.kind.phase();
-        self.chosen = if valid.is_empty() {
-            self.state.creative.opening_trace = Some(
+        let (trace, outcome) = if valid.is_empty() {
+            (
                 json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate; allocation not consumed"}),
-            );
-            None
+                OpeningOutcome::Empty(plan.kind.clone()),
+            )
         } else {
             let (index, point) = crate::drama::pick(&self.seed, phase, &vec![1; valid.len()]);
-            self.state.creative.opening_trace = Some(
+            (
                 json!({"phase":phase,"valid_indices":valid.iter().map(|(i,_)| i).collect::<Vec<_>>(),"point":point,"selected_index":valid[index].0}),
-            );
-            Some(valid[index].1.clone())
+                OpeningOutcome::Selected(Box::new(SelectedOpening {
+                    plan: plan.clone(),
+                    opening: valid[index].1.clone(),
+                })),
+            )
         };
-        Ok(())
+        Ok(OpeningSelection { trace, outcome })
     }
-    pub(crate) fn review_task(&self) -> Result<Option<PlanningRequest>> {
-        if !self.config.event_designer.opening_review_enabled
-            || !self
-                .opening
-                .as_ref()
-                .is_some_and(|p| matches!(p.kind, OpeningKind::Opening))
+    pub(crate) fn finish(
+        mut self,
+        planner: &mut BackgroundPlanner,
+        selection: Option<OpeningSelection>,
+    ) {
+        if let Some(selection) = selection {
+            self.state.creative.opening_trace = Some(selection.trace);
+            match selection.outcome {
+                OpeningOutcome::Selected(selected) => match selected.plan.kind {
+                    OpeningKind::Payoff { hook_id } => {
+                        self.state.creative.selected_payoff = Some(hook_id);
+                        self.state.creative.payoff_opening = Some(selected.opening);
+                    }
+                    OpeningKind::Opening => {
+                        self.state
+                            .accept_opening(Some(selected.opening), self.config, self.turn);
+                    }
+                },
+                OpeningOutcome::Empty(OpeningKind::Opening) => {
+                    self.state.accept_opening(None, self.config, self.turn);
+                }
+                OpeningOutcome::Empty(OpeningKind::Payoff { .. }) => {}
+            }
+        }
+        planner.state.drama = Some(self.state);
+    }
+}
+impl OpeningPlan {
+    pub(crate) fn task(&self, creative: &CreativePlanning<'_>) -> Result<PlanningRequest> {
+        creative.task(
+            self.kind.task(),
+            &creative.opening_payload(self)?,
+            serde_json::to_value(schemars::schema_for!(Openings))?,
+            creative.instructions(),
+        )
+    }
+}
+pub(crate) fn decode_opening_review(raw: Value) -> Result<OpeningReview> {
+    let value: OpeningReview = serde_json::from_value(raw)?;
+    value.validate()?;
+    Ok(value)
+}
+
+impl SelectedOpening {
+    pub(crate) fn review_task(
+        &self,
+        creative: &CreativePlanning<'_>,
+    ) -> Result<Option<PlanningRequest>> {
+        if !creative.config.event_designer.opening_review_enabled
+            || !matches!(self.plan.kind, OpeningKind::Opening)
         {
             return Ok(None);
         }
-        let Some(opening) = &self.chosen else {
-            return Ok(None);
-        };
-        let mut payload = self.opening_payload()?;
-        payload["selected_opening"] = serde_json::to_value(opening)?;
-        self.task(
-            PlanningTask::OpeningReview,
-            &payload,
-            serde_json::to_value(schemars::schema_for!(OpeningReview))?,
-            render_player_character(
-                &self.config.event_designer.opening_review_instructions,
-                &self.context.session.player_character,
-            ),
-        )
-        .map(Some)
+        let mut payload = creative.opening_payload(&self.plan)?;
+        payload["selected_opening"] = serde_json::to_value(&self.opening)?;
+        creative
+            .task(
+                PlanningTask::OpeningReview,
+                &payload,
+                serde_json::to_value(schemars::schema_for!(OpeningReview))?,
+                render_player_character(
+                    &creative.config.event_designer.opening_review_instructions,
+                    &creative.context.session.player_character,
+                ),
+            )
+            .map(Some)
     }
     pub(crate) fn revision_task(
         &self,
+        creative: &CreativePlanning<'_>,
         diagnosis: &OpeningReview,
     ) -> Result<Option<PlanningRequest>> {
         if !diagnosis.requires_revision {
             return Ok(None);
         }
-        let opening = self
-            .chosen
-            .as_ref()
-            .ok_or_else(|| Error::InvalidModelOutput("no selected opening to revise".into()))?;
-        let mut payload = self.opening_payload()?;
-        payload["selected_opening"] = serde_json::to_value(opening)?;
+        let mut payload = creative.opening_payload(&self.plan)?;
+        payload["selected_opening"] = serde_json::to_value(&self.opening)?;
         payload["diagnosis"] = serde_json::to_value(diagnosis)?;
         payload["phase"] = "revision".into();
         payload["candidate_count"] = 1.into();
-        let instructions = self.instructions()
+        let instructions = creative.instructions()
             + "\n\n"
             + &render_player_character(
-                &self.config.event_designer.opening_revision_instructions,
-                &self.context.session.player_character,
+                &creative.config.event_designer.opening_revision_instructions,
+                &creative.context.session.player_character,
             );
-        self.task(
-            PlanningTask::OpeningRevision,
-            &payload,
-            serde_json::to_value(schemars::schema_for!(Openings))?,
-            instructions,
-        )
-        .map(Some)
+        creative
+            .task(
+                PlanningTask::OpeningRevision,
+                &payload,
+                serde_json::to_value(schemars::schema_for!(Openings))?,
+                instructions,
+            )
+            .map(Some)
     }
-    pub(crate) fn validate_revision(&self, value: &Openings) -> Result<()> {
-        let Some(candidate) = value
-            .candidates
-            .first()
-            .filter(|_| value.candidates.len() == 1)
-        else {
+    pub(crate) fn prepare_revision(&self, raw: Value) -> Result<RevisedOpening> {
+        let mut value: Openings = serde_json::from_value(raw)?;
+        if value.candidates.len() != 1 {
             return Err(Error::InvalidModelOutput(
                 "opening revision must return exactly one candidate".into(),
             ));
-        };
-        let original = self
-            .chosen
-            .as_ref()
-            .ok_or_else(|| Error::InvalidModelOutput("no selected opening to revise".into()))?;
-        let plan = self
-            .opening
-            .as_ref()
-            .ok_or_else(|| Error::InvalidModelOutput("no opening plan".into()))?;
+        }
+        let candidate = value.candidates.remove(0);
+        let original = &self.opening;
+        let plan = &self.plan;
         let same_members = |a: &[String], b: &[String]| {
             a.iter().collect::<BTreeSet<_>>() == b.iter().collect::<BTreeSet<_>>()
         };
@@ -386,27 +421,112 @@ impl<'a> CreativePlanning<'a> {
                 "opening revision must preserve selected casting and eligibility".into(),
             ));
         }
-        Ok(())
+        Ok(RevisedOpening(candidate))
     }
-    pub(crate) fn accept_revision(&mut self, mut value: Openings) -> Result<()> {
-        self.validate_revision(&value)?;
-        self.chosen = Some(value.candidates.remove(0));
-        Ok(())
+    pub(crate) fn accept_revision(&mut self, value: RevisedOpening) {
+        self.opening = value.0;
     }
-    pub(crate) fn finish(mut self, planner: &mut BackgroundPlanner) {
-        match self.opening.as_ref().map(|p| &p.kind) {
-            Some(OpeningKind::Payoff { hook_id }) => {
-                if self.chosen.is_some() {
-                    self.state.creative.selected_payoff = Some(hook_id.clone());
-                    self.state.creative.payoff_opening = self.chosen;
-                }
-            }
-            Some(OpeningKind::Opening) => {
-                self.state
-                    .accept_opening(self.chosen, self.config, self.turn);
-            }
-            None => {}
-        }
-        planner.state.drama = Some(self.state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        drama_events::{ActualEvent, Citation, EventStatus},
+        runtime_types::Session,
+    };
+
+    #[test]
+    fn prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
+        let prompts =
+            crate::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+        let config = prompts
+            .drama_designer
+            .unwrap()
+            .into_validated(&prompts.planner.unwrap().characters)
+            .unwrap();
+        let context = ContextDraft {
+            session: Session {
+                id: "session".into(),
+                player_character: "嘉祥".into(),
+                last_turn_id: None,
+                context_revision: 0,
+                scene_id: None,
+                parent_session_id: None,
+                parent_session_last_turn_id: None,
+            },
+            transcript: vec![],
+            current_time: "2026-10-01T12:00:00Z".into(),
+            scene_context: String::new(),
+            character_canon: String::new(),
+        };
+        let mut state = InterventionState::default();
+        state.creative.events.push(ActualEvent {
+            id: "event".into(),
+            source_direction: None,
+            actors: vec!["巧克力".into()],
+            cause: "earlier action".into(),
+            matter: "finished task".into(),
+            changes: vec![],
+            unresolved: vec![],
+            player_dependency: None,
+            status: EventStatus::Completed,
+            evidence: vec![Citation { turn: 1 }],
+        });
+        let mut creative = CreativePlanning {
+            state,
+            config: &config,
+            context: &context,
+            seed: "seed".into(),
+            base: json!({}),
+            committed: vec![(1, "final".into())],
+            turn: 2,
+            attempt: "attempt",
+            request_id: "request",
+            opening: None,
+        };
+        let prepared = creative.prepare_setups(json!({"events":[{"event_id":"event","candidates":[{"detail":"a note","existing_evidence":null,"future_direction":"read the note later","earliest_time":null,"required_conditions":[],"invalidating_conditions":[]}]}]})).unwrap();
+        assert!(creative.state.creative.hooks.is_empty());
+        creative.accept_setups(prepared);
+        assert_eq!(creative.state.creative.setup_attempted, ["event"]);
+        assert_eq!(creative.state.creative.hooks.len(), 1);
+        assert_eq!(creative.state.creative.hooks[0].proposal.detail, "a note");
+    }
+
+    #[test]
+    fn selected_opening_rejects_casting_changes_and_accepts_a_prepared_revision() {
+        let original = Opening {
+            beginning: "first".into(),
+            new_details: vec![],
+            actors: vec!["a".into(), "b".into()],
+            selection_actors: vec!["a".into()],
+            unresolved: "continue".into(),
+        };
+        let mut selected = SelectedOpening {
+            plan: OpeningPlan {
+                kind: OpeningKind::Opening,
+                payload: json!({}),
+                foreground: vec!["a".into(), "b".into(), "c".into()],
+                required: vec!["a".into()],
+                counterparts: vec!["b".into()],
+            },
+            opening: original.clone(),
+        };
+        let mut invalid = original.clone();
+        invalid.actors.push("c".into());
+        assert!(
+            selected
+                .prepare_revision(json!({"candidates":[invalid]}))
+                .is_err()
+        );
+        assert_eq!(selected.opening, original);
+        let mut revised = original;
+        revised.beginning = "revised".into();
+        let prepared = selected
+            .prepare_revision(json!({"candidates":[revised]}))
+            .unwrap();
+        selected.accept_revision(prepared);
+        assert_eq!(selected.opening.beginning, "revised");
+        assert_eq!(selected.opening.actors, ["a", "b"]);
     }
 }

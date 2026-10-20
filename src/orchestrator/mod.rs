@@ -31,11 +31,29 @@ pub struct Orchestrator<W, C> {
     writer: W,
     corrector: C,
     prompts: PromptConfig,
+    drama: Option<crate::drama::ValidatedDramaConfig>,
 }
 
 impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
-    pub fn new(storage: Storage, writer: W, corrector: C, prompts: PromptConfig) -> Self {
-        Self {
+    pub fn new(
+        storage: Storage,
+        writer: W,
+        corrector: C,
+        mut prompts: PromptConfig,
+    ) -> Result<Self> {
+        let drama = prompts
+            .drama_designer
+            .take()
+            .map(|config| {
+                let planner = prompts.planner.as_ref().ok_or_else(|| {
+                    Error::InvalidPromptConfig(
+                        "drama configuration requires planner characters".into(),
+                    )
+                })?;
+                config.into_validated(&planner.characters)
+            })
+            .transpose()?;
+        Ok(Self {
             planner: None,
             background_planner: None,
             drama_assessment: None,
@@ -45,7 +63,8 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             writer,
             corrector,
             prompts,
-        }
+            drama,
+        })
     }
 
     #[must_use]
@@ -221,7 +240,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             storage: &self.storage,
             prompts: PlanningPrompts {
                 planner: self.prompts.planner.as_ref(),
-                drama_designer: self.prompts.drama_designer.as_ref(),
+                drama_designer: self.drama.as_ref(),
             },
             planner: self.planner.as_deref(),
             background_planner: self.background_planner.as_deref(),

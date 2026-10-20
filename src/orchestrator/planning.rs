@@ -16,7 +16,7 @@ mod creative;
 
 pub(super) struct PlanningPrompts<'a> {
     pub(super) planner: Option<&'a crate::prompt_config::PlannerPrompt>,
-    pub(super) drama_designer: Option<&'a crate::drama::DramaConfig>,
+    pub(super) drama_designer: Option<&'a crate::drama::ValidatedDramaConfig>,
 }
 pub(super) struct PlanningPipeline<'a> {
     pub(super) storage: &'a Storage,
@@ -78,7 +78,6 @@ impl PlanningPipeline<'_> {
             crate::repository::Repository::new(self.storage)
                 .world_state(&context.session)
                 .await?,
-            prompt.characters.clone(),
             config.clone(),
             context.clone(),
             input.into(),

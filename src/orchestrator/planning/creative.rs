@@ -1,14 +1,11 @@
 //! Schedule creative generation and review; domain components own eligibility and selection.
 use super::{AttemptTrace, BackgroundPlanner, ContextDraft, Error, PlanningPipeline, Result};
-use crate::{
-    components::planning::creative::CreativePlanning,
-    drama_events::{HookProposals, OpeningReview, Openings},
-};
+use crate::components::planning::creative::{CreativePlanning, decode_opening_review};
 impl PlanningPipeline<'_> {
     pub(super) async fn design_creative(
         &self,
         planner: &mut BackgroundPlanner,
-        config: &crate::drama::DramaConfig,
+        config: &crate::drama::ValidatedDramaConfig,
         context: &ContextDraft,
         input: &str,
         root: &str,
@@ -29,19 +26,23 @@ impl PlanningPipeline<'_> {
             return Ok(());
         };
         let setup_task = creative.setup_task()?;
-        let opening_task = creative.opening_task()?;
+        let opening_task = creative
+            .opening_plan()
+            .cloned()
+            .map(|plan| {
+                let task = plan.task(&creative)?;
+                Ok::<_, crate::Error>((plan, task))
+            })
+            .transpose()?;
         let mut setup_events = Vec::new();
         let mut opening_events = Vec::new();
         let setup = async {
             match &setup_task {
                 Some(task) => self
                     .call(task)?
-                    .creative::<HookProposals>(
-                        task,
-                        creative.timeout_seconds(),
-                        &mut setup_events,
-                        |value| creative.validate_setups(value),
-                    )
+                    .creative(task, creative.timeout_seconds(), &mut setup_events, |raw| {
+                        creative.prepare_setups(raw)
+                    })
                     .await
                     .map(Some),
                 None => Ok(None),
@@ -49,13 +50,13 @@ impl PlanningPipeline<'_> {
         };
         let opening = async {
             match &opening_task {
-                Some(task) => self
+                Some((plan, task)) => self
                     .call(task)?
-                    .creative::<Openings>(
+                    .creative(
                         task,
                         creative.timeout_seconds(),
                         &mut opening_events,
-                        |value| creative.validate_openings(value),
+                        |raw| creative.choose(plan, raw),
                     )
                     .await
                     .map(Some),
@@ -66,42 +67,44 @@ impl PlanningPipeline<'_> {
         if let Some(task) = &setup_task {
             self.record_events(task, setup_events, trace).await?;
         }
-        if let Some(task) = &opening_task {
+        if let Some((_, task)) = &opening_task {
             self.record_events(task, opening_events, trace).await?;
         }
         if let Some(setups) = setups? {
-            creative.accept_setups(&setups)?;
+            creative.accept_setups(setups);
         }
-        if let Some(openings) = openings? {
-            creative.choose(&openings)?;
-        }
-        if let Some(task) = creative.review_task()? {
+        let mut selection = openings?;
+        if let Some(selected) = selection
+            .as_mut()
+            .and_then(|selection| selection.selected_mut())
+            && let Some(task) = selected.review_task(&creative)?
+        {
             let mut events = Vec::new();
             let call = self.call(&task)?;
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(creative.timeout_seconds()),
                 async {
                     let raw = call.start(&task).await?;
-                    call.finish::<OpeningReview>(&task, raw, &mut events, OpeningReview::validate)
+                    call.finish(&task, raw, &mut events, decode_opening_review)
                         .await
                 },
             )
             .await
             .map_err(|_| Error::RequestTimeout("drama_opening_review timed out".into()));
             self.record_events(&task, events, trace).await?;
-            if let Some(task) = creative.revision_task(&result??)? {
+            if let Some(task) = selected.revision_task(&creative, &result??)? {
                 let mut events = Vec::new();
                 let result = self
                     .call(&task)?
-                    .creative::<Openings>(&task, creative.timeout_seconds(), &mut events, |value| {
-                        creative.validate_revision(value)
+                    .creative(&task, creative.timeout_seconds(), &mut events, |value| {
+                        selected.prepare_revision(value)
                     })
                     .await;
                 self.record_events(&task, events, trace).await?;
-                creative.accept_revision(result?)?;
+                selected.accept_revision(result?);
             }
         }
-        creative.finish(planner);
+        creative.finish(planner, selection);
         Ok(())
     }
 }

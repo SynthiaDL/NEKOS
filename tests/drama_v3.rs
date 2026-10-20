@@ -669,8 +669,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     state
         .advance_with(
             nekos::drama::AdvanceCtx {
-                config: &c,
-                characters: &characters,
+                config: &(c).clone().into_validated(&characters).unwrap(),
                 player: "嘉祥",
                 seed: "seed",
                 turn: 2,
@@ -692,8 +691,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     state
         .advance_with(
             nekos::drama::AdvanceCtx {
-                config: &c,
-                characters: &characters,
+                config: &(c).clone().into_validated(&characters).unwrap(),
                 player: "嘉祥",
                 seed: "seed",
                 turn: 3,

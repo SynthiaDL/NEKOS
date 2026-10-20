@@ -110,8 +110,9 @@ async fn main() -> nekos::Result<()> {
     let build_planner = |context: ContextDraft| {
         BackgroundPlanner::new(
             state.clone(),
-            characters.clone(),
-            config.clone(),
+            (config.clone())
+                .into_validated(&(characters.clone()))
+                .unwrap(),
             context,
             fixture.current_input.clone(),
             "latency-replay".into(),

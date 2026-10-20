@@ -1,7 +1,7 @@
 use super::advance::AdvanceCtx;
 use super::{
     AppearanceBatch, BTreeSet, DramaConfig, InterventionAssessment, InterventionState, Result,
-    eligible_pool, invalid,
+    invalid,
 };
 
 /// This token is created only after checking the assessment against this boundary.
@@ -17,13 +17,13 @@ impl InterventionAssessment {
     ) -> Result<ValidatedAssessment<'a>> {
         let AdvanceCtx {
             config,
-            characters,
             player,
             turn,
             minutes,
             window_turns,
             ..
         } = *ctx;
+        let characters = config.characters();
         let a = self;
         let v = &config.intervention;
         if !minutes.is_finite()
@@ -76,7 +76,7 @@ impl InterventionAssessment {
                 "reviews must cover every effective direction exactly once",
             ));
         }
-        let _ = eligible_pool(config, &a.eligibility, characters, player)?;
+        validate_eligibility(config, &a.eligibility, characters, player)?;
         if a.block_new_reason
             .as_ref()
             .is_some_and(|r| r.trim().is_empty())
@@ -158,4 +158,34 @@ impl InterventionState {
         self.appearances.drain(..excess);
         Ok(())
     }
+}
+
+fn validate_eligibility(
+    config: &DramaConfig,
+    eligibility: &[super::Eligibility],
+    characters: &[String],
+    player: &str,
+) -> Result<()> {
+    let expected: BTreeSet<_> = characters.iter().filter(|c| c.as_str() != player).collect();
+    let actual: BTreeSet<_> = eligibility.iter().map(|e| &e.actor).collect();
+    if expected != actual || actual.len() != eligibility.len() {
+        return Err(invalid(
+            "eligibility must account for every NPC exactly once",
+        ));
+    }
+    for e in eligibility {
+        let mut excluded = BTreeSet::new();
+        for x in &e.exclusions {
+            if x.reason.trim().is_empty()
+                || !excluded.insert(&x.facet_id)
+                || !config
+                    .facets
+                    .iter()
+                    .any(|f| f.id == x.facet_id && f.characters.contains(&e.actor))
+            {
+                return Err(invalid("invalid facet exclusion"));
+            }
+        }
+    }
+    Ok(())
 }

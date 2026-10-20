@@ -6,7 +6,6 @@ pub use crate::components::planning::tasks::{
 use crate::{
     Error, Result,
     background::BackgroundOutput,
-    drama::DramaConfig,
     llm::StructuredRequest,
     runtime_types::ContextDraft,
     world::{WorldState, timestamp},
@@ -56,7 +55,7 @@ fn validate_direction_events(
 #[derive(Clone)]
 pub struct BackgroundPlanner {
     pub state: WorldState,
-    config: DramaConfig,
+    config: crate::drama::ValidatedDramaConfig,
     characters: Vec<String>,
     context: ContextDraft,
     input: String,
@@ -68,13 +67,12 @@ pub struct BackgroundPlanner {
 impl BackgroundPlanner {
     pub fn new(
         mut state: WorldState,
-        characters: Vec<String>,
-        config: DramaConfig,
+        config: crate::drama::ValidatedDramaConfig,
         context: ContextDraft,
         input: String,
         seed_material: String,
     ) -> Result<Self> {
-        config.validate(&characters)?;
+        let characters = config.characters().to_vec();
         if state.version != 16
             || state
                 .through_time
@@ -708,7 +706,7 @@ impl BackgroundPlanner {
                 .as_object_mut()
                 .unwrap()
                 .remove("characterization_context");
-            let mut seed_config = c.clone();
+            let mut seed_config = (**c).clone();
             seed_config.characterizations = Default::default();
             let seed = format!(
                 "{}\n{}\n{}",
@@ -790,7 +788,6 @@ impl BackgroundPlanner {
             state.advance_with(
                 crate::drama::AdvanceCtx {
                     config: c,
-                    characters: &self.characters,
                     player: &self.context.session.player_character,
                     seed: &seed,
                     turn: self.context.transcript.len() + 1,

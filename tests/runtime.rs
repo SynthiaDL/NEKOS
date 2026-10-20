@@ -273,7 +273,8 @@ async fn expression_draw_reaches_writer_without_planner_and_replays_after_failur
         Ok(draft(1, "草莓：我想尝尝。")),
     ]);
     let inputs = writer.writes.clone();
-    let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config);
+    let runtime =
+        Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config).unwrap();
     assert!(
         runtime
             .run_turn(&session.id, "大家想吃什么？", Some("expression-failure"))
@@ -384,7 +385,8 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
         writer,
         FakeCorrector::passing(2),
         prompts(),
-    );
+    )
+    .unwrap();
 
     let first = runtime
         .run_turn(&session.id, "嘉祥：我回来了。", Some("request-1"))
@@ -440,7 +442,8 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
         writer,
         FakeCorrector::passing(2),
         prompts(),
-    );
+    )
+    .unwrap();
 
     runtime
         .run_turn(&session.id, "第一轮", Some("inline-1"))
@@ -487,7 +490,8 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
         writer,
         FakeCorrector::passing(2),
         prompts(),
-    );
+    )
+    .unwrap();
 
     let first = runtime
         .run_turn(&session.id, "第一轮", Some("signature-off-1"))
@@ -521,7 +525,8 @@ async fn passing_continuity_audit_overrides_writer_elapsed_time() {
         FakeWriter::new(vec![Ok(draft(99, "香草：很快就好。"))]),
         FakeCorrector::passing(1),
         prompts(),
-    );
+    )
+    .unwrap();
 
     let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
 
@@ -543,7 +548,8 @@ async fn writer_component_context_is_independent_of_explicit_cache_capability() 
         writer,
         FakeCorrector::passing(2),
         prompts(),
-    );
+    )
+    .unwrap();
 
     let turn = runtime
         .run_turn(&session.id, "嘉祥：继续。", Some("cache-fallback"))
@@ -596,7 +602,8 @@ async fn request_id_is_idempotent_and_committed_once() {
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         prompts(),
-    );
+    )
+    .unwrap();
     let first = runtime
         .run_turn(&session.id, "hello", Some("same-request"))
         .await
@@ -625,7 +632,8 @@ async fn request_id_is_scoped_to_session() {
         FakeWriter::successful(2),
         FakeCorrector::passing(2),
         prompts(),
-    );
+    )
+    .unwrap();
 
     let first = runtime
         .run_turn(&first_session.id, "first", Some("shared-request"))
@@ -678,7 +686,8 @@ async fn legacy_global_request_id_constraint_is_migrated() {
         FakeWriter::successful(2),
         FakeCorrector::passing(2),
         prompts(),
-    );
+    )
+    .unwrap();
     runtime
         .run_turn(&first_session.id, "first", Some("shared-request"))
         .await
@@ -714,7 +723,8 @@ async fn every_configured_audit_is_executed_and_recorded() {
             verification: Arc::new(Mutex::new(VecDeque::new())),
         },
         prompts_with_audit_count(5),
-    );
+    )
+    .unwrap();
 
     runtime.run_turn(&session.id, "hello", None).await.unwrap();
 
@@ -776,7 +786,8 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
         FakeWriter::successful(1),
         corrector,
         prompts(),
-    );
+    )
+    .unwrap();
     assert!(runtime.run_turn(&session.id, "hello", None).await.is_err());
     assert!(storage.history(&session.id).await.unwrap().is_empty());
     let attempts = storage.attempts(&session.id).await.unwrap();
@@ -815,7 +826,8 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
         FakeWriter::successful(1),
         corrector,
         prompts(),
-    );
+    )
+    .unwrap();
     assert!(runtime.run_turn(&session.id, "hello", None).await.is_err());
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     assert_eq!(attempt.status, "failed");
@@ -885,7 +897,8 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             release: release.clone(),
         },
         prompts(),
-    );
+    )
+    .unwrap();
     let id = session.id.clone();
     let task = tokio::spawn(async move { runtime.run_turn(&id, "hello", None).await });
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -959,7 +972,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     };
     let mut config = prompts();
     config.writer.expression_styles = Some(expression_config());
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config);
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config).unwrap();
     let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
     assert_eq!(turn.narrative, "香草：修订稿。");
     assert_eq!(turn.end_time, "2026-09-03T12:07:00+09:00");
@@ -1065,7 +1078,7 @@ async fn failed_verification_gets_another_targeted_revision() {
             }),
         ]))),
     };
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector, prompts());
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, prompts()).unwrap();
 
     let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
 
@@ -1117,13 +1130,15 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
         FakeWriter::concurrent(ready.clone()),
         FakeCorrector::passing(1),
         prompts(),
-    );
+    )
+    .unwrap();
     let second = Orchestrator::new(
         storage.clone(),
         FakeWriter::concurrent(ready),
         FakeCorrector::passing(1),
         prompts(),
-    );
+    )
+    .unwrap();
     let (left, right) = tokio::join!(
         first.run_turn(&session.id, "left", Some("concurrent-left")),
         second.run_turn(&session.id, "right", Some("concurrent-right"))
@@ -1147,13 +1162,15 @@ async fn concurrent_retries_share_result_and_close_both_attempts() {
         FakeWriter::concurrent(ready.clone()),
         FakeCorrector::passing(1),
         prompts(),
-    );
+    )
+    .unwrap();
     let second = Orchestrator::new(
         storage.clone(),
         FakeWriter::concurrent(ready),
         FakeCorrector::passing(1),
         prompts(),
-    );
+    )
+    .unwrap();
 
     let (left, right) = tokio::join!(
         first.run_turn(&session.id, "same", Some("concurrent-retry")),
@@ -1188,7 +1205,8 @@ async fn fork_excludes_target_turn_and_inherits_boundary() {
         FakeWriter::successful(2),
         FakeCorrector::passing(2),
         prompts(),
-    );
+    )
+    .unwrap();
     let first = runtime
         .run_turn(&session.id, "first", Some("fork-first"))
         .await
@@ -1230,7 +1248,8 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
         writer.clone(),
         FakeCorrector::passing(3),
         prompts(),
-    );
+    )
+    .unwrap();
     let first = runtime
         .run_turn(&session.id, "first", Some("cache-root-first"))
         .await
@@ -1277,7 +1296,8 @@ async fn history_search_is_confined_to_turn_chain() {
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
         prompts(),
-    );
+    )
+    .unwrap();
     let turn = runtime
         .run_turn(&session.id, "嘉祥拿起钥匙。", None)
         .await
@@ -1344,7 +1364,8 @@ async fn empty_input_runs_the_normal_writer_corrector_pipeline() {
         writer,
         FakeCorrector::passing(1),
         prompts(),
-    );
+    )
+    .unwrap();
     runtime
         .run_turn(&session.id, "", Some("continue-turn"))
         .await
@@ -1631,6 +1652,7 @@ async fn warmup_drama(
         FakeCorrector::passing(3),
         warmup,
     )
+    .unwrap()
     .with_planner(Arc::new(EndpointClient::default()));
     for turn in 0..3 {
         runtime
@@ -1746,6 +1768,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         FakeCorrector::passing(1),
         config.clone(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()))
     .with_event_designer(Arc::new(creator.clone()));
     assert!(
@@ -1765,6 +1788,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
     let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
+        .unwrap()
         .with_planner(Arc::new(planner.clone()))
         .with_event_designer(Arc::new(creator.clone()));
     let first = runtime
@@ -1826,6 +1850,7 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
         FakeCorrector::passing(1),
         event_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(EndpointClient::default()))
     .with_event_designer(Arc::new(creator));
     runtime
@@ -1869,6 +1894,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         FakeCorrector::passing(1),
         p,
     )
+    .unwrap()
     .with_planner(Arc::new(EndpointClient::default()))
     .with_event_designer(Arc::new(CreativeClient {
         slow: true,
@@ -1911,6 +1937,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     ]);
     let received_inputs = writer.writes.clone();
     let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(5), p)
+        .unwrap()
         .with_planner(Arc::new(planner.clone()))
         .with_event_designer(Arc::new(creator.clone()));
     runtime
@@ -2036,6 +2063,7 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         FakeCorrector::passing(1),
         config.clone(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     assert!(
         runtime
@@ -2057,6 +2085,7 @@ async fn v10_endpoint_replay_commit_fork_and_incremental_markers() {
         FakeCorrector::passing(2),
         config,
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     let first = runtime
         .run_turn(&session.id, "", Some("first"))
@@ -2129,6 +2158,7 @@ async fn v10_endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     let turn = runtime.run_turn(&session.id, "跳时", None).await.unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
@@ -2195,6 +2225,7 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     runtime.run_turn(&session.id, "", None).await.unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 8);
@@ -2234,6 +2265,7 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     assert!(runtime.run_turn(&session.id, "", None).await.is_err());
     assert_eq!(planner.calls.lock().unwrap().len(), 6);
@@ -2322,6 +2354,7 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
         FakeCorrector::passing(1),
         config.clone(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     assert!(
         runtime
@@ -2339,6 +2372,7 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
     let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
+        .unwrap()
         .with_planner(Arc::new(planner.clone()));
     let first = runtime
         .run_turn(&session.id, "", Some("topology-retry"))
@@ -2391,6 +2425,7 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
@@ -2439,6 +2474,7 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
@@ -2502,6 +2538,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     assert!(
         runtime
@@ -2530,6 +2567,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(retry.clone()));
     runtime
         .run_turn(&session.id, "", Some("retry-interaction"))
@@ -2575,6 +2613,7 @@ async fn designer_setups_and_opening_run_concurrently() {
         FakeCorrector::passing(1),
         event_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner))
     .with_event_designer(Arc::new(creator.clone()));
     tokio::time::timeout(
@@ -2608,6 +2647,7 @@ async fn background_override_routes_repairs_independently_from_drama() {
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(recognition.clone()))
     .with_background_planner(Arc::new(background.clone()));
     runtime
@@ -2657,6 +2697,7 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(interaction.clone()))
     .with_drama_assessment(Arc::new(assessment.clone()));
     tokio::time::timeout(
@@ -2738,6 +2779,7 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(interaction.clone()))
     .with_drama_assessment(Arc::new(assessment.clone()))
     .with_persona(Arc::new(persona.clone()));
@@ -2919,7 +2961,8 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
             stable_scopes: stable_scopes.clone(),
         },
         config,
-    );
+    )
+    .unwrap();
     for i in 0..3 {
         runtime
             .run_turn(&session.id, "摸摸头", Some(&format!("voice-{i}")))
@@ -2982,7 +3025,8 @@ async fn missing_voice_assessment_does_not_commit_candidate() {
         FakeWriter::new(vec![Ok(draft(1, "香草：机能停止。"))]),
         FakeCorrector::passing(1),
         config,
-    );
+    )
+    .unwrap();
     let error = runtime
         .run_turn(&session.id, "摸摸头", Some("missing-voice"))
         .await
@@ -3087,6 +3131,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     let writer = FakeWriter::successful(2);
     let inputs = writer.writes.clone();
     let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(2), config)
+        .unwrap()
         .with_planner(Arc::new(planner.clone()))
         .with_event_designer(Arc::new(client));
     let _first = tokio::time::timeout(
@@ -3197,6 +3242,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(client.clone());
     assert!(
         runtime
@@ -3210,6 +3256,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
+    .unwrap()
     .with_planner(client.clone());
     runtime
         .run_turn(&session.id, "", Some("retry"))
@@ -3351,7 +3398,7 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     ]);
     let writes = writer.writes.clone();
     let corrector = BalanceCorrector::default();
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config);
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config).unwrap();
     for i in 0..3 {
         runtime
             .run_turn(&session.id, "继续", Some(&format!("balance-{i}")))
@@ -3418,7 +3465,7 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
     ]);
     let writes = writer.writes.clone();
     let corrector = BalanceCorrector::default();
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config);
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config).unwrap();
     runtime
         .run_turn(
             &session.id,
@@ -3570,6 +3617,7 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
         let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
+            .unwrap()
             .with_planner(Arc::new(EndpointClient::default()))
             .with_drama_assessment(Arc::new(reviewer.clone()))
             .with_event_designer(Arc::new(creator.clone()));
@@ -3617,6 +3665,7 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
         FakeCorrector::passing(1),
         config.clone(),
     )
+    .unwrap()
     .with_planner(Arc::new(EndpointClient::default()))
     .with_drama_assessment(Arc::new(reviewer.clone()))
     .with_event_designer(Arc::new(creator.clone()));
@@ -3636,6 +3685,7 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     let writer = FakeWriter::successful(1);
     let inputs = writer.writes.clone();
     let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
+        .unwrap()
         .with_planner(Arc::new(EndpointClient::default()))
         .with_drama_assessment(Arc::new(reviewer.clone()))
         .with_event_designer(Arc::new(creator.clone()));
@@ -3709,6 +3759,7 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
         let runtime = Orchestrator::new(storage.clone(), writer, FakeCorrector::passing(1), config)
+            .unwrap()
             .with_planner(Arc::new(EndpointClient::default()))
             .with_drama_assessment(Arc::new(reviewer.clone()))
             .with_event_designer(Arc::new(creator.clone()));
@@ -3779,6 +3830,7 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         FakeCorrector::passing(1),
         config.clone(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()))
     .with_drama_assessment(Arc::new(assessment.clone()))
     .with_persona(Arc::new(persona.clone()));
@@ -3848,6 +3900,7 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         FakeCorrector::passing(1),
         config,
     )
+    .unwrap()
     .with_planner(Arc::new(EndpointClient {
         model: Some("split-planning"),
         ..Default::default()
@@ -3945,6 +3998,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
         FakeCorrector::passing(1),
         config.clone(),
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     assert!(
         runtime
@@ -3983,6 +4037,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
         FakeCorrector::passing(1),
         config,
     )
+    .unwrap()
     .with_planner(Arc::new(planner.clone()));
     runtime
         .run_turn(&session.id, "", Some("characterization-retry"))
@@ -4047,7 +4102,7 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
     ]);
     let writes = writer.writes.clone();
     let corrector = BalanceCorrector::default();
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config);
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), config).unwrap();
     for i in 0..3 {
         runtime
             .run_turn(&session.id, "继续", Some(&format!("no-sign-{i}")))
@@ -4156,7 +4211,8 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
                 continuity_errors,
             },
             prompts(),
-        );
+        )
+        .unwrap();
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             runtime.run_turn(&session.id, "继续", Some("parallel-revision")),
@@ -4335,6 +4391,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     ]);
     let writes = writer.writes.clone();
     let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), event_prompts())
+        .unwrap()
         .with_planner(Arc::new(EndpointClient::default()))
         .with_event_designer(Arc::new(creator.clone()));
     let result = runtime
@@ -4383,6 +4440,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         FakeCorrector::passing(1),
         event_prompts(),
     )
+    .unwrap()
     .with_planner(Arc::new(EndpointClient::default()))
     .with_event_designer(Arc::new(creator));
     let later = next
@@ -4417,6 +4475,7 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         Ok(draft(1, "时雨：先看看委托内容吧。")),
     ]);
     let runtime = Orchestrator::new(storage.clone(), writer, corrector.clone(), event_prompts())
+        .unwrap()
         .with_planner(Arc::new(EndpointClient::default()))
         .with_event_designer(Arc::new(creator.clone()));
     runtime
@@ -4459,6 +4518,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
         ]);
         let runtime =
             Orchestrator::new(storage.clone(), writer, corrector.clone(), event_prompts())
+                .unwrap()
                 .with_planner(Arc::new(EndpointClient::default()))
                 .with_event_designer(Arc::new(creator.clone()));
         assert!(
@@ -4486,6 +4546,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             FakeCorrector::passing(1),
             event_prompts(),
         )
+        .unwrap()
         .with_planner(Arc::new(EndpointClient::default()))
         .with_event_designer(Arc::new(creator.clone()));
         retry
@@ -4557,6 +4618,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
         FakeCorrector::passing(1),
         prompts(),
     )
+    .unwrap()
     .run_turn(&session.id, "hello", Some("seed"))
     .await
     .unwrap();
@@ -4565,7 +4627,8 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
         FakeWriter::new(vec![Err(Error::InvalidModelOutput("draft failed".into()))]),
         BalanceCorrector::default(),
         balance_diagnostic_prompts(),
-    );
+    )
+    .unwrap();
     assert!(
         runtime
             .run_turn(&session.id, "continue", Some("failed-writer"))
@@ -4599,7 +4662,8 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
         FakeWriter::successful(1),
         FailingBalanceAudits::default(),
         balance_diagnostic_prompts(),
-    );
+    )
+    .unwrap();
     assert!(
         runtime
             .run_turn(&session.id, "hello", Some("failed-audits"))
@@ -4672,7 +4736,7 @@ async fn renamed_and_reordered_audits_keep_explicit_semantics_through_revision()
     let corrector = TypedAuditCorrector::default();
     let tasks = corrector.tasks.clone();
     let writer = FakeWriter::successful(2);
-    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config);
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config).unwrap();
     let turn = runtime
         .run_turn(&session.id, "继续", Some("typed-review"))
         .await

@@ -150,13 +150,16 @@ impl StructuredRequest {
         }))))
     }
 
+    pub(crate) fn validate_output(&self, value: &Value) -> Result<()> {
+        jsonschema::validate(&self.schema, value)
+            .map_err(|e| Error::InvalidModelOutput(format!("{} schema mismatch: {e}", self.name)))
+    }
+
     pub fn decode<T: DeserializeOwned>(
         &self,
         output: ModelOutput<Value>,
     ) -> Result<ModelOutput<T>> {
-        jsonschema::validate(&self.schema, &output.value).map_err(|e| {
-            Error::InvalidModelOutput(format!("{} schema mismatch: {e}", self.name))
-        })?;
+        self.validate_output(&output.value)?;
         let value = serde_json::from_value(output.value.clone())?;
         Ok(output.map(|_| value))
     }

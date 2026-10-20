@@ -10,10 +10,9 @@ impl InterventionState {
         &self,
         config: &DramaConfig,
         eligibility: &[Eligibility],
-        characters: &[String],
         player: &str,
-    ) -> Result<BTreeMap<String, Vec<Facet>>> {
-        let mut pool = eligible_pool(config, eligibility, characters, player)?;
+    ) -> BTreeMap<String, Vec<Facet>> {
+        let mut pool = eligible_pool(config, eligibility, player);
         if self.strongly_coupled() {
             let allowed = &config.intervention.activity_coupling.verbal_facets;
             for facets in pool.values_mut() {
@@ -33,7 +32,7 @@ impl InterventionState {
                 !facets.is_empty()
             });
         }
-        Ok(pool)
+        pool
     }
 
     pub(super) fn diversity_weights(
@@ -122,30 +121,11 @@ impl InterventionState {
 pub(super) fn eligible_pool(
     config: &DramaConfig,
     eligibility: &[Eligibility],
-    characters: &[String],
     player: &str,
-) -> Result<BTreeMap<String, Vec<Facet>>> {
-    let expected: BTreeSet<_> = characters.iter().filter(|c| c.as_str() != player).collect();
-    let actual: BTreeSet<_> = eligibility.iter().map(|e| &e.actor).collect();
-    if expected != actual || actual.len() != eligibility.len() {
-        return Err(invalid(
-            "eligibility must account for every NPC exactly once",
-        ));
-    }
+) -> BTreeMap<String, Vec<Facet>> {
     let mut pool = BTreeMap::new();
     for e in eligibility {
-        let mut excluded = BTreeSet::new();
-        for x in &e.exclusions {
-            if x.reason.trim().is_empty()
-                || !excluded.insert(&x.facet_id)
-                || !config
-                    .facets
-                    .iter()
-                    .any(|f| f.id == x.facet_id && f.characters.contains(&e.actor))
-            {
-                return Err(invalid("invalid facet exclusion"));
-            }
-        }
+        let excluded: BTreeSet<_> = e.exclusions.iter().map(|x| &x.facet_id).collect();
         let facets: Vec<_> = config
             .facets
             .iter()
@@ -161,7 +141,7 @@ pub(super) fn eligible_pool(
             pool.insert(e.actor.clone(), facets);
         }
     }
-    Ok(pool)
+    pool
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -278,7 +258,6 @@ impl InterventionState {
     ) -> Result<()> {
         let AdvanceCtx {
             config,
-            characters,
             player,
             seed,
             turn,
@@ -330,7 +309,7 @@ impl InterventionState {
         if roll < probability {
             let overrides = self.diversity_weights(config, &eligibility);
             trace.diversity_weights = Some(overrides.clone());
-            let pool = self.draw_pool(config, &eligibility, characters, player)?;
+            let pool = self.draw_pool(config, &eligibility, player);
             if let Some((mut episode, casting)) = sample_cast(
                 config,
                 pool,

@@ -20,8 +20,10 @@ impl Recognizing<'_> {
         raw: ModelOutput<Value>,
         events: &mut Vec<CallEvent>,
     ) -> Result<BackgroundUpdate> {
-        call.finish(task, raw, events, |value| {
-            self.planner.validate_background(value)
+        call.finish(task, raw, events, |raw| {
+            let value = serde_json::from_value(raw)?;
+            self.planner.validate_background(&value)?;
+            Ok(value)
         })
         .await
     }
@@ -33,15 +35,12 @@ impl Recognizing<'_> {
         background: &BackgroundUpdate,
         events: &mut Vec<CallEvent>,
     ) -> Result<RecognitionResult> {
-        let value = call
-            .finish::<Value>(task, raw, events, |value| {
-                self.planner.validate_recognition(
-                    &RecognitionResult::decode(task.task, value.clone())?,
-                    background,
-                )
-            })
-            .await?;
-        RecognitionResult::decode(task.task, value)
+        call.finish(task, raw, events, |raw| {
+            let value = RecognitionResult::decode(task.task, raw)?;
+            self.planner.validate_recognition(&value, background)?;
+            Ok(value)
+        })
+        .await
     }
 }
 pub(crate) struct CharacterizationTemplate {
@@ -96,12 +95,21 @@ impl DrawCharacterizations {
         raw: ModelOutput<Value>,
         events: &mut Vec<CallEvent>,
     ) -> Result<CharacterizationsResult> {
-        call.finish(&self.task, raw, events, |value: &CharacterizationsResult| {
+        call.finish(&self.task, raw, events, |raw| {
+            let value: CharacterizationsResult = serde_json::from_value(raw)?;
             let mut seen = std::collections::BTreeSet::new();
-            if value.characterizations.iter().any(|id| !self.ids.contains(id) || !seen.insert(id)) {
-                return Err(Error::InvalidModelOutput("characterization verdicts must be unique IDs from the drawn candidate pool".into()));
+            if value
+                .characterizations
+                .iter()
+                .any(|id| !self.ids.contains(id) || !seen.insert(id))
+            {
+                return Err(Error::InvalidModelOutput(
+                    "characterization verdicts must be unique IDs from the drawn candidate pool"
+                        .into(),
+                ));
             }
-            Ok(())
-        }).await
+            Ok(value)
+        })
+        .await
     }
 }

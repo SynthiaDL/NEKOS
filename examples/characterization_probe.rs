@@ -79,8 +79,7 @@ fn main() -> Result<()> {
         .collect();
     let p = BackgroundPlanner::new(
         state,
-        chars,
-        drama,
+        (drama).into_validated(&(chars)).unwrap(),
         ContextDraft {
             session: Session {
                 id: "probe".into(),

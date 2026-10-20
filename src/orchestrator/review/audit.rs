@@ -100,7 +100,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         scope: &ReviewTurn<'_>,
         feedback: &ReviewFeedback<'_>,
         draft: &Drafted,
-        candidate: &Candidate,
+        candidate: &Candidate<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Vec<Assessment>> {
         let auditing = self.auditing();

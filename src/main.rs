@@ -491,7 +491,7 @@ async fn run_with_writer(
         designer: event_designer,
     };
     let corrector = build_corrector(&args, &storage)?;
-    let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts));
+    let runtime = clients.attach(Orchestrator::new(storage, writer, corrector, prompts)?);
     repl::run(&runtime, &args.character_canon, &args.player_character).await
 }
 

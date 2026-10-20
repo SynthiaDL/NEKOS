@@ -61,8 +61,12 @@ pub(crate) struct Auditing<'a, C> {
     pub(crate) client: &'a C,
     pub(crate) prompt: &'a CorrectorPrompt,
 }
-pub(crate) struct Candidate {
-    pub(crate) voice_window: Option<crate::voice_monitor::Window>,
+struct VoiceCheck<'a> {
+    window: crate::voice_monitor::Window,
+    config: &'a crate::voice_monitor::Config,
+}
+pub(crate) struct Candidate<'a> {
+    voice: Option<VoiceCheck<'a>>,
     pub(crate) speech: Vec<crate::balance::Speech>,
     pub(crate) recognition: crate::balance::Request,
     pub(crate) recent_shared: String,
@@ -83,7 +87,7 @@ impl ReviewReport {
         draft
     }
 }
-impl<C: CorrectorClient> Auditing<'_, C> {
+impl<'a, C: CorrectorClient> Auditing<'a, C> {
     pub(crate) async fn continuity(
         &self,
         scope: &ReviewTurn<'_>,
@@ -122,9 +126,10 @@ impl<C: CorrectorClient> Auditing<'_, C> {
         scope: &ReviewTurn<'_>,
         feedback: &ReviewFeedback<'_>,
         draft: &TurnDraft,
-    ) -> Candidate {
-        let voice_window = self.prompt.voice_monitor.as_ref().and_then(|config| {
+    ) -> Candidate<'a> {
+        let voice = self.prompt.voice_monitor.as_ref().and_then(|config| {
             crate::voice_monitor::Window::new(scope.context, &draft.narrative, config)
+                .map(|window| VoiceCheck { window, config })
         });
         let speech = self
             .prompt
@@ -142,7 +147,7 @@ impl<C: CorrectorClient> Auditing<'_, C> {
         let recent_shared =
             corrector_candidate_input(scope.context, scope.input, draft) + &feedback.authority;
         Candidate {
-            voice_window,
+            voice,
             speech,
             recognition,
             recent_shared,
@@ -154,7 +159,7 @@ impl<C: CorrectorClient> Auditing<'_, C> {
         feedback: &ReviewFeedback<'_>,
         draft: &TurnDraft,
         prompt: &AuditPrompt,
-        candidate: &Candidate,
+        candidate: &Candidate<'_>,
     ) -> Result<CorrectorOutput<AuditResult>> {
         let mut question =
             render_player_character(&prompt.question, &scope.context.session.player_character);
@@ -170,8 +175,8 @@ impl<C: CorrectorClient> Auditing<'_, C> {
             } else {
                 question.push_str("\n没有 runtime 声线识别任务时 voice_style 返回 null。");
             }
-            if let Some(window) = &candidate.voice_window {
-                shared.push_str(&window.input()?);
+            if let Some(voice) = &candidate.voice {
+                shared.push_str(&voice.window.input()?);
             }
         }
         let history = if prompt.full_context {
@@ -209,14 +214,14 @@ impl<C: CorrectorClient> Auditing<'_, C> {
     pub(crate) fn decide(
         &self,
         scope: &ReviewTurn<'_>,
-        candidate: &Candidate,
+        candidate: &Candidate<'_>,
         audits: &[Assessment],
         history: Option<&super::balance::History>,
         labels: &[crate::balance::Label],
     ) -> Result<LocalDecisions> {
         let mut findings = audits.iter().map(|a| a.finding.clone()).collect::<Vec<_>>();
         let mut notes = Vec::new();
-        let voice = if let Some(window) = &candidate.voice_window {
+        let voice = if let Some(voice) = &candidate.voice {
             let assessment = audits
                 .iter()
                 .find_map(|a| match &a.evidence {
@@ -228,13 +233,9 @@ impl<C: CorrectorClient> Auditing<'_, C> {
                         "stable_character did not return required voice_style assessment".into(),
                     )
                 })?;
-            let decision = window.decide(
-                assessment,
-                self.prompt.voice_monitor.as_ref().ok_or_else(|| {
-                    Error::InvalidPromptConfig("missing voice monitor configuration".into())
-                })?,
-                &scope.boundary,
-            )?;
+            let decision = voice
+                .window
+                .decide(assessment, voice.config, &scope.boundary)?;
             findings.push(Finding::adjustment(
                 "voice_style_frequency",
                 decision.requires_revision,
