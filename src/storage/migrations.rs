@@ -1,6 +1,7 @@
 //! Existing schema/data migrations, with their original order and transaction boundaries.
 use super::Storage;
-use crate::Result;
+use crate::storage::Result;
+
 use std::collections::BTreeMap;
 use tokio_rusqlite::rusqlite;
 

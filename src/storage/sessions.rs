@@ -3,10 +3,8 @@ use super::{
     Storage,
     documents::{validate_documents, write_documents},
 };
-use crate::{
-    Error, Result,
-    contracts::persistence::{Document, Scene, SceneRecord, Session},
-};
+use crate::contracts::persistence::{Document, Scene, SceneRecord, Session};
+use crate::storage::{Error, Result};
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 use uuid::Uuid;
 

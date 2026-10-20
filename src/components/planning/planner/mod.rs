@@ -1,4 +1,6 @@
 //! Parallel v16 background authorship and committed narrative recognition.
+use crate::domain::Error as DomainError;
+use crate::storage::Error as StorageError;
 use crate::{
     Error, Result,
     components::planning::tasks::{
@@ -15,7 +17,7 @@ use crate::{
 mod assembly;
 
 fn invalid(message: &str) -> Error {
-    Error::InvalidModelOutput(format!("background planner: {message}"))
+    DomainError::InvalidModelOutput(format!("background planner: {message}")).into()
 }
 
 fn validate_direction_events(
@@ -83,11 +85,11 @@ impl BackgroundPlanner {
                 .transpose()?
                 .is_some_and(|t| timestamp(&context.current_time).is_ok_and(|now| t > now))
         {
-            return Err(Error::IncompatibleWorldState);
+            return Err(DomainError::IncompatibleWorldState.into());
         }
         timestamp(&context.current_time)?;
         if config.enabled && state.drama.is_none() {
-            return Err(Error::IncompatibleWorldState);
+            return Err(DomainError::IncompatibleWorldState.into());
         }
         if let Some(drama) = &mut state.drama {
             drama.expire_single_beat(context.transcript.len() + 1);
@@ -677,12 +679,12 @@ impl BackgroundPlanner {
                 .iter()
                 .map(|t| {
                     usize::try_from(t["turn"].as_u64().unwrap()).map_err(|_| {
-                        crate::Error::InvalidStoredDocument(
+                        StorageError::InvalidStoredDocument(
                             "turn sequence exceeds platform index range".into(),
                         )
                     })
                 })
-                .collect::<Result<_>>()?;
+                .collect::<std::result::Result<_, StorageError>>()?;
             let committed: Vec<_> = self
                 .context
                 .transcript
@@ -690,14 +692,14 @@ impl BackgroundPlanner {
                 .map(|t| {
                     Ok((
                         usize::try_from(t.turn.turn_sequence).map_err(|_| {
-                            crate::Error::InvalidStoredDocument(
+                            StorageError::InvalidStoredDocument(
                                 "turn sequence exceeds platform index range".into(),
                             )
                         })?,
                         t.narrative.clone(),
                     ))
                 })
-                .collect::<Result<_>>()?;
+                .collect::<std::result::Result<_, StorageError>>()?;
             let validate_citation = |citation: &crate::domain::drama::events::Citation| {
                 if !committed.iter().any(|(turn, _)| *turn == citation.turn) {
                     return Err(invalid("active facet evidence needs a committed turn"));

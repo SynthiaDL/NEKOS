@@ -1,9 +1,7 @@
 //! Generation attempts and durable stage diagnostics.
 use super::Storage;
-use crate::{
-    Result,
-    contracts::persistence::{GenerationAttempt, GenerationStage},
-};
+use crate::contracts::persistence::{GenerationAttempt, GenerationStage};
+use crate::storage::Result;
 use tokio_rusqlite::rusqlite;
 
 impl Storage {

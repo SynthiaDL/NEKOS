@@ -1,5 +1,5 @@
+use crate::config::Result;
 use crate::{
-    Result,
     components::review::client::{AuditFormat, RoleClient},
     inference::{
         Backend, InferenceClient,
@@ -58,9 +58,9 @@ pub struct ClientConfig {
 }
 impl ClientConfig {
     pub fn validate(&self, infra: &Infrastructure) -> Result<()> {
-        let require = |label: &str, value: &str| {
+        let require = |label: &str, value: &str| -> Result<()> {
             if value.trim().is_empty() {
-                Err(crate::Error::InvalidPromptConfig(format!(
+                Err(crate::config::Error::InvalidConfiguration(format!(
                     "{label} must be set"
                 )))
             } else {
@@ -69,10 +69,11 @@ impl ClientConfig {
         };
         require("model", &self.model)?;
         if self.backend == BackendConfig::Gemini && self.reasoning_effort != "none" {
-            return Err(crate::Error::UnsupportedCallOption {
+            return Err(crate::inference::Error::UnsupportedCallOption {
                 backend: "gemini".into(),
                 option: "reasoning_effort (use none; configure thinking explicitly)".into(),
-            });
+            }
+            .into());
         }
 
         CallOptions {
@@ -89,13 +90,14 @@ impl ClientConfig {
                     | BackendConfig::CodexAppServer
             )
         {
-            return Err(crate::Error::UnsupportedCallOption {
+            return Err(crate::inference::Error::UnsupportedCallOption {
                 backend: self.backend.name().into(),
                 option: "max_output_tokens".into(),
-            });
+            }
+            .into());
         }
         if self.backend != BackendConfig::Openrouter && self.provider.is_some() {
-            return Err(crate::Error::InvalidPromptConfig(
+            return Err(crate::config::Error::InvalidConfiguration(
                 "provider is only supported for OpenRouter".into(),
             ));
         }
@@ -108,10 +110,11 @@ impl ClientConfig {
                     | BackendConfig::CodexAppServer
             )
         {
-            return Err(crate::Error::UnsupportedCallOption {
+            return Err(crate::inference::Error::UnsupportedCallOption {
                 backend: self.backend.name().into(),
                 option: "thinking_enabled=false".into(),
-            });
+            }
+            .into());
         }
         match self.backend {
             BackendConfig::Gemini => require("GEMINI_API_KEY", &infra.gemini_api_key)?,
@@ -186,7 +189,9 @@ impl ClientConfig {
                 &i.openrouter_api_base,
                 self.model.clone(),
                 self.provider.clone().ok_or_else(|| {
-                    crate::Error::InvalidPromptConfig("OpenRouter provider must be set".into())
+                    crate::config::Error::InvalidConfiguration(
+                        "OpenRouter provider must be set".into(),
+                    )
                 })?,
                 self.reasoning_effort.clone(),
                 i.max_attempts,

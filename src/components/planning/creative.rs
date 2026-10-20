@@ -1,7 +1,9 @@
 //! Creative task construction, deterministic selection and tentative lifecycle changes.
 use super::tasks::{PlanningRequest, PlanningTask};
+use crate::domain::Error as DomainError;
+use crate::storage::Error as StorageError;
 use crate::{
-    Error, Result,
+    Result,
     components::planning::BackgroundPlanner,
     domain::{
         drama::{
@@ -104,7 +106,7 @@ impl<'a> CreativePlanning<'a> {
             .map(|t| {
                 Ok((
                     usize::try_from(t.turn.turn_sequence).map_err(|_| {
-                        crate::Error::InvalidStoredDocument(
+                        StorageError::InvalidStoredDocument(
                             "turn sequence exceeds platform index range".into(),
                         )
                     })?,
@@ -451,9 +453,10 @@ impl SelectedOpening {
     pub(crate) fn prepare_revision(&self, raw: Value) -> Result<RevisedOpening> {
         let mut value: Openings = serde_json::from_value(raw)?;
         if value.candidates.len() != 1 {
-            return Err(Error::InvalidModelOutput(
+            return Err(DomainError::InvalidModelOutput(
                 "opening revision must return exactly one candidate".into(),
-            ));
+            )
+            .into());
         }
         let candidate = value.candidates.remove(0);
         let original = &self.opening;
@@ -469,9 +472,10 @@ impl SelectedOpening {
             || !same_members(&candidate.actors, &original.actors)
             || !same_members(&candidate.selection_actors, &original.selection_actors)
         {
-            return Err(Error::InvalidModelOutput(
+            return Err(DomainError::InvalidModelOutput(
                 "opening revision must preserve selected casting and eligibility".into(),
-            ));
+            )
+            .into());
         }
         Ok(RevisedOpening(candidate))
     }

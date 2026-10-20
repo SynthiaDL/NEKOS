@@ -1,5 +1,6 @@
+use nekos::inference::Error as InferenceError;
 use nekos::{
-    Error, Result,
+    Result,
     components::review::{
         client::{AuditTask, CorrectorClient, CorrectorOutput, WriterClient, WriterOutput},
         types::{AuditResult, VerificationResult},
@@ -339,14 +340,14 @@ impl FakeWriter {
         _: &[ModelContent],
         _: &str,
         _: u64,
-    ) -> impl Future<Output = Result<CacheOutput>> + Send {
+    ) -> impl Future<Output = nekos::inference::Result<CacheOutput>> + Send {
         let creations = self.cache_creations.clone();
         let failure = self.cache_failure.clone();
         async move {
             let mut count = creations.lock().unwrap();
             *count += 1;
             if let Some(message) = failure.lock().unwrap().as_ref() {
-                return Err(Error::Api {
+                return Err(InferenceError::Api {
                     status: 400,
                     message: message.clone(),
                     retry_after: None,
@@ -364,7 +365,7 @@ impl FakeWriter {
         &self,
         cache_name: &str,
         _: u64,
-    ) -> impl Future<Output = Result<CacheOutput>> + Send {
+    ) -> impl Future<Output = nekos::inference::Result<CacheOutput>> + Send {
         std::future::ready(Ok(CacheOutput {
             name: cache_name.to_owned(),
             expires_at: future_time(),
@@ -375,7 +376,7 @@ impl FakeWriter {
     pub(crate) fn count_tokens(
         &self,
         _: &[ModelContent],
-    ) -> impl Future<Output = Result<u64>> + Send {
+    ) -> impl Future<Output = nekos::inference::Result<u64>> + Send {
         std::future::ready(Ok(10))
     }
 }

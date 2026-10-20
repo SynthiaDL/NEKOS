@@ -1,7 +1,7 @@
 //! Writer drafts, concurrent specialist audits, revisions and final verification.
 use super::{PlannedWorld, trace::AttemptTrace};
 use crate::{
-    Error, Result,
+    Result,
     components::review::{
         auditing::{Assessment, Auditing},
         balance::BalanceRecognition,

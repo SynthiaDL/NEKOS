@@ -1,7 +1,8 @@
 //! Planning workflow: task dependencies, parallel execution, replay diagnostics and failure propagation.
 use super::{PlannedWorld, trace::AttemptTrace};
+use crate::config::Error as ConfigError;
 use crate::{
-    Error, Result,
+    Result,
     components::planning::{
         BackgroundPlanner, PlanningRequest, PlanningTask,
         prepared::{CallEvent, OutputOrigin, PreparedCall},
@@ -31,12 +32,13 @@ struct RecognizedWorld {
 }
 impl PlanningPipeline<'_> {
     fn client(&self, task: &PlanningRequest) -> Result<&dyn StructuredClient> {
-        self.clients
+        Ok(self
+            .clients
             .get(&task.task)
             .map(std::convert::AsRef::as_ref)
             .ok_or_else(|| {
-                Error::InvalidPromptConfig(format!("missing client for {:?}", task.task))
-            })
+                ConfigError::InvalidConfiguration(format!("missing client for {:?}", task.task))
+            })?)
     }
 
     fn call(&self, task: &PlanningRequest) -> Result<PreparedCall<'_>> {
@@ -55,7 +57,7 @@ impl PlanningPipeline<'_> {
             return Ok(PlannedWorld::default());
         };
         let config = self.prompts.drama_designer.ok_or_else(|| {
-            Error::InvalidPromptConfig("planner requires drama configuration".into())
+            ConfigError::InvalidConfiguration("planner requires drama configuration".into())
         })?;
         let root = self.storage.root_session_id(&context.session.id).await?;
         let instructions = prompt

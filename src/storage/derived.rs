@@ -1,6 +1,7 @@
 //! Recomputable component results, separate from authoritative committed documents.
 use super::Storage;
-use crate::{Result, contracts::persistence::Document};
+use crate::contracts::persistence::Document;
+use crate::storage::Result;
 use std::collections::BTreeMap;
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 impl Storage {

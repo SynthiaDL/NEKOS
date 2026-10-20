@@ -59,7 +59,7 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
             .unwrap();
         let error = storage.stages("attempt").await.unwrap_err();
         assert!(
-            matches!(error, crate::Error::Database(_)),
+            matches!(error, crate::storage::Error::Database(_)),
             "{column}: {error}"
         );
         storage
@@ -93,10 +93,10 @@ async fn session_revision_and_history_reject_negative_values() {
     }).await.unwrap();
     assert!(matches!(
         storage.get_session(&session.id).await,
-        Err(crate::Error::Database(_))
+        Err(crate::storage::Error::Database(_))
     ));
     assert!(matches!(
         storage.history_from_head(Some("turn".into()), None).await,
-        Err(crate::Error::Database(_))
+        Err(crate::storage::Error::Database(_))
     ));
 }

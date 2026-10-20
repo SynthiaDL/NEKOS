@@ -1,6 +1,7 @@
 //! Component-independent preparation storage.
 use super::Storage;
-use crate::{Error, Result};
+use crate::storage::{Error, Result};
+
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 
 impl Storage {
@@ -23,7 +24,7 @@ impl Storage {
         }).await?;
         row.map(|(saved_request, output)| {
             if saved_request != request {
-                return Err(Error::InvalidModelOutput(
+                return Err(Error::PreparationConflict(
                     "preparation replay request mismatch; refusing to replace a saved result"
                         .into(),
                 ));

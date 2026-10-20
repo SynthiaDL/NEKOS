@@ -1,5 +1,6 @@
 use super::{BackendConfig, ClientConfig, ConfigurationSource, Infrastructure, StartupConfig};
-use crate::{Error, Result, components::planning::PlanningTask};
+use crate::components::planning::PlanningTask;
+use crate::config::{Error, Result};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -51,7 +52,13 @@ impl RuntimeFile {
         Ok(toml::from_str(source)?)
     }
     pub fn load(path: &Path) -> Result<StartupConfig> {
-        let file = Self::parse(&std::fs::read_to_string(path)?)?;
+        let file =
+            Self::parse(
+                &std::fs::read_to_string(path).map_err(|source| Error::ReadFile {
+                    path: path.into(),
+                    source,
+                })?,
+            )?;
         let base = path.parent().unwrap_or_else(|| Path::new("."));
         let prompts = crate::prompt_config::PromptConfig::load(&base.join(&file.prompt_config))?;
         file.resolve(path, prompts, |name| std::env::var(name).ok())
@@ -63,7 +70,7 @@ impl RuntimeFile {
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
         if self.version != 1 {
-            return Err(Error::InvalidPromptConfig(format!(
+            return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 self.version
             )));
@@ -72,7 +79,7 @@ impl RuntimeFile {
         let mut sources = BTreeMap::new();
         let mut key = |backend: BackendConfig, name: &str| -> Result<String> {
             if name.trim().is_empty() {
-                return Err(Error::InvalidPromptConfig(
+                return Err(Error::InvalidConfiguration(
                     "credential environment variable name must be explicit".into(),
                 ));
             }
@@ -104,7 +111,7 @@ impl RuntimeFile {
                 None
             } else {
                 Some(i.gemini_bind_address.parse().map_err(|_| {
-                    Error::InvalidPromptConfig("invalid Gemini bind address".into())
+                    Error::InvalidConfiguration("invalid Gemini bind address".into())
                 })?)
             },
             openai_api_base: i.openai_api_base,

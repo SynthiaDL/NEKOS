@@ -1,6 +1,7 @@
 //! Committed branch metadata; component payloads live in versioned documents.
 use super::Storage;
-use crate::{Result, contracts::persistence::ArchivedTurn};
+use crate::contracts::persistence::ArchivedTurn;
+use crate::storage::Result;
 impl Storage {
     pub async fn history(&self, session_id: &str) -> Result<Vec<ArchivedTurn>> {
         let session = self.get_session(session_id).await?;

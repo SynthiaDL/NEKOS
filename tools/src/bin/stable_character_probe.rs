@@ -1,6 +1,7 @@
 //! Compare explicit prompt variants on frozen drafts using the production audit request builder.
 //! Voice handling and full/sliding history follow the selected audit configuration.
 use futures::{StreamExt, stream::FuturesUnordered};
+use nekos::config::Error as ConfigError;
 use nekos::{
     components::review::client::CorrectorClient,
     contracts::persistence::{ArchivedTurn, Session},
@@ -54,7 +55,7 @@ async fn main() -> nekos::Result<()> {
     let client = runtime
         .audits
         .get(&audit_name)
-        .ok_or_else(|| nekos::Error::InvalidPromptConfig("missing selected audit client".into()))?
+        .ok_or_else(|| ConfigError::InvalidConfiguration("missing selected audit client".into()))?
         .build_role(
             &runtime.infrastructure,
             &store,

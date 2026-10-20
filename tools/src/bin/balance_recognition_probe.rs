@@ -1,5 +1,6 @@
 //! Compare balance catalogs against a frozen `ContextDraft` JSON file. The gameplay database is never opened.
 use clap::Parser;
+use nekos::config::Error as ConfigError;
 use std::path::PathBuf;
 #[derive(Parser)]
 struct Args {
@@ -36,7 +37,7 @@ async fn main() -> nekos::Result<()> {
     nekos_tools::init_logging(&runtime)?;
     let prompts = &runtime.prompts;
     let production = prompts.corrector.balance.as_ref().ok_or_else(|| {
-        nekos::Error::InvalidPromptConfig(
+        ConfigError::InvalidConfiguration(
             "Balance probe requires its own enabled recognition configuration".into(),
         )
     })?;

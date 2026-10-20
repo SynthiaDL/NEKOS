@@ -1,7 +1,7 @@
 //! Business defaults and scene validation around the neutral session store.
 use super::world_document;
+use crate::repository::Result;
 use crate::{
-    Error, Result,
     contracts::persistence::{Scene, Session},
     domain::scene::SceneFile,
 };
@@ -20,6 +20,7 @@ impl super::Repository<'_> {
                 vec![world_document(&crate::domain::world::WorldState::default())?],
             )
             .await
+            .map_err(Into::into)
     }
     pub async fn create_session_from_scene(
         &self,
@@ -33,6 +34,7 @@ impl super::Repository<'_> {
                 vec![world_document(&crate::domain::world::WorldState::default())?],
             )
             .await
+            .map_err(Into::into)
     }
     pub async fn import_scene(&self, scene: SceneFile) -> Result<Scene> {
         scene.validate()?;
@@ -45,6 +47,7 @@ impl super::Repository<'_> {
                 context: scene.context,
             })
             .await
+            .map_err(Into::into)
     }
     pub async fn fork_before_with_world(
         &self,
@@ -56,9 +59,12 @@ impl super::Repository<'_> {
         let target = history
             .iter()
             .find(|t| t.id == target_turn_id)
-            .ok_or_else(|| Error::TurnNotFound(target_turn_id.into()))?;
+            .ok_or_else(|| crate::storage::Error::TurnNotFound(target_turn_id.into()))?;
         boundary.last_turn_id.clone_from(&target.parent_turn_id);
         self.world_state(&boundary).await?;
-        self.storage.fork_before(session_id, target_turn_id).await
+        self.storage
+            .fork_before(session_id, target_turn_id)
+            .await
+            .map_err(Into::into)
     }
 }

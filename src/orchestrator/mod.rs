@@ -1,5 +1,8 @@
 //! Public turn lifecycle and the single gameplay commit boundary.
+use crate::config::Error as ConfigError;
+use crate::domain::Error as DomainError;
 use crate::repository::Repository;
+use crate::storage::Error as StorageError;
 mod clients;
 mod planning;
 pub use clients::Clients;
@@ -10,7 +13,7 @@ use review::ReviewPipeline;
 use trace::AttemptTrace;
 
 use crate::{
-    Error, Result,
+    Result,
     components::review::client::{CorrectorClient, WriterClient},
     contracts::persistence::GenerationAttempt,
     domain::turns::{CompletedTurn, ContextDraft, PendingTurn},
@@ -39,32 +42,35 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let drama = prompts
             .drama_designer
             .take()
-            .map(|config| {
+            .map(|config| -> Result<_> {
                 let planner = prompts.planner.as_ref().ok_or_else(|| {
-                    Error::InvalidPromptConfig(
+                    ConfigError::InvalidConfiguration(
                         "drama configuration requires planner characters".into(),
                     )
                 })?;
-                config.into_validated(&planner.characters)
+                Ok(config.into_validated(&planner.characters)?)
             })
             .transpose()?;
         for audit in &prompts.corrector.audits {
             if !clients.audits.contains_key(&audit.name) {
-                return Err(Error::InvalidPromptConfig(format!(
+                return Err(ConfigError::InvalidConfiguration(format!(
                     "missing client for audit {}",
                     audit.name
-                )));
+                ))
+                .into());
             }
         }
         if prompts.corrector.balance.is_some() && clients.balance.is_none() {
-            return Err(Error::InvalidPromptConfig(
+            return Err(ConfigError::InvalidConfiguration(
                 "enabled Balance requires its own client".into(),
-            ));
+            )
+            .into());
         }
         if prompts.corrector.voice_monitor.is_some() && clients.voice.is_none() {
-            return Err(Error::InvalidPromptConfig(
+            return Err(ConfigError::InvalidConfiguration(
                 "enabled Voice requires its own client".into(),
-            ));
+            )
+            .into());
         }
         clients.planning = clients
             .planning
@@ -125,9 +131,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 .planning
                 .contains_key(&crate::components::planning::PlanningTask::Interaction)
             {
-                return Err(Error::InvalidPromptConfig(
+                return Err(ConfigError::InvalidConfiguration(
                     "planner is enabled but no client is configured".into(),
-                ));
+                )
+                .into());
             }
         }
         let session_lease =
@@ -142,7 +149,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             }
             let current = self.storage.get_session(session_id).await?;
             if current.last_turn_id != initial_context.session.last_turn_id {
-                return Err(Error::ConcurrentTurnConflict);
+                return Err(StorageError::ConcurrentTurnConflict.into());
             }
             Some(guard)
         } else {
@@ -154,7 +161,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             initial_context
         };
         if context.session.player_character.trim().is_empty() {
-            return Err(Error::MissingPlayerCharacter);
+            return Err(DomainError::MissingPlayerCharacter.into());
         }
         let attempt_id = Uuid::now_v7().to_string();
         let started_at = Instant::now();
@@ -191,13 +198,13 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 tracing::warn!(
                     attempt_id = %attempt_id,
                     elapsed_ms = started_at.elapsed().as_millis(),
-                    error = %error,
+                    error = %format_args!("{error:#}"),
                     "turn failed; gameplay state was not advanced"
                 );
                 self.notify_inference_attempt(&attempt_id, None).await;
                 if let Err(record_error) = self
                     .storage
-                    .fail_attempt(&attempt_id, &error.to_string())
+                    .fail_attempt(&attempt_id, &format!("{error:#}"))
                     .await
                 {
                     tracing::error!(%attempt_id, error = %record_error, "failed to persist generation failure");
@@ -268,9 +275,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         if crate::domain::world::timestamp(narrative_start)?
             < crate::domain::world::timestamp(&context.current_time)?
         {
-            return Err(Error::InvalidModelOutput(
+            return Err(DomainError::InvalidModelOutput(
                 "narrative start precedes committed time; nothing committed".into(),
-            ));
+            )
+            .into());
         }
         let end_time = advance_time(narrative_start, final_result.elapsed_minutes)?;
         if let Some(at) = world_snapshot
@@ -278,9 +286,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .and_then(|s| s.through_time.as_ref())
             && crate::domain::world::timestamp(at)? > crate::domain::world::timestamp(&end_time)?
         {
-            return Err(Error::InvalidModelOutput(
+            return Err(DomainError::InvalidModelOutput(
                 "audited turn time precedes world timeline; nothing committed".into(),
-            ));
+            )
+            .into());
         }
         let completed = self
             .repository()
@@ -314,7 +323,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 .await
         {
             // Only a cache: the next turn recognizes this turn again.
-            tracing::warn!(%error, turn_id = %completed.turn_id, "balance labels not cached");
+            tracing::warn!(error = %format_args!("{error:#}"), turn_id = %completed.turn_id, "balance labels not cached");
         }
         self.notify_inference_attempt(
             attempt_id,
@@ -331,7 +340,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     async fn notify_inference_attempt(&self, attempt: &str, committed: Option<&str>) {
         for r in self.inference_runtimes() {
             if let Err(e) = r.finish_attempt(attempt, committed).await {
-                tracing::warn!(%e,attempt,"backend lifecycle notification failed; next call rebuilds pending context")
+                tracing::warn!(error = %format_args!("{e:#}"),attempt,"backend lifecycle notification failed; next call rebuilds pending context")
             }
         }
     }
@@ -361,12 +370,14 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
 
 fn advance_time(current: &str, elapsed_minutes: u32) -> Result<String> {
     let current = OffsetDateTime::parse(current, &Rfc3339)
-        .map_err(|error| Error::InvalidWorldTime(error.to_string()))?;
-    current
+        .map_err(|error| DomainError::InvalidWorldTime(format!("{error:#}")))?;
+    Ok(current
         .checked_add(Duration::minutes(i64::from(elapsed_minutes)))
-        .ok_or_else(|| Error::InvalidWorldTime("elapsed time overflows RFC 3339 range".into()))?
+        .ok_or_else(|| {
+            DomainError::InvalidWorldTime("elapsed time overflows RFC 3339 range".into())
+        })?
         .format(&Rfc3339)
-        .map_err(|error| Error::InvalidWorldTime(error.to_string()))
+        .map_err(|error| DomainError::InvalidWorldTime(format!("{error:#}")))?)
 }
 
 #[cfg(test)]

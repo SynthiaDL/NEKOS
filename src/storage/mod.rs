@@ -1,5 +1,5 @@
 //! Persistence facade sharing one SQLite connection across all operations.
-use crate::{Error, Result};
+
 use migrations::table_exists;
 use std::path::Path;
 use tokio_rusqlite::Connection;
@@ -38,3 +38,6 @@ impl Storage {
 
 #[cfg(test)]
 mod numeric_tests;
+
+mod error;
+pub use error::{Error, Result};

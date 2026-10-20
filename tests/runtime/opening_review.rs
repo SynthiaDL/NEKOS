@@ -3,7 +3,8 @@ use super::support::{
     warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::{Error, Result, inference::types::ModelOutput, repository::Repository};
+use nekos::inference::Error as InferenceError;
+use nekos::{inference::types::ModelOutput, repository::Repository};
 use std::{
     future::Future,
     sync::{Arc, Mutex},
@@ -30,8 +31,13 @@ impl nekos::inference::types::StructuredClient for OpeningReviewer {
     fn complete<'a>(
         &'a self,
         r: &'a nekos::inference::types::StructuredRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
-    {
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+                + Send
+                + 'a,
+        >,
+    > {
         Box::pin(async move {
             if r.name != "drama_opening_review" {
                 return self.planner.complete(r).await;
@@ -50,7 +56,9 @@ impl nekos::inference::types::StructuredClient for OpeningReviewer {
             );
             self.calls.lock().unwrap().push(input.clone());
             if self.fail {
-                return Err(Error::InvalidModelOutput("review transport failed".into()));
+                return Err(InferenceError::InvalidModelOutput(
+                    "review transport failed".into(),
+                ));
             }
             Ok(output(
                 serde_json::json!({"requires_revision":self.revise,"issues":if self.revise {
@@ -81,8 +89,13 @@ impl nekos::inference::types::StructuredClient for OpeningReviser {
     fn complete<'a>(
         &'a self,
         r: &'a nekos::inference::types::StructuredRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
-    {
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+                + Send
+                + 'a,
+        >,
+    > {
         Box::pin(async move {
             if r.name != "drama_opening_revision" {
                 return self.creator.complete(r).await;
@@ -177,7 +190,10 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
         .opening_review_enabled = true;
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
+        FakeWriter::new(vec![Err(InferenceError::InvalidModelOutput(
+            "writer failed".into(),
+        )
+        .into())]),
         FakeCorrector::passing(1),
         config.clone(),
     )

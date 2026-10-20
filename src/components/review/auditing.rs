@@ -5,8 +5,10 @@ use super::{
     protocol::checked_audit,
     requirements::{Finding, RepairRequirements, merge_findings},
 };
+use crate::config::Error as ConfigError;
+use crate::domain::Error as DomainError;
 use crate::{
-    Error, Result,
+    Result,
     components::review::{
         client::{AuditTask, CorrectorClient, CorrectorOutput},
         inputs::{audit_input, corrector_candidate_input, corrector_shared_input},
@@ -45,14 +47,14 @@ impl Assessment {
     }
     pub(crate) fn elapsed_minutes(&self) -> Result<u32> {
         match self.evidence {
-            Evidence::Continuity { elapsed_minutes } => elapsed_minutes.ok_or_else(|| {
-                Error::InvalidModelOutput(
+            Evidence::Continuity { elapsed_minutes } => Ok(elapsed_minutes.ok_or_else(|| {
+                DomainError::InvalidModelOutput(
                     "continuity_reality audit did not return elapsed_minutes".into(),
                 )
-            }),
-            _ => Err(Error::InvalidModelOutput(
-                "missing continuity assessment".into(),
-            )),
+            })?),
+            _ => {
+                Err(DomainError::InvalidModelOutput("missing continuity assessment".into()).into())
+            }
         }
     }
 }
@@ -165,7 +167,7 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         let mut notes = Vec::new();
         let voice = if let Some(voice) = &candidate.voice {
             let assessment = voice_assessment.ok_or_else(|| {
-                Error::InvalidModelOutput("missing voice recognition result".into())
+                DomainError::InvalidModelOutput("missing voice recognition result".into())
             })?;
             let decision = voice
                 .window
@@ -223,12 +225,13 @@ impl ReviewReport {
             .filter(|a| matches!(a.evidence, Evidence::Continuity { .. }));
         let elapsed_minutes = continuity
             .next()
-            .ok_or_else(|| Error::InvalidModelOutput("missing continuity assessment".into()))?
+            .ok_or_else(|| DomainError::InvalidModelOutput("missing continuity assessment".into()))?
             .elapsed_minutes()?;
         if continuity.next().is_some() {
-            return Err(Error::InvalidPromptConfig(
+            return Err(ConfigError::InvalidConfiguration(
                 "duplicate continuity assessment".into(),
-            ));
+            )
+            .into());
         }
         merge_findings(&decisions.findings, feedback)?;
         Ok(ReviewReport {

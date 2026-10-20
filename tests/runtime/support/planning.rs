@@ -1,7 +1,7 @@
 use super::clients::{FakeCorrector, FakeWriter, output, prompts};
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::{
-    Result, inference::types::ModelOutput, prompt_config::PromptConfig, repository::Repository,
+    inference::types::ModelOutput, prompt_config::PromptConfig, repository::Repository,
     storage::Storage,
 };
 use std::{
@@ -38,8 +38,13 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
     fn complete<'a>(
         &'a self,
         r: &'a nekos::inference::types::StructuredRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
-    {
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+                + Send
+                + 'a,
+        >,
+    > {
         Box::pin(async move {
             if !r.input.text().contains("protocol_correction")
                 && r.name != "drama_characterizations"
@@ -63,8 +68,8 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
                 foreground.clear();
             }
             let time = if input["current_input"] == "跳时" {
-                let at =
-                    nekos::domain::world::timestamp(input["committed_time"].as_str().unwrap())?;
+                let at = nekos::domain::world::timestamp(input["committed_time"].as_str().unwrap())
+                    .unwrap();
                 (at + Duration::hours(2)).format(&Rfc3339).unwrap()
             } else {
                 input["committed_time"].as_str().unwrap().into()
@@ -206,8 +211,13 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
     fn complete<'a>(
         &'a self,
         r: &'a nekos::inference::types::StructuredRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
-    {
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+                + Send
+                + 'a,
+        >,
+    > {
         Box::pin(async move {
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
             self.calls.lock().unwrap().push(input.clone());

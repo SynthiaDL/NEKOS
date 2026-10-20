@@ -54,7 +54,10 @@ impl StartupConfig {
             _ => true,
         }
     }
-    pub fn validate_prompts(&self, p: &crate::prompt_config::PromptConfig) -> crate::Result<()> {
+    pub fn validate_prompts(
+        &self,
+        p: &crate::prompt_config::PromptConfig,
+    ) -> crate::config::Result<()> {
         use PlanningTask::{
             Background, Characterizations, Coupling, Events, Interaction, Metrics, Opening,
             OpeningReview, OpeningRevision, Payoff, Persona, Setups,
@@ -74,14 +77,14 @@ impl StartupConfig {
             OpeningRevision,
         ] {
             if self.planning_active(task, p) && !self.planning.contains_key(&task) {
-                return Err(crate::Error::InvalidPromptConfig(format!(
+                return Err(crate::config::Error::InvalidConfiguration(format!(
                     "missing explicit client for {task:?}"
                 )));
             }
         }
         for a in &p.corrector.audits {
             if !self.audits.contains_key(&a.name) {
-                return Err(crate::Error::InvalidPromptConfig(format!(
+                return Err(crate::config::Error::InvalidConfiguration(format!(
                     "missing client for audit {}",
                     a.name
                 )));
@@ -89,7 +92,7 @@ impl StartupConfig {
         }
         for name in self.audits.keys() {
             if !p.corrector.audits.iter().any(|a| &a.name == name) {
-                return Err(crate::Error::InvalidPromptConfig(format!(
+                return Err(crate::config::Error::InvalidConfiguration(format!(
                     "unknown audit client {name}"
                 )));
             }
@@ -114,3 +117,6 @@ impl StartupConfig {
         Ok(())
     }
 }
+
+mod error;
+pub use error::{Error, Result};

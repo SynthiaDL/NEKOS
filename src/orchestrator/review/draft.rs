@@ -3,6 +3,7 @@ use super::{
     AttemptTrace, CorrectorClient, ModelMetrics, Result, ReviewFeedback, ReviewPipeline,
     ReviewTurn, WriterClient, WriterOutput, log_writer_completion,
 };
+use crate::config::Error as ConfigError;
 use crate::{
     components::review::{balance::History, writing::WritingSession},
     domain::narrative::TurnDraft,
@@ -42,7 +43,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             Some(config) => Some(
                 balance_component
                     .ok_or_else(|| {
-                        crate::Error::InvalidPromptConfig("missing Balance client".into())
+                        ConfigError::InvalidConfiguration("missing Balance client".into())
                     })?
                     .balance_history(scope.context, config)
                     .await?,

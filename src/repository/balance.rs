@@ -1,4 +1,5 @@
-use crate::{Result, contracts::persistence::Document, domain::balance::Label};
+use crate::repository::Result;
+use crate::{contracts::persistence::Document, domain::balance::Label};
 use std::collections::BTreeMap;
 impl super::Repository<'_> {
     pub async fn balance_labels(
@@ -25,5 +26,6 @@ impl super::Repository<'_> {
         self.storage
             .cache_documents(&format!("nekos.balance/{version}"), &documents)
             .await
+            .map_err(Into::into)
     }
 }

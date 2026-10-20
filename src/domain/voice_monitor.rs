@@ -1,10 +1,11 @@
 //! Runtime frequency control for Vanilla's technical register, based on committed speech.
+use crate::domain::{Error, Result};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{Error, Result, domain::turns::ContextDraft};
+use crate::domain::turns::ContextDraft;
 
 pub const INPUT_MARKER: &str = "\n\nRuntime 声线识别数据：\n";
 
@@ -32,7 +33,7 @@ impl Config {
             || self.rejection_step <= 0.0
             || self.rejection_step > 1.0
         {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "voice_monitor requires window 1..100 and rejection_step (0,1]".into(),
             ));
         }

@@ -1,6 +1,7 @@
 //! A new business result uses unchanged inference and storage implementations.
+use nekos::storage::Error as StorageError;
 use nekos::{
-    Error, Result,
+    Result,
     contracts::{
         Usage,
         persistence::{Boundary, CommitBatch, CommitReceipt, CommitStore, Document},
@@ -136,6 +137,7 @@ async fn run_new_component(
             vec![Document::encode(MOOD, 1, &result.value)?],
         ))
         .await
+        .map_err(Into::into)
 }
 #[tokio::test]
 async fn arbitrary_component_schema_and_receipt_use_the_same_inference_and_commit_ports() {
@@ -228,7 +230,7 @@ async fn documents_follow_pinned_history_and_forks_including_sparse_updates_and_
     };
     assert!(matches!(
         store.document_at(&invalid, MOOD).await,
-        Err(Error::TurnNotFound(_))
+        Err(StorageError::TurnNotFound(_))
     ));
     store
         .commit_batch(batch(&two, "three", 3, vec![]))
@@ -272,7 +274,7 @@ async fn commit_conflicts_and_partial_write_failures_leave_all_component_documen
         store
             .commit_batch(batch(&initial, "stale", 1, vec![mood("wrong")]))
             .await,
-        Err(Error::ConcurrentTurnConflict)
+        Err(StorageError::ConcurrentTurnConflict)
     ));
     assert!(store.turn("stale").await.is_err());
     let boundary = store.boundary(&session.id).await.unwrap();
@@ -304,7 +306,7 @@ async fn commit_conflicts_and_partial_write_failures_leave_all_component_documen
         store
             .commit_batch(batch(&boundary, "old-context", 2, vec![mood("wrong")]))
             .await,
-        Err(Error::ConcurrentTurnConflict)
+        Err(StorageError::ConcurrentTurnConflict)
     ));
 }
 

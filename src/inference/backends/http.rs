@@ -1,6 +1,6 @@
 //! HTTP provider transports. Business roles and their output contracts live above this layer.
+use crate::inference::{Error, Result};
 use crate::{
-    Error, Result,
     contracts::Usage,
     inference::types::{
         CacheFuture, CacheOutput, ExplicitCache, ModelContent, ModelMetrics, ModelOutput,
@@ -685,7 +685,12 @@ fn retryable_model_error(error: &Error, retry_timeouts: bool) -> bool {
     if !retry_timeouts && matches!(error, Error::Http(http_error) if http_error.is_timeout()) {
         return false;
     }
-    error.is_retryable()
+    match error {
+        Error::Http(error) => error.is_timeout() || error.is_connect() || error.is_request(),
+        Error::Api { status, .. } => matches!(status, 408 | 409 | 429) || *status >= 500,
+        Error::InvalidModelOutput(_) | Error::Incomplete(_) => true,
+        _ => false,
+    }
 }
 
 fn openrouter_message(content: &ModelContent) -> Value {
@@ -1069,7 +1074,8 @@ impl StructuredClient for GeminiClient {
     fn complete<'a>(
         &'a self,
         r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    {
         if r.logical_context.is_some() {
             crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
         } else {
@@ -1102,7 +1108,8 @@ impl StructuredClient for OpenAiClient {
     fn complete<'a>(
         &'a self,
         r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    {
         if r.logical_context.is_some() {
             crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
         } else {
@@ -1133,7 +1140,8 @@ impl StructuredClient for OpenRouterClient {
     fn complete<'a>(
         &'a self,
         r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    {
         if r.logical_context.is_some() {
             crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
         } else {
@@ -1168,6 +1176,44 @@ impl ExplicitCache for GeminiClient {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retry_policy_distinguishes_transient_api_failures_from_terminal_responses() {
+        for (status, retry) in [
+            (400, false),
+            (401, false),
+            (403, false),
+            (404, false),
+            (408, true),
+            (409, true),
+            (429, true),
+            (500, true),
+            (503, true),
+        ] {
+            let error = crate::inference::Error::Api {
+                status,
+                message: "provider diagnostic".into(),
+                retry_after: None,
+            };
+            assert_eq!(
+                super::retryable_model_error(&error, false),
+                retry,
+                "{status}"
+            );
+        }
+        for error in [
+            crate::inference::Error::Refusal("refused".into()),
+            crate::inference::Error::OutputLimit("limit".into()),
+            crate::inference::Error::InvalidCallOptions("invalid".into()),
+            crate::inference::Error::Storage(crate::storage::Error::ConcurrentTurnConflict),
+        ] {
+            assert!(!super::retryable_model_error(&error, false));
+        }
+        assert!(super::retryable_model_error(
+            &crate::inference::Error::Incomplete("incomplete".into()),
+            false
+        ));
+    }
+
     #[tokio::test]
     async fn http_deadline_includes_waiting_for_response_and_is_not_retried() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1186,7 +1232,7 @@ mod tests {
             .unwrap_err();
         assert!(error.is_timeout());
         assert!(!super::retryable_model_error(
-            &crate::Error::Http(error),
+            &crate::inference::Error::Http(error),
             false
         ));
         server.join().unwrap();
@@ -1342,8 +1388,8 @@ mod tests {
             }
         };
         let length = chat_completion_text(choice(Some("length"), Some("{}"), None)).unwrap_err();
-        assert!(matches!(length, crate::Error::OutputLimit(_)));
-        assert!(!length.is_retryable());
+        assert!(matches!(length, crate::inference::Error::OutputLimit(_)));
+        assert!(!super::retryable_model_error(&length, false));
         assert!(chat_completion_text(choice(Some("stop"), None, None)).is_err());
         assert!(chat_completion_text(choice(Some("stop"), None, Some("policy refusal"))).is_err());
     }

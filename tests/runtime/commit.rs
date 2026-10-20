@@ -1,6 +1,7 @@
 use super::support::{FakeCorrector, FakeWriter, database, prompts};
 use crate::common::fixture_runtime;
-use nekos::{Error, repository::Repository};
+use nekos::repository::Repository;
+use nekos::storage::Error as StorageError;
 use std::sync::Arc;
 use tokio::sync::Barrier;
 
@@ -148,7 +149,12 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
     );
     assert_ne!(left.is_ok(), right.is_ok());
     let error = left.err().or_else(|| right.err()).unwrap();
-    assert!(matches!(error, Error::ConcurrentTurnConflict));
+    assert!(matches!(
+        error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<StorageError>()),
+        Some(StorageError::ConcurrentTurnConflict)
+    ));
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
 }
 

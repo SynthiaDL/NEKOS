@@ -7,6 +7,7 @@ use crate::components::review::{
     auditing::{Candidate, ReviewReport},
     balance::CandidateLabels,
 };
+use crate::config::Error as ConfigError;
 use futures::{StreamExt, stream::FuturesUnordered};
 pub(super) struct Audited {
     pub(super) report: ReviewReport,
@@ -29,7 +30,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 Some(config) if !candidate.recognition.is_empty() => balance
                     .as_ref()
                     .ok_or_else(|| {
-                        crate::Error::InvalidPromptConfig("missing Balance client".into())
+                        ConfigError::InvalidConfiguration("missing Balance client".into())
                     })?
                     .recognize(
                         &recognizer,
@@ -45,7 +46,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         let voice = async {
             if let Some(check) = &candidate.voice {
                 let client = self.clients.voice.as_deref().ok_or_else(|| {
-                    crate::Error::InvalidPromptConfig("missing Voice client".into())
+                    ConfigError::InvalidConfiguration("missing Voice client".into())
                 })?;
                 crate::components::review::voice::VoiceRecognition {
                     client,
@@ -182,13 +183,13 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     Ok(Assessment::from_output(prompt, &output.value))
                 }
                 Err(error) => {
-                    tracing::error!(attempt_id = scope.attempt_id, audit = %prompt.name, %error, "corrector audit failed");
+                    tracing::error!(attempt_id = scope.attempt_id, audit = %prompt.name, error = %format_args!("{error:#}"), "corrector audit failed");
                     trace
                         .record_stage(
                             &format!("audit_{}_error", prompt.name),
                             self.clients.audits[&prompt.name].backend_name(),
                             self.clients.audits[&prompt.name].model_name(),
-                            &error.to_string(),
+                            &format!("{error:#}"),
                             ModelMetrics::default(),
                         )
                         .await?;

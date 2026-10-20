@@ -1,6 +1,9 @@
 use super::support::{FakeCorrector, FakeWriter, database, prompts};
 use crate::common::fixture_runtime;
-use nekos::{Error, repository::Repository, storage::Storage};
+use nekos::domain::Error as DomainError;
+use nekos::repository::Error as RepositoryError;
+use nekos::storage::Error as StorageError;
+use nekos::{repository::Repository, storage::Storage};
 
 #[tokio::test]
 async fn legacy_global_request_id_constraint_is_migrated() {
@@ -82,7 +85,7 @@ async fn legacy_director_database_is_rejected_without_modification() {
     let Err(error) = Storage::open(&path).await else {
         panic!("legacy database unexpectedly opened");
     };
-    assert!(matches!(error, Error::IncompatibleDatabaseSchema(_)));
+    assert!(matches!(error, StorageError::IncompatibleDatabaseSchema(_)));
     assert!(error.to_string().contains("use --database with a new path"));
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
@@ -103,7 +106,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     .unwrap();
     assert!(matches!(
         Repository::new(&storage).world_state(&session).await,
-        Err(Error::IncompatibleWorldState)
+        Err(RepositoryError::Domain(DomainError::IncompatibleWorldState))
     ));
     let mut legacy = legacy;
     legacy["background"] = serde_json::Value::Null;
@@ -114,6 +117,6 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     .unwrap();
     assert!(matches!(
         Repository::new(&storage).world_state(&session).await,
-        Err(Error::IncompatibleWorldState)
+        Err(RepositoryError::Domain(DomainError::IncompatibleWorldState))
     ));
 }

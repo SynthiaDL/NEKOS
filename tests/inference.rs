@@ -1,5 +1,5 @@
+use nekos::inference::Error as InferenceError;
 use nekos::{
-    Error,
     contracts::Usage,
     inference::{
         Authority, Backend, BackendFuture, BackendResponse, ContextKind, LogicalContext, Runtime,
@@ -19,6 +19,8 @@ struct Calls {
     closed: Mutex<Vec<String>>,
     active: AtomicUsize,
     max_active: AtomicUsize,
+    entered: tokio::sync::Notify,
+    closed_event: tokio::sync::Notify,
 }
 struct Fake {
     kind: &'static str,
@@ -54,6 +56,7 @@ impl Backend for Fake {
                 h.map(str::to_owned),
                 c.fingerprint(),
             ));
+            self.calls.entered.notify_one();
             if self.delay {
                 let n = self.calls.active.fetch_add(1, Ordering::SeqCst) + 1;
                 self.calls.max_active.fetch_max(n, Ordering::SeqCst);
@@ -64,7 +67,7 @@ impl Backend for Fake {
                 std::future::pending::<()>().await;
             }
             if c.input.text() == "fail" {
-                return Err(Error::InvalidModelOutput("fixture failure".into()));
+                return Err(InferenceError::InvalidModelOutput("fixture failure".into()));
             }
             let value = if c.input.text() == "bad-schema" {
                 json!({"wrong":1})
@@ -97,6 +100,7 @@ impl Backend for Fake {
     fn close<'a>(&'a self, h: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async move {
             self.calls.closed.lock().unwrap().push(h.into());
+            self.calls.closed_event.notify_one();
             Ok(())
         })
     }
@@ -243,17 +247,29 @@ async fn cancelled_call_discards_durable_handle_and_rebuilds() {
     let (rt, calls) = runtime("codex-app-server", Some(store.clone()));
     let mut c = context("one", "audit", "a");
     c.input = "cancel".into();
-    assert!(
-        tokio::time::timeout(
-            std::time::Duration::from_millis(30),
-            rt.execute(&request(), &c)
-        )
+    // Cancel only after the backend has persisted its handle and accepted the call.
+    // A wall-clock deadline can expire during SQLite setup on a busy test runner.
+    {
+        let request = request();
+        let execution = rt.execute(&request, &c);
+        tokio::pin!(execution);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::select! {
+                result = &mut execution => panic!("cancel fixture unexpectedly completed: {result:?}"),
+                () = calls.entered.notified() => {}
+            }
+        })
         .await
-        .is_err()
-    );
+        .expect("backend did not accept cancellation fixture");
+    }
     c.input = "rebuild".into();
     rt.execute(&request(), &c).await.unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        calls.closed_event.notified(),
+    )
+    .await
+    .expect("cancelled handle was not closed");
     let rows = store
         .backend_conversations_for_session("one")
         .await
@@ -377,7 +393,7 @@ impl nekos::inference::types::ExplicitCache for CacheBackend {
     ) -> nekos::inference::types::CacheFuture<'a, nekos::inference::types::CacheOutput> {
         Box::pin(async move {
             if self.fail {
-                return Err(Error::Api {
+                return Err(InferenceError::Api {
                     status: 400,
                     message: "cache unavailable".into(),
                     retry_after: None,
@@ -403,7 +419,11 @@ impl nekos::inference::types::ExplicitCache for CacheBackend {
         _n: &'a str,
         _ttl: u64,
     ) -> nekos::inference::types::CacheFuture<'a, nekos::inference::types::CacheOutput> {
-        Box::pin(async { Err(Error::InvalidModelOutput("unexpected renewal".into())) })
+        Box::pin(async {
+            Err(InferenceError::InvalidModelOutput(
+                "unexpected renewal".into(),
+            ))
+        })
     }
     fn count_tokens<'a>(
         &'a self,

@@ -1,8 +1,8 @@
 use crate::inference::types::{StructuredClient, StructuredRequest};
+use crate::inference::{Error, Result};
 use std::pin::Pin;
 // Subscription-backed Claude Code structured inference.
 use crate::{
-    Error, Result,
     contracts::Usage,
     inference::types::{ModelContent, ModelMetrics, ModelOutput},
 };
@@ -159,14 +159,14 @@ impl ClaudeTransport {
         rotation_input_limit: u64,
     ) -> Result<Self> {
         if model.trim().is_empty() || model.starts_with("gpt-") || model.starts_with("gemini-") {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "Claude Code requires an explicitly configured Claude model (for example sonnet)"
                     .into(),
             ));
         }
         validate_effort(&effort)?;
         if rotation_input_limit == 0 {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "Claude rotation input limit must be positive".into(),
             ));
         }
@@ -597,7 +597,8 @@ impl StructuredClient for ClaudeTransport {
     fn complete<'a>(
         &'a self,
         request: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    {
         Box::pin(self.complete_request(request))
     }
 }

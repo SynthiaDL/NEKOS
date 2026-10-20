@@ -1,8 +1,6 @@
 //! Actor-local interpretation candidates; evidence and joint research stay offline.
-use crate::{
-    Error, Result,
-    domain::drama::{Facet, Selection},
-};
+use crate::domain::drama::{Facet, Selection};
+use crate::domain::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -47,7 +45,7 @@ impl Config {
                     .iter()
                     .any(|f| f.id == c.facet_id && f.characters.contains(&c.actor))
             {
-                return Err(Error::InvalidPromptConfig(
+                return Err(Error::InvalidConfiguration(
                     "invalid characterization candidate".into(),
                 ));
             }

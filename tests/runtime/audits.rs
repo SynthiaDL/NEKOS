@@ -2,8 +2,10 @@ use super::support::{
     FakeCorrector, FakeWriter, database, draft, output, prompts, prompts_with_audit_count,
 };
 use crate::common::fixture_runtime;
+use nekos::domain::Error as DomainError;
+use nekos::inference::Error as InferenceError;
 use nekos::{
-    Error, Result,
+    Result,
     components::review::{
         client::{AuditTask, CorrectorClient, CorrectorOutput},
         types::{AuditResult, VerificationResult},
@@ -92,7 +94,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
         .unwrap();
     let corrector = FakeCorrector {
         audits: Arc::new(Mutex::new(VecDeque::from([
-            Err(Error::InvalidModelOutput("audit failed".into())),
+            Err(DomainError::InvalidModelOutput("audit failed".into()).into()),
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
                 requires_revision: false,
@@ -147,7 +149,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     let corrector = FakeCorrector {
         audits: Arc::new(Mutex::new(VecDeque::from([
             pass(),
-            Err(Error::InvalidModelOutput("parallel audit failed".into())),
+            Err(DomainError::InvalidModelOutput("parallel audit failed".into()).into()),
             pass(),
             pass(),
         ]))),
@@ -194,7 +196,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         ) -> Result<CorrectorOutput<AuditResult>> {
             if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                 self.release.notified().await;
-                return Err(Error::RequestTimeout("slow audit".into()));
+                return Err(InferenceError::RequestTimeout("slow audit".into()).into());
             }
             Ok(output(AuditResult {
                 proposal_rejections: Vec::new(),
@@ -209,9 +211,10 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             _: &str,
             _: &LogicalContext,
         ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
-            std::future::ready(Err(Error::InvalidModelOutput(
+            std::future::ready(Err(DomainError::InvalidModelOutput(
                 "unexpected verification".into(),
-            )))
+            )
+            .into()))
         }
     }
     let (_dir, storage) = database().await;
@@ -252,6 +255,8 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
     .unwrap();
     assert!(!task.is_finished());
     release.notify_one();
-    assert!(matches!(task.await.unwrap(), Err(Error::RequestTimeout(_))));
+    assert!(
+        matches!(task.await.unwrap(), Err(ref error) if matches!(error.downcast_ref::<InferenceError>(), Some(InferenceError::RequestTimeout(_))))
+    );
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }

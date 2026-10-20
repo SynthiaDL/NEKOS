@@ -2,8 +2,9 @@ use super::support::{
     FakeCorrector, FakeWriter, database, draft, expression_config, output, prompts,
 };
 use crate::common::fixture_runtime;
+use nekos::domain::Error as DomainError;
 use nekos::{
-    Error, Result,
+    Result,
     components::review::{
         client::{AuditTask, CorrectorClient, CorrectorOutput},
         types::{AuditResult, VerificationResult},
@@ -228,9 +229,9 @@ impl CorrectorClient for ParallelRevisionCorrector {
         if revision {
             self.barrier.wait().await;
             if self.continuity_errors {
-                return Err(Error::InvalidModelOutput(
-                    "continuity transport failed".into(),
-                ));
+                return Err(
+                    DomainError::InvalidModelOutput("continuity transport failed".into()).into(),
+                );
             }
         }
         Ok(output(AuditResult {

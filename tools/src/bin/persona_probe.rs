@@ -1,5 +1,7 @@
 //! Export/review a production persona request against a small storage-free replay fixture.
 use clap::Parser;
+use nekos::config::Error as ConfigError;
+use nekos::domain::Error as DomainError;
 use nekos::{
     Result,
     components::planning::{BackgroundPlanner, PlanningTask, RecognitionResult},
@@ -44,7 +46,7 @@ fn main() -> Result<()> {
         .recognition_tasks(&instructions)?
         .into_iter()
         .find(|r| r.task == PlanningTask::Persona)
-        .ok_or_else(|| nekos::Error::InvalidModelOutput("persona task is unavailable".into()))?
+        .ok_or_else(|| DomainError::InvalidModelOutput("persona task is unavailable".into()))?
         .request;
     std::fs::create_dir_all(&args.output_dir)?;
     std::fs::write(
@@ -60,7 +62,7 @@ fn main() -> Result<()> {
         let result: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
         let value = &result["value"];
         jsonschema::validate(&request.schema, value)
-            .map_err(|e| nekos::Error::InvalidModelOutput(e.to_string()))?;
+            .map_err(|e| DomainError::InvalidModelOutput(e.to_string()))?;
         let semantic = RecognitionResult::decode(PlanningTask::Persona, value.clone())
             .and_then(|result| p.validate_recognition(&result, &bg));
         std::fs::write(
@@ -85,9 +87,9 @@ fn prepare(
 )> {
     let drama = cfg
         .drama_designer
-        .ok_or_else(|| nekos::Error::InvalidPromptConfig("drama configuration required".into()))?;
+        .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?;
     let planner = cfg.planner.as_ref().ok_or_else(|| {
-        nekos::Error::InvalidPromptConfig("planner configuration required".into())
+        ConfigError::InvalidConfiguration("planner configuration required".into())
     })?;
     let chars = planner.characters.clone();
     let time = "2026-01-01T15:00:00Z";

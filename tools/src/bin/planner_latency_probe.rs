@@ -1,5 +1,7 @@
 //! Replay a captured planner component without opening or modifying gameplay storage.
 use clap::{Parser, ValueEnum};
+use nekos::config::Error as ConfigError;
+use nekos::domain::Error as DomainError;
 use nekos::{
     components::planning::{BackgroundPlanner, PlanningTask, RecognitionResult},
     contracts::persistence::{ArchivedTurn, Session},
@@ -84,9 +86,10 @@ async fn main() -> nekos::Result<()> {
     let prompts = runtime.prompts.clone();
     let prompt = prompts.planner.unwrap();
     if args.continuous && args.request_file.is_some() {
-        return Err(nekos::Error::InvalidPromptConfig(
+        return Err(ConfigError::InvalidConfiguration(
             "continuous replay cannot override a frozen request".into(),
-        ));
+        )
+        .into());
     }
     let state = fixture.state.clone();
     let characters = prompt.characters.clone();
@@ -122,7 +125,7 @@ async fn main() -> nekos::Result<()> {
         .into_iter()
         .find(|r| r.task == args.component.task())
         .ok_or_else(|| {
-            nekos::Error::InvalidPromptConfig(format!(
+            ConfigError::InvalidConfiguration(format!(
                 "component {:?} is not applicable at this boundary",
                 args.component
             ))
@@ -136,7 +139,7 @@ async fn main() -> nekos::Result<()> {
         task.request.instructions = frozen["instructions"]
             .as_str()
             .ok_or_else(|| {
-                nekos::Error::InvalidPromptConfig("frozen request missing instructions".into())
+                ConfigError::InvalidConfiguration("frozen request missing instructions".into())
             })?
             .into();
         task.request.developer_instructions = frozen["developer_instructions"]
@@ -157,7 +160,7 @@ async fn main() -> nekos::Result<()> {
         .planning
         .get(&args.component.task())
         .ok_or_else(|| {
-            nekos::Error::InvalidPromptConfig(
+            ConfigError::InvalidConfiguration(
                 "missing selected recognition function configuration".into(),
             )
         })?
@@ -167,9 +170,10 @@ async fn main() -> nekos::Result<()> {
         "antigravity" => nekos::config::BackendConfig::Antigravity,
         "claude-code" => nekos::config::BackendConfig::ClaudeCode,
         _ => {
-            return Err(nekos::Error::InvalidPromptConfig(
+            return Err(ConfigError::InvalidConfiguration(
                 "probe backend must be codex, antigravity or claude-code".into(),
-            ));
+            )
+            .into());
         }
     };
     client_config.model = args.model.clone();
@@ -179,7 +183,7 @@ async fn main() -> nekos::Result<()> {
     for index in 1..=args.repeats {
         if args.continuous && index > 1 {
             let last = context.transcript.last().ok_or_else(|| {
-                nekos::Error::InvalidPromptConfig(
+                ConfigError::InvalidConfiguration(
                     "continuous replay requires committed history".into(),
                 )
             })?;
@@ -225,7 +229,7 @@ async fn main() -> nekos::Result<()> {
                         &serde_json::json!({"run":index,"backend":args.backend,"model":args.model,"effort":args.effort,"wall_ms":started.elapsed().as_millis(),"error":error.to_string()}),
                     )?,
                 )?;
-                return Err(error);
+                return Err(error.into());
             }
         };
         let wall_ms = started.elapsed().as_millis();
@@ -237,7 +241,7 @@ async fn main() -> nekos::Result<()> {
             RecognitionResult::decode(task.task, result.value.clone())
                 .and_then(|value| planner.validate_recognition(&value, &fixture.background))
         } else {
-            Err(nekos::Error::InvalidModelOutput("schema failed".into()))
+            Err(DomainError::InvalidModelOutput("schema failed".into()).into())
         };
         let artifact = serde_json::json!({"run":index,"model":args.model,"effort":args.effort,"wall_ms":wall_ms,
             "duration_ms":result.metrics.duration_ms,"usage":result.usage,"input_bytes":task.request.input.text().len(),"continuous":args.continuous,"logical_context_fingerprint":task.request.logical_context.as_ref().unwrap().fingerprint(),

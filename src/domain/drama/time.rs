@@ -1,8 +1,6 @@
 //! Activity lengths as log-uniform distributions over a recognized plausible range.
-use crate::{
-    Error, Result,
-    domain::drama::topology::{Estimate, Span},
-};
+use crate::domain::drama::topology::{Estimate, Span};
+use crate::domain::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -61,7 +59,7 @@ impl ActivityTimeConfig {
                 .iter()
                 .any(|s| self.shortest_minutes[s] >= self.longest_minutes[s])
         {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "activity_time needs a floor of at most 1000 and, for every span, positive minutes increasing with the span and shorter as the shortest end than as the longest".into(),
             ));
         }

@@ -1,10 +1,8 @@
 //! Shared mechanics for streaming CLI inference; wire protocols stay with each backend.
-use crate::{
-    Error, Result,
-    inference::{
-        SessionEvents,
-        types::{CallOptions, ModelContent},
-    },
+use crate::inference::{Error, Result};
+use crate::inference::{
+    SessionEvents,
+    types::{CallOptions, ModelContent},
 };
 use serde_json::Value;
 use std::{collections::HashMap, fmt::Write as _, path::PathBuf, sync::Arc};

@@ -1,6 +1,6 @@
 //! Explicit remote caches are delivery optimizations over an already selected logical history.
+use crate::inference::{Error, Result};
 use crate::{
-    Error, Result,
     inference::{
         Backend, ContextKind, LogicalContext,
         types::{ModelContent, StructuredRequest, configuration_fingerprint},

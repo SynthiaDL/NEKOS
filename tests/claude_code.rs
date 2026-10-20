@@ -1,3 +1,4 @@
+use nekos::inference::Error as InferenceError;
 use nekos::{
     components::review::client::{AuditTask, ClaudeCodeClient, CorrectorClient},
     repository::Repository,
@@ -131,7 +132,7 @@ async fn structured_components_isolate_processes_and_support_overrides() {
             bad.options = options;
             assert!(matches!(
                 client.complete(&bad).await,
-                Err(nekos::Error::UnsupportedCallOption { .. })
+                Err(InferenceError::UnsupportedCallOption { .. })
             ));
         }
         rows.push(evidence(&capture).remove(0));

@@ -1,7 +1,8 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
 use crate::common::fixture_runtime;
+use nekos::domain::Error as DomainError;
 use nekos::{
-    Error, Result,
+    Result,
     components::review::{
         client::{AuditTask, CorrectorClient, CorrectorOutput},
         types::{AuditResult, VerificationResult},
@@ -312,7 +313,10 @@ impl CorrectorClient for FailingBalanceAudits {
         _: &str,
         _: &LogicalContext,
     ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
-        std::future::ready(Err(Error::InvalidModelOutput("specialist failed".into())))
+        std::future::ready(Err(DomainError::InvalidModelOutput(
+            "specialist failed".into(),
+        )
+        .into()))
     }
     async fn recognize_balance(
         &self,
@@ -366,7 +370,10 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     .unwrap();
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(Error::InvalidModelOutput("draft failed".into()))]),
+        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+            "draft failed".into(),
+        )
+        .into())]),
         BalanceCorrector::default(),
         balance_diagnostic_prompts(),
     )

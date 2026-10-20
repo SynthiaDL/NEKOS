@@ -3,12 +3,12 @@
 mod balance;
 mod sessions;
 mod turns;
-use crate::{Result, contracts::persistence::Document, domain::world::WorldState};
+use crate::{contracts::persistence::Document, domain::world::WorldState};
 pub const WORLD: &str = "nekos.world";
 pub const NARRATIVE: &str = "nekos.narrative";
 pub const WRITER_RESPONSE: &str = "nekos.response.writer";
 fn world_document(state: &WorldState) -> Result<Document> {
-    Document::encode(WORLD, state.version, state)
+    Ok(Document::encode(WORLD, state.version, state)?)
 }
 
 #[derive(Clone, Copy)]
@@ -20,3 +20,6 @@ impl<'a> Repository<'a> {
         Self { storage }
     }
 }
+
+mod error;
+pub use error::{Error, Result};

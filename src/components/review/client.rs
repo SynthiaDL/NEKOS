@@ -1,4 +1,5 @@
 //! Business role adapters. Provider transports never select a role's schema or context.
+use crate::domain::Error as DomainError;
 use crate::{
     Result,
     components::review::types::{
@@ -55,9 +56,10 @@ pub trait CorrectorClient: Send + Sync {
         _context: &crate::inference::LogicalContext,
     ) -> impl Future<Output = Result<CorrectorOutput<crate::domain::voice_monitor::Assessment>>> + Send
     {
-        std::future::ready(Err(crate::Error::InvalidModelOutput(
+        std::future::ready(Err(DomainError::InvalidModelOutput(
             "client does not implement voice recognition".into(),
-        )))
+        )
+        .into()))
     }
     fn recognize_balance(
         &self,
@@ -66,9 +68,10 @@ pub trait CorrectorClient: Send + Sync {
         _context: &crate::inference::LogicalContext,
     ) -> impl Future<Output = Result<CorrectorOutput<crate::domain::balance::Recognition>>> + Send
     {
-        std::future::ready(Err(crate::Error::InvalidModelOutput(
+        std::future::ready(Err(DomainError::InvalidModelOutput(
             "client does not implement balance recognition".into(),
-        )))
+        )
+        .into()))
     }
     fn audit_task(
         &self,

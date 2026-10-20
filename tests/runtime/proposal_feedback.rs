@@ -3,8 +3,9 @@ use super::support::{
     output, warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
+use nekos::domain::Error as DomainError;
 use nekos::{
-    Error, Result,
+    Result,
     components::review::{
         client::{AuditTask, CorrectorClient, CorrectorOutput},
         types::{AuditResult, VerificationResult},
@@ -139,8 +140,13 @@ impl nekos::inference::types::StructuredClient for SupplyCreator {
     fn complete<'a>(
         &'a self,
         r: &'a nekos::inference::types::StructuredRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
-    {
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+                + Send
+                + 'a,
+        >,
+    > {
         Box::pin(async move {
             let mut result = self.0.complete(r).await?;
             if let Some(items) = result.value["candidates"].as_array_mut() {
@@ -302,7 +308,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
         };
         let writer = FakeWriter::new(vec![
             Ok(draft(1, "时雨：哥哥已经接单。")),
-            Err(Error::InvalidModelOutput("revision failed".into())),
+            Err(DomainError::InvalidModelOutput("revision failed".into()).into()),
         ]);
         let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
             .unwrap()

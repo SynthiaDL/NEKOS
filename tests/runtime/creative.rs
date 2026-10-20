@@ -3,7 +3,9 @@ use super::support::{
     event_prompts, warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::{Error, repository::Repository};
+use nekos::domain::Error as DomainError;
+use nekos::inference::Error as InferenceError;
+use nekos::repository::Repository;
 use std::sync::Arc;
 use tokio::sync::Barrier;
 
@@ -31,7 +33,10 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .unwrap();
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
+        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+            "writer failed".into(),
+        )
+        .into())]),
         FakeCorrector::passing(1),
         config.clone(),
     )
@@ -172,7 +177,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
     }));
     assert!(matches!(
         runtime.run_turn(&session.id, "", Some("timeout")).await,
-        Err(Error::RequestTimeout(_))
+        Err(ref error) if matches!(error.downcast_ref::<InferenceError>(), Some(InferenceError::RequestTimeout(_)))
     ));
     assert_eq!(
         Repository::new(&storage)

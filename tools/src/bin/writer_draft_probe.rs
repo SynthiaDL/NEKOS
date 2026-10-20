@@ -7,6 +7,7 @@
 //! No gameplay database is opened; calls use the experiment's own backend-session database.
 use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
+use nekos::domain::Error as DomainError;
 use nekos::{
     components::review::{
         client::WriterClient,
@@ -195,7 +196,7 @@ async fn main() -> nekos::Result<()> {
                 history.push(ModelContent::user_text(draft_input));
                 let response: ModelContent =
                     serde_json::from_value(record.get("context").cloned().ok_or_else(|| {
-                        nekos::Error::InvalidModelOutput(
+                        DomainError::InvalidModelOutput(
                             "revision artifact must contain the original model context".into(),
                         )
                     })?)?;

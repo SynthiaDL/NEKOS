@@ -3,10 +3,8 @@ use super::{
     Storage,
     documents::{validate_documents, write_documents},
 };
-use crate::{
-    Error, Result,
-    contracts::persistence::{ArchivedTurn, CommitBatch, CommitReceipt, CommitStore},
-};
+use crate::contracts::persistence::{ArchivedTurn, CommitBatch, CommitReceipt, CommitStore};
+use crate::storage::{Error, Result};
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 
 impl Storage {
@@ -69,6 +67,7 @@ pub(super) fn turn_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArchivedT
     })
 }
 impl CommitStore for Storage {
+    type Error = Error;
     async fn document_at(
         &self,
         boundary: &crate::contracts::persistence::Boundary,

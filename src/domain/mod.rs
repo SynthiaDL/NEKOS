@@ -12,3 +12,6 @@ pub mod voice_monitor;
 pub mod world;
 
 pub mod planning;
+
+mod error;
+pub use error::{Error, Result};

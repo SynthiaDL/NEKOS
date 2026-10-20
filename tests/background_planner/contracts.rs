@@ -1,4 +1,5 @@
 use super::support::{planner, planner_with_drama};
+use nekos::config::Error as ConfigError;
 use nekos::{
     domain::background::{BackgroundOutput, BackgroundUpdate},
     prompt_config::PromptConfig,
@@ -79,16 +80,16 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
 fn obsolete_configuration_versions_and_fields_are_rejected() {
     let source = std::fs::read_to_string("prompts.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in 5..16 {
+    for version in 5..17 {
         let path = dir.path().join("prompts.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 16", &format!("version = {version}"), 1),
+            source.replacen("version = 17", &format!("version = {version}"), 1),
         )
         .unwrap();
         assert!(matches!(
             PromptConfig::load(&path),
-            Err(nekos::Error::InvalidPromptConfig(_))
+            Err(ConfigError::InvalidConfiguration(_))
         ));
     }
     let path = dir.path().join("prompts.toml");

@@ -1,9 +1,9 @@
 use crate::inference::types::{StructuredClient, StructuredRequest};
+use crate::inference::{Error, Result};
 use std::pin::Pin;
 // Subscription-backed, headless Antigravity inference. `finish` is the only
 // enabled tool: it carries the JSON result, without workspace operations.
 use crate::{
-    Error, Result,
     contracts::Usage,
     inference::types::{ModelContent, ModelMetrics, ModelOutput},
 };
@@ -129,12 +129,12 @@ fn parse_usage(v: &Value) -> Usage {
 impl AntigravityTransport {
     pub fn new(binary: String, model: String, effort: String) -> Result<Self> {
         if model.trim().is_empty() {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "Antigravity requires an explicit model slug (agy models)".into(),
             ));
         }
         if !matches!(effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max") {
-            return Err(Error::InvalidPromptConfig(format!(
+            return Err(Error::InvalidConfiguration(format!(
                 "unsupported Antigravity effort {effort:?}; use low, medium, high, xhigh, or max"
             )));
         }
@@ -605,7 +605,8 @@ impl StructuredClient for AntigravityTransport {
     fn complete<'a>(
         &'a self,
         r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    {
         Box::pin(self.complete_request(r))
     }
 }

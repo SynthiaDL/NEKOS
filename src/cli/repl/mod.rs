@@ -1,4 +1,7 @@
+use nekos::domain::Error as DomainError;
+use nekos::repository::Error as RepositoryError;
 use nekos::repository::Repository;
+use nekos::storage::Error as StorageError;
 use std::{
     collections::HashSet,
     io::{self, IsTerminal, Write},
@@ -6,7 +9,7 @@ use std::{
 };
 
 use nekos::{
-    Error, Result,
+    Result,
     components::review::{
         client::{CorrectorClient, WriterClient},
         types::{AuditResult, VerificationResult},
@@ -150,7 +153,7 @@ pub async fn run<W: WriterClient, C: CorrectorClient>(
             Ok(ReplAction::Continue) => {}
             Ok(ReplAction::Quit) => break,
             Err(error) => {
-                eprintln!("command failed: {error}");
+                eprintln!("command failed: {error:#}");
                 eprintln!("Please correct the input and try again.");
             }
         }
@@ -240,7 +243,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                     .map(|t| usize::try_from(t.turn.turn_sequence))
                     .transpose()
                     .map_err(|_| {
-                        Error::InvalidStoredDocument(
+                        StorageError::InvalidStoredDocument(
                             "turn sequence exceeds platform index range".into(),
                         )
                     })?
@@ -258,13 +261,17 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             Command::CanonLoad(path) => self.load_canon(&path).await?,
             Command::CanonSet(canon) => self.set_canon(&canon).await?,
             Command::Turn(input) => self.run_turn(&input).await?,
-            Command::Invalid(input) => return Err(Error::InvalidCommand(input)),
+            Command::Invalid(input) => {
+                return Err(crate::cli::error::Error::InvalidCommand(input).into());
+            }
         }
         Ok(ReplAction::Continue)
     }
 
     fn current_session_id(&self) -> Result<&str> {
-        self.current.as_deref().ok_or(Error::NoCurrentSession)
+        self.current
+            .as_deref()
+            .ok_or(crate::cli::error::Error::NoCurrentSession.into())
     }
 
     async fn create_session(&mut self, scene_id: Option<&str>) -> Result<()> {
@@ -309,7 +316,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             .await
         {
             Ok(session) => session,
-            Err(Error::SceneNotFound(_)) => {
+            Err(RepositoryError::Storage(StorageError::SceneNotFound(_))) => {
                 let Some((path, scene)) = find_scene_file(Path::new("scenes"), scene_id)? else {
                     eprintln!("command failed: scene not found: {scene_id}");
                     eprintln!("Use :scene list to inspect available files, or :scene load <path>.");
@@ -322,7 +329,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                     .create_session_from_scene(scene_id, self.configured_player_character)
                     .await?
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.into()),
         };
         let current_time = self
             .runtime
@@ -641,7 +648,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
                 }
                 println!("\n[turn {} · {}]", turn.turn_id, turn.end_time);
             }
-            Err(error) => eprintln!("turn failed (nothing committed): {error}"),
+            Err(error) => eprintln!("turn failed (nothing committed): {error:#}"),
         }
         Ok(())
     }
@@ -651,6 +658,7 @@ impl<W: WriterClient, C: CorrectorClient> Repl<'_, W, C> {
             .repository()
             .load_context(self.current_session_id()?)
             .await
+            .map_err(Into::into)
     }
 }
 
@@ -709,9 +717,9 @@ fn find_scene_file(directory: &Path, scene_id: &str) -> Result<Option<(PathBuf, 
 }
 
 fn now_world_time() -> Result<String> {
-    OffsetDateTime::now_utc()
+    Ok(OffsetDateTime::now_utc()
         .format(&Rfc3339)
-        .map_err(|error| Error::InvalidWorldTime(error.to_string()))
+        .map_err(|error| DomainError::InvalidWorldTime(error.to_string()))?)
 }
 
 fn short_id(id: &str) -> &str {

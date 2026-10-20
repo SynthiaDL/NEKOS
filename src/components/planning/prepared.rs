@@ -1,11 +1,14 @@
 //! Preparation reuse and bounded component protocol correction.
 use super::tasks::PlanningRequest;
+use crate::domain::Error as DomainError;
+use crate::inference::Error as InferenceError;
 use crate::{
     Error, Result,
     contracts::Usage,
     inference::types::{ModelMetrics, ModelOutput, StructuredClient, StructuredRequest},
     storage::Storage,
 };
+use anyhow::Context as _;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -44,7 +47,7 @@ fn corrected(
 ) -> Result<StructuredRequest> {
     let mut payload: Value = serde_json::from_str(&request.input.text())?;
     payload["protocol_correction"] = serde_json::to_value(ProtocolCorrection {
-        error: error.to_string(),
+        error: format!("{error:#}"),
         rejected_output: raw.clone(),
         instruction,
     })?;
@@ -73,7 +76,7 @@ impl PreparedCall<'_> {
         let started = std::time::Instant::now();
         let result = self.client.complete(request).await;
         tracing::info!(component = %request.name, elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), succeeded = result.is_ok(), "planner component returned");
-        result
+        result.with_context(|| format!("calling planning component {}", request.name))
     }
     pub(crate) async fn finish<T>(
         &self,
@@ -87,6 +90,7 @@ impl PreparedCall<'_> {
         for round in 0..=2 {
             let decoded = request
                 .validate_output(&raw.value)
+                .map_err(crate::Error::from)
                 .and_then(|()| decode(raw.value.clone()));
             events.push(CallEvent::Output {
                 label: if decoded.is_ok() {
@@ -105,7 +109,7 @@ impl PreparedCall<'_> {
                             .prepared_step(&key, &original, Some(&raw.value))
                             .await?
                             .ok_or_else(|| {
-                                Error::InvalidModelOutput("preparation was not saved".into())
+                                DomainError::InvalidModelOutput("preparation was not saved".into())
                             })?;
                         if winner != raw.value {
                             request.validate_output(&winner)?;
@@ -117,7 +121,7 @@ impl PreparedCall<'_> {
                 Err(error) => {
                     events.push(CallEvent::Validation {
                         label: format!("{}_validation_error", request.name),
-                        error: error.to_string(),
+                        error: format!("{error:#}"),
                     });
                     if round == 2 {
                         return Err(error);
@@ -174,6 +178,7 @@ impl PreparedCall<'_> {
                 });
                 let decoded = request
                     .validate_output(&raw.value)
+                    .map_err(crate::Error::from)
                     .and_then(|()| decode(raw.value.clone()));
                 match decoded {
                     Ok(output) => {
@@ -183,7 +188,9 @@ impl PreparedCall<'_> {
                                 .prepared_step(key, &original, Some(&raw.value))
                                 .await?
                                 .ok_or_else(|| {
-                                    Error::InvalidModelOutput("preparation was not saved".into())
+                                    DomainError::InvalidModelOutput(
+                                        "preparation was not saved".into(),
+                                    )
                                 })?;
                             if value != raw.value {
                                 request.validate_output(&value)?;
@@ -203,7 +210,10 @@ impl PreparedCall<'_> {
         tokio::time::timeout(std::time::Duration::from_secs(timeout_seconds), operation)
             .await
             .map_err(|_| {
-                Error::RequestTimeout(format!("{} exceeded {timeout_seconds}s", request.name))
+                InferenceError::RequestTimeout(format!(
+                    "{} exceeded {timeout_seconds}s",
+                    request.name
+                ))
             })?
     }
 }
@@ -231,7 +241,11 @@ mod tests {
             &'a self,
             _: &'a StructuredRequest,
         ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<ModelOutput<Value>>> + Send + 'a>,
+            Box<
+                dyn std::future::Future<Output = crate::inference::Result<ModelOutput<Value>>>
+                    + Send
+                    + 'a,
+            >,
         > {
             self.calls.fetch_add(1, Ordering::Relaxed);
             Box::pin(std::future::ready(Ok(ModelOutput {
@@ -269,7 +283,7 @@ mod tests {
     fn accepted(raw: Value) -> Result<Accepted> {
         let wire: Output = serde_json::from_value(raw)?;
         if !wire.accepted {
-            return Err(Error::InvalidModelOutput("rejected semantic value".into()));
+            return Err(DomainError::InvalidModelOutput("rejected semantic value".into()).into());
         }
         Ok(Accepted)
     }
@@ -324,7 +338,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             call.finish(&task, raw, &mut vec![], accepted).await,
-            Err(Error::InvalidModelOutput(_))
+            Err(ref error) if matches!(error.downcast_ref::<DomainError>(), Some(DomainError::InvalidModelOutput(_)))
         ));
         assert_eq!(
             storage.prepared_step(&key, "{}", None).await.unwrap(),

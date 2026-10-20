@@ -1,6 +1,6 @@
 use super::{NARRATIVE, WORLD, WRITER_RESPONSE, world_document};
+use crate::repository::{Error, Result};
 use crate::{
-    Error, Result,
     contracts::persistence::{ArchivedTurn, Boundary, CommitBatch, Document, Session},
     domain::{
         narrative::{SuggestedOption, TurnDraft},
@@ -22,13 +22,16 @@ impl super::Repository<'_> {
             .storage
             .document_at(&Boundary::from(session), WORLD)
             .await?
-            .ok_or(Error::IncompatibleWorldState)?;
+            .ok_or(crate::domain::Error::IncompatibleWorldState)?;
         if document.version != 16 {
-            return Err(Error::IncompatibleWorldState);
+            return Err(crate::domain::Error::IncompatibleWorldState.into());
         }
         WorldState::decode(&serde_json::to_string(
-            &document.payload.ok_or(Error::IncompatibleWorldState)?,
+            &document
+                .payload
+                .ok_or(crate::domain::Error::IncompatibleWorldState)?,
         )?)
+        .map_err(Into::into)
     }
     pub async fn commit_turn(&self, pending: PendingTurn) -> Result<CompletedTurn> {
         self.commit_turn_with_documents(pending, vec![]).await

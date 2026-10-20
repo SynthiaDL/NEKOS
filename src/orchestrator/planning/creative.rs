@@ -1,6 +1,7 @@
 //! Schedule creative generation and review; domain components own eligibility and selection.
-use super::{AttemptTrace, BackgroundPlanner, ContextDraft, Error, PlanningPipeline, Result};
+use super::{AttemptTrace, BackgroundPlanner, ContextDraft, PlanningPipeline, Result};
 use crate::components::planning::creative::{CreativePlanning, decode_opening_review};
+use crate::inference::Error as InferenceError;
 impl PlanningPipeline<'_> {
     pub(super) async fn design_creative(
         &self,
@@ -93,7 +94,7 @@ impl PlanningPipeline<'_> {
                 },
             )
             .await
-            .map_err(|_| Error::RequestTimeout("drama_opening_review timed out".into()));
+            .map_err(|_| InferenceError::RequestTimeout("drama_opening_review timed out".into()));
             self.record_events(&task, events, trace).await?;
             if let Some(task) = selected.revision_task(&creative, &result??)? {
                 let mut events = Vec::new();

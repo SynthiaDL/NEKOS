@@ -1,4 +1,5 @@
 //! Independent expression draws. A draw never allocates an appearance or a persona facet.
+use crate::domain::{Error, Result};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -7,8 +8,6 @@ use std::{
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
-use crate::{Error, Result};
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Style {
@@ -54,7 +53,7 @@ pub struct Draw {
 }
 
 fn invalid(message: impl std::fmt::Display) -> Error {
-    Error::InvalidPromptConfig(format!("expression styles: {message}"))
+    Error::InvalidConfiguration(format!("expression styles: {message}"))
 }
 
 fn read_catalog(path: &Path) -> Result<Catalog> {

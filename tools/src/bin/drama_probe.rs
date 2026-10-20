@@ -1,6 +1,8 @@
 //! Isolated designer probe: default is request export, not a paid call.
 use clap::{Parser, ValueEnum};
 use nekos::Result;
+use nekos::config::Error as ConfigError;
+use nekos::inference::Error as InferenceError;
 use std::path::PathBuf;
 #[derive(Clone, Copy, ValueEnum)]
 enum Backend {
@@ -38,7 +40,7 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let config = nekos::prompt_config::PromptConfig::load(&args.config)?
         .drama_designer
-        .ok_or_else(|| nekos::Error::InvalidPromptConfig("drama configuration required".into()))?;
+        .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?;
     let phase = match args.phase {
         Phase::Opening => nekos::components::planning::designer::DesignerPhase::Opening,
         Phase::Setups => nekos::components::planning::designer::DesignerPhase::Setups,
@@ -70,7 +72,7 @@ async fn main() -> Result<()> {
             .planning
             .get(&task)
             .ok_or_else(|| {
-                nekos::Error::InvalidPromptConfig(
+                ConfigError::InvalidConfiguration(
                     "missing selected creative function configuration".into(),
                 )
             })?
@@ -93,7 +95,7 @@ async fn main() -> Result<()> {
             client.complete(&request),
         )
         .await
-        .map_err(|_| nekos::Error::RequestTimeout("isolated drama probe".into()))??;
+        .map_err(|_| InferenceError::RequestTimeout("isolated drama probe".into()))??;
         let result = request.decode::<serde_json::Value>(result)?;
         artifact["validation"] =
             match nekos::components::planning::designer::validate_designer_output(

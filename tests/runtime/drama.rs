@@ -3,9 +3,10 @@ use super::support::{
     warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
+use nekos::domain::Error as DomainError;
 use nekos::{
-    Error, Result, domain::drama::ExitKind, inference::types::ModelOutput,
-    prompt_config::PromptConfig, repository::Repository,
+    domain::drama::ExitKind, inference::types::ModelOutput, prompt_config::PromptConfig,
+    repository::Repository,
 };
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
@@ -31,9 +32,10 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
         .unwrap()
         .intervention
         .cooldown_turns = 2;
+    let failure = DomainError::InvalidModelOutput("writer failed".into());
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
+        FakeWriter::new(vec![Err(failure.into())]),
         FakeCorrector::passing(1),
         config.clone(),
     )
@@ -211,7 +213,10 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     let config = endpoint_prompts();
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
+        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+            "writer failed".into(),
+        )
+        .into())]),
         FakeCorrector::passing(1),
         config.clone(),
     )
@@ -285,8 +290,13 @@ impl nekos::inference::types::StructuredClient for CouplingClient {
     fn complete<'a>(
         &'a self,
         request: &'a nekos::inference::types::StructuredRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>>
-    {
+    ) -> std::pin::Pin<
+        Box<
+            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+                + Send
+                + 'a,
+        >,
+    > {
         Box::pin(async move {
             if request.name == "activity_coupling" {
                 self.barrier.wait().await;
@@ -491,7 +501,10 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     let planner = EndpointClient::default();
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
+        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+            "writer failed".into(),
+        )
+        .into())]),
         FakeCorrector::passing(1),
         config.clone(),
     )

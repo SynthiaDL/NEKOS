@@ -1,6 +1,7 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, expression_config, prompts};
 use crate::common::fixture_runtime;
-use nekos::{Error, repository::Repository};
+use nekos::domain::Error as DomainError;
+use nekos::repository::Repository;
 
 #[tokio::test]
 async fn expression_draw_reaches_writer_without_planner_and_replays_after_failure() {
@@ -12,7 +13,7 @@ async fn expression_draw_reaches_writer_without_planner_and_replays_after_failur
     let mut config = prompts();
     config.writer.expression_styles = Some(expression_config());
     let writer = FakeWriter::new(vec![
-        Err(Error::InvalidModelOutput("writer failed".into())),
+        Err(DomainError::InvalidModelOutput("writer failed".into()).into()),
         Ok(draft(1, "草莓：我想尝尝。")),
     ]);
     let inputs = writer.writes.clone();

@@ -5,6 +5,7 @@ use super::{
     requirements::RevisionState,
     writer_context::WriterContext,
 };
+use crate::domain::Error as DomainError;
 use crate::{
     Result,
     components::review::client::{WriterClient, WriterOutput},
@@ -120,7 +121,7 @@ impl<W: WriterClient> Writing<'_, W> {
                     .collect::<Vec<_>>()
                     .join("\n");
                 if text.is_empty() {
-                    return Err(crate::Error::InvalidModelOutput("cannot transfer a native message without visible text to a different Writer model".into()));
+                    return Err(DomainError::InvalidModelOutput("cannot transfer a native message without visible text to a different Writer model".into()).into());
                 }
                 *message = ModelContent::text(&message.role, text);
             }

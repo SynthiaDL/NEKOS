@@ -1,5 +1,6 @@
 //! Provider-independent structured requests and completion metadata.
-use crate::{Error, Result, contracts::Usage};
+use crate::contracts::Usage;
+use crate::inference::{Error, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -309,7 +310,8 @@ impl StructuredClient for ConfiguredClient {
     fn complete<'a>(
         &'a self,
         request: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    {
         Box::pin(async move {
             let mut request = request.clone();
             request.options.thinking_enabled = request

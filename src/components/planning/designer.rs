@@ -1,6 +1,7 @@
 //! Designer request contracts shared by creative planning and isolated experiments.
+use crate::domain::Error as DomainError;
 use crate::{
-    Error, Result,
+    Result,
     domain::drama::{
         events::{ActualEvent, CreativeState, DesignerConfig, HookProposals, Openings},
         realization::{Realization, Scale},
@@ -130,9 +131,10 @@ pub fn valid_opening_indices(
     count: usize,
 ) -> Result<Vec<usize>> {
     if !result.candidates.is_empty() && result.candidates.len() != count {
-        return Err(Error::InvalidModelOutput(
+        return Err(DomainError::InvalidModelOutput(
             "return configured candidate count or an empty list".into(),
-        ));
+        )
+        .into());
     }
     let mut beginnings = BTreeSet::new();
     Ok(result
@@ -166,7 +168,7 @@ pub fn validate_designer_output(
         candidate_count: usize,
     }
     jsonschema::validate(&request.schema, &raw)
-        .map_err(|e| Error::InvalidModelOutput(e.to_string()))?;
+        .map_err(|e| DomainError::InvalidModelOutput(e.to_string()))?;
     let payload: Value = serde_json::from_str(&request.input.text())?;
     let count: Count = serde_json::from_value(payload.clone())?;
     match phase {

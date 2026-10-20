@@ -1,5 +1,14 @@
 //! Commit metadata and versioned documents. Business payloads are opaque to storage.
-use crate::{Error, Result, contracts::Usage};
+use crate::contracts::Usage;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DocumentError {
+    #[error("invalid stored document: {0}")]
+    InvalidStoredDocument(String),
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+}
+type Result<T> = std::result::Result<T, DocumentError>;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::future::Future;
@@ -91,15 +100,14 @@ impl Document {
     }
     pub fn decode<T: serde::de::DeserializeOwned>(&self, version: u32) -> Result<T> {
         if self.version != version {
-            return Err(Error::InvalidStoredDocument(format!(
+            return Err(DocumentError::InvalidStoredDocument(format!(
                 "{}: unsupported version {} (expected {version})",
                 self.kind, self.version
             )));
         }
-        let value = self
-            .payload
-            .clone()
-            .ok_or_else(|| Error::InvalidStoredDocument(format!("{} is deleted", self.kind)))?;
+        let value = self.payload.clone().ok_or_else(|| {
+            DocumentError::InvalidStoredDocument(format!("{} is deleted", self.kind))
+        })?;
         Ok(serde_json::from_value(value)?)
     }
     pub fn deleted(kind: impl Into<String>) -> Self {
@@ -111,7 +119,7 @@ impl Document {
     }
     pub fn validate(&self) -> Result<()> {
         if self.kind.trim().is_empty() || self.version == 0 {
-            return Err(Error::InvalidStoredDocument(
+            return Err(DocumentError::InvalidStoredDocument(
                 "document kind and version must be nonempty".into(),
             ));
         }
@@ -139,15 +147,16 @@ pub struct CommitReceipt {
 
 /// Small port used by workflows and new business components; no business result types.
 pub trait CommitStore: Send + Sync {
+    type Error: std::error::Error + Send + Sync + 'static;
     fn document_at(
         &self,
         boundary: &Boundary,
         kind: &str,
-    ) -> impl Future<Output = Result<Option<Document>>> + Send;
+    ) -> impl Future<Output = std::result::Result<Option<Document>, Self::Error>> + Send;
     fn commit_batch(
         &self,
         batch: CommitBatch,
-    ) -> impl Future<Output = Result<CommitReceipt>> + Send;
+    ) -> impl Future<Output = std::result::Result<CommitReceipt, Self::Error>> + Send;
 }
 
 #[derive(Debug, Clone)]

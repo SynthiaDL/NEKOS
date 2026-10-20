@@ -1,8 +1,6 @@
 //! Actual events and provisional setups are not creative-direction slots or world facts.
-use crate::{
-    Error, Result,
-    domain::{drama::pick, world::timestamp},
-};
+use crate::domain::{Error, Result};
+use crate::domain::{drama::pick, world::timestamp};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

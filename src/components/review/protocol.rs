@@ -52,11 +52,11 @@ macro_rules! checked_feedback {
                     }
                     Err(error) => return Err(error),
                 };
-                if round == 2 { return Err(error); }
-                tracing::warn!(%error, %rejected, round, "corrector proposal feedback protocol correction");
+                if round == 2 { return Err(error.into()); }
+                tracing::warn!(error = %format_args!("{error:#}"), %rejected, round, "corrector proposal feedback protocol correction");
                 repair.input = CallInput::Parts(vec![
                     InputPart::text(context.input.text()),
-                    InputPart::text(format!("\nprotocol_correction: {}", serde_json::json!({"error":error.to_string(),"rejected_output":rejected}))),
+                    InputPart::text(format!("\nprotocol_correction: {}", serde_json::json!({"error":format!("{error:#}"),"rejected_output":rejected}))),
                 ]);
             }
             unreachable!()

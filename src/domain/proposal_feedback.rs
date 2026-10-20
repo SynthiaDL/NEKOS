@@ -1,8 +1,6 @@
 //! Proposal review feedback is planning metadata, never a rollback of world facts.
-use crate::{
-    Error, Result,
-    domain::drama::{InterventionState, events::HookStatus},
-};
+use crate::domain::drama::{InterventionState, events::HookStatus};
+use crate::domain::{Error, Result};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

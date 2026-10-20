@@ -1,7 +1,7 @@
 //! Committed v16 state. Older sessions are preserved but require a new session to run.
+use crate::domain::{Error, Result};
 mod migrate;
 
-use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 pub fn timestamp(value: &str) -> Result<OffsetDateTime> {

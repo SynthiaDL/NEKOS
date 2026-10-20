@@ -223,7 +223,7 @@ mod tests {
         world["version"] = json!(15);
         assert!(matches!(
             WorldState::decode(&world.to_string()),
-            Err(crate::Error::IncompatibleWorldState)
+            Err(crate::domain::Error::IncompatibleWorldState)
         ));
         world["version"] = json!(16);
         world["drama"]["topology"]["turns"] = json!([{"turn":1,"structures":[{

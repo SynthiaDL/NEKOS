@@ -1,7 +1,7 @@
 //! Function-owned prompt loading; every source is explicitly declared by that function.
 use crate::{
-    Error, Result,
     components::{planning::PlanningTask, review::client::AuditTask},
+    config::{Error, Result},
 };
 use serde::Deserialize;
 use std::{
@@ -75,9 +75,9 @@ impl CorrectorPrompt {
             .filter(|p| p.task == AuditTask::Continuity);
         let task = tasks
             .next()
-            .ok_or_else(|| Error::InvalidPromptConfig("missing continuity audit task".into()))?;
+            .ok_or_else(|| Error::InvalidConfiguration("missing continuity audit task".into()))?;
         if tasks.next().is_some() {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "duplicate continuity audit task".into(),
             ));
         }
@@ -172,13 +172,14 @@ struct RawDrama {
     cast_weights: [u32; 3],
 }
 fn read(base: &Path, path: &Path) -> Result<String> {
-    std::fs::read_to_string(base.join(path)).map_err(|e| {
-        Error::InvalidPromptConfig(format!("cannot read {}: {e}", base.join(path).display()))
+    std::fs::read_to_string(base.join(path)).map_err(|source| Error::ReadFile {
+        path: base.join(path),
+        source,
     })
 }
 fn instructions(base: &Path, paths: &[PathBuf]) -> Result<String> {
     if paths.is_empty() {
-        return Err(Error::InvalidPromptConfig(
+        return Err(Error::InvalidConfiguration(
             "instructions_files must not be empty".into(),
         ));
     }
@@ -226,14 +227,17 @@ fn audit(base: &Path, r: RawAudit) -> Result<AuditPrompt> {
 impl PromptConfig {
     pub fn load(path: &Path) -> Result<Self> {
         Self::parse(
-            &std::fs::read_to_string(path)?,
+            &std::fs::read_to_string(path).map_err(|source| Error::ReadFile {
+                path: path.into(),
+                source,
+            })?,
             path.parent().unwrap_or_else(|| Path::new(".")),
         )
     }
     pub fn parse(source: &str, base: &Path) -> Result<Self> {
         let r: RawPromptConfig = toml::from_str(source)?;
         if r.version != 17 {
-            return Err(Error::InvalidPromptConfig(format!(
+            return Err(Error::InvalidConfiguration(format!(
                 "unsupported prompt config version {}; only v17 is supported",
                 r.version
             )));
@@ -244,7 +248,7 @@ impl PromptConfig {
                 || unique.len() != r.planner.characters.len()
                 || unique.iter().any(|c| c.trim().is_empty())
             {
-                return Err(Error::InvalidPromptConfig(
+                return Err(Error::InvalidConfiguration(
                     "planner.characters requires unique nonempty names".into(),
                 ));
             }
@@ -258,7 +262,7 @@ impl PromptConfig {
                 PlanningTask::Characterizations,
             ] {
                 let files = r.planner.instructions_files.get(&task).ok_or_else(|| {
-                    Error::InvalidPromptConfig(format!("missing instructions for {task:?}"))
+                    Error::InvalidConfiguration(format!("missing instructions for {task:?}"))
                 })?;
                 loaded.insert(task, instructions(base, files)?);
             }
@@ -273,7 +277,7 @@ impl PromptConfig {
         if let Some(p) = &planner {
             config.validate(&p.characters)?;
         } else if config.enabled {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "enabled drama requires planner".into(),
             ));
         }
@@ -321,7 +325,7 @@ impl PromptConfig {
     }
     pub fn validate(&self) -> Result<()> {
         if self.workflow.max_revision_rounds == 0 || self.workflow.max_revision_rounds > 10 {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "max_revision_rounds must be in 1..10".into(),
             ));
         }
@@ -338,7 +342,7 @@ impl PromptConfig {
                 || a.question.trim().is_empty()
                 || (!a.full_context && a.history_window == 0)
             {
-                return Err(Error::InvalidPromptConfig(
+                return Err(Error::InvalidConfiguration(
                     "audit requires instructions, question, name and positive history_window"
                         .into(),
                 ));
@@ -346,11 +350,11 @@ impl PromptConfig {
         }
         for a in &self.corrector.audits {
             if !names.insert(&a.name) {
-                return Err(Error::InvalidPromptConfig("duplicate audit name".into()));
+                return Err(Error::InvalidConfiguration("duplicate audit name".into()));
             }
         }
         if self.corrector.revision_continuity.task != AuditTask::Continuity {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "revision continuity must declare continuity task".into(),
             ));
         }
@@ -359,7 +363,7 @@ impl PromptConfig {
         }
         for w in [&self.writer, &self.revision] {
             if w.instructions.trim().is_empty() {
-                return Err(Error::InvalidPromptConfig(
+                return Err(Error::InvalidConfiguration(
                     "writer instructions must not be empty".into(),
                 ));
             }
@@ -374,7 +378,7 @@ impl PromptConfig {
             || (!self.corrector.verification_full_context
                 && self.corrector.verification_window == 0)
         {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "review functions require instructions and positive windows".into(),
             ));
         }
@@ -460,7 +464,7 @@ impl HistoryWindow {
         match self {
             Self::Mode(s) if s == "full" => Ok((true, 0)),
             Self::Recent(n) if *n > 0 && *n <= 1000 => Ok((false, *n)),
-            _ => Err(Error::InvalidPromptConfig(
+            _ => Err(Error::InvalidConfiguration(
                 "history_window must be full or a number in 1..1000".into(),
             )),
         }

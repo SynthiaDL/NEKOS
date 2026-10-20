@@ -1,6 +1,7 @@
 //! Task semantics are independent of diagnostic names and inference lanes.
+use crate::domain::Error as DomainError;
 use crate::{
-    Error, Result,
+    Result,
     domain::turns::ContextDraft,
     inference::{Authority, LogicalContext, types::StructuredRequest},
 };
@@ -44,10 +45,11 @@ impl PlanningRequest {
                     .any(|entry| entry.turn.turn_sequence == *turn)
             })
         {
-            return Err(Error::InvalidModelOutput(
+            return Err(DomainError::InvalidModelOutput(
                 "planning history selection must contain unique committed turns from this boundary"
                     .into(),
-            ));
+            )
+            .into());
         }
         let authority = Authority {
             session_id: context.session.id.clone(),
@@ -133,9 +135,10 @@ impl RecognitionResult {
             }
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
             _ => {
-                return Err(Error::InvalidModelOutput(
+                return Err(DomainError::InvalidModelOutput(
                     "task is not a recognition component".into(),
-                ));
+                )
+                .into());
             }
         })
     }

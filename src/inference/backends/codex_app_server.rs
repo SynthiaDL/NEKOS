@@ -1,4 +1,5 @@
 use crate::inference::types::{StructuredClient, StructuredRequest};
+use crate::inference::{Error, Result};
 use std::{
     future::Future,
     path::PathBuf,
@@ -20,7 +21,6 @@ use tokio::{
 };
 
 use crate::{
-    Error, Result,
     contracts::Usage,
     inference::types::{ModelMetrics, ModelOutput},
 };
@@ -324,7 +324,7 @@ impl CodexTransport {
     }
     pub fn with_cache_read_ratio(mut self, ratio: f64) -> Result<Self> {
         if !ratio.is_finite() || ratio <= 0.0 || ratio >= 1.0 {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "Codex cache read ratio must be between 0 and 1".into(),
             ));
         }
@@ -605,7 +605,8 @@ impl StructuredClient for CodexTransport {
     fn complete<'a>(
         &'a self,
         r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    {
         if r.logical_context.is_some() {
             crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
         } else {
@@ -623,9 +624,12 @@ mod tests {
 
     #[tokio::test]
     async fn pending_rpc_has_a_deadline() {
-        let result: crate::Result<()> =
+        let result: crate::inference::Result<()> =
             bounded("test RPC", Duration::from_millis(5), std::future::pending()).await;
-        assert!(matches!(result, Err(crate::Error::RequestTimeout(_))));
+        assert!(matches!(
+            result,
+            Err(crate::inference::Error::RequestTimeout(_))
+        ));
     }
 
     fn event_channel(
@@ -676,7 +680,10 @@ mod tests {
                 Duration::from_millis(5),
             )
             .await;
-            assert!(matches!(result, Err(crate::Error::RequestTimeout(_))));
+            assert!(matches!(
+                result,
+                Err(crate::inference::Error::RequestTimeout(_))
+            ));
         }
     }
 
@@ -695,7 +702,7 @@ mod tests {
                 Duration::from_millis(2)
             )
             .await,
-            Err(crate::Error::RequestTimeout(_))
+            Err(crate::inference::Error::RequestTimeout(_))
         ));
     }
 
@@ -713,7 +720,7 @@ mod tests {
                 Duration::from_millis(5)
             )
             .await,
-            Err(crate::Error::Incomplete(_))
+            Err(crate::inference::Error::Incomplete(_))
         ));
     }
     use super::{app_server_command, turn_failure_detail, zero_tool_config};

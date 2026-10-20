@@ -3,8 +3,9 @@ use super::{
     prepared::{CallEvent, PreparedCall},
     tasks::{CharacterizationsResult, PlanningRequest, RecognitionResult},
 };
+use crate::domain::Error as DomainError;
 use crate::{
-    Error, Result, components::planning::BackgroundPlanner, domain::background::BackgroundUpdate,
+    Result, components::planning::BackgroundPlanner, domain::background::BackgroundUpdate,
     inference::types::ModelOutput,
 };
 use serde_json::Value;
@@ -103,10 +104,11 @@ impl DrawCharacterizations {
                 .iter()
                 .any(|id| !self.ids.contains(id) || !seen.insert(id))
             {
-                return Err(Error::InvalidModelOutput(
+                return Err(DomainError::InvalidModelOutput(
                     "characterization verdicts must be unique IDs from the drawn candidate pool"
                         .into(),
-                ));
+                )
+                .into());
             }
             Ok(value)
         })

@@ -4,7 +4,6 @@ pub(crate) mod cache;
 mod sessions;
 pub mod types;
 use crate::{
-    Error, Result,
     inference::types::{
         CallInput, ModelContent, ModelOutput, StructuredRequest, configuration_fingerprint,
     },
@@ -330,7 +329,7 @@ impl Runtime {
                 .cache_read_ratio
                 .is_some_and(|r| !r.is_finite() || r <= 0.0 || r >= 1.0)
         {
-            return Err(Error::InvalidPromptConfig(
+            return Err(Error::InvalidConfiguration(
                 "invalid backend session policy".into(),
             ));
         }
@@ -385,7 +384,7 @@ impl Runtime {
     }
     async fn save(&self, r: BackendConversation) -> Result<()> {
         if let Some(s) = &self.store {
-            s.save_backend_conversation(r).await
+            s.save_backend_conversation(r).await.map_err(Into::into)
         } else {
             self.ephemeral.lock().await.insert(r.key.clone(), r);
             Ok(())
@@ -952,3 +951,6 @@ pub fn complete_unmanaged(
             .into_completion())
     })
 }
+
+mod error;
+pub use error::{Error, Result};

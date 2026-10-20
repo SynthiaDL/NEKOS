@@ -1,6 +1,7 @@
 //! Paired candidate-count experiment on archived opening inputs; no gameplay writes.
 //! Usage: `opening_latency_probe <artifact-directory> <repeats> [concurrency=1]`
 use clap::Parser;
+use nekos::config::Error as ConfigError;
 #[derive(Parser)]
 struct Args {
     directory: PathBuf,
@@ -30,9 +31,9 @@ async fn main() -> nekos::Result<()> {
     let repeats = args.repeats;
     let concurrency = args.concurrency;
     if concurrency == 0 {
-        return Err(nekos::Error::InvalidPromptConfig(
-            "concurrency must be positive".into(),
-        ));
+        return Err(
+            ConfigError::InvalidConfiguration("concurrency must be positive".into()).into(),
+        );
     }
     let cases: Vec<Case> =
         serde_json::from_str(&std::fs::read_to_string(dir.join("latency-cases.json"))?)?;
@@ -41,7 +42,7 @@ async fn main() -> nekos::Result<()> {
     let prompts = runtime.prompts.clone();
     let config = prompts
         .drama_designer
-        .ok_or_else(|| nekos::Error::InvalidPromptConfig("drama configuration required".into()))?
+        .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?
         .event_designer;
     std::fs::write(
         dir.join("latency-instructions.txt"),

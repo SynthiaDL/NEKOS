@@ -1,3 +1,4 @@
+use nekos::config::Error as ConfigError;
 use nekos::{
     components::planning::{
         PlanningTask,
@@ -41,7 +42,7 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
             |_| None,
         );
     assert!(
-        matches!(failure,Err(nekos::Error::InvalidPromptConfig(message)) if message.contains("GEMINI_API_KEY"))
+        matches!(failure,Err(ConfigError::InvalidConfiguration(message)) if message.contains("GEMINI_API_KEY"))
     );
 }
 #[test]

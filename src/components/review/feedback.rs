@@ -46,13 +46,13 @@ impl<'a> ReviewFeedback<'a> {
         Ok(feedback)
     }
     pub(crate) fn merge(&mut self, source: &str, rejections: &[ProposalRejection]) -> Result<()> {
-        crate::domain::proposal_feedback::merge(
+        Ok(crate::domain::proposal_feedback::merge(
             &mut self.rejections,
             &self.proposals,
             rejections,
             source,
             self.turn,
-        )
+        )?)
     }
     pub(crate) fn refresh(&mut self) -> Result<()> {
         if let Some(state) = self.snapshot.as_mut().and_then(|s| s.drama.as_mut()) {

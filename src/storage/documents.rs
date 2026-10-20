@@ -1,9 +1,7 @@
 //! Versioned document storage scoped to an immutable point on a branch.
 use super::Storage;
-use crate::{
-    Error, Result,
-    contracts::persistence::{Boundary, Document},
-};
+use crate::contracts::persistence::{Boundary, Document};
+use crate::storage::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 

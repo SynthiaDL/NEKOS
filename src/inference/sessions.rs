@@ -22,15 +22,21 @@ impl LaneLocks {
 /// Durable consumers may record a session before any user input is sent.
 /// The transport knows neither gameplay attempts nor canonical story state.
 pub(crate) trait ConversationHooks: Send + Sync {
-    fn initialized(&self, id: &str) -> impl std::future::Future<Output = crate::Result<()>> + Send;
-    fn failed(&self) -> impl std::future::Future<Output = crate::Result<()>> + Send;
+    fn initialized(
+        &self,
+        id: &str,
+    ) -> impl std::future::Future<Output = crate::inference::Result<()>> + Send;
+    fn failed(&self) -> impl std::future::Future<Output = crate::inference::Result<()>> + Send;
 }
 
 impl ConversationHooks for () {
-    fn initialized(&self, _: &str) -> impl std::future::Future<Output = crate::Result<()>> + Send {
+    fn initialized(
+        &self,
+        _: &str,
+    ) -> impl std::future::Future<Output = crate::inference::Result<()>> + Send {
         std::future::ready(Ok(()))
     }
-    fn failed(&self) -> impl std::future::Future<Output = crate::Result<()>> + Send {
+    fn failed(&self) -> impl std::future::Future<Output = crate::inference::Result<()>> + Send {
         std::future::ready(Ok(()))
     }
 }

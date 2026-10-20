@@ -1,3 +1,4 @@
+use nekos::inference::Error as InferenceError;
 mod common;
 use nekos::{
     Result,
@@ -255,11 +256,8 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
 }
 #[tokio::test]
 async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> Result<()> {
-    use nekos::{
-        Error,
-        inference::backends::{
-            antigravity::AntigravityTransport, codex_app_server::CodexTransport,
-        },
+    use nekos::inference::backends::{
+        antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };
     let codex = CodexTransport::new("/nonexistent/codex".into(), "model".into(), "medium".into())?;
     let agy =
@@ -288,38 +286,38 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         r.options.max_output_tokens = Some(1024);
         assert!(matches!(
             client.complete(&r).await,
-            Err(Error::UnsupportedCallOption { .. })
+            Err(InferenceError::UnsupportedCallOption { .. })
         ));
         r.options.max_output_tokens = None;
         r.options.thinking_enabled = Some(false);
         assert!(matches!(
             client.complete(&r).await,
-            Err(Error::UnsupportedCallOption { .. })
+            Err(InferenceError::UnsupportedCallOption { .. })
         ));
     }
     let mut r = request();
     r.options.reasoning_effort = Some("high".into());
     assert!(matches!(
         gemini.complete(&r).await,
-        Err(Error::UnsupportedCallOption { .. })
+        Err(InferenceError::UnsupportedCallOption { .. })
     ));
     r.options.reasoning_effort = None;
     r.options.cache_key = Some("explicit-key".into());
     assert!(matches!(
         router.complete(&r).await,
-        Err(Error::UnsupportedCallOption { .. })
+        Err(InferenceError::UnsupportedCallOption { .. })
     ));
     r.options.max_output_tokens = Some(0);
     assert!(matches!(
         gemini.complete(&r).await,
-        Err(Error::InvalidCallOptions(_))
+        Err(InferenceError::InvalidCallOptions(_))
     ));
     r.options.max_output_tokens = None;
     r.options.thinking_enabled = Some(false);
     r.options.reasoning_effort = Some("high".into());
     assert!(matches!(
         codex.complete(&r).await,
-        Err(Error::InvalidCallOptions(_))
+        Err(InferenceError::InvalidCallOptions(_))
     ));
     Ok(())
 }

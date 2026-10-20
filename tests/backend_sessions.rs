@@ -1,4 +1,5 @@
 //! Native transport tests for the common session manager, independent of business role schemas.
+use nekos::inference::Error as InferenceError;
 use nekos::{
     inference::{
         Authority, Backend, LogicalContext, Runtime,
@@ -189,7 +190,7 @@ async fn native_unsupported_options_are_errors() {
             assert!(
                 matches!(
                     rt.execute(&r, &context("ordinary")).await,
-                    Err(nekos::Error::UnsupportedCallOption { .. })
+                    Err(InferenceError::UnsupportedCallOption { .. })
                 ),
                 "{kind}"
             );

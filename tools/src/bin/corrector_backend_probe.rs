@@ -2,6 +2,7 @@
 //! Usage: `[NEKOS_PROMPT_CONFIG=path] corrector_backend_probe <dir> <deepseek|codex|claude> <model> <effort> <label> <parallel_sessions>`
 //! Sessions run concurrently; attempts within a session run in order, lanes in parallel.
 use futures::{StreamExt, stream::FuturesUnordered};
+use nekos::config::Error as ConfigError;
 use nekos::{
     components::review::client::{
         ClaudeCodeClient, CodexAppServerClient, CorrectorClient, OpenAiCorrectorClient,
@@ -187,9 +188,10 @@ async fn main() -> nekos::Result<()> {
         .unwrap_or_else(|| runtime.prompt_config.clone());
     let prompts = PromptConfig::load(&prompt_path)?;
     if backend == "deepseek" && runtime.infrastructure.deepseek_api_key.trim().is_empty() {
-        return Err(nekos::Error::InvalidPromptConfig(
+        return Err(ConfigError::InvalidConfiguration(
             "configured DeepSeek credential environment variable must be set".into(),
-        ));
+        )
+        .into());
     }
     let out = dir.join("runs").join(label);
     std::fs::create_dir_all(&out)?;

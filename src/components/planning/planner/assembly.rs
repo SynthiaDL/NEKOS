@@ -3,6 +3,7 @@ use super::{
     BackgroundOutput, BackgroundPlanner, EventsResult, InteractionResult, MetricsResult,
     PersonaResult, PlanningRequest, PlanningTask, RecognitionResult, Result, invalid,
 };
+use crate::storage::Error as StorageError;
 use crate::{
     components::planning::{
         PlannedWorld, recognition::CharacterizationTemplate, tasks::CharacterizationsResult,
@@ -199,7 +200,7 @@ impl BackgroundPlanner {
                 .map(|t| {
                     Ok(crate::domain::drama::topology::Turn {
                         turn: usize::try_from(t.turn.turn_sequence).map_err(|_| {
-                            crate::Error::InvalidStoredDocument(
+                            StorageError::InvalidStoredDocument(
                                 "turn sequence exceeds platform index range".into(),
                             )
                         })?,
@@ -225,7 +226,7 @@ impl BackgroundPlanner {
             .map(|t| {
                 Ok(crate::domain::drama::AppearanceBatch {
                     turn: usize::try_from(t.turn.turn_sequence).map_err(|_| {
-                        crate::Error::InvalidStoredDocument(
+                        StorageError::InvalidStoredDocument(
                             "turn sequence exceeds platform index range".into(),
                         )
                     })?,
@@ -240,7 +241,7 @@ impl BackgroundPlanner {
         background: &crate::domain::background::BackgroundUpdate,
     ) -> Result<()> {
         if let RecognitionResult::Coupling(coupling) = result {
-            return coupling.validate();
+            return Ok(coupling.validate()?);
         }
         if let RecognitionResult::Characterizations(value) = result {
             self.config.characterizations.validate_verdicts(

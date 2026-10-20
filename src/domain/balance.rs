@@ -4,7 +4,8 @@
 //! Every committed speech block is recognized once and its labels are cached per turn. All
 //! suppression decisions read stored labels and deterministic seeds only, using recent
 //! per-speaker and all-speaker category frequency. Relations are recognition labels only.
-use crate::{Error, Result};
+use crate::domain::{Error, Result};
+
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -107,10 +108,10 @@ impl Config {
         }
         let path = base.join(&raw.catalog_file);
         let text = std::fs::read_to_string(&path).map_err(|error| {
-            Error::InvalidPromptConfig(format!("cannot read {}: {error}", path.display()))
+            Error::InvalidConfiguration(format!("cannot read {}: {error}", path.display()))
         })?;
         let catalog: Catalog = serde_json::from_str(&text)
-            .map_err(|error| Error::InvalidPromptConfig(format!("balance catalog: {error}")))?;
+            .map_err(|error| Error::InvalidConfiguration(format!("balance catalog: {error}")))?;
         let version = {
             let definitions = serde_json::json!({
                 "speakers": catalog.speakers, "aliases": catalog.aliases,
@@ -135,7 +136,7 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
-        let bad = |detail: &str| Err(Error::InvalidPromptConfig(format!("balance: {detail}")));
+        let bad = |detail: &str| Err(Error::InvalidConfiguration(format!("balance: {detail}")));
         if self.window == 0
             || self.window > 100
             || self.min_window > self.window

@@ -29,9 +29,13 @@ fn is_zero(value: &u32) -> bool {
 }
 
 impl TurnDraft {
-    pub fn validate(&self, options_enabled: bool, player_character: &str) -> crate::Result<()> {
+    pub fn validate(
+        &self,
+        options_enabled: bool,
+        player_character: &str,
+    ) -> crate::domain::Result<()> {
         if self.narrative.trim().is_empty() {
-            return Err(crate::Error::InvalidModelOutput(
+            return Err(crate::domain::Error::InvalidModelOutput(
                 "writer narrative must not be empty".into(),
             ));
         }
@@ -41,12 +45,12 @@ impl TurnDraft {
             .lines()
             .any(|line| dialogue_text(line, player_character.trim()).is_some())
         {
-            return Err(crate::Error::InvalidModelOutput(format!(
+            return Err(crate::domain::Error::InvalidModelOutput(format!(
                 "writer generated a {forbidden} block"
             )));
         }
         if !options_enabled && !self.options.is_empty() {
-            return Err(crate::Error::InvalidModelOutput(
+            return Err(crate::domain::Error::InvalidModelOutput(
                 "writer returned options while suggestions are disabled".into(),
             ));
         }
@@ -55,7 +59,7 @@ impl TurnDraft {
             .iter()
             .any(|option| option.label.trim().is_empty() || option.input.trim().is_empty())
         {
-            return Err(crate::Error::InvalidModelOutput(
+            return Err(crate::domain::Error::InvalidModelOutput(
                 "option labels and inputs must not be empty".into(),
             ));
         }

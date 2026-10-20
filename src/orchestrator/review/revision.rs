@@ -1,9 +1,10 @@
 //! Workflow owns the bounded revision policy, not the acceptance semantics.
 use super::{
-    AttemptTrace, Audited, CorrectorClient, Drafted, Error, Result, ReviewFeedback, ReviewPipeline,
+    AttemptTrace, Audited, CorrectorClient, Drafted, Result, ReviewFeedback, ReviewPipeline,
     ReviewTurn, Reviewed, RevisionCheck, RevisionDecision, RevisionState, WriterClient,
     log_writer_completion,
 };
+use crate::domain::Error as DomainError;
 impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     pub(super) async fn revise_and_verify(
         &self,
@@ -16,9 +17,10 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         let max_revision_rounds = self.prompts.workflow.max_revision_rounds;
         let (final_result, response) = if let Some(requirements) = audit.report.repair.take() {
             if max_revision_rounds == 0 {
-                return Err(Error::InvalidModelOutput(
+                return Err(DomainError::InvalidModelOutput(
                     "draft requires repair but revision budget is zero".into(),
-                ));
+                )
+                .into());
             }
             let mut state = RevisionState::new(requirements, draft.output.value.clone());
             let mut accepted = None;
@@ -66,9 +68,9 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     }
                     RevisionDecision::Rejected { source, review } => {
                         if round == max_revision_rounds {
-                            return Err(Error::InvalidModelOutput(format!(
+                            return Err(DomainError::InvalidModelOutput(format!(
                                 "{source} failed after {max_revision_rounds} revision rounds: {review}"
-                            )));
+                            )).into());
                         }
                         state.retry(written.output.value, review);
                     }

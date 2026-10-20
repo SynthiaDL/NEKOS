@@ -1,5 +1,4 @@
 use nekos::{
-    Result,
     contracts::Usage,
     inference::{
         backends::http::{GeminiClient, OpenAiClient, OpenRouterClient},
@@ -26,7 +25,8 @@ impl StructuredClient for Echo {
     fn complete<'a>(
         &'a self,
         request: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    {
         Box::pin(async move {
             Ok(ModelOutput {
                 value: serde_json::to_value(&request.options)?,

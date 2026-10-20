@@ -1,5 +1,6 @@
 //! Replay frozen real drafts through six concurrent Claude audits; no gameplay writes.
 use futures::{StreamExt, stream::FuturesUnordered};
+use nekos::config::Error as ConfigError;
 use nekos::{
     components::review::client::CorrectorClient,
     contracts::persistence::{ArchivedTurn, Session},
@@ -35,7 +36,7 @@ async fn main() -> nekos::Result<()> {
     let prompts = &runtime.prompts;
     let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
     let clients=runtime.audits.iter().map(|(name,config)|{
-        if config.backend!=nekos::config::BackendConfig::ClaudeCode {return Err(nekos::Error::InvalidPromptConfig("corrector_latency_probe requires explicit Claude Code settings for each audited function".into()));}
+        if config.backend!=nekos::config::BackendConfig::ClaudeCode {return Err(ConfigError::InvalidConfiguration("corrector_latency_probe requires explicit Claude Code settings for each audited function".into()).into());}
         Ok((name.clone(),config.build_role(&runtime.infrastructure,&store,nekos::config::ClientPurpose::Corrector)?))
     }).collect::<nekos::Result<std::collections::BTreeMap<_,_>>>()?;
     for round in 1..=3 {

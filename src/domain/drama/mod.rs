@@ -1,4 +1,5 @@
 //! Local dramatic casting and independent facet draws; models report facts, not plots.
+use crate::domain::{Error, Result};
 pub mod events;
 pub mod realization;
 pub mod time;
@@ -9,8 +10,6 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
-use crate::{Error, Result};
 
 fn invalid(message: &str) -> Error {
     Error::InvalidModelOutput(format!("drama designer: {message}"))

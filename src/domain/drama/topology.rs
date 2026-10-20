@@ -1,5 +1,6 @@
 //! Committed interaction structures and deterministic, per-beat participation scheduling.
-use crate::{Error, Result};
+use crate::domain::{Error, Result};
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

@@ -2,7 +2,8 @@ use super::support::{
     EndpointClient, FakeCorrector, FakeWriter, database, endpoint_prompts, warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::{Error, Result, inference::types::ModelOutput, repository::Repository};
+use nekos::domain::Error as DomainError;
+use nekos::{inference::types::ModelOutput, repository::Repository};
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
 
@@ -278,7 +279,11 @@ async fn preparations_are_not_persisted_without_client_identity() {
             &'a self,
             request: &'a nekos::inference::types::StructuredRequest,
         ) -> std::pin::Pin<
-            Box<dyn Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + 'a>,
+            Box<
+                dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+                    + Send
+                    + 'a,
+            >,
         > {
             self.0.complete(request)
         }
@@ -291,7 +296,10 @@ async fn preparations_are_not_persisted_without_client_identity() {
     let client = Arc::new(UncachedEndpoint(EndpointClient::default()));
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(Error::InvalidModelOutput("writer failed".into()))]),
+        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+            "writer failed".into(),
+        )
+        .into())]),
         FakeCorrector::passing(1),
         endpoint_prompts(),
     )
