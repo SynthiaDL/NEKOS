@@ -2,14 +2,18 @@
 use serde_json::Value;
 
 pub fn specialize_audit(schema: &mut Value, lane: &str) {
-    let name = lane
-        .strip_prefix("audit:")
-        .and_then(|value| value.split(':').next())
-        .or_else(|| lane.strip_prefix("audit_"));
-    let Some(name) = name else {
+    specialize_audit_task(
+        schema,
+        crate::role_client::AuditTask::from_legacy_lane(lane),
+    );
+}
+
+pub fn specialize_audit_task(schema: &mut Value, task: crate::role_client::AuditTask) {
+    use crate::role_client::AuditTask;
+    if task == AuditTask::Generic {
         return;
-    };
-    if name != "continuity_reality" {
+    }
+    if task != AuditTask::Continuity {
         if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
             props.remove("elapsed_minutes");
         }
@@ -17,7 +21,7 @@ pub fn specialize_audit(schema: &mut Value, lane: &str) {
             required.retain(|value| value.as_str() != Some("elapsed_minutes"));
         }
     }
-    if name != "balance" {
+    if task != AuditTask::Balance {
         if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
             props.remove("balance");
         }
@@ -25,7 +29,7 @@ pub fn specialize_audit(schema: &mut Value, lane: &str) {
             required.retain(|value| value.as_str() != Some("balance"));
         }
     }
-    if name != "stable_character" {
+    if task != AuditTask::Character {
         if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
             props.remove("voice_style");
         }

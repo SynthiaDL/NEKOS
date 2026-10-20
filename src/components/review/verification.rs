@@ -1,0 +1,52 @@
+//! Independent model operations; the workflow chooses when to run them.
+use super::{
+    context::ReviewTurn, feedback::ReviewFeedback, protocol::checked_verification,
+    requirements::RevisionState,
+};
+use crate::{
+    Result,
+    llm::{CallInput, InputPart},
+    model_input::{corrector_context_input, verification_input},
+    prompt_config::CorrectorPrompt,
+    role_client::{AuditTask, CorrectorClient, CorrectorOutput},
+    runtime_types::{TurnDraft, VerificationResult},
+};
+pub(crate) struct Verification<'a, C> {
+    pub(crate) client: &'a C,
+    pub(crate) prompt: &'a CorrectorPrompt,
+}
+impl<C: CorrectorClient> Verification<'_, C> {
+    pub(crate) async fn verify(
+        &self,
+        scope: &ReviewTurn<'_>,
+        feedback: &ReviewFeedback<'_>,
+        original: &TurnDraft,
+        revised: &TurnDraft,
+        state: &RevisionState,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        let shared = corrector_context_input(scope.context, scope.committed_boundary, scope.input)
+            + &feedback.authority;
+        let context = scope.full_snapshot(
+            "verification",
+            self.prompt.sliding_window_turns,
+            CallInput::Parts(vec![
+                InputPart::cached(shared),
+                InputPart::text(verification_input(
+                    &state.verification(),
+                    original,
+                    &state.candidate,
+                    revised,
+                )),
+            ]),
+        );
+        checked_verification(
+            self.client,
+            AuditTask::General,
+            &feedback.proposals,
+            &scope.corrector_instructions,
+            &scope.verification_instructions,
+            &context,
+        )
+        .await
+    }
+}

@@ -221,6 +221,11 @@ fn prompts() -> PromptConfig {
             audits: (0..4)
                 .map(|index| AuditPrompt {
                     name: format!("audit_{index}"),
+                    task: if index == 0 {
+                        nekos::role_client::AuditTask::Continuity
+                    } else {
+                        nekos::role_client::AuditTask::General
+                    },
                     question: format!("question {index}"),
                     full_context: index == 0,
                 })
@@ -236,6 +241,11 @@ fn prompts_with_audit_count(count: usize) -> PromptConfig {
     prompts.corrector.audits = (0..count)
         .map(|index| AuditPrompt {
             name: format!("audit_{index}"),
+            task: if index == 0 {
+                nekos::role_client::AuditTask::Continuity
+            } else {
+                nekos::role_client::AuditTask::General
+            },
             question: format!("question {index}"),
             full_context: index == 0,
         })
@@ -4497,4 +4507,91 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     assert!(recognized.usage.input_tokens > 0);
     assert_eq!(attempt.status, "failed");
     assert!(storage.history(&session.id).await.unwrap().is_empty());
+}
+
+/// This fixture intentionally rejects the legacy path: production review must
+/// pass semantics explicitly instead of expecting the client to parse its lane.
+#[derive(Clone, Default)]
+struct TypedAuditCorrector {
+    tasks: Arc<Mutex<Vec<(nekos::role_client::AuditTask, String)>>>,
+}
+impl CorrectorClient for TypedAuditCorrector {
+    fn model_name(&self) -> &'static str {
+        "typed-audit"
+    }
+    fn audit_task(
+        &self,
+        task: nekos::role_client::AuditTask,
+        _: &str,
+        _: &str,
+        context: &nekos::inference::LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
+        let lane = context.authority.as_ref().unwrap().lane.clone();
+        self.tasks.lock().unwrap().push((task, lane.clone()));
+        let revision = lane == "audit:continuity_reality";
+        std::future::ready(Ok(output(AuditResult {
+            proposal_rejections: vec![],
+            requires_revision: task == nekos::role_client::AuditTask::Continuity && !revision,
+            review: "repair".into(),
+            elapsed_minutes: (task == nekos::role_client::AuditTask::Continuity)
+                .then_some(if revision { 7 } else { 4 }),
+            voice_style: None,
+            balance: None,
+        })))
+    }
+    fn audit_scoped(
+        &self,
+        _: CorrectorScope,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
+        std::future::ready(Err(Error::InvalidModelOutput(
+            "typed workflow must not use the legacy lane adapter".into(),
+        )))
+    }
+    fn verify_scoped(
+        &self,
+        _: CorrectorScope,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
+        std::future::ready(Ok(output(VerificationResult {
+            proposal_rejections: vec![],
+            passed: true,
+            review: "accepted".into(),
+        })))
+    }
+}
+#[tokio::test]
+async fn renamed_and_reordered_audits_keep_explicit_semantics_through_revision() {
+    let (_directory, storage) = database().await;
+    let session = storage
+        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .await
+        .unwrap();
+    let mut config = prompts();
+    config.corrector.audits[0].name = "a display label unrelated to continuity".into();
+    config.corrector.audits.swap(0, 3);
+    let corrector = TypedAuditCorrector::default();
+    let tasks = corrector.tasks.clone();
+    let writer = FakeWriter::successful(2);
+    let runtime = Orchestrator::new(storage.clone(), writer, corrector, config);
+    let turn = runtime
+        .run_turn(&session.id, "继续", Some("typed-review"))
+        .await
+        .unwrap();
+    assert_eq!(turn.end_time, "2026-09-03T12:07:00+09:00");
+    let tasks = tasks.lock().unwrap();
+    assert!(tasks.iter().any(
+        |(task, lane)| *task == nekos::role_client::AuditTask::Continuity
+            && lane == "audit:a display label unrelated to continuity"
+    ));
+    assert!(tasks.iter().any(
+        |(task, lane)| *task == nekos::role_client::AuditTask::Continuity
+            && lane == "audit:continuity_reality"
+    ));
 }

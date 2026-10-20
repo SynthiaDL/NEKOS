@@ -3,12 +3,12 @@ use crate::{
     Result, llm::ModelContent, role_client::WriterClient, runtime_types::ContextDraft,
     storage::Storage,
 };
-pub(super) struct WriterContext<'a, W> {
-    pub(super) storage: &'a Storage,
-    pub(super) writer: &'a W,
+pub(crate) struct WriterContext<'a, W> {
+    pub(crate) storage: &'a Storage,
+    pub(crate) writer: &'a W,
 }
 impl<W: WriterClient> WriterContext<'_, W> {
-    pub(super) async fn writer_history(
+    pub(crate) async fn writer_history(
         &self,
         context: &ContextDraft,
         after: usize,

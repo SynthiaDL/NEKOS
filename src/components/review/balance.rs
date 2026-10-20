@@ -1,28 +1,29 @@
-//! Balance steps of the review pipeline: cached recognition and suppression decisions.
+//! Cached speech recognition with its own input and result contract.
 use crate::Result;
 use crate::balance::{Config, Label, Request};
 use crate::inference::{ContextKind, LogicalContext};
 use crate::llm::{CallInput, InputPart, ModelContent};
-use crate::role_client::{CorrectorClient, CorrectorOutput, WriterClient};
-use crate::runtime_types::{AuditResult, ContextDraft};
+use crate::role_client::{CorrectorClient, CorrectorOutput};
+use crate::runtime_types::ContextDraft;
 use std::collections::BTreeMap;
 
-use super::review::{ReviewPipeline, logical_authority};
+use super::context::logical_authority;
+use crate::storage::Storage;
 
-/// Recognition lane; also selects the `balance` field of the audit schema.
+/// Diagnostic identity; task semantics are passed separately.
 const LANE: &str = "audit:balance";
 
 /// Committed turns of the horizon, oldest first, with whatever labels are already cached.
-pub(super) struct History {
-    pub(super) turn_ids: Vec<String>,
-    pub(super) cached: BTreeMap<String, Vec<Label>>,
+pub(crate) struct History {
+    pub(crate) turn_ids: Vec<String>,
+    pub(crate) cached: BTreeMap<String, Vec<Label>>,
     /// Speech of horizon turns without cached labels, recognized alongside the draft.
-    pub(super) missing: Request,
+    pub(crate) missing: Request,
     missing_turns: Vec<String>,
 }
 impl History {
     /// Merge a backfill recognition; turns without any listed speaker are stored as empty.
-    pub(super) fn complete(
+    pub(crate) fn complete(
         &mut self,
         mut labels: BTreeMap<String, Vec<Label>>,
     ) -> BTreeMap<String, Vec<Label>> {
@@ -32,7 +33,7 @@ impl History {
         self.cached.extend(labels.clone());
         labels
     }
-    pub(super) fn labels(&self) -> Vec<Vec<Label>> {
+    pub(crate) fn labels(&self) -> Vec<Vec<Label>> {
         self.turn_ids
             .iter()
             .filter_map(|id| self.cached.get(id).cloned())
@@ -41,18 +42,47 @@ impl History {
 }
 
 /// Recognition context shared by backfill and candidate calls.
-pub(super) struct Recognizer<'a> {
-    pub(super) context: &'a ContextDraft,
-    pub(super) instructions: &'a str,
-    pub(super) request_id: &'a str,
-    pub(super) attempt_id: &'a str,
-    pub(super) cache_prefix: &'a str,
-    pub(super) recent_history: &'a str,
-    pub(super) window_turns: usize,
+pub(crate) struct Recognizer<'a> {
+    pub(crate) context: &'a ContextDraft,
+    pub(crate) instructions: &'a str,
+    pub(crate) request_id: &'a str,
+    pub(crate) attempt_id: &'a str,
+    pub(crate) cache_prefix: &'a str,
+    pub(crate) recent_history: &'a str,
+    pub(crate) window_turns: usize,
 }
 
-impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
-    pub(super) async fn balance_history(
+pub(crate) struct BalanceRecognition<'a, C> {
+    pub(crate) storage: &'a Storage,
+    pub(crate) corrector: &'a C,
+}
+/// Labels are valid only for the exact text that was recognized.
+pub(crate) struct CandidateLabels {
+    narrative: String,
+    labels: Option<Vec<Label>>,
+}
+impl CandidateLabels {
+    pub(crate) fn new(narrative: &str, labels: Vec<Label>, enabled: bool) -> Self {
+        Self {
+            narrative: narrative.into(),
+            labels: enabled.then_some(labels),
+        }
+    }
+    pub(crate) fn for_draft(self, draft: &crate::runtime_types::TurnDraft) -> Option<Vec<Label>> {
+        if self.narrative == draft.narrative {
+            self.labels
+        } else {
+            None
+        }
+    }
+}
+pub(crate) struct Recognized {
+    pub(crate) diagnostics: CorrectorOutput<crate::balance::Recognition>,
+    pub(crate) turns: BTreeMap<String, Vec<Label>>,
+    pub(crate) candidate: Vec<Label>,
+}
+impl<C: CorrectorClient> BalanceRecognition<'_, C> {
+    pub(crate) async fn balance_history(
         &self,
         context: &ContextDraft,
         config: &Config,
@@ -87,20 +117,16 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     }
 
     /// Recognize `request`; `shared` carries the candidate for candidate recognition.
-    pub(super) async fn recognize(
+    pub(crate) async fn recognize(
         &self,
         r: &Recognizer<'_>,
         config: &Config,
         shared: &str,
         request: &Request,
-    ) -> Result<(
-        CorrectorOutput<AuditResult>,
-        BTreeMap<String, Vec<Label>>,
-        Vec<Label>,
-    )> {
+    ) -> Result<Recognized> {
         let output = self
             .corrector
-            .audit_context(
+            .recognize_balance(
                 r.instructions,
                 &config.catalog.recognition_question(),
                 &LogicalContext {
@@ -123,10 +149,11 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 },
             )
             .await?;
-        let recognition = output.value.balance.clone().ok_or_else(|| {
-            crate::Error::InvalidModelOutput("balance recognition returned no labels".into())
-        })?;
-        let (turns, candidate) = request.labels(&recognition, &config.catalog)?;
-        Ok((output, turns, candidate))
+        let (turns, candidate) = request.labels(&output.value, &config.catalog)?;
+        Ok(Recognized {
+            diagnostics: output,
+            turns,
+            candidate,
+        })
     }
 }

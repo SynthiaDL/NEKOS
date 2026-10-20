@@ -40,13 +40,56 @@ pub struct CorrectorPrompt {
     pub verification: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct AuditPrompt {
     pub name: String,
+    pub task: crate::role_client::AuditTask,
     pub question: String,
-    #[serde(default)]
     pub full_context: bool,
+}
+impl<'de> Deserialize<'de> for AuditPrompt {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            name: String,
+            question: String,
+            #[serde(default)]
+            full_context: bool,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        // Legacy config uses the stable names to declare task semantics. Decode once here.
+        let task = match wire.name.as_str() {
+            "continuity_reality" => crate::role_client::AuditTask::Continuity,
+            "stable_character" => crate::role_client::AuditTask::Character,
+            _ => crate::role_client::AuditTask::General,
+        };
+        Ok(Self {
+            name: wire.name,
+            task,
+            question: wire.question,
+            full_context: wire.full_context,
+        })
+    }
+}
+impl CorrectorPrompt {
+    pub fn continuity(&self) -> Result<&AuditPrompt> {
+        let mut matching = self
+            .audits
+            .iter()
+            .filter(|p| p.task == crate::role_client::AuditTask::Continuity);
+        let prompt = matching
+            .next()
+            .ok_or_else(|| Error::InvalidPromptConfig("missing continuity audit task".into()))?;
+        if matching.next().is_some() {
+            return Err(Error::InvalidPromptConfig(
+                "duplicate continuity audit task".into(),
+            ));
+        }
+        Ok(prompt)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,15 +370,18 @@ impl PromptConfig {
         require("writer.instructions", &self.writer.instructions)?;
         require("corrector.instructions", &self.corrector.instructions)?;
         require("corrector.verification", &self.corrector.verification)?;
-        let names = self
+        let mut names = self
             .corrector
             .audits
             .iter()
             .map(|audit| audit.name.as_str())
             .collect::<Vec<_>>();
-        if names != REQUIRED_AUDITS {
+        names.sort_unstable();
+        let mut required = REQUIRED_AUDITS;
+        required.sort_unstable();
+        if names != required {
             return Err(Error::InvalidPromptConfig(format!(
-                "corrector.audits must contain these specialist questions in order: {}",
+                "corrector.audits must contain these specialist questions exactly once: {}",
                 REQUIRED_AUDITS.join(", ")
             )));
         }
@@ -402,6 +448,22 @@ mod tests {
         );
         assert!(config.writer.instructions.contains("Appraisal priors"));
         assert!(config.corrector.instructions.contains("Appraisal priors"));
+    }
+    #[test]
+    fn decoded_tasks_survive_prompt_reordering_and_duplicates_are_rejected() {
+        let mut config = PromptConfig::load(Path::new("prompts.toml")).unwrap();
+        config.corrector.audits.reverse();
+        config.validate().unwrap();
+        assert_eq!(
+            config.corrector.continuity().unwrap().name,
+            "continuity_reality"
+        );
+        config
+            .corrector
+            .audits
+            .push(config.corrector.continuity().unwrap().clone());
+        assert!(config.corrector.continuity().is_err());
+        assert!(config.validate().is_err());
     }
     #[test]
     fn player_control_placeholders_are_rendered() {

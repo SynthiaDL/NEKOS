@@ -37,3 +37,5 @@ pub mod inference;
 mod inference_cache;
 
 pub mod proposal_feedback;
+
+mod components;

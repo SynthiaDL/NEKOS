@@ -68,9 +68,62 @@ pub trait WriterClient: Send + Sync {
     ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send;
 }
 
+/// Business task, independent of tracing lanes and provider selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditTask {
+    General,
+    Continuity,
+    Character,
+    Balance,
+    /// Compatibility callers that have not selected a task explicitly.
+    Generic,
+}
+impl AuditTask {
+    /// Parse only at the old public API boundary. Production components pass a task.
+    pub fn from_legacy_lane(lane: &str) -> Self {
+        let name = lane
+            .strip_prefix("audit:")
+            .and_then(|v| v.split(':').next())
+            .or_else(|| lane.strip_prefix("audit_"));
+        match name {
+            Some("continuity_reality") => Self::Continuity,
+            Some("stable_character") => Self::Character,
+            Some("balance") => Self::Balance,
+            Some(_) => Self::General,
+            None => Self::Generic,
+        }
+    }
+}
+
 pub trait CorrectorClient: Send + Sync {
     fn runtime(&self) -> Option<&crate::inference::Runtime> {
         None
+    }
+    fn recognize_balance(
+        &self,
+        instructions: &str,
+        question: &str,
+        context: &crate::inference::LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<crate::balance::Recognition>>> + Send {
+        async move {
+            let output = self
+                .audit_task(AuditTask::Balance, instructions, question, context)
+                .await?;
+            let recognition = output.value.balance.clone().ok_or_else(|| {
+                crate::Error::InvalidModelOutput("balance recognition returned no labels".into())
+            })?;
+            Ok(output.map(|_| recognition))
+        }
+    }
+    fn audit_task(
+        &self,
+        _task: AuditTask,
+        instructions: &str,
+        question: &str,
+        context: &crate::inference::LogicalContext,
+    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
+        // Compatibility for existing test/application adapters.
+        self.audit_context(instructions, question, context)
     }
     fn audit_context(
         &self,
@@ -216,6 +269,7 @@ impl ComponentClient {
     }
     async fn audit(
         &self,
+        task_kind: AuditTask,
         instructions: &str,
         question: &str,
         c: &LogicalContext,
@@ -229,7 +283,7 @@ impl ComponentClient {
         } else {
             serde_json::to_value(schema_for!(crate::wire_schema::AuditWire))?
         };
-        crate::wire_schema::specialize_audit(&mut schema, lane);
+        crate::wire_schema::specialize_audit_task(&mut schema, task_kind);
         if self.claim_ledger {
             schema["properties"]["claims"] = serde_json::json!({
                 "type": "array",
@@ -244,11 +298,11 @@ impl ComponentClient {
                 required.insert(0, "claims".into());
             }
         }
-        let question = if lane == "audit:stable_character" {
+        let question = if task_kind == AuditTask::Character {
             format!(
                 "{question}\nException: Runtime voice classification data has its own independent speech window. Classify every supplied history entry, including entries outside the canonical turn ids above, only for voice_style; do not use them to expand the other audit checks."
             )
-        } else if lane == "audit:balance" {
+        } else if task_kind == AuditTask::Balance {
             format!(
                 "{question}\nException: Runtime speech recognition data lists its own speech blocks, including ones outside the canonical turn ids above. Label every supplied item only for balance; do not use them to expand any other check."
             )
@@ -283,6 +337,37 @@ impl ComponentClient {
             serde_json::from_value::<crate::wire_schema::AuditWire>(out.value.clone())?.into()
         };
         Ok(out.map(|_| value))
+    }
+    async fn recognize_balance(
+        &self,
+        instructions: &str,
+        question: &str,
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<crate::balance::Recognition>> {
+        #[derive(Serialize, Deserialize, JsonSchema)]
+        struct RecognitionWire {
+            balance: crate::balance::Recognition,
+        }
+        let question = format!(
+            "{question}\nException: Runtime speech recognition data lists its own speech blocks, including ones outside the canonical turn ids above. Label every supplied item only for balance; do not use them to expand any other check."
+        );
+        let task = StructuredRequest {
+            logical_context: None,
+            name: context
+                .authority
+                .as_ref()
+                .map_or("balance_recognition", |a| &a.lane)
+                .into(),
+            instructions: instructions.into(),
+            developer_instructions: question,
+            input: context.input.clone(),
+            schema: serde_json::to_value(schema_for!(RecognitionWire))?,
+            options: CallOptions::default(),
+        };
+        let output = self.runtime.execute(&task, context).await?;
+        Ok(task
+            .decode::<RecognitionWire>(output.output)?
+            .map(|v| v.balance))
     }
     async fn verify(
         &self,
@@ -622,13 +707,32 @@ macro_rules! corrector_adapter {
             fn runtime(&self) -> Option<&Runtime> {
                 Some(&self.core.runtime)
             }
+            async fn recognize_balance(
+                &self,
+                i: &str,
+                q: &str,
+                c: &LogicalContext,
+            ) -> Result<CorrectorOutput<crate::balance::Recognition>> {
+                self.core.recognize_balance(i, q, c).await
+            }
+            async fn audit_task(
+                &self,
+                task: AuditTask,
+                i: &str,
+                q: &str,
+                c: &LogicalContext,
+            ) -> Result<CorrectorOutput<AuditResult>> {
+                self.core.audit(task, i, q, c).await
+            }
             async fn audit_context(
                 &self,
                 i: &str,
                 q: &str,
                 c: &LogicalContext,
             ) -> Result<CorrectorOutput<AuditResult>> {
-                self.core.audit(i, q, c).await
+                let task =
+                    AuditTask::from_legacy_lane(c.authority.as_ref().map_or("", |a| &a.lane));
+                self.core.audit(task, i, q, c).await
             }
             async fn verify_context(
                 &self,
@@ -648,6 +752,7 @@ macro_rules! corrector_adapter {
             ) -> Result<CorrectorOutput<AuditResult>> {
                 self.core
                     .audit(
+                        AuditTask::from_legacy_lane(&s.lane),
                         &s.base_instructions,
                         &s.developer_instructions,
                         &legacy_context(&s, p, h, shared, input),
@@ -712,5 +817,122 @@ mod tests {
                 .iter()
                 .any(|field| field == "elapsed_minutes")
         );
+    }
+}
+
+#[cfg(test)]
+mod task_contract_tests {
+    use super::*;
+    use crate::{
+        contracts::Usage,
+        inference::{
+            Authority, Backend, BackendFuture, BackendResponse, InferenceClient, LogicalContext,
+            SessionEvents,
+        },
+        llm::{ModelMetrics, ModelOutput},
+    };
+    use std::sync::{Arc, Mutex};
+    struct SchemaProbe {
+        schemas: Arc<Mutex<Vec<Value>>>,
+    }
+    impl Backend for SchemaProbe {
+        fn name(&self) -> &'static str {
+            "schema-probe"
+        }
+        fn model(&self) -> &'static str {
+            "probe"
+        }
+        fn identity(&self) -> String {
+            "schema-probe".into()
+        }
+        fn supports_sessions(&self) -> bool {
+            false
+        }
+        fn generate<'a>(
+            &'a self,
+            request: &'a StructuredRequest,
+            _: &'a LogicalContext,
+            _: Option<&'a str>,
+            _: &'a dyn SessionEvents,
+            _: Option<&'a str>,
+            _: &'a [ModelContent],
+        ) -> BackendFuture<'a, BackendResponse> {
+            Box::pin(async move {
+                self.schemas.lock().unwrap().push(request.schema.clone());
+                let props = &request.schema["properties"];
+                let mut value = if props.get("requires_revision").is_some() {
+                    serde_json::json!({"requires_revision":false,"review":"ok"})
+                } else {
+                    serde_json::json!({"balance":{"items":[]}})
+                };
+                if props.get("elapsed_minutes").is_some() {
+                    value["elapsed_minutes"] = 3.into();
+                }
+                if props.get("voice_style").is_some() {
+                    value["voice_style"] = Value::Null;
+                }
+                Ok(BackendResponse {
+                    output: ModelOutput {
+                        value,
+                        usage: Usage::ZERO,
+                        metrics: ModelMetrics::default(),
+                        context: (),
+                    },
+                    response: None,
+                    handle: None,
+                    physical_input_tokens: None,
+                })
+            })
+        }
+    }
+    #[tokio::test]
+    async fn explicit_tasks_select_schema_despite_conflicting_lane_labels() {
+        let schemas = Arc::new(Mutex::new(Vec::new()));
+        let client = RoleClient::new(
+            InferenceClient::new(
+                Arc::new(SchemaProbe {
+                    schemas: schemas.clone(),
+                }),
+                None,
+            ),
+            AuditFormat::Review,
+        );
+        let mut context = LogicalContext::snapshot(
+            "input".into(),
+            Some(Authority {
+                session_id: "s".into(),
+                lane: "audit:balance".into(),
+                context_revision: 0,
+                parent_turn_id: None,
+                attempt_id: None,
+                request_id: "r".into(),
+                committed_turn_ids: vec![],
+            }),
+        );
+        let continuity = client
+            .audit_task(AuditTask::Continuity, "instructions", "question", &context)
+            .await
+            .unwrap();
+        assert_eq!(continuity.value.elapsed_minutes, Some(3));
+        context.authority.as_mut().unwrap().lane = "audit:continuity_reality".into();
+        client
+            .audit_task(AuditTask::Character, "instructions", "question", &context)
+            .await
+            .unwrap();
+        let labels = client
+            .recognize_balance("instructions", "question", &context)
+            .await
+            .unwrap();
+        assert!(labels.value.items.is_empty());
+        let schemas = schemas.lock().unwrap();
+        let continuity = &schemas[0]["properties"];
+        assert!(continuity.get("elapsed_minutes").is_some());
+        assert!(continuity.get("balance").is_none());
+        let character = &schemas[1]["properties"];
+        assert!(character.get("voice_style").is_some());
+        assert!(character.get("elapsed_minutes").is_none());
+        let recognition = schemas[2]["properties"].as_object().unwrap();
+        assert_eq!(recognition.len(), 1);
+        assert!(recognition.contains_key("balance"));
     }
 }

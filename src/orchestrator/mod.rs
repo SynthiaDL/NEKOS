@@ -1,9 +1,7 @@
 //! Public turn lifecycle and the single gameplay commit boundary.
-mod balance;
 mod planning;
 mod review;
 mod trace;
-mod writer_context;
 use planning::{PlanningPipeline, PlanningPrompts};
 use review::ReviewPipeline;
 use trace::AttemptTrace;
@@ -380,10 +378,6 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     pub fn storage(&self) -> &Storage {
         &self.storage
     }
-}
-
-fn elapsed_ms(started_at: Instant) -> u64 {
-    u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 fn advance_time(current: &str, elapsed_minutes: u32) -> Result<String> {

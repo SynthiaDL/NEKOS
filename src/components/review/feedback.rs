@@ -1,20 +1,24 @@
-use super::{PlannedWorld, Result};
+use crate::Result;
 use crate::proposal_feedback::{Proposal, ProposalRejection, RejectionRecord};
 
 /// Owns tentative proposal changes and their rendered views throughout this attempt.
-pub(super) struct ReviewFeedback<'a> {
-    plan: &'a PlannedWorld,
+pub(crate) struct ReviewFeedback<'a> {
+    inputs: Option<&'a crate::model_input::WorldInputs>,
     snapshot: Option<crate::world::WorldState>,
-    pub(super) proposals: Vec<Proposal>,
-    pub(super) rejections: Vec<RejectionRecord>,
+    pub(crate) proposals: Vec<Proposal>,
+    pub(crate) rejections: Vec<RejectionRecord>,
     previous_rejections: usize,
     turn: usize,
-    pub(super) writer: String,
-    pub(super) authority: String,
+    pub(crate) writer: String,
+    pub(crate) authority: String,
 }
 impl<'a> ReviewFeedback<'a> {
-    pub(super) fn new(plan: &'a PlannedWorld, turn: usize) -> Result<Self> {
-        let snapshot = plan.snapshot.clone();
+    pub(crate) fn new(
+        inputs: Option<&'a crate::model_input::WorldInputs>,
+        snapshot: Option<&crate::world::WorldState>,
+        turn: usize,
+    ) -> Result<Self> {
+        let snapshot = snapshot.cloned();
         let proposals = snapshot
             .as_ref()
             .and_then(|s| s.drama.as_ref())
@@ -27,7 +31,7 @@ impl<'a> ReviewFeedback<'a> {
             .unwrap_or_default();
         let previous_rejections = rejections.len();
         let mut feedback = Self {
-            plan,
+            inputs,
             snapshot,
             proposals,
             rejections,
@@ -39,7 +43,7 @@ impl<'a> ReviewFeedback<'a> {
         feedback.refresh()?;
         Ok(feedback)
     }
-    pub(super) fn merge(&mut self, source: &str, rejections: &[ProposalRejection]) -> Result<()> {
+    pub(crate) fn merge(&mut self, source: &str, rejections: &[ProposalRejection]) -> Result<()> {
         crate::proposal_feedback::merge(
             &mut self.rejections,
             &self.proposals,
@@ -48,12 +52,12 @@ impl<'a> ReviewFeedback<'a> {
             self.turn,
         )
     }
-    pub(super) fn refresh(&mut self) -> Result<()> {
+    pub(crate) fn refresh(&mut self) -> Result<()> {
         if let Some(state) = self.snapshot.as_mut().and_then(|s| s.drama.as_mut()) {
             crate::proposal_feedback::apply(state, &self.rejections[self.previous_rejections..]);
         }
         (self.writer, self.authority) = crate::proposal_feedback::render_inputs(
-            self.plan.inputs.as_ref(),
+            self.inputs,
             self.snapshot.as_ref(),
             &self.proposals,
             &self.rejections,
@@ -61,7 +65,7 @@ impl<'a> ReviewFeedback<'a> {
         )?;
         Ok(())
     }
-    pub(super) fn new_rejections(&self) -> &[RejectionRecord] {
+    pub(crate) fn new_rejections(&self) -> &[RejectionRecord] {
         &self.rejections[self.previous_rejections..]
     }
 }

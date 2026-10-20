@@ -10,14 +10,14 @@ The runtime has three stages:
 
 ## Internal module boundaries
 
-`nekos::orchestrator::Orchestrator` remains the public runtime facade. Its implementation now lives in `src/orchestrator/`; public constructors, builder methods, `run_turn`, `planner_enabled` and `storage` keep their existing signatures. Internal components borrow the same configured clients and storage rather than introducing service traits or additional connections.
+`nekos::orchestrator::Orchestrator` remains the public runtime facade. Its implementation now lives in `src/orchestrator/`; public constructors, builder methods, `run_turn`, `planner_enabled` and `storage` keep their existing signatures. Business components borrow configured clients and selected context. The review workflow schedules them; only the outer turn lifecycle commits gameplay.
 
 | Module | Responsibility |
 | --- | --- |
 | `orchestrator/mod.rs` | Request idempotency, business attempt lifecycle, turn timing, final gameplay commit and generic inference lifecycle notifications. |
 | `orchestrator/planning.rs` | `PlanningPipeline`: background recognition, protocol repairs, creative calls and preparation replay. It borrows only planning configuration and structured clients; it has no Writer/Corrector generic dependency. Its `PlannedWorld` result is tentative. |
-| `orchestrator/review.rs` | `ReviewPipeline<W, C>`: draft generation, concurrent audits, voice decisions, revisions and verification. It returns the accepted draft and native Writer response without committing gameplay. |
-| `orchestrator/writer_context.rs` | `WriterContext<W>`: rebuild the full selected committed history, retaining native fields and stripping signatures from earlier attempts. |
+| `orchestrator/review.rs` and `review/` | `ReviewPipeline<W, C>`: stage order, concurrent collection, diagnostic persistence and the three-round revision policy. It returns an accepted draft and native response without committing gameplay. |
+| `components/review/` | Writing, specialist auditing, Balance recognition, verification, proposal feedback and acceptance rules. Components select their inputs, construct model requests and interpret results. `writer_context.rs` rebuilds selected native history and strips earlier-attempt signatures. |
 | `orchestrator/trace.rs` | `AttemptTrace`: stage sequence, durable diagnostics and per-model usage. Model recording persists one stage and adds one usage entry; diagnostic events always have zero usage and do not add entries. Preparation replays keep zero usage. A failed write advances neither the sequence nor accounting. |
 
 Parallel calls still return through their existing collection paths before recording. Recognition and creative work retain their existing repair/deadline behavior; audit diagnostics are persisted as each result arrives. There is no shared mutable trace inside concurrent model calls. Only the facade invokes gameplay commit and notifies inference of commit/failure/cancellation. After each Writer revision, repair verification and reality/continuity auditing run concurrently over that same revision in separate lanes. Both must pass before commit, and the continuity audit supplies the final elapsed time. Both successful outputs are recorded before a sibling error propagates. This adds a continuity call on revisions whose verification fails, trading those extra calls for a shorter successful verification path.
@@ -44,14 +44,65 @@ sibling commits. Sparse updates inherit only along the selected parent chain;
 tombstones stop inheritance. Initial documents are copied when making an empty
 fork. Recomputable derived caches remain separate from committed state.
 
-The review facade delegates to `review/draft.rs`, `review/audit.rs`,
-`review/revision.rs` and `review/verification.rs`. `ReviewTurn` holds the selected
-committed context and authority; `ReviewFeedback` owns tentative proposal changes;
-`RevisionState` holds the current candidate and the original/current hard and soft
-repair requirements. Stages exchange these values directly. Successful parallel
-balance recognition is recorded even when the Writer or a specialist audit fails.
-Writer history fetches the selected native responses in batches, then restores the
-transcript order and strips previous-attempt signatures as before.
+The review facade delegates scheduling to `review/draft.rs`, `review/audit.rs`,
+`review/revision.rs` and `review/verification.rs`. Business operations live in
+`components/review/`: `Writing`, `Auditing`, `BalanceRecognition` and `Verification`
+borrow only their own client/configuration. They do not import the orchestrator or
+`AttemptTrace`, and do not advance the gameplay head. The workflow records returned
+outputs, including successful parallel siblings when another call fails.
+`ReviewTurn` pins the selected committed context; `ReviewFeedback` owns tentative
+proposal changes independently of `PlannedWorld`. `RepairRequirements` retains
+findings, adjustment scope, notes and proposal rejections as data. `RevisionState`
+retains the current candidate and verification feedback; it renders model text only
+when asked and applies the domain acceptance rule. Both verification and continuity
+must pass; continuity supplies authoritative elapsed time. The workflow owns the
+number of revision rounds and the decision to stop after exhaustion.
+
+## Workflow and business control flow
+
+Control flow exists in both layers. Workflows decide which capabilities to run,
+their dependencies, parallelism, business retry budget and atomic commit boundary.
+Business components decide how to fulfill one capability: history selection,
+prompts, schema, output interpretation, local rules and acceptance invariants.
+A workflow may choose whether to retry a rejected revision; it must not redefine
+what makes that revision valid. Protocol correction of malformed proposal feedback
+is internal to the component and does not create a new gameplay attempt, repeat
+random draws or consume a business revision round. Transport retries remain in
+inference. No DSL, template execution engine or universal Step trait is required.
+
+### Explicit semantics instead of string conventions
+
+Strings carry content and labels. Meaning that affects program behavior must have
+an explicit representation in an input, output or enum. In particular:
+
+- A task kind selects its response contract; a lane identifies inference history
+  and diagnostics. Renaming a lane must not change a component's schema.
+- A finding declares `Required` or `AuthorizedAdjustment`. A display/source name
+  must not determine whether its repair is checked during final verification.
+- Continuity evidence supplies elapsed time. Its position in an audit list must
+  not grant that authority. Configuration order can change without changing this
+  rule, and continuity lookup rejects missing or duplicate tasks.
+- Keep business data until all program decisions are complete. Render prompts at
+  component call boundaries; do not parse prompts or scan their text to reconstruct
+  business state. JSON is appropriate at external protocol/storage/diagnostic
+  boundaries, not as a replacement for internal domain contracts.
+- Separate capabilities that happen to share a model. Balance recognition has a
+  recognition result and a dedicated business adapter method; it does not return an
+  audit decision to the workflow or require changes to provider transports.
+
+The current v16 TOML names are decoded into `AuditTask` once by `AuditPrompt`'s
+configuration deserializer. In-memory prompt construction supplies the task
+explicitly. Names remain labels after decoding. Legacy `audit_context`,
+`audit_scoped` and `wire_schema::specialize_audit` entry points retain a single
+lane-to-task adapter for existing callers and probes; production review calls
+`audit_task` explicitly, while Balance uses `recognize_balance`. New component code
+must not add more lane/name interpretation to that compatibility path.
+
+During review, treat a name-dependent branch, positional capability selection or
+re-parsing of rendered text as a missing contract to investigate. Do not replace
+arbitrary text with enums mechanically: introduce types where they make a business
+choice or invariant explicit. Regression tests should vary labels, order and lanes
+independently of task semantics.
 
 Planning passes `WorldInputs` (background endpoint and timing data) to review.
 Proposal feedback updates tentative state before Writer and Corrector views are
@@ -115,7 +166,7 @@ The monitor adds data to the existing audit input, not another model call. Class
 
 `ModelOutput<T>` contains value, usage, metrics and unit context. Writer's typed context carries opaque `ModelContent`; Corrector returns business results without native conversation receipts. Native messages retain `role`, `parts`, signatures and other provider fields within an attempt. Previously committed messages lose only thought signatures.
 
-`src/role_client.rs` selects schemas, specializes audit lanes, decodes results and owns the independent voice-window exception. `orchestrator/review/` selects full or sliding audit history and candidate draft; `writer_context.rs` always rebuilds the full Writer history. Components pass `LogicalContext`, never a native thread ID, cache object name or cache anchor. Unscoped convenience methods accept ordinary context only and execute cold; production supplies scope metadata.
+`src/role_client.rs` selects schemas using explicit business tasks, decodes wire results and owns the independent voice-window exception. `components/review/` selects full or sliding audit history and candidate draft; its `writer_context.rs` rebuilds the full Writer history. The orchestrator schedules these operations without constructing prompts or interpreting response fields. Components pass `LogicalContext`, never a native thread ID, cache object name or cache anchor. Unscoped convenience methods accept ordinary context only and execute cold; production supplies scope metadata.
 
 `src/inference.rs` owns execution and physical-session policy. `LogicalContext` separates fixed reference data, component-selected history and current input, with the actual business session, lane, context revision, parent commit, request and attempt. Component-selected JSON projections preserve the full canonical request in `StructuredRequest.input` for preparation/replay, while rendering fixed fields before selected history and dynamic data. Rebinding a repair preserves every field and rejects changed fixed/history data unless the component rebuilds its context. Backends cannot fetch or widen a story window.
 
