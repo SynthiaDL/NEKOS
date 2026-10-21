@@ -88,7 +88,7 @@ pub struct Citation {
     pub turn: usize,
 }
 impl Citation {
-    pub fn validate(&self, committed: &[(usize, String)]) -> Result<()> {
+    pub fn validate(&self, committed: &[(usize, &str)]) -> Result<()> {
         if !committed.iter().any(|(n, _)| *n == self.turn) {
             return Err(invalid("evidence needs a committed turn on this branch"));
         }
@@ -223,8 +223,8 @@ pub struct OpeningReviewIssue {
     pub required_change: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(try_from = "OpeningReviewWire", into = "OpeningReviewWire")]
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(try_from = "OpeningReviewWire")]
 #[schemars(with = "OpeningReviewWire")]
 pub struct OpeningReview {
     pub issues: Vec<OpeningReviewIssue>,
@@ -247,14 +247,7 @@ impl TryFrom<OpeningReviewWire> for OpeningReview {
         Ok(review)
     }
 }
-impl From<OpeningReview> for OpeningReviewWire {
-    fn from(r: OpeningReview) -> Self {
-        Self {
-            requires_revision: r.requires_revision(),
-            issues: r.issues,
-        }
-    }
-}
+
 impl OpeningReview {
     pub fn requires_revision(&self) -> bool {
         !self.issues.is_empty()
@@ -307,8 +300,8 @@ pub struct SelectedPayoff {
     pub hook_id: String,
     pub opening: Opening,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(try_from = "CreativeStateWire", into = "CreativeStateWire")]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Default)]
+#[serde(try_from = "CreativeStateWire")]
 pub struct CreativeState {
     pub proposal_rejections: Vec<crate::components::planning::proposals::RejectionRecord>,
     pub events: Vec<ActualEvent>,
@@ -346,43 +339,39 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         })
     }
 }
-impl From<CreativeState> for CreativeStateWire {
-    fn from(c: CreativeState) -> Self {
-        let (selected_payoff, payoff_opening) = c
-            .selected_payoff
-            .map_or((None, None), |p| (Some(p.hook_id), Some(p.opening)));
-        Self {
-            proposal_rejections: c.proposal_rejections,
-            events: c.events,
-            hooks: c.hooks,
-            setup_attempted_event_ids: c.setup_attempted_event_ids,
-            selected_payoff,
-            payoff_opening,
-            opening_trace: c.opening_trace,
-        }
-    }
-}
+
 impl CreativeState {
     #[allow(clippy::too_many_lines)]
     pub fn reconcile(
         &mut self,
         review: &FactReview,
-        committed: &[(usize, String)],
+        committed: &[(usize, &str)],
         characters: &[String],
         at: &str,
         turn: usize,
     ) -> Result<()> {
-        let mut next = self.clone();
-        next.update_event_ledger(review, committed, characters)?;
-        next.update_hooks(review, committed, at, turn)?;
-        next.clear_turn_selection();
-        *self = next;
+        *self = self
+            .clone()
+            .reconciled(review, committed, characters, at, turn)?;
         Ok(())
+    }
+    pub(crate) fn reconciled(
+        mut self,
+        review: &FactReview,
+        committed: &[(usize, &str)],
+        characters: &[String],
+        at: &str,
+        turn: usize,
+    ) -> Result<Self> {
+        self.update_event_ledger(review, committed, characters)?;
+        self.update_hooks(review, committed, at, turn)?;
+        self.clear_turn_selection();
+        Ok(self)
     }
     fn update_event_ledger(
         &mut self,
         review: &FactReview,
-        committed: &[(usize, String)],
+        committed: &[(usize, &str)],
         characters: &[String],
     ) -> Result<()> {
         let ids: BTreeSet<_> = review
@@ -474,7 +463,7 @@ impl CreativeState {
     fn update_hooks(
         &mut self,
         review: &FactReview,
-        committed: &[(usize, String)],
+        committed: &[(usize, &str)],
         at: &str,
         turn: usize,
     ) -> Result<()> {
@@ -571,7 +560,7 @@ impl CreativeState {
     pub fn accept_hooks(
         &mut self,
         proposals: &HookProposals,
-        committed: &[(usize, String)],
+        committed: &[(usize, &str)],
         count: usize,
         seed: &str,
         turn: usize,
@@ -579,12 +568,12 @@ impl CreativeState {
         let expected: BTreeSet<_> = self
             .closed_unattempted()
             .iter()
-            .map(|e| e.id.clone())
+            .map(|e| e.id.as_str())
             .collect();
         let actual: BTreeSet<_> = proposals
             .events
             .iter()
-            .map(|e| e.event_id.clone())
+            .map(|e| e.event_id.as_str())
             .collect();
         if actual != expected
             || actual.len() != proposals.events.len()
@@ -594,7 +583,6 @@ impl CreativeState {
                 "setup proposals must cover exactly the newly closed events",
             ));
         }
-        let mut next = self.clone();
         for p in &proposals.events {
             let mut details = BTreeSet::new();
             let valid: Vec<_> = p
@@ -621,7 +609,7 @@ impl CreativeState {
                 );
                 let proposal = valid[index].clone();
                 let evidence: Vec<_> = proposal.existing_evidence.clone().into_iter().collect();
-                next.hooks.push(Hook {
+                self.hooks.push(Hook {
                     id: format!("hook-{}-{turn}", p.event_id),
                     event_id: p.event_id.clone(),
                     status: if evidence.is_empty() {
@@ -636,9 +624,8 @@ impl CreativeState {
                     reason: "optional authored setup, not future fact".into(),
                 });
             }
-            next.setup_attempted_event_ids.push(p.event_id.clone());
+            self.setup_attempted_event_ids.push(p.event_id.clone());
         }
-        *self = next;
         Ok(())
     }
 }
@@ -678,6 +665,43 @@ pub fn validate_direction_events(
         ));
     }
     Ok(())
+}
+
+impl Serialize for OpeningReview {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("OpeningReviewWire", 2)?;
+        state.serialize_field("requires_revision", &self.requires_revision())?;
+        state.serialize_field("issues", &self.issues)?;
+        state.end()
+    }
+}
+
+impl Serialize for CreativeState {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("CreativeStateWire", 7)?;
+        state.serialize_field("proposal_rejections", &self.proposal_rejections)?;
+        state.serialize_field("events", &self.events)?;
+        state.serialize_field("hooks", &self.hooks)?;
+        state.serialize_field("setup_attempted", &self.setup_attempted_event_ids)?;
+        state.serialize_field(
+            "selected_payoff",
+            &self.selected_payoff.as_ref().map(|p| &p.hook_id),
+        )?;
+        state.serialize_field(
+            "payoff_opening",
+            &self.selected_payoff.as_ref().map(|p| &p.opening),
+        )?;
+        state.serialize_field("opening_trace", &self.opening_trace)?;
+        state.end()
+    }
 }
 
 #[cfg(test)]

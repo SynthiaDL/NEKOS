@@ -23,7 +23,7 @@ use std::{
 
 enum ReplayClient {
     Production(ReviewAdapter),
-    ClaimLedger(std::sync::Arc<dyn StructuredClient>),
+    ClaimLedger(nekos::inference::types::ConfiguredClient<nekos::inference::InferenceClient>),
 }
 impl ReplayClient {
     async fn audit(
@@ -46,8 +46,7 @@ impl ReplayClient {
                     .await
             }
             Self::ClaimLedger(client) => {
-                nekos_tools::claim_ledger::audit(client.as_ref(), AuditFormat::Review, request)
-                    .await
+                nekos_tools::claim_ledger::audit(client, AuditFormat::Review, request).await
             }
         }
     }
@@ -242,7 +241,7 @@ async fn main() -> nekos::Result<()> {
         "max_output_tokens": 0,
     }))?;
     let store = nekos::storage::Storage::open(out.join("probe.sqlite3")).await?;
-    let config = config.check(runtime.llm_backends())?.prepare()?;
+    let config = nekos::config::prepare_client(config, runtime.llm_backends())?;
     let client = if backend == "deepseek" && std::env::var_os("NEKOS_CLAIM_LEDGER").is_some() {
         ReplayClient::ClaimLedger(config.build_structured(Some(&store))?)
     } else {

@@ -22,14 +22,15 @@ use crate::components::turns::PendingTurn;
 use crate::components::writing::client::WriterClient;
 use crate::components::writing::config::WritingConfig;
 use crate::contracts::persistence::GenerationAttempt;
+use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 use uuid::Uuid;
 
 use crate::components::planning::PlannedWorld;
 
-pub struct Orchestrator<W, C> {
-    clients: Clients<W, C>,
+pub struct Orchestrator<W, C, P> {
+    clients: Clients<W, C, P>,
     storage: Storage,
     workflow: config::WorkflowConfig,
     planner: Option<PlanningConfig>,
@@ -41,11 +42,11 @@ pub struct Orchestrator<W, C> {
     >,
 }
 
-impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
+impl<W: WriterClient, C: CorrectorClient, P: StructuredClient> Orchestrator<W, C, P> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         storage: Storage,
-        mut clients: Clients<W, C>,
+        clients: Clients<W, C, P>,
         workflow: config::WorkflowConfig,
         planner: Option<PlanningConfig>,
         drama: Option<
@@ -81,16 +82,6 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             )
             .into());
         }
-        clients.planning = clients
-            .planning
-            .into_iter()
-            .map(|(task, client)| {
-                (
-                    task,
-                    crate::inference::ManagedClient::bind(client, storage.clone()),
-                )
-            })
-            .collect();
         Ok(Self {
             clients,
             storage,
@@ -109,12 +100,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     pub fn with_planning_client(
         mut self,
         task: crate::components::planning::PlanningTask,
-        client: Arc<dyn crate::inference::types::StructuredClient>,
+        client: P,
     ) -> Self {
-        self.clients.planning.insert(
-            task,
-            crate::inference::ManagedClient::bind(client, self.storage.clone()),
-        );
+        self.clients.planning.insert(task, client);
         self
     }
 
@@ -196,7 +184,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             attempt_id.clone(),
         );
         // Keep world snapshots out of every caller's future.
-        let result = Box::pin(self.run_attempt(&context, &input, &request_id, &attempt_id)).await;
+        let result = Box::pin(self.run_attempt(context, &input, &request_id, &attempt_id)).await;
         match &result {
             Ok(turn) => tracing::info!(
                 attempt_id = %attempt_id,
@@ -228,7 +216,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     #[allow(clippy::too_many_lines)]
     async fn run_attempt(
         &self,
-        context: &CommittedContext,
+        context: CommittedContext,
         input: &str,
         request_id: &str,
         attempt_id: &str,
@@ -242,7 +230,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             },
             clients: &self.clients.planning,
         };
-        let plan = Box::pin(planning.plan_world(context, input, &mut trace)).await?;
+        let (context, plan) = Box::pin(planning.plan_world(context, input, &mut trace)).await?;
         let review = ReviewPipeline {
             storage: &self.storage,
             clients: &self.clients,
@@ -252,15 +240,15 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             review: &self.review,
         };
         let review::Reviewed {
+            plan,
             writer_model,
             draft: final_result,
             response: final_writer_response,
             balance_labels,
             proposal_rejections,
         } = review
-            .generate_reviewed(context, input, request_id, plan.as_ref(), &mut trace)
+            .generate_reviewed(&context, input, request_id, plan, &mut trace)
             .await?;
-        let plan = plan.map(|p| p.with_feedback(&proposal_rejections));
         if !proposal_rejections.is_empty() {
             trace
                 .record_stage(
@@ -278,7 +266,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .transcript
             .last()
             .map_or(1, |entry| entry.turn.turn_sequence + 1);
-        let prepared = crate::components::turns::PreparedTurn::new(context, final_result, plan)?;
+        let prepared = crate::components::turns::PreparedTurn::new(&context, final_result, plan)?;
         let completed = self
             .repository()
             .commit_turn(PendingTurn {

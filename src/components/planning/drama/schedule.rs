@@ -34,11 +34,11 @@ impl DramaState {
     }
 
     /// Others sharing a latest-turn dyad or group with `actor`, the player included.
-    pub(super) fn activity_partners(&self, actor: &str) -> BTreeSet<String> {
+    pub(super) fn activity_partners(&self, actor: &str) -> BTreeSet<&String> {
         self.topology
             .current_activities()
             .filter(|s| s.participants.iter().any(|p| p == actor))
-            .flat_map(|s| s.participants.iter().filter(|p| *p != actor).cloned())
+            .flat_map(|s| s.participants.iter().filter(|p| *p != actor))
             .collect()
     }
 
@@ -273,7 +273,6 @@ impl DramaState {
                             .iter()
                             .any(|e| &e.actor == *actor && e.available)
                 })
-                .cloned()
                 .collect();
             if assessment.block_new_reason.is_some() || candidates.is_empty() {
                 self.topology.adjustments.push(Adjustment {
@@ -435,7 +434,7 @@ impl DramaState {
                 {
                     continue;
                 }
-                let mut participants = vec![actor.clone(), partner.clone()];
+                let mut participants = vec![actor.clone(), partner.to_owned()];
                 participants.sort();
                 if runs.iter().any(|(k, run)| {
                     k.kind == Kind::CoObserve && k.participants == participants && *run >= 2
@@ -511,11 +510,11 @@ impl DramaState {
                 player,
             ) {
                 for partner in profile.targets(actor, eligibility, player) {
-                    let mut participants = vec![actor.clone(), partner.clone()];
+                    let mut participants = vec![actor.clone(), partner.to_owned()];
                     participants.sort();
-                    if reserved.contains(&partner)
-                        || self.topology.omitted().contains(&partner)
-                        || scene.is_some_and(|s| !s.participants.contains(&partner))
+                    if reserved.contains(partner)
+                        || self.topology.omitted().contains(partner)
+                        || scene.is_some_and(|s| !s.participants.iter().any(|p| p == partner))
                         || runs
                             .get(&Key {
                                 kind: Kind::Dyadic,
@@ -532,10 +531,10 @@ impl DramaState {
                         crate::components::planning::drama::realization::Target::Player
                     } else {
                         crate::components::planning::drama::realization::Target::Specific(
-                            partner.clone(),
+                            partner.to_owned(),
                         )
                     };
-                    let facets = partners.entry(partner).or_default();
+                    let facets = partners.entry(partner.to_owned()).or_default();
                     if let Some(existing) = facets.iter_mut().find(|f| f.id == facet.id) {
                         if !existing.profiles.contains(&constrained) {
                             existing.profiles.push(constrained);
@@ -566,7 +565,7 @@ impl DramaState {
             at,
             ..
         } = *ctx;
-        let options: Vec<_> = partners.keys().cloned().collect();
+        let mut options: Vec<_> = partners.keys().cloned().collect();
         let targets: Vec<_> = options.iter().map(|name| Some(name.as_str())).collect();
         let weights = crate::components::planning::drama::realization::busy_weights(
             &targets,
@@ -574,7 +573,7 @@ impl DramaState {
             &self.partner_weights(config, eligibility, at, actor),
         );
         let (index, _) = pick(seed, &format!("topology-partner-{label}"), &weights);
-        let counterpart = options[index].clone();
+        let counterpart = options.swap_remove(index);
         let mut facets = partners.remove(&counterpart).unwrap();
         facets.sort_by(|a, b| a.id.cmp(&b.id));
         let weights = self.diversity_weights(config, eligibility);

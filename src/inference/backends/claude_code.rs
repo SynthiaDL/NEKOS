@@ -1,6 +1,4 @@
-use crate::inference::types::{StructuredClient, StructuredRequest};
 use crate::inference::{Error, Result};
-use std::pin::Pin;
 // Subscription-backed Claude Code structured inference.
 use crate::{
     contracts::Usage,
@@ -10,7 +8,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    future::Future,
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
@@ -39,7 +36,6 @@ const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation pro
     These two entries are candidates, not committed facts; the next sync can replace them with authoritative committed history. \
     Follow only the latest current input's task and revision directions.";
 
-#[derive(Clone)]
 pub struct ClaudeTransport {
     binary: String,
     model: String,
@@ -47,7 +43,7 @@ pub struct ClaudeTransport {
     root: PathBuf,
     workers: crate::inference::backends::cli::Workers<Worker>,
     rotation_input_limit: u64,
-    authenticated: std::sync::Arc<tokio::sync::OnceCell<()>>,
+    authenticated: tokio::sync::OnceCell<()>,
 }
 // A worker is removed from its slot while a turn is running. Cancellation
 // drops it (kill_on_drop), so a partially consumed stream is never reused.
@@ -89,7 +85,7 @@ impl Drop for Worker {
     fn drop(&mut self) {
         self.diagnostics.abort();
         crate::inference::backends::cli::remove_file(
-            self.system_file.clone(),
+            std::mem::take(&mut self.system_file),
             self.directory.clone(),
         );
     }
@@ -180,8 +176,8 @@ impl ClaudeTransport {
             model,
             effort,
             rotation_input_limit,
-            workers: std::sync::Arc::new(Mutex::new(HashMap::new())),
-            authenticated: std::sync::Arc::new(tokio::sync::OnceCell::new()),
+            workers: Mutex::new(HashMap::new()),
+            authenticated: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -344,44 +340,6 @@ impl ClaudeTransport {
             physical_usage,
         })
     }
-
-    pub(crate) async fn complete_request(
-        &self,
-        request: &StructuredRequest,
-    ) -> Result<ModelOutput<Value>> {
-        crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), request).await
-    }
-}
-
-impl StructuredClient for ClaudeTransport {
-    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
-        Some(std::sync::Arc::new(self.clone()))
-    }
-    fn cache_identity(&self) -> Option<String> {
-        Some(crate::inference::types::configuration_fingerprint(
-            &json!({"binary": self.binary, "model": self.model,
-            "effort": self.effort, "rotation_input_limit": self.rotation_input_limit, "protocol": "claude-code-v1"}),
-        ))
-    }
-    fn model_name(&self) -> &str {
-        &self.model
-    }
-    fn backend_name(&self) -> &'static str {
-        BACKEND
-    }
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> crate::inference::BackendFuture<'a, crate::inference::types::NativeOutput<Value>> {
-        crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
-    }
-    fn complete<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
-    {
-        Box::pin(self.complete_request(request))
-    }
 }
 
 struct Generated<T> {
@@ -404,7 +362,10 @@ impl crate::inference::Backend for ClaudeTransport {
         &self.model
     }
     fn identity(&self) -> String {
-        StructuredClient::cache_identity(self).unwrap()
+        crate::inference::types::configuration_fingerprint(
+            &json!({"binary": self.binary, "model": self.model,
+            "effort": self.effort, "rotation_input_limit": self.rotation_input_limit, "protocol": "claude-code-v1"}),
+        )
     }
     fn policy(&self) -> crate::inference::SessionPolicy {
         let mut p = crate::inference::SessionPolicy::for_backend(BACKEND);
@@ -433,7 +394,7 @@ impl crate::inference::Backend for ClaudeTransport {
                 request,
                 context,
                 messages,
-                StructuredClient::cache_identity(self).as_deref(),
+                Some(&self.identity()),
                 &crate::inference::backends::cli::CallProfile {
                     backend: BACKEND,
                     display_name: "Claude Code",
@@ -595,10 +556,7 @@ impl ClaudeTransport {
         let mut child = match child {
             Ok(child) => child,
             Err(error) => {
-                crate::inference::backends::cli::remove_file(
-                    system_file.clone(),
-                    directory.clone(),
-                );
+                crate::inference::backends::cli::remove_file(system_file, directory.clone());
                 return Err(error.into());
             }
         };
@@ -687,7 +645,7 @@ impl ClaudeTransport {
         }
         send_input(&mut worker.stdin, sent_input).await?;
         while let Some(line) = worker.lines.next_line().await? {
-            let event: Value = serde_json::from_str(&line)
+            let mut event: Value = serde_json::from_str(&line)
                 .map_err(|e| Error::ClaudeCode(format!("malformed NDJSON: {e}")))?;
             if event
                 .get("session_id")
@@ -774,9 +732,9 @@ impl ClaudeTransport {
                         .map_or_else(|| usage.clone(), parse_usage);
                     worker.last_input_tokens = physical_usage.input_tokens;
                     return Ok((
-                        serde_json::from_value::<T>(value.clone())?,
+                        T::deserialize(value)?,
                         usage,
-                        value.clone(),
+                        event.get_mut("structured_output").unwrap().take(),
                         physical_usage,
                     ));
                 }

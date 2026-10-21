@@ -1,6 +1,4 @@
-use super::{
-    ClientChecked, ClientConfig, ClientReady, Error, LlmBackendsConfig, LoggingConfig, Result,
-};
+use super::{ClientConfig, Error, LlmBackendsConfig, LoggingConfig, PreparedBinding, Result};
 use crate::components::{planning::PlanningTask, review::AuditId};
 use std::{collections::BTreeMap, path::PathBuf};
 use strum::VariantArray;
@@ -12,6 +10,22 @@ use crate::contracts::state::Unchecked;
 /// use nekos::{config::StartupConfig, contracts::state::Unchecked};
 /// fn read_unchecked(config: &StartupConfig<Unchecked>) {
 ///     let _ = config.workflow();
+/// }
+/// ```
+///
+/// Checked client and backend settings cannot be edited independently.
+///
+/// ```compile_fail
+/// use nekos::config::StartupConfig;
+/// fn edit(config: &mut StartupConfig) {
+///     config.draft().model_mut().clear();
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nekos::config::StartupConfig;
+/// fn replace_backend(config: &mut StartupConfig) {
+///     config.llm_backends().codex_app_server = None;
 /// }
 /// ```
 ///
@@ -62,9 +76,9 @@ impl startup_state::Sealed for StartupReady {}
 impl StartupValidatedState for StartupChecked {}
 impl StartupValidatedState for StartupReady {}
 
-impl StartupConfig<Unchecked> {
-    fn planning_active(&self, task: PlanningTask) -> bool {
-        crate::components::planning::config::planning_active(
+impl<State> StartupConfig<State> {
+    fn planning_enabled(&self, task: PlanningTask) -> bool {
+        crate::components::planning::config::planning_enabled(
             self.planner.as_ref(),
             self.drama_designer.as_ref(),
             task,
@@ -88,20 +102,20 @@ impl StartupConfig<Unchecked> {
 }
 
 pub struct StartupChecked {
-    clients: ClientBindings<ClientChecked>,
+    _private: (),
 }
 pub struct StartupReady {
-    clients: ClientBindings<ClientReady>,
+    clients: ClientBindings,
 }
-pub struct ClientBindings<State> {
-    pub draft: ClientConfig<State>,
-    pub revision: ClientConfig<State>,
-    pub audits: BTreeMap<AuditId, ClientConfig<State>>,
-    pub verification: ClientConfig<State>,
-    pub revision_continuity: ClientConfig<State>,
-    pub balance: Option<ClientConfig<State>>,
-    pub voice: Option<ClientConfig<State>>,
-    pub planning: BTreeMap<PlanningTask, ClientConfig<State>>,
+pub struct ClientBindings {
+    pub draft: PreparedBinding,
+    pub revision: PreparedBinding,
+    pub audits: BTreeMap<AuditId, PreparedBinding>,
+    pub verification: PreparedBinding,
+    pub revision_continuity: PreparedBinding,
+    pub balance: Option<PreparedBinding>,
+    pub voice: Option<PreparedBinding>,
+    pub planning: BTreeMap<PlanningTask, PreparedBinding>,
 }
 impl StartupConfig<Unchecked> {
     #[allow(clippy::too_many_arguments)]
@@ -157,7 +171,7 @@ impl StartupConfig<Unchecked> {
         self.validate_components()?;
         let p = &self;
         for &task in PlanningTask::VARIANTS {
-            if p.planning_active(task) && !self.planning.contains_key(&task) {
+            if p.planning_enabled(task) && !self.planning.contains_key(&task) {
                 return Err(Error::InvalidConfiguration(format!(
                     "missing explicit client for planning.{}",
                     task.configuration_key()
@@ -179,43 +193,28 @@ impl StartupConfig<Unchecked> {
                 )));
             }
         }
-        let backends = std::sync::Arc::new(self.llm_backends.clone());
         let check = |field: String, c: &ClientConfig| {
-            c.clone()
-                .check_with(backends.clone())
+            c.validate(&self.llm_backends)
                 .map_err(|e| e.at_field(field))
         };
-        let clients = ClientBindings {
-            planning: self
-                .planning
-                .iter()
-                .filter(|(t, _)| p.planning_active(**t))
-                .map(|(t, c)| Ok((*t, check(format!("planning.{}", t.configuration_key()), c)?)))
-                .collect::<Result<_>>()?,
-            audits: self
-                .audits
-                .iter()
-                .map(|(id, c)| Ok((id.clone(), check(format!("audits.{id}"), c)?)))
-                .collect::<Result<_>>()?,
-            draft: check("draft".into(), &self.draft)?,
-            revision: check("revision".into(), &self.revision)?,
-            verification: check("verification".into(), &self.verification)?,
-            revision_continuity: check("revision_continuity".into(), &self.revision_continuity)?,
-            balance: p
-                .review
-                .balance
-                .policy
-                .is_some()
-                .then(|| check("balance".into(), &self.balance))
-                .transpose()?,
-            voice: p
-                .review
-                .voice
-                .monitoring
-                .is_some()
-                .then(|| check("voice".into(), &self.voice))
-                .transpose()?,
-        };
+        for (task, client) in &self.planning {
+            if self.planning_enabled(*task) {
+                check(format!("planning.{}", task.configuration_key()), client)?;
+            }
+        }
+        for (id, client) in &self.audits {
+            check(format!("audits.{id}"), client)?;
+        }
+        check("draft".into(), &self.draft)?;
+        check("revision".into(), &self.revision)?;
+        check("verification".into(), &self.verification)?;
+        check("revision_continuity".into(), &self.revision_continuity)?;
+        if self.review.balance.policy.is_some() {
+            check("balance".into(), &self.balance)?;
+        }
+        if self.review.voice.monitoring.is_some() {
+            check("voice".into(), &self.voice)?;
+        }
         Ok(StartupConfig {
             database: self.database,
             workflow: self.workflow,
@@ -237,60 +236,72 @@ impl StartupConfig<Unchecked> {
             voice: self.voice,
             planning: self.planning,
 
-            state: StartupChecked { clients },
+            state: StartupChecked { _private: () },
         })
     }
 }
 impl StartupConfig<StartupChecked> {
-    pub fn clients(&self) -> &ClientBindings<ClientChecked> {
-        &self.state.clients
-    }
     pub fn prepare(self) -> Result<StartupConfig<StartupReady>> {
-        let c = self.state.clients;
+        let prepare = |field: String, client: ClientConfig| {
+            client
+                .prepare_validated(&self.llm_backends)
+                .map(super::PreparedClient::into_binding)
+                .map_err(|e| e.at_field(field))
+        };
+        let enabled_planning = self
+            .planning
+            .keys()
+            .copied()
+            .filter(|task| self.planning_enabled(*task))
+            .collect::<Vec<_>>();
+        let (draft, draft_binding) = prepare("draft".into(), self.draft)?;
+        let (revision, revision_binding) = prepare("revision".into(), self.revision)?;
+        let (verification, verification_binding) =
+            prepare("verification".into(), self.verification)?;
+        let (revision_continuity, revision_continuity_binding) =
+            prepare("revision_continuity".into(), self.revision_continuity)?;
+        let mut audits = BTreeMap::new();
+        let mut audit_bindings = BTreeMap::new();
+        for (id, client) in self.audits {
+            let (config, binding) = prepare(format!("audits.{id}"), client)?;
+            // Audit IDs are retained independently by settings and runtime bindings.
+            audit_bindings.insert(id.clone(), binding);
+            audits.insert(id, config);
+        }
+        let mut planning = BTreeMap::new();
+        let mut planning_bindings = BTreeMap::new();
+        for (task, client) in self.planning {
+            let config = if enabled_planning.contains(&task) {
+                let (config, binding) =
+                    prepare(format!("planning.{}", task.configuration_key()), client)?;
+                planning_bindings.insert(task, binding);
+                config
+            } else {
+                client
+            };
+            planning.insert(task, config);
+        }
+        let (balance, balance_binding) = if self.review.balance.policy.is_some() {
+            let (config, binding) = prepare("balance".into(), self.balance)?;
+            (config, Some(binding))
+        } else {
+            (self.balance, None)
+        };
+        let (voice, voice_binding) = if self.review.voice.monitoring.is_some() {
+            let (config, binding) = prepare("voice".into(), self.voice)?;
+            (config, Some(binding))
+        } else {
+            (self.voice, None)
+        };
         let clients = ClientBindings {
-            draft: c.draft.prepare().map_err(|e| e.at_field("draft"))?,
-            revision: c.revision.prepare().map_err(|e| e.at_field("revision"))?,
-            verification: c
-                .verification
-                .prepare()
-                .map_err(|e| e.at_field("verification"))?,
-            revision_continuity: c
-                .revision_continuity
-                .prepare()
-                .map_err(|e| e.at_field("revision_continuity"))?,
-            audits: c
-                .audits
-                .into_iter()
-                .map(|(id, c)| {
-                    Ok((
-                        id.clone(),
-                        c.prepare()
-                            .map_err(|e| e.at_field(format!("audits.{id}")))?,
-                    ))
-                })
-                .collect::<Result<_>>()?,
-            planning: c
-                .planning
-                .into_iter()
-                .map(|(t, c)| {
-                    Ok((
-                        t,
-                        c.prepare().map_err(|e| {
-                            e.at_field(format!("planning.{}", t.configuration_key()))
-                        })?,
-                    ))
-                })
-                .collect::<Result<_>>()?,
-            balance: c
-                .balance
-                .map(ClientConfig::prepare)
-                .transpose()
-                .map_err(|e| e.at_field("balance"))?,
-            voice: c
-                .voice
-                .map(ClientConfig::prepare)
-                .transpose()
-                .map_err(|e| e.at_field("voice"))?,
+            draft: draft_binding,
+            revision: revision_binding,
+            verification: verification_binding,
+            revision_continuity: revision_continuity_binding,
+            audits: audit_bindings,
+            planning: planning_bindings,
+            balance: balance_binding,
+            voice: voice_binding,
         };
         Ok(StartupConfig {
             database: self.database,
@@ -304,14 +315,14 @@ impl StartupConfig<StartupChecked> {
             player_character: self.player_character,
             logging: self.logging,
             llm_backends: self.llm_backends,
-            draft: self.draft,
-            revision: self.revision,
-            audits: self.audits,
-            verification: self.verification,
-            revision_continuity: self.revision_continuity,
-            balance: self.balance,
-            voice: self.voice,
-            planning: self.planning,
+            draft,
+            revision,
+            audits,
+            verification,
+            revision_continuity,
+            balance,
+            voice,
+            planning,
 
             state: StartupReady { clients },
         })
@@ -332,7 +343,7 @@ pub type StartupParts = (
     crate::components::review::config::ReviewConfig,
     String,
     String,
-    ClientBindings<ClientReady>,
+    ClientBindings,
 );
 impl StartupConfig<StartupReady> {
     pub fn into_parts(self) -> StartupParts {

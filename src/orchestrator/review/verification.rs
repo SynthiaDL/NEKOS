@@ -9,7 +9,7 @@ pub(super) struct RevisionCheck<'a> {
     pub(super) state: &'a RevisionState,
     pub(super) round: usize,
 }
-impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
+impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
     pub(super) async fn verify_revision(
         &self,
         scope: &ReviewTurn<'_>,
@@ -25,7 +25,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     )> {
         let component = self.verification();
         let auditing = Self::auditing(
-            &*self.clients.revision_continuity,
+            &self.clients.revision_continuity,
             &self.review.revision_continuity,
         );
         let turn = scope.turn();
@@ -60,7 +60,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         }
         let verification = verification?;
         let continuity =
-            Assessment::from_output(&self.review.revision_continuity, &continuity?.value);
+            Assessment::from_output(&self.review.revision_continuity, continuity?.value);
         Ok((verification.value, continuity))
     }
 }

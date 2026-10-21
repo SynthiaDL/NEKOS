@@ -147,28 +147,28 @@ async fn codex_reuses_scopes_and_isolates_session_lane_revision_and_task() {
     let (rt, calls) = runtime("codex-app-server", None);
     let mut c = context("one", "persona", "a");
     let r = request();
-    let first = rt.execute(&r, &c).await.unwrap().handle;
-    assert_eq!(first, rt.execute(&r, &c).await.unwrap().handle);
+    let first = rt.execute(r.clone(), &c).await.unwrap().handle;
+    assert_eq!(first, rt.execute(r.clone(), &c).await.unwrap().handle);
     c.authority.as_mut().unwrap().lane = "audit".into();
-    assert_ne!(first, rt.execute(&r, &c).await.unwrap().handle);
+    assert_ne!(first, rt.execute(r.clone(), &c).await.unwrap().handle);
     c.authority.as_mut().unwrap().lane = "persona".into();
     c.authority.as_mut().unwrap().session_id = "two".into();
-    assert_ne!(first, rt.execute(&r, &c).await.unwrap().handle);
+    assert_ne!(first, rt.execute(r.clone(), &c).await.unwrap().handle);
     c.authority.as_mut().unwrap().session_id = "one".into();
     c.authority.as_mut().unwrap().context_revision = 1;
-    assert_ne!(first, rt.execute(&r, &c).await.unwrap().handle);
+    assert_ne!(first, rt.execute(r.clone(), &c).await.unwrap().handle);
     c.authority.as_mut().unwrap().context_revision = 0;
-    let mut changed = r.clone();
+    let mut changed = r;
     changed.instructions.push_str(" revised");
-    assert_ne!(first, rt.execute(&changed, &c).await.unwrap().handle);
+    assert_ne!(first, rt.execute(changed, &c).await.unwrap().handle);
     assert_eq!(calls.calls.lock().unwrap().len(), 6);
 }
 #[tokio::test]
 async fn claude_snapshots_are_fresh_even_when_the_context_is_identical() {
     let (rt, calls) = runtime("claude-code", None);
     let c = context("one", "audit", "a");
-    let a = rt.execute(&request(), &c).await.unwrap();
-    let b = rt.execute(&request(), &c).await.unwrap();
+    let a = rt.execute(request(), &c).await.unwrap();
+    let b = rt.execute(request(), &c).await.unwrap();
     assert_ne!(a.handle, b.handle);
     assert_eq!(calls.closed.lock().unwrap().len(), 2);
     assert!(calls.calls.lock().unwrap().iter().all(|c| c.1.is_none()));
@@ -177,25 +177,25 @@ async fn claude_snapshots_are_fresh_even_when_the_context_is_identical() {
 async fn commit_promotes_authority_without_carrying_another_attempts_candidate() {
     let (rt, calls) = runtime("codex-app-server", None);
     let mut c = context("one", "audit", "a");
-    let a = rt.execute(&request(), &c).await.unwrap().handle;
+    let a = rt.execute(request(), &c).await.unwrap().handle;
     rt.finish_attempt("a", Some("turn1")).await.unwrap();
     c.authority.as_mut().unwrap().parent_turn_id = Some("turn1".into());
     c.authority.as_mut().unwrap().attempt_id = Some("b".into());
-    assert_eq!(a, rt.execute(&request(), &c).await.unwrap().handle);
+    assert_eq!(a, rt.execute(request(), &c).await.unwrap().handle);
     rt.finish_attempt("b", None).await.unwrap();
-    assert_ne!(a, rt.execute(&request(), &c).await.unwrap().handle);
+    assert_ne!(a, rt.execute(request(), &c).await.unwrap().handle);
     assert!(!calls.closed.lock().unwrap().is_empty());
 }
 #[tokio::test]
 async fn parent_conflict_and_unknown_pending_attempt_force_rebuild() {
     let (rt, _) = runtime("codex-app-server", None);
     let mut c = context("one", "audit", "a");
-    let a = rt.execute(&request(), &c).await.unwrap().handle;
+    let a = rt.execute(request(), &c).await.unwrap().handle;
     c.authority.as_mut().unwrap().attempt_id = Some("b".into());
-    let b = rt.execute(&request(), &c).await.unwrap().handle;
+    let b = rt.execute(request(), &c).await.unwrap().handle;
     assert_ne!(a, b);
     c.authority.as_mut().unwrap().parent_turn_id = Some("changed".into());
-    assert_ne!(b, rt.execute(&request(), &c).await.unwrap().handle);
+    assert_ne!(b, rt.execute(request(), &c).await.unwrap().handle);
 }
 #[tokio::test]
 async fn writer_reuses_only_exact_history_prefix_and_preserves_native_parts() {
@@ -204,19 +204,19 @@ async fn writer_reuses_only_exact_history_prefix_and_preserves_native_parts() {
         let mut c = context("one", "writer", "a");
         c.kind = ContextKind::History;
         c.fixed = vec![ModelContent::user_text("canon")];
-        let a = rt.execute(&request(), &c).await.unwrap();
+        let a = rt.execute(request(), &c).await.unwrap();
         let h = a.handle.clone();
         c.history.push(ModelContent::user_text(c.input.text()));
         c.history.push(a.response.unwrap());
         c.input = "revision".into();
-        let b = rt.execute(&request(), &c).await.unwrap();
+        let b = rt.execute(request(), &c).await.unwrap();
         assert_eq!(h, b.handle);
         assert_eq!(
             b.output.value["messages"][2]["parts"][0]["thoughtSignature"],
             "same-attempt"
         );
         c.history.clear();
-        assert_ne!(h, rt.execute(&request(), &c).await.unwrap().handle);
+        assert_ne!(h, rt.execute(request(), &c).await.unwrap().handle);
     }
 }
 #[tokio::test]
@@ -226,14 +226,14 @@ async fn failed_or_invalid_output_is_not_reused() {
         let mut c = context("one", "audit", "a");
         c.input = text.into();
         if text == "bad-schema" {
-            let raw = rt.execute(&request(), &c).await.unwrap();
+            let raw = rt.execute(request(), &c).await.unwrap();
             assert!(request().decode::<Value, _>(raw.output).is_err());
             rt.finish_attempt("a", None).await.unwrap();
         } else {
-            assert!(rt.execute(&request(), &c).await.is_err());
+            assert!(rt.execute(request(), &c).await.is_err());
         }
         c.input = "rebuild".into();
-        rt.execute(&request(), &c).await.unwrap();
+        rt.execute(request(), &c).await.unwrap();
         assert!(calls.calls.lock().unwrap().iter().all(|c| c.1.is_none()));
         assert!(!calls.closed.lock().unwrap().is_empty());
     }
@@ -249,7 +249,7 @@ async fn cancelled_call_discards_durable_handle_and_rebuilds() {
     // A wall-clock deadline can expire during SQLite setup on a busy test runner.
     {
         let request = request();
-        let execution = rt.execute(&request, &c);
+        let execution = rt.execute(request, &c);
         tokio::pin!(execution);
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             tokio::select! {
@@ -261,7 +261,7 @@ async fn cancelled_call_discards_durable_handle_and_rebuilds() {
         .expect("backend did not accept cancellation fixture");
     }
     c.input = "rebuild".into();
-    rt.execute(&request(), &c).await.unwrap();
+    rt.execute(request(), &c).await.unwrap();
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
         calls.closed_event.notified(),
@@ -285,9 +285,9 @@ async fn limit_rotation_rebuilds_using_only_current_selected_context() {
     p.cache_read_ratio = None;
     rt = rt.with_policy(p).unwrap();
     let mut c = context("one", "audit", "a");
-    let a = rt.execute(&request(), &c).await.unwrap().handle;
+    let a = rt.execute(request(), &c).await.unwrap().handle;
     c.input = "new selected window".into();
-    let b = rt.execute(&request(), &c).await.unwrap();
+    let b = rt.execute(request(), &c).await.unwrap();
     assert_ne!(a, b.handle);
     assert_eq!(b.output.value["answer"], "new selected window");
     assert!(!calls.closed.lock().unwrap().is_empty());
@@ -309,8 +309,8 @@ async fn same_scope_serializes_and_distinct_lanes_overlap_across_managers() {
         let second_context = context("one", if same { "audit" } else { "persona" }, "a");
         let request = request();
         let (first_runtime, second_runtime) = tokio::join!(
-            first_runtime.execute(&request, &first_context),
-            second_runtime.execute(&request, &second_context)
+            first_runtime.execute(request.clone(), &first_context),
+            second_runtime.execute(request, &second_context)
         );
         first_runtime.unwrap();
         second_runtime.unwrap();
@@ -330,8 +330,8 @@ async fn lifecycle_isolates_different_backends_sharing_storage() {
     policy.reuse_snapshots = true;
     b = b.with_policy(policy).unwrap();
     let c = context("one", "audit", "a");
-    a.execute(&request(), &c).await.unwrap();
-    b.execute(&request(), &c).await.unwrap();
+    a.execute(request(), &c).await.unwrap();
+    b.execute(request(), &c).await.unwrap();
     a.finish_attempt("a", None).await.unwrap();
     assert!(closed.closed.lock().unwrap().is_empty());
     let rows = s.backend_conversations_for_session("one").await.unwrap();
@@ -503,20 +503,20 @@ async fn explicit_cache_and_inline_fallback_deliver_identical_complete_histories
             ModelContent::user_text("COMMITTED"),
             ModelContent::model_text("original"),
         ];
-        rt.execute(&request(), &c).await.unwrap();
+        rt.execute(request(), &c).await.unwrap();
         c.history.push(ModelContent::user_text("draft"));
         c.history.push(ModelContent {
             role: "model".into(),
             parts: vec![json!({"text":"candidate","thoughtSignature":"native-signature"})],
         });
-        let out = rt.execute(&request(), &c).await.unwrap();
+        let out = rt.execute(request(), &c).await.unwrap();
         assert_eq!(
             out.output.value["messages"][4]["parts"][0]["thoughtSignature"],
             "native-signature"
         );
         assert_eq!(backend.created.load(Ordering::SeqCst), usize::from(!fail));
         c.authority.as_mut().unwrap().session_id = "fork".into();
-        rt.execute(&request(), &c).await.unwrap();
+        rt.execute(request(), &c).await.unwrap();
         assert_eq!(
             backend.created.load(Ordering::SeqCst),
             if fail { 0 } else { 2 }
@@ -535,9 +535,9 @@ async fn explicit_cache_rebuilds_on_incompatible_history_in_the_same_session() {
     c.kind = ContextKind::History;
     c.fixed = vec![ModelContent::user_text("CANON")];
     c.history = vec![ModelContent::user_text("old branch")];
-    rt.execute(&request(), &c).await.unwrap();
+    rt.execute(request(), &c).await.unwrap();
     c.history = vec![ModelContent::user_text("revised branch")];
-    rt.execute(&request(), &c).await.unwrap();
+    rt.execute(request(), &c).await.unwrap();
     assert_eq!(backend.created.load(Ordering::SeqCst), 2);
 }
 
@@ -565,7 +565,7 @@ fn json_context_projection_preserves_every_field_and_rebinds_only_dynamic_input(
     }
     assert_eq!(rebuilt, full);
     let old = c.fingerprint();
-    let mut changed = full.clone();
+    let mut changed = full;
     changed["protocol_correction"] = json!({"error":"repair"});
     c.bind_input(&changed.to_string().into()).unwrap();
     assert!(c.input.text().contains("protocol_correction"));
@@ -594,10 +594,10 @@ async fn attempt_cancellation_discards_completed_sibling_lanes() {
     let dir = tempfile::tempdir().unwrap();
     let s = Storage::open(dir.path().join("db")).await.unwrap();
     let (rt, calls) = runtime("codex-app-server", Some(s.clone()));
-    rt.execute(&request(), &context("one", "persona", "a"))
+    rt.execute(request(), &context("one", "persona", "a"))
         .await
         .unwrap();
-    rt.execute(&request(), &context("one", "events", "a"))
+    rt.execute(request(), &context("one", "events", "a"))
         .await
         .unwrap();
     drop(nekos::inference::AttemptGuard::new(vec![rt], "a".into()));
@@ -625,10 +625,10 @@ async fn same_backend_executors_close_only_handles_they_own() {
     let s = Storage::open(dir.path().join("db")).await.unwrap();
     let (a, ac) = runtime("codex-app-server", Some(s.clone()));
     let (b, bc) = runtime("codex-app-server", Some(s.clone()));
-    a.execute(&request(), &context("one", "persona", "a"))
+    a.execute(request(), &context("one", "persona", "a"))
         .await
         .unwrap();
-    b.execute(&request(), &context("one", "audit", "a"))
+    b.execute(request(), &context("one", "audit", "a"))
         .await
         .unwrap();
     a.finish_attempt("a", None).await.unwrap();

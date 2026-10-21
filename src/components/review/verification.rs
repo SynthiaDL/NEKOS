@@ -37,7 +37,7 @@ impl<C: CorrectorClient> Verification<'_, C> {
                 InputPart::text(verification_input(
                     &state.verification(),
                     original,
-                    &state.candidate,
+                    state.candidate(original),
                     revised,
                 )),
             ]),
@@ -53,7 +53,7 @@ impl<C: CorrectorClient> Verification<'_, C> {
                 &self.prompt.question,
                 &scope.context.session.player_character,
             ),
-            &context,
+            context,
         )
         .await
     }

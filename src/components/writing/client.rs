@@ -114,9 +114,12 @@ impl WriterAdapter {
                 ..Default::default()
             },
         };
-        let out = self.core.runtime.execute(&task, context).await?;
-        let response = out.response.clone();
-        let decoded = task.decode::<Value, _>(out.output)?;
+        let decoded = self
+            .core
+            .runtime
+            .execute_typed::<Value>(task, context)
+            .await?;
+        let response = decoded.context;
         let value = decoded.value;
         let draft: TurnDraft = if options {
             serde_json::from_value::<WriterResultWithOptions>(value)?.into()

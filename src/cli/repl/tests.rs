@@ -274,25 +274,28 @@ impl nekos::components::review::client::CorrectorClient for OfflineClient {
 }
 async fn offline_runtime(
     path: &Path,
-) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient> {
-    use std::{collections::BTreeMap, sync::Arc};
+) -> nekos::orchestrator::Orchestrator<
+    OfflineClient,
+    OfflineClient,
+    nekos::inference::InferenceClient,
+> {
+    use std::collections::BTreeMap;
     let storage = nekos::storage::Storage::open(path).await.unwrap();
     let prompts =
         nekos::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
     let mut review = prompts.review().clone();
     review.balance.policy = None;
     review.voice.monitoring = None;
-    let client = Arc::new(OfflineClient);
     let clients = nekos::orchestrator::Clients {
-        draft: client.clone(),
-        revision: client.clone(),
+        draft: OfflineClient,
+        revision: OfflineClient,
         audits: review
             .audits
             .iter()
-            .map(|a| (a.id.clone(), client.clone()))
+            .map(|a| (a.id.clone(), OfflineClient))
             .collect(),
-        verification: client.clone(),
-        revision_continuity: client,
+        verification: OfflineClient,
+        revision_continuity: OfflineClient,
         voice: None,
         balance: None,
         planning: BTreeMap::new(),

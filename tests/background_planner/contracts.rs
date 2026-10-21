@@ -179,13 +179,13 @@ fn background_only_configuration_never_loads_drama_resources() {
     source["drama_designer"]["event_designer"]["opening"]["instructions_files"] =
         toml::Value::Array(vec!["missing-opening.md".into()]);
     let file = PlanningConfigFile::parse(&toml::to_string(&source).unwrap()).unwrap();
-    let planning = file.planner(Path::new(".")).unwrap().unwrap();
-    let drama = file.drama(Path::new("."), Some(&planning)).unwrap();
+    let (planning, drama) = file.resolve(Path::new(".")).unwrap();
+    let planning = planning.unwrap();
     assert!(drama.is_none());
     let fixture = planner();
     let session = WorldPlanningSession::new(
         fixture.state().clone(),
-        planning.clone(),
+        &planning,
         drama,
         fixture.context().clone(),
         "continue".into(),

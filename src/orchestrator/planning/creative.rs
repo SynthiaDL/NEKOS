@@ -1,8 +1,8 @@
 //! Schedule creative generation and review; domain components own eligibility and selection.
-use super::{AttemptTrace, CommittedContext, PlanningPipeline, Result, WorldPlanningSession};
+use super::{AttemptTrace, PlanningPipeline, Result, WorldPlanningSession};
 use crate::components::planning::creative::{CreativePlanning, decode_opening_review};
 use crate::inference::Error as InferenceError;
-impl PlanningPipeline<'_> {
+impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
     async fn execute_creative<T>(
         &self,
         task: &crate::components::planning::PlanningRequest,
@@ -32,11 +32,11 @@ impl PlanningPipeline<'_> {
         config: &crate::components::planning::DramaConfig<
             crate::components::planning::ConfigChecked,
         >,
-        context: &CommittedContext,
         input: &str,
         root: &str,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<()> {
+        let context = planner.context();
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
         let Some(mut creative) = CreativePlanning::new(
@@ -104,36 +104,48 @@ impl PlanningPipeline<'_> {
         if let Some(selected) = selection
             .as_mut()
             .and_then(|selection| selection.selected_mut())
-            && let Some(task) = selected.review_task(&creative)?
         {
-            let mut events = Vec::new();
-            let call = self.call(&task)?;
-            let result = tokio::time::timeout(
-                std::time::Duration::from_secs(creative.timeout_seconds(task.task)),
-                async {
-                    let raw = call.start(&task).await?;
-                    call.finish(&task, raw, &mut events, decode_opening_review)
-                        .await
-                },
-            )
-            .await
-            .map_err(|_| InferenceError::RequestTimeout("drama_opening_review timed out".into()));
-            self.record_events(&task, events, trace).await?;
-            if let Some(task) = selected.revision_task(&creative, &result??)? {
-                let mut events = Vec::new();
-                let result = self
-                    .execute_creative(
-                        &task,
-                        creative.timeout_seconds(task.task),
-                        &mut events,
-                        |value| selected.prepare_revision(value),
-                    )
-                    .await;
-                self.record_events(&task, events, trace).await?;
-                selected.accept_revision(result?);
-            }
+            self.review_opening(&creative, selected, trace).await?;
         }
-        creative.finish(planner, selection);
+        let update = creative.finish(selection);
+        planner.apply_creative_state(update);
+        Ok(())
+    }
+    async fn review_opening(
+        &self,
+        creative: &CreativePlanning<'_>,
+        selected: &mut crate::components::planning::creative::SelectedOpening,
+        trace: &mut AttemptTrace<'_>,
+    ) -> Result<()> {
+        let Some(task) = selected.review_task(creative)? else {
+            return Ok(());
+        };
+        let mut events = Vec::new();
+        let call = self.call(&task)?;
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(creative.timeout_seconds(task.task)),
+            async {
+                let raw = call.start(&task).await?;
+                call.finish(&task, raw, &mut events, decode_opening_review)
+                    .await
+            },
+        )
+        .await
+        .map_err(|_| InferenceError::RequestTimeout("drama_opening_review timed out".into()));
+        self.record_events(&task, events, trace).await?;
+        if let Some(task) = selected.revision_task(creative, &result??)? {
+            let mut events = Vec::new();
+            let result = self
+                .execute_creative(
+                    &task,
+                    creative.timeout_seconds(task.task),
+                    &mut events,
+                    |value| selected.prepare_revision(value),
+                )
+                .await;
+            self.record_events(&task, events, trace).await?;
+            selected.accept_revision(result?);
+        }
         Ok(())
     }
 }

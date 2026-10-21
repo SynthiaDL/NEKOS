@@ -41,7 +41,7 @@ fn historical_quote_snapshots_load_but_serialize_as_matter() {
                     structures: vec![record.clone()],
                     scenes: vec![]
                 }],
-                &[(1, "committed".into())],
+                &[(1, "committed")],
                 &["a".into(), "b".into()]
             )
             .is_err()

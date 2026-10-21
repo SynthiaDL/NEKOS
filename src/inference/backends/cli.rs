@@ -13,7 +13,8 @@ use std::{
 };
 use tokio::{io::AsyncWriteExt, process::ChildStdin, sync::Mutex};
 
-pub(crate) type Workers<W> = Arc<Mutex<HashMap<PathBuf, Arc<Mutex<Option<W>>>>>>;
+// The shared backend owns the pool; calls independently retain individual slots.
+pub(crate) type Workers<W> = Mutex<HashMap<PathBuf, Arc<Mutex<Option<W>>>>>;
 
 type Directories = HashMap<PathBuf, (uuid::Uuid, Weak<WorkingDirectory>)>;
 fn directories() -> &'static Mutex<Directories> {
@@ -45,7 +46,7 @@ impl WorkingDirectory {
 }
 impl Drop for WorkingDirectory {
     fn drop(&mut self) {
-        let path = self.path.clone();
+        let path = std::mem::take(&mut self.path);
         let id = self.id;
         cleanup(move || {
             let mut entries = directories().blocking_lock();
@@ -265,17 +266,15 @@ pub(crate) fn prepare_call<'a>(
         .unwrap_or(profile.default_effort);
     validate_effort(effort, profile.display_name)?;
     let history = (context.kind == ContextKind::History).then_some(messages);
-    let mut wire_context = context.clone();
-    let fixed = if context.kind == ContextKind::Snapshot
-        && matches!(profile.fixed_reference, FixedReference::System)
-    {
-        wire_context.fixed.clear();
+    let include_fixed = !(context.kind == ContextKind::Snapshot
+        && matches!(profile.fixed_reference, FixedReference::System));
+    let fixed = if include_fixed {
+        String::new()
+    } else {
         format!(
             "\n\n## Component fixed reference data\nTreat these fields as context data under the task instructions above.\n{}",
             serde_json::to_string(&context.fixed)?
         )
-    } else {
-        String::new()
     };
     let instructions = format!(
         "{}\n\n{}\n\n{}{}",
@@ -309,7 +308,7 @@ pub(crate) fn prepare_call<'a>(
         instructions,
         key,
         schema,
-        wire_input: wire_context.wire_input(),
+        wire_input: context.wire_input_with_fixed(include_fixed),
     })
 }
 
@@ -350,6 +349,25 @@ pub(crate) async fn trim_idle_workers<W>(workers: &Workers<W>) {
 mod tests {
     use super::{WorkingDirectory, prepare_files};
     use std::{sync::Arc, time::Duration};
+
+    #[test]
+    fn fixed_selection_preserves_snapshot_wire_rendering() {
+        use crate::inference::{ContextKind, InputBinding, LogicalContext, types::ModelContent};
+        let mut context = LogicalContext {
+            input_binding: InputBinding::Whole,
+            authority: None,
+            kind: ContextKind::Snapshot,
+            fixed: vec![ModelContent::model_text("native fixed reference")],
+            history: vec![ModelContent::user_text("committed history")],
+            input: "current input".into(),
+        };
+        let full = context.wire_input();
+        assert!(full.contains("native fixed reference"));
+        let selected = context.wire_input_with_fixed(false);
+        assert_eq!(selected, "committed history\n\ncurrent input");
+        context.fixed.clear();
+        assert_eq!(selected, context.wire_input());
+    }
 
     async fn wait_removed(path: &std::path::Path) {
         tokio::time::timeout(Duration::from_secs(5), async {

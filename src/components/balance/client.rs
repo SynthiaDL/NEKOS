@@ -82,9 +82,10 @@ impl BalanceAdapter {
             schema: serde_json::to_value(schema_for!(RecognitionWire))?,
             options: self.call_options.clone(),
         };
-        let output = self.runtime.execute(&task, context).await?;
-        Ok(task
-            .decode::<RecognitionWire, _>(output.output)?
-            .map(|v| v.balance))
+        let output = self
+            .runtime
+            .execute_typed::<RecognitionWire>(task, context)
+            .await?;
+        Ok(output.into_completion().map(|v| v.balance))
     }
 }

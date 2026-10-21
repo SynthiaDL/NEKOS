@@ -28,14 +28,15 @@ pub(crate) struct Finding {
 impl Finding {
     pub(crate) fn from_audit(
         source: &str,
-        audit: &ReviewResult<AuditResult, FeedbackChecked>,
+        audit: ReviewResult<AuditResult, FeedbackChecked>,
     ) -> Self {
+        let (audit, rejections) = audit.into_parts();
         Self {
             source: source.into(),
             scope: RequirementScope::Required,
-            requires_revision: audit.value().requires_revision,
-            review: audit.value().review.clone(),
-            rejections: Some(audit.rejections().clone()),
+            requires_revision: audit.requires_revision,
+            review: audit.review,
+            rejections: Some(rejections),
         }
     }
     pub(crate) fn adjustment(source: &str, requires_revision: bool, review: String) -> Self {
@@ -135,22 +136,26 @@ fn rejection_requirements(records: &[RejectionRecord]) -> String {
 pub(crate) struct RevisionState {
     requirements: RepairRequirements,
     review: Option<String>,
-    pub(crate) candidate: TurnDraft,
+    candidate: Option<TurnDraft>,
 }
 pub(crate) enum RevisionDecision {
     Accepted(TurnDraft),
     Rejected {
         source: &'static str,
         review: String,
+        candidate: TurnDraft,
     },
 }
 impl RevisionState {
-    pub(crate) fn new(requirements: RepairRequirements, candidate: TurnDraft) -> Self {
+    pub(crate) fn new(requirements: RepairRequirements) -> Self {
         Self {
             requirements,
             review: None,
-            candidate,
+            candidate: None,
         }
+    }
+    pub(crate) fn candidate<'a>(&'a self, original: &'a TurnDraft) -> &'a TurnDraft {
+        self.candidate.as_ref().unwrap_or(original)
     }
     pub(crate) fn repair(&self) -> String {
         self.with_feedback(self.requirements.repair())
@@ -167,14 +172,14 @@ impl RevisionState {
         }
     }
     pub(crate) fn retry(&mut self, candidate: TurnDraft, review: String) {
-        self.candidate = candidate;
+        self.candidate = Some(candidate);
         self.review = Some(review);
     }
     pub(crate) fn assess(
         &mut self,
         mut revised: TurnDraft,
         verification: ReviewResult<VerificationResult, FeedbackChecked>,
-        continuity: &super::auditing::Assessment,
+        continuity: super::auditing::Assessment,
         feedback: &mut ReviewFeedback,
     ) -> Result<RevisionDecision> {
         let old_count = feedback.rejections().len();
@@ -192,14 +197,15 @@ impl RevisionState {
             return Ok(RevisionDecision::Accepted(revised));
         }
         let (source, review) = if verification.passed {
-            (
-                "revised continuity audit",
-                continuity.finding.review.clone(),
-            )
+            ("revised continuity audit", continuity.finding.review)
         } else {
             ("corrector verification", verification.review)
         };
-        Ok(RevisionDecision::Rejected { source, review })
+        Ok(RevisionDecision::Rejected {
+            source,
+            review,
+            candidate: revised,
+        })
     }
 }
 
@@ -272,7 +278,7 @@ mod tests {
             narrative: "candidate".into(),
             options: vec![],
         };
-        let mut state = RevisionState::new(requirements, candidate.clone());
+        let mut state = RevisionState::new(requirements);
         state.retry(candidate, "first failure".into());
         assert!(state.repair().contains("original fact"));
         assert!(state.repair().contains("do not redraw"));
@@ -302,7 +308,7 @@ mod tests {
                 &[],
             )
             .unwrap();
-            let mut state = RevisionState::new(requirements, candidate.clone());
+            let mut state = RevisionState::new(requirements);
             let mut continuity_finding = finding(
                 "renamed continuity",
                 RequirementScope::Required,
@@ -326,7 +332,7 @@ mod tests {
                     })
                     .check(feedback.proposals())
                     .unwrap(),
-                    &continuity,
+                    continuity,
                     &mut feedback,
                 )
                 .unwrap();

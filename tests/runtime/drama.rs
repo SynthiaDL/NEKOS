@@ -279,14 +279,14 @@ impl nekos::inference::types::StructuredClient for CouplingClient {
     fn backend_name(&self) -> &'static str {
         "fixture"
     }
-    fn complete<'a>(
-        &'a self,
-        request: &'a nekos::inference::types::StructuredRequest,
+    fn complete(
+        &self,
+        request: nekos::inference::types::StructuredRequest,
     ) -> std::pin::Pin<
         Box<
             dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
                 + Send
-                + 'a,
+                + '_,
         >,
     > {
         Box::pin(async move {

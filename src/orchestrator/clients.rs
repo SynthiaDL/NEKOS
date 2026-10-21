@@ -6,17 +6,17 @@ use crate::components::writing::client::WriterClient;
 use crate::inference::types::StructuredClient;
 use std::{collections::BTreeMap, sync::Arc};
 
-pub struct Clients<W, C> {
-    pub draft: Arc<W>,
-    pub revision: Arc<W>,
-    pub audits: BTreeMap<AuditId, Arc<C>>,
-    pub verification: Arc<C>,
-    pub revision_continuity: Arc<C>,
+pub struct Clients<W, C, P> {
+    pub draft: W,
+    pub revision: W,
+    pub audits: BTreeMap<AuditId, C>,
+    pub verification: C,
+    pub revision_continuity: C,
     pub balance: Option<Arc<dyn crate::components::balance::client::BalanceClient>>,
     pub voice: Option<Arc<dyn crate::components::voice::client::VoiceClient>>,
-    pub planning: BTreeMap<PlanningTask, Arc<dyn StructuredClient>>,
+    pub planning: BTreeMap<PlanningTask, P>,
 }
-impl<W: WriterClient, C: CorrectorClient> Clients<W, C> {
+impl<W: WriterClient, C: CorrectorClient, P: StructuredClient> Clients<W, C, P> {
     pub(crate) fn runtimes(&self) -> Vec<&crate::inference::Runtime> {
         let mut runtimes = Vec::new();
         for c in [&self.draft, &self.revision] {

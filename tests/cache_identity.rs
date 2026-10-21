@@ -9,8 +9,9 @@ use nekos::{
     },
 };
 use serde_json::{Value, json};
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin};
 
+#[derive(Clone)]
 struct Echo(Option<&'static str>);
 impl StructuredClient for Echo {
     fn model_name(&self) -> &'static str {
@@ -22,10 +23,10 @@ impl StructuredClient for Echo {
     fn cache_identity(&self) -> Option<String> {
         self.0.map(str::to_owned)
     }
-    fn complete<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    fn complete(
+        &self,
+        request: StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         Box::pin(async move {
             Ok(ModelOutput {
@@ -54,7 +55,7 @@ fn preparation_identity_covers_the_complete_request_and_client() {
     let client = Echo(Some("config"));
     let key = original.preparation_key(&client).unwrap();
     assert!(key.is_some());
-    assert_eq!(key, original.clone().preparation_key(&client).unwrap());
+    assert_eq!(key, original.preparation_key(&client).unwrap());
     let mut variants = vec![];
     let mut r = original.clone();
     r.name = "other".into();
@@ -96,7 +97,7 @@ fn preparation_identity_covers_the_complete_request_and_client() {
 }
 #[tokio::test]
 async fn configured_defaults_affect_identity_and_preserve_call_overrides() {
-    let inner: Arc<dyn StructuredClient> = Arc::new(Echo(Some("config")));
+    let inner = Echo(Some("config"));
     let disabled = ConfiguredClient::new(
         inner.clone(),
         CallOptions {
@@ -114,19 +115,19 @@ async fn configured_defaults_affect_identity_and_preserve_call_overrides() {
     assert_ne!(disabled.cache_identity(), enabled.cache_identity());
     let mut request = request();
     assert_eq!(
-        disabled.complete(&request).await.unwrap().value["thinking_enabled"],
+        disabled.complete(request.clone()).await.unwrap().value["thinking_enabled"],
         false
     );
     request.options.thinking_enabled = Some(true);
     assert_eq!(
-        disabled.complete(&request).await.unwrap().value["thinking_enabled"],
+        disabled.complete(request.clone()).await.unwrap().value["thinking_enabled"],
         true
     );
     assert_eq!(
-        disabled.complete(&request).await.unwrap().value["thinking_enabled"],
+        disabled.complete(request.clone()).await.unwrap().value["thinking_enabled"],
         true
     );
-    let unknown = ConfiguredClient::new(Arc::new(Echo(None)), CallOptions::default());
+    let unknown = ConfiguredClient::new(Echo(None), CallOptions::default());
     assert_eq!(unknown.cache_identity(), None);
 }
 #[test]
@@ -175,23 +176,24 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
 
 #[test]
 fn process_identity_is_stable_across_instances_and_tracks_configuration() {
+    use nekos::inference::Backend;
     use nekos::inference::backends::{
         antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };
     let codex = |binary: &str, effort: &str| {
         CodexTransport::new(binary.into(), "model".into(), effort.into()).unwrap()
     };
-    let baseline = codex("codex", "medium").cache_identity();
-    assert_eq!(baseline, codex("codex", "medium").cache_identity());
-    assert_ne!(baseline, codex("other-codex", "medium").cache_identity());
-    assert_ne!(baseline, codex("codex", "high").cache_identity());
+    let baseline = codex("codex", "medium").identity();
+    assert_eq!(baseline, codex("codex", "medium").identity());
+    assert_ne!(baseline, codex("other-codex", "medium").identity());
+    assert_ne!(baseline, codex("codex", "high").identity());
     let agy = |binary: &str, effort: &str| {
         AntigravityTransport::new(binary.into(), "model".into(), effort.into()).unwrap()
     };
-    let baseline = agy("agy", "medium").cache_identity();
-    assert_eq!(baseline, agy("agy", "medium").cache_identity());
-    assert_ne!(baseline, agy("other-agy", "medium").cache_identity());
-    assert_ne!(baseline, agy("agy", "high").cache_identity());
+    let baseline = agy("agy", "medium").identity();
+    assert_eq!(baseline, agy("agy", "medium").identity());
+    assert_ne!(baseline, agy("other-agy", "medium").identity());
+    assert_ne!(baseline, agy("agy", "high").identity());
 }
 
 #[test]

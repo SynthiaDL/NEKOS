@@ -61,9 +61,9 @@ impl<'a> ReviewTurn<'a> {
     }
 }
 
-pub(super) struct ReviewPipeline<'a, W, C> {
+pub(super) struct ReviewPipeline<'a, W, C, P> {
     pub(super) storage: &'a Storage,
-    pub(super) clients: &'a super::Clients<W, C>,
+    pub(super) clients: &'a super::Clients<W, C, P>,
     pub(super) workflow: &'a super::config::WorkflowConfig,
     pub(super) writer: &'a WritingConfig,
     pub(super) revision_writer: &'a WritingConfig,
@@ -77,13 +77,13 @@ use audit::Audited;
 use draft::Drafted;
 use verification::RevisionCheck;
 
-impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
+impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
     pub(super) async fn generate_reviewed(
         &self,
         context: &CommittedContext,
         input: &str,
         request_id: &str,
-        plan: Option<&PlannedWorld>,
+        plan: Option<PlannedWorld>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Reviewed> {
         let root = self.storage.root_session_id(&context.session.id).await?;
@@ -93,13 +93,14 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         let audit = self
             .audit_draft(&scope, &mut feedback, &draft, trace)
             .await?;
-        self.revise_and_verify(&scope, &mut feedback, draft, audit, trace)
+        self.revise_and_verify(&scope, feedback, draft, audit, trace)
             .await
     }
 }
 
 /// Committed-turn result of the review pipeline.
 pub(super) struct Reviewed {
+    pub(super) plan: Option<PlannedWorld>,
     pub(super) writer_model: String,
     pub(super) proposal_rejections: Vec<crate::components::planning::RejectionRecord>,
     pub(super) draft: crate::components::writing::TurnDraft,
@@ -131,10 +132,10 @@ fn log_writer_completion(
     );
 }
 
-impl<W, C> ReviewPipeline<'_, W, C> {
+impl<W, C, P> ReviewPipeline<'_, W, C, P> {
     fn writing(&self) -> Writing<'_, W> {
         Writing {
-            client: &*self.clients.draft,
+            client: &self.clients.draft,
             prompt: self.writer,
             storage: self.storage,
         }
@@ -156,14 +157,14 @@ impl<W, C> ReviewPipeline<'_, W, C> {
     }
     fn revision_writing(&self) -> Writing<'_, W> {
         Writing {
-            client: &*self.clients.revision,
+            client: &self.clients.revision,
             prompt: self.revision_writer,
             storage: self.storage,
         }
     }
     fn verification(&self) -> Verification<'_, C> {
         Verification {
-            client: &*self.clients.verification,
+            client: &self.clients.verification,
             prompt: &self.review.verification,
         }
     }

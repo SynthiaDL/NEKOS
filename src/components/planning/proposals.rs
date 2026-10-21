@@ -16,8 +16,8 @@ impl RejectionScope {
         matches!(self, Self::FuturePlan { .. })
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(try_from = "ProposalRejectionWire", into = "ProposalRejectionWire")]
+#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "ProposalRejectionWire")]
 #[schemars(with = "ProposalRejectionWire")]
 pub struct ProposalRejection {
     pub proposal_ref: String,
@@ -60,21 +60,7 @@ impl TryFrom<ProposalRejectionWire> for ProposalRejection {
         })
     }
 }
-impl From<ProposalRejection> for ProposalRejectionWire {
-    fn from(r: ProposalRejection) -> Self {
-        let (scope, future_impact) = match r.scope {
-            RejectionScope::CurrentProposal => (ScopeWire::CurrentProposal, None),
-            RejectionScope::FuturePlan { impact } => (ScopeWire::FuturePlan, Some(impact)),
-        };
-        Self {
-            proposal_ref: r.proposal_ref,
-            scope,
-            future_impact,
-            faulty_premise: r.faulty_premise,
-            basis: r.basis,
-        }
-    }
-}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProposalKind {
@@ -97,8 +83,8 @@ pub enum ProposalContent {
         opening: crate::components::planning::drama::events::Opening,
     },
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "ProposalWire", into = "ProposalWire")]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "ProposalWire")]
 pub struct Proposal {
     pub reference: String,
     pub content: ProposalContent,
@@ -163,24 +149,7 @@ impl TryFrom<ProposalWire> for Proposal {
         })
     }
 }
-impl From<Proposal> for ProposalWire {
-    fn from(p: Proposal) -> Self {
-        let kind = p.kind();
-        let owner_id = p.owner_id().to_owned();
-        let content = match p.content {
-            ProposalContent::Opening { opening, .. } | ProposalContent::Payoff { opening, .. } => {
-                ProposalContentWire::Opening(opening)
-            }
-            ProposalContent::Setup { candidate, .. } => ProposalContentWire::Setup(candidate),
-        };
-        Self {
-            reference: p.reference,
-            kind,
-            owner_id,
-            content,
-        }
-    }
-}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RejectionRecord {
     pub turn: usize,
@@ -417,7 +386,7 @@ pub struct ActiveProposalView<'a> {
     kind: ProposalKind,
     owner_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    content: Option<ProposalContentWire>,
+    content: Option<&'a ProposalContent>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rejected: Option<bool>,
 }
@@ -435,11 +404,69 @@ pub fn active_catalog<'a>(
                 reference: &p.reference,
                 kind: p.kind(),
                 owner_id: p.owner_id(),
-                content: (!rejected).then(|| ProposalWire::from(p.clone()).content),
+                content: (!rejected).then_some(&p.content),
                 rejected: rejected.then_some(true),
             }
         })
         .collect()
+}
+
+impl Serialize for ProposalRejection {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("ProposalRejectionWire", 5)?;
+        state.serialize_field("proposal_ref", &self.proposal_ref)?;
+        state.serialize_field(
+            "scope",
+            &if self.scope.is_future() {
+                ScopeWire::FuturePlan
+            } else {
+                ScopeWire::CurrentProposal
+            },
+        )?;
+        state.serialize_field("faulty_premise", &self.faulty_premise)?;
+        state.serialize_field("basis", &self.basis)?;
+        state.serialize_field(
+            "future_impact",
+            &match &self.scope {
+                RejectionScope::CurrentProposal => None,
+                RejectionScope::FuturePlan { impact } => Some(impact),
+            },
+        )?;
+        state.end()
+    }
+}
+
+impl Serialize for Proposal {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("ProposalWire", 4)?;
+        state.serialize_field("reference", &self.reference)?;
+        state.serialize_field("kind", &self.kind())?;
+        state.serialize_field("owner_id", &self.owner_id())?;
+        state.serialize_field("content", &self.content)?;
+        state.end()
+    }
+}
+
+impl Serialize for ProposalContent {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Opening { opening, .. } | Self::Payoff { opening, .. } => {
+                opening.serialize(serializer)
+            }
+            Self::Setup { candidate, .. } => candidate.serialize(serializer),
+        }
+    }
 }
 
 #[cfg(test)]

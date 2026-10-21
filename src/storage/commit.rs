@@ -44,8 +44,7 @@ impl Storage {
     }
     pub async fn turn(&self, turn_id: &str) -> Result<ArchivedTurn> {
         let id = turn_id.to_owned();
-        let missing = id.clone();
-        self.connection.call(move|db| db.query_row("SELECT id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time FROM turns WHERE id=?1",[id],turn_from_row).optional()).await?.ok_or(Error::TurnNotFound(missing))
+        self.connection.call(move|db| db.query_row("SELECT id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time FROM turns WHERE id=?1",[id],turn_from_row).optional()).await?.ok_or_else(|| Error::TurnNotFound(turn_id.to_owned()))
     }
 }
 fn turn_by_request(

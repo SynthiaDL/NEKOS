@@ -114,10 +114,7 @@ impl RuntimeConfigFile {
         let planning_base = planning_path.parent().unwrap_or_else(|| Path::new("."));
         let writing_base = writing_path.parent().unwrap_or_else(|| Path::new("."));
         let review_base = review_path.parent().unwrap_or_else(|| Path::new("."));
-        let planner = planning.planner(planning_base).map_err(planning_error)?;
-        let drama_designer = planning
-            .drama(planning_base, planner.as_ref())
-            .map_err(planning_error)?;
+        let (planner, drama_designer) = planning.resolve(planning_base).map_err(planning_error)?;
         let resolve_client = |field: &str, client: ClientFile| {
             client.resolve().map_err(|error| error.at_field(field))
         };
@@ -138,7 +135,8 @@ impl RuntimeConfigFile {
             self.audits
                 .into_iter()
                 .map(|(id, client)| {
-                    Ok((id.clone(), resolve_client(&format!("audits.{id}"), client)?))
+                    let client = resolve_client(&format!("audits.{id}"), client)?;
+                    Ok((id, client))
                 })
                 .collect::<Result<_>>()?,
             resolve_client("verification", self.verification)?,

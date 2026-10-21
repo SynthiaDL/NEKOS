@@ -11,8 +11,12 @@ mod output;
 mod result;
 mod terminal;
 
-pub async fn run<W: WriterClient, C: CorrectorClient>(
-    runtime: &Orchestrator<W, C>,
+pub async fn run<
+    W: WriterClient,
+    C: CorrectorClient,
+    P: nekos::inference::types::StructuredClient,
+>(
+    runtime: &Orchestrator<W, C, P>,
     initial_canon: &str,
     player_character: &str,
 ) -> Result<()> {

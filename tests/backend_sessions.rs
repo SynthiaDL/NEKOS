@@ -74,12 +74,12 @@ async fn native_scoped_snapshot_policy_and_isolation() {
         let mut c = context("persona");
         c.fixed = vec![ModelContent::user_text("fixed canon")];
         c.history = vec![ModelContent::user_text("SELECTED HISTORY")];
-        let first = rt.execute(&request(), &c).await.unwrap();
-        let second = rt.execute(&request(), &c).await.unwrap();
+        let first = rt.execute(request(), &c).await.unwrap();
+        let second = rt.execute(request(), &c).await.unwrap();
         assert_eq!(first.handle == second.handle, kind != "claude", "{kind}");
         let a = c.authority.as_mut().unwrap();
         a.lane = "audit".into();
-        let other = rt.execute(&request(), &c).await.unwrap();
+        let other = rt.execute(request(), &c).await.unwrap();
         assert_ne!(first.handle, other.handle);
         let rows = storage
             .backend_conversations_for_session("business-one")
@@ -101,9 +101,9 @@ async fn native_failures_discard_handle_and_next_request_rebuilds() {
             "PROBE_TOOL"
         }
         .into();
-        assert!(rt.execute(&request(), &c).await.is_err(), "{kind}");
+        assert!(rt.execute(request(), &c).await.is_err(), "{kind}");
         c.input = "rebuild".into();
-        rt.execute(&request(), &c).await.unwrap();
+        rt.execute(request(), &c).await.unwrap();
         let rows = storage
             .backend_conversations_for_session("business-one")
             .await
@@ -129,15 +129,29 @@ async fn process_writer_reuses_revision_and_rebuilds_after_rollback() {
             ModelContent::user_text("AUTHORITATIVE"),
             ModelContent::model_text("committed"),
         ];
-        let a = rt.execute(&request(), &c).await.unwrap();
+        let capture = dir.path().join("workers");
+        c.input = format!("current\nEVIDENCE={}", capture.display()).into();
+        let a = rt.execute(request(), &c).await.unwrap();
         let handle = a.handle.clone();
         c.history.push(ModelContent::user_text(c.input.text()));
         c.history.push(a.response.unwrap());
-        c.input = "revision".into();
-        let b = rt.execute(&request(), &c).await.unwrap();
+        c.input = format!("revision\nEVIDENCE={}", capture.display()).into();
+        let shared = rt.clone();
+        drop(rt);
+        let rt = shared;
+        let b = rt.execute(request(), &c).await.unwrap();
         assert_eq!(handle, b.handle, "{kind}");
+        let calls: Vec<serde_json::Value> = std::fs::read_dir(&capture)
+            .unwrap()
+            .map(|entry| {
+                serde_json::from_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap())
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(calls.len(), 2, "{kind}");
+        assert_eq!(calls[0]["pid"], calls[1]["pid"], "{kind}");
         c.history.truncate(2);
-        let d = rt.execute(&request(), &c).await.unwrap();
+        let d = rt.execute(request(), &c).await.unwrap();
         assert_ne!(handle, d.handle, "{kind}");
     }
 }
@@ -152,13 +166,13 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
         assert!(
             tokio::time::timeout(
                 std::time::Duration::from_millis(500),
-                rt.execute(&request(), &c)
+                rt.execute(request(), &c)
             )
             .await
             .is_err()
         );
         c.input = "rebuilt".into();
-        rt.execute(&request(), &c).await.unwrap();
+        rt.execute(request(), &c).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         assert!(
             storage
@@ -192,7 +206,7 @@ async fn native_unsupported_options_are_errors() {
             r.options = opt;
             assert!(
                 matches!(
-                    rt.execute(&r, &context("ordinary")).await,
+                    rt.execute(r, &context("ordinary")).await,
                     Err(InferenceError::UnsupportedCallOption { .. })
                 ),
                 "{kind}"
@@ -208,7 +222,7 @@ async fn claude_physical_input_is_separate_from_billing_and_used_for_rotation() 
     let mut c = context("writer");
     c.kind = nekos::inference::ContextKind::History;
     c.input = "PROBE_MULTI_STEP".into();
-    let out = rt.execute(&request(), &c).await.unwrap();
+    let out = rt.execute(request(), &c).await.unwrap();
     assert_eq!(out.output.usage.input_tokens, 300);
     let rows = s
         .backend_conversations_for_session("business-one")
@@ -292,21 +306,21 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
         let mut c = context("writer");
         c.kind = nekos::inference::ContextKind::History;
         let rt = Runtime::new(make(), Some(s.clone()));
-        let first = rt.execute(&request(), &c).await.unwrap();
+        let first = rt.execute(request(), &c).await.unwrap();
         let handle = first.handle.clone();
         c.history.push(ModelContent::user_text(c.input.text()));
         c.history.push(first.response.unwrap());
         drop(rt);
         let rt = Runtime::new(make(), Some(s.clone()));
         c.input = "authoritative revision".into();
-        let out = rt.execute(&request(), &c).await.unwrap();
+        let out = rt.execute(request(), &c).await.unwrap();
         assert_ne!(handle, out.handle);
         assert_eq!(out.output.metrics.request_attempts, 2, "{kind}");
         c.history.push(ModelContent::user_text(c.input.text()));
         c.history.push(out.response.unwrap());
         c.input = "PROBE_TOOL".into();
         assert!(
-            rt.execute(&request(), &c).await.is_err(),
+            rt.execute(request(), &c).await.is_err(),
             "accepted input cannot be retried"
         );
     }
@@ -317,32 +331,55 @@ async fn codex_scoped_snapshot_survives_manager_restart() {
     let s = Storage::open(dir.path().join("db")).await.unwrap();
     let rt = Runtime::new(backend("codex"), Some(s.clone()));
     let mut c = context("persona");
-    let handle = rt.execute(&request(), &c).await.unwrap().handle;
+    let handle = rt.execute(request(), &c).await.unwrap().handle;
     rt.finish_attempt("a", Some("turn-one")).await.unwrap();
     drop(rt);
     let rt = Runtime::new(backend("codex"), Some(s));
     let a = c.authority.as_mut().unwrap();
     a.attempt_id = Some("b".into());
     a.parent_turn_id = Some("turn-one".into());
-    assert_eq!(handle, rt.execute(&request(), &c).await.unwrap().handle);
+    assert_eq!(handle, rt.execute(request(), &c).await.unwrap().handle);
 }
 
 #[tokio::test]
-async fn binding_a_managed_client_twice_preserves_its_lifecycle_owner() {
+async fn moving_client_into_configuration_preserves_its_lifecycle_owner() {
+    use nekos::contracts::backend::ConversationState;
+    use nekos::inference::{
+        InferenceClient,
+        types::{ConfiguredClient, StructuredClient},
+    };
     let dir = tempfile::tempdir().unwrap();
-    let s = Storage::open(dir.path().join("db")).await.unwrap();
-    let raw = Arc::new(
-        nekos::inference::backends::codex_app_server::CodexTransport::new(
-            env!("CARGO_BIN_EXE_fake_codex").into(),
-            "fixture".into(),
-            "low".into(),
-        )
-        .unwrap(),
-    );
-    let first = nekos::inference::ManagedClient::bind(raw, s.clone());
-    let second = nekos::inference::ManagedClient::bind(first.clone(), s);
-    assert!(Arc::ptr_eq(&first, &second));
-    assert!(second.runtime().is_some());
+    let store = Storage::open(dir.path().join("db")).await.unwrap();
+    let first = InferenceClient::new(backend("codex"), Some(store.clone()));
+    let mut request = request();
+    request.logical_context = Some(context("persona"));
+    first.complete(request.clone()).await.unwrap();
+    let before = store
+        .backend_conversations_for_session("business-one")
+        .await
+        .unwrap();
+    assert_eq!(before.len(), 1);
+    assert!(before[0].handle.is_some());
+    let second = ConfiguredClient::new(first, CallOptions::default());
+    second.complete(request).await.unwrap();
+    let after = store
+        .backend_conversations_for_session("business-one")
+        .await
+        .unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(before[0].owner_id, after[0].owner_id);
+    assert_eq!(before[0].handle, after[0].handle);
+    second
+        .runtime()
+        .unwrap()
+        .finish_attempt("a", Some("turn-one"))
+        .await
+        .unwrap();
+    let committed = store
+        .backend_conversations_for_session("business-one")
+        .await
+        .unwrap();
+    assert_eq!(committed[0].state, ConversationState::Clean);
 }
 
 fn insert_old_thread(path: &std::path::Path, session: &str, handle: &str) {

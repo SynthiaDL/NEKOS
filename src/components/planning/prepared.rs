@@ -30,8 +30,8 @@ pub(crate) enum CallEvent {
         error: String,
     },
 }
-pub(crate) struct PlanningCallExecutor<'a> {
-    pub(crate) client: &'a dyn StructuredClient,
+pub(crate) struct PlanningCallExecutor<'a, C: ?Sized> {
+    pub(crate) client: &'a C,
     pub(crate) storage: &'a Storage,
 }
 #[derive(Serialize)]
@@ -61,7 +61,7 @@ pub(crate) struct PreparedOutput {
     pub(crate) origin: OutputOrigin,
     pub(crate) output: ModelOutput<Value>,
 }
-impl PlanningCallExecutor<'_> {
+impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
     pub(crate) async fn start(&self, task: &PlanningRequest) -> Result<PreparedOutput> {
         let request = &task.request;
         if let Some(key) = request.preparation_key(self.client)?
@@ -83,7 +83,7 @@ impl PlanningCallExecutor<'_> {
         }
         tracing::info!(component = %request.name, model = %self.client.model_name(), "planner component started");
         let started = std::time::Instant::now();
-        let result = self.client.complete(request).await;
+        let result = self.client.complete(request.clone()).await;
         tracing::info!(component = %request.name, elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), succeeded = result.is_ok(), "planner component returned");
         result
             .map(|output| PreparedOutput {
@@ -120,16 +120,20 @@ impl PlanningCallExecutor<'_> {
                     format!("{}_invalid", request.name)
                 },
                 origin,
-                output: raw.clone(),
+                output: raw,
             });
+            let recorded = match events.last().expect("output event was just recorded") {
+                CallEvent::Output { output, .. } => output,
+                CallEvent::Validation { .. } => unreachable!(),
+            };
             match decoded {
                 Ok(value) => {
                     if let Some(key) = request.preparation_key(self.client)? {
                         let winner = self
                             .storage
-                            .insert_prepared_result_if_absent(&key, &original, &raw.value)
+                            .insert_prepared_result_if_absent(&key, &original, &recorded.value)
                             .await?;
-                        if winner != raw.value {
+                        if winner != recorded.value {
                             let accepted = decode(request.check_output(winner.clone())?)?;
                             events.push(CallEvent::Output {
                                 label: format!("{}_preparation_winner", request.name),
@@ -147,22 +151,26 @@ impl PlanningCallExecutor<'_> {
                     return Ok(value);
                 }
                 Err(error) => {
+                    let repair = if round == 2 {
+                        Ok(None)
+                    } else {
+                        corrected(
+                            request,
+                            &recorded.value,
+                            &error,
+                            Some(
+                                "Repair only this component. Nothing was committed. Preserve valid decisions.",
+                            ),
+                        ).map(Some)
+                    };
                     events.push(CallEvent::Validation {
                         label: format!("{}_validation_error", request.name),
                         error: format!("{error:#}"),
                     });
-                    if round == 2 {
+                    let Some(repair) = repair? else {
                         return Err(error);
-                    }
-                    let repair = corrected(
-                        request,
-                        &raw.value,
-                        &error,
-                        Some(
-                            "Repair only this component. Nothing was committed. Preserve valid decisions.",
-                        ),
-                    )?;
-                    raw = self.client.complete(&repair).await?;
+                    };
+                    raw = self.client.complete(repair).await?;
                     origin = OutputOrigin::Model;
                 }
             }
@@ -199,14 +207,14 @@ mod tests {
         fn cache_identity(&self) -> Option<String> {
             Some("prepared-test".into())
         }
-        fn complete<'a>(
-            &'a self,
-            _: &'a StructuredRequest,
+        fn complete(
+            &self,
+            _: StructuredRequest,
         ) -> std::pin::Pin<
             Box<
                 dyn std::future::Future<Output = crate::inference::Result<ModelOutput<Value>>>
                     + Send
-                    + 'a,
+                    + '_,
             >,
         > {
             self.calls.fetch_add(1, Ordering::Relaxed);
@@ -417,14 +425,14 @@ mod tests {
             fn cache_identity(&self) -> Option<String> {
                 Some("pending-fixture".into())
             }
-            fn complete<'a>(
-                &'a self,
-                _: &'a StructuredRequest,
+            fn complete(
+                &self,
+                _: StructuredRequest,
             ) -> std::pin::Pin<
                 Box<
                     dyn std::future::Future<Output = crate::inference::Result<ModelOutput<Value>>>
                         + Send
-                        + 'a,
+                        + '_,
                 >,
             > {
                 Box::pin(async move {

@@ -73,9 +73,9 @@ async fn main() -> nekos::Result<()> {
         prompts.writer()
     };
     let writer_config = if is_revision {
-        &runtime.clients().revision
+        runtime.revision()
     } else {
-        &runtime.clients().draft
+        runtime.draft()
     };
     let base_instructions =
         match std::fs::read_to_string(dir.join(format!("variant-{variant}.instructions.txt"))) {
@@ -89,7 +89,10 @@ async fn main() -> nekos::Result<()> {
         None
     } else {
         let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
-        Some(writer_config.clone().prepare()?.build_writer(&store)?)
+        Some(
+            nekos::config::prepare_client(writer_config.clone(), runtime.llm_backends())?
+                .build_writer(&store)?,
+        )
     };
     let history_file = dir.join(format!("variant-{variant}.history.json"));
     let history_file = if history_file.exists() {
@@ -112,7 +115,8 @@ async fn main() -> nekos::Result<()> {
     let options = writer_prompt.suggested_options_enabled
         || dir.join(format!("variant-{variant}.options")).exists();
     let thinking = writer_prompt.thinking_enabled;
-    let mut pending = FuturesUnordered::new();
+    let mut fixture_settings = Vec::new();
+    let mut pending_inputs = Vec::new();
     for name in &fixtures {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{name}.json")),
@@ -190,13 +194,13 @@ async fn main() -> nekos::Result<()> {
                     continue;
                 }
                 let draft: nekos::components::writing::TurnDraft =
-                    serde_json::from_value(record["value"].clone())?;
+                    serde::Deserialize::deserialize(&record["value"])?;
                 let draft_input =
                     std::fs::read_to_string(dir.join(format!("input-{draft_variant}-{name}.txt")))?;
                 let mut history = history.clone();
                 history.push(ModelContent::user_text(draft_input));
                 let response: ModelContent =
-                    serde_json::from_value(record.get("context").cloned().ok_or_else(|| {
+                    serde::Deserialize::deserialize(record.get("context").ok_or_else(|| {
                         ComponentError::InvalidModelOutput(
                             "revision artifact must contain the original model context".into(),
                         )
@@ -260,7 +264,7 @@ async fn main() -> nekos::Result<()> {
                 history,
                 input: input.into(),
             };
-            let Some(writer) = writer.as_ref() else {
+            if writer.is_none() {
                 std::fs::write(
                     dir.join(format!("request-{variant}-{name}-{run}.json")),
                     serde_json::to_string_pretty(
@@ -270,20 +274,28 @@ async fn main() -> nekos::Result<()> {
                     )?,
                 )?;
                 continue;
-            };
-            let instructions = instructions.clone();
-            let player = context.session.player_character.clone();
-            pending.push(async move {
+            }
+            pending_inputs.push((out, logical, fixture_settings.len()));
+        }
+        fixture_settings.push((instructions, context.session.player_character));
+    }
+    let mut pending = FuturesUnordered::new();
+    for (out, logical, fixture_index) in pending_inputs {
+        let (instructions, player) = &fixture_settings[fixture_index];
+        let writer = writer
+            .as_ref()
+            .expect("calls are queued only with a writer");
+        pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
-                    writer.write_context(&instructions,
+                    writer.write_context(instructions,
 &logical,
 nekos::components::writing::client::WriterOptions { suggested_options_enabled: options, thinking_enabled: thinking }),
                 )
                 .await;
                 let record = match result {
                     Ok(Ok(o)) => {
-                        let validation = o.value.validate(options, &player);
+                        let validation = o.value.validate(options, player);
                         serde_json::json!({"ok":validation.is_ok(),"error":validation.err().map(|e|e.to_string()),
                             "value":o.value,"usage":o.usage,"duration_ms":o.metrics.duration_ms,
                             "context":o.context,"model":writer.model_name(),"backend":writer.backend_name()})
@@ -293,7 +305,6 @@ nekos::components::writing::client::WriterOptions { suggested_options_enabled: o
                 };
                 (out, record)
             });
-        }
     }
     while let Some((out, record)) = pending.next().await {
         println!("{} ok={}", out.display(), record["ok"]);

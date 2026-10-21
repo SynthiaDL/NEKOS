@@ -8,8 +8,8 @@ pub use backends::{
     LlmBackendsConfig, OpenAiConfig, OpenRouterConfig,
 };
 pub use client::{
-    BackendKind, BackendSettings, CliSettings, CliThinking, ClientChecked, ClientConfig,
-    ClientReady, ClientValidatedState, HttpSettings,
+    BackendKind, BackendSettings, CliSettings, CliThinking, ClientConfig, HttpSettings,
+    PreparedBinding, PreparedClient, prepare_client,
 };
 pub use credential::{ApiCredential, MissingCredential};
 pub use load::RuntimeConfigFile;

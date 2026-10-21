@@ -6,11 +6,11 @@ use crate::{
     inference::{ContextKind, LogicalContext, types::ModelContent},
 };
 pub(crate) fn writer_response<T: serde::Serialize>(
-    output: &WriterOutput<T>,
+    output: &mut WriterOutput<T>,
     preserve_revision_thought_signature: bool,
 ) -> Result<ModelContent> {
-    let response = match &output.context {
-        Some(response) => response.clone(),
+    let response = match output.context.take() {
+        Some(response) => response,
         None => ModelContent::model_text(serde_json::to_string(&output.value)?),
     };
     Ok(if preserve_revision_thought_signature {
@@ -52,15 +52,17 @@ mod tests {
             0,
             serde_json::json!({"thought": true, "text": "reason", "thoughtSignature": "signed"}),
         );
-        let output = WriterOutput {
+        let mut output = WriterOutput {
             value: serde_json::json!({"narrative":"visible"}),
             usage: Usage::ZERO,
             metrics: ModelMetrics::default(),
             context: Some(native.clone()),
         };
-        assert_eq!(writer_response(&output, true).unwrap(), native);
+        assert_eq!(writer_response(&mut output, true).unwrap(), native);
+        assert!(output.context.is_none());
+        output.context = Some(native.clone());
         assert_eq!(
-            writer_response(&output, false).unwrap(),
+            writer_response(&mut output, false).unwrap(),
             native.without_thought_signatures()
         );
     }

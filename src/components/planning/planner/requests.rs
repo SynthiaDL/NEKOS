@@ -167,6 +167,73 @@ struct CouplingInput<'a> {
     current_input: &'a str,
     committed_turns: Vec<CommittedTurn<'a>>,
 }
+/// The committed evidence and world projections needed after the draw, captured by value.
+pub(crate) struct CharacterizationSnapshot {
+    committed_time: String,
+    scene: String,
+    session_canon: String,
+    player_character: String,
+    characters: Vec<String>,
+    committed_turns: Vec<CharacterizationTurn>,
+    foreground: Vec<String>,
+    enabled: bool,
+    metric_window: Vec<u64>,
+    directions: Vec<crate::components::planning::drama::Direction>,
+    events: Vec<ActualEvent>,
+}
+struct CharacterizationTurn {
+    turn: u64,
+    user_input: String,
+    narrative: String,
+}
+impl CharacterizationSnapshot {
+    pub(crate) fn request(
+        self,
+        request: &mut StructuredRequest,
+        candidates: &[&Candidate],
+    ) -> Result<()> {
+        let input = RecognitionInput {
+            common: CommonInput {
+                protocol: "background-v16",
+                phase: PlanningTask::Characterizations.label(),
+                committed_time: &self.committed_time,
+                scene: &self.scene,
+                session_canon: &self.session_canon,
+                player_character: &self.player_character,
+                characters: &self.characters,
+                current_input: None,
+                committed_turns: self
+                    .committed_turns
+                    .iter()
+                    .map(|t| CommittedTurn {
+                        turn: t.turn,
+                        user_input: &t.user_input,
+                        narrative: &t.narrative,
+                    })
+                    .collect(),
+                drama: CharacterizationInput {
+                    enabled: self.enabled,
+                    metric_window: self
+                        .metric_window
+                        .iter()
+                        .map(|turn| TurnRef { turn: *turn })
+                        .collect(),
+                    characterization_candidates: candidates
+                        .iter()
+                        .map(|c| CandidateView::from(*c))
+                        .collect(),
+                    characterization_context: CharacterizationContext {
+                        directions: self.directions.iter().map(|d| d.projection()).collect(),
+                        events: self.events.iter().collect(),
+                    },
+                },
+            },
+            foreground: &self.foreground,
+        };
+        request.input = serde_json::to_string(&input)?.into();
+        Ok(())
+    }
+}
 impl WorldPlanningSession {
     pub(super) fn metric_window(&self, limit: usize) -> Vec<CommittedTurn<'_>> {
         self.context()
@@ -298,6 +365,43 @@ impl WorldPlanningSession {
             task,
             committed_turns: turns.into_iter().collect(),
             request: Self::request_for::<_, O>(task, rules, &input)?,
+        })
+    }
+    pub(crate) fn characterization_snapshot(&self) -> Result<CharacterizationSnapshot> {
+        let state = self
+            .state()
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        let metric_window = self.recent_turns(PlanningTask::Characterizations);
+        let context = self.context();
+        Ok(CharacterizationSnapshot {
+            committed_time: context.current_time.clone(),
+            scene: context.scene_context.clone(),
+            session_canon: context.character_canon.clone(),
+            player_character: context.session.player_character.clone(),
+            characters: self.characters().to_vec(),
+            committed_turns: context
+                .transcript
+                .iter()
+                .filter(|t| metric_window.contains(&t.turn.turn_sequence))
+                .map(|t| CharacterizationTurn {
+                    turn: t.turn.turn_sequence,
+                    user_input: t.turn.user_input.clone(),
+                    narrative: t.narrative.clone(),
+                })
+                .collect(),
+            foreground: self.state().background.foreground.clone(),
+            enabled: self.drama_enabled(),
+            metric_window,
+            directions: state.directions.clone(),
+            events: state
+                .creative
+                .events
+                .iter()
+                .filter(|e| e.status.is_open())
+                .cloned()
+                .collect(),
         })
     }
     pub(crate) fn characterization_request(
@@ -536,4 +640,76 @@ impl WorldPlanningSession {
 }
 fn turn_refs(turns: Vec<u64>) -> Vec<TurnRef> {
     turns.into_iter().map(|turn| TurnRef { turn }).collect()
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use crate::components::context::CommittedContext;
+    use crate::components::planning::world::WorldState;
+    use crate::contracts::persistence::{ArchivedTurn, Session};
+
+    #[test]
+    fn characterization_snapshot_renders_the_original_committed_inputs() {
+        let config =
+            crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
+        let context = CommittedContext {
+            session: Session {
+                id: "snapshot-session".into(),
+                player_character: "嘉祥".into(),
+                scene_id: None,
+                fork_origin: None,
+                last_turn_id: Some("turn-1".into()),
+                context_revision: 0,
+            },
+            current_time: "2026-10-20T12:00:00Z".into(),
+            scene_context: "committed scene".into(),
+            character_canon: "committed canon".into(),
+            transcript: vec![TranscriptTurn {
+                turn: ArchivedTurn {
+                    id: "turn-1".into(),
+                    session_id: "snapshot-session".into(),
+                    parent_turn_id: None,
+                    request_id: "request-1".into(),
+                    turn_sequence: 1,
+                    user_input: "committed user input".into(),
+                    end_time: "2026-10-20T12:00:00Z".into(),
+                },
+                narrative: "committed narrative".into(),
+            }],
+        };
+        let mut world = WorldState::default();
+        world.background.foreground = vec!["巧克力".into(), "香草".into()];
+        let planner = WorldPlanningSession::new(
+            world,
+            config.planner().as_ref().unwrap(),
+            config.drama_designer().clone(),
+            context,
+            "uncommitted input".into(),
+            "seed".into(),
+        )
+        .unwrap();
+        let candidates = planner
+            .characterization_candidates()
+            .into_iter()
+            .take(1)
+            .cloned()
+            .collect::<Vec<_>>();
+        let selected = candidates.iter().collect::<Vec<_>>();
+        let mut expected = planner
+            .characterization_request("instructions", &selected)
+            .unwrap()
+            .request;
+        let snapshot = planner.characterization_snapshot().unwrap();
+        let before: serde_json::Value = serde_json::from_str(&expected.input.text()).unwrap();
+        drop(planner);
+        snapshot.request(&mut expected, &selected).unwrap();
+        let after: serde_json::Value = serde_json::from_str(&expected.input.text()).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(
+            after["committed_turns"][0]["narrative"],
+            "committed narrative"
+        );
+        assert!(after.get("current_input").is_none());
+    }
 }

@@ -10,9 +10,9 @@ pub(crate) struct Recognizing<'a> {
     pub(crate) planner: &'a WorldPlanningSession,
 }
 impl Recognizing<'_> {
-    pub(crate) async fn background(
+    pub(crate) async fn background<C: crate::inference::types::StructuredClient + ?Sized>(
         &self,
-        call: &PlanningCallExecutor<'_>,
+        call: &PlanningCallExecutor<'_, C>,
         task: &PlanningRequest,
         raw: PreparedOutput,
         events: &mut Vec<CallEvent>,
@@ -23,9 +23,9 @@ impl Recognizing<'_> {
         })
         .await
     }
-    pub(crate) async fn recognize(
+    pub(crate) async fn recognize<C: crate::inference::types::StructuredClient + ?Sized>(
         &self,
-        call: &PlanningCallExecutor<'_>,
+        call: &PlanningCallExecutor<'_, C>,
         task: &PlanningRequest,
         raw: PreparedOutput,
         background: &super::Background<super::BackgroundChecked>,
@@ -42,7 +42,7 @@ impl Recognizing<'_> {
 pub(crate) struct CharacterizationTemplate {
     task: PlanningRequest,
     offered: Vec<crate::components::planning::characterization::Candidate>,
-    snapshot: WorldPlanningSession,
+    snapshot: super::planner::requests::CharacterizationSnapshot,
 }
 pub(crate) struct DrawCharacterizations {
     pub(crate) task: PlanningRequest,
@@ -96,7 +96,7 @@ impl DrawVerdicts<DrawChecked> {
 impl CharacterizationTemplate {
     pub(crate) fn new(
         task: PlanningRequest,
-        snapshot: WorldPlanningSession,
+        snapshot: super::planner::requests::CharacterizationSnapshot,
         offered: Vec<crate::components::planning::characterization::Candidate>,
     ) -> Self {
         Self {
@@ -126,12 +126,7 @@ impl CharacterizationTemplate {
             return Ok(None);
         }
         let ids = selected.iter().map(|c| c.id.clone()).collect();
-        let name = self.task.request.name.clone();
-        self.task.request = self
-            .snapshot
-            .characterization_request(&self.task.request.instructions, &selected)?
-            .request;
-        self.task.request.name = name;
+        self.snapshot.request(&mut self.task.request, &selected)?;
         Ok(Some(DrawCharacterizations {
             task: self.task,
             ids,
@@ -140,9 +135,9 @@ impl CharacterizationTemplate {
     }
 }
 impl DrawCharacterizations {
-    pub(crate) async fn recognize(
+    pub(crate) async fn recognize<C: crate::inference::types::StructuredClient + ?Sized>(
         &self,
-        call: &PlanningCallExecutor<'_>,
+        call: &PlanningCallExecutor<'_, C>,
         raw: PreparedOutput,
         events: &mut Vec<CallEvent>,
     ) -> Result<DrawVerdicts<DrawChecked>> {

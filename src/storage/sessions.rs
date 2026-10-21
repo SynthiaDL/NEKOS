@@ -20,12 +20,12 @@ impl Storage {
         validate_documents(&initial_documents)?;
         let id = Uuid::now_v7().to_string();
         let values = (
-            id.clone(),
+            id,
             player_character.trim().to_owned(),
             initial_time.to_owned(),
             canon.to_owned(),
         );
-        self.connection
+        let id = self.connection
             .call(move |db| {
                 let tx = db.transaction()?;
                 tx.execute(
@@ -42,34 +42,21 @@ impl Storage {
                 )?;
                 write_documents(&tx, &values.0, true, &initial_documents)?;
                 tx.commit()?;
-                Ok(())
+                Ok(values.0)
             })
             .await?;
         self.get_session(&id).await
     }
 
     pub async fn import_scene_record(&self, scene: SceneRecord) -> Result<Scene> {
-        let result = Scene {
-            id: scene.id.clone(),
-            title: scene.title.clone(),
-        };
-        self.connection
+        Ok(self.connection
             .call(move |db| {
                 db.execute(
-                    "INSERT INTO scenes(id, title, character_canon, in_world_time, context)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    rusqlite::params![
-                        scene.id,
-                        scene.title,
-                        scene.character_canon,
-                        scene.current_time,
-                        scene.context
-                    ],
+                    "INSERT INTO scenes(id, title, character_canon, in_world_time, context) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    rusqlite::params![scene.id, scene.title, scene.character_canon, scene.current_time, scene.context],
                 )?;
-                Ok(())
-            })
-            .await?;
-        Ok(result)
+                Ok(Scene { id: scene.id, title: scene.title })
+            }).await?)
     }
 
     pub async fn list_scenes(&self) -> Result<Vec<Scene>> {
@@ -99,12 +86,8 @@ impl Storage {
         validate_player_character(player_character)?;
         validate_documents(&initial_documents)?;
         let id = Uuid::now_v7().to_string();
-        let values = (
-            id.clone(),
-            scene_id.to_owned(),
-            player_character.trim().to_owned(),
-        );
-        let inserted = self
+        let values = (id, scene_id.to_owned(), player_character.trim().to_owned());
+        let id = self
             .connection
             .call(move |db| {
                 let tx = db.transaction()?;
@@ -116,7 +99,7 @@ impl Storage {
                     )
                     .optional()?;
                 let Some((current_time, canon)) = scene else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 tx.execute(
                     "INSERT INTO sessions(id, player_character, initial_time, scene_id)
@@ -133,18 +116,15 @@ impl Storage {
                 )?;
                 write_documents(&tx, &values.0, true, &initial_documents)?;
                 tx.commit()?;
-                Ok(true)
+                Ok(Some(values.0))
             })
             .await?;
-        if !inserted {
-            return Err(Error::SceneNotFound(scene_id.to_owned()));
-        }
+        let id = id.ok_or_else(|| Error::SceneNotFound(scene_id.to_owned()))?;
         self.get_session(&id).await
     }
 
     pub async fn get_session(&self, id: &str) -> Result<Session> {
-        let id = id.to_owned();
-        let id_for_query = id.clone();
+        let id_for_query = id.to_owned();
         self.connection
             .call(move |db| {
                 db.query_row(
@@ -158,12 +138,11 @@ impl Storage {
                 .optional()
             })
             .await?
-            .ok_or(Error::SessionNotFound(id))
+            .ok_or_else(|| Error::SessionNotFound(id.to_owned()))
     }
 
     pub async fn root_session_id(&self, session_id: &str) -> Result<String> {
-        let session_id = session_id.to_owned();
-        let missing = session_id.clone();
+        let query_session_id = session_id.to_owned();
         self.connection
             .call(move |db| {
                 db.query_row(
@@ -174,13 +153,13 @@ impl Storage {
                          FROM sessions s JOIN ancestry a ON a.parent_session_id = s.id
                      )
                      SELECT id FROM ancestry WHERE parent_session_id IS NULL LIMIT 1",
-                    [session_id],
+                    [query_session_id],
                     |row| row.get(0),
                 )
                 .optional()
             })
             .await?
-            .ok_or(Error::SessionNotFound(missing))
+            .ok_or_else(|| Error::SessionNotFound(session_id.to_owned()))
     }
 
     pub async fn list_sessions(&self) -> Result<Vec<Session>> {
@@ -205,23 +184,25 @@ impl Storage {
             .iter()
             .position(|turn| turn.id == target_turn_id)
             .ok_or_else(|| Error::TurnNotFound(target_turn_id.to_owned()))?;
-        let boundary = target_index.checked_sub(1).map(|index| &chain[index]);
-        let initial_time = match boundary {
-            Some(turn) => turn.end_time.clone(),
-            None => self.session_initial_time(session_id).await?,
+        let boundary = target_index
+            .checked_sub(1)
+            .and_then(|index| chain.into_iter().nth(index));
+        let (initial_time, head) = match boundary {
+            Some(turn) => (turn.end_time, Some(turn.id)),
+            None => (self.session_initial_time(session_id).await?, None),
         };
         let canon = self.character_canon(session_id).await?;
         let id = Uuid::now_v7().to_string();
         let values = (
-            id.clone(),
+            id,
             source.player_character,
             initial_time,
             source.scene_id,
             session_id.to_owned(),
-            boundary.map(|turn| turn.id.clone()),
+            head,
             canon,
         );
-        self.connection
+        let id = self.connection
             .call(move |db| {
                 let tx = db.transaction()?;
                 tx.execute(
@@ -243,7 +224,7 @@ impl Storage {
                     SELECT ?1,kind,version,payload_json FROM initial_documents WHERE session_id=?2",
                     rusqlite::params![values.0, values.4])?;
                 tx.commit()?;
-                Ok(())
+                Ok(values.0)
             })
             .await?;
         self.get_session(&id).await

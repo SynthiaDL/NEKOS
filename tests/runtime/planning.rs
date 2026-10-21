@@ -276,14 +276,14 @@ async fn preparations_are_not_persisted_without_client_identity() {
         fn backend_name(&self) -> &'static str {
             "fixture"
         }
-        fn complete<'a>(
-            &'a self,
-            request: &'a nekos::inference::types::StructuredRequest,
+        fn complete(
+            &self,
+            request: nekos::inference::types::StructuredRequest,
         ) -> std::pin::Pin<
             Box<
                 dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
                     + Send
-                    + 'a,
+                    + '_,
             >,
         > {
             self.0.complete(request)

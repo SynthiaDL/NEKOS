@@ -219,7 +219,7 @@ mod tests {
             vec![
                 crate::components::review::requirements::Finding::from_audit(
                     "continuity_reality",
-                    &crate::components::review::protocol::ReviewResult::<AuditResult>::new(
+                    crate::components::review::protocol::ReviewResult::<AuditResult>::new(
                         audit.clone(),
                     )
                     .check(&crate::components::planning::proposals::ProposalCatalog::new(vec![]))

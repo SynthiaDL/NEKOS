@@ -82,9 +82,9 @@ pub fn reconfigure_client(
     model: &str,
     effort: &str,
 ) -> Result<nekos::config::ClientConfig> {
-    let (settings, _) = config.clone().into_parts();
+    let settings = config.backend();
     let options = settings.call_options();
-    let provider = match &settings {
+    let provider = match settings {
         nekos::config::BackendSettings::Openrouter { provider, .. }
             if backend == nekos::config::BackendKind::Openrouter =>
         {
@@ -127,7 +127,7 @@ mod client_override_tests {
     #[test]
     fn backend_override_preserves_supported_explicit_options() {
         let source = http_client("enabled", 512);
-        let expected = source.clone().into_parts().0.call_options();
+        let expected = source.backend().call_options();
         let changed =
             reconfigure_client(&source, BackendKind::Openai, "next-model", "high").unwrap();
         let (backend, model) = changed.into_parts();

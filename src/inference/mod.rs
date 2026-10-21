@@ -140,20 +140,32 @@ impl LogicalContext {
         }
     }
     pub fn wire_input(&self) -> String {
+        self.wire_input_with_fixed(true)
+    }
+    pub(crate) fn wire_input_with_fixed(&self, include_fixed: bool) -> String {
         if self.kind == ContextKind::History {
             return self.input.text().into_owned();
         }
+        let fixed = if include_fixed { &self.fixed[..] } else { &[] };
         let mut text = String::new();
-        if self.kind == ContextKind::Snapshot
-            && (!self.fixed.is_empty() || !self.history.is_empty())
-        {
-            if self.uses_native_messages() {
-                text.push_str(&serde_json::to_string(&self.messages()).unwrap());
+        if self.kind == ContextKind::Snapshot && (!fixed.is_empty() || !self.history.is_empty()) {
+            let native = fixed.iter().chain(&self.history).any(|m| {
+                m.role != "user"
+                    || m.parts.iter().any(|p| {
+                        p.as_object()
+                            .is_none_or(|o| o.len() != 1 || !p["text"].is_string())
+                    })
+            });
+            if native {
+                text.push_str(
+                    &serde_json::to_string(&fixed.iter().chain(&self.history).collect::<Vec<_>>())
+                        .unwrap(),
+                );
             } else {
                 text.push_str(
-                    &self
-                        .messages()
+                    &fixed
                         .iter()
+                        .chain(&self.history)
                         .flat_map(|m| &m.parts)
                         .filter_map(|p| p["text"].as_str())
                         .collect::<Vec<_>>()
@@ -348,7 +360,7 @@ impl Runtime {
         )
     }
     pub async fn finish_attempt(&self, attempt: &str, committed: Option<&str>) -> Result<()> {
-        let mut records = if let Some(s) = &self.store {
+        let records = if let Some(s) = &self.store {
             s.backend_conversations_for_attempt(attempt).await?
         } else {
             self.ephemeral
@@ -359,7 +371,7 @@ impl Runtime {
                 .cloned()
                 .collect()
         };
-        for r in &mut records {
+        for mut r in records {
             let lock = self.locks.get(&r.authority.session_id, &r.key).await;
             let _guard = lock.lock().await;
             if let Some(s) = &self.store
@@ -382,7 +394,7 @@ impl Runtime {
                     let _ = self.backend.close(h).await;
                 }
             }
-            self.save(r.clone()).await?;
+            self.save(r).await?;
         }
         Ok(())
     }
@@ -396,11 +408,26 @@ impl Runtime {
     }
     pub async fn execute(
         &self,
-        request: &StructuredRequest,
+        request: StructuredRequest,
         context: &LogicalContext,
     ) -> Result<BackendResponse> {
-        let request = types::Invocation::new(request.clone()).check()?;
-        let request = &request;
+        let request = types::Invocation::new(request).check()?;
+        self.execute_checked(&request, context).await
+    }
+    pub async fn execute_typed<T: serde::de::DeserializeOwned>(
+        &self,
+        request: StructuredRequest,
+        context: &LogicalContext,
+    ) -> Result<types::NativeOutput<T>> {
+        let invocation = types::Invocation::new(request).check()?;
+        let out = self.execute_checked(&invocation, context).await?;
+        invocation.request().decode(out.into_native())
+    }
+    async fn execute_checked(
+        &self,
+        request: &types::Invocation<types::OptionsChecked>,
+        context: &LogicalContext,
+    ) -> Result<BackendResponse> {
         let started = std::time::Instant::now();
         let output = if let Some(limit) = self.backend.execution_timeout() {
             tokio::time::timeout(limit, self.execute_inner(request, context))
@@ -573,28 +600,33 @@ impl Runtime {
         } else {
             selected_reason
         };
-        let mut record = existing.unwrap_or(BackendConversation {
-            owner_id: self.owner_id.clone(),
-            invocation_id: uuid::Uuid::now_v7().to_string(),
-            key: key.clone(),
-            backend: self.backend.name().into(),
-            model: self.backend.model().into(),
-            authority: scope.clone(),
-            fingerprint,
-            backend_identity: self.identity(),
-            handle: None,
-            state: ConversationState::Clean,
-            history_count: 0,
-            history_digest: String::new(),
-            calls: 0,
-            seed_chars: clean_chars as u64,
-            cold_input_tokens: 0,
-            last_input_tokens: 0,
-            growth_tokens: 0,
-        });
-        record.owner_id = self.owner_id.clone();
-        record.invocation_id = uuid::Uuid::now_v7().to_string();
-        record.authority = scope;
+        let mut record = match existing {
+            Some(mut record) => {
+                record.owner_id.clone_from(&self.owner_id);
+                record.invocation_id = uuid::Uuid::now_v7().to_string();
+                record.authority = scope;
+                record
+            }
+            None => BackendConversation {
+                owner_id: self.owner_id.clone(),
+                invocation_id: uuid::Uuid::now_v7().to_string(),
+                key,
+                backend: self.backend.name().into(),
+                model: self.backend.model().into(),
+                authority: scope,
+                fingerprint,
+                backend_identity: self.identity(),
+                handle: None,
+                state: ConversationState::Clean,
+                history_count: 0,
+                history_digest: String::new(),
+                calls: 0,
+                seed_chars: clean_chars as u64,
+                cold_input_tokens: 0,
+                last_input_tokens: 0,
+                growth_tokens: 0,
+            },
+        };
         record.state = ConversationState::InFlight;
         if reuse {
             self.save(record.clone()).await?;
@@ -706,11 +738,18 @@ impl Runtime {
             record.cold_input_tokens = tokens;
         }
         if context.kind == ContextKind::History {
-            let mut expected = messages;
-            expected.push(ModelContent::user_text(context.input.text()));
-            expected.push(out.response.clone().unwrap_or_else(|| {
-                ModelContent::model_text(serde_json::to_string(&out.output.value).unwrap())
-            }));
+            let user = ModelContent::user_text(context.input.text());
+            let fallback;
+            let response = if let Some(response) = &out.response {
+                response
+            } else {
+                fallback =
+                    ModelContent::model_text(serde_json::to_string(&out.output.value).unwrap());
+                &fallback
+            };
+            let mut expected: Vec<_> = messages.iter().collect();
+            expected.push(&user);
+            expected.push(response);
             record.history_count = expected.len();
             record.history_digest = configuration_fingerprint(&json!(expected));
         }
@@ -730,74 +769,6 @@ impl Runtime {
             "inference execution completed"
         );
         Ok(())
-    }
-}
-
-/// Bind infrastructure to a client without changing a component's task/context construction.
-pub struct ManagedClient {
-    inner: Arc<dyn crate::inference::types::StructuredClient>,
-    runtime: Option<Runtime>,
-}
-impl ManagedClient {
-    pub fn bind(
-        inner: Arc<dyn crate::inference::types::StructuredClient>,
-        store: Storage,
-    ) -> Arc<dyn crate::inference::types::StructuredClient> {
-        if inner.runtime().is_some() {
-            return inner;
-        }
-        let runtime = inner
-            .backend_adapter()
-            .map(|b| Runtime::new(b, Some(store)));
-        Arc::new(Self { inner, runtime })
-    }
-}
-impl crate::inference::types::StructuredClient for ManagedClient {
-    fn model_name(&self) -> &str {
-        self.inner.model_name()
-    }
-    fn backend_name(&self) -> &'static str {
-        self.inner.backend_name()
-    }
-    fn cache_identity(&self) -> Option<String> {
-        Some(configuration_fingerprint(
-            &json!({"logical_protocol":"v1","inner":self.inner.cache_identity()?,"policy":self.runtime.as_ref().map(Runtime::identity)}),
-        ))
-    }
-    fn runtime(&self) -> Option<&Runtime> {
-        self.runtime.as_ref()
-    }
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> BackendFuture<'a, crate::inference::types::NativeOutput<Value>> {
-        Box::pin(async move {
-            if let (Some(runtime), Some(context)) = (&self.runtime, &request.logical_context) {
-                let mut task = request.clone();
-                task.options = self.inner.effective_options(&request.options);
-                let mut context = context.clone();
-                context.bind_input(&request.input)?;
-                Ok(runtime.execute(&task, &context).await?.into_native())
-            } else {
-                self.inner.complete_native(request).await
-            }
-        })
-    }
-    fn complete<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> BackendFuture<'a, ModelOutput<Value>> {
-        Box::pin(async move {
-            if let (Some(runtime), Some(context)) = (&self.runtime, &request.logical_context) {
-                let mut task = request.clone();
-                task.options = self.inner.effective_options(&request.options);
-                let mut context = context.clone();
-                context.bind_input(&request.input)?;
-                Ok(runtime.execute(&task, &context).await?.output)
-            } else {
-                self.inner.complete(request).await
-            }
-        })
     }
 }
 
@@ -860,8 +831,8 @@ impl Drop for AttemptGuard {
         if !self.armed {
             return;
         }
-        let runtimes = self.runtimes.clone();
-        let attempt = self.attempt.clone();
+        let runtimes = std::mem::take(&mut self.runtimes);
+        let attempt = std::mem::take(&mut self.attempt);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move{for r in runtimes{if let Err(e)=r.finish_attempt(&attempt,None).await{tracing::warn!(%e,%attempt,"cancelled attempt cleanup failed; pending handles will rebuild");}}});
         }
@@ -904,18 +875,20 @@ fn remove_json_path(value: &mut Value, path: &[String]) -> Option<Value> {
 }
 
 /// Standalone clients can honor a logical request without depending on gameplay storage.
-/// Callers that need persistent scoped reuse bind `ManagedClient` or retain a `Runtime`.
+/// Callers that need persistent scoped reuse construct an `InferenceClient` with storage.
 /// Standalone native execution is equally available to every business component.
 pub fn complete_unmanaged_native(
     backend: Arc<dyn Backend>,
-    request: &StructuredRequest,
-) -> BackendFuture<'_, crate::inference::types::NativeOutput<Value>> {
+    mut request: StructuredRequest,
+) -> BackendFuture<'static, crate::inference::types::NativeOutput<Value>> {
     Box::pin(async move {
-        let mut context = request
-            .logical_context
-            .clone()
-            .unwrap_or_else(|| LogicalContext::snapshot(request.input.clone(), None));
-        context.bind_input(&request.input)?;
+        let context = match request.logical_context.take() {
+            Some(mut context) => {
+                context.bind_input(&request.input)?;
+                context
+            }
+            None => LogicalContext::snapshot(request.input.clone(), None),
+        };
         Ok(Runtime::new(backend, None)
             .execute(request, &context)
             .await?
@@ -946,9 +919,6 @@ impl InferenceClient {
     }
 }
 impl crate::inference::types::StructuredClient for InferenceClient {
-    fn backend_adapter(&self) -> Option<Arc<dyn Backend>> {
-        Some(self.runtime.backend.clone())
-    }
     fn runtime(&self) -> Option<&Runtime> {
         Some(&self.runtime)
     }
@@ -961,23 +931,22 @@ impl crate::inference::types::StructuredClient for InferenceClient {
     fn backend_name(&self) -> &'static str {
         self.runtime.backend.name()
     }
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> BackendFuture<'a, crate::inference::types::NativeOutput<Value>> {
+    fn complete_native(
+        &self,
+        mut request: StructuredRequest,
+    ) -> BackendFuture<'_, crate::inference::types::NativeOutput<Value>> {
         Box::pin(async move {
-            let mut context = request
-                .logical_context
-                .clone()
-                .unwrap_or_else(|| LogicalContext::snapshot(request.input.clone(), None));
-            context.bind_input(&request.input)?;
+            let context = match request.logical_context.take() {
+                Some(mut context) => {
+                    context.bind_input(&request.input)?;
+                    context
+                }
+                None => LogicalContext::snapshot(request.input.clone(), None),
+            };
             Ok(self.runtime.execute(request, &context).await?.into_native())
         })
     }
-    fn complete<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> BackendFuture<'a, ModelOutput<Value>> {
+    fn complete(&self, request: StructuredRequest) -> BackendFuture<'_, ModelOutput<Value>> {
         Box::pin(async move {
             Ok(
                 crate::inference::types::StructuredClient::complete_native(self, request)
@@ -990,8 +959,8 @@ impl crate::inference::types::StructuredClient for InferenceClient {
 
 pub fn complete_unmanaged(
     backend: Arc<dyn Backend>,
-    request: &StructuredRequest,
-) -> BackendFuture<'_, ModelOutput<Value>> {
+    request: StructuredRequest,
+) -> BackendFuture<'static, ModelOutput<Value>> {
     Box::pin(async move {
         Ok(complete_unmanaged_native(backend, request)
             .await?

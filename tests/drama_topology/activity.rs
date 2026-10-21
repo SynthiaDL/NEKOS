@@ -118,7 +118,7 @@ fn scenes_continue_by_index_and_restart_when_the_occasion_changes() {
                 structures: vec![],
                 scenes,
             }],
-            &[(1, "committed".into()), (2, "committed".into())],
+            &[(1, "committed"), (2, "committed")],
             &names.iter().map(|n| (*n).into()).collect::<Vec<_>>(),
         )
     };
@@ -158,7 +158,7 @@ fn scenes_continue_by_index_and_restart_when_the_occasion_changes() {
                     scenes: vec![],
                     structures: vec![reversed],
                 }],
-                &[(1, "committed".into())],
+                &[(1, "committed")],
                 &["a".into(), "b".into()],
             )
             .is_err()

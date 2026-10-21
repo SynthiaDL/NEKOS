@@ -61,38 +61,16 @@ impl PlanningConfigFile {
         let source = read(Path::new("."), path).map_err(|error| error.at_file(path))?;
         Self::parse(&source).map_err(|error| error.at_file(path))
     }
-    pub fn planner(&self, base: &Path) -> Result<Option<PlanningConfig>> {
-        let planner = if self.planner.enabled {
-            let mut loaded = BTreeMap::new();
-            for task in PlanningTask::VARIANTS.iter().copied().filter(|task| {
-                task.uses_planner_instructions()
-                    && (*task == PlanningTask::Background
-                        || (self.drama_designer.enabled
-                            && (*task != PlanningTask::Characterizations
-                                || self.drama_designer.characterizations_enabled)))
-            }) {
-                let files = self.planner.instructions_files.get(&task).ok_or_else(|| {
-                    Error::InvalidConfiguration(format!(
-                        "missing planner.instructions_files.{}",
-                        task.configuration_key()
-                    ))
-                })?;
-                loaded.insert(task, instructions(base, files)?);
-            }
-            let config = PlanningConfig {
-                instructions: loaded,
-                characters: self.planner.characters.clone(),
-                input_windows: self.planner.input_windows.clone(),
-            };
-            config.validate()?;
-            Some(config)
-        } else {
-            None
-        };
-        Ok(planner)
+    pub fn planner(self, base: &Path) -> Result<Option<PlanningConfig>> {
+        planner(
+            base,
+            self.planner,
+            self.drama_designer.enabled,
+            self.drama_designer.characterizations_enabled,
+        )
     }
     pub fn drama(
-        &self,
+        self,
         base: &Path,
         planner: Option<&PlanningConfig>,
     ) -> Result<
@@ -102,16 +80,81 @@ impl PlanningConfigFile {
             >,
         >,
     > {
-        if !self.drama_designer.enabled {
-            return Ok(None);
-        }
-        let planner = planner
-            .ok_or_else(|| Error::InvalidConfiguration("enabled drama requires planner".into()))?;
-        Ok(Some(
-            drama(base, self.drama_designer.clone())?.check(&planner.characters)?,
-        ))
+        checked_drama(base, self.drama_designer, planner)
+    }
+    /// Resolve both independently configured functions, consuming their file inputs once.
+    pub fn resolve(
+        self,
+        base: &Path,
+    ) -> Result<(
+        Option<PlanningConfig>,
+        Option<
+            crate::components::planning::drama::DramaConfig<
+                crate::components::planning::drama::ConfigChecked,
+            >,
+        >,
+    )> {
+        let planner = planner(
+            base,
+            self.planner,
+            self.drama_designer.enabled,
+            self.drama_designer.characterizations_enabled,
+        )?;
+        let drama = checked_drama(base, self.drama_designer, planner.as_ref())?;
+        Ok((planner, drama))
     }
 }
+fn planner(
+    base: &Path,
+    raw: RawPlanner,
+    drama_enabled: bool,
+    characterizations_enabled: bool,
+) -> Result<Option<PlanningConfig>> {
+    if !raw.enabled {
+        return Ok(None);
+    }
+    let mut loaded = BTreeMap::new();
+    for task in PlanningTask::VARIANTS.iter().copied().filter(|task| {
+        task.uses_planner_instructions()
+            && (*task == PlanningTask::Background
+                || (drama_enabled
+                    && (*task != PlanningTask::Characterizations || characterizations_enabled)))
+    }) {
+        let files = raw.instructions_files.get(&task).ok_or_else(|| {
+            Error::InvalidConfiguration(format!(
+                "missing planner.instructions_files.{}",
+                task.configuration_key()
+            ))
+        })?;
+        loaded.insert(task, instructions(base, files)?);
+    }
+    let config = PlanningConfig {
+        instructions: loaded,
+        characters: raw.characters,
+        input_windows: raw.input_windows,
+    };
+    config.validate()?;
+    Ok(Some(config))
+}
+fn checked_drama(
+    base: &Path,
+    raw: RawDrama,
+    planner: Option<&PlanningConfig>,
+) -> Result<
+    Option<
+        crate::components::planning::drama::DramaConfig<
+            crate::components::planning::drama::ConfigChecked,
+        >,
+    >,
+> {
+    if !raw.enabled {
+        return Ok(None);
+    }
+    let planner = planner
+        .ok_or_else(|| Error::InvalidConfiguration("enabled drama requires planner".into()))?;
+    Ok(Some(drama(base, raw)?.check(&planner.characters)?))
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawCreative {
@@ -242,7 +285,7 @@ pub fn load_drama_config(
 > {
     let file = PlanningConfigFile::load(path).map_err(|error| error.at_file(path))?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
-    let planner = file.planner(base).map_err(|error| error.at_file(path))?;
-    file.drama(base, planner.as_ref())
+    file.resolve(base)
+        .map(|(_, drama)| drama)
         .map_err(|error| error.at_file(path))
 }

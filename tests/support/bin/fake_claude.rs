@@ -20,6 +20,15 @@ fn main() {
         assert!(!key.starts_with("CLAUDE_CODE_OAUTH_"));
     }
     if args.iter().any(|a| a == "auth") {
+        // A fixture can opt in to observing authentication across shared clients.
+        let calls = std::path::Path::new(&args[0]).with_extension("auth-calls");
+        if calls.exists() {
+            let mut calls = std::fs::OpenOptions::new()
+                .append(true)
+                .open(calls)
+                .unwrap();
+            writeln!(calls, "auth").unwrap();
+        }
         emit(&json!({"loggedIn":true,"authMethod":"claude.ai"}));
         return;
     }

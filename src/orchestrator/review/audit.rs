@@ -11,7 +11,7 @@ pub(super) struct Audited {
     pub(super) report: ReviewReport,
     pub(super) candidate_labels: CandidateLabels,
 }
-impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
+impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
     #[expect(
         clippy::too_many_lines,
         reason = "keep concurrent audit scheduling and result publication in one workflow"
@@ -119,7 +119,6 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             _ => None,
         };
         let decisions = crate::components::review::auditing::ReviewAdjudicator::decide(
-            &audits,
             voice_decision,
             balance_decision,
         );
@@ -147,7 +146,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 )
                 .await?;
         }
-        let report = ReviewReport::conclude(&audits, decisions, feedback)?;
+        let report = ReviewReport::conclude(audits, decisions, feedback)?;
         Ok(Audited {
             report,
             candidate_labels: CandidateLabels::new(
@@ -169,7 +168,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             .iter()
             .enumerate()
             .map(|(index, prompt)| {
-                let client = &*self.clients.audits[&prompt.id];
+                let client = &self.clients.audits[&prompt.id];
                 let auditing = Self::auditing(client,prompt);
                 async move {
                     tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.id, "corrector audit started");
@@ -197,7 +196,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                             &output,
                         )
                         .await?;
-                    Ok(Assessment::from_output(prompt, &output.value))
+                    Ok(Assessment::from_output(prompt, output.value))
                 }
                 Err(error) => {
                     tracing::error!(attempt_id = scope.attempt_id, audit = %prompt.id, error = %format_args!("{error:#}"), "corrector audit failed");

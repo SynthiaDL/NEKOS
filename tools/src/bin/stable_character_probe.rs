@@ -63,11 +63,12 @@ async fn main() -> nekos::Result<()> {
             ))
         })?;
     let base_instructions = variant_instructions(&audit.instructions)?;
-    let client_config =
-        runtime.clients().audits.get(&audit_id).ok_or_else(|| {
-            ConfigError::InvalidConfiguration("missing selected audit client".into())
-        })?;
-    let client = client_config.clone().prepare()?.build_review(&store)?;
+    let client_config = runtime
+        .audits()
+        .get(&audit_id)
+        .ok_or_else(|| ConfigError::InvalidConfiguration("missing selected audit client".into()))?;
+    let client = nekos::config::prepare_client(client_config.clone(), runtime.llm_backends())?
+        .build_review(&store)?;
     // Variant B: PROBE_APPEND names a file appended to the production question.
     let variant = std::env::var("PROBE_VARIANT").expect("PROBE_VARIANT must label the experiment");
     let append = std::env::var("PROBE_APPEND")

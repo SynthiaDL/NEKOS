@@ -20,6 +20,7 @@ struct CapturedAudit {
     kind: nekos::inference::ContextKind,
 }
 
+#[derive(Clone)]
 struct VoiceCorrector {
     model: &'static str,
     inner: FakeCorrector,
@@ -106,17 +107,16 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
             review: "通过。".into(),
         }));
     let stable_scopes = Arc::new(Mutex::new(Vec::new()));
-    let audit_client = Arc::new(VoiceCorrector {
+    let audit_client = VoiceCorrector {
         model: "character-audit-model",
         inner: corrector,
         stable_scopes: stable_scopes.clone(),
-    });
+    };
     let voice_client = Arc::new(VoiceCorrector {
         model: "voice-recognition-model",
         inner: FakeCorrector::passing(0),
         stable_scopes: Arc::default(),
     });
-    let writer = Arc::new(writer);
     let clients = nekos::orchestrator::Clients {
         draft: writer.clone(),
         revision: writer,
@@ -130,7 +130,7 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
         revision_continuity: audit_client,
         balance: None,
         voice: Some(voice_client),
-        planning: std::collections::BTreeMap::new(),
+        planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
     };
     let runtime = nekos::orchestrator::Orchestrator::new(
         storage.clone(),

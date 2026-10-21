@@ -1,9 +1,10 @@
+use nekos::inference::types::StructuredClient;
 mod common;
 use nekos::config::Error as ConfigError;
 use nekos::{
     components::planning::PlanningTask,
     components::review::{AuditId, client::AuditTask, config::review::ReviewConfigFile},
-    config::{BackendKind, RuntimeConfigFile},
+    config::{BackendKind, RuntimeConfigFile, prepare_client},
 };
 use std::path::Path;
 use strum::VariantArray;
@@ -56,7 +57,7 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
         );
     }
     let config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
-    let mut backends = config.llm_backends.clone();
+    let mut backends = config.llm_backends;
     backends.openrouter = Some(nekos::config::OpenRouterConfig {
         api_key: nekos::config::ApiCredential::from_environment(
             BackendKind::Openrouter,
@@ -68,8 +69,8 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
     });
     let first: ClientConfig = toml::from_str(&source("openrouter", "first-provider")).unwrap();
     let second: ClientConfig = toml::from_str(&source("openrouter", "second-provider")).unwrap();
-    let first = first.check(&backends).unwrap().prepare().unwrap();
-    let second = second.check(&backends).unwrap().prepare().unwrap();
+    let first = prepare_client(first, &backends).unwrap();
+    let second = prepare_client(second, &backends).unwrap();
     assert!(
         matches!(first.backend(), BackendSettings::Openrouter { provider, .. } if provider == "first-provider")
     );
@@ -82,13 +83,53 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
     );
     for provider in ["", " \t "] {
         let client: ClientConfig = toml::from_str(&source("openrouter", provider)).unwrap();
-        let error = client.check(&backends).unwrap_err();
+        let error = prepare_client(client, &backends).unwrap_err();
         assert!(
             error
                 .to_string()
                 .contains("OpenRouter provider must be set")
         );
     }
+}
+
+#[test]
+fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
+    use nekos::config::{ApiCredential, BackendSettings, ClientConfig, HttpSettings, OpenAiConfig};
+    let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let mut client = config.draft.clone();
+    client.model_mut().clear();
+    assert!(matches!(
+        prepare_client(client, &config.llm_backends),
+        Err(ConfigError::InvalidConfiguration(message)) if message == "model must be set"
+    ));
+
+    config.llm_backends.openai = Some(OpenAiConfig {
+        api_key: ApiCredential::from_environment(BackendKind::Openai, "EXPLICIT_FACTORY_KEY", None),
+        api_base: "http://unused.example/v1".into(),
+        max_attempts: 1,
+    });
+    let mut client = ClientConfig::new(
+        BackendSettings::Openai {
+            reasoning_effort: "none".into(),
+            options: HttpSettings {
+                thinking_enabled: None,
+                max_output_tokens: Some(0),
+            },
+        },
+        "test-model".into(),
+    );
+    assert!(matches!(
+        prepare_client(client.clone(), &config.llm_backends),
+        Err(ConfigError::Inference(
+            nekos::inference::Error::InvalidCallOptions(_)
+        ))
+    ));
+    let BackendSettings::Openai { options, .. } = client.backend_mut() else {
+        unreachable!()
+    };
+    options.max_output_tokens = None;
+    let error = prepare_client(client, &config.llm_backends).unwrap_err();
+    assert!(format!("{error:?}").contains("EXPLICIT_FACTORY_KEY"));
 }
 
 #[test]
@@ -149,15 +190,9 @@ fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
     config.review.audits.reverse();
 
     let checked = config.into_unchecked().check().unwrap();
-    assert_eq!(
-        checked.clients().audits[&replacement].model(),
-        "first-model"
-    );
-    assert_eq!(
-        checked.clients().audits[&general[1]].model(),
-        "second-model"
-    );
-    assert!(!checked.clients().audits.contains_key(&general[0]));
+    assert_eq!(checked.audits()[&replacement].model(), "first-model");
+    assert_eq!(checked.audits()[&general[1]].model(), "second-model");
+    assert!(!checked.audits().contains_key(&general[0]));
 }
 
 #[test]
@@ -380,14 +415,14 @@ fn disabled_backends_skip_credentials_and_fail_when_selected() {
     config.llm_backends.codex_app_server = None;
     for &backend in BackendKind::VARIANTS {
         let client: nekos::config::ClientConfig = serde_json::from_value(serde_json::json!({
-            "backend": backend.name(), "model": config.draft.clone().into_parts().1,
+            "backend": backend.name(), "model": config.draft.model(),
             "reasoning_effort": "none", "thinking": "backend",
             "provider": if backend == BackendKind::Openrouter { "test-provider" } else { "" },
             "max_output_tokens": 0,
         }))
         .unwrap();
         assert!(
-            matches!(client.check(&config.llm_backends), Err(ConfigError::InvalidConfiguration(message)) if message.contains(backend.name()) && message.contains("disabled"))
+            matches!(prepare_client(client, &config.llm_backends), Err(ConfigError::InvalidConfiguration(message)) if message.contains(backend.name()) && message.contains("disabled"))
         );
     }
     assert!(config.into_unchecked().check().is_err());
@@ -455,7 +490,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
         .insert("log_filter".into(), filter);
     assert!(RuntimeConfigFile::parse(&toml::to_string(&misplaced).unwrap()).is_err());
 
-    let mut old = file.clone();
+    let mut old = file;
     let backends = old.as_table_mut().unwrap().remove("llm_backends").unwrap();
     old.as_table_mut()
         .unwrap()
@@ -492,7 +527,7 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
     assert_eq!(
-        c.draft().clone().into_parts().0.kind(),
+        c.draft().backend().kind(),
         nekos::config::BackendKind::Antigravity
     );
     let mut gemini: toml::Value = toml::from_str(source).unwrap();
@@ -516,20 +551,11 @@ fn function_models_are_independent_and_missing_bindings_never_inherit() {
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap()
         .into();
-    assert_eq!(
-        c.planning[&PlanningTask::Metrics].clone().into_parts().1,
-        "metrics-model"
-    );
-    assert_eq!(
-        c.planning[&PlanningTask::Persona].clone().into_parts().1,
-        "gpt-6.1-sol"
-    );
-    assert_eq!(
-        c.planning[&PlanningTask::Events].clone().into_parts().1,
-        "gpt-6.1-sol"
-    );
+    assert_eq!(c.planning[&PlanningTask::Metrics].model(), "metrics-model");
+    assert_eq!(c.planning[&PlanningTask::Persona].model(), "gpt-6.1-sol");
+    assert_eq!(c.planning[&PlanningTask::Events].model(), "gpt-6.1-sol");
     for &task in PlanningTask::VARIANTS {
-        if c.planning_active(task) {
+        if c.planning_enabled(task) {
             let binding = c.planning.remove(&task).unwrap();
             let error = c.clone().into_unchecked().check().err().unwrap();
             assert!(error.to_string().contains(task.configuration_key()));
@@ -592,9 +618,42 @@ fn disabled_balance_does_not_require_its_provider_credentials() {
         });
     data.review.balance.policy = None;
     let config = data.into_unchecked().check().unwrap();
+    assert_eq!(config.balance().backend().kind(), BackendKind::Gemini);
+}
+
+#[test]
+fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepare() {
+    let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    config.drama_designer = None;
+    config.review.balance.policy = None;
+    config.review.voice.monitoring = None;
+    config.balance.model_mut().clear();
+    config.voice.model_mut().clear();
+    for (task, client) in &mut config.planning {
+        if *task != PlanningTask::Background {
+            client.model_mut().clear();
+        }
+    }
+    let checked = config.into_unchecked().check().unwrap();
+    let ready = checked.prepare().unwrap();
+    assert!(ready.balance().model().is_empty());
+    assert!(ready.voice().model().is_empty());
+    assert!(
+        !ready.planning()[&PlanningTask::Background]
+            .model()
+            .is_empty()
+    );
+    for (task, client) in ready.planning() {
+        if *task != PlanningTask::Background {
+            assert!(client.model().is_empty());
+        }
+    }
+    let (.., clients) = ready.into_parts();
+    assert!(clients.balance.is_none());
+    assert!(clients.voice.is_none());
     assert_eq!(
-        config.balance().clone().into_parts().0.kind(),
-        BackendKind::Gemini
+        clients.planning.keys().copied().collect::<Vec<_>>(),
+        vec![PlanningTask::Background]
     );
 }
 
@@ -618,14 +677,14 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
     let store = Storage::open(temp.path().join("test.sqlite"))
         .await
         .unwrap();
-    let client = config.planning[&PlanningTask::Metrics]
-        .clone()
-        .check(&config.llm_backends)
-        .unwrap()
-        .prepare()
-        .unwrap()
-        .build_structured(Some(&store))
-        .unwrap();
+    let prepared = prepare_client(
+        config.planning[&PlanningTask::Metrics].clone(),
+        &config.llm_backends,
+    )
+    .unwrap();
+    // Prepared clients own their transport independently of the input configuration.
+    drop(config);
+    let client = prepared.clone().build_structured(Some(&store)).unwrap();
     let input = "current";
     let context = LogicalContext::snapshot(
         input.into(),
@@ -648,10 +707,15 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
         schema: json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
         options: CallOptions::default(),
     };
-    assert_eq!(
-        client.complete(&request).await.unwrap().value["greeting"],
-        "hello"
-    );
+    let first = client.complete(request.clone()).await.unwrap();
+    assert_eq!(first.value["greeting"], "hello");
+    assert_eq!(first.usage.cached_input_tokens, 0);
+    // A second adapter must share the prepared app-server process. The fake peer
+    // reports cached tokens only after its first turn, even across adapters.
+    let second_client = prepared.build_structured(Some(&store)).unwrap();
+    let second = second_client.complete(request.clone()).await.unwrap();
+    assert_eq!(second.value["greeting"], "hello");
+    assert_eq!(second.usage.cached_input_tokens, 80);
     let records = store
         .backend_conversations_for_session("factory-session")
         .await
@@ -673,15 +737,10 @@ fn voice_configuration_is_independent_of_character_audit_presence() {
     let config = config.into_unchecked().check().unwrap();
     assert_eq!(
         config.audits()[&nekos::components::review::AuditId::new("stable_character").unwrap()]
-            .clone()
-            .into_parts()
-            .1,
+            .model(),
         "gpt-6.1-sol"
     );
-    assert_eq!(
-        config.voice().clone().into_parts().1,
-        "independent-voice-model"
-    );
+    assert_eq!(config.voice().model(), "independent-voice-model");
 }
 
 #[test]

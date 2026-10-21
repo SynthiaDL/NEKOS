@@ -283,7 +283,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
     let events = json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":"no new direction"});
     let parts = vec![
         RecognitionResult::decode(PlanningTask::Persona, persona.clone()).unwrap(),
-        RecognitionResult::decode(PlanningTask::Interaction, interaction.clone()).unwrap(),
+        RecognitionResult::decode(PlanningTask::Interaction, interaction).unwrap(),
         RecognitionResult::decode(PlanningTask::Events, events.clone()).unwrap(),
     ];
     let mut expected = planner_with_drama(true);
@@ -369,7 +369,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     // must still succeed, so cloning and running the complete transition cannot pass.
     let planner = nekos::components::planning::WorldPlanningSession::new(
         world,
-        config.planner.unwrap(),
+        config.planner.as_ref().unwrap(),
         config.drama_designer,
         fixture.context().clone(),
         String::new(),

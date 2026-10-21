@@ -114,7 +114,7 @@ async fn experimental_schema_keeps_task_contract_and_configured_options() {
                 transport.with_deepseek().unwrap()
             };
             let client = ConfiguredClient::new(
-                Arc::new(InferenceClient::new(Arc::new(transport), None)),
+                InferenceClient::new(Arc::new(transport), None),
                 CallOptions {
                     max_output_tokens: Some(321),
                     ..Default::default()

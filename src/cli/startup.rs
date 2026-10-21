@@ -25,28 +25,21 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
     let storage = Storage::open(&database).await?;
     let planning = bindings
         .planning
-        .iter()
-        .map(|(task, c)| Ok((*task, c.build_structured(Some(&storage))?)))
+        .into_iter()
+        .map(|(task, c)| Ok((task, c.build_structured(Some(&storage))?)))
         .collect::<Result<_>>()?;
-    let writer = |c: &nekos::config::ClientConfig<nekos::config::ClientReady>| {
-        c.build_writer(&storage).map(Arc::new)
-    };
-    let review = |c: &nekos::config::ClientConfig<nekos::config::ClientReady>| {
-        c.build_review(&storage).map(Arc::new)
-    };
     let clients = Clients {
-        draft: writer(&bindings.draft)?,
-        revision: writer(&bindings.revision)?,
+        draft: bindings.draft.build_writer(&storage)?,
+        revision: bindings.revision.build_writer(&storage)?,
         audits: bindings
             .audits
-            .iter()
-            .map(|(id, c)| Ok((id.clone(), review(c)?)))
+            .into_iter()
+            .map(|(id, c)| Ok((id, c.build_review(&storage)?)))
             .collect::<Result<_>>()?,
-        verification: review(&bindings.verification)?,
-        revision_continuity: review(&bindings.revision_continuity)?,
+        verification: bindings.verification.build_review(&storage)?,
+        revision_continuity: bindings.revision_continuity.build_review(&storage)?,
         balance: bindings
             .balance
-            .as_ref()
             .map(|c| {
                 c.build_balance(&storage).map(|v| {
                     Arc::new(v) as Arc<dyn nekos::components::balance::client::BalanceClient>
@@ -55,7 +48,6 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
             .transpose()?,
         voice: bindings
             .voice
-            .as_ref()
             .map(|c| {
                 c.build_voice(&storage)
                     .map(|v| Arc::new(v) as Arc<dyn nekos::components::voice::client::VoiceClient>)
@@ -74,4 +66,24 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
         review_config,
     )?;
     super::repl::run(&runtime, &character_canon, &player_character).await
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn transport_preparation_failure_does_not_create_database_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("not-created/game.sqlite3");
+        let mut file: toml::Value = toml::from_str(include_str!("../../runtime.toml")).unwrap();
+        file["database"] = database.to_str().unwrap().into();
+        // Binding validation succeeds, but the transport rejects this ratio.
+        file["llm_backends"]["codex_app_server"]["cache_read_ratio"] = 1.0.into();
+        let config = nekos::config::RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+            .unwrap()
+            .resolve(std::path::Path::new("runtime.toml"), |_| None)
+            .unwrap();
+        let error = super::run(config).await.unwrap_err();
+        assert!(format!("{error:#}").contains("cache read ratio"));
+        assert!(!database.parent().unwrap().exists());
+    }
 }

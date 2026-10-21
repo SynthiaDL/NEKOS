@@ -100,7 +100,9 @@ impl WorldUpdate {
 }
 pub struct UpdateReady {
     origin: Arc<()>,
-    planner: WorldPlanningSession,
+    world: WorldState,
+    output: WorldPlanningUpdate,
+    characterization_seed: Option<String>,
 }
 impl WorldUpdate<UpdateReady> {
     pub fn apply(self, planner: &mut WorldPlanningSession) -> Result<()> {
@@ -109,7 +111,9 @@ impl WorldUpdate<UpdateReady> {
                 "prepared world belongs to a different planning boundary",
             ));
         }
-        *planner = self.state.planner;
+        planner.state = self.state.world;
+        planner.output = Some(self.state.output);
+        planner.characterization_seed = self.state.characterization_seed;
         planner.boundary = Arc::new(());
         Ok(())
     }
@@ -210,7 +214,7 @@ impl WorldPlanningSession {
                 self.context
                     .transcript
                     .len()
-                    .saturating_sub(self.planning.input_windows[&task]),
+                    .saturating_sub(self.input_windows[&task]),
             )
             .map(|t| t.turn.turn_sequence)
             .collect()
@@ -218,15 +222,15 @@ impl WorldPlanningSession {
     pub(crate) fn characterization_template(
         &self,
         task: PlanningRequest,
-    ) -> CharacterizationTemplate {
-        CharacterizationTemplate::new(
+    ) -> Result<CharacterizationTemplate> {
+        Ok(CharacterizationTemplate::new(
             task,
-            self.clone(),
+            self.characterization_snapshot()?,
             self.characterization_candidates()
                 .into_iter()
                 .cloned()
                 .collect(),
-        )
+        ))
     }
     pub fn check_background(&self, value: Background) -> Result<Background<BackgroundChecked>> {
         if self.output.is_some() {
@@ -247,7 +251,7 @@ impl WorldPlanningSession {
             },
         })
     }
-    fn committed_evidence(&self) -> Result<Vec<(usize, String)>> {
+    fn committed_evidence(&self) -> Result<Vec<(usize, &str)>> {
         self.context
             .transcript
             .iter()
@@ -258,7 +262,7 @@ impl WorldPlanningSession {
                             "turn sequence exceeds platform index range".into(),
                         )
                     })?,
-                    t.narrative.clone(),
+                    t.narrative.as_str(),
                 ))
             })
             .collect()
@@ -312,8 +316,7 @@ impl WorldPlanningSession {
                         return Err(invalid("active facet evidence needs a committed turn"));
                     }
                 }
-                let mut next = state.clone();
-                next.refresh_appearances(
+                let (appearances, through) = state.prepare_appearances(
                     self.drama_config()?,
                     &value.appearances,
                     &committed,
@@ -322,15 +325,16 @@ impl WorldPlanningSession {
                 CheckedRecognition::Persona {
                     value,
                     protected,
-                    appearances: next.appearances,
-                    through: next.appearances_through_turn,
+                    appearances,
+                    through,
                 }
             }
             RecognitionResult::Interaction(value) => {
-                let mut topology = state.topology.clone();
+                let topology = state.topology.clone();
                 let mut characters = self.characters.clone();
                 characters.push(player.clone());
-                topology.refresh(&value.topology_turns, &committed, &characters)?;
+                let topology =
+                    topology.refreshed(&value.topology_turns, &committed, &characters)?;
                 let required =
                     crate::components::planning::drama::validate::validate_required_actors(
                         &value.required_actors,
@@ -390,10 +394,10 @@ impl WorldPlanningSession {
         let player = &self.context.session.player_character;
         let turn = self.context.transcript.len() + 1;
 
-        let mut creative = state.creative.clone();
+        let creative = state.creative.clone();
         let mut characters = self.characters.clone();
         characters.push(player.clone());
-        creative.reconcile(
+        let creative = creative.reconciled(
             &value.facts,
             &committed,
             &characters,
@@ -471,7 +475,7 @@ impl WorldPlanningSession {
             ));
         }
         let mut batch = Recognitions::default();
-        let mut next = self.clone();
+        let mut next = self.state.clone();
         let mut protected = std::collections::BTreeSet::new();
         let mut required = std::collections::BTreeSet::new();
         let mut reviews = Vec::new();
@@ -484,7 +488,6 @@ impl WorldPlanningSession {
                 ));
             }
             let drama = next
-                .state
                 .drama
                 .as_mut()
                 .ok_or_else(|| invalid("missing drama state"))?;
@@ -528,16 +531,16 @@ impl WorldPlanningSession {
                 return Err(invalid("duplicate recognition component"));
             }
         }
-        let (output, coupling) = batch.output(background.value, self.config.is_some())?;
+        let (mut output, coupling) = batch.output(background.value, self.config.is_some())?;
         if let Some(coupling) = coupling {
-            next.state
-                .drama
+            next.drama
                 .as_mut()
                 .ok_or_else(|| invalid("missing drama state"))?
                 .activity_coupling = Some(coupling);
         }
-        next.apply_prepared(
-            &output,
+        let characterization_seed = self.apply_prepared(
+            &mut next,
+            &mut output,
             background.state.next,
             AdvanceChecks {
                 protected_actors: protected,
@@ -548,7 +551,9 @@ impl WorldPlanningSession {
         Ok(WorldUpdate {
             state: UpdateReady {
                 origin: self.boundary.clone(),
-                planner: next,
+                world: next,
+                output,
+                characterization_seed,
             },
         })
     }
@@ -594,19 +599,25 @@ impl WorldPlanningSession {
             .and_then(|o| o.drama.as_ref())
             .is_some_and(|a| a.block_new_reason.is_some())
     }
-    pub(crate) fn into_plan(self) -> Result<PlannedWorld> {
+    pub(crate) fn into_plan(mut self) -> Result<(CommittedContext, PlannedWorld)> {
         let start = self
             .state
             .through_time
             .as_deref()
             .ok_or_else(|| invalid("planner omitted settled time"))?;
-        let inputs = self
-            .world_inputs()?
+        let output = self
+            .output
+            .take()
+            .ok_or_else(|| invalid("planner has not finished"))?;
+        let inputs = WorldInputs::from_background(output.background)
             .with_timing(&self.context.current_time, start);
-        Ok(PlannedWorld {
-            snapshot: self.state,
-            inputs,
-        })
+        Ok((
+            self.context,
+            PlannedWorld {
+                snapshot: self.state,
+                inputs,
+            },
+        ))
     }
 }
 
@@ -625,18 +636,6 @@ pub struct PlannedWorld {
 }
 
 impl PlannedWorld {
-    /// Apply accepted review feedback to the tentative plan, preserving established facts.
-    #[must_use]
-    pub fn with_feedback(
-        mut self,
-        records: &[crate::components::planning::proposals::RejectionRecord],
-    ) -> Self {
-        if let Some(state) = self.snapshot.drama.as_mut() {
-            crate::components::planning::proposals::apply(state, records);
-        }
-        self
-    }
-
     pub(in crate::components) fn into_commit(self) -> PlanningCommit {
         PlanningCommit {
             snapshot: self.snapshot,
@@ -644,7 +643,7 @@ impl PlannedWorld {
     }
 }
 
-/// A tentative review copy. Only Planning can inspect or mutate its world representation.
+/// The tentative plan owned by review. Only Planning can inspect or mutate its world representation.
 pub struct PlanReview {
     plan: Option<PlannedWorld>,
     proposals: crate::components::planning::proposals::ProposalCatalog,
@@ -653,8 +652,7 @@ pub struct PlanReview {
     turn: usize,
 }
 impl PlanReview {
-    pub fn new(plan: Option<&PlannedWorld>, turn: usize) -> Self {
-        let plan = plan.cloned();
+    pub fn new(plan: Option<PlannedWorld>, turn: usize) -> Self {
         let drama = plan.as_ref().and_then(|p| p.snapshot.drama.as_ref());
         let proposals = crate::components::planning::proposals::ProposalCatalog::new(
             drama
@@ -672,6 +670,16 @@ impl PlanReview {
             previous_rejections,
             turn,
         }
+    }
+    pub fn into_parts(
+        mut self,
+    ) -> (
+        Option<PlannedWorld>,
+        Vec<crate::components::planning::proposals::RejectionRecord>,
+    ) {
+        self.refresh();
+        self.rejections.drain(..self.previous_rejections);
+        (self.plan, self.rejections)
     }
     pub fn proposals(&self) -> &crate::components::planning::proposals::ProposalCatalog {
         &self.proposals
@@ -873,25 +881,26 @@ impl<'a> Assessment<'a, AssessmentChecked<'a>> {
 
 impl WorldPlanningSession {
     fn apply_prepared(
-        &mut self,
-        value: &WorldPlanningUpdate,
+        &self,
+        world: &mut WorldState,
+        value: &mut WorldPlanningUpdate,
         next: crate::components::planning::background::BackgroundState,
         checks: AdvanceChecks,
-    ) -> Result<()> {
-        if let Some(c) = self.config.clone() {
+    ) -> Result<Option<String>> {
+        let mut characterization_seed = None;
+        if let Some(c) = self.config.as_ref() {
             let v = c.intervention();
             let a = value
                 .drama
-                .as_ref()
+                .as_mut()
                 .ok_or_else(|| invalid("missing independent drama assessment"))?;
             // Recognition ran concurrently against committed facts. Final endpoint
             // membership is enforced locally, never inferred from the other call.
-            let mut assessment = a.clone();
-            for e in &mut assessment.eligibility {
+            let original_eligibility = a.eligibility.clone();
+            for e in &mut a.eligibility {
                 e.present = value.background.foreground.contains(&e.actor);
                 e.available &= e.present;
             }
-            let a = &mut assessment;
             let window = self.metric_window(v.window);
             let turns: Vec<_> = window
                 .iter()
@@ -908,11 +917,10 @@ impl WorldPlanningSession {
                 self.context.session.last_turn_id.as_deref(),
                 &self.input,
             )?;
-            self.characterization_seed = Some(seed.clone());
-            let state = self
-                .state
+
+            let mut state = world
                 .drama
-                .as_mut()
+                .take()
                 .ok_or_else(|| invalid("missing drama state; use :new"))?;
             // A turn begins when the previous one ended; the first turn's start is unknown.
             let transcript = &self.context.transcript;
@@ -926,36 +934,39 @@ impl WorldPlanningSession {
                 - timestamp(&self.drama_start_time)?)
             .as_seconds_f64()
                 / 60.0;
-            *state = Assessment {
-                assessment: a,
-                state: AssessmentChecked {
-                    context: crate::components::planning::drama::DramaAdvanceContext {
-                        config: &c,
-                        player: &self.context.session.player_character,
-                        seed: &seed,
-                        turn: self.context.transcript.len() + 1,
-                        at: &value.background.target_time,
-                        minutes,
-                        window_turns: &turns,
+            world.drama = Some(
+                Assessment {
+                    assessment: a,
+                    state: AssessmentChecked {
+                        context: crate::components::planning::drama::DramaAdvanceContext {
+                            config: c,
+                            player: &self.context.session.player_character,
+                            seed: &seed,
+                            turn: self.context.transcript.len() + 1,
+                            at: &value.background.target_time,
+                            minutes,
+                            window_turns: &turns,
+                        },
+                        snapshot: state,
+                        checks,
                     },
-                    snapshot: state.clone(),
-                    checks,
-                },
-            }
-            .advance()?;
+                }
+                .advance()?,
+            );
+            a.eligibility = original_eligibility;
+            characterization_seed = Some(seed);
         } else {
             if value.drama.is_some() || !value.appearances.is_empty() {
                 return Err(invalid("disabled drama must not return assessments"));
             }
-            self.state.drama = None;
+            world.drama = None;
         }
-        self.state.background = next;
-        self.state.through_time = Some(value.background.target_time.clone());
-        self.state
+        world.background = next;
+        world.through_time = Some(value.background.target_time.clone());
+        world
             .observed_through_turn_id
             .clone_from(&self.context.session.last_turn_id);
-        self.output = Some(value.clone());
-        Ok(())
+        Ok(characterization_seed)
     }
 }
 
@@ -963,13 +974,13 @@ impl WorldPlanningSession {
 pub struct WorldPlanningSession {
     state: WorldState,
     boundary: std::sync::Arc<()>,
-    planning: crate::components::planning::config::PlanningConfig,
+    characters: Vec<String>,
+    input_windows: std::collections::BTreeMap<PlanningTask, usize>,
     config: Option<
         crate::components::planning::drama::DramaConfig<
             crate::components::planning::drama::ConfigChecked,
         >,
     >,
-    characters: Vec<String>,
     context: CommittedContext,
     input: String,
     seed_material: String,
@@ -1002,7 +1013,7 @@ impl WorldPlanningSession {
         &self.input
     }
     pub(super) fn input_window(&self, task: PlanningTask) -> usize {
-        self.planning.input_windows[&task]
+        self.input_windows[&task]
     }
     pub(super) fn drama_enabled(&self) -> bool {
         self.config.is_some()
@@ -1014,9 +1025,9 @@ impl WorldPlanningSession {
     pub fn context(&self) -> &CommittedContext {
         &self.context
     }
-    pub(in crate::components::planning) fn apply_creative_state(
+    pub(crate) fn apply_creative_state(
         &mut self,
-        creative: crate::components::planning::creative::CreativePlanning<'_>,
+        creative: crate::components::planning::creative::CreativeUpdate,
     ) {
         self.state.drama = Some(creative.into_state());
         self.boundary = std::sync::Arc::new(());
@@ -1038,7 +1049,7 @@ impl WorldPlanningSession {
 
     pub fn new(
         mut state: WorldState,
-        planning: crate::components::planning::config::PlanningConfig,
+        planning: &crate::components::planning::config::PlanningConfig,
         config: Option<
             crate::components::planning::drama::DramaConfig<
                 crate::components::planning::drama::ConfigChecked,
@@ -1049,7 +1060,7 @@ impl WorldPlanningSession {
         seed_material: String,
     ) -> Result<Self> {
         planning.validate()?;
-        let characters = planning.characters.clone();
+        let characters = &planning.characters;
         if config
             .as_ref()
             .is_some_and(|c| !c.enabled() || c.characters() != characters.as_slice())
@@ -1083,9 +1094,9 @@ impl WorldPlanningSession {
         Ok(Self {
             state,
             boundary: std::sync::Arc::new(()),
-            planning,
+            characters: planning.characters.clone(),
+            input_windows: planning.input_windows.clone(),
             config,
-            characters,
             context,
             input,
             seed_material,
@@ -1120,7 +1131,10 @@ impl WorldPlanningSession {
         >,
     ) -> Result<()> {
         let verdicts = verdicts.into_values_for(&self.boundary)?.characterizations;
-        let config = self.drama_config()?.clone();
+        let config = self
+            .config
+            .as_ref()
+            .ok_or_else(|| invalid("drama is disabled"))?;
         let turn = self.context.transcript.len() + 1;
         let seed = self
             .characterization_seed
@@ -1155,8 +1169,8 @@ impl WorldPlanningSession {
             .chain(state.pending_allocation.iter().map(|p| &p.direction))
             .filter(|d| d.core.created_turn == turn)
             .flat_map(|d| &d.core.selections)
-            .cloned()
             .collect();
+        let realizations = serde_json::to_value(realizations)?;
         if let Some(trace) = &mut state.last_trace {
             trace["characterizations"] = serde_json::json!(traces);
             if trace.get("realizations").is_some() {
@@ -1297,8 +1311,8 @@ mod tests {
             },
         });
         let original = plan.snapshot.clone();
-        let mut review = PlanReview::new(Some(&plan), 3);
-        let mut another_review = PlanReview::new(Some(&plan), 3);
+        let mut review = PlanReview::new(Some(plan.clone()), 3);
+        let mut another_review = PlanReview::new(Some(plan.clone()), 3);
         let checked = Rejections::new(vec![ProposalRejection {
             proposal_ref: "payoff:hook:turn-3".into(),
             scope: RejectionScope::CurrentProposal,
@@ -1319,11 +1333,9 @@ mod tests {
             assert!(!view.contains("rejected opening"));
         }
         assert_eq!(plan.snapshot, original);
-        let document = plan
-            .with_feedback(review.new_rejections())
-            .into_commit()
-            .into_document()
-            .unwrap();
+        let (reviewed, records) = review.into_parts();
+        assert_eq!(records.len(), 1);
+        let document = reviewed.unwrap().into_commit().into_document().unwrap();
         let committed: WorldState = document.decode(16).unwrap();
         let creative = &committed.drama.unwrap().creative;
         let before = &original.drama.unwrap().creative;

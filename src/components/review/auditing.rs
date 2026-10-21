@@ -25,7 +25,7 @@ pub(crate) struct Assessment {
 impl Assessment {
     pub(crate) fn from_output(
         prompt: &AuditConfig,
-        value: &ReviewResult<AuditResult, FeedbackChecked>,
+        value: ReviewResult<AuditResult, FeedbackChecked>,
     ) -> Self {
         let evidence = match prompt.task {
             AuditTask::Continuity => Evidence::Continuity {
@@ -115,7 +115,7 @@ impl<C: CorrectorClient> AuditExecutor<'_, C> {
             feedback.proposals(),
             &request.instructions,
             &request.question,
-            &request.context,
+            request.context,
         )
         .await
     }
@@ -124,11 +124,10 @@ impl<C: CorrectorClient> AuditExecutor<'_, C> {
 pub(crate) struct ReviewAdjudicator;
 impl ReviewAdjudicator {
     pub(crate) fn decide(
-        audits: &[Assessment],
         voice: Option<crate::components::voice::Decision>,
         balance: Option<crate::components::balance::Decision>,
     ) -> LocalDecisions {
-        let mut findings = audits.iter().map(|a| a.finding.clone()).collect::<Vec<_>>();
+        let mut findings = Vec::new();
         let mut notes = Vec::new();
         let voice = voice.map(|v| {
             findings.push(Finding::adjustment(
@@ -163,8 +162,8 @@ impl ReviewAdjudicator {
 }
 impl ReviewReport {
     pub(crate) fn conclude(
-        audits: &[Assessment],
-        decisions: LocalDecisions,
+        audits: Vec<Assessment>,
+        mut decisions: LocalDecisions,
         feedback: &mut ReviewFeedback,
     ) -> Result<ReviewReport> {
         let mut continuity = audits
@@ -182,14 +181,12 @@ impl ReviewReport {
             )
             .into());
         }
-        merge_findings(&decisions.findings, feedback)?;
+        let mut findings = audits.into_iter().map(|a| a.finding).collect::<Vec<_>>();
+        findings.append(&mut decisions.findings);
+        merge_findings(&findings, feedback)?;
         Ok(ReviewReport {
             elapsed_minutes,
-            repair: RepairRequirements::new(
-                decisions.findings,
-                decisions.notes,
-                feedback.new_rejections(),
-            ),
+            repair: RepairRequirements::new(findings, decisions.notes, feedback.new_rejections()),
         })
     }
 }

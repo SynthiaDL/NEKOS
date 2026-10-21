@@ -439,12 +439,12 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
         };
         let revision_history = revision_writer.inner.histories.clone();
         let revision_instructions = revision_writer.instructions.clone();
-        let original = Arc::new(FakeCorrector::passing(1));
+        let original = FakeCorrector::passing(1);
         original.audits.lock().unwrap()[0]
             .as_mut()
             .unwrap()
             .requires_revision = true;
-        let verify = Arc::new(FakeCorrector::passing(0));
+        let verify = FakeCorrector::passing(0);
         verify
             .verification
             .lock()
@@ -454,13 +454,13 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
                 passed: true,
                 review: "通过".into(),
             }));
-        let continuity = Arc::new(FakeCorrector::passing(1));
+        let continuity = FakeCorrector::passing(1);
         let mut p = prompts();
         p.revision_writer.instructions = "revision instructions only".into();
         p.revision_writer.revision_thought_signatures = preserve_signatures;
         let clients = nekos::orchestrator::Clients {
-            draft: Arc::new(draft_writer),
-            revision: Arc::new(revision_writer),
+            draft: draft_writer,
+            revision: revision_writer,
             audits: p
                 .review
                 .audits
@@ -471,7 +471,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             revision_continuity: continuity.clone(),
             balance: None,
             voice: None,
-            planning: std::collections::BTreeMap::new(),
+            planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
         };
         let runtime = nekos::orchestrator::Orchestrator::new(
             storage.clone(),

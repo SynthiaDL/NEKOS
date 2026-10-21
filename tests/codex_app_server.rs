@@ -5,6 +5,7 @@ use nekos::storage::Storage;
 #[cfg(unix)]
 mod lifecycle {
     use nekos::inference::{
+        InferenceClient,
         backends::codex_app_server::CodexTransport,
         types::{CallOptions, StructuredClient, StructuredRequest},
     };
@@ -14,7 +15,7 @@ mod lifecycle {
         time::Duration,
     };
 
-    fn fixture(control: &serde_json::Value) -> (tempfile::TempDir, PathBuf, CodexTransport) {
+    fn fixture(control: &serde_json::Value) -> (tempfile::TempDir, PathBuf, InferenceClient) {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("test-codex");
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake_codex"), &binary).unwrap();
@@ -25,7 +26,11 @@ mod lifecycle {
             "low".into(),
         )
         .unwrap();
-        (directory, binary, client)
+        (
+            directory,
+            binary,
+            InferenceClient::new(std::sync::Arc::new(client), None),
+        )
     }
 
     fn request() -> StructuredRequest {
@@ -54,7 +59,11 @@ mod lifecycle {
     async fn concurrent_first_calls_wait_for_the_complete_handshake() {
         let (_directory, _, client) = fixture(&json!({"delay_ms":100}));
         let request = request();
-        let (first, second) = tokio::join!(client.complete(&request), client.complete(&request));
+        let other = client.clone();
+        let (first, second) = tokio::join!(
+            client.complete(request.clone()),
+            other.complete(request.clone())
+        );
         assert_eq!(first.unwrap().value["greeting"], "hello");
         assert_eq!(second.unwrap().value["greeting"], "hello");
     }
@@ -65,14 +74,14 @@ mod lifecycle {
         let request = request();
         assert!(
             client
-                .complete(&request)
+                .complete(request.clone())
                 .await
                 .unwrap_err()
                 .to_string()
                 .contains("injected initialization failure")
         );
         assert_eq!(
-            client.complete(&request).await.unwrap().value["greeting"],
+            client.complete(request.clone()).await.unwrap().value["greeting"],
             "hello"
         );
     }
@@ -81,7 +90,7 @@ mod lifecycle {
     async fn cancelled_initialization_leaves_no_partially_initialized_peer() {
         let (_directory, binary, client) = fixture(&json!({"hang_first":true}));
         let request = request();
-        let mut call = client.complete(&request);
+        let mut call = client.complete(request.clone());
         let marker = binary.with_extension("initialized-once");
         tokio::select! {
             result = &mut call => panic!("initialization should remain pending: {result:?}"),
@@ -89,7 +98,7 @@ mod lifecycle {
         }
         drop(call);
         assert_eq!(
-            client.complete(&request).await.unwrap().value["greeting"],
+            client.complete(request.clone()).await.unwrap().value["greeting"],
             "hello"
         );
     }
@@ -98,11 +107,19 @@ mod lifecycle {
     #[tokio::test]
     async fn releasing_the_last_client_reaps_its_child_without_ending_the_runtime() {
         let (_directory, binary, client) = fixture(&json!({}));
-        client.complete(&request()).await.unwrap();
+        client.complete(request()).await.unwrap();
         let pid = std::fs::read_to_string(binary.with_extension("pid")).unwrap();
         let process = PathBuf::from(format!("/proc/{pid}"));
         assert!(process.exists());
+        let other = client.clone();
         drop(client);
+        assert!(process.exists());
+        other.complete(request()).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(binary.with_extension("pid")).unwrap(),
+            pid
+        );
+        drop(other);
         wait_for_path(&process, false).await;
     }
 }

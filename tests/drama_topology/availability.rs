@@ -36,7 +36,7 @@ fn leaving_follows_activity_time_not_turn_count() {
         &["2026-10-04T09:58:00Z", "2026-10-04T09:59:00Z"],
     );
     assert_eq!(broken(&initial), 0);
-    let mut next = initial.clone();
+    let mut next = initial;
     advance(&config, &assessment, &mut next, &actors, 1);
     assert!(
         next.last_trace.unwrap()["self_leave"]["a"]["reason"]

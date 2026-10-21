@@ -9,12 +9,12 @@ pub enum DocumentError {
     Json(#[from] serde_json::Error),
 }
 type Result<T> = std::result::Result<T, DocumentError>;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, ser::SerializeStruct};
 use serde_json::Value;
 use std::future::Future;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "SessionWire", into = "SessionWire")]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "SessionWire")]
 pub struct Session {
     pub id: String,
     pub player_character: String,
@@ -61,21 +61,26 @@ impl TryFrom<SessionWire> for Session {
         })
     }
 }
-impl From<Session> for SessionWire {
-    fn from(s: Session) -> Self {
-        let (parent_session_id, parent_session_last_turn_id) = match s.fork_origin {
-            Some(f) => (Some(f.session_id), f.head),
-            None => (None, None),
-        };
-        Self {
-            id: s.id,
-            player_character: s.player_character,
-            scene_id: s.scene_id,
-            parent_session_id,
-            parent_session_last_turn_id,
-            last_turn_id: s.last_turn_id,
-            context_revision: s.context_revision,
-        }
+impl Serialize for Session {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let mut state = serializer.serialize_struct("SessionWire", 7)?;
+        state.serialize_field("id", &self.id)?;
+        state.serialize_field("player_character", &self.player_character)?;
+        state.serialize_field("scene_id", &self.scene_id)?;
+        state.serialize_field(
+            "parent_session_id",
+            &self.fork_origin.as_ref().map(|f| &f.session_id),
+        )?;
+        state.serialize_field(
+            "parent_session_last_turn_id",
+            &self.fork_origin.as_ref().and_then(|f| f.head.as_ref()),
+        )?;
+        state.serialize_field("last_turn_id", &self.last_turn_id)?;
+        state.serialize_field("context_revision", &self.context_revision)?;
+        state.end()
     }
 }
 
@@ -96,8 +101,8 @@ pub struct ArchivedTurn {
     pub end_time: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "AttemptWire", into = "AttemptWire")]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "AttemptWire")]
 pub struct GenerationAttempt {
     pub id: String,
     pub session_id: String,
@@ -166,16 +171,19 @@ impl TryFrom<AttemptWire> for GenerationAttempt {
         })
     }
 }
-impl From<GenerationAttempt> for AttemptWire {
-    fn from(a: GenerationAttempt) -> Self {
-        Self {
-            id: a.id,
-            session_id: a.session_id,
-            request_id: a.request_id,
-            parent_turn_id: a.parent_turn_id,
-            status: a.status.as_str().into(),
-            error: a.status.error().map(str::to_owned),
-        }
+impl Serialize for GenerationAttempt {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let mut state = serializer.serialize_struct("AttemptWire", 6)?;
+        state.serialize_field("id", &self.id)?;
+        state.serialize_field("session_id", &self.session_id)?;
+        state.serialize_field("request_id", &self.request_id)?;
+        state.serialize_field("parent_turn_id", &self.parent_turn_id)?;
+        state.serialize_field("status", self.status.as_str())?;
+        state.serialize_field("error", &self.status.error())?;
+        state.end()
     }
 }
 
@@ -282,10 +290,10 @@ impl Document<DocumentChecked> {
                 self.kind, self.version
             )));
         }
-        let value = self.payload.clone().ok_or_else(|| {
+        let value = self.payload.as_ref().ok_or_else(|| {
             DocumentError::InvalidStoredDocument(format!("{} is deleted", self.kind))
         })?;
-        Ok(serde_json::from_value(value)?)
+        Ok(T::deserialize(value)?)
     }
     pub fn deleted(kind: impl Into<String>) -> Result<Self> {
         Document::new(kind.into(), 1, None).check()

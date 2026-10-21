@@ -47,11 +47,7 @@ fn two_consecutive_turns_compare_category_and_unordered_participants() {
                 scenes: vec![],
                 structures: vec![structure(Kind::Dyadic, &["a", "b"], 3)],
             }],
-            &[
-                (1, "committed".into()),
-                (2, "committed".into()),
-                (3, "committed".into()),
-            ],
+            &[(1, "committed"), (2, "committed"), (3, "committed")],
             &["a".into(), "b".into()],
         )
         .unwrap();
@@ -107,7 +103,7 @@ fn topology_validation_is_atomic_and_retains_eight_turns() {
                     scenes: vec![],
                     structures: vec![malformed]
                 }],
-                &[(1, "committed".into())],
+                &[(1, "committed")],
                 &names
             )
             .is_err()
@@ -123,7 +119,7 @@ fn topology_validation_is_atomic_and_retains_eight_turns() {
                     scenes: vec![],
                     structures: vec![bad]
                 }],
-                &[(1, "committed".into())],
+                &[(1, "committed")],
                 &names
             )
             .is_err()
@@ -137,12 +133,12 @@ fn topology_validation_is_atomic_and_retains_eight_turns() {
                     scenes: vec![],
                     structures: vec![solo.clone(), solo]
                 }],
-                &[(1, "committed".into())],
+                &[(1, "committed")],
                 &names
             )
             .is_err()
     );
-    let committed: Vec<_> = (1..=10).map(|t| (t, "committed".into())).collect();
+    let committed: Vec<_> = (1..=10).map(|t| (t, "committed")).collect();
     state
         .refresh(
             &(1..=10)
@@ -213,7 +209,7 @@ fn initiators_are_required_unique_participants_and_validation_is_atomic() {
                         scenes: vec![],
                         structures: vec![bad]
                     }],
-                    &[(1, "committed".into())],
+                    &[(1, "committed")],
                     &["a".into(), "b".into(), "c".into()]
                 )
                 .is_err()
@@ -234,10 +230,7 @@ fn runs_count_consecutive_turns_regardless_of_initiator() {
     let ab = structure(Kind::Dyadic, &["a", "b"], 1);
     let mut ba = ab.clone();
     ba.initiators = vec!["b".into()];
-    let state = chain(
-        vec![vec![ab.clone()], vec![ba.clone()], vec![ab.clone()]],
-        &names,
-    );
+    let state = chain(vec![vec![ab.clone()], vec![ba], vec![ab.clone()]], &names);
     assert_eq!(state.runs()[&ab.key()], 3);
     let broken = chain(vec![vec![ab.clone()], vec![], vec![ab.clone()]], &names);
     assert_eq!(broken.runs()[&ab.key()], 1);

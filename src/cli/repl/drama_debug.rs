@@ -188,7 +188,7 @@ fn translated(value: &str) -> &str {
     }
 }
 
-fn scalar(value: &Value, key: &str) -> String {
+fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
     match value {
         Value::Null => "未记录".into(),
         Value::String(s)
@@ -203,11 +203,11 @@ fn scalar(value: &Value, key: &str) -> String {
             if s.is_empty() {
                 "无".into()
             } else {
-                s.clone()
+                s.as_str().into()
             }
         }
         Value::Bool(b) => if *b { "是" } else { "否" }.into(),
-        _ => value.to_string(),
+        _ => value.to_string().into(),
     }
 }
 

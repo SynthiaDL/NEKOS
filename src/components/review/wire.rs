@@ -103,7 +103,7 @@ mod proposal_tests {
     #[test]
     fn shared_wires_preserve_rejection_feedback() {
         let rejection = serde_json::json!({"proposal_ref":"payoff:h:turn-3","scope":"current_proposal", "faulty_premise":"approval refutes complaint", "basis":"distinct claims", "future_impact":null});
-        let audit: super::AuditWire = serde_json::from_value(serde_json::json!({"requires_revision":true,"review":"repair", "proposal_rejections":[rejection.clone()]})).unwrap();
+        let audit: super::AuditWire = serde_json::from_value(serde_json::json!({"requires_revision":true,"review":"repair", "proposal_rejections":[rejection]})).unwrap();
         let audit: crate::components::review::types::AuditResult = audit.into();
         assert_eq!(audit.proposal_rejections.len(), 1);
         let verification: super::VerificationWire = serde_json::from_value(serde_json::json!({"passed":false,"review":"repair", "proposal_rejections":[rejection]})).unwrap();

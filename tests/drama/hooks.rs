@@ -34,13 +34,13 @@ fn setup_generation_is_once_per_actual_close_and_does_not_establish_new_details(
         events: vec![event(EventStatus::Completed)],
         ..Default::default()
     };
-    s.accept_hooks(&hook_candidates(None), &[(1, "ball".into())], 5, "seed", 2)
+    s.accept_hooks(&hook_candidates(None), &[(1, "ball")], 5, "seed", 2)
         .unwrap();
     assert_eq!(s.hooks[0].status, HookStatus::Proposed);
     assert!(s.ready_hook().is_none());
     assert!(s.closed_unattempted().is_empty());
     assert!(
-        s.accept_hooks(&hook_candidates(None), &[(1, "ball".into())], 5, "seed", 2)
+        s.accept_hooks(&hook_candidates(None), &[(1, "ball")], 5, "seed", 2)
             .is_err()
     );
 }
@@ -51,10 +51,7 @@ fn hook_can_have_no_condition_checklist_and_be_invalidated_by_committed_change()
         events: vec![event(EventStatus::Completed)],
         ..Default::default()
     };
-    let committed = vec![
-        (1, "ball shell".into()),
-        (2, "finished playing and went home".into()),
-    ];
+    let committed = vec![(1, "ball shell"), (2, "finished playing and went home")];
     let mut proposals = hook_candidates(Some(citation(1)));
     proposals.events[0].candidates[0]
         .required_conditions
@@ -94,7 +91,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
         events: vec![event(EventStatus::Completed)],
         ..Default::default()
     };
-    let committed = vec![(1, "ball shell".into()), (2, "made a necklace".into())];
+    let committed = vec![(1, "ball shell"), (2, "made a necklace")];
     s.accept_hooks(
         &hook_candidates(Some(citation(1))),
         &committed,
@@ -251,7 +248,7 @@ fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
         events: vec![event(EventStatus::Completed)],
         ..CreativeState::default()
     };
-    let committed = vec![(1, "ball shell".into()), (2, "made a necklace".into())];
+    let committed = vec![(1, "ball shell"), (2, "made a necklace")];
     state
         .accept_hooks(
             &hook_candidates(Some(citation(1))),

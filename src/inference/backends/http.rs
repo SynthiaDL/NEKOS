@@ -61,12 +61,14 @@ impl GeminiClient {
 
     pub(crate) async fn complete_request(
         &self,
-        r: &StructuredRequest,
+        r: StructuredRequest,
     ) -> Result<ModelOutput<Value>> {
+        let invocation = crate::inference::types::Invocation::new(r).check()?;
         Ok(self
             .complete_with_delivery(
-                &crate::inference::types::Invocation::new(r.clone()).check()?,
+                &invocation,
                 &crate::inference::Delivery::Inline { messages: vec![] },
+                &invocation.request().input,
             )
             .await?
             .into_completion())
@@ -79,6 +81,7 @@ impl GeminiClient {
         &self,
         r: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
         delivery: &crate::inference::Delivery,
+        input: &crate::inference::types::CallInput,
     ) -> Result<NativeOutput<Value>> {
         let r = r.request();
         if r.options.reasoning_effort.is_some() {
@@ -94,18 +97,22 @@ impl GeminiClient {
             ));
         }
         let system_instruction = if r.developer_instructions.is_empty() {
-            r.instructions.clone()
+            std::borrow::Cow::Borrowed(r.instructions.as_str())
         } else {
-            format!("{}\n\n{}", r.instructions, r.developer_instructions)
+            std::borrow::Cow::Owned(format!(
+                "{}\n\n{}",
+                r.instructions, r.developer_instructions
+            ))
         };
         let thinking_enabled = r.options.thinking_enabled.unwrap_or(self.thinking_enabled);
         let mut schema = r.schema.clone();
         normalize_schema(&mut schema);
-        let mut contents = match delivery {
-            crate::inference::Delivery::Inline { messages } => messages.clone(),
-            crate::inference::Delivery::Cached { tail, .. } => tail.clone(),
+        let user = ModelContent::user_text(input.text());
+        let mut contents: Vec<_> = match delivery {
+            crate::inference::Delivery::Inline { messages } => messages.iter().collect(),
+            crate::inference::Delivery::Cached { tail, .. } => tail.iter().collect(),
         };
-        contents.push(ModelContent::user_text(r.input.text()));
+        contents.push(&user);
         let mut body = json!({
             "contents": contents,
             "generationConfig": {
@@ -238,7 +245,7 @@ impl OpenRouterClient {
     }
     pub(crate) async fn complete_request(
         &self,
-        r: &StructuredRequest,
+        r: StructuredRequest,
     ) -> Result<ModelOutput<Value>> {
         self.transport.complete_request(r).await
     }
@@ -319,16 +326,19 @@ impl OpenAiClient {
         Ok(self)
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(crate) async fn complete_request(
         &self,
-        request: &StructuredRequest,
+        request: StructuredRequest,
     ) -> Result<ModelOutput<Value>> {
+        let invocation = crate::inference::types::Invocation::new(request).check()?;
+        let request = invocation.request();
         Ok(self
             .complete_native(
-                &crate::inference::types::Invocation::new(request.clone()).check()?,
+                &invocation,
                 &[],
                 false,
+                &request.input,
+                request.options.cache_key.as_deref(),
             )
             .await?
             .into_completion())
@@ -338,11 +348,11 @@ impl OpenAiClient {
         request: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
         history: &[ModelContent],
         strict_schema: bool,
+        input: &crate::inference::types::CallInput,
+        cache_key: Option<&str>,
     ) -> Result<(Value, String)> {
         let request = request.request();
-        if self.provider_mode.protocol() == OpenAiProtocol::ChatCompletions
-            && request.options.cache_key.is_some()
-        {
+        if self.provider_mode.protocol() == OpenAiProtocol::ChatCompletions && cache_key.is_some() {
             return Err(crate::inference::types::CallOptions::unsupported(
                 self.backend_name(),
                 "cache_key",
@@ -374,10 +384,10 @@ impl OpenAiClient {
                         "content": [{"type": "input_text", "text": developer_instructions}]
                     }, {
                         "role": "user",
-                        "content": request_content(&request.input)
+                        "content": request_content(input)
                     }],
                     "store": false,
-                    "prompt_cache_key": request.options.cache_key,
+                    "prompt_cache_key": cache_key,
                     "prompt_cache_options": {"mode": "explicit"},
                     "reasoning": {"effort": reasoning_effort},
                     "text": {"format": {"type": "json_schema", "name": name, "strict": true, "schema": schema}}
@@ -387,6 +397,7 @@ impl OpenAiClient {
             OpenAiProtocol::ChatCompletions => (
                 self.encode_chat_request(
                     request,
+                    input,
                     history,
                     &schema,
                     reasoning_effort,
@@ -402,7 +413,7 @@ impl OpenAiClient {
             };
             body[field] = json!(limit);
         }
-        if request.options.cache_key.is_none() {
+        if cache_key.is_none() {
             body.as_object_mut().unwrap().remove("prompt_cache_key");
             body.as_object_mut().unwrap().remove("prompt_cache_options");
         }
@@ -411,6 +422,7 @@ impl OpenAiClient {
     fn encode_chat_request(
         &self,
         request: &StructuredRequest,
+        input: &crate::inference::types::CallInput,
         history: &[ModelContent],
         schema: &Value,
         reasoning_effort: &str,
@@ -424,11 +436,11 @@ impl OpenAiClient {
             "OUTPUT CONTRACT (mandatory): return exactly one JSON object matching the schema below. Do not use Markdown or wrapper fields. The only top-level fields allowed are the fields in this schema.\nSchema: {schema_text}\n\n{instructions}"
         );
         let user = if strict_schema {
-            request.input.text()
+            input.text()
         } else {
             format!(
                         "{}\n\nReminder: output only the required JSON object with the exact schema fields.",
-                        request.input.text()
+                        input.text()
                     ).into()
         };
         let mut messages = vec![json!({"role": "system", "content": system})];
@@ -473,8 +485,10 @@ impl OpenAiClient {
         request: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
         history: &[ModelContent],
         strict_schema: bool,
+        input: &crate::inference::types::CallInput,
+        cache_key: Option<&str>,
     ) -> Result<NativeOutput<Value>> {
-        let (body, url) = self.encode_request(request, history, strict_schema)?;
+        let (body, url) = self.encode_request(request, history, strict_schema, input, cache_key)?;
         let name = &request.request().name;
         let started_at = Instant::now();
         let mut delay = Duration::from_millis(400);
@@ -1099,9 +1113,6 @@ fn request_content(input: &crate::inference::types::CallInput) -> Value {
 }
 
 impl StructuredClient for GeminiClient {
-    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
-        Some(std::sync::Arc::new(self.clone()))
-    }
     fn cache_identity(&self) -> Option<String> {
         Some(crate::inference::types::configuration_fingerprint(
             &serde_json::json!({"endpoint":self.api_base,"model":self.model,"thinking":self.thinking_enabled}),
@@ -1113,16 +1124,16 @@ impl StructuredClient for GeminiClient {
     fn backend_name(&self) -> &'static str {
         "gemini"
     }
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> crate::inference::BackendFuture<'a, crate::inference::types::NativeOutput<Value>> {
+    fn complete_native(
+        &self,
+        request: StructuredRequest,
+    ) -> crate::inference::BackendFuture<'_, crate::inference::types::NativeOutput<Value>> {
         crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
     }
-    fn complete<'a>(
-        &'a self,
-        r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    fn complete(
+        &self,
+        r: StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         if r.logical_context.is_some() {
             crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
@@ -1133,9 +1144,6 @@ impl StructuredClient for GeminiClient {
 }
 
 impl StructuredClient for OpenAiClient {
-    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
-        Some(std::sync::Arc::new(self.clone()))
-    }
     fn cache_identity(&self) -> Option<String> {
         Some(crate::inference::types::configuration_fingerprint(
             &serde_json::json!({"endpoint":self.api_base,"model":self.model,"effort":self.reasoning_effort,"provider_mode":self.provider_mode}),
@@ -1147,16 +1155,16 @@ impl StructuredClient for OpenAiClient {
     fn backend_name(&self) -> &'static str {
         self.backend_name()
     }
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> crate::inference::BackendFuture<'a, crate::inference::types::NativeOutput<Value>> {
+    fn complete_native(
+        &self,
+        request: StructuredRequest,
+    ) -> crate::inference::BackendFuture<'_, crate::inference::types::NativeOutput<Value>> {
         crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
     }
-    fn complete<'a>(
-        &'a self,
-        r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    fn complete(
+        &self,
+        r: StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         if r.logical_context.is_some() {
             crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
@@ -1167,9 +1175,6 @@ impl StructuredClient for OpenAiClient {
 }
 
 impl StructuredClient for OpenRouterClient {
-    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
-        Some(std::sync::Arc::new(self.clone()))
-    }
     fn cache_identity(&self) -> Option<String> {
         self.transport.cache_identity()
     }
@@ -1179,16 +1184,16 @@ impl StructuredClient for OpenRouterClient {
     fn backend_name(&self) -> &'static str {
         "openrouter"
     }
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> crate::inference::BackendFuture<'a, crate::inference::types::NativeOutput<Value>> {
+    fn complete_native(
+        &self,
+        request: StructuredRequest,
+    ) -> crate::inference::BackendFuture<'_, crate::inference::types::NativeOutput<Value>> {
         crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
     }
-    fn complete<'a>(
-        &'a self,
-        r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
+    fn complete(
+        &self,
+        r: StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         if r.logical_context.is_some() {
             crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
@@ -1247,18 +1252,30 @@ impl crate::inference::Backend for GeminiClient {
         delivery: &'a crate::inference::Delivery,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
-            let r = request.clone().with_input(context.http_input());
+            let input = context.http_input();
             let empty = crate::inference::Delivery::Inline { messages: vec![] };
             let delivery = if context.uses_native_messages() {
                 delivery
             } else {
                 &empty
             };
-            let out = self.complete_with_delivery(&r, delivery).await?;
-            let response = out.context.clone();
+            let out = self
+                .complete_with_delivery(request, delivery, &input)
+                .await?;
+            let ModelOutput {
+                value,
+                usage,
+                metrics,
+                context: response,
+            } = out;
             Ok(crate::inference::BackendResponse {
                 physical_input_tokens: None,
-                output: out.into_completion(),
+                output: ModelOutput {
+                    value,
+                    usage,
+                    metrics,
+                    context: (),
+                },
                 response,
                 handle: None,
             })
@@ -1288,38 +1305,56 @@ impl crate::inference::Backend for OpenAiClient {
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
             let messages = delivery.inline_messages()?;
-            let mut r = request.clone().with_input(context.http_input());
+            let input = context.http_input();
+            let mut derived_cache_key = None;
             let messages = if context.uses_native_messages() {
                 messages
             } else {
                 &[][..]
             };
             if self.backend_name() == "openai"
-                && r.request().options.cache_key.is_none()
+                && request.request().options.cache_key.is_none()
                 && let Some(a) = &context.authority
             {
-                r = r.with_cache_key(crate::inference::types::configuration_fingerprint(&json!(
-                    [
+                derived_cache_key = Some(crate::inference::types::configuration_fingerprint(
+                    &json!([
                         "logical-http-prefix-v1",
                         a.session_id,
                         a.lane,
                         a.context_revision,
                         request.request().instructions,
                         context.fixed
-                    ]
-                )));
+                    ]),
+                ));
             }
             let out = self
                 .complete_native(
-                    &r,
+                    request,
                     messages,
                     context.kind == crate::inference::ContextKind::History,
+                    &input,
+                    request
+                        .request()
+                        .options
+                        .cache_key
+                        .as_deref()
+                        .or(derived_cache_key.as_deref()),
                 )
                 .await?;
-            let response = out.context.clone();
+            let ModelOutput {
+                value,
+                usage,
+                metrics,
+                context: response,
+            } = out;
             Ok(crate::inference::BackendResponse {
                 physical_input_tokens: None,
-                output: out.into_completion(),
+                output: ModelOutput {
+                    value,
+                    usage,
+                    metrics,
+                    context: (),
+                },
                 response,
                 handle: None,
             })
@@ -1666,7 +1701,15 @@ mod provider_contract_tests {
             .with_deepseek()
             .unwrap();
         assert_eq!(deepseek.backend_name(), "deepseek");
-        let (body, _) = deepseek.encode_request(&request(None), &[], false).unwrap();
+        let (body, _) = deepseek
+            .encode_request(
+                &request(None),
+                &[],
+                false,
+                &request(None).request().input,
+                None,
+            )
+            .unwrap();
         assert_eq!(body["messages"][1]["role"], "system");
         assert!(body.get("provider").is_none());
         let router = base
@@ -1675,7 +1718,15 @@ mod provider_contract_tests {
             .with_openrouter_provider("route".into())
             .unwrap();
         assert_eq!(router.backend_name(), "openrouter");
-        let (body, _) = router.encode_request(&request(None), &[], false).unwrap();
+        let (body, _) = router
+            .encode_request(
+                &request(None),
+                &[],
+                false,
+                &request(None).request().input,
+                None,
+            )
+            .unwrap();
         assert_eq!(body["messages"][1]["role"], "developer");
         assert!(body.get("provider").is_some());
     }
@@ -1697,11 +1748,25 @@ mod provider_contract_tests {
             )
             .unwrap();
             client.provider_mode = mode;
-            let (unlimited, _) = client.encode_request(&request(None), &[], false).unwrap();
+            let (unlimited, _) = client
+                .encode_request(
+                    &request(None),
+                    &[],
+                    false,
+                    &request(None).request().input,
+                    None,
+                )
+                .unwrap();
             assert!(unlimited.get("max_tokens").is_none());
             assert!(unlimited.get("max_output_tokens").is_none());
             let (limited, _) = client
-                .encode_request(&request(Some(123)), &[], false)
+                .encode_request(
+                    &request(Some(123)),
+                    &[],
+                    false,
+                    &request(Some(123)).request().input,
+                    None,
+                )
                 .unwrap();
             let field = if client.provider_mode.protocol() == OpenAiProtocol::Responses {
                 "max_output_tokens"

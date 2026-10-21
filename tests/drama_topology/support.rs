@@ -67,7 +67,7 @@ pub(super) fn history(first: Vec<Structure>, second: Vec<Structure>) -> State {
                     structures: second,
                 },
             ],
-            &[(1, "committed".into()), (2, "committed".into())],
+            &[(1, "committed"), (2, "committed")],
             &["a".into(), "b".into(), "c".into(), "player".into()],
         )
         .unwrap();
@@ -192,7 +192,7 @@ pub(super) fn chain_scenes(
             structures,
         })
         .collect();
-    let committed: Vec<_> = turns.iter().map(|t| (t.turn, "committed".into())).collect();
+    let committed: Vec<_> = turns.iter().map(|t| (t.turn, "committed")).collect();
     state
         .refresh(
             &turns,

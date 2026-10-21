@@ -34,7 +34,7 @@ struct RawExpression {
     shared_catalog_file: PathBuf,
     character_catalog_files: Vec<PathBuf>,
 }
-fn writer(base: &Path, r: RawWriter) -> Result<WritingConfig> {
+fn writer(base: &Path, r: &RawWriter) -> Result<WritingConfig> {
     Ok(WritingConfig {
         instructions: instructions(base, &r.instructions_files)?,
         suggested_options_enabled: r.suggested_options_enabled,
@@ -48,10 +48,10 @@ fn writer(base: &Path, r: RawWriter) -> Result<WritingConfig> {
         expression_styles: if r.expression_styles.enabled {
             Some(
                 crate::components::writing::config::expression::load_expression(
-                    &base.join(r.expression_styles.shared_catalog_file),
+                    &base.join(&r.expression_styles.shared_catalog_file),
                     &r.expression_styles
                         .character_catalog_files
-                        .into_iter()
+                        .iter()
                         .map(|p| base.join(p))
                         .collect::<Vec<_>>(),
                 )?,
@@ -77,7 +77,7 @@ impl WritingConfigFile {
         Self::parse(&source).map_err(|error| error.at_file(path))
     }
     pub fn writer(&self, base: &Path) -> Result<WritingConfig> {
-        let config = writer(base, self.writer.clone())?;
+        let config = writer(base, &self.writer)?;
         config.validate()?;
         Ok(config)
     }

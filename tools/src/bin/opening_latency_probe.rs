@@ -59,16 +59,15 @@ async fn main() -> nekos::Result<()> {
     let prompts = &runtime;
     let config = prompts
         .drama_designer()
-        .clone()
+        .as_ref()
         .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?
-        .event_designer()
-        .clone();
+        .event_designer();
     std::fs::write(
         dir.join("latency-instructions.txt"),
         &config.opening.instructions,
     )?;
     if args.export_only {
-        export_requests(&cases, &config, &dir)?;
+        export_requests(&cases, config, &dir)?;
         return Ok(());
     }
     let mut client_config =
@@ -76,22 +75,19 @@ async fn main() -> nekos::Result<()> {
     if let Some(model) = args.model {
         *client_config.model_mut() = model;
     }
-    let model = client_config.clone().into_parts().1;
-    let client = client_config
-        .clone()
-        .check(runtime.llm_backends())?
-        .prepare()?
+    let model = client_config.model().clone();
+    let client = nekos::config::prepare_client(client_config, runtime.llm_backends())?
         .build_structured(None)?;
     let mut jobs = Vec::new();
     for rep in 1..=repeats {
         for (index, case) in cases.iter().enumerate() {
-            jobs.push((case.clone(), rep, (index + rep) % 2 == 0));
+            jobs.push((case, rep, (index + rep) % 2 == 0));
         }
     }
     // Each block runs its two counts sequentially; default to one block at a time.
     // Alternate AB/BA to balance ordering; wall time excludes waiting for a block slot.
     let results = stream::iter(jobs).map(|(case, rep, one_first)| {
-        let (client, config, dir, model) = (&client, &config, &dir, &model);
+        let (client, config, dir, model) = (&client, config, &dir, &model);
         async move {
             for count in if one_first { [1, 5] } else { [5, 1] } {
                 let path = dir.join(format!("latency-{}-r{rep}-n{count}.json", case.key));
@@ -102,11 +98,11 @@ async fn main() -> nekos::Result<()> {
                     &run_config, &case.input)?;
                 let started = Instant::now();
                 let result = tokio::time::timeout(
-                    std::time::Duration::from_secs(180), client.complete(&request),
+                    std::time::Duration::from_secs(180), nekos::inference::types::execute_typed::<Openings>(client, request),
                 ).await;
                 let wall_ms = started.elapsed().as_millis();
                 let decoded = match result {
-                    Ok(Ok(result)) => request.decode::<Openings, _>(result).map_err(|e| e.to_string()),
+                    Ok(Ok(result)) => Ok(result),
                     Ok(Err(e)) => Err(e.to_string()),
                     Err(e) => Err(e.to_string()),
                 };

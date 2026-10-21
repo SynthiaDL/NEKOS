@@ -61,6 +61,56 @@ fn evidence(dir: &std::path::Path) -> Vec<Value> {
         })
         .collect()
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn clients_sharing_a_backend_authenticate_once_and_survive_an_owner_drop() {
+    use nekos::inference::{
+        Backend, InferenceClient,
+        backends::claude_code::ClaudeTransport,
+        types::{CallOptions, StructuredClient, StructuredRequest},
+    };
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("test-claude");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake_claude"), &binary).unwrap();
+    let auth_calls = binary.with_extension("auth-calls");
+    std::fs::write(&auth_calls, "").unwrap();
+    let backend: Arc<dyn Backend> = Arc::new(
+        ClaudeTransport::new(
+            binary.to_str().unwrap().into(),
+            "fixture".into(),
+            "low".into(),
+            128_000,
+        )
+        .unwrap(),
+    );
+    let first = InferenceClient::new(backend.clone(), None);
+    let second = InferenceClient::new(backend, None);
+    let request = StructuredRequest {
+        logical_context: None,
+        name: "shared backend".into(),
+        instructions: "Return greeting.".into(),
+        developer_instructions: String::new(),
+        input: "Hello".into(),
+        schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
+        options: CallOptions::default(),
+    };
+    let (a, b) = tokio::join!(
+        first.complete(request.clone()),
+        second.complete(request.clone())
+    );
+    assert_eq!(a.unwrap().value["greeting"], "hello");
+    assert_eq!(b.unwrap().value["greeting"], "hello");
+    drop(first);
+    assert_eq!(
+        second.complete(request.clone()).await.unwrap().value["greeting"],
+        "hello"
+    );
+    assert_eq!(std::fs::read_to_string(auth_calls).unwrap(), "auth\n");
+}
+
 #[tokio::test]
 async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let (dir, storage, session) = fixture().await;
@@ -100,13 +150,18 @@ async fn structured_components_isolate_processes_and_support_overrides() {
         types::{CallOptions, StructuredClient, StructuredRequest},
     };
     let dir = tempfile::tempdir().unwrap();
-    let client = ClaudeTransport::new(
-        env!("CARGO_BIN_EXE_fake_claude").into(),
-        "fixture".into(),
-        "low".into(),
-        128_000,
-    )
-    .unwrap();
+    let client = nekos::inference::InferenceClient::new(
+        std::sync::Arc::new(
+            ClaudeTransport::new(
+                env!("CARGO_BIN_EXE_fake_claude").into(),
+                "fixture".into(),
+                "low".into(),
+                128_000,
+            )
+            .unwrap(),
+        ),
+        None,
+    );
     let mut rows = Vec::new();
     for (i, name) in ["planner", "planner", "assessment"].into_iter().enumerate() {
         let capture = dir.path().join(i.to_string());
@@ -119,7 +174,7 @@ async fn structured_components_isolate_processes_and_support_overrides() {
             schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
             options: CallOptions::default(),
         };
-        let output = client.complete(&request).await.unwrap();
+        let output = client.complete(request.clone()).await.unwrap();
         assert_eq!(output.value["greeting"], "hello");
         assert_eq!(output.usage.input_tokens, 150); // not cumulative modelUsage
         for options in [
@@ -139,7 +194,7 @@ async fn structured_components_isolate_processes_and_support_overrides() {
             let mut bad = request.clone();
             bad.options = options;
             assert!(matches!(
-                client.complete(&bad).await,
+                client.complete(bad.clone()).await,
                 Err(InferenceError::UnsupportedCallOption { .. })
             ));
         }
@@ -156,13 +211,18 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
         types::{CallOptions, StructuredClient, StructuredRequest},
     };
     let dir = tempfile::tempdir().unwrap();
-    let client = ClaudeTransport::new(
-        env!("CARGO_BIN_EXE_fake_claude").into(),
-        "fixture".into(),
-        "low".into(),
-        128_000,
-    )
-    .unwrap();
+    let client = nekos::inference::InferenceClient::new(
+        std::sync::Arc::new(
+            ClaudeTransport::new(
+                env!("CARGO_BIN_EXE_fake_claude").into(),
+                "fixture".into(),
+                "low".into(),
+                128_000,
+            )
+            .unwrap(),
+        ),
+        None,
+    );
     let capture = dir.path().join("workers");
     for i in 0..34 {
         let request = StructuredRequest {
@@ -174,7 +234,7 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
             schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
             options: CallOptions::default(),
         };
-        client.complete(&request).await.unwrap();
+        client.complete(request).await.unwrap();
     }
     let paths: Vec<_> = evidence(&capture)
         .into_iter()
@@ -200,13 +260,18 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
     };
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("partition");
-    let client = ClaudeTransport::new(
-        env!("CARGO_BIN_EXE_fake_claude").into(),
-        "fixture".into(),
-        "medium".into(),
-        128_000,
-    )
-    .unwrap();
+    let client = nekos::inference::InferenceClient::new(
+        std::sync::Arc::new(
+            ClaudeTransport::new(
+                env!("CARGO_BIN_EXE_fake_claude").into(),
+                "fixture".into(),
+                "medium".into(),
+                128_000,
+            )
+            .unwrap(),
+        ),
+        None,
+    );
     let input = format!("CURRENT USER\nEVIDENCE={}", capture.display());
     let mut logical = nekos::inference::LogicalContext::snapshot(input.clone().into(), None);
     logical.fixed = vec![nekos::inference::types::ModelContent::user_text(
@@ -224,7 +289,7 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
         schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
         options: CallOptions::default(),
     };
-    client.complete(&request).await.unwrap();
+    client.complete(request).await.unwrap();
     let row = evidence(&capture).remove(0);
     let agent = row["agent"].as_str().unwrap();
     let body = row["input"].as_str().unwrap();

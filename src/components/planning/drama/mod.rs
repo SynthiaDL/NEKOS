@@ -467,7 +467,7 @@ mod tests {
         let mut duplicate = assessment.clone();
         duplicate.eligibility.push(duplicate.eligibility[0].clone());
         cases.push(duplicate);
-        let mut exclusion = assessment.clone();
+        let mut exclusion = assessment;
         exclusion.eligibility[0].exclusions.push(Exclusion {
             facet_id: "unknown".into(),
             reason: "invalid ID".into(),
@@ -493,7 +493,7 @@ mod tests {
         };
         let c = c.check(&["a".into(), "b".into(), "c".into()]).unwrap();
         let mut s = DramaState::default();
-        let committed = vec![(1, "first final".into()), (2, "second final".into())];
+        let committed = vec![(1, "first final"), (2, "second final")];
         let mut batches = vec![
             AppearanceBatch {
                 turn: 1,

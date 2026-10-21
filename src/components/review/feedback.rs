@@ -12,7 +12,7 @@ pub(crate) struct ReviewFeedback {
 }
 impl ReviewFeedback {
     pub(crate) fn new(
-        plan: Option<&crate::components::planning::PlannedWorld>,
+        plan: Option<crate::components::planning::PlannedWorld>,
         turn: usize,
     ) -> Result<Self> {
         let plan = crate::components::planning::PlanReview::new(plan, turn);
@@ -60,6 +60,14 @@ impl ReviewFeedback {
     }
     pub(crate) fn new_rejections(&self) -> &[RejectionRecord] {
         self.plan.new_rejections()
+    }
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Option<crate::components::planning::PlannedWorld>,
+        Vec<RejectionRecord>,
+    ) {
+        self.plan.into_parts()
     }
 }
 

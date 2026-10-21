@@ -10,10 +10,10 @@ use strum::VariantArray;
 #[allow(clippy::too_many_lines)]
 fn paused_activity_preserves_requests_resumes_with_evidence_and_closes_normally() {
     let committed = vec![
-        (1, "playing".into()),
-        (2, "handed back rope".into()),
-        (3, "playing again".into()),
-        (4, "stopped".into()),
+        (1, "playing"),
+        (2, "handed back rope"),
+        (3, "playing again"),
+        (4, "stopped"),
     ];
     let mut original = event(EventStatus::Active);
     original.unresolved = vec![
@@ -139,7 +139,7 @@ fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
                     events: vec![activity],
                     ..Default::default()
                 },
-                &[(1, "ball".into())],
+                &[(1, "ball")],
                 &["a".into()],
                 "2026-10-14T10:00:00Z",
                 2,
@@ -170,7 +170,7 @@ fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
                     events: vec![waiting],
                     ..Default::default()
                 },
-                &[(1, "ball".into())],
+                &[(1, "ball")],
                 &["a".into()],
                 "2026-10-14T10:00:00Z",
                 2
@@ -182,7 +182,7 @@ fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
 #[test]
 fn actual_events_survive_slot_exit_and_only_committed_text_can_register_them() {
     let mut s = CreativeState::default();
-    let committed = vec![(1, "ball".into())];
+    let committed = vec![(1, "ball")];
     let r = FactReview {
         event_updates: vec![],
         events: vec![event(EventStatus::Active)],
@@ -216,7 +216,7 @@ fn actual_events_survive_slot_exit_and_only_committed_text_can_register_them() {
 #[test]
 fn event_deltas_preserve_stable_fields_and_append_only_new_history() {
     let mut state = CreativeState::default();
-    let committed = vec![(1, "ball".into()), (2, "retrieved ball".into())];
+    let committed = vec![(1, "ball"), (2, "retrieved ball")];
     state
         .reconcile(
             &FactReview {
@@ -271,7 +271,7 @@ fn event_deltas_preserve_stable_fields_and_append_only_new_history() {
 
 #[test]
 fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
-    let committed = vec![(1, "line one\nline two".into())];
+    let committed = vec![(1, "line one\nline two")];
     citation(1).validate(&committed).unwrap();
     citation(1).validate(&committed).unwrap();
     assert!(citation(2).validate(&committed).is_err());

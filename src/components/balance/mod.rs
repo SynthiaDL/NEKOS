@@ -35,20 +35,19 @@ pub(crate) struct History {
 }
 impl History {
     /// Merge a backfill recognition; turns without any listed speaker are stored as empty.
-    pub(crate) fn complete(
-        &mut self,
+    pub(crate) fn completed_labels(
+        &self,
         mut labels: BTreeMap<String, Vec<Label>>,
     ) -> BTreeMap<String, Vec<Label>> {
         for turn in &self.missing_turns {
             labels.entry(turn.clone()).or_default();
         }
-        self.cached.extend(labels.clone());
         labels
     }
-    pub(crate) fn labels(&self) -> Vec<Vec<Label>> {
+    pub(crate) fn labels(&self) -> Vec<&[Label]> {
         self.turn_ids
             .iter()
-            .filter_map(|id| self.cached.get(id).cloned())
+            .filter_map(|id| self.cached.get(id).map(Vec::as_slice))
             .collect()
     }
 }
@@ -195,7 +194,6 @@ impl<'a> BalanceRecognitionContext<'a> {
 }
 /// Speech and recognition request owned by the balance capability.
 pub(crate) struct Candidate {
-    pub(crate) speech: Vec<crate::components::balance::policy::Speech>,
     pub(crate) recognition: Request,
     pub(crate) shared_input: String,
 }
@@ -221,7 +219,7 @@ impl Candidate {
             })
             .unwrap_or_default();
         let recognition = Request {
-            items: speech.iter().cloned().map(|s| (None, s)).collect(),
+            items: speech.into_iter().map(|s| (None, s)).collect(),
         };
         let draft = serde_json::to_string_pretty(&serde_json::json!({
             "narrative": draft.narrative,
@@ -233,7 +231,6 @@ impl Candidate {
             scope.context.current_time, scope.input,
         );
         Self {
-            speech,
             recognition,
             shared_input,
         }
@@ -245,7 +242,12 @@ impl Candidate {
         labels: &[Label],
         boundary: &str,
     ) -> Decision {
-        let suppressions = config.suppress(&history.labels(), labels, &self.speech, boundary);
+        let suppressions = config.suppress(
+            &history.labels(),
+            labels,
+            self.recognition.items.iter().map(|(_, speech)| speech),
+            boundary,
+        );
         let requires_revision = suppressions.iter().any(|d| d.requires_revision);
         let repair = config.repair(&suppressions);
         Decision {
@@ -358,8 +360,10 @@ mod tests {
             missing: Request::default(),
             missing_turns: vec!["silent".into(), "recent".into()],
         };
-        let completed = history.complete(BTreeMap::from([("recent".into(), vec![first.clone()])]));
+        let completed =
+            history.completed_labels(BTreeMap::from([("recent".into(), vec![first.clone()])]));
         assert_eq!(completed.get("silent"), Some(&vec![]));
+        history.cached.extend(completed);
         assert_eq!(
             history.labels(),
             vec![vec![first.clone()], vec![], vec![first]]

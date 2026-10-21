@@ -1,3 +1,6 @@
+mod planning_client;
+pub use planning_client::TestPlanningClient;
+
 use nekos::components::planning::PlanningTask;
 use nekos::inference::{ContextKind, LogicalContext, types::ModelContent};
 use strum::VariantArray;
@@ -11,19 +14,17 @@ pub fn history_context(history: &[ModelContent], input: &str) -> LogicalContext 
     }
 }
 
-/// Test-only explicit reuse of one double across the exercised functions.
+/// Test-only clones share response queues and observations across the exercised functions.
 #[allow(dead_code)]
 pub fn fixture_runtime<
-    W: nekos::components::writing::client::WriterClient,
-    C: nekos::components::review::client::CorrectorClient,
+    W: nekos::components::writing::client::WriterClient + Clone,
+    C: nekos::components::review::client::CorrectorClient + Clone,
 >(
     storage: nekos::storage::Storage,
     writer: W,
     corrector: C,
     prompts: StartupFixture,
-) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C>> {
-    let writer = std::sync::Arc::new(writer);
-    let corrector = std::sync::Arc::new(corrector);
+) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>> {
     let clients = nekos::orchestrator::Clients {
         draft: writer.clone(),
         revision: writer,
@@ -34,7 +35,7 @@ pub fn fixture_runtime<
             .map(|a| (a.id.clone(), corrector.clone()))
             .collect(),
         verification: corrector.clone(),
-        revision_continuity: corrector.clone(),
+        revision_continuity: corrector,
         voice: None,
         balance: None,
         planning: std::collections::BTreeMap::new(),
@@ -128,7 +129,7 @@ pub trait PlanningFixture: Sized {
 impl<
     W: nekos::components::writing::client::WriterClient,
     C: nekos::components::review::client::CorrectorClient,
-> PlanningFixture for nekos::orchestrator::Orchestrator<W, C>
+> PlanningFixture for nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>
 {
     fn fixture_client(
         mut self,
@@ -136,7 +137,7 @@ impl<
         client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
     ) -> Self {
         for task in tasks {
-            self = self.with_planning_client(task, client.clone());
+            self = self.with_planning_client(task, TestPlanningClient(client.clone()));
         }
         self
     }
@@ -144,18 +145,17 @@ impl<
 
 #[allow(dead_code)]
 pub fn fixture_balance_runtime<
-    W: nekos::components::writing::client::WriterClient,
+    W: nekos::components::writing::client::WriterClient + Clone,
     C: nekos::components::review::client::CorrectorClient
         + nekos::components::balance::client::BalanceClient
+        + Clone
         + 'static,
 >(
     storage: nekos::storage::Storage,
     writer: W,
     corrector: C,
     prompts: StartupFixture,
-) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C>> {
-    let writer = std::sync::Arc::new(writer);
-    let corrector = std::sync::Arc::new(corrector);
+) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>> {
     let clients = nekos::orchestrator::Clients {
         draft: writer.clone(),
         revision: writer,
@@ -168,7 +168,7 @@ pub fn fixture_balance_runtime<
         verification: corrector.clone(),
         revision_continuity: corrector.clone(),
         voice: None,
-        balance: Some(corrector.clone()),
+        balance: Some(std::sync::Arc::new(corrector)),
         planning: std::collections::BTreeMap::new(),
     };
     nekos::orchestrator::Orchestrator::new(
@@ -235,8 +235,8 @@ pub struct StartupFixture {
 }
 #[allow(dead_code)]
 impl StartupFixture {
-    pub fn planning_active(&self, task: PlanningTask) -> bool {
-        nekos::components::planning::config::planning_active(
+    pub fn planning_enabled(&self, task: PlanningTask) -> bool {
+        nekos::components::planning::config::planning_enabled(
             self.planner.as_ref(),
             self.drama_designer.as_ref(),
             task,

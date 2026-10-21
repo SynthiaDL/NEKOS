@@ -66,13 +66,7 @@ async fn main() -> nekos::Result<()> {
     let player = context.session.player_character.clone();
     let Corpus { request, sources } = speech_corpus(&context, &config, limit);
     let store = nekos::storage::Storage::open(out.with_extension("sqlite3")).await?;
-    let client = runtime
-        .clients()
-        .balance
-        .as_ref()
-        .ok_or_else(|| ConfigError::InvalidConfiguration("Balance is disabled".into()))?
-        .clone()
-        .prepare()?
+    let client = nekos::config::prepare_client(runtime.balance().clone(), runtime.llm_backends())?
         .build_balance(&store)?;
     let instructions = render_player_character(&prompts.balance.instructions, &player);
     let question = config.catalog.recognition_question();
@@ -140,8 +134,8 @@ async fn main() -> nekos::Result<()> {
         .zip(&labels)
         .map(|(source, label)| {
             serde_json::json!({"turn": source.turn, "speaker": source.speaker, "line": source.text,
-                "categories": label.as_ref().map(|l| l.categories.clone()),
-                "relations": label.as_ref().map(|l| l.relations.clone())})
+                "categories": label.as_ref().map(|l| &l.categories),
+                "relations": label.as_ref().map(|l| &l.relations)})
         })
         .collect();
     std::fs::write(out, serde_json::to_string_pretty(&rows)?)?;

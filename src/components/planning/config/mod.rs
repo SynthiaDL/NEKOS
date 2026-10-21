@@ -11,7 +11,7 @@ pub struct PlanningConfig {
 }
 
 /// Resolve task enablement from the explicitly declared planning and drama settings.
-pub fn planning_active(
+pub fn planning_enabled(
     planner: Option<&PlanningConfig>,
     drama: Option<
         &crate::components::planning::drama::DramaConfig<

@@ -333,7 +333,7 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
         input: "Say hello".into(),
         schema: serde_json::json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"],"additionalProperties":false}),
     };
-    let result = director.complete(&request).await.unwrap();
+    let result = director.complete(request).await.unwrap();
     assert!(result.value["greeting"].is_string());
 }
 

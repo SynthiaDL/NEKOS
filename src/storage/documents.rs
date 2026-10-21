@@ -66,10 +66,10 @@ impl Storage {
     /// Return the last document at/before this head, never a newer or sibling commit.
     /// A tombstone stops inheritance; missing documents inherit through this branch only.
     pub async fn document_at(&self, boundary: &Boundary, kind: &str) -> Result<Option<Document>> {
-        let missing = boundary.head.clone().unwrap_or_default();
-        let boundary = boundary.clone();
+        let query_boundary = boundary.clone();
         let kind_owned = kind.to_owned();
         let raw = self.connection.call(move |db| {
+            let boundary = query_boundary;
             let head: Option<String> = db.query_row("SELECT last_turn_id FROM session_last_turns WHERE session_id=?1", [&boundary.session_id], |r| r.get(0))?;
             if let Some(at) = &boundary.head && boundary.head != head {
                 let visible: bool = db.query_row("WITH RECURSIVE chain(id,parent_turn_id) AS (
@@ -95,7 +95,9 @@ impl Storage {
             Ok(DocumentLookup::Visible(initial))
         }).await?;
         match raw {
-            DocumentLookup::Invisible => Err(Error::TurnNotFound(missing)),
+            DocumentLookup::Invisible => Err(Error::TurnNotFound(
+                boundary.head.clone().unwrap_or_default(),
+            )),
             DocumentLookup::Visible(raw) => decode_document(kind.to_owned(), raw),
         }
     }

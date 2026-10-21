@@ -85,8 +85,8 @@ impl ReviewConfigFile {
         let source = read(Path::new("."), path).map_err(|error| error.at_file(path))?;
         Self::parse(&source).map_err(|error| error.at_file(path))
     }
-    pub fn resolve(&self, base: &Path) -> Result<ReviewConfig> {
-        let c = self.clone();
+    pub fn resolve(self, base: &Path) -> Result<ReviewConfig> {
+        let c = self;
         let config = ReviewConfig {
             voice: VoiceConfig {
                 recognition: c.voice_recognition.resolve(base)?,

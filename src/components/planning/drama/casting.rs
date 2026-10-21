@@ -239,7 +239,7 @@ pub(super) fn sample_cast(
             characterization: None,
             stays_in: None,
             actor,
-            facet: facets[index].clone(),
+            facet: facets.swap_remove(index),
             realization: crate::components::planning::drama::realization::Realization {
                 scale: crate::components::planning::drama::realization::Scale::SingleBeat,
                 relationship: crate::components::planning::drama::realization::Relationship::Solo,
@@ -309,14 +309,14 @@ impl DramaState {
         trace.filtered_eligibility = Some(eligibility.clone());
         if roll < probability {
             let overrides = self.diversity_weights(config, &eligibility);
-            trace.diversity_weights = Some(overrides.clone());
+            trace.diversity_weights = Some(overrides);
             let pool = self.draw_pool(config, &eligibility, player);
             if let Some((mut episode, casting)) = sample_cast(
                 config,
                 pool,
                 &self.cast_history,
                 &self.facet_history,
-                &overrides,
+                trace.diversity_weights.as_ref().unwrap(),
                 &trace.repeating_actors,
                 seed,
                 turn,

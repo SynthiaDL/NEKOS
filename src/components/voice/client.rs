@@ -75,9 +75,10 @@ impl VoiceAdapter {
             schema: serde_json::to_value(schema_for!(VoiceWire))?,
             options: self.call_options.clone(),
         };
-        let output = self.runtime.execute(&task, context).await?;
-        Ok(task
-            .decode::<VoiceWire, _>(output.output)?
-            .map(|v| v.voice_style))
+        let output = self
+            .runtime
+            .execute_typed::<VoiceWire>(task, context)
+            .await?;
+        Ok(output.into_completion().map(|v| v.voice_style))
     }
 }

@@ -64,8 +64,8 @@ pub struct ActivityStart {
     pub at: Option<String>,
     pub estimate: Option<Estimate>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(try_from = "StructureWire", into = "StructureWire")]
+#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "StructureWire")]
 #[schemars(with = "StructureWire")]
 pub struct Structure {
     pub interaction: StructureKind,
@@ -166,21 +166,7 @@ impl TryFrom<StructureWire> for Structure {
         })
     }
 }
-impl From<Structure> for StructureWire {
-    fn from(s: Structure) -> Self {
-        let since = s.since().cloned();
-        Self {
-            kind: s.kind(),
-            shortest: s.estimate().map(|e| e.shortest),
-            longest: s.estimate().map(|e| e.longest),
-            duration_basis: s.duration_basis(),
-            participants: s.participants,
-            initiators: s.initiators,
-            matter: s.matter,
-            since,
-        }
-    }
-}
+
 /// A larger occasion several people are part of, such as breakfast, a nap or a queue; not a
 /// conversation or a gesture. It bounds when someone may plausibly walk away from it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -352,8 +338,8 @@ pub enum AdjustmentAction {
         matter: String,
     },
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "AdjustmentWire", into = "AdjustmentWire")]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "AdjustmentWire")]
 pub struct Adjustment {
     pub structure: Key,
     pub action: AdjustmentAction,
@@ -440,47 +426,7 @@ impl TryFrom<AdjustmentWire> for Adjustment {
         })
     }
 }
-impl From<Adjustment> for AdjustmentWire {
-    fn from(a: Adjustment) -> Self {
-        let (action, actor, counterpart, target_initiators, matter) = match a.action {
-            AdjustmentAction::Unchanged => (None, None, None, vec![], None),
-            AdjustmentAction::Omit { actor } => {
-                (Some(ActionWire::Omit), Some(actor), None, vec![], None)
-            }
-            AdjustmentAction::Rewire {
-                actor,
-                counterpart,
-                target_initiators,
-            } => (
-                Some(ActionWire::Rewire),
-                Some(actor),
-                Some(counterpart),
-                target_initiators,
-                None,
-            ),
-            AdjustmentAction::Pair {
-                actor,
-                counterpart,
-                matter,
-            } => (
-                Some(ActionWire::Pair),
-                Some(actor),
-                Some(counterpart),
-                vec![],
-                Some(matter),
-            ),
-        };
-        Self {
-            structure: a.structure,
-            reason: a.reason,
-            action,
-            actor,
-            counterpart,
-            target_initiators,
-            matter,
-        }
-    }
-}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct State {
     pub turns: Vec<Turn>,
@@ -492,7 +438,7 @@ impl State {
     pub fn refresh(
         &mut self,
         batches: &[Turn],
-        committed: &[(usize, String)],
+        committed: &[(usize, &str)],
         characters: &[String],
     ) -> Result<()> {
         let pending: Vec<_> = committed
@@ -506,7 +452,27 @@ impl State {
                 "structure batches must cover every unprocessed committed turn in order",
             ));
         }
-        let mut next = self.clone();
+        *self = self.clone().refreshed(batches, committed, characters)?;
+        Ok(())
+    }
+    pub(crate) fn refreshed(
+        mut self,
+        batches: &[Turn],
+        committed: &[(usize, &str)],
+        characters: &[String],
+    ) -> Result<Self> {
+        let pending: Vec<_> = committed
+            .iter()
+            .filter(|(t, _)| *t > self.recognized_through_turn)
+            .collect();
+        if pending.len() != batches.len()
+            || pending.iter().zip(batches).any(|((t, _), b)| *t != b.turn)
+        {
+            return Err(invalid(
+                "structure batches must cover every unprocessed committed turn in order",
+            ));
+        }
+
         for ((turn, _), batch) in pending.iter().zip(batches) {
             let mut matters = BTreeSet::new();
             for structure in &batch.structures {
@@ -515,7 +481,7 @@ impl State {
                     return Err(invalid("duplicate interaction matter within a turn"));
                 }
             }
-            let previous = next
+            let previous = self
                 .turns
                 .last()
                 .filter(|p| p.turn + 1 == *turn)
@@ -537,23 +503,22 @@ impl State {
                     ));
                 }
             }
-            next.turns.push(batch.clone());
-            next.recognized_through_turn = *turn;
+            self.turns.push(batch.clone());
+            self.recognized_through_turn = *turn;
         }
-        next.turns.drain(..next.turns.len().saturating_sub(8));
-        *self = next;
-        Ok(())
+        self.turns.drain(..self.turns.len().saturating_sub(8));
+        Ok(self)
     }
     /// Carry each dyad/group run's and each scene's start and plausible length forward. A
     /// run keeps its first estimate unless a later recognition states one explicitly. Dyads
     /// and groups continue by category and participants; scenes by their `continues` index.
     /// `start_of(turn)` is the committed time at which that turn began.
     pub fn stamp(&mut self, start_of: &dyn Fn(usize) -> Option<String>) {
-        let pair = |s: &Structure| {
-            let mut participants = s.participants.clone();
-            participants.sort();
+        fn pair(s: &Structure) -> (Kind, Vec<&str>) {
+            let mut participants: Vec<_> = s.participants.iter().map(String::as_str).collect();
+            participants.sort_unstable();
             (s.kind(), participants)
-        };
+        }
         let carry = |carried: Option<ActivityStart>,
                      turn: usize,
                      estimate: Option<Estimate>,
@@ -630,7 +595,7 @@ impl State {
             .flat_map(|t| &t.structures)
             .filter(|s| matches!(s.kind(), Kind::Dyadic | Kind::Group))
     }
-    pub fn repeated(&self) -> BTreeMap<Key, Structure> {
+    pub fn repeated(&self) -> BTreeMap<Key, &Structure> {
         if self.turns.len() < 2 {
             return BTreeMap::new();
         }
@@ -643,18 +608,18 @@ impl State {
         last.structures
             .iter()
             .filter(|s| previous.contains(&s.key()))
-            .map(|s| (s.key(), s.clone()))
+            .map(|s| (s.key(), s))
             .collect()
     }
     /// Latest-turn keys with the number of consecutive committed turns, ending at the latest,
     /// in which the same participants shared a structure of the same category. Initiator
     /// changes do not reset the count; a missing intervening turn does.
     pub fn runs(&self) -> BTreeMap<Key, usize> {
-        let pair = |s: &Structure| {
-            let mut participants = s.participants.clone();
-            participants.sort();
+        fn pair(s: &Structure) -> (Kind, Vec<&str>) {
+            let mut participants: Vec<_> = s.participants.iter().map(String::as_str).collect();
+            participants.sort_unstable();
             (s.kind(), participants)
-        };
+        }
         let Some(last) = self.turns.last() else {
             return BTreeMap::new();
         };
@@ -684,5 +649,66 @@ impl State {
                 _ => None,
             })
             .collect()
+    }
+}
+
+impl Serialize for Structure {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer
+            .serialize_struct("StructureWire", 7 + usize::from(self.since().is_some()))?;
+        state.serialize_field("kind", &self.kind())?;
+        state.serialize_field("participants", &self.participants)?;
+        state.serialize_field("initiators", &self.initiators)?;
+        state.serialize_field("matter", &self.matter)?;
+        state.serialize_field("shortest", &self.estimate().map(|e| e.shortest))?;
+        state.serialize_field("longest", &self.estimate().map(|e| e.longest))?;
+        state.serialize_field("duration_basis", &self.duration_basis())?;
+        if self.since().is_some() {
+            state.serialize_field("since", &self.since())?;
+        }
+        state.end()
+    }
+}
+
+impl Serialize for Adjustment {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct(
+            "AdjustmentWire",
+            6 + usize::from(matches!(self.action, AdjustmentAction::Pair { .. })),
+        )?;
+        state.serialize_field("structure", &self.structure)?;
+        state.serialize_field("actor", &self.actor())?;
+        state.serialize_field(
+            "action",
+            &match self.action {
+                AdjustmentAction::Unchanged => None,
+                AdjustmentAction::Omit { .. } => Some(ActionWire::Omit),
+                AdjustmentAction::Rewire { .. } => Some(ActionWire::Rewire),
+                AdjustmentAction::Pair { .. } => Some(ActionWire::Pair),
+            },
+        )?;
+        state.serialize_field("counterpart", &self.counterpart())?;
+        state.serialize_field(
+            "target_initiators",
+            match &self.action {
+                AdjustmentAction::Rewire {
+                    target_initiators, ..
+                } => target_initiators.as_slice(),
+                _ => &[],
+            },
+        )?;
+        state.serialize_field("reason", &self.reason)?;
+        if let AdjustmentAction::Pair { matter, .. } = &self.action {
+            state.serialize_field("matter", matter)?;
+        }
+        state.end()
     }
 }

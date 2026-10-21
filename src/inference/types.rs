@@ -4,7 +4,7 @@ use crate::inference::{Error, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, future::Future, pin::Pin, sync::Arc};
+use std::{borrow::Cow, future::Future, pin::Pin};
 #[derive(Debug, Clone)]
 pub struct ModelOutput<T, C = ()> {
     pub value: T,
@@ -192,19 +192,13 @@ impl Invocation<OptionsChecked> {
     pub fn request(&self) -> &StructuredRequest {
         &self.request
     }
-
-    pub(crate) fn with_input(mut self, input: CallInput) -> Self {
-        self.request.input = input;
-        self
-    }
-    pub(crate) fn with_cache_key(mut self, key: String) -> Self {
-        self.request.options.cache_key = Some(key);
-        self
-    }
 }
 impl StructuredRequest {
     /// Persistent preparations require an explicit, non-secret transport identity.
-    pub fn preparation_key(&self, client: &dyn StructuredClient) -> Result<Option<String>> {
+    pub fn preparation_key<C: StructuredClient + ?Sized>(
+        &self,
+        client: &C,
+    ) -> Result<Option<String>> {
         let Some(identity) = client.cache_identity() else {
             return Ok(None);
         };
@@ -284,14 +278,11 @@ pub fn configuration_fingerprint(value: &Value) -> String {
 }
 
 pub trait StructuredClient: Send + Sync {
-    fn backend_adapter(&self) -> Option<Arc<dyn crate::inference::Backend>> {
-        None
-    }
     fn runtime(&self) -> Option<&crate::inference::Runtime> {
         None
     }
-    fn effective_options(&self, options: &CallOptions) -> CallOptions {
-        options.clone()
+    fn effective_options(&self, options: CallOptions) -> CallOptions {
+        options
     }
 
     /// Return a stable fingerprint of inference configuration, excluding credentials.
@@ -303,16 +294,16 @@ pub trait StructuredClient: Send + Sync {
     fn model_name(&self) -> &str;
     fn backend_name(&self) -> &'static str;
     /// Native conversation receipts are optional for every structured component.
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<NativeOutput<Value>>> + Send + 'a>> {
+    fn complete_native(
+        &self,
+        request: StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<NativeOutput<Value>>> + Send + '_>> {
         Box::pin(async move { Ok(self.complete(request).await?.with_context(None)) })
     }
-    fn complete<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + 'a>>;
+    fn complete(
+        &self,
+        request: StructuredRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelOutput<Value>>> + Send + '_>>;
 }
 
 /// A provider-native history message. Parts are intentionally opaque so fields such as
@@ -341,13 +332,17 @@ impl ModelContent {
 
     #[must_use]
     pub fn without_thought_signatures(mut self) -> Self {
+        self.clear_thought_signatures();
+        self
+    }
+
+    pub fn clear_thought_signatures(&mut self) {
         for part in &mut self.parts {
             if let Some(object) = part.as_object_mut() {
                 object.remove("thoughtSignature");
                 object.remove("thought_signature");
             }
         }
-        self
     }
 }
 
@@ -373,31 +368,34 @@ pub trait ExplicitCache: Send + Sync {
 }
 
 /// Apply client defaults without overriding explicit per-call options.
-pub struct ConfiguredClient {
-    inner: Arc<dyn StructuredClient>,
+pub struct ConfiguredClient<C> {
+    inner: C,
     defaults: CallOptions,
 }
-impl ConfiguredClient {
-    pub fn new(inner: Arc<dyn StructuredClient>, defaults: CallOptions) -> Self {
+impl<C> ConfiguredClient<C> {
+    pub fn new(inner: C, defaults: CallOptions) -> Self {
         Self { inner, defaults }
     }
-}
-impl StructuredClient for ConfiguredClient {
-    fn backend_adapter(&self) -> Option<Arc<dyn crate::inference::Backend>> {
-        self.inner.backend_adapter()
+    fn apply_defaults(&self, mut options: CallOptions) -> CallOptions {
+        options.thinking_enabled = options.thinking_enabled.or(self.defaults.thinking_enabled);
+        options.reasoning_effort = options
+            .reasoning_effort
+            .or_else(|| self.defaults.reasoning_effort.clone());
+        options.max_output_tokens = options
+            .max_output_tokens
+            .or(self.defaults.max_output_tokens);
+        options.cache_key = options
+            .cache_key
+            .or_else(|| self.defaults.cache_key.clone());
+        options
     }
+}
+impl<C: StructuredClient> StructuredClient for ConfiguredClient<C> {
     fn runtime(&self) -> Option<&crate::inference::Runtime> {
         self.inner.runtime()
     }
-    fn effective_options(&self, o: &CallOptions) -> CallOptions {
-        let mut o = self.inner.effective_options(o);
-        o.thinking_enabled = o.thinking_enabled.or(self.defaults.thinking_enabled);
-        o.reasoning_effort = o
-            .reasoning_effort
-            .or_else(|| self.defaults.reasoning_effort.clone());
-        o.max_output_tokens = o.max_output_tokens.or(self.defaults.max_output_tokens);
-        o.cache_key = o.cache_key.or_else(|| self.defaults.cache_key.clone());
-        o
+    fn effective_options(&self, options: CallOptions) -> CallOptions {
+        self.apply_defaults(self.inner.effective_options(options))
     }
 
     fn model_name(&self) -> &str {
@@ -411,49 +409,122 @@ impl StructuredClient for ConfiguredClient {
             "inner": self.inner.cache_identity()?, "defaults": self.defaults,
         })))
     }
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> CacheFuture<'a, NativeOutput<Value>> {
+    fn complete_native(&self, request: StructuredRequest) -> CacheFuture<'_, NativeOutput<Value>> {
         Box::pin(async move {
-            let mut request = request.clone();
-            request.options = self.effective_options(&request.options);
-            self.inner.complete_native(&request).await
+            let mut request = request;
+            request.options = self.effective_options(request.options);
+            self.inner.complete_native(request).await
         })
     }
-    fn complete<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
-    {
+    fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
         Box::pin(async move {
-            let mut request = request.clone();
-            request.options.thinking_enabled = request
-                .options
-                .thinking_enabled
-                .or(self.defaults.thinking_enabled);
-            request.options.reasoning_effort = request
-                .options
-                .reasoning_effort
-                .or_else(|| self.defaults.reasoning_effort.clone());
-            request.options.max_output_tokens = request
-                .options
-                .max_output_tokens
-                .or(self.defaults.max_output_tokens);
-            request.options.cache_key = request
-                .options
-                .cache_key
-                .or_else(|| self.defaults.cache_key.clone());
-            self.inner.complete(&request).await
+            let mut request = request;
+            request.options = self.apply_defaults(request.options);
+            self.inner.complete(request).await
         })
     }
 }
 
 /// Shared typed boundary: schema checking and decoding happen outside provider transports.
 pub async fn execute_typed<T: DeserializeOwned>(
-    client: &dyn StructuredClient,
-    request: &StructuredRequest,
+    client: &(impl StructuredClient + ?Sized),
+    request: StructuredRequest,
 ) -> Result<NativeOutput<T>> {
+    let schema = request.schema.clone();
+    let name = request.name.clone();
     let output = client.complete_native(request).await?;
-    request.decode(output)
+    output.try_map(|value| SchemaValue::new(value).check(&schema, &name)?.decode())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct OptionEcho;
+    impl StructuredClient for OptionEcho {
+        fn effective_options(&self, mut options: CallOptions) -> CallOptions {
+            options.thinking_enabled = options.thinking_enabled.or(Some(true));
+            options
+                .reasoning_effort
+                .get_or_insert_with(|| "custom".into());
+            options.max_output_tokens = options.max_output_tokens.or(Some(1));
+            options.cache_key.get_or_insert_with(|| "custom".into());
+            options
+        }
+        fn model_name(&self) -> &'static str {
+            "echo"
+        }
+        fn backend_name(&self) -> &'static str {
+            "echo"
+        }
+        fn complete(&self, request: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
+            Box::pin(async move {
+                Ok(ModelOutput {
+                    value: serde_json::to_value(request.options)?,
+                    usage: crate::contracts::Usage::ZERO,
+                    metrics: ModelMetrics::default(),
+                    context: (),
+                })
+            })
+        }
+    }
+
+    fn request(options: CallOptions) -> StructuredRequest {
+        StructuredRequest {
+            logical_context: None,
+            name: "options".into(),
+            instructions: String::new(),
+            developer_instructions: String::new(),
+            input: "".into(),
+            schema: json!({}),
+            options,
+        }
+    }
+    fn options(label: &str, tokens: u32, thinking: bool) -> CallOptions {
+        CallOptions {
+            thinking_enabled: Some(thinking),
+            reasoning_effort: Some(label.into()),
+            max_output_tokens: Some(tokens),
+            cache_key: Some(label.into()),
+        }
+    }
+
+    #[tokio::test]
+    async fn nested_defaults_preserve_completion_and_native_precedence() {
+        let client = ConfiguredClient::new(
+            ConfiguredClient::new(OptionEcho, options("inner", 2, false)),
+            options("outer", 3, false),
+        );
+        let completion = client
+            .complete(request(CallOptions::default()))
+            .await
+            .unwrap();
+        assert_eq!(
+            completion.value,
+            serde_json::to_value(options("outer", 3, false)).unwrap()
+        );
+        let native = client
+            .complete_native(request(CallOptions::default()))
+            .await
+            .unwrap();
+        assert_eq!(
+            native.value,
+            serde_json::to_value(options("custom", 1, true)).unwrap()
+        );
+        let explicit = options("explicit", 4, true);
+        let expected = serde_json::to_value(&explicit).unwrap();
+        assert_eq!(
+            client.complete(request(explicit)).await.unwrap().value,
+            expected
+        );
+        assert_eq!(
+            client
+                .complete_native(request(options("explicit", 4, true)))
+                .await
+                .unwrap()
+                .value,
+            expected
+        );
+    }
 }

@@ -37,10 +37,20 @@ async fn main() -> nekos::Result<()> {
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.review();
     let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
-    let clients=runtime.clients().audits.iter().map(|(id,config)|{
-        if config.backend().kind()!=nekos::config::BackendKind::ClaudeCode {return Err(ConfigError::InvalidConfiguration("corrector_latency_probe requires explicit Claude Code settings for each audited function".into()).into());}
-        Ok((id.clone(),config.clone().prepare()?.build_review(&store)?))
-    }).collect::<nekos::Result<std::collections::BTreeMap<_,_>>>()?;
+    let clients = runtime
+        .audits()
+        .iter()
+        .map(|(id, config)| {
+            if config.backend().kind() != nekos::config::BackendKind::ClaudeCode {
+                return Err(ConfigError::InvalidConfiguration(
+                    "corrector_latency_probe requires explicit Claude Code settings for each audited function".into(),
+                ).into());
+            }
+            let client = nekos::config::prepare_client(config.clone(), runtime.llm_backends())?
+                .build_review(&store)?;
+            Ok((id.clone(), client))
+        })
+        .collect::<nekos::Result<std::collections::BTreeMap<_, _>>>()?;
     for round in 1..=3 {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{round}.json")),

@@ -106,7 +106,7 @@ impl<W: WriterClient> Writing<'_, W> {
         self.accept(
             scope,
             &mut session.history,
-            session.draft_input.clone(),
+            &mut session.draft_input,
             output,
         )
     }
@@ -114,15 +114,15 @@ impl<W: WriterClient> Writing<'_, W> {
         &self,
         scope: &TurnContext<'_>,
         history: &mut Vec<ModelContent>,
-        input: String,
-        output: WriterOutput<TurnDraft>,
+        input: &mut String,
+        mut output: WriterOutput<TurnDraft>,
     ) -> Result<Written> {
         output.value.validate(
             self.prompt.suggested_options_enabled,
             &scope.context.session.player_character,
         )?;
-        let response = writer_response(&output, self.prompt.revision_thought_signatures)?;
-        history.push(ModelContent::user_text(input));
+        let response = writer_response(&mut output, self.prompt.revision_thought_signatures)?;
+        history.push(ModelContent::user_text(std::mem::take(input)));
         history.push(response.clone());
         Ok(Written { output, response })
     }
@@ -142,7 +142,7 @@ impl<W: WriterClient> Writing<'_, W> {
         }
         if !self.prompt.revision_thought_signatures {
             for message in &mut session.history {
-                *message = message.clone().without_thought_signatures();
+                message.clear_thought_signatures();
             }
         }
         let history = &mut session.history;
@@ -168,7 +168,7 @@ impl<W: WriterClient> Writing<'_, W> {
                 },
             )
             .await?;
-        self.accept(scope, history, input, output)
+        self.accept(scope, history, &mut input, output)
     }
 }
 

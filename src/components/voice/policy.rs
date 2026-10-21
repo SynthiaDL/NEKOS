@@ -41,12 +41,24 @@ impl Config {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(try_from = "DetectionWire", into = "DetectionWire")]
+#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "DetectionWire")]
 #[schemars(with = "DetectionWire")]
 pub enum Detection {
     Absent,
     Present { evidence: String },
+}
+impl Serialize for Detection {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct as _;
+        let mut output = serializer.serialize_struct("DetectionWire", 2)?;
+        output.serialize_field("technical", &self.is_present())?;
+        output.serialize_field("evidence", self.evidence())?;
+        output.end()
+    }
 }
 impl Detection {
     pub fn is_present(&self) -> bool {
@@ -74,20 +86,6 @@ impl TryFrom<DetectionWire> for Detection {
             (true, evidence) if !evidence.trim().is_empty() => Ok(Self::Present { evidence }),
             (false, evidence) if evidence.is_empty() => Ok(Self::Absent),
             _ => Err("voice detection requires evidence exactly when technical is true"),
-        }
-    }
-}
-impl From<Detection> for DetectionWire {
-    fn from(value: Detection) -> Self {
-        match value {
-            Detection::Absent => Self {
-                technical: false,
-                evidence: String::new(),
-            },
-            Detection::Present { evidence } => Self {
-                technical: true,
-                evidence,
-            },
         }
     }
 }
@@ -426,7 +424,7 @@ mod tests {
             evidence: "旁白的分析".into(),
         };
         assert!(speech_window.decide(fabricated, &config, "b").is_err());
-        let mut wrong_turn = valid.clone();
+        let mut wrong_turn = valid;
         wrong_turn.history[0].turn = 100;
         assert!(speech_window.decide(wrong_turn, &config, "b").is_err());
         for invalid in [

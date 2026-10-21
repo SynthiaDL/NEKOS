@@ -179,8 +179,9 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
 
 #[tokio::test]
 async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
+    #[derive(Clone)]
     struct Gated {
-        calls: std::sync::atomic::AtomicUsize,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
         release: Arc<tokio::sync::Notify>,
     }
     impl CorrectorClient for Gated {
@@ -227,7 +228,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         storage.clone(),
         FakeWriter::successful(1),
         Gated {
-            calls: std::sync::atomic::AtomicUsize::new(0),
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             release: release.clone(),
         },
         prompts(),

@@ -14,7 +14,7 @@ pub(super) struct Drafted {
     pub(super) session: WritingSession,
     pub(super) balance_history: Option<History>,
 }
-impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
+impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
     pub(super) async fn generate_draft(
         &self,
         scope: &ReviewTurn<'_>,
@@ -96,10 +96,11 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         if let (Some(config), Some(history), Some(recognized)) =
             (balance, balance_history.as_mut(), backfill?)
         {
-            let labels = history.complete(recognized.turns);
+            let labels = history.completed_labels(recognized.turns);
             crate::repository::Repository::new(self.storage)
                 .save_balance_labels(&config.recognition_fingerprint, &labels)
                 .await?;
+            history.cached.extend(labels);
         }
         log_writer_completion("draft", scope.attempt_id, None, &written.output);
         Ok(Drafted {

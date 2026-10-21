@@ -1,9 +1,7 @@
-use crate::inference::types::{StructuredClient, StructuredRequest};
 use crate::inference::{Error, Result};
 use std::{
     future::Future,
     path::PathBuf,
-    pin::Pin,
     process::Stdio,
     sync::{
         Arc,
@@ -237,7 +235,7 @@ impl Rpc {
         )
         .await?;
         loop {
-            let value = receiver
+            let mut value = receiver
                 .recv()
                 .await
                 .map_err(|_| Error::AppServer("app-server stdout closed".into()))?;
@@ -249,7 +247,7 @@ impl Rpc {
                     return Err(Error::AppServer(error.to_string()));
                 }
                 tracing::info!(rpc_method = method, "Codex RPC completed");
-                return Ok(value.get("result").cloned().unwrap_or(Value::Null));
+                return Ok(value.get_mut("result").map_or(Value::Null, Value::take));
             }
         }
     }
@@ -302,9 +300,8 @@ async fn write_json_inner(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()
     Ok(())
 }
 
-#[derive(Clone)]
 pub struct CodexTransport {
-    rpc: Arc<Rpc>,
+    rpc: Rpc,
     model: String,
     effort: String,
     cwd: PathBuf,
@@ -353,7 +350,7 @@ impl CodexTransport {
         let cwd = std::env::temp_dir().join(format!("nekos-codex-{}", std::process::id()));
         std::fs::create_dir_all(&cwd)?;
         Ok(Self {
-            rpc: Arc::new(Rpc::new(binary)),
+            rpc: Rpc::new(binary),
             model,
             effort,
             cwd,
@@ -371,87 +368,6 @@ impl CodexTransport {
     }
     pub fn model_name(&self) -> &str {
         &self.model
-    }
-    pub(crate) async fn complete_request(
-        &self,
-        request: &crate::inference::types::StructuredRequest,
-    ) -> Result<ModelOutput<Value>> {
-        let request = crate::inference::types::Invocation::new(request.clone()).check()?;
-        if request.request().options.max_output_tokens.is_some() {
-            return Err(crate::inference::types::CallOptions::unsupported(
-                "codex-app-server",
-                "max_output_tokens",
-            ));
-        }
-        if request.request().options.cache_key.is_some() {
-            return Err(crate::inference::types::CallOptions::unsupported(
-                "codex-app-server",
-                "cache_key",
-            ));
-        }
-        if request.request().options.thinking_enabled == Some(false) {
-            return Err(crate::inference::types::CallOptions::unsupported(
-                "codex-app-server",
-                "thinking_enabled=false",
-            ));
-        }
-        bounded(
-            &format!("structured call {}", request.request().name),
-            CALL_TIMEOUT,
-            self.complete_request_inner(&request),
-        )
-        .await
-    }
-    async fn complete_request_inner(
-        &self,
-        request: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
-    ) -> Result<ModelOutput<Value>> {
-        let request = request.request();
-        let instructions = &request.instructions;
-        let input = request.input.text();
-        let started = Instant::now();
-        let developer = format!(
-            "Return only the structured result. No tools.\n{}",
-            request.developer_instructions
-        );
-        let thread = self
-            .start_conversation(instructions, &developer, &self.cwd)
-            .await?;
-        let mut schema = request.schema.clone();
-        crate::inference::backends::http::normalize_strict_schema_for_provider(&mut schema);
-        let output = self
-            .run_turn(
-                &thread,
-                &input,
-                schema,
-                request
-                    .options
-                    .reasoning_effort
-                    .as_deref()
-                    .unwrap_or(&self.effort),
-            )
-            .await;
-        if let Err(error) = self.archive_conversation(&thread).await {
-            tracing::warn!(%error, "structured thread cleanup failed; thread will not be reused");
-        }
-        let (value, usage, _) = output?;
-        Ok(ModelOutput {
-            value,
-            usage,
-            metrics: ModelMetrics {
-                duration_ms: {
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        reason = "u64 milliseconds span over 584 million years; this measures one operation"
-                    )]
-                    let millis = started.elapsed().as_millis() as u64;
-                    millis
-                },
-                request_attempts: 1,
-                retry_wait_ms: 0,
-            },
-            context: (),
-        })
     }
     /// Native session lifecycle; canonical story synchronization belongs to the consumer.
     pub(crate) async fn start_conversation(
@@ -620,40 +536,6 @@ impl CodexTransport {
     }
 }
 
-impl StructuredClient for CodexTransport {
-    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
-        Some(std::sync::Arc::new(self.clone()))
-    }
-    fn cache_identity(&self) -> Option<String> {
-        Some(crate::inference::types::configuration_fingerprint(
-            &json!({"binary":self.rpc.binary,"cwd_root":std::env::temp_dir(),"model":self.model,"effort":self.effort,"policy":ZERO_TOOL_POLICY_VERSION,"cache_read_ratio":self.cache_read_ratio}),
-        ))
-    }
-    fn model_name(&self) -> &str {
-        self.model_name()
-    }
-    fn backend_name(&self) -> &'static str {
-        "codex-app-server"
-    }
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> crate::inference::BackendFuture<'a, crate::inference::types::NativeOutput<Value>> {
-        crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
-    }
-    fn complete<'a>(
-        &'a self,
-        r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
-    {
-        if r.logical_context.is_some() {
-            crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
-        } else {
-            Box::pin(self.complete_request(r))
-        }
-    }
-}
-
 impl crate::inference::Backend for CodexTransport {
     fn execution_timeout(&self) -> Option<std::time::Duration> {
         Some(CALL_TIMEOUT)
@@ -670,7 +552,9 @@ impl crate::inference::Backend for CodexTransport {
         &self.model
     }
     fn identity(&self) -> String {
-        StructuredClient::cache_identity(self).unwrap()
+        crate::inference::types::configuration_fingerprint(
+            &json!({"binary":self.rpc.binary,"cwd_root":std::env::temp_dir(),"model":self.model,"effort":self.effort,"policy":ZERO_TOOL_POLICY_VERSION,"cache_read_ratio":self.cache_read_ratio}),
+        )
     }
     fn generate<'a>(
         &'a self,

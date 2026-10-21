@@ -23,16 +23,18 @@ enum WorldView {
 
 const RECENT_ATTEMPTS: usize = 10;
 
-pub(super) struct Executor<'a, W, C> {
-    runtime: &'a Orchestrator<W, C>,
+pub(super) struct Executor<'a, W, C, P> {
+    runtime: &'a Orchestrator<W, C, P>,
     initial_canon: &'a str,
     player_character: &'a str,
     current: Option<String>,
 }
 
-impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
+impl<'a, W: WriterClient, C: CorrectorClient, P: nekos::inference::types::StructuredClient>
+    Executor<'a, W, C, P>
+{
     pub async fn new(
-        runtime: &'a Orchestrator<W, C>,
+        runtime: &'a Orchestrator<W, C, P>,
         initial_canon: &'a str,
         player_character: &'a str,
     ) -> Result<Self> {
@@ -40,8 +42,9 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
             .storage()
             .list_sessions()
             .await?
-            .first()
-            .map(|s| s.id.clone());
+            .into_iter()
+            .next()
+            .map(|s| s.id);
         Ok(Self {
             runtime,
             initial_canon,
@@ -230,22 +233,24 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
         let attempts = self.runtime.storage().attempts(self.session_id()?).await?;
         let selector = selector.unwrap_or_default();
         let matches = if selector.is_empty() || selector == "latest" {
-            attempts.last().into_iter().collect::<Vec<_>>()
+            attempts.into_iter().last().into_iter().collect::<Vec<_>>()
         } else {
             attempts
-                .iter()
+                .into_iter()
                 .filter(|a| a.id.starts_with(&selector))
                 .collect::<Vec<_>>()
         };
-        Ok(match matches.as_slice() {
-            [] => Event::AttemptMissing(selector),
-            [attempt] => Event::Attempt {
-                attempt: (*attempt).clone(),
-                stages: self.runtime.storage().stages(&attempt.id).await?,
-            },
+        let mut matches = matches.into_iter();
+        Ok(match (matches.next(), matches.next()) {
+            (None, _) => Event::AttemptMissing(selector),
+            (Some(attempt), None) => {
+                let stages = self.runtime.storage().stages(&attempt.id).await?;
+                Event::Attempt { attempt, stages }
+            }
             _ => Event::AttemptAmbiguous(selector),
         })
     }
+
     async fn world(&self, view: WorldView) -> Result<Event> {
         let session = self
             .runtime

@@ -1,11 +1,12 @@
 use crate::common::StartupFixture;
 mod common;
-use crate::common::fixture_runtime;
 use nekos::repository::Repository;
 use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
     components::review::client::{CorrectorClient, ReviewAdapter},
+    components::writing::client::WriterAdapter,
+    orchestrator::{Clients, Orchestrator},
     storage::Storage,
 };
 
@@ -30,6 +31,30 @@ fn required(name: &str) -> String {
     env::var(name).unwrap_or_else(|_| panic!("{name} must be set for the live eval"))
 }
 
+fn live_writer(model: &str) -> WriterAdapter {
+    let bind_address = env::var("NEKOS_GEMINI_BIND_ADDRESS")
+        .ok()
+        .map(|value| value.parse::<IpAddr>())
+        .transpose()
+        .unwrap();
+    nekos::inference::backends::http::GeminiClient::new_with_network(
+        required("GEMINI_API_KEY"),
+        &env::var("NEKOS_GEMINI_API_BASE")
+            .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into()),
+        model,
+        3,
+        env::var("NEKOS_GEMINI_PROXY").ok().as_deref(),
+        bind_address,
+    )
+    .map(|backend| {
+        WriterAdapter::new(nekos::inference::InferenceClient::new(
+            std::sync::Arc::new(backend),
+            None,
+        ))
+    })
+    .unwrap()
+}
+
 #[tokio::test]
 #[ignore = "uses paid Gemini and OpenAI APIs"]
 async fn live_corrector_writer_turn() {
@@ -40,28 +65,7 @@ async fn live_corrector_writer_turn() {
     .unwrap();
     // This existing eval is the director-free baseline.
     prompts.planner = None;
-    let bind_address = env::var("NEKOS_GEMINI_BIND_ADDRESS")
-        .ok()
-        .map(|value| value.parse::<IpAddr>())
-        .transpose()
-        .unwrap();
     let writer_model = required("NEKOS_WRITER_MODEL");
-    let writer = nekos::inference::backends::http::GeminiClient::new_with_network(
-        required("GEMINI_API_KEY"),
-        &env::var("NEKOS_GEMINI_API_BASE")
-            .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into()),
-        &writer_model,
-        3,
-        env::var("NEKOS_GEMINI_PROXY").ok().as_deref(),
-        bind_address,
-    )
-    .map(|backend| {
-        nekos::components::writing::client::WriterAdapter::new(
-            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
-        )
-    })
-    .unwrap();
-    let corrector = live_corrector(&prompts);
     let directory = tempfile::tempdir().unwrap();
     let storage = Storage::open(directory.path().join("live-eval.sqlite3"))
         .await
@@ -70,7 +74,33 @@ async fn live_corrector_writer_turn() {
         .create_session("2026-09-06T09:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = fixture_runtime(storage.clone(), writer, corrector, prompts).unwrap();
+    // The eval explicitly selects the same model settings for each function.
+    let clients = Clients {
+        draft: live_writer(&writer_model),
+        revision: live_writer(&writer_model),
+        audits: prompts
+            .review
+            .audits
+            .iter()
+            .map(|audit| (audit.id.clone(), live_corrector(&prompts)))
+            .collect(),
+        verification: live_corrector(&prompts),
+        revision_continuity: live_corrector(&prompts),
+        voice: None,
+        balance: None,
+        planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
+    };
+    let runtime = Orchestrator::new(
+        storage.clone(),
+        clients,
+        prompts.workflow,
+        prompts.planner,
+        prompts.drama_designer,
+        prompts.writer,
+        prompts.revision_writer,
+        prompts.review,
+    )
+    .unwrap();
     let input = env::var("NEKOS_EVAL_INPUT").unwrap_or_else(|_| {
         "[周日早晨，大家在 La Soleil 的餐桌旁吃早餐。]\n嘉祥：今天休息，吃完以后大家想去哪里？"
             .into()

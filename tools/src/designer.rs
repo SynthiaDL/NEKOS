@@ -117,7 +117,6 @@ pub enum PhaseChecked {
     },
     Setups {
         events: Vec<ActualEvent>,
-        committed: Vec<(usize, String)>,
     },
 }
 pub trait DesignerPayload {
@@ -263,18 +262,7 @@ impl DesignerInput {
                     ComponentError::InvalidModelOutput("missing payoff constraints".into())
                 })?,
             },
-            DesignerTask::Setups(events) => PhaseChecked::Setups {
-                events,
-                committed: self
-                    .committed_turns
-                    .as_ref()
-                    .ok_or_else(|| {
-                        ComponentError::InvalidModelOutput("missing setup history".into())
-                    })?
-                    .iter()
-                    .map(|t| (t.turn, t.narrative.clone()))
-                    .collect(),
-            },
+            DesignerTask::Setups(events) => PhaseChecked::Setups { events },
         };
         Ok(DesignerInput {
             player_character: self.player_character,
@@ -343,7 +331,14 @@ pub fn validate_designer_output(
                 serde_json::json!({"valid_indices":valid_opening_indices(if matches!(input.state, PhaseChecked::Opening { .. }) { OpeningMode::Opening } else { OpeningMode::Payoff }, &result, constraints, candidate_count)?}),
             )
         }
-        PhaseChecked::Setups { events, committed } => {
+        PhaseChecked::Setups { events } => {
+            let committed = input
+                .committed_turns
+                .as_ref()
+                .ok_or_else(|| ComponentError::InvalidModelOutput("missing setup history".into()))?
+                .iter()
+                .map(|t| (t.turn, t.narrative.as_str()))
+                .collect::<Vec<_>>();
             let turn = committed.iter().map(|(turn, _)| *turn).max().unwrap_or(0) + 1;
             let mut state = CreativeState {
                 events: events.clone(),
@@ -351,7 +346,7 @@ pub fn validate_designer_output(
             };
             state.accept_hooks(
                 &raw.decode()?,
-                committed,
+                &committed,
                 candidate_count,
                 &serde_json::to_string(input)?,
                 turn,

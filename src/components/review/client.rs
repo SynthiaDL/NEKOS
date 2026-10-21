@@ -185,8 +185,12 @@ impl ReviewAdapter {
             schema,
             options: self.core.call_options.clone(),
         };
-        let out = self.core.runtime.execute(&task, context).await?;
-        let out = task.decode::<Value, _>(out.output)?;
+        let out = self
+            .core
+            .runtime
+            .execute_typed::<Value>(task, context)
+            .await?
+            .into_completion();
         out.try_map(|value| self.audit_format.decode_audit(value))
     }
 }
@@ -214,8 +218,12 @@ impl ReviewAdapter {
             schema,
             options: self.core.call_options.clone(),
         };
-        let out = self.core.runtime.execute(&task, context).await?;
-        let out = task.decode::<Value, _>(out.output)?;
+        let out = self
+            .core
+            .runtime
+            .execute_typed::<Value>(task, context)
+            .await?
+            .into_completion();
         out.try_map(|value| {
             Ok(if matches!(self.audit_format, AuditFormat::Outcome) {
                 let w: CorrectorVerificationWireResult = serde_json::from_value(value)?;

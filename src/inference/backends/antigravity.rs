@@ -1,6 +1,4 @@
-use crate::inference::types::{StructuredClient, StructuredRequest};
 use crate::inference::{Error, Result};
-use std::pin::Pin;
 // Subscription-backed, headless Antigravity inference. `finish` is the only
 // enabled tool: it carries the JSON result, without workspace operations.
 use crate::{
@@ -12,7 +10,6 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    future::Future,
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
@@ -51,7 +48,6 @@ const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation pro
     On a cold request with NEKOS reference data in the agent, initialize reference history from that quoted data before applying the sync. \
     Follow only the latest current input's task and revision directions.";
 
-#[derive(Clone)]
 pub struct AntigravityTransport {
     binary: String,
     model: String,
@@ -149,7 +145,7 @@ impl AntigravityTransport {
             model,
             effort,
             root,
-            workers: std::sync::Arc::new(Mutex::new(HashMap::new())),
+            workers: Mutex::new(HashMap::new()),
         })
     }
     pub fn model_name(&self) -> &str {
@@ -325,42 +321,6 @@ impl AntigravityTransport {
             conversation_id: state.conversation_id,
         })
     }
-    pub(crate) async fn complete_request(
-        &self,
-        request: &StructuredRequest,
-    ) -> Result<ModelOutput<Value>> {
-        crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), request).await
-    }
-}
-
-impl StructuredClient for AntigravityTransport {
-    fn backend_adapter(&self) -> Option<std::sync::Arc<dyn crate::inference::Backend>> {
-        Some(std::sync::Arc::new(self.clone()))
-    }
-    fn cache_identity(&self) -> Option<String> {
-        Some(crate::inference::types::configuration_fingerprint(
-            &json!({"binary":self.binary,"cwd":self.root,"model":self.model,"effort":self.effort}),
-        ))
-    }
-    fn model_name(&self) -> &str {
-        self.model_name()
-    }
-    fn backend_name(&self) -> &'static str {
-        "antigravity"
-    }
-    fn complete_native<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-    ) -> crate::inference::BackendFuture<'a, crate::inference::types::NativeOutput<Value>> {
-        crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
-    }
-    fn complete<'a>(
-        &'a self,
-        r: &'a StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + 'a>>
-    {
-        Box::pin(self.complete_request(r))
-    }
 }
 
 struct Generated<T> {
@@ -382,7 +342,9 @@ impl crate::inference::Backend for AntigravityTransport {
         &self.model
     }
     fn identity(&self) -> String {
-        StructuredClient::cache_identity(self).unwrap()
+        crate::inference::types::configuration_fingerprint(
+            &json!({"binary":self.binary,"cwd":self.root,"model":self.model,"effort":self.effort}),
+        )
     }
     fn policy(&self) -> crate::inference::SessionPolicy {
         let mut p = crate::inference::SessionPolicy::for_backend(BACKEND);
@@ -410,7 +372,7 @@ impl crate::inference::Backend for AntigravityTransport {
                 request,
                 context,
                 messages,
-                StructuredClient::cache_identity(self).as_deref(),
+                Some(&self.identity()),
                 &crate::inference::backends::cli::CallProfile {
                     backend: BACKEND,
                     display_name: "Antigravity",
@@ -778,7 +740,7 @@ impl AntigravityTransport {
                         state.reference_response =
                             Some(ModelContent::model_text(serde_json::to_string(value)?));
                     }
-                    let value: T = serde_json::from_value(value.clone())?;
+                    let value = T::deserialize(value)?;
                     tracing::info!(model = %self.model, conversation_id = %state.conversation_id,
                             process_id = worker.child.id(),
                             conversation_reused = resumed,

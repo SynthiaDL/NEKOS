@@ -18,6 +18,14 @@ lane 锁注册表仅保留弱引用；活跃调用和等待者共享同一把锁
 
 OpenAI Responses 的内容项在协议边界按 `type` 解码为 output_text、refusal 或未知变体；已知变体缺少对应载荷明确失败，未知内容类型继续忽略。
 
+## CLI 后端的共享实例
+
+Codex、Claude 与 Antigravity 的共享单位是完成装配的整个 backend。调用方用 `Arc<dyn Backend>` 共享同一配置及运行状态，再通过 `InferenceClient` 提供结构化调用；三个具体 CLI transport 不实现 `Clone` 或 `StructuredClient`。独立调用也显式构造 `InferenceClient::new(backend, None)`，需要持久会话时传入存储。克隆已有客户端保持其 Runtime 的生命周期身份；独立构造客户端则建立新的 Runtime 身份，不可用后者代替前者。
+
+Codex 直接拥有 `Rpc`，Claude 与 Antigravity 直接拥有 worker 池的 `Mutex`，Claude 直接拥有认证 `OnceCell`。这些字段没有独立于 backend 的拥有者，因此不再为 transport 值克隆增加一层 `Arc`。池内的 worker 槽、Codex 进程及 stdin、诊断缓冲区、工作目录与文件准备锁仍有各自的持有者，保留相应共享与同步。HTTP 连接池继续由 `reqwest::Client` 管理。
+
+配置指纹仍由后端按原有字段计算；CLI 的结构化入口统一经过通用 Runtime 的上下文投递、选项校验、会话和取消清理。Codex 不再保留无逻辑上下文时绕过 Runtime 的直接调用入口。并发握手、认证复用、共享句柄释放、会话复用和取消恢复分别由后端及 `backend_sessions` 离线测试验证。
+
 ## CLI 后端
 
 | 后端 | 实现 | NEKOS 的协议与隔离 |

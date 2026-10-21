@@ -60,10 +60,11 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
         appearances_through_turn: usize::try_from(turns).unwrap(),
         ..Default::default()
     });
+    let planning = cfg.planner.take().unwrap();
     WorldPlanningSession::new(
         state,
-        cfg.planner.clone().unwrap(),
-        Some((drama).check(&(cfg.planner.unwrap().characters)).unwrap()),
+        &planning,
+        Some((drama).check(&planning.characters).unwrap()),
         CommittedContext {
             session: Session {
                 id: "test".into(),
@@ -489,7 +490,7 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
     let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     p = WorldPlanningSession::new(
         world,
-        cfg.planner.clone().unwrap(),
+        cfg.planner.as_ref().unwrap(),
         cfg.drama_designer.clone(),
         p.context().clone(),
         String::new(),

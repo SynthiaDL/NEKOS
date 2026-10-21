@@ -7,7 +7,6 @@ use crate::inference::Backend;
 use crate::inference::InferenceClient;
 use crate::inference::types::CallOptions;
 use crate::inference::types::ConfiguredClient;
-use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
 use std::sync::Arc;
 
@@ -109,64 +108,54 @@ impl BackendSettings {
         }
     }
 }
-use crate::contracts::state::Unchecked;
-
-/// Client settings can be read after their backend configuration has been checked.
+/// Unvalidated client settings. Reading settings does not prove backend availability.
+/// Transport construction is available only through startup preparation or `prepare_client`.
 /// ```compile_fail
 /// use nekos::config::ClientConfig;
-/// fn read(raw: ClientConfig) { raw.model(); }
+/// fn build(raw: ClientConfig) { raw.build_structured(None); }
 /// ```
-/// ```compile_fail
-/// use nekos::config::{ClientChecked, ClientConfig};
-/// fn edit(mut checked: ClientConfig<ClientChecked>) { checked.model_mut(); }
-/// ```
-#[derive(Clone, accessory::Accessors)]
-#[access(get, bounds(State: ClientValidatedState))]
-pub struct ClientConfig<State = Unchecked> {
+#[derive(Clone, Debug, accessory::Accessors)]
+#[access(get)]
+pub struct ClientConfig {
     backend: BackendSettings,
     model: String,
-    #[access(skip)]
-    state: State,
 }
-mod sealed {
-    pub trait Validated {}
-}
-/// States whose client settings passed backend validation.
-pub trait ClientValidatedState: sealed::Validated {}
+
+/// An immutable client with a prepared transport and no backend configuration dependency.
+/// ```compile_fail
+/// use nekos::config::PreparedClient;
+/// fn edit(mut ready: PreparedClient) { ready.model_mut(); }
+/// ```
+/// ```compile_fail
+/// use nekos::config::PreparedClient;
+/// fn decode(source: &str) { let _: PreparedClient = serde_json::from_str(source).unwrap(); }
+/// ```
 #[derive(Clone)]
-pub struct ClientChecked {
-    backends: Arc<LlmBackendsConfig>,
+pub struct PreparedClient {
+    config: ClientConfig,
+    transport: Arc<dyn Backend>,
 }
-#[derive(Clone)]
-pub struct ClientReady {
-    backend: Arc<dyn Backend>,
-}
-impl sealed::Validated for ClientChecked {}
-impl sealed::Validated for ClientReady {}
-impl ClientValidatedState for ClientChecked {}
-impl ClientValidatedState for ClientReady {}
-impl<State> std::fmt::Debug for ClientConfig<State> {
+impl std::fmt::Debug for PreparedClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ClientConfig")
-            .field("backend", &self.backend)
-            .field("model", &self.model)
-            // Validation and prepared transport state may retain credentials.
+        f.debug_struct("PreparedClient")
+            .field("config", &self.config)
+            // The transport may retain credentials.
             .finish_non_exhaustive()
     }
 }
-impl<State: ClientValidatedState> ClientConfig<State> {
-    /// Discard validation before deliberately changing client settings.
-    pub fn into_unchecked(self) -> ClientConfig<Unchecked> {
-        ClientConfig::new(self.backend, self.model)
-    }
+
+/// Validate one explicit client binding and construct its transport in the same operation.
+pub fn prepare_client(
+    config: ClientConfig,
+    backends: &LlmBackendsConfig,
+) -> Result<PreparedClient> {
+    config.validate(backends)?;
+    config.prepare_validated(backends)
 }
-impl ClientConfig<Unchecked> {
+
+impl ClientConfig {
     pub fn new(backend: BackendSettings, model: String) -> Self {
-        Self {
-            backend,
-            model,
-            state: Unchecked,
-        }
+        Self { backend, model }
     }
     /// Recover unvalidated inputs for explicit inspection or reconstruction.
     pub fn into_parts(self) -> (BackendSettings, String) {
@@ -178,22 +167,7 @@ impl ClientConfig<Unchecked> {
     pub fn model_mut(&mut self) -> &mut String {
         &mut self.model
     }
-    pub fn check(self, backends: &LlmBackendsConfig) -> Result<ClientConfig<ClientChecked>> {
-        self.check_with(Arc::new(backends.clone()))
-    }
-    pub(super) fn check_with(
-        self,
-        backends: Arc<LlmBackendsConfig>,
-    ) -> Result<ClientConfig<ClientChecked>> {
-        self.validate(&backends)?;
-        Ok(ClientConfig {
-            backend: self.backend,
-            model: self.model,
-            state: ClientChecked { backends },
-        })
-    }
-
-    fn validate(&self, backends: &LlmBackendsConfig) -> Result<()> {
+    pub(super) fn validate(&self, backends: &LlmBackendsConfig) -> Result<()> {
         let require = |label: &str, value: &str| -> Result<()> {
             if value.trim().is_empty() {
                 Err(crate::config::Error::InvalidConfiguration(format!(
@@ -240,24 +214,22 @@ impl ClientConfig<Unchecked> {
         }
         Ok(())
     }
-}
-impl ClientConfig<ClientChecked> {
-    pub fn prepare(self) -> Result<ClientConfig<ClientReady>> {
-        let backend = self.build_backend()?;
-        Ok(ClientConfig {
-            backend: self.backend,
-            model: self.model,
-            state: ClientReady { backend },
+    // Startup calls this only after validating the entire immutable configuration.
+    // Independent callers must use prepare_client, which validates the binding first.
+    pub(super) fn prepare_validated(self, backends: &LlmBackendsConfig) -> Result<PreparedClient> {
+        let transport = self.build_backend(backends)?;
+        Ok(PreparedClient {
+            config: self,
+            transport,
         })
     }
-    fn build_backend(&self) -> Result<Arc<dyn Backend>> {
+    fn build_backend(&self, backends: &LlmBackendsConfig) -> Result<Arc<dyn Backend>> {
         use crate::inference::backends::{
             antigravity::AntigravityTransport,
             claude_code::ClaudeTransport,
             codex_app_server::CodexTransport,
             http::{GeminiClient, OpenAiClient, OpenRouterClient},
         };
-        let backends = &self.state.backends;
         Ok(match &self.backend {
             BackendSettings::ClaudeCode(options) => {
                 let config =
@@ -350,55 +322,109 @@ impl ClientConfig<ClientChecked> {
         })
     }
 }
-impl ClientConfig<ClientReady> {
-    fn call_options(&self) -> CallOptions {
-        self.backend.call_options()
+impl PreparedClient {
+    pub fn backend(&self) -> &BackendSettings {
+        self.config.backend()
     }
-    pub fn build_writer(&self, storage: &Storage) -> Result<WriterAdapter> {
-        Ok(WriterAdapter::new(InferenceClient::new(
-            self.state.backend.clone(),
-            Some(storage.clone()),
-        ))
-        .with_call_options(self.call_options()))
+    pub fn model(&self) -> &String {
+        self.config.model()
     }
-    pub fn build_review(&self, storage: &Storage) -> Result<ReviewAdapter> {
-        let format = if self.backend.kind() == BackendKind::Openai {
+    /// Discard the prepared transport before editing and preparing new settings.
+    pub fn into_config(self) -> ClientConfig {
+        self.config
+    }
+    /// Keep settings in their owner while transferring the prepared transport.
+    pub(super) fn into_binding(self) -> (ClientConfig, PreparedBinding) {
+        let options = self.config.backend.call_options();
+        let format = if self.config.backend.kind() == BackendKind::Openai {
             AuditFormat::Outcome
         } else {
             AuditFormat::Review
         };
-        Ok(ReviewAdapter::new(
-            InferenceClient::new(self.state.backend.clone(), Some(storage.clone())),
-            format,
+        (
+            self.config,
+            PreparedBinding {
+                transport: self.transport,
+                options,
+                format,
+            },
         )
-        .with_call_options(self.call_options()))
+    }
+    pub fn build_writer(self, storage: &Storage) -> Result<WriterAdapter> {
+        self.into_binding().1.build_writer(storage)
+    }
+    pub fn build_review(self, storage: &Storage) -> Result<ReviewAdapter> {
+        self.into_binding().1.build_review(storage)
     }
     pub fn build_voice(
-        &self,
+        self,
+        storage: &Storage,
+    ) -> Result<crate::components::voice::client::VoiceAdapter> {
+        self.into_binding().1.build_voice(storage)
+    }
+    pub fn build_balance(
+        self,
+        storage: &Storage,
+    ) -> Result<crate::components::balance::client::BalanceAdapter> {
+        self.into_binding().1.build_balance(storage)
+    }
+    pub fn build_structured(
+        self,
+        storage: Option<&Storage>,
+    ) -> Result<ConfiguredClient<InferenceClient>> {
+        self.into_binding().1.build_structured(storage)
+    }
+}
+/// A validated transport binding. Full settings remain in the startup configuration.
+/// Bindings can only be produced by successful transport preparation.
+pub struct PreparedBinding {
+    transport: Arc<dyn Backend>,
+    options: CallOptions,
+    format: AuditFormat,
+}
+impl PreparedBinding {
+    pub fn build_writer(self, storage: &Storage) -> Result<WriterAdapter> {
+        Ok(
+            WriterAdapter::new(InferenceClient::new(self.transport, Some(storage.clone())))
+                .with_call_options(self.options),
+        )
+    }
+    pub fn build_review(self, storage: &Storage) -> Result<ReviewAdapter> {
+        Ok(ReviewAdapter::new(
+            InferenceClient::new(self.transport, Some(storage.clone())),
+            self.format,
+        )
+        .with_call_options(self.options))
+    }
+    pub fn build_voice(
+        self,
         storage: &Storage,
     ) -> Result<crate::components::voice::client::VoiceAdapter> {
         Ok(crate::components::voice::client::VoiceAdapter::new(
-            InferenceClient::new(self.state.backend.clone(), Some(storage.clone())),
-            self.call_options(),
+            InferenceClient::new(self.transport, Some(storage.clone())),
+            self.options,
         ))
     }
     pub fn build_balance(
-        &self,
+        self,
         storage: &Storage,
     ) -> Result<crate::components::balance::client::BalanceAdapter> {
         Ok(crate::components::balance::client::BalanceAdapter::new(
-            InferenceClient::new(self.state.backend.clone(), Some(storage.clone())),
-            self.call_options(),
+            InferenceClient::new(self.transport, Some(storage.clone())),
+            self.options,
         ))
     }
-    pub fn build_structured(&self, storage: Option<&Storage>) -> Result<Arc<dyn StructuredClient>> {
-        let backend = self.state.backend.clone();
-        Ok(Arc::new(ConfiguredClient::new(
-            Arc::new(InferenceClient::new(backend, storage.cloned())),
-            self.call_options(),
-        )))
+    pub fn build_structured(
+        self,
+        storage: Option<&Storage>,
+    ) -> Result<ConfiguredClient<InferenceClient>> {
+        Ok(ConfiguredClient::new(
+            InferenceClient::new(self.transport, storage.cloned()),
+            self.options,
+        ))
     }
 }
+
 impl BackendKind {
     pub fn configuration_key(self) -> &'static str {
         match self {
@@ -471,9 +497,9 @@ impl ClientFile {
             max_output_tokens: std::num::NonZeroU32::new(r.max_output_tokens)
                 .map(std::num::NonZeroU32::get),
         };
-        let cli = || -> Result<CliSettings> {
+        let cli = |reasoning_effort| -> Result<CliSettings> {
             Ok(CliSettings {
-                reasoning_effort: r.reasoning_effort.clone(),
+                reasoning_effort,
                 thinking: match r.thinking {
                     Thinking::Backend => CliThinking::Backend,
                     Thinking::Enabled => CliThinking::Enabled,
@@ -482,9 +508,11 @@ impl ClientFile {
             })
         };
         let backend = match r.backend {
-            BackendKind::ClaudeCode => BackendSettings::ClaudeCode(cli()?),
-            BackendKind::Antigravity => BackendSettings::Antigravity(cli()?),
-            BackendKind::CodexAppServer => BackendSettings::CodexAppServer(cli()?),
+            BackendKind::ClaudeCode => BackendSettings::ClaudeCode(cli(r.reasoning_effort)?),
+            BackendKind::Antigravity => BackendSettings::Antigravity(cli(r.reasoning_effort)?),
+            BackendKind::CodexAppServer => {
+                BackendSettings::CodexAppServer(cli(r.reasoning_effort)?)
+            }
             BackendKind::Gemini => BackendSettings::Gemini(http),
             BackendKind::Openai => BackendSettings::Openai {
                 reasoning_effort: r.reasoning_effort,

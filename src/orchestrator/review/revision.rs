@@ -5,11 +5,11 @@ use super::{
     log_writer_completion,
 };
 use crate::components::error::Error as ComponentError;
-impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
+impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
     pub(super) async fn revise_and_verify(
         &self,
         scope: &ReviewTurn<'_>,
-        feedback: &mut ReviewFeedback,
+        mut feedback: ReviewFeedback,
         mut draft: Drafted,
         mut audit: Audited,
         trace: &mut AttemptTrace<'_>,
@@ -22,7 +22,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 )
                 .into());
             }
-            let mut state = RevisionState::new(requirements, draft.output.value.clone());
+            let mut state = RevisionState::new(requirements);
             let mut accepted = None;
             for round in 1..=max_revision_rounds {
                 let written = self
@@ -30,7 +30,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     .revise(
                         &scope.writing(&feedback.writer_world_input),
                         &super::RevisionInput {
-                            candidate: &state.candidate,
+                            candidate: state.candidate(&draft.output.value),
                             repair: &state.repair(),
                         },
                         &mut draft.session,
@@ -53,7 +53,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 let (verification, continuity) = self
                     .verify_revision(
                         scope,
-                        feedback,
+                        &feedback,
                         RevisionCheck {
                             original: &draft.output.value,
                             revised: &written.output.value,
@@ -64,22 +64,26 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     )
                     .await?;
                 match state.assess(
-                    written.output.value.clone(),
+                    written.output.value,
                     verification,
-                    &continuity,
-                    feedback,
+                    continuity,
+                    &mut feedback,
                 )? {
                     RevisionDecision::Accepted(value) => {
                         accepted = Some((value, written.response));
                         break;
                     }
-                    RevisionDecision::Rejected { source, review } => {
+                    RevisionDecision::Rejected {
+                        source,
+                        review,
+                        candidate,
+                    } => {
                         if round == max_revision_rounds {
                             return Err(ComponentError::InvalidModelOutput(format!(
                                 "{source} failed after {max_revision_rounds} revision rounds: {review}"
                             )).into());
                         }
-                        state.retry(written.output.value, review);
+                        state.retry(candidate, review);
                     }
                 }
             }
@@ -90,14 +94,16 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 draft.response,
             )
         };
-        let writer_model = draft.session.history_model.clone();
+        let writer_model = draft.session.history_model;
         let balance_labels = audit.candidate_labels.for_draft(&final_result);
+        let (plan, proposal_rejections) = feedback.into_parts();
         Ok(Reviewed {
             writer_model,
             draft: final_result,
             response,
             balance_labels,
-            proposal_rejections: feedback.new_rejections().to_vec(),
+            proposal_rejections,
+            plan,
         })
     }
 }

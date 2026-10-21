@@ -36,7 +36,7 @@ pub(super) fn planner_with_history(
     };
     WorldPlanningSession::new(
         WorldState::default(),
-        p.planner.unwrap(),
+        p.planner.as_ref().unwrap(),
         enabled.then(|| p.drama_designer.unwrap()),
         context,
         String::new(),
@@ -58,7 +58,7 @@ pub(super) fn edit_initial_state(
     });
     *planner = WorldPlanningSession::new(
         state,
-        prompts.planner.unwrap(),
+        prompts.planner.as_ref().unwrap(),
         prompts.drama_designer.filter(|d| *d.enabled()),
         planner.context().clone(),
         String::new(),

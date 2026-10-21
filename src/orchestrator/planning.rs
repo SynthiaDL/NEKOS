@@ -22,11 +22,10 @@ pub(super) struct PlanningPrompts<'a> {
         &'a crate::components::planning::DramaConfig<crate::components::planning::ConfigChecked>,
     >,
 }
-pub(super) struct PlanningPipeline<'a> {
+pub(super) struct PlanningPipeline<'a, P> {
     pub(super) storage: &'a Storage,
     pub(super) prompts: PlanningPrompts<'a>,
-    pub(super) clients:
-        &'a std::collections::BTreeMap<PlanningTask, std::sync::Arc<dyn StructuredClient>>,
+    pub(super) clients: &'a std::collections::BTreeMap<PlanningTask, P>,
 }
 struct RecognizedWorld {
     background:
@@ -36,18 +35,14 @@ struct RecognizedWorld {
     >,
     deferred: Option<crate::components::planning::recognition::CharacterizationTemplate>,
 }
-impl PlanningPipeline<'_> {
-    fn client(&self, task: &PlanningRequest) -> Result<&dyn StructuredClient> {
-        Ok(self
-            .clients
-            .get(&task.task)
-            .map(std::convert::AsRef::as_ref)
-            .ok_or_else(|| {
-                ConfigError::InvalidConfiguration(format!("missing client for {:?}", task.task))
-            })?)
+impl<P: StructuredClient> PlanningPipeline<'_, P> {
+    fn client(&self, task: &PlanningRequest) -> Result<&P> {
+        Ok(self.clients.get(&task.task).ok_or_else(|| {
+            ConfigError::InvalidConfiguration(format!("missing client for {:?}", task.task))
+        })?)
     }
 
-    fn call(&self, task: &PlanningRequest) -> Result<PlanningCallExecutor<'_>> {
+    fn call(&self, task: &PlanningRequest) -> Result<PlanningCallExecutor<'_, P>> {
         Ok(PlanningCallExecutor {
             client: self.client(task)?,
             storage: self.storage,
@@ -55,12 +50,12 @@ impl PlanningPipeline<'_> {
     }
     pub(super) async fn plan_world(
         &self,
-        context: &CommittedContext,
+        context: CommittedContext,
         input: &str,
         trace: &mut AttemptTrace<'_>,
-    ) -> Result<Option<PlannedWorld>> {
+    ) -> Result<(CommittedContext, Option<PlannedWorld>)> {
         let Some(prompt) = self.prompts.planner else {
-            return Ok(None);
+            return Ok((context, None));
         };
         let config = self.prompts.drama_designer;
         let root = self.storage.root_session_id(&context.session.id).await?;
@@ -74,19 +69,20 @@ impl PlanningPipeline<'_> {
                 )
             })
             .collect();
+        let seed_material = format!(
+            "{}:{}",
+            root,
+            context.session.last_turn_id.as_deref().unwrap_or("initial")
+        );
         let mut planner = WorldPlanningSession::new(
             crate::repository::Repository::new(self.storage)
                 .world_state(&context.session)
                 .await?,
-            prompt.clone(),
+            prompt,
             config.cloned(),
-            context.clone(),
+            context,
             input.into(),
-            format!(
-                "{}:{}",
-                root,
-                context.session.last_turn_id.as_deref().unwrap_or("initial")
-            ),
+            seed_material,
         )?;
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
@@ -95,7 +91,13 @@ impl PlanningPipeline<'_> {
             results,
             deferred,
         } = self
-            .recognize_world(&planner, &instructions, config.is_some(), context, trace)
+            .recognize_world(
+                &planner,
+                &instructions,
+                config.is_some(),
+                planner.context(),
+                trace,
+            )
             .await?;
         planner
             .prepare_recognitions(background, results)?
@@ -105,7 +107,9 @@ impl PlanningPipeline<'_> {
             .transpose()?
             .flatten()
         {
-            drawn.task.bind(context, &attempt_id, &request_id)?;
+            drawn
+                .task
+                .bind(planner.context(), &attempt_id, &request_id)?;
             let call = self.call(&drawn.task)?;
             let raw = call.start(&drawn.task).await?;
             let mut events = Vec::new();
@@ -114,7 +118,7 @@ impl PlanningPipeline<'_> {
             planner.apply_draw_characterizations(result?)?;
         }
         if let Some(config) = config {
-            self.design_creative(&mut planner, config, context, input, &root, trace)
+            self.design_creative(&mut planner, config, input, &root, trace)
                 .await?;
         }
         trace
@@ -126,7 +130,9 @@ impl PlanningPipeline<'_> {
                 ModelMetrics::default(),
             )
             .await?;
-        planner.into_plan().map(Some)
+        planner
+            .into_plan()
+            .map(|(context, plan)| (context, Some(plan)))
     }
     async fn recognize_world(
         &self,
@@ -148,7 +154,8 @@ impl PlanningPipeline<'_> {
         let deferred = tasks
             .iter()
             .position(|task| task.task == PlanningTask::Characterizations)
-            .map(|index| planner.characterization_template(tasks.remove(index)));
+            .map(|index| planner.characterization_template(tasks.remove(index)))
+            .transpose()?;
         if let Some(task) = planner.coupling_task()? {
             self.client(&task)?;
             tasks.push(task);
@@ -176,14 +183,14 @@ impl PlanningPipeline<'_> {
         let background = match background {
             Ok(value) => value,
             Err(error) => {
-                for (task, raw) in tasks.iter().zip(&raw) {
+                for (task, raw) in tasks.iter().zip(raw) {
                     if let Ok(raw) = raw {
                         self.record_events(
                             task,
                             vec![CallEvent::Output {
                                 label: format!("{}_unapplied", task.request.name),
                                 origin: raw.origin,
-                                output: raw.output.clone(),
+                                output: raw.output,
                             }],
                             trace,
                         )

@@ -46,9 +46,9 @@ fn main() -> Result<()> {
         })?;
     let drama = nekos::components::planning::config::file::load_drama_config(&args.config)?
         .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?;
-    let (p, bg, instructions) = prepare(fixture, planner, drama)?;
+    let (p, bg) = prepare(fixture, &planner, drama)?;
     let request = p
-        .recognition_tasks(&instructions)?
+        .recognition_tasks(&planner.instructions)?
         .into_iter()
         .find(|r| r.task == PlanningTask::Persona)
         .ok_or_else(|| ComponentError::InvalidModelOutput("persona task is unavailable".into()))?
@@ -67,15 +67,15 @@ fn main() -> Result<()> {
         serde_json::to_string_pretty(&request.schema)?,
     )?;
     if let Some(path) = args.result {
-        let result: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-        let value = &result["value"];
-        let checked = request.check_output(value.clone())?;
+        let mut result: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        let value = result["value"].take();
+        let checked = request.check_output(value)?;
         let semantic = checked
             .decode_with(|value| RecognitionResult::decode(PlanningTask::Persona, value))
             .and_then(|result| {
                 p.check_recognition(
                     nekos::components::planning::Recognition::new(result),
-                    &p.check_background(nekos::components::planning::Background::new(bg.clone()))?,
+                    &p.check_background(nekos::components::planning::Background::new(bg))?,
                 )
             });
         std::fs::write(
@@ -92,14 +92,13 @@ use serde_json::Value;
 
 fn prepare(
     fixture: Fixture,
-    planner: PlanningConfig,
+    planner: &PlanningConfig,
     drama: nekos::components::planning::drama::DramaConfig<
         nekos::components::planning::drama::ConfigChecked,
     >,
 ) -> Result<(
     WorldPlanningSession,
     nekos::components::planning::background::BackgroundUpdate,
-    nekos::components::planning::config::PlanningInstructions,
 )> {
     let chars = &planner.characters;
     let time = "2026-01-01T15:00:00Z";
@@ -142,7 +141,7 @@ fn prepare(
         .collect();
     let p = WorldPlanningSession::new(
         state,
-        planner.clone(),
+        planner,
         Some(drama),
         CommittedContext {
             session: Session {
@@ -161,5 +160,5 @@ fn prepare(
         "（继续旁观，没有插话。）".into(),
         "probe".into(),
     )?;
-    Ok((p, bg, planner.instructions))
+    Ok((p, bg))
 }

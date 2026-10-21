@@ -31,7 +31,7 @@ impl DramaState {
         &self,
         config: &DramaConfig<ConfigChecked>,
         batches: &[AppearanceBatch],
-        committed: &[(usize, String)],
+        committed: &[(usize, &str)],
         player: &str,
     ) -> Result<()> {
         let pending: Vec<_> = committed
@@ -66,18 +66,39 @@ impl DramaState {
         &mut self,
         config: &DramaConfig<ConfigChecked>,
         batches: &[AppearanceBatch],
-        committed: &[(usize, String)],
+        committed: &[(usize, &str)],
         player: &str,
     ) -> Result<()> {
         self.validate_appearances(config, batches, committed, player)?;
-        let d = &config.intervention().diversity;
         self.appearances.extend_from_slice(batches);
         if let Some(b) = batches.last() {
             self.appearances_through_turn = b.turn;
         }
-        let excess = self.appearances.len().saturating_sub(d.appearance_window);
+        let excess = self
+            .appearances
+            .len()
+            .saturating_sub(config.intervention().diversity.appearance_window);
         self.appearances.drain(..excess);
         Ok(())
+    }
+    pub(crate) fn prepare_appearances(
+        &self,
+        config: &DramaConfig<ConfigChecked>,
+        batches: &[AppearanceBatch],
+        committed: &[(usize, &str)],
+        player: &str,
+    ) -> Result<(Vec<AppearanceBatch>, usize)> {
+        self.validate_appearances(config, batches, committed, player)?;
+        let mut appearances = self.appearances.clone();
+        appearances.extend_from_slice(batches);
+        let through = batches
+            .last()
+            .map_or(self.appearances_through_turn, |b| b.turn);
+        let excess = appearances
+            .len()
+            .saturating_sub(config.intervention().diversity.appearance_window);
+        appearances.drain(..excess);
+        Ok((appearances, through))
     }
 }
 

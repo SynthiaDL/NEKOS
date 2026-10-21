@@ -418,14 +418,15 @@ pub struct Suppression {
 
 impl Config {
     /// `history` is oldest first, one entry per labeled committed turn of the horizon.
-    pub fn suppress(
+    pub fn suppress<'a>(
         &self,
-        history: &[Vec<Label>],
+        history: &[impl AsRef<[Label]>],
         candidate: &[Label],
-        speeches: &[Speech],
+        speeches: impl IntoIterator<Item = &'a Speech>,
         boundary: &str,
     ) -> Vec<Suppression> {
-        let blocks: Vec<&Label> = history.iter().flatten().collect();
+        let blocks: Vec<&Label> = history.iter().flat_map(AsRef::as_ref).collect();
+        let speeches: Vec<_> = speeches.into_iter().collect();
         let total: Vec<&Label> =
             blocks[blocks.len().saturating_sub(self.total_speech_window)..].to_vec();
         let actors: BTreeSet<&str> = candidate.iter().map(|l| l.speaker.as_str()).collect();
@@ -500,7 +501,7 @@ impl Config {
             let evidence: Vec<_> = rows
                 .iter()
                 .filter(|d| d.requires_revision)
-                .flat_map(|d| d.evidence.iter().cloned())
+                .flat_map(|d| d.evidence.iter().map(String::as_str))
                 .collect();
             if !evidence.is_empty() {
                 text.push_str(category.repair.trim());
@@ -694,7 +695,7 @@ mod tests {
         // Character violations are revised on every occurrence, for their speaker only.
         let speeches = c.catalog.speeches("香草：昨天巧克力吃了两份蛋糕。", "嘉祥");
         let expose = [label(0, "香草", &["vanilla_chocola_expose"], &[])];
-        let d = c.suppress(&[], &expose, &speeches, "b");
+        let d = c.suppress(&[] as &[Vec<Label>], &expose, &speeches, "b");
         assert_eq!(d.len(), 1);
         assert!(d[0].requires_revision && d[0].probability == 1.0);
         assert!(c.repair(&d).unwrap().contains("香草揭巧克力的短"));

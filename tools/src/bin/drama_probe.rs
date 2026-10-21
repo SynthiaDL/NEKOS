@@ -3,6 +3,7 @@ use clap::{Parser, ValueEnum};
 use nekos::Result;
 use nekos::config::Error as ConfigError;
 use nekos::inference::Error as InferenceError;
+use nekos::inference::types::StructuredClient;
 use std::path::PathBuf;
 #[derive(Clone, Copy, ValueEnum)]
 enum Backend {
@@ -65,39 +66,36 @@ async fn main() -> Result<()> {
                 nekos::components::planning::PlanningTask::Payoff
             }
         };
-        let client_config = runtime
-            .planning()
-            .get(&task)
-            .ok_or_else(|| {
-                ConfigError::InvalidConfiguration(
-                    "missing selected creative function configuration".into(),
-                )
-            })?
-            .clone();
-        let (settings, configured_model) = client_config.clone().into_parts();
+        let client_config = runtime.planning().get(&task).ok_or_else(|| {
+            ConfigError::InvalidConfiguration(
+                "missing selected creative function configuration".into(),
+            )
+        })?;
+        let settings = client_config.backend();
+        let configured_model = client_config.model();
         let backend = match args.backend {
             Some(Backend::Antigravity) => nekos::config::BackendKind::Antigravity,
             Some(Backend::Gemini) => nekos::config::BackendKind::Gemini,
             None => settings.kind(),
         };
-        let model = args.model.unwrap_or(configured_model);
+        let model = args.model.unwrap_or_else(|| configured_model.clone());
         let effort = args
             .effort
             .unwrap_or_else(|| settings.reasoning_effort().unwrap_or("none").to_owned());
         let client_config =
-            nekos_tools::reconfigure_client(&client_config, backend, &model, &effort)?;
-        let client = client_config
-            .clone()
-            .check(runtime.llm_backends())?
-            .prepare()?
+            nekos_tools::reconfigure_client(client_config, backend, &model, &effort)?;
+        let client = nekos::config::prepare_client(client_config, runtime.llm_backends())?
             .build_structured(None)?;
+        let schema = request.schema.clone();
+        let request_name = request.name.clone();
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(phase.settings(config.event_designer()).timeout_seconds),
-            client.complete(&request),
+            client.complete(request),
         )
         .await
         .map_err(|_| InferenceError::RequestTimeout("isolated drama probe".into()))??;
-        let checked = request.check_output(result.value.clone())?;
+        let checked = nekos::inference::types::SchemaValue::new(result.value.clone())
+            .check(&schema, &request_name)?;
         artifact["validation"] = match nekos_tools::designer::validate_designer_output(
             &input,
             phase.settings(config.event_designer()).candidate_count,

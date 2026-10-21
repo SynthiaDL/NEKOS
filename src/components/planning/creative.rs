@@ -15,7 +15,6 @@ use crate::components::prompt::render_player_character;
 use crate::inference::types::CallOptions;
 use crate::inference::types::StructuredRequest;
 use crate::inference::types::{SchemaChecked, SchemaValue};
-use crate::storage::Error as StorageError;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -127,7 +126,6 @@ pub(crate) struct CreativePlanning<'a> {
     foreground: Vec<String>,
     visible_changes: Option<Vec<crate::components::planning::background::Perceptible>>,
     through_time: Option<String>,
-    committed: Vec<(usize, String)>,
     turn: usize,
     attempt: &'a str,
     request_id: &'a str,
@@ -156,11 +154,13 @@ impl OpeningSelection {
         }
     }
 }
-impl<'a> CreativePlanning<'a> {
+pub(crate) struct CreativeUpdate(DramaState);
+impl CreativeUpdate {
     pub(super) fn into_state(self) -> DramaState {
-        self.state
+        self.0
     }
-
+}
+impl<'a> CreativePlanning<'a> {
     pub(crate) fn new(
         planner: &WorldPlanningSession,
         config: &'a DramaConfig<ConfigChecked>,
@@ -180,20 +180,6 @@ impl<'a> CreativePlanning<'a> {
             return Ok(None);
         }
         let turn = context.transcript.len() + 1;
-        let committed = context
-            .transcript
-            .iter()
-            .map(|t| {
-                Ok((
-                    usize::try_from(t.turn.turn_sequence).map_err(|_| {
-                        StorageError::InvalidStoredDocument(
-                            "turn sequence exceeds platform index range".into(),
-                        )
-                    })?,
-                    t.narrative.clone(),
-                ))
-            })
-            .collect::<Result<_>>()?;
         let mut foreground = planner.state().background.foreground.clone();
         foreground.retain(|a| !state.topology.omitted().contains(a));
         foreground.push(context.session.player_character.clone());
@@ -263,7 +249,6 @@ impl<'a> CreativePlanning<'a> {
             foreground: settled_foreground,
             visible_changes: planner.visible_changes().map(<[_]>::to_vec),
             through_time: planner.state().through_time.clone(),
-            committed,
             turn,
             attempt,
             request_id,
@@ -400,7 +385,21 @@ impl<'a> CreativePlanning<'a> {
         let mut next = self.state.creative.clone();
         next.accept_hooks(
             &value,
-            &self.committed,
+            &self
+                .context
+                .transcript
+                .iter()
+                .map(|t| {
+                    Ok((
+                        usize::try_from(t.turn.turn_sequence).map_err(|_| {
+                            crate::storage::Error::InvalidStoredDocument(
+                                "turn sequence exceeds platform index range".into(),
+                            )
+                        })?,
+                        t.narrative.as_str(),
+                    ))
+                })
+                .collect::<std::result::Result<Vec<_>, crate::storage::Error>>()?,
             self.config.event_designer().setups.candidate_count,
             &self.seed,
             self.turn,
@@ -418,7 +417,7 @@ impl<'a> CreativePlanning<'a> {
         plan: &OpeningPlan,
         raw: SchemaValue<SchemaChecked>,
     ) -> Result<OpeningSelection> {
-        let result: Openings = raw.decode()?;
+        let mut result: Openings = raw.decode()?;
         let constraints = plan.constraints();
         let phase = match plan.kind() {
             OpeningKind::Opening => super::designer::OpeningMode::Opening,
@@ -430,10 +429,7 @@ impl<'a> CreativePlanning<'a> {
             &constraints,
             self.settings(plan.kind().task()).candidate_count,
         )?;
-        let valid: Vec<_> = indices
-            .into_iter()
-            .map(|i| (i, &result.candidates[i]))
-            .collect();
+        let valid = indices;
         let phase = plan.kind().phase();
         let (trace, outcome) = if valid.is_empty() {
             (
@@ -444,20 +440,16 @@ impl<'a> CreativePlanning<'a> {
             let (index, point) =
                 crate::components::planning::drama::pick(&self.seed, phase, &vec![1; valid.len()]);
             (
-                json!({"phase":phase,"valid_indices":valid.iter().map(|(i,_)| i).collect::<Vec<_>>(),"point":point,"selected_index":valid[index].0}),
+                json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":valid[index]}),
                 OpeningOutcome::Selected(Box::new(SelectedOpening {
                     plan: plan.clone(),
-                    opening: valid[index].1.clone(),
+                    opening: result.candidates.swap_remove(valid[index]),
                 })),
             )
         };
         Ok(OpeningSelection { trace, outcome })
     }
-    pub(crate) fn finish(
-        mut self,
-        planner: &mut WorldPlanningSession,
-        selection: Option<OpeningSelection>,
-    ) {
+    pub(crate) fn finish(mut self, selection: Option<OpeningSelection>) -> CreativeUpdate {
         if let Some(selection) = selection {
             self.state.creative.opening_trace = Some(selection.trace);
             match selection.outcome {
@@ -480,7 +472,7 @@ impl<'a> CreativePlanning<'a> {
                 OpeningOutcome::Empty(OpeningKind::Payoff) => {}
             }
         }
-        planner.apply_creative_state(self);
+        CreativeUpdate(self.state)
     }
 }
 impl OpeningPlan {
@@ -623,7 +615,6 @@ mod tests {
             foreground: vec![],
             visible_changes: None,
             through_time: None,
-            committed: vec![(1, "final".into())],
             turn: 2,
             attempt: "attempt",
             request_id: "request",
@@ -733,7 +724,7 @@ mod tests {
         state.creative.opening_trace = Some(json!({"diagnostic_only":"also changed"}));
         let mut left = WorldPlanningSession::new(
             world,
-            planning.clone(),
+            planning,
             Some(first.clone()),
             context.clone(),
             "continue".into(),
@@ -742,7 +733,7 @@ mod tests {
         .unwrap();
         let mut right = WorldPlanningSession::new(
             changed,
-            planning.clone(),
+            planning,
             Some(second.clone()),
             context.clone(),
             "continue".into(),
@@ -786,8 +777,8 @@ mod tests {
         let raw = json!({"candidates":candidates});
         let selected_a = a.choose(ap, checked::<Openings>(raw.clone())).unwrap();
         let selected_b = b.choose(bp, checked::<Openings>(raw)).unwrap();
-        a.finish(&mut left, Some(selected_a));
-        b.finish(&mut right, Some(selected_b));
+        left.apply_creative_state(a.finish(Some(selected_a)));
+        right.apply_creative_state(b.finish(Some(selected_b)));
         assert_eq!(
             left.state()
                 .drama

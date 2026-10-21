@@ -85,12 +85,10 @@ async fn main() -> Result<()> {
         "provider": provider,
         "max_output_tokens": args.max_output_tokens,
     }))?;
-    let client = config
-        .clone()
-        .check(runtime.llm_backends())?
-        .prepare()?
-        .build_structured(None)?;
-    let result = request.decode::<serde_json::Value, _>(client.complete(&request).await?)?;
+    let client =
+        nekos::config::prepare_client(config, runtime.llm_backends())?.build_structured(None)?;
+    let result =
+        nekos::inference::types::execute_typed::<serde_json::Value>(&client, request).await?;
     let artifact = serde_json::json!({"value":result.value,"usage":result.usage,"metrics":{"duration_ms":result.metrics.duration_ms,"request_attempts":result.metrics.request_attempts,"retry_wait_ms":result.metrics.retry_wait_ms}});
     std::fs::write(args.output, serde_json::to_string_pretty(&artifact)?)?;
     Ok(())

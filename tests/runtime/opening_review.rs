@@ -28,14 +28,14 @@ impl nekos::inference::types::StructuredClient for OpeningReviewer {
     fn cache_identity(&self) -> Option<String> {
         Some(format!("opening-review-{}-{}", self.revise, self.fail))
     }
-    fn complete<'a>(
-        &'a self,
-        r: &'a nekos::inference::types::StructuredRequest,
+    fn complete(
+        &self,
+        r: nekos::inference::types::StructuredRequest,
     ) -> std::pin::Pin<
         Box<
             dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
                 + Send
-                + 'a,
+                + '_,
         >,
     > {
         Box::pin(async move {
@@ -86,14 +86,14 @@ impl nekos::inference::types::StructuredClient for OpeningReviser {
     fn cache_identity(&self) -> Option<String> {
         Some(format!("opening-revision-{}", self.invalid_cast))
     }
-    fn complete<'a>(
-        &'a self,
-        r: &'a nekos::inference::types::StructuredRequest,
+    fn complete(
+        &self,
+        r: nekos::inference::types::StructuredRequest,
     ) -> std::pin::Pin<
         Box<
             dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
                 + Send
-                + 'a,
+                + '_,
         >,
     > {
         Box::pin(async move {

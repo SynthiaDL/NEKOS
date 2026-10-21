@@ -49,8 +49,8 @@ pub struct Profile {
     pub relation: Relation,
     pub target: Target,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(try_from = "RealizationWire", into = "RealizationWire")]
+#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "RealizationWire")]
 #[schemars(with = "RealizationWire")]
 pub struct Realization {
     pub scale: Scale,
@@ -139,17 +139,7 @@ impl TryFrom<RealizationWire> for Realization {
         })
     }
 }
-impl From<Realization> for RealizationWire {
-    fn from(r: Realization) -> Self {
-        Self {
-            scale: r.scale,
-            required: r.required(),
-            relation: r.relation(),
-            counterpart: r.counterpart().cloned(),
-            player_dependent: r.player_dependent(),
-        }
-    }
-}
+
 pub fn default_profiles() -> Vec<Profile> {
     Scale::VARIANTS
         .iter()
@@ -165,44 +155,44 @@ pub fn default_profiles() -> Vec<Profile> {
         .collect()
 }
 impl Profile {
-    pub(crate) fn targets(
+    pub(crate) fn targets<'a>(
         &self,
         actor: &str,
-        eligible: &[Eligibility],
-        player: &str,
-    ) -> Vec<String> {
+        eligible: &'a [Eligibility],
+        player: &'a str,
+    ) -> Vec<&'a str> {
         match &self.target {
-            Target::Player => vec![player.into()],
+            Target::Player => vec![player],
             Target::SceneParticipant => {
                 let mut targets: Vec<_> = eligible
                     .iter()
                     .filter(|e| e.approachable() && e.actor != actor && e.actor != player)
-                    .map(|e| e.actor.clone())
+                    .map(|e| e.actor.as_str())
                     .collect();
                 if !player.is_empty() && player != actor {
-                    targets.push(player.into());
+                    targets.push(player);
                 }
                 targets
             }
             Target::SceneNpc => eligible
                 .iter()
                 .filter(|e| e.approachable() && e.actor != actor)
-                .map(|e| e.actor.clone())
+                .map(|e| e.actor.as_str())
                 .collect(),
             Target::Specific(name) => eligible
                 .iter()
                 .filter(|e| e.approachable() && &e.actor == name && e.actor != actor)
-                .map(|e| e.actor.clone())
+                .map(|e| e.actor.as_str())
                 .collect(),
         }
     }
 }
-pub fn legal_profiles(
-    f: &Facet,
+pub fn legal_profiles<'a>(
+    f: &'a Facet,
     actor: &str,
     eligible: &[Eligibility],
     player: &str,
-) -> Vec<Profile> {
+) -> Vec<&'a Profile> {
     f.profiles
         .iter()
         .filter(|p| {
@@ -210,7 +200,6 @@ pub fn legal_profiles(
                 || p.scale == Scale::MultiBeat)
                 && (!p.required || !p.targets(actor, eligible, player).is_empty())
         })
-        .cloned()
         .collect()
 }
 
@@ -309,7 +298,7 @@ pub fn sample_weighted(
             .collect::<Vec<_>>(),
     );
     let p = options[index];
-    let mut targets: Vec<Option<String>> = p
+    let mut targets: Vec<Option<&str>> = p
         .targets(actor, eligible, player)
         .into_iter()
         .map(Some)
@@ -329,14 +318,14 @@ pub fn sample_weighted(
             busy,
         ),
     );
-    let counterpart = targets[index].clone();
+    let counterpart = targets[index];
     let relationship = match counterpart {
         None => Relationship::Solo,
         Some(name) => {
             let counterpart = if name == player {
-                Counterpart::Player(name)
+                Counterpart::Player(name.to_owned())
             } else {
-                Counterpart::Npc(name)
+                Counterpart::Npc(name.to_owned())
             };
             if p.required {
                 Relationship::Required {
@@ -354,5 +343,21 @@ pub fn sample_weighted(
     Realization {
         scale,
         relationship,
+    }
+}
+
+impl Serialize for Realization {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("RealizationWire", 5)?;
+        state.serialize_field("scale", &self.scale)?;
+        state.serialize_field("required", &self.required())?;
+        state.serialize_field("relation", &self.relation())?;
+        state.serialize_field("counterpart", &self.counterpart())?;
+        state.serialize_field("player_dependent", &self.player_dependent())?;
+        state.end()
     }
 }

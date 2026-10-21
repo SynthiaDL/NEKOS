@@ -122,7 +122,7 @@ async fn run_new_component(
     inference: &dyn StructuredClient,
     boundary: &Boundary,
 ) -> Result<CommitReceipt> {
-    let result = execute_typed::<NewAuditResult>(inference, &request()).await?;
+    let result = execute_typed::<NewAuditResult>(inference, request()).await?;
     assert_eq!(result.usage.input_tokens, 12);
     assert_eq!(
         result.context.unwrap().parts[0]["thoughtSignature"],
@@ -148,10 +148,7 @@ async fn arbitrary_component_schema_and_receipt_use_the_same_inference_and_commi
         .unwrap();
     let boundary = store.boundary(&session.id).await.unwrap();
     let inference = nekos::inference::types::ConfiguredClient::new(
-        Arc::new(InferenceClient::new(
-            Arc::new(ProbeBackend),
-            Some(store.clone()),
-        )),
+        InferenceClient::new(Arc::new(ProbeBackend), Some(store.clone())),
         CallOptions {
             reasoning_effort: Some("high".into()),
             ..CallOptions::default()
@@ -365,7 +362,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
             ModelContent::model_text("previous answer"),
         ];
         request.logical_context = Some(context);
-        let output = execute_typed::<Greeting>(&client, &request).await.unwrap();
+        let output = execute_typed::<Greeting>(&client, request).await.unwrap();
         assert_eq!(output.value.greeting, "hello");
         let receipt = output
             .context
