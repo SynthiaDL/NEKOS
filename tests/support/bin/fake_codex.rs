@@ -3,7 +3,24 @@ use std::io::{self, BufRead, Write};
 
 use serde_json::{Value, json};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test peer dispatches the complete RPC protocol in one loop"
+)]
 fn main() {
+    let invoked = std::path::PathBuf::from(std::env::args_os().next().unwrap());
+    let control_path = invoked.with_extension("json");
+    let control: Value = std::fs::read_to_string(&control_path)
+        .ok()
+        .map_or(Value::Null, |text| serde_json::from_str(&text).unwrap());
+    if !control.is_null() {
+        std::fs::write(
+            invoked.with_extension("pid"),
+            std::process::id().to_string(),
+        )
+        .unwrap();
+    }
+    let mut initialized = false;
     let mut next_thread = 0_u64;
     let mut next_turn = 0_u64;
     let mut injected = false;
@@ -18,8 +35,46 @@ fn main() {
         };
         let id = message.get("id").cloned();
         let params = message.get("params").cloned().unwrap_or(Value::Null);
+        if method != "initialize" && method != "initialized" && !initialized {
+            emit(
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"request before initialized"}}),
+            );
+            continue;
+        }
         let result = match method {
-            "initialize" => json!({"serverInfo":{"name":"fake","version":"1"}}),
+            "initialize" => {
+                let first = !control.is_null()
+                    && std::fs::OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(invoked.with_extension("initialized-once"))
+                        .is_ok();
+                if first {
+                    if control["hang_first"] == true {
+                        continue;
+                    }
+                    if control["fail_first"] == true {
+                        emit(
+                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"injected initialization failure"}}),
+                        );
+                        continue;
+                    }
+                }
+                if let Some(delay) = control["delay_ms"].as_u64() {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(delay));
+                        emit(
+                            json!({"jsonrpc":"2.0","id":id,"result":{"serverInfo":{"name":"fake","version":"1"}}}),
+                        );
+                    });
+                    continue;
+                }
+                json!({"serverInfo":{"name":"fake","version":"1"}})
+            }
+            "initialized" => {
+                initialized = true;
+                continue;
+            }
             "thread/start" => {
                 assert_zero_tool_thread(&params);
                 last_thread = params.clone();

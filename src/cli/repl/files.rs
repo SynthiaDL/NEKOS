@@ -1,4 +1,5 @@
 //! Local scene discovery and export file effects.
+use anyhow::Context as _;
 use nekos::{Result, domain::scene::SceneFile, repository::Repository};
 use std::{
     io::Write,
@@ -12,39 +13,140 @@ pub(super) async fn export_session(
 ) -> Result<usize> {
     let transcript = Repository::new(storage).transcript(session_id).await?;
     let markdown = super::output::export_markdown(session_id, &transcript)?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    file.write_all(&markdown)?;
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .with_context(|| format!("creating export {}", path.display()))?;
+        file.write_all(&markdown)
+            .with_context(|| format!("writing export {}", path.display()))?;
+        Ok(())
+    })
+    .await??;
     Ok(transcript.len())
 }
 
-pub(super) fn scene_files(directory: &Path) -> Result<Vec<PathBuf>> {
-    if !directory.exists() {
-        return Ok(Vec::new());
-    }
-    let mut paths = std::fs::read_dir(directory)?
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "toml")
-        })
-        .collect::<Vec<_>>();
-    paths.sort();
-    Ok(paths)
+pub(super) struct SceneWarning {
+    pub path: PathBuf,
+    pub error: anyhow::Error,
+}
+pub(super) struct SceneScan {
+    pub files: Vec<(PathBuf, SceneFile)>,
+    pub warnings: Vec<SceneWarning>,
 }
 
-pub(super) fn find_scene_file(
+pub(super) async fn scan_scenes(directory: &Path) -> Result<SceneScan> {
+    let directory = directory.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let entries = std::fs::read_dir(&directory)
+            .with_context(|| format!("reading scene directory {}", directory.display()))?;
+        Ok(scan_paths(
+            &directory,
+            entries.map(|entry| entry.map(|entry| entry.path())),
+        ))
+    })
+    .await?
+}
+
+fn scan_paths(
     directory: &Path,
-    scene_id: &str,
-) -> Result<Option<(PathBuf, SceneFile)>> {
-    for path in scene_files(directory)? {
-        if let Ok(scene) = SceneFile::load(&path)
-            && scene.id == scene_id
-        {
-            return Ok(Some((path, scene)));
+    entries: impl Iterator<Item = std::io::Result<PathBuf>>,
+) -> SceneScan {
+    let mut scan = SceneScan {
+        files: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(path)
+                if path
+                    .extension()
+                    .is_some_and(|extension| extension == "toml") =>
+            {
+                paths.push(path);
+            }
+            Ok(_) => {}
+            Err(error) => scan.warnings.push(SceneWarning {
+                path: directory.into(),
+                error: error.into(),
+            }),
         }
     }
-    Ok(None)
+    paths.sort();
+    // Scan every file, including files after a requested ID, so unrelated invalid
+    // files remain visible without preventing a valid scene from being selected.
+    for path in paths {
+        match SceneFile::load(&path) {
+            Ok(scene) => scan.files.push((path, scene)),
+            Err(error) => scan.warnings.push(SceneWarning {
+                path,
+                error: error.into(),
+            }),
+        }
+    }
+    scan
+}
+
+pub(super) async fn load_scene(path: PathBuf) -> Result<SceneFile> {
+    tokio::task::spawn_blocking(move || {
+        SceneFile::load(&path).with_context(|| format!("loading scene {}", path.display()))
+    })
+    .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn invalid_files_are_reported_without_hiding_valid_scenes() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundled = scan_scenes(Path::new("scenes")).await.unwrap();
+        let (source, expected) = &bundled.files[0];
+        std::fs::copy(source, directory.path().join("a-valid.toml")).unwrap();
+        std::fs::write(directory.path().join("z-broken.toml"), "invalid = [").unwrap();
+        std::fs::write(directory.path().join("ignored.txt"), "not a scene").unwrap();
+        let scan = scan_scenes(directory.path()).await.unwrap();
+        assert_eq!(scan.files.len(), 1);
+        assert_eq!(&scan.files[0].1, expected);
+        assert_eq!(scan.warnings.len(), 1);
+        assert_eq!(
+            scan.warnings[0].path,
+            directory.path().join("z-broken.toml")
+        );
+        let error = scan_scenes(&directory.path().join("a-valid.toml"))
+            .await
+            .err()
+            .unwrap();
+        assert!(format!("{error:#}").contains("a-valid.toml"));
+    }
+
+    #[test]
+    fn failed_directory_entries_are_reported_and_scanning_continues() {
+        let source = std::fs::read_dir("scenes")
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "toml")
+            })
+            .unwrap();
+        let scan = scan_paths(
+            Path::new("scenes"),
+            [
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "unreadable entry",
+                )),
+                Ok(source),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(scan.files.len(), 1);
+        assert_eq!(scan.warnings.len(), 1);
+        assert!(format!("{:#}", scan.warnings[0].error).contains("unreadable entry"));
+    }
 }

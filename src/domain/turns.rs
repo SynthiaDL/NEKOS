@@ -14,7 +14,7 @@ pub struct TranscriptTurn {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ContextDraft {
+pub struct CommittedContext {
     pub session: Session,
     pub current_time: String,
     pub scene_context: String,

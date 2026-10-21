@@ -5,10 +5,97 @@ use crate::inference::{
     types::{CallOptions, ModelContent},
 };
 use serde_json::Value;
-use std::{collections::HashMap, fmt::Write as _, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock, Weak},
+};
 use tokio::{io::AsyncWriteExt, process::ChildStdin, sync::Mutex};
 
 pub(crate) type Workers<W> = Arc<Mutex<HashMap<PathBuf, Arc<Mutex<Option<W>>>>>>;
+
+type Directories = HashMap<PathBuf, (uuid::Uuid, Weak<WorkingDirectory>)>;
+fn directories() -> &'static Mutex<Directories> {
+    static DIRECTORIES: OnceLock<Mutex<Directories>> = OnceLock::new();
+    DIRECTORIES.get_or_init(Mutex::default)
+}
+
+/// A directory can be shared by transports resuming the same native conversation.
+/// The registry coordinates acquisition with deferred cleanup; it owns no leases.
+pub(crate) struct WorkingDirectory {
+    path: PathBuf,
+    id: uuid::Uuid,
+    preparation: Arc<Mutex<()>>,
+}
+impl WorkingDirectory {
+    pub(crate) async fn acquire(path: &Path) -> Arc<Self> {
+        let mut entries = directories().lock().await;
+        if let Some(directory) = entries.get(path).and_then(|(_, owner)| owner.upgrade()) {
+            return directory;
+        }
+        let directory = Arc::new(Self {
+            path: path.into(),
+            id: uuid::Uuid::now_v7(),
+            preparation: Arc::new(Mutex::new(())),
+        });
+        entries.insert(path.into(), (directory.id, Arc::downgrade(&directory)));
+        directory
+    }
+}
+impl Drop for WorkingDirectory {
+    fn drop(&mut self) {
+        let path = self.path.clone();
+        let id = self.id;
+        cleanup(move || {
+            let mut entries = directories().blocking_lock();
+            // A new owner may have acquired this path while this job was queued.
+            if entries.get(&path).is_some_and(|(owner, _)| *owner == id) {
+                if let Err(error) = std::fs::remove_dir_all(&path)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    tracing::warn!(%error, path=%path.display(), "CLI directory cleanup failed");
+                }
+                entries.remove(&path);
+            }
+        });
+    }
+}
+
+fn cleanup(operation: impl FnOnce() + Send + 'static) {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn_blocking(operation);
+    } else {
+        operation();
+    }
+}
+
+/// Retain the lease inside the blocking job so cancellation cannot delete a
+/// directory while file preparation is still writing to it.
+pub(crate) async fn prepare_files<T: Send + 'static>(
+    directory: Arc<WorkingDirectory>,
+    operation: impl FnOnce(&Path) -> std::io::Result<T> + Send + 'static,
+) -> Result<T> {
+    // Acquire before submitting the job, then retain the guard in that job.
+    // Cancellation cannot let a newer preparation overtake an older write.
+    let preparation = directory.preparation.clone().lock_owned().await;
+    Ok(tokio::task::spawn_blocking(move || {
+        let _preparation = preparation;
+        operation(&directory.path)
+    })
+    .await??)
+}
+
+pub(crate) fn remove_file(path: PathBuf, directory: Arc<WorkingDirectory>) {
+    cleanup(move || {
+        if let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%error, path=%path.display(), "CLI prompt cleanup failed");
+        }
+        drop(directory);
+    });
+}
 
 pub(crate) trait ConversationWorker {
     fn conversation_id(&self) -> &str;
@@ -41,7 +128,6 @@ pub(crate) async fn conversation_path<W: ConversationWorker>(
 pub(crate) async fn close_conversation<W: ConversationWorker>(workers: &Workers<W>, handle: &str) {
     if let Some(path) = conversation_path(workers, handle).await {
         workers.lock().await.remove(&path);
-        let _ = std::fs::remove_dir_all(path);
     }
 }
 
@@ -92,7 +178,6 @@ pub(crate) fn history_sync_input(
 }
 
 pub(crate) fn validate_options(options: &CallOptions, backend: &str) -> Result<()> {
-    options.validate()?;
     for (bad, field) in [
         (options.max_output_tokens.is_some(), "max_output_tokens"),
         (options.cache_key.is_some(), "cache_key"),
@@ -164,7 +249,7 @@ pub(crate) struct PreparedCall<'a> {
 
 /// Prepare the shared inference contract without interpreting provider events or usage.
 pub(crate) fn prepare_call<'a>(
-    request: &'a crate::inference::types::StructuredRequest,
+    request: &'a crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
     context: &crate::inference::LogicalContext,
     messages: &'a [ModelContent],
     identity: Option<&str>,
@@ -225,4 +310,144 @@ pub(crate) fn prepare_call<'a>(
         schema,
         wire_input: wire_context.wire_input(),
     })
+}
+
+/// Acquire the shared worker slot; callers take the worker out before awaiting protocol I/O.
+pub(crate) async fn worker_slot<W>(workers: &Workers<W>, cwd: &Path) -> Arc<Mutex<Option<W>>> {
+    let mut pool = workers.lock().await;
+    while pool.len() >= 32 && !pool.contains_key(cwd) {
+        let idle = pool
+            .iter()
+            .find(|(_, slot)| Arc::strong_count(slot) == 1)
+            .map(|(key, _)| key.clone());
+        if let Some(key) = idle {
+            pool.remove(&key);
+        } else {
+            break;
+        }
+    }
+    pool.entry(cwd.to_path_buf())
+        .or_insert_with(|| Arc::new(Mutex::new(None)))
+        .clone()
+}
+pub(crate) async fn trim_idle_workers<W>(workers: &Workers<W>) {
+    let mut pool = workers.lock().await;
+    while pool.len() > 32 {
+        let idle = pool
+            .iter()
+            .find(|(_, slot)| Arc::strong_count(slot) == 1)
+            .map(|(key, _)| key.clone());
+        if let Some(key) = idle {
+            pool.remove(&key);
+        } else {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WorkingDirectory, prepare_files};
+    use std::{sync::Arc, time::Duration};
+
+    async fn wait_removed(path: &std::path::Path) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while path.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn shared_directories_survive_other_owners_and_clean_up_after_the_last_owner() {
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path().join("conversation");
+        let first = WorkingDirectory::acquire(&path).await;
+        prepare_files(first.clone(), |path| std::fs::create_dir_all(path))
+            .await
+            .unwrap();
+        let second = WorkingDirectory::acquire(&path).await;
+        assert!(Arc::ptr_eq(&first, &second));
+        drop(first);
+        tokio::task::yield_now().await;
+        assert!(path.exists());
+        drop(second);
+        wait_removed(&path).await;
+    }
+
+    #[test]
+    fn delayed_cleanup_cannot_delete_a_reacquired_directory() {
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path().join("conversation");
+        std::fs::create_dir(&path).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let first = WorkingDirectory::acquire(&path).await;
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+            let (finish_tx, finish_rx) = std::sync::mpsc::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                started_tx.send(()).unwrap();
+                finish_rx.recv().unwrap();
+            });
+            started_rx.await.unwrap();
+            drop(first);
+            let replacement = WorkingDirectory::acquire(&path).await;
+            finish_tx.send(()).unwrap();
+            blocker.await.unwrap();
+            // With one blocking thread this runs after the queued old cleanup.
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            assert!(path.exists());
+            drop(replacement);
+            wait_removed(&path).await;
+        });
+    }
+
+    #[tokio::test]
+    async fn cancelling_file_preparation_retains_its_directory_until_writes_finish() {
+        let parent = tempfile::tempdir().unwrap();
+        let path = parent.path().join("conversation");
+        let directory = WorkingDirectory::acquire(&path).await;
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (finish_tx, finish_rx) = std::sync::mpsc::channel();
+        let (written_tx, written_rx) = tokio::sync::oneshot::channel();
+        let mut preparation = Box::pin(prepare_files(directory, move |path| {
+            std::fs::create_dir_all(path)?;
+            started_tx.send(()).unwrap();
+            finish_rx.recv().unwrap();
+            std::fs::write(path.join("prompt"), "complete")?;
+            written_tx.send(()).unwrap();
+            Ok(())
+        }));
+        tokio::select! {
+            result = &mut preparation => panic!("preparation should be waiting: {result:?}"),
+            result = started_rx => result.unwrap(),
+        }
+        drop(preparation);
+        assert!(path.exists());
+        let another = WorkingDirectory::acquire(&path).await;
+        assert!(another.preparation.try_lock().is_err());
+        finish_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), written_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path.join("prompt")).unwrap(),
+            "complete"
+        );
+        prepare_files(another.clone(), |path| {
+            std::fs::write(path.join("prompt"), "new")
+        })
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(path.join("prompt")).unwrap(), "new");
+        drop(another);
+        wait_removed(&path).await;
+    }
 }

@@ -6,15 +6,12 @@ use crate::{
 use serde_json::json;
 use std::fmt::Write as _;
 
-use crate::{
-    components::review::types::AuditResult,
-    domain::{
-        narrative::TurnDraft,
-        turns::{ContextDraft, TranscriptTurn},
-    },
+use crate::domain::{
+    narrative::TurnDraft,
+    turns::{CommittedContext, TranscriptTurn},
 };
 
-pub fn context_cache_prefix(context: &ContextDraft) -> String {
+pub fn context_cache_prefix(context: &CommittedContext) -> String {
     let mut output = String::new();
     output.push_str("## 主控人物\n\n");
     output.push_str(&context.session.player_character);
@@ -25,36 +22,21 @@ pub fn context_cache_prefix(context: &ContextDraft) -> String {
     output
 }
 
-pub fn writer_context_cache_prefix(context: &ContextDraft) -> String {
-    context_cache_prefix(context)
-}
-
-pub fn anchored_transcript_input(context: &ContextDraft, through: usize) -> String {
+pub fn render_transcript_prefix(context: &CommittedContext, end_index_exclusive: usize) -> String {
     let mut output = String::new();
     output.push_str("\n\n## 已提交对话记录\n");
-    append_transcript(&mut output, &context.transcript[..through]);
+    append_transcript(&mut output, &context.transcript[..end_index_exclusive]);
     output
 }
 
-pub fn recent_transcript_input(context: &ContextDraft, turns: usize) -> String {
+pub fn recent_transcript_input(context: &CommittedContext, turns: usize) -> String {
     let start = context.transcript.len().saturating_sub(turns);
     let mut output = String::from("\n\n## 最近已提交对话记录\n");
     append_transcript(&mut output, &context.transcript[start..]);
     output
 }
 
-pub fn writer_cache_prefix(context: &ContextDraft, through: usize) -> String {
-    let mut output = writer_context_cache_prefix(context);
-    output.push_str(&anchored_transcript_input(context, through));
-    output
-}
-
-pub fn writer_tail(
-    context: &ContextDraft,
-    _after: usize,
-    user_input: &str,
-    _options_enabled: bool,
-) -> String {
+pub fn render_writer_turn_input(context: &CommittedContext, user_input: &str) -> String {
     format!(
         "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n依系统指令生成下一互动拍。",
         context.current_time, user_input
@@ -62,14 +44,12 @@ pub fn writer_tail(
 }
 
 pub fn writer_revision_input(
-    context: &ContextDraft,
-    after: usize,
+    context: &CommittedContext,
     user_input: &str,
     draft: &TurnDraft,
     instructions: &str,
-    options_enabled: bool,
 ) -> String {
-    let mut output = writer_tail(context, after, user_input, options_enabled);
+    let mut output = render_writer_turn_input(context, user_input);
     let draft = serialize_writer_draft(draft);
     let _ = write!(
         output,
@@ -78,7 +58,11 @@ pub fn writer_revision_input(
     output
 }
 
-pub fn corrector_context_input(context: &ContextDraft, after: usize, user_input: &str) -> String {
+pub fn corrector_context_input(
+    context: &CommittedContext,
+    after: usize,
+    user_input: &str,
+) -> String {
     let mut output = String::from("## 缓存锚点后的对话记录\n");
     append_transcript(&mut output, &context.transcript[after..]);
     let _ = write!(
@@ -90,7 +74,7 @@ pub fn corrector_context_input(context: &ContextDraft, after: usize, user_input:
 }
 
 pub fn corrector_shared_input(
-    context: &ContextDraft,
+    context: &CommittedContext,
     after: usize,
     user_input: &str,
     draft: &TurnDraft,
@@ -102,7 +86,7 @@ pub fn corrector_shared_input(
 }
 
 pub fn corrector_candidate_input(
-    context: &ContextDraft,
+    context: &CommittedContext,
     user_input: &str,
     draft: &TurnDraft,
 ) -> String {
@@ -113,21 +97,6 @@ pub fn corrector_candidate_input(
         "\n\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## Writer 候选\n\n<draft>\n{draft}\n</draft>",
         context.current_time, user_input
     );
-    output
-}
-
-pub fn audit_input() -> &'static str {
-    ""
-}
-
-pub fn repair_instructions(audits: &[(&str, &AuditResult)]) -> String {
-    let mut output = String::from("请落实以下专项审校指出的修复目标。\n");
-    for (name, audit) in audits {
-        if !audit.requires_revision {
-            continue;
-        }
-        let _ = write!(output, "\n## [{name}]\n\n{}\n", audit.review.trim());
-    }
     output
 }
 
@@ -223,21 +192,21 @@ pub fn render_inputs(
 #[cfg(test)]
 mod tests {
     use super::{
-        anchored_transcript_input, context_cache_prefix, corrector_candidate_input,
-        corrector_shared_input, recent_transcript_input, repair_instructions, verification_input,
-        writer_cache_prefix, writer_tail,
+        context_cache_prefix, corrector_candidate_input, corrector_shared_input,
+        recent_transcript_input, render_transcript_prefix, render_writer_turn_input,
+        verification_input,
     };
+    use crate::components::review::types::AuditResult;
     use crate::{
-        components::review::types::AuditResult,
         contracts::persistence::{ArchivedTurn, Session},
         domain::{
             narrative::TurnDraft,
-            turns::{ContextDraft, TranscriptTurn},
+            turns::{CommittedContext, TranscriptTurn},
         },
     };
 
-    fn context() -> ContextDraft {
-        ContextDraft {
+    fn context() -> CommittedContext {
+        CommittedContext {
             session: Session {
                 id: "session".into(),
                 player_character: "嘉祥".into(),
@@ -269,9 +238,13 @@ mod tests {
     fn cache_breakpoint_splits_committed_transcript() {
         let context = context();
         let base = context_cache_prefix(&context);
-        let anchored = anchored_transcript_input(&context, 1);
-        let prefix = writer_cache_prefix(&context, 1);
-        let tail = writer_tail(&context, 1, "嘉祥：午饭吃什么？", false);
+        let anchored = render_transcript_prefix(&context, 1);
+        let prefix = format!(
+            "{}{}",
+            context_cache_prefix(&context),
+            render_transcript_prefix(&context, 1)
+        );
+        let tail = render_writer_turn_input(&context, "嘉祥：午饭吃什么？");
         assert!(base.contains("店内很安静。"));
         assert!(!base.contains("嘉祥：我回来了。"));
         assert!(anchored.contains("嘉祥：我回来了。"));
@@ -280,43 +253,6 @@ mod tests {
         assert!(!tail.contains("嘉祥：我回来了。"));
         assert!(tail.contains("依系统指令生成下一互动拍"));
         assert!(!tail.contains("不要重置互动焦点"));
-    }
-
-    #[test]
-    fn repair_instructions_preserve_only_failing_audits_in_order() {
-        let pass = AuditResult {
-            proposal_rejections: Vec::new(),
-
-            requires_revision: false,
-            review: "通过。".into(),
-            elapsed_minutes: None,
-        };
-        let first = AuditResult {
-            proposal_rejections: Vec::new(),
-
-            requires_revision: true,
-            review: "修复连续性。".into(),
-            elapsed_minutes: Some(8),
-        };
-        let second = AuditResult {
-            proposal_rejections: Vec::new(),
-
-            requires_revision: true,
-            review: "降低触发频率。".into(),
-            elapsed_minutes: None,
-        };
-        let repair = repair_instructions(&[
-            ("continuity", &first),
-            ("character", &pass),
-            ("frequency", &second),
-        ]);
-
-        assert!(repair.contains("## [continuity]"));
-        assert!(repair.contains("修复连续性。"));
-        assert!(!repair.contains("## [character]"));
-        assert!(!repair.contains("通过。"));
-        assert!(repair.contains("## [frequency]"));
-        assert!(repair.find("continuity").unwrap() < repair.find("frequency").unwrap());
     }
 
     #[test]
@@ -363,17 +299,28 @@ mod tests {
             review: "补足拿回手机的动作，保留合照笑点。".into(),
             elapsed_minutes: None,
         };
-        let original = repair_instructions(&[("continuity_reality", &audit)]);
+        let original = crate::components::review::requirements::RepairRequirements::new(
+            vec![
+                crate::components::review::requirements::Finding::from_audit(
+                    "continuity_reality",
+                    &crate::components::review::protocol::ReviewResult::<AuditResult>::new(
+                        audit.clone(),
+                    )
+                    .check(&crate::domain::proposal_feedback::ProposalCatalog::new(
+                        vec![],
+                    ))
+                    .unwrap(),
+                ),
+            ],
+            vec![],
+            &[],
+        )
+        .unwrap()
+        .repair();
         let followup = super::verification_repair_instructions(&original, "手机仍在玄关。");
         for instructions in [&original, &followup] {
-            let request = super::writer_revision_input(
-                &context,
-                1,
-                "嘉祥：看看照片。",
-                &draft,
-                instructions,
-                false,
-            );
+            let request =
+                super::writer_revision_input(&context, "嘉祥：看看照片。", &draft, instructions);
             assert_eq!(request.matches("执行范围受控的返修").count(), 1);
             assert_eq!(request.matches("态度与情绪强度、关系指向、笑点").count(), 1);
             assert!(request.contains(&audit.review));
@@ -386,7 +333,11 @@ mod tests {
     #[test]
     fn corrector_sees_full_context_and_candidate() {
         let context = context();
-        let prefix = writer_cache_prefix(&context, 1);
+        let prefix = format!(
+            "{}{}",
+            context_cache_prefix(&context),
+            render_transcript_prefix(&context, 1)
+        );
         let input = corrector_shared_input(
             &context,
             1,

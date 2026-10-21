@@ -1,45 +1,40 @@
 //! Model result interpretation and draw-scoped characterization applicability.
 use super::{
-    prepared::{CallEvent, PreparedCall},
+    prepared::{CallEvent, PlanningCallExecutor, PreparedOutput},
     tasks::{CharacterizationsResult, PlanningRequest, RecognitionResult},
 };
 use crate::domain::Error as DomainError;
-use crate::{
-    Result, components::planning::BackgroundPlanner, domain::background::BackgroundUpdate,
-    inference::types::ModelOutput,
-};
-use serde_json::Value;
+use crate::{Result, components::planning::WorldPlanningSession};
 
 pub(crate) struct Recognizing<'a> {
-    pub(crate) planner: &'a BackgroundPlanner,
+    pub(crate) planner: &'a WorldPlanningSession,
 }
 impl Recognizing<'_> {
     pub(crate) async fn background(
         &self,
-        call: &PreparedCall<'_>,
+        call: &PlanningCallExecutor<'_>,
         task: &PlanningRequest,
-        raw: ModelOutput<Value>,
+        raw: PreparedOutput,
         events: &mut Vec<CallEvent>,
-    ) -> Result<BackgroundUpdate> {
+    ) -> Result<super::Background<super::BackgroundChecked>> {
         call.finish(task, raw, events, |raw| {
-            let value = serde_json::from_value(raw)?;
-            self.planner.validate_background(&value)?;
-            Ok(value)
+            let value = raw.decode()?;
+            self.planner.check_background(super::Background::new(value))
         })
         .await
     }
     pub(crate) async fn recognize(
         &self,
-        call: &PreparedCall<'_>,
+        call: &PlanningCallExecutor<'_>,
         task: &PlanningRequest,
-        raw: ModelOutput<Value>,
-        background: &BackgroundUpdate,
+        raw: PreparedOutput,
+        background: &super::Background<super::BackgroundChecked>,
         events: &mut Vec<CallEvent>,
-    ) -> Result<RecognitionResult> {
+    ) -> Result<super::Recognition<super::RecognitionChecked>> {
         call.finish(task, raw, events, |raw| {
-            let value = RecognitionResult::decode(task.task, raw)?;
-            self.planner.validate_recognition(&value, background)?;
-            Ok(value)
+            let value = raw.decode_with(|value| RecognitionResult::decode(task.task, value))?;
+            self.planner
+                .check_recognition(super::Recognition::new(value), background)
         })
         .await
     }
@@ -47,16 +42,46 @@ impl Recognizing<'_> {
 pub(crate) struct CharacterizationTemplate {
     task: PlanningRequest,
     offered: Vec<crate::domain::characterization::Candidate>,
-    snapshot: BackgroundPlanner,
+    snapshot: WorldPlanningSession,
 }
 pub(crate) struct DrawCharacterizations {
     pub(crate) task: PlanningRequest,
     ids: Vec<String>,
+    origin: std::sync::Arc<()>,
+}
+pub(crate) struct DrawVerdicts<State = crate::contracts::state::Unchecked> {
+    pub(super) value: CharacterizationsResult,
+    pub(super) state: State,
+}
+pub(crate) struct DrawChecked {
+    pub(super) origin: std::sync::Arc<()>,
+}
+impl DrawVerdicts {
+    fn check(self, task: &DrawCharacterizations) -> Result<DrawVerdicts<DrawChecked>> {
+        let mut seen = std::collections::BTreeSet::new();
+        if self
+            .value
+            .characterizations
+            .iter()
+            .any(|id| !task.ids.contains(id) || !seen.insert(id))
+        {
+            return Err(DomainError::InvalidModelOutput(
+                "characterization verdicts must be unique IDs from the drawn candidate pool".into(),
+            )
+            .into());
+        }
+        Ok(DrawVerdicts {
+            value: self.value,
+            state: DrawChecked {
+                origin: task.origin.clone(),
+            },
+        })
+    }
 }
 impl CharacterizationTemplate {
     pub(crate) fn new(
         task: PlanningRequest,
-        snapshot: BackgroundPlanner,
+        snapshot: WorldPlanningSession,
         offered: Vec<crate::domain::characterization::Candidate>,
     ) -> Self {
         Self {
@@ -67,7 +92,7 @@ impl CharacterizationTemplate {
     }
     pub(crate) fn narrow(
         mut self,
-        planner: &BackgroundPlanner,
+        planner: &WorldPlanningSession,
     ) -> Result<Option<DrawCharacterizations>> {
         let selections = planner.drawn_characterization_selections();
         let selected: Vec<_> = self
@@ -94,31 +119,23 @@ impl CharacterizationTemplate {
         Ok(Some(DrawCharacterizations {
             task: self.task,
             ids,
+            origin: planner.boundary_id(),
         }))
     }
 }
 impl DrawCharacterizations {
     pub(crate) async fn recognize(
         &self,
-        call: &PreparedCall<'_>,
-        raw: ModelOutput<Value>,
+        call: &PlanningCallExecutor<'_>,
+        raw: PreparedOutput,
         events: &mut Vec<CallEvent>,
-    ) -> Result<CharacterizationsResult> {
+    ) -> Result<DrawVerdicts<DrawChecked>> {
         call.finish(&self.task, raw, events, |raw| {
-            let value: CharacterizationsResult = serde_json::from_value(raw)?;
-            let mut seen = std::collections::BTreeSet::new();
-            if value
-                .characterizations
-                .iter()
-                .any(|id| !self.ids.contains(id) || !seen.insert(id))
-            {
-                return Err(DomainError::InvalidModelOutput(
-                    "characterization verdicts must be unique IDs from the drawn candidate pool"
-                        .into(),
-                )
-                .into());
+            DrawVerdicts {
+                value: raw.decode()?,
+                state: crate::contracts::state::Unchecked,
             }
-            Ok(value)
+            .check(self)
         })
         .await
     }

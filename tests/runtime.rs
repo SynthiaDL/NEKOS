@@ -34,3 +34,6 @@ mod support;
 mod voice;
 #[path = "runtime/writer_context.rs"]
 mod writer_context;
+
+#[path = "support/typestate.rs"]
+mod typestate;

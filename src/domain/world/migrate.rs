@@ -209,7 +209,7 @@ mod tests {
         let state = decoded.drama.as_ref().unwrap();
         assert_eq!(state.directions.len(), 1);
         assert!(!state.directions[0].topology_allocation);
-        assert_eq!(state.directions[0].episode.evidence[0].turn, Some(1));
+        assert_eq!(state.directions[0].core.evidence[0].turn, Some(1));
         assert_eq!(
             state.pending_allocation.as_ref().unwrap().eligibility[0].active_facets[0].evidence[0]
                 .turn,

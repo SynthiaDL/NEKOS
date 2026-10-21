@@ -1,23 +1,19 @@
-//! CLI arguments select a complete file; loading and assembly are reusable library operations.
-use nekos::config::Error as ConfigError;
+//! Select runtime configuration, initialize logging, and start the CLI application.
 mod args;
-mod assembly;
 mod repl;
+mod startup;
 use anyhow::Context as _;
 use clap::Parser;
-use nekos::{Result, config::RuntimeFile};
-use tracing_subscriber::EnvFilter;
+use nekos::{Result, config::RuntimeConfigFile};
 pub(crate) async fn run() -> Result<()> {
     let args = args::Args::parse();
-    let config = RuntimeFile::load(&args.config)
+    let config = RuntimeConfigFile::load(&args.config)
         .with_context(|| format!("loading runtime configuration {}", args.config.display()))?;
-    let filter = EnvFilter::try_new(&config.infrastructure.log_filter)
-        .map_err(|e| ConfigError::InvalidConfiguration(format!("invalid log_filter: {e}")))?;
     tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        .with_env_filter(config.logging.filter.clone())
         .with_target(false)
         .init();
-    assembly::run(config).await
+    startup::run(config).await
 }
 
 mod error;

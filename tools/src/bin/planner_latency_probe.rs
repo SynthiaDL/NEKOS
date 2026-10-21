@@ -1,12 +1,11 @@
 //! Replay a captured planner component without opening or modifying gameplay storage.
 use clap::{Parser, ValueEnum};
 use nekos::config::Error as ConfigError;
-use nekos::domain::Error as DomainError;
 use nekos::{
-    components::planning::{BackgroundPlanner, PlanningTask, RecognitionResult},
+    components::planning::{PlanningTask, RecognitionResult, WorldPlanningSession},
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
-        turns::{ContextDraft, TranscriptTurn},
+        turns::{CommittedContext, TranscriptTurn},
         world::WorldState,
     },
 };
@@ -78,6 +77,10 @@ struct Fixture {
     background: nekos::domain::background::BackgroundUpdate,
 }
 #[tokio::main]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep experiment setup, measurement, and artifact export as one explicit sequence"
+)]
 async fn main() -> nekos::Result<()> {
     let args = Args::parse();
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(&args.fixture)?)?;
@@ -92,9 +95,8 @@ async fn main() -> nekos::Result<()> {
         .into());
     }
     let state = fixture.state.clone();
-    let characters = prompt.characters.clone();
     let config = prompts.drama_designer.unwrap();
-    let mut context = ContextDraft {
+    let mut context = CommittedContext {
         session: fixture.session,
         current_time: fixture.current_time,
         scene_context: fixture.scene_context,
@@ -108,12 +110,10 @@ async fn main() -> nekos::Result<()> {
             })
             .collect(),
     };
-    let build_planner = |context: ContextDraft| {
-        BackgroundPlanner::new(
+    let build_planner = |context: CommittedContext| {
+        WorldPlanningSession::new(
             state.clone(),
-            (config.clone())
-                .into_validated(&(characters.clone()))
-                .unwrap(),
+            config.clone(),
             context,
             fixture.current_input.clone(),
             "latency-replay".into(),
@@ -166,9 +166,9 @@ async fn main() -> nekos::Result<()> {
         })?
         .clone();
     client_config.backend = match args.backend.as_str() {
-        "codex" => nekos::config::BackendConfig::CodexAppServer,
-        "antigravity" => nekos::config::BackendConfig::Antigravity,
-        "claude-code" => nekos::config::BackendConfig::ClaudeCode,
+        "codex" => nekos::config::BackendKind::CodexAppServer,
+        "antigravity" => nekos::config::BackendKind::Antigravity,
+        "claude-code" => nekos::config::BackendKind::ClaudeCode,
         _ => {
             return Err(ConfigError::InvalidConfiguration(
                 "probe backend must be codex, antigravity or claude-code".into(),
@@ -176,10 +176,14 @@ async fn main() -> nekos::Result<()> {
             .into());
         }
     };
-    client_config.model = args.model.clone();
-    client_config.reasoning_effort = args.effort.clone();
+    client_config.model.clone_from(&args.model);
+    client_config.reasoning_effort.clone_from(&args.effort);
     let probe_store = nekos::storage::Storage::open(args.output_dir.join("probe.sqlite3")).await?;
-    let client = client_config.build_structured(&runtime.infrastructure, Some(&probe_store))?;
+    let client = client_config
+        .clone()
+        .check(&runtime.llm_backends)?
+        .prepare()?
+        .build_structured(Some(&probe_store))?;
     for index in 1..=args.repeats {
         if args.continuous && index > 1 {
             let last = context.transcript.last().ok_or_else(|| {
@@ -233,20 +237,26 @@ async fn main() -> nekos::Result<()> {
             }
         };
         let wall_ms = started.elapsed().as_millis();
-        let schema = task
-            .request
-            .decode::<serde_json::Value>(result.clone())
-            .map(|_| ());
-        let semantic = if schema.is_ok() {
-            RecognitionResult::decode(task.task, result.value.clone())
-                .and_then(|value| planner.validate_recognition(&value, &fixture.background))
-        } else {
-            Err(DomainError::InvalidModelOutput("schema failed".into()).into())
-        };
+        let schema = task.request.check_output(result.value.clone());
+        let schema_passed = schema.is_ok();
+        let schema_error = schema.as_ref().err().map(ToString::to_string);
+        let semantic = schema
+            .map_err(nekos::Error::from)
+            .and_then(|checked| {
+                checked.decode_with(|value| RecognitionResult::decode(task.task, value))
+            })
+            .and_then(|value| {
+                planner.check_recognition(
+                    nekos::components::planning::Recognition::new(value),
+                    &planner.check_background(nekos::components::planning::Background::new(
+                        fixture.background.clone(),
+                    ))?,
+                )
+            });
         let artifact = serde_json::json!({"run":index,"model":args.model,"effort":args.effort,"wall_ms":wall_ms,
             "duration_ms":result.metrics.duration_ms,"usage":result.usage,"input_bytes":task.request.input.text().len(),"continuous":args.continuous,"logical_context_fingerprint":task.request.logical_context.as_ref().unwrap().fingerprint(),
-            "schema_passed":schema.is_ok(),"semantic_passed":semantic.is_ok(),
-            "schema_error":schema.err().map(|e|e.to_string()),"semantic_error":semantic.err().map(|e|e.to_string()),"value":result.value});
+            "schema_passed":schema_passed,"semantic_passed":semantic.is_ok(),
+            "schema_error":schema_error,"semantic_error":semantic.err().map(|e|e.to_string()),"value":result.value});
         std::fs::write(
             args.output_dir.join(format!("run-{index}.json")),
             serde_json::to_string_pretty(&artifact)?,

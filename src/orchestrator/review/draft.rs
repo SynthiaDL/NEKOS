@@ -37,8 +37,11 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 )
                 .await?;
         }
-        let recognizer = scope.recognizer(self.prompts.corrector.balance_history_window);
-        let balance = self.prompts.corrector.balance.as_ref();
+        let recognizer = scope.recognizer(
+            self.prompts.corrector.balance.history_window,
+            &self.prompts.corrector.balance.instructions,
+        );
+        let balance = self.prompts.corrector.balance.policy.as_ref();
         let mut balance_history = match balance {
             Some(config) => Some(
                 balance_component
@@ -95,7 +98,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         {
             let labels = history.complete(recognized.turns);
             crate::repository::Repository::new(self.storage)
-                .save_balance_labels(&config.version, &labels)
+                .save_balance_labels(&config.recognition_fingerprint, &labels)
                 .await?;
         }
         log_writer_completion("draft", scope.attempt_id, None, &written.output);

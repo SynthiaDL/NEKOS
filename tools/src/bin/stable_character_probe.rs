@@ -7,7 +7,7 @@ use nekos::{
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
         narrative::TurnDraft,
-        turns::{ContextDraft, TranscriptTurn},
+        turns::{CommittedContext, TranscriptTurn},
     },
 };
 use serde::Deserialize;
@@ -52,15 +52,11 @@ async fn main() -> nekos::Result<()> {
         .find(|a| a.name == audit_name)
         .expect("production audit");
     let base_instructions = variant_instructions(&audit.instructions)?;
-    let client = runtime
-        .audits
-        .get(&audit_name)
-        .ok_or_else(|| ConfigError::InvalidConfiguration("missing selected audit client".into()))?
-        .build_role(
-            &runtime.infrastructure,
-            &store,
-            nekos::config::ClientPurpose::Corrector,
-        )?;
+    let client_config =
+        runtime.clients().audits.get(&audit_name).ok_or_else(|| {
+            ConfigError::InvalidConfiguration("missing selected audit client".into())
+        })?;
+    let client = client_config.clone().prepare()?.build_review(&store)?;
     // Variant B: PROBE_APPEND names a file appended to the production question.
     let variant = std::env::var("PROBE_VARIANT").expect("PROBE_VARIANT must label the experiment");
     let append = std::env::var("PROBE_APPEND")
@@ -70,7 +66,7 @@ async fn main() -> nekos::Result<()> {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{name}.json")),
         )?)?;
-        let context = ContextDraft {
+        let context = CommittedContext {
             session: fixture.session,
             transcript: fixture
                 .transcript
@@ -105,11 +101,11 @@ async fn main() -> nekos::Result<()> {
                     context: &context,
                     user_input: &fixture.current_input,
                     draft: &fixture.draft,
-                    authority: &world,
+                    world_context_text: &world,
                     attempt_id: &attempt,
                     request_id: &attempt,
                 },
-            )?;
+            );
             let client = &client;
             pending.push(async move {
                 let result = tokio::time::timeout(

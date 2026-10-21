@@ -56,14 +56,11 @@ impl From<VerificationWire> for crate::components::review::types::VerificationRe
 #[cfg(test)]
 mod tests {
     use crate::inference::backends::http::normalize_strict_schema_for_provider;
+    use strum::VariantArray;
     #[test]
     fn audit_lane_schemas_keep_only_meaningful_fields() {
         use crate::components::review::client::AuditTask;
-        for task in [
-            AuditTask::Continuity,
-            AuditTask::Character,
-            AuditTask::General,
-        ] {
+        for &task in AuditTask::VARIANTS {
             let mut schema = serde_json::to_value(schemars::schema_for!(
                 crate::components::review::wire::AuditWire
             ))

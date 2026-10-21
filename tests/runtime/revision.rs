@@ -400,17 +400,20 @@ impl nekos::components::review::client::WriterClient for FunctionWriter {
         &self,
         instructions: &str,
         context: &LogicalContext,
-        options: bool,
-        thinking: bool,
+        options: nekos::components::review::client::WriterOptions,
     ) -> Result<nekos::components::review::client::WriterOutput<nekos::domain::narrative::TurnDraft>>
     {
         self.instructions.lock().unwrap().push(instructions.into());
         self.inner
-            .write_context(instructions, context, options, thinking)
+            .write_context(instructions, context, options)
             .await
     }
 }
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep setup, execution, and assertions for this complete revision scenario together"
+)]
 async fn function_clients_keep_revision_prompts_signatures_and_final_model_separate() {
     for (draft_model, revision_model, preserve_signatures) in [
         ("draft-model", "revision-model", true),
@@ -424,12 +427,12 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
         let draft_writer = FunctionWriter {
             inner: FakeWriter::successful(1),
             model: draft_model,
-            instructions: Default::default(),
+            instructions: Arc::default(),
         };
         let revision_writer = FunctionWriter {
             inner: FakeWriter::successful(1),
             model: revision_model,
-            instructions: Default::default(),
+            instructions: Arc::default(),
         };
         let revision_history = revision_writer.inner.histories.clone();
         let revision_instructions = revision_writer.instructions.clone();
@@ -465,7 +468,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             revision_continuity: continuity.clone(),
             balance: None,
             voice: None,
-            planning: Default::default(),
+            planning: std::collections::BTreeMap::new(),
         };
         let runtime = nekos::orchestrator::Orchestrator::new(storage.clone(), clients, p).unwrap();
         let turn = runtime.run_turn(&session.id, "继续", None).await.unwrap();

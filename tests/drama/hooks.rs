@@ -1,6 +1,6 @@
 use super::support::{catalog, citation, eligible, event};
 use nekos::domain::drama::{
-    InterventionAssessment, InterventionState,
+    DramaState, InterventionAssessment,
     events::{
         Citation, CreativeState, EventHooks, EventStatus, FactReview, Hook, HookCandidate,
         HookProposals, HookReview, HookStatus,
@@ -118,7 +118,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     assert_eq!(s.ready_hook().unwrap().id, id);
     let mut recovered = ready;
     recovered.hooks[0].status = HookStatus::Recovered;
-    s.selected_payoff = Some(id);
+    s.selected_payoff_hook_id = Some(id);
     assert!(
         s.reconcile(
             &recovered,
@@ -163,10 +163,10 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         block_new_reason: None,
         eligibility: characters.iter().map(|a| eligible(a, true)).collect(),
     };
-    let mut state = InterventionState {
+    let mut state = DramaState {
         cooldown_remaining: 2,
         pressure: 3.0,
-        ..InterventionState::default()
+        ..DramaState::default()
     };
     state.creative.hooks.push(Hook {
         id: "ready".into(),
@@ -178,21 +178,25 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         created_turn: 1,
         reason: "conditions met".into(),
     });
-    state
-        .advance_with(
-            nekos::domain::drama::AdvanceCtx {
-                config: &(c).clone().into_validated(&characters).unwrap(),
-                player: "嘉祥",
-                seed: "seed",
-                turn: 2,
-                at: "2026-10-05T10:00:00Z",
-                minutes: 5.0,
-                window_turns: &[1],
-            },
-            &assessment,
-        )
-        .unwrap();
-    assert!(state.history.is_empty());
+    {
+        nekos::domain::drama::validate::Assessment::new(&assessment)
+            .check(
+                &state,
+                nekos::domain::drama::DramaAdvanceContext {
+                    config: &(c).clone().check(&characters).unwrap(),
+                    player: "嘉祥",
+                    seed: "seed",
+                    turn: 2,
+                    at: "2026-10-05T10:00:00Z",
+                    minutes: 5.0,
+                    window_turns: &[1],
+                },
+            )
+            .and_then(nekos::domain::drama::validate::Assessment::advance)
+            .map(|next| state = next)
+    }
+    .unwrap();
+    assert!(state.cast_history.is_empty());
     assert!(state.pending_allocation.is_none());
     assert_eq!(
         state.last_trace.as_ref().unwrap()["skip"],
@@ -200,22 +204,26 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     );
     state.cooldown_remaining = 0;
     assessment.block_new_reason = Some("玩家明确拒绝新介入".into());
-    state
-        .advance_with(
-            nekos::domain::drama::AdvanceCtx {
-                config: &(c).clone().into_validated(&characters).unwrap(),
-                player: "嘉祥",
-                seed: "seed",
-                turn: 3,
-                at: "2026-10-05T10:00:00Z",
-                minutes: 5.0,
-                window_turns: &[1, 2],
-            },
-            &assessment,
-        )
-        .unwrap();
+    {
+        nekos::domain::drama::validate::Assessment::new(&assessment)
+            .check(
+                &state,
+                nekos::domain::drama::DramaAdvanceContext {
+                    config: &(c).clone().check(&characters).unwrap(),
+                    player: "嘉祥",
+                    seed: "seed",
+                    turn: 3,
+                    at: "2026-10-05T10:00:00Z",
+                    minutes: 5.0,
+                    window_turns: &[1, 2],
+                },
+            )
+            .and_then(nekos::domain::drama::validate::Assessment::advance)
+            .map(|next| state = next)
+    }
+    .unwrap();
     assert_eq!(state.creative.ready_hook().unwrap().id, "ready");
-    assert!(state.history.is_empty());
+    assert!(state.cast_history.is_empty());
     assert!(state.pending_allocation.is_none());
     assert_eq!(
         state.last_trace.as_ref().unwrap()["skip"],

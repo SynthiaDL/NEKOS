@@ -98,7 +98,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
         .await
         .unwrap();
     let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
-    let legacy = serde_json::json!({"version":1,"background":{"actors":{},"foreground":[]},"drama_v2":nekos::domain::drama::InterventionState::default(),"drama":null,"activities":[],"draws":[],"events":[],"focus_history":[],"through_time":null,"observed_through_turn_id":null});
+    let legacy = serde_json::json!({"version":1,"background":{"actors":{},"foreground":[]},"drama_v2":nekos::domain::drama::DramaState::default(),"drama":null,"activities":[],"draws":[],"events":[],"focus_history":[],"through_time":null,"observed_through_turn_id":null});
     db.execute(
         "UPDATE initial_documents SET payload_json=?1 WHERE session_id=?2 AND kind='nekos.world'",
         tokio_rusqlite::rusqlite::params![legacy.to_string(), session.id],

@@ -1,7 +1,6 @@
 //! Model projections exclude sampling pools and legacy progress fields by construction.
 use super::{
-    ActivityCoupling, BTreeSet, Direction, Evidence, Facet, Impact, InterventionState, Serialize,
-    Status,
+    ActivityCoupling, BTreeSet, Direction, DramaState, Evidence, Facet, Impact, Serialize, Status,
 };
 use crate::domain::drama::{
     events::{ActualEvent, EventStatus, Hook, HookStatus, Opening},
@@ -41,7 +40,7 @@ pub struct SelectionBrief<'a> {
     stays_in: Option<&'a str>,
 }
 #[derive(Serialize)]
-pub struct EpisodeBrief<'a> {
+pub struct DirectionCoreBrief<'a> {
     id: &'a str,
     selections: Vec<SelectionBrief<'a>>,
     created_turn: usize,
@@ -52,15 +51,16 @@ pub struct EpisodeBrief<'a> {
 }
 #[derive(Serialize)]
 pub struct DirectionBrief<'a> {
-    episode: EpisodeBrief<'a>,
+    #[serde(rename = "episode")]
+    core: DirectionCoreBrief<'a>,
     topology_allocation: bool,
     pub(crate) opening: Option<&'a Opening>,
 }
 impl Direction {
     pub fn projection(&self) -> DirectionBrief<'_> {
-        let e = &self.episode;
+        let e = &self.core;
         DirectionBrief {
-            episode: EpisodeBrief {
+            core: DirectionCoreBrief {
                 id: &e.id,
                 selections: e
                     .selections
@@ -125,11 +125,11 @@ pub struct WriterBrief<'a> {
     proposal_rejections: Vec<crate::domain::proposal_feedback::FeedbackView<'a>>,
     contract: &'static str,
 }
-impl InterventionState {
+impl DramaState {
     fn suspended(&self, d: &Direction, turn: usize) -> bool {
-        d.episode.status == Status::Paused
+        d.core.status == Status::Paused
             || (!Self::protected(d)
-                && d.episode.created_turn < turn
+                && d.core.created_turn < turn
                 && self.topology.adjustments.iter().any(|a| {
                     matches!(
                         a.action,
@@ -138,7 +138,7 @@ impl InterventionState {
                                 | crate::domain::drama::topology::Action::Rewire
                         )
                     ) && a.actor.as_ref().is_some_and(|actor| {
-                        d.episode.selections.iter().any(|s| {
+                        d.core.selections.iter().any(|s| {
                             &s.actor == actor || s.realization.counterpart.as_ref() == Some(actor)
                         })
                     })
@@ -147,20 +147,20 @@ impl InterventionState {
     pub fn writer_projection(&self, turn: usize) -> WriterBrief<'_> {
         WriterBrief {
             directions_by_actor: self.directions().filter(|d| !self.suspended(d, turn)).flat_map(|d| {
-                d.episode.selections.iter().map(move |s| {
-                    let new = d.episode.created_turn == turn;
-                    ActorDirection { actor: &s.actor, episode_id: &d.episode.id, new,
+                d.core.selections.iter().map(move |s| {
+                    let new = d.core.created_turn == turn;
+                    ActorDirection { actor: &s.actor, episode_id: &d.core.id, new,
                         facet: (&s.facet).into(), realization: &s.realization, characterization: s.characterization.as_ref(),
                         stays_in: if new { s.stays_in.as_deref() } else { None },
-                        opening: (d.episode.status == Status::Pending).then_some(d.opening.as_ref()).flatten() }
+                        opening: (d.core.status == Status::Pending).then_some(d.opening.as_ref()).flatten() }
                 })
             }).collect(),
             actual_events: self.creative.events.iter().filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting)).collect(),
             paused_events: self.creative.events.iter().filter(|e| e.status == EventStatus::Paused).collect(),
-            suspended_directions: self.directions().filter(|d| self.suspended(d, turn)).map(|d| SuspendedDirection { episode_id: &d.episode.id, reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。" }).collect(),
+            suspended_directions: self.directions().filter(|d| self.suspended(d, turn)).map(|d| SuspendedDirection { episode_id: &d.core.id, reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。" }).collect(),
             replaced_actors: self.replaced.iter().map(|r| ReplacedActor { actor: &r.actor, reason: "该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。" }).collect(),
             optional_setups: self.creative.hooks.iter().filter(|h| h.status == HookStatus::Proposed && h.created_turn == turn && !self.creative.hook_plan_blocked(&h.id)).collect(),
-            payoff: self.creative.selected_payoff.as_ref().and_then(|id| self.creative.hooks.iter().find(|h| &h.id == id)),
+            payoff: self.creative.selected_payoff_hook_id.as_ref().and_then(|id| self.creative.hooks.iter().find(|h| &h.id == id)),
             payoff_opening: self.creative.payoff_opening.as_ref(), protected_actors: &self.protected_actors,
             topology_adjustments: &self.topology.adjustments, omitted_actors: self.topology.omitted(),
             activity_coupling: self.activity_coupling.as_ref(), proposal_rejections: crate::domain::proposal_feedback::feedback_input(&self.creative.proposal_rejections),

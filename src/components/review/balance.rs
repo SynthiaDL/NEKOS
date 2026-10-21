@@ -1,10 +1,10 @@
 //! Cached speech recognition with its own input and result contract.
 use crate::{
     Result,
-    components::review::client::{CorrectorClient, CorrectorOutput},
+    components::review::client::{BalanceClient, CorrectorOutput},
     domain::{
         balance::{Config, Label, Request},
-        turns::ContextDraft,
+        turns::CommittedContext,
     },
     inference::{
         ContextKind, LogicalContext,
@@ -49,8 +49,8 @@ impl History {
 }
 
 /// Recognition context shared by backfill and candidate calls.
-pub(crate) struct Recognizer<'a> {
-    pub(crate) context: &'a ContextDraft,
+pub(crate) struct BalanceRecognitionContext<'a> {
+    pub(crate) context: &'a CommittedContext,
     pub(crate) instructions: &'a str,
     pub(crate) request_id: &'a str,
     pub(crate) attempt_id: &'a str,
@@ -59,9 +59,9 @@ pub(crate) struct Recognizer<'a> {
     pub(crate) window_turns: usize,
 }
 
-pub(crate) struct BalanceRecognition<'a, C> {
+pub(crate) struct BalanceRecognition<'a> {
     pub(crate) storage: &'a Storage,
-    pub(crate) corrector: &'a C,
+    pub(crate) corrector: &'a dyn BalanceClient,
 }
 /// Labels are valid only for the exact text that was recognized.
 pub(crate) struct CandidateLabels {
@@ -86,15 +86,15 @@ impl CandidateLabels {
         }
     }
 }
-pub(crate) struct Recognized {
+pub(crate) struct BalanceRecognitionResult {
     pub(crate) diagnostics: CorrectorOutput<crate::domain::balance::Recognition>,
     pub(crate) turns: BTreeMap<String, Vec<Label>>,
     pub(crate) candidate: Vec<Label>,
 }
-impl<C: CorrectorClient> BalanceRecognition<'_, C> {
+impl BalanceRecognition<'_> {
     pub(crate) async fn balance_history(
         &self,
-        context: &ContextDraft,
+        context: &CommittedContext,
         config: &Config,
     ) -> Result<History> {
         let start = context
@@ -104,7 +104,7 @@ impl<C: CorrectorClient> BalanceRecognition<'_, C> {
         let horizon = &context.transcript[start..];
         let turn_ids: Vec<String> = horizon.iter().map(|t| t.turn.id.clone()).collect();
         let cached = Repository::new(self.storage)
-            .balance_labels(&config.version, &turn_ids)
+            .balance_labels(&config.recognition_fingerprint, &turn_ids)
             .await?;
         let mut missing = Request::default();
         let mut missing_turns = Vec::new();
@@ -128,15 +128,18 @@ impl<C: CorrectorClient> BalanceRecognition<'_, C> {
     /// Recognize `request`; `shared` carries the candidate for candidate recognition.
     pub(crate) async fn recognize(
         &self,
-        r: &Recognizer<'_>,
+        r: &BalanceRecognitionContext<'_>,
         config: &Config,
         shared: &str,
         request: &Request,
-    ) -> Result<Recognized> {
+    ) -> Result<BalanceRecognitionResult> {
         let output = self
             .corrector
             .recognize_balance(
-                r.instructions,
+                &crate::prompt_config::render_player_character(
+                    r.instructions,
+                    &r.context.session.player_character,
+                ),
                 &config.catalog.recognition_question(),
                 &LogicalContext {
                     input_binding: crate::inference::InputBinding::Whole,
@@ -145,8 +148,9 @@ impl<C: CorrectorClient> BalanceRecognition<'_, C> {
                         r.attempt_id,
                         r.request_id,
                         LANE,
-                        false,
-                        r.window_turns,
+                        crate::prompt_config::HistorySelection::Recent {
+                            turns: r.window_turns,
+                        },
                     )),
                     kind: ContextKind::Snapshot,
                     fixed: vec![ModelContent::user_text(r.cache_prefix)],
@@ -159,7 +163,7 @@ impl<C: CorrectorClient> BalanceRecognition<'_, C> {
             )
             .await?;
         let (turns, candidate) = request.labels(&output.value, &config.catalog)?;
-        Ok(Recognized {
+        Ok(BalanceRecognitionResult {
             diagnostics: output,
             turns,
             candidate,

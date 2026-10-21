@@ -1,4 +1,6 @@
+use nekos::components::planning::PlanningTask;
 use nekos::inference::{ContextKind, LogicalContext, types::ModelContent};
+use strum::VariantArray;
 
 #[allow(dead_code)]
 pub fn history_context(history: &[ModelContent], input: &str) -> LogicalContext {
@@ -18,7 +20,7 @@ pub fn fixture_runtime<
     storage: nekos::storage::Storage,
     writer: W,
     corrector: C,
-    prompts: nekos::prompt_config::PromptConfig,
+    prompts: nekos::prompt_config::BehaviorConfig,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C>> {
     let writer = std::sync::Arc::new(writer);
     let corrector = std::sync::Arc::new(corrector);
@@ -33,9 +35,9 @@ pub fn fixture_runtime<
             .collect(),
         verification: corrector.clone(),
         revision_continuity: corrector.clone(),
-        voice: Some(corrector.clone()),
-        balance: Some(corrector),
-        planning: Default::default(),
+        voice: None,
+        balance: None,
+        planning: std::collections::BTreeMap::new(),
     };
     nekos::orchestrator::Orchestrator::new(storage, clients, prompts)
 }
@@ -43,7 +45,7 @@ pub fn fixture_runtime<
 pub trait PlanningFixture: Sized {
     fn fixture_client(
         self,
-        tasks: &[nekos::components::planning::PlanningTask],
+        tasks: impl IntoIterator<Item = PlanningTask>,
         client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
     ) -> Self;
     fn with_fixture_recognition(
@@ -52,15 +54,18 @@ pub trait PlanningFixture: Sized {
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
-            &[
-                Background,
-                Persona,
-                Interaction,
-                Events,
-                Metrics,
-                Characterizations,
-                OpeningReview,
-            ],
+            PlanningTask::VARIANTS.iter().copied().filter(|task| {
+                matches!(
+                    task,
+                    Background
+                        | Persona
+                        | Interaction
+                        | Events
+                        | Metrics
+                        | Characterizations
+                        | OpeningReview
+                )
+            }),
             client,
         )
     }
@@ -68,10 +73,7 @@ pub trait PlanningFixture: Sized {
         self,
         client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
     ) -> Self {
-        self.fixture_client(
-            &[nekos::components::planning::PlanningTask::Background],
-            client,
-        )
+        self.fixture_client(std::iter::once(PlanningTask::Background), client)
     }
     fn with_fixture_assessment(
         self,
@@ -79,7 +81,12 @@ pub trait PlanningFixture: Sized {
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
-            &[Persona, Events, Metrics, Characterizations, OpeningReview],
+            PlanningTask::VARIANTS.iter().copied().filter(|task| {
+                matches!(
+                    task,
+                    Persona | Events | Metrics | Characterizations | OpeningReview
+                )
+            }),
             client,
         )
     }
@@ -88,7 +95,13 @@ pub trait PlanningFixture: Sized {
         client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
-        self.fixture_client(&[Persona, Metrics, Characterizations], client)
+        self.fixture_client(
+            PlanningTask::VARIANTS
+                .iter()
+                .copied()
+                .filter(|task| matches!(task, Persona | Metrics | Characterizations)),
+            client,
+        )
     }
     fn with_fixture_creative(
         self,
@@ -96,7 +109,9 @@ pub trait PlanningFixture: Sized {
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
-            &[Coupling, Setups, Opening, Payoff, OpeningRevision],
+            PlanningTask::VARIANTS.iter().copied().filter(|task| {
+                matches!(task, Coupling | Setups | Opening | Payoff | OpeningRevision)
+            }),
             client,
         )
     }
@@ -108,12 +123,44 @@ impl<
 {
     fn fixture_client(
         mut self,
-        tasks: &[nekos::components::planning::PlanningTask],
+        tasks: impl IntoIterator<Item = PlanningTask>,
         client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
     ) -> Self {
         for task in tasks {
-            self = self.with_planning_client(*task, client.clone());
+            self = self.with_planning_client(task, client.clone());
         }
         self
     }
+}
+
+#[allow(dead_code)]
+pub fn fixture_balance_runtime<
+    W: nekos::components::review::client::WriterClient,
+    C: nekos::components::review::client::CorrectorClient
+        + nekos::components::review::client::BalanceClient
+        + 'static,
+>(
+    storage: nekos::storage::Storage,
+    writer: W,
+    corrector: C,
+    prompts: nekos::prompt_config::BehaviorConfig,
+) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C>> {
+    let writer = std::sync::Arc::new(writer);
+    let corrector = std::sync::Arc::new(corrector);
+    let clients = nekos::orchestrator::Clients {
+        draft: writer.clone(),
+        revision: writer,
+        audits: prompts
+            .corrector
+            .audits
+            .iter()
+            .map(|a| (a.name.clone(), corrector.clone()))
+            .collect(),
+        verification: corrector.clone(),
+        revision_continuity: corrector.clone(),
+        voice: None,
+        balance: Some(corrector.clone()),
+        planning: std::collections::BTreeMap::new(),
+    };
+    nekos::orchestrator::Orchestrator::new(storage, clients, prompts)
 }

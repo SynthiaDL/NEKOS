@@ -4,9 +4,11 @@
 
 ## 文档与原子提交
 
-存储接受带 kind 和显式 schema version 的不透明文档，不解释世界、Drama 或 Balance。Repository 定义 `nekos.world`、`nekos.narrative` 和 `nekos.response.writer` 等业务文档及其解码校验。新部件可增加文档，不要求存储理解其结果类型。
+存储接受 `Document<DocumentChecked>`，其不透明 envelope 已检查 kind 非空及显式 schema version 为正，不解释世界、Drama 或 Balance。编码或数据库读取将裸 `DocumentData` 转换为已检查状态一次；写入批次只额外检查 kind 重复及事务边界，不重复检查单个 envelope。Repository 定义 `nekos.world`、`nekos.narrative` 和 `nekos.response.writer` 等业务文档及其解码校验。新部件可增加文档，不要求存储理解其结果类型。
 
 一个批次原子保存所有文档，检查预期 head 和 context revision，推进分支并完成 attempt。相同请求重复提交返回原收据，不能替换原文档。失败不保存半批世界状态。诊断、准备结果、物理会话状态和可重算派生缓存有各自用途，不等同于已提交剧情。
+
+场景文件在加载边界从 `SceneFile<Unchecked>` 转换为 `SceneFile<SceneChecked>`，检查版本、标识、时间与正文。Repository 导入消费已检查场景，不再次验证文件。状态标签不进入 JSON/TOML；需要修改时先提取裸数据，再重新检查。完整 typestate 约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
 
 ## 读取必须固定边界
 
@@ -33,3 +35,9 @@ SQLite 布局迁移是另一个边界，见 [storage/migrations.rs](../src/stora
 验证入口：[document_migration](../tests/document_migration.rs)、[history_migration](../tests/history_migration.rs)、[runtime commit](../tests/runtime/commit.rs)、[runtime history](../tests/runtime/history.rs)。
 
 当前 v16 世界加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `domain/world/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup 的归档 JSON 形状保持不变，加载后使用明确的提案内容类型。
+
+## 内部命名与准备结果
+
+准备结果通过 `load_prepared_result` 读取，通过 `insert_prepared_result_if_absent` 写入；写入返回数据库中的胜出结果，保留并发插入的首个胜者及请求内容冲突检查。后端会话与前缀缓存记录定义在 `contracts::backend`，数据库仍保存相同记录。
+
+内部 Rust 名称保留世界 v16 的存档字段：`Direction.core` 序列化为 `episode`，`cast_history` 为 `history`，`appearances_through_turn` 为 `appearances_through`，topology 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`selected_payoff_hook_id` / `setup_attempted_event_ids` 保留 `selected_payoff` / `setup_attempted`。诊断的 `GenerationStage.backend` 保留序列化字段和 SQL 列 `provider`，不需要数据库或世界迁移。

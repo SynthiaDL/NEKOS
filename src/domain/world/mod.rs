@@ -14,7 +14,7 @@ pub struct WorldState {
     pub through_time: Option<String>,
     pub observed_through_turn_id: Option<String>,
     pub background: crate::domain::background::BackgroundState,
-    pub drama: Option<crate::domain::drama::InterventionState>,
+    pub drama: Option<crate::domain::drama::DramaState>,
 }
 impl Default for WorldState {
     fn default() -> Self {
@@ -23,7 +23,7 @@ impl Default for WorldState {
             through_time: None,
             observed_through_turn_id: None,
             background: crate::domain::background::BackgroundState::default(),
-            drama: Some(crate::domain::drama::InterventionState::default()),
+            drama: Some(crate::domain::drama::DramaState::default()),
         }
     }
 }

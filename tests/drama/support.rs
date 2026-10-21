@@ -4,10 +4,12 @@ use nekos::domain::drama::{
 };
 
 pub(super) fn catalog() -> DramaConfig {
-    nekos::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml"))
+    nekos::prompt_config::BehaviorConfig::load(std::path::Path::new("prompts.toml"))
         .unwrap()
         .drama_designer
         .unwrap()
+        .into_data()
+        .into()
 }
 
 pub(super) fn eligible(name: &str, available: bool) -> Eligibility {

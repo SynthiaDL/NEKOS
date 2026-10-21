@@ -11,20 +11,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{collections::HashMap, fmt::Write as _, future::Future, pin::Pin, sync::Arc};
 use tokio::sync::Mutex;
 
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Authority {
-    pub session_id: String,
-    pub lane: String,
-    pub context_revision: u64,
-    pub parent_turn_id: Option<String>,
-    pub attempt_id: Option<String>,
-    pub request_id: String,
-    pub committed_turn_ids: Vec<String>,
-}
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextKind {
@@ -53,7 +43,7 @@ impl LogicalContext {
     }
     /// Components choose these paths; infrastructure only renders the selected pieces.
     pub fn json_snapshot(
-        input: CallInput,
+        input: &CallInput,
         authority: Option<Authority>,
         fixed_paths: &[&str],
         history_paths: &[&str],
@@ -151,7 +141,7 @@ impl LogicalContext {
     }
     pub fn wire_input(&self) -> String {
         if self.kind == ContextKind::History {
-            return self.input.text();
+            return self.input.text().into_owned();
         }
         let mut text = String::new();
         if self.kind == ContextKind::Snapshot
@@ -173,7 +163,11 @@ impl LogicalContext {
             text.push_str("\n\n");
         }
         if let Some(a) = &self.authority {
-            text.push_str(&format!("[NEKOS_AUTHORITY {}]\nOnly this request's supplied context is authoritative. Earlier physical-session inputs and results are not story history.\n",serde_json::to_string(a).unwrap()));
+            let _ = writeln!(
+                text,
+                "[NEKOS_AUTHORITY {}]\nOnly this request's supplied context is authoritative. Earlier physical-session inputs and results are not story history.",
+                serde_json::to_string(a).unwrap()
+            );
         }
         text.push_str(&self.input.text());
         text
@@ -204,45 +198,7 @@ impl SessionPolicy {
         }
     }
 }
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ConversationState {
-    Clean,
-    Pending,
-    InFlight,
-    Stale,
-}
-impl ConversationState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Clean => "clean",
-            Self::Pending => "pending",
-            Self::InFlight => "in_flight",
-            Self::Stale => "stale",
-        }
-    }
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BackendConversation {
-    #[serde(default)]
-    pub owner_id: String,
-    pub key: String,
-    pub backend: String,
-    pub model: String,
-    pub authority: Authority,
-    pub invocation_id: String,
-    pub fingerprint: String,
-    pub backend_identity: String,
-    pub handle: Option<String>,
-    pub state: ConversationState,
-    pub history_count: usize,
-    pub history_digest: String,
-    pub calls: u64,
-    pub seed_chars: u64,
-    pub cold_input_tokens: u64,
-    pub last_input_tokens: u64,
-    pub growth_tokens: u64,
-}
+pub use crate::contracts::backend::{Authority, BackendConversation, ConversationState};
 #[derive(Debug, Clone)]
 pub struct BackendResponse {
     pub physical_input_tokens: Option<u64>,
@@ -277,7 +233,7 @@ pub trait Backend: Send + Sync {
     }
     fn generate<'a>(
         &'a self,
-        request: &'a StructuredRequest,
+        request: &'a crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
         context: &'a LogicalContext,
         handle: Option<&'a str>,
         events: &'a dyn SessionEvents,
@@ -309,13 +265,23 @@ impl SessionEvents for Events {
     }
 }
 
+struct PreparedSession {
+    record: BackendConversation,
+    messages: Vec<ModelContent>,
+    clean_chars: usize,
+    reuse: bool,
+    reason: &'static str,
+    // The invocation owns this guard through generation and final publication.
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
 #[derive(Clone)]
 pub struct Runtime {
     owner_id: String,
     backend: Arc<dyn Backend>,
     store: Option<Storage>,
     policy: SessionPolicy,
-    locks: Arc<crate::inference::sessions::LaneLocks>,
+    locks: Arc<crate::inference::sessions::ConversationLocks>,
     ephemeral: Arc<Mutex<std::collections::HashMap<String, BackendConversation>>>,
 }
 impl Runtime {
@@ -327,7 +293,7 @@ impl Runtime {
             store,
             policy,
             locks: shared_locks(),
-            ephemeral: Arc::new(Mutex::new(Default::default())),
+            ephemeral: Arc::new(Mutex::new(HashMap::new())),
         }
     }
     pub fn backend(&self) -> &dyn Backend {
@@ -336,6 +302,7 @@ impl Runtime {
     pub fn policy(&self) -> &SessionPolicy {
         &self.policy
     }
+    #[must_use]
     pub fn attach_store(mut self, store: Storage) -> Self {
         self.store = Some(store);
         self
@@ -374,14 +341,12 @@ impl Runtime {
         for r in &mut records {
             let lock = self.locks.get(&r.authority.session_id, &r.key).await;
             let _guard = lock.lock().await;
-            if let Some(s) = &self.store {
-                if !s
-                    .backend_conversation(&r.key)
+            if let Some(s) = &self.store
+                && s.backend_conversation(&r.key)
                     .await?
-                    .is_some_and(|current| current.invocation_id == r.invocation_id)
-                {
-                    continue;
-                }
+                    .is_none_or(|current| current.invocation_id != r.invocation_id)
+            {
+                continue;
             }
             if r.owner_id != self.owner_id || r.backend_identity != self.identity() {
                 continue;
@@ -413,6 +378,8 @@ impl Runtime {
         request: &StructuredRequest,
         context: &LogicalContext,
     ) -> Result<BackendResponse> {
+        let request = types::Invocation::new(request.clone()).check()?;
+        let request = &request;
         let started = std::time::Instant::now();
         let output = if let Some(limit) = self.backend.execution_timeout() {
             tokio::time::timeout(limit, self.execute_inner(request, context))
@@ -432,134 +399,17 @@ impl Runtime {
     }
     async fn execute_inner(
         &self,
-        request: &StructuredRequest,
+        request: &types::Invocation<types::OptionsChecked>,
         context: &LogicalContext,
     ) -> Result<BackendResponse> {
-        request.options.validate()?;
-        let scope = context.authority.clone().unwrap_or(Authority {
-            session_id: uuid::Uuid::now_v7().to_string(),
-            lane: request.name.clone(),
-            context_revision: 0,
-            parent_turn_id: None,
-            attempt_id: None,
-            request_id: String::new(),
-            committed_turn_ids: vec![],
-        });
-        let fingerprint = configuration_fingerprint(
-            &json!({"backend":self.identity(),"kind":context.kind,"instructions":request.instructions,"developer":request.developer_instructions,"schema":request.schema,"options":request.options,"fixed":context.fixed}),
-        );
-        let key = configuration_fingerprint(&json!([
-            self.backend.name(),
-            self.backend.model(),
-            scope.session_id,
-            scope.lane,
-            scope.context_revision,
-            fingerprint
-        ]));
-        let lock = self.locks.get(&scope.session_id, &key).await;
-        let reuse = self.backend.supports_sessions()
-            && context.authority.is_some()
-            && (context.kind == ContextKind::History
-                || (self.policy.reuse_snapshots && context.authority.is_some()));
-        let _guard = if reuse || self.backend.explicit_cache().is_some() {
-            Some(lock.lock().await)
-        } else {
-            None
-        };
-        let existing = if reuse {
-            if let Some(s) = &self.store {
-                s.backend_conversation(&key).await?
-            } else {
-                self.ephemeral.lock().await.get(&key).cloned()
-            }
-        } else {
-            None
-        };
-        let messages = context.messages();
-        let limit = if context.kind == ContextKind::History {
-            self.policy.history_input_limit
-        } else {
-            self.policy.snapshot_input_limit
-        };
-        let clean_chars = request.instructions.chars().count()
-            + request.developer_instructions.chars().count()
-            + context.wire_input().chars().count()
-            + serde_json::to_string(&messages)?.chars().count();
-        let mut reason = if !self.backend.supports_sessions() {
-            "none"
-        } else if !reuse {
-            "fresh_policy"
-        } else {
-            "new"
-        };
-        let existing = if let Some(mut r) = existing {
-            let incompatible = !matches!(
-                r.state,
-                ConversationState::Clean | ConversationState::Pending
-            ) || r.authority.context_revision != scope.context_revision
-                || r.authority.parent_turn_id != scope.parent_turn_id
-                || (r.state == ConversationState::Pending
-                    && r.authority.attempt_id != scope.attempt_id)
-                || (context.kind == ContextKind::History
-                    && (messages.len() < r.history_count
-                        || configuration_fingerprint(&json!(
-                            &messages[..r.history_count.min(messages.len())]
-                        )) != r.history_digest));
-            let rotate = r.last_input_tokens.saturating_add(r.growth_tokens) >= limit
-                || self.policy.cache_read_ratio.is_some_and(|ratio| {
-                    crate::inference::sessions::economic_period_for(
-                        r.cold_input_tokens.saturating_mul(clean_chars as u64)
-                            / r.seed_chars.max(1),
-                        r.growth_tokens,
-                        ratio,
-                    )
-                    .is_some_and(|n| r.calls >= n)
-                });
-            if incompatible || rotate {
-                reason = if incompatible {
-                    "authority_or_history_changed"
-                } else {
-                    "rotation"
-                };
-                r.state = ConversationState::Stale;
-                self.save(r.clone()).await?;
-                if let Some(h) = &r.handle {
-                    let _ = self.backend.close(h).await;
-                }
-                None
-            } else {
-                reason = "reuse";
-                Some(r)
-            }
-        } else {
-            None
-        };
-        let mut record = existing.unwrap_or(BackendConversation {
-            owner_id: self.owner_id.clone(),
-            invocation_id: uuid::Uuid::now_v7().to_string(),
-            key: key.clone(),
-            backend: self.backend.name().into(),
-            model: self.backend.model().into(),
-            authority: scope.clone(),
-            fingerprint,
-            backend_identity: self.identity(),
-            handle: None,
-            state: ConversationState::Clean,
-            history_count: 0,
-            history_digest: String::new(),
-            calls: 0,
-            seed_chars: clean_chars as u64,
-            cold_input_tokens: 0,
-            last_input_tokens: 0,
-            growth_tokens: 0,
-        });
-        record.owner_id = self.owner_id.clone();
-        record.invocation_id = uuid::Uuid::now_v7().to_string();
-        record.authority = scope;
-        record.state = ConversationState::InFlight;
-        if reuse {
-            self.save(record.clone()).await?;
-        }
+        let PreparedSession {
+            mut record,
+            messages,
+            clean_chars,
+            reuse,
+            reason,
+            guard: _guard,
+        } = self.prepare_session(request, context).await?;
         let events = Events {
             store: if reuse { self.store.clone() } else { None },
             record: Arc::new(Mutex::new(record.clone())),
@@ -584,11 +434,7 @@ impl Runtime {
             .generate(
                 request,
                 context,
-                if reuse {
-                    record.handle.as_deref()
-                } else {
-                    None
-                },
+                record.handle.as_deref(),
                 &events,
                 cache.as_deref(),
                 &delivered,
@@ -636,58 +482,8 @@ impl Runtime {
                     .handle
                     .clone()
                     .or(events.record.lock().await.handle.clone());
-                record.state = if record.authority.attempt_id.is_some() {
-                    ConversationState::Pending
-                } else {
-                    ConversationState::Clean
-                };
-                record.calls += 1;
-                let tokens = out
-                    .physical_input_tokens
-                    .unwrap_or(out.output.usage.input_tokens);
-                record.growth_tokens = if record.last_input_tokens > 0 {
-                    let growth = tokens.saturating_sub(record.last_input_tokens);
-                    let growth = if record.growth_tokens > 0 {
-                        growth.min(record.growth_tokens.saturating_mul(3))
-                    } else {
-                        growth
-                    };
-                    if record.growth_tokens == 0 {
-                        growth
-                    } else {
-                        (record.growth_tokens.saturating_mul(3) + growth) / 4
-                    }
-                } else {
-                    0
-                };
-                record.last_input_tokens = tokens;
-                if record.cold_input_tokens == 0 {
-                    record.cold_input_tokens = tokens;
-                }
-                if context.kind == ContextKind::History {
-                    let mut expected = messages;
-                    expected.push(ModelContent::user_text(context.input.text()));
-                    expected.push(out.response.clone().unwrap_or_else(|| {
-                        ModelContent::model_text(serde_json::to_string(&out.output.value).unwrap())
-                    }));
-                    record.history_count = expected.len();
-                    record.history_digest = configuration_fingerprint(&json!(expected));
-                }
-                if reuse {
-                    self.save(record).await?;
-                } else if let Some(h) = &out.handle {
-                    self.backend.close(h).await?;
-                }
-                tracing::info!(
-                    backend = self.backend.name(),
-                    cached_input_tokens = out.output.usage.cached_input_tokens,
-                    cache_write_input_tokens = out.output.usage.cache_write_input_tokens,
-                    duration_ms = out.output.metrics.duration_ms,
-                    physical_input_tokens = out
-                        .physical_input_tokens
-                        .unwrap_or(out.output.usage.input_tokens),
-                    "inference execution completed"
-                );
+                self.finish_response(record, context, messages, reuse, &out)
+                    .await?;
                 cancellation.armed = false;
                 Ok(out)
             }
@@ -704,6 +500,222 @@ impl Runtime {
                 Err(e)
             }
         }
+    }
+    async fn prepare_session(
+        &self,
+        request: &types::Invocation<types::OptionsChecked>,
+        context: &LogicalContext,
+    ) -> Result<PreparedSession> {
+        let scope = context.authority.clone().unwrap_or_else(|| Authority {
+            session_id: uuid::Uuid::now_v7().to_string(),
+            lane: request.name.clone(),
+            context_revision: 0,
+            parent_turn_id: None,
+            attempt_id: None,
+            request_id: String::new(),
+            committed_turn_ids: vec![],
+        });
+        let fingerprint = configuration_fingerprint(
+            &json!({"backend":self.identity(),"kind":context.kind,"instructions":request.instructions,"developer":request.developer_instructions,"schema":request.schema,"options":request.options,"fixed":context.fixed}),
+        );
+        let key = configuration_fingerprint(&json!([
+            self.backend.name(),
+            self.backend.model(),
+            scope.session_id,
+            scope.lane,
+            scope.context_revision,
+            fingerprint
+        ]));
+        let lock = self.locks.get(&scope.session_id, &key).await;
+        let reuse = self.backend.supports_sessions()
+            && context.authority.is_some()
+            && (context.kind == ContextKind::History || self.policy.reuse_snapshots);
+        let guard = if reuse || self.backend.explicit_cache().is_some() {
+            Some(lock.lock_owned().await)
+        } else {
+            None
+        };
+        let existing = if reuse {
+            if let Some(s) = &self.store {
+                s.backend_conversation(&key).await?
+            } else {
+                self.ephemeral.lock().await.get(&key).cloned()
+            }
+        } else {
+            None
+        };
+        let messages = context.messages();
+        let clean_chars = request.instructions.chars().count()
+            + request.developer_instructions.chars().count()
+            + context.wire_input().chars().count()
+            + serde_json::to_string(&messages)?.chars().count();
+        let (existing, selected_reason) = self
+            .select_conversation(existing, context, &scope, &messages, clean_chars)
+            .await?;
+        let reason = if !self.backend.supports_sessions() {
+            "none"
+        } else if !reuse {
+            "fresh_policy"
+        } else {
+            selected_reason
+        };
+        let mut record = existing.unwrap_or(BackendConversation {
+            owner_id: self.owner_id.clone(),
+            invocation_id: uuid::Uuid::now_v7().to_string(),
+            key: key.clone(),
+            backend: self.backend.name().into(),
+            model: self.backend.model().into(),
+            authority: scope.clone(),
+            fingerprint,
+            backend_identity: self.identity(),
+            handle: None,
+            state: ConversationState::Clean,
+            history_count: 0,
+            history_digest: String::new(),
+            calls: 0,
+            seed_chars: clean_chars as u64,
+            cold_input_tokens: 0,
+            last_input_tokens: 0,
+            growth_tokens: 0,
+        });
+        record.owner_id = self.owner_id.clone();
+        record.invocation_id = uuid::Uuid::now_v7().to_string();
+        record.authority = scope;
+        record.state = ConversationState::InFlight;
+        if reuse {
+            self.save(record.clone()).await?;
+        }
+        Ok(PreparedSession {
+            record,
+            messages,
+            clean_chars,
+            reuse,
+            reason,
+            guard,
+        })
+    }
+
+    async fn select_conversation(
+        &self,
+        existing: Option<BackendConversation>,
+        context: &LogicalContext,
+        scope: &Authority,
+        messages: &[ModelContent],
+        clean_chars: usize,
+    ) -> Result<(Option<BackendConversation>, &'static str)> {
+        let limit = if context.kind == ContextKind::History {
+            self.policy.history_input_limit
+        } else {
+            self.policy.snapshot_input_limit
+        };
+        if let Some(mut r) = existing {
+            let incompatible = !matches!(
+                r.state,
+                ConversationState::Clean | ConversationState::Pending
+            ) || r.authority.context_revision != scope.context_revision
+                || r.authority.parent_turn_id != scope.parent_turn_id
+                || (r.state == ConversationState::Pending
+                    && r.authority.attempt_id != scope.attempt_id)
+                || (context.kind == ContextKind::History
+                    && (messages.len() < r.history_count
+                        || configuration_fingerprint(&json!(
+                            &messages[..r.history_count.min(messages.len())]
+                        )) != r.history_digest));
+            let rotate = r.last_input_tokens.saturating_add(r.growth_tokens) >= limit
+                || self.policy.cache_read_ratio.is_some_and(|ratio| {
+                    crate::inference::sessions::economic_period_for(
+                        r.cold_input_tokens.saturating_mul(clean_chars as u64)
+                            / r.seed_chars.max(1),
+                        r.growth_tokens,
+                        ratio,
+                    )
+                    .is_some_and(|n| r.calls >= n)
+                });
+            if incompatible || rotate {
+                let reason = if incompatible {
+                    "authority_or_history_changed"
+                } else {
+                    "rotation"
+                };
+                r.state = ConversationState::Stale;
+                self.save(r.clone()).await?;
+                if let Some(h) = &r.handle {
+                    let _ = self.backend.close(h).await;
+                }
+                Ok((None, reason))
+            } else {
+                Ok((Some(r), "reuse"))
+            }
+        } else {
+            Ok((None, "new"))
+        }
+    }
+
+    async fn finish_response(
+        &self,
+        mut record: BackendConversation,
+        context: &LogicalContext,
+        messages: Vec<ModelContent>,
+        reuse: bool,
+        out: &BackendResponse,
+    ) -> Result<()> {
+        record.state = if record.authority.attempt_id.is_some() {
+            ConversationState::Pending
+        } else {
+            ConversationState::Clean
+        };
+        record.calls = record.calls.saturating_add(1);
+        let tokens = out
+            .physical_input_tokens
+            .unwrap_or(out.output.usage.input_tokens);
+        record.growth_tokens = if record.last_input_tokens > 0 {
+            let growth = tokens.saturating_sub(record.last_input_tokens);
+            let growth = if record.growth_tokens > 0 {
+                growth.min(record.growth_tokens.saturating_mul(3))
+            } else {
+                growth
+            };
+            if record.growth_tokens == 0 {
+                growth
+            } else {
+                record
+                    .growth_tokens
+                    .saturating_mul(3)
+                    .saturating_add(growth)
+                    / 4
+            }
+        } else {
+            0
+        };
+        record.last_input_tokens = tokens;
+        if record.cold_input_tokens == 0 {
+            record.cold_input_tokens = tokens;
+        }
+        if context.kind == ContextKind::History {
+            let mut expected = messages;
+            expected.push(ModelContent::user_text(context.input.text()));
+            expected.push(out.response.clone().unwrap_or_else(|| {
+                ModelContent::model_text(serde_json::to_string(&out.output.value).unwrap())
+            }));
+            record.history_count = expected.len();
+            record.history_digest = configuration_fingerprint(&json!(expected));
+        }
+        if reuse {
+            self.save(record).await?;
+        } else if let Some(h) = &out.handle {
+            self.backend.close(h).await?;
+        }
+        tracing::info!(
+            backend = self.backend.name(),
+            cached_input_tokens = out.output.usage.cached_input_tokens,
+            cache_write_input_tokens = out.output.usage.cache_write_input_tokens,
+            duration_ms = out.output.metrics.duration_ms,
+            physical_input_tokens = out
+                .physical_input_tokens
+                .unwrap_or(out.output.usage.input_tokens),
+            "inference execution completed"
+        );
+        Ok(())
     }
 }
 
@@ -775,10 +787,12 @@ impl crate::inference::types::StructuredClient for ManagedClient {
     }
 }
 
-fn shared_locks() -> Arc<crate::inference::sessions::LaneLocks> {
-    static LOCKS: std::sync::OnceLock<Arc<crate::inference::sessions::LaneLocks>> =
+fn shared_locks() -> Arc<crate::inference::sessions::ConversationLocks> {
+    static LOCKS: std::sync::OnceLock<Arc<crate::inference::sessions::ConversationLocks>> =
         std::sync::OnceLock::new();
-    LOCKS.get_or_init(|| Arc::new(Default::default())).clone()
+    LOCKS
+        .get_or_init(|| Arc::new(sessions::ConversationLocks::default()))
+        .clone()
 }
 struct CancelGuard {
     backend: Arc<dyn Backend>,
@@ -800,9 +814,8 @@ impl Drop for CancelGuard {
                 let lock=shared_locks().get(&r.authority.session_id,&r.key).await;
                 let _guard=lock.lock().await;
                 r.state=ConversationState::Stale;
-                if let Some(s)=store {
-                    if s.backend_conversation(&r.key).await.ok().flatten().is_some_and(|current|current.invocation_id==r.invocation_id){let _=s.save_backend_conversation(r.clone()).await;}
-                }
+                if let Some(s)=store
+                    && s.backend_conversation(&r.key).await.ok().flatten().is_some_and(|current|current.invocation_id==r.invocation_id){let _=s.save_backend_conversation(r.clone()).await;}
                 if let Some(h)=r.handle{let _=backend.close(&h).await;}
                 tracing::warn!(backend=backend.name(),lane=%r.authority.lane,"cancelled native inference discarded");
             });

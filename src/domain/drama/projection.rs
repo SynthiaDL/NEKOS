@@ -1,6 +1,6 @@
 //! Explicit model and sampling projections; archival and diagnostic data stay out.
 use super::{
-    ActivityCoupling, AppearanceBatch, Direction, InterventionState, Metrics, PendingAllocation,
+    ActivityCoupling, AppearanceBatch, Direction, DramaState, Metrics, PendingAllocation,
     Replacement, RetiredDirection, events,
 };
 use crate::domain::proposal_feedback::{FeedbackView, HookView, feedback_input, hook_projection};
@@ -12,12 +12,14 @@ pub struct CreativeView<'a> {
     pub proposal_rejections: Vec<FeedbackView<'a>>,
     pub events: Vec<&'a events::ActualEvent>,
     pub hooks: Vec<HookView<'a>>,
-    pub setup_attempted: &'a [String],
-    pub selected_payoff: &'a Option<String>,
+    #[serde(rename = "setup_attempted")]
+    pub setup_attempted_event_ids: &'a [String],
+    #[serde(rename = "selected_payoff")]
+    pub selected_payoff_hook_id: &'a Option<String>,
     pub payoff_opening: &'a Option<events::Opening>,
 }
 impl<'a> CreativeView<'a> {
-    pub fn new(state: &'a InterventionState, live_only: bool) -> Self {
+    pub fn new(state: &'a DramaState, live_only: bool) -> Self {
         let c = &state.creative;
         Self {
             proposal_rejections: feedback_input(&c.proposal_rejections),
@@ -38,8 +40,8 @@ impl<'a> CreativeView<'a> {
                 })
                 .map(|h| hook_projection(h, c.hook_plan_blocked(&h.id)))
                 .collect(),
-            setup_attempted: &c.setup_attempted,
-            selected_payoff: &c.selected_payoff,
+            setup_attempted_event_ids: &c.setup_attempted_event_ids,
+            selected_payoff_hook_id: &c.selected_payoff_hook_id,
             payoff_opening: &c.payoff_opening,
         }
     }
@@ -52,7 +54,8 @@ pub struct StateView<'a> {
     creative: CreativeView<'a>,
     pending_allocation: &'a Option<PendingAllocation>,
     appearances: &'a Vec<AppearanceBatch>,
-    appearances_through: &'a usize,
+    #[serde(rename = "appearances_through")]
+    appearances_through_turn: &'a usize,
     missed_facets: &'a BTreeMap<String, BTreeMap<String, u64>>,
     pressure: &'a f64,
     cooldown_remaining: &'a usize,
@@ -66,7 +69,7 @@ pub struct StateView<'a> {
     metrics: &'a Option<Metrics>,
     protected_actors: &'a BTreeSet<String>,
 }
-impl InterventionState {
+impl DramaState {
     pub fn model_view(&self) -> StateView<'_> {
         StateView {
             activity_coupling: &self.activity_coupling,
@@ -74,14 +77,14 @@ impl InterventionState {
             creative: CreativeView::new(self, false),
             pending_allocation: &self.pending_allocation,
             appearances: &self.appearances,
-            appearances_through: &self.appearances_through,
+            appearances_through_turn: &self.appearances_through_turn,
             missed_facets: &self.missed_facets,
             pressure: &self.pressure,
             cooldown_remaining: &self.cooldown_remaining,
             directions: &self.directions,
             decided_at: &self.decided_at,
             replaced: &self.replaced,
-            history: &self.history,
+            history: &self.cast_history,
             facet_history: &self.facet_history,
             ended: &self.ended,
             window_turns: &self.window_turns,

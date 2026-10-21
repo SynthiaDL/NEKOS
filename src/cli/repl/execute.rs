@@ -4,10 +4,11 @@ use super::{
     files,
     result::{Event, Execution, Failure},
 };
+use anyhow::Context as _;
 use nekos::{
     Result,
     components::review::client::{CorrectorClient, WriterClient},
-    domain::{scene::SceneFile, turns::ContextDraft},
+    domain::{scene::SceneFile, turns::CommittedContext},
     orchestrator::Orchestrator,
     repository::Error as RepositoryError,
     storage::Error as StorageError,
@@ -55,7 +56,7 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
         self.current()
             .ok_or_else(|| crate::cli::error::Error::NoCurrentSession.into())
     }
-    async fn context(&self) -> Result<ContextDraft> {
+    async fn context(&self) -> Result<CommittedContext> {
         Ok(self
             .runtime
             .repository()
@@ -91,10 +92,10 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
             Command::SceneLoad(path) => Event::SceneLoaded(
                 self.runtime
                     .repository()
-                    .import_scene(SceneFile::load(&path)?)
+                    .import_scene(files::load_scene(path).await?)
                     .await?,
             ),
-            Command::SceneList => self.list_scenes().await?,
+            Command::SceneList => self.list_scenes(events).await?,
             Command::SessionList => self.list_sessions().await?,
             Command::SessionLoad(id) => self.load_session(id).await?,
             Command::Export(path) => {
@@ -138,7 +139,10 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
             Command::DebugAttempt(selector) => self.attempt(selector).await?,
             Command::CanonShow => Event::Canon(self.context().await?.character_canon),
             Command::CanonLoad(path) => {
-                let canon = std::fs::read_to_string(&path)?;
+                let read_path = path.clone();
+                let canon = tokio::task::spawn_blocking(move || std::fs::read_to_string(read_path))
+                    .await?
+                    .with_context(|| format!("loading canon {}", path.display()))?;
                 self.runtime
                     .storage()
                     .set_character_canon(self.session_id()?, &canon)
@@ -167,15 +171,9 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
         events.push(event);
         Ok(())
     }
-    async fn list_scenes(&self) -> Result<Event> {
+    async fn list_scenes(&self, events: &mut Vec<Event>) -> Result<Event> {
         let imported = self.runtime.storage().list_scenes().await?;
-        let files = files::scene_files(Path::new("scenes"))?
-            .into_iter()
-            .map(|path| {
-                let scene = SceneFile::load(&path);
-                (path, scene)
-            })
-            .collect();
+        let files = discover_scenes(Path::new("scenes"), events).await?;
         Ok(Event::Scenes { imported, files })
     }
     async fn list_sessions(&self) -> Result<Event> {
@@ -203,7 +201,7 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
         let session = if self.runtime.planner_enabled() {
             self.runtime
                 .repository()
-                .fork_before_with_world(self.session_id()?, &turn)
+                .fork_before_validating_world(self.session_id()?, &turn)
                 .await?
         } else {
             self.runtime
@@ -291,8 +289,10 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
             {
                 Ok(session) => session,
                 Err(RepositoryError::Storage(StorageError::SceneNotFound(_))) => {
-                    let Some((path, scene)) =
-                        files::find_scene_file(Path::new("scenes"), scene_id)?
+                    let Some((path, scene)) = discover_scenes(Path::new("scenes"), events)
+                        .await?
+                        .into_iter()
+                        .find(|(_, scene)| scene.id == scene_id)
                     else {
                         events.push(Event::SceneMissing(scene_id.into()));
                         return Ok(());
@@ -334,5 +334,56 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
             time,
         });
         Ok(())
+    }
+}
+
+async fn discover_scenes(
+    directory: &Path,
+    events: &mut Vec<Event>,
+) -> Result<Vec<(std::path::PathBuf, SceneFile)>> {
+    let scan = files::scan_scenes(directory).await?;
+    events.extend(scan.warnings.into_iter().map(Event::SceneWarning));
+    Ok(scan.files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn discovery_preserves_valid_scenes_and_renders_warnings_even_on_later_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundled = files::scan_scenes(Path::new("scenes")).await.unwrap();
+        let (source, expected) = &bundled.files[0];
+        std::fs::copy(source, directory.path().join("a-valid.toml")).unwrap();
+        let broken = directory.path().join("z-broken.toml");
+        std::fs::write(&broken, "invalid = [").unwrap();
+        let mut execution = Execution {
+            events: vec![],
+            quit: false,
+            failure: None,
+        };
+        let scenes = discover_scenes(directory.path(), &mut execution.events)
+            .await
+            .unwrap();
+        assert_eq!(scenes[0].1.id, expected.id);
+        execution.events.push(Event::Scenes {
+            imported: vec![],
+            files: scenes,
+        });
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        crate::cli::repl::output::render(&execution, &mut out, &mut err).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains(&expected.id));
+        assert!(
+            String::from_utf8(err)
+                .unwrap()
+                .contains(broken.to_str().unwrap())
+        );
+        execution.failure = Some(Failure::Command(anyhow::anyhow!("later failure")));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        crate::cli::repl::output::render(&execution, &mut out, &mut err).unwrap();
+        let errors = String::from_utf8(err).unwrap();
+        assert!(errors.contains(broken.to_str().unwrap()));
+        assert!(errors.contains("later failure"));
     }
 }

@@ -42,7 +42,7 @@ impl Backend for ProbeBackend {
     }
     fn generate<'a>(
         &'a self,
-        _request: &'a StructuredRequest,
+        _request: &'a nekos::inference::types::Invocation<nekos::inference::types::OptionsChecked>,
         _context: &'a LogicalContext,
         _handle: Option<&'a str>,
         _events: &'a dyn SessionEvents,
@@ -239,7 +239,12 @@ async fn documents_follow_pinned_history_and_forks_including_sparse_updates_and_
     let three = store.boundary(&session.id).await.unwrap();
     assert_eq!(read_mood(&store, &three).await.as_deref(), Some("angry"));
     store
-        .commit_batch(batch(&three, "four", 4, vec![Document::deleted(MOOD)]))
+        .commit_batch(batch(
+            &three,
+            "four",
+            4,
+            vec![Document::deleted(MOOD).unwrap()],
+        ))
         .await
         .unwrap();
     assert!(
@@ -392,7 +397,7 @@ async fn derived_caches_are_namespaced_and_can_be_invalidated_without_changing_c
     store
         .cache_documents(
             "component-a/v1",
-            &BTreeMap::from([("same-key".into(), Document::deleted(MOOD))]),
+            &BTreeMap::from([("same-key".into(), Document::deleted(MOOD).unwrap())]),
         )
         .await
         .unwrap();

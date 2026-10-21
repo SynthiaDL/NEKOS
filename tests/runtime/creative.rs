@@ -21,12 +21,9 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     let creator = CreativeClient::default();
     let mut config = event_prompts();
     // This replay fixture needs a quiet next turn; production cooldown is now zero.
-    config
-        .drama_designer
-        .as_mut()
-        .unwrap()
-        .intervention
-        .cooldown_turns = 2;
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.intervention.cooldown_turns = 2;
+    });
     let initial = Repository::new(&storage)
         .world_state(&session)
         .await
@@ -91,7 +88,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     assert!(writer_input.contains("开端"));
     assert!(!writer_input.contains("相容细节4") || !writer_input.contains("相容细节3")); // Only selected candidate.
     let fork = Repository::new(&storage)
-        .fork_before_with_world(&session.id, &second.turn_id)
+        .fork_before_validating_world(&session.id, &second.turn_id)
         .await
         .unwrap();
     let mut boundary = storage.get_session(&session.id).await.unwrap();
@@ -137,7 +134,7 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
         .drama
         .unwrap();
     assert!((state.pressure - 14.2).abs() < f64::EPSILON);
-    assert!(state.history.is_empty());
+    assert!(state.cast_history.is_empty());
     assert!(state.facet_history.is_empty());
     assert!(state.missed_facets.is_empty());
     assert!(state.directions.is_empty());
@@ -157,12 +154,9 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         .await
         .unwrap();
     let mut p = event_prompts();
-    p.drama_designer
-        .as_mut()
-        .unwrap()
-        .event_designer
-        .opening
-        .timeout_seconds = 1;
+    crate::typestate::edit_drama(&mut p, |drama| {
+        drama.event_designer.opening.timeout_seconds = 1;
+    });
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
@@ -201,8 +195,12 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     let planner = EndpointClient::default();
     let creator = CreativeClient::default();
     let mut p = endpoint_prompts();
-    p.drama_designer.as_mut().unwrap().turn_pressure = 0.0;
-    p.drama_designer.as_mut().unwrap().minute_cap = 0.0;
+    crate::typestate::edit_drama(&mut p, |drama| {
+        drama.turn_pressure = 0.0;
+    });
+    crate::typestate::edit_drama(&mut p, |drama| {
+        drama.minute_cap = 0.0;
+    });
     let writer = FakeWriter::new(vec![
         Ok(draft(1, "巧克力：发现贝壳了，我想做挂件。")),
         Ok(draft(1, "红豆：挂件做好了。")),
@@ -278,8 +276,8 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         .unwrap()
         .drama
         .unwrap();
-    assert!(state.history.is_empty()); // Priority payoff is not a facet allocation.
-    assert_eq!(state.creative.selected_payoff.as_ref(), Some(&id));
+    assert!(state.cast_history.is_empty()); // Priority payoff is not a facet allocation.
+    assert_eq!(state.creative.selected_payoff_hook_id.as_ref(), Some(&id));
     assert_eq!(
         state
             .creative
@@ -340,18 +338,19 @@ async fn designer_setups_and_opening_run_concurrently() {
     };
     // Concurrency must not depend on drawing a player counterpart outside the current scene.
     let mut prompts = event_prompts();
-    let config = prompts.drama_designer.as_mut().unwrap();
-    config.facets.truncate(1);
-    config.facets[0].characters = vec!["巧克力".into()];
-    config.facets[0].profiles = vec![nekos::domain::drama::realization::Profile {
-        scale: nekos::domain::drama::realization::Scale::MultiBeat,
-        scale_weight: 1,
-        relation_weight: 1,
-        required: false,
-        relation: nekos::domain::drama::realization::Relation::Participation,
-        target: nekos::domain::drama::realization::Target::SceneNpc,
-    }];
-    config.characterizations.candidates.clear();
+    crate::typestate::edit_drama(&mut prompts, |config| {
+        config.facets.truncate(1);
+        config.facets[0].characters = vec!["巧克力".into()];
+        config.facets[0].profiles = vec![nekos::domain::drama::realization::Profile {
+            scale: nekos::domain::drama::realization::Scale::MultiBeat,
+            scale_weight: 1,
+            relation_weight: 1,
+            required: false,
+            relation: nekos::domain::drama::realization::Relation::Participation,
+            target: nekos::domain::drama::realization::Target::SceneNpc,
+        }];
+        config.characterizations.candidates.clear();
+    });
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),

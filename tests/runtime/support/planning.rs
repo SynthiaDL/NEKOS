@@ -1,7 +1,7 @@
 use super::clients::{FakeCorrector, FakeWriter, output, prompts};
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::{
-    inference::types::ModelOutput, prompt_config::PromptConfig, repository::Repository,
+    inference::types::ModelOutput, prompt_config::BehaviorConfig, repository::Repository,
     storage::Storage,
 };
 use std::{
@@ -53,7 +53,7 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
                 ready.wait().await;
             }
             let mut calls = self.calls.lock().unwrap();
-            calls.push(r.input.text());
+            calls.push(r.input.text().into_owned());
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
             if (self.malformed || self.invalid_component == Some(r.name.as_str()))
                 && (self.persistent_invalid || input.get("protocol_correction").is_none())
@@ -118,37 +118,26 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
     }
 }
 
-pub(crate) fn endpoint_prompts() -> PromptConfig {
+pub(crate) fn endpoint_prompts() -> BehaviorConfig {
     let mut p = prompts();
-    let production = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let production = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     p.planner = production.planner;
     p.drama_designer = production.drama_designer;
-    p.drama_designer
-        .as_mut()
-        .unwrap()
-        .intervention
-        .activity_coupling
-        .enabled = false;
-    // Existing fixtures exercise the pre-review pipeline; review regressions opt in below.
-    p.drama_designer
-        .as_mut()
-        .unwrap()
-        .event_designer
-        .opening_review_enabled = false;
-    p.drama_designer.as_mut().unwrap().turn_pressure = 12.0;
-    // Most endpoint fixtures do not exercise characterization applicability.
-    p.drama_designer.as_mut().unwrap().characterizations.enabled = false;
-    // These endpoint-only regressions deliberately avoid the opt-in creative call.
-    for f in &mut p.drama_designer.as_mut().unwrap().facets {
-        f.impact = nekos::domain::drama::Impact::SingleOrMultiBeat;
-        f.profiles
-            .retain(|p| p.scale == nekos::domain::drama::realization::Scale::SingleBeat);
-    }
-    p.drama_designer
-        .as_mut()
-        .unwrap()
-        .facets
-        .retain(|f| !f.profiles.is_empty());
+    crate::typestate::edit_drama(&mut p, |drama| {
+        drama.intervention.activity_coupling.enabled = false;
+        // Existing fixtures exercise the pre-review pipeline; review regressions opt in below.
+        drama.event_designer.opening_review_enabled = false;
+        drama.turn_pressure = 12.0;
+        // Most endpoint fixtures do not exercise characterization applicability.
+        drama.characterizations.enabled = false;
+        // These endpoint-only regressions deliberately avoid the opt-in creative call.
+        for f in &mut drama.facets {
+            f.impact = nekos::domain::drama::Impact::SingleOrMultiBeat;
+            f.profiles
+                .retain(|p| p.scale == nekos::domain::drama::realization::Scale::SingleBeat);
+        }
+        drama.facets.retain(|f| !f.profiles.is_empty());
+    });
     p
 }
 
@@ -158,10 +147,11 @@ pub(crate) async fn warmup_drama(
     session: &nekos::contracts::persistence::Session,
 ) -> nekos::contracts::persistence::Session {
     let mut warmup = endpoint_prompts();
-    let config = warmup.drama_designer.as_mut().unwrap();
-    config.turn_pressure = 0.0;
-    config.minute_cap = 0.0;
-    config.intervention.persona_pressure = 0.0;
+    crate::typestate::edit_drama(&mut warmup, |config| {
+        config.turn_pressure = 0.0;
+        config.minute_cap = 0.0;
+        config.intervention.persona_pressure = 0.0;
+    });
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(3),
@@ -184,7 +174,7 @@ pub(crate) async fn warmup_drama(
             .unwrap()
             .drama
             .unwrap()
-            .history
+            .cast_history
             .is_empty()
     );
     current
@@ -253,13 +243,15 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
     }
 }
 
-pub(crate) fn event_prompts() -> PromptConfig {
+pub(crate) fn event_prompts() -> BehaviorConfig {
     let mut p = endpoint_prompts();
-    let original = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
-    p.drama_designer.as_mut().unwrap().facets = original.drama_designer.unwrap().facets;
-    for f in &mut p.drama_designer.as_mut().unwrap().facets {
-        f.profiles
-            .retain(|p| p.scale == nekos::domain::drama::realization::Scale::MultiBeat);
-    }
+    let original = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    crate::typestate::edit_drama(&mut p, |drama| {
+        drama.facets = original.drama_designer.unwrap().into_data().facets;
+        for f in &mut drama.facets {
+            f.profiles
+                .retain(|p| p.scale == nekos::domain::drama::realization::Scale::MultiBeat);
+        }
+    });
     p
 }

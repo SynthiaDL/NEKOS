@@ -10,6 +10,10 @@
 
 配置、上下文或原生历史不兼容时重建。失败或取消不能继续复用半截输出。会话状态在运行时使用 `ConversationState` 枚举，在存储边界保留 `clean/pending/in_flight/stale` 编码，未知状态明确拒绝。只有明确确认会话不存在且尚未接受输入时才允许重建一次；模型接受输入后的不明确失败不自动重放。不同 lane 独立隔离，失败清理不能重启其他活跃 lane。
 
+lane 锁注册表仅保留弱引用；活跃调用和等待者共享同一把锁，后续查找清理已无持有者的键，避免已结束会话永久累积。
+
+有效调用选项在配置覆盖解析完成后，通过 `Invocation<Unchecked>::check()` 进入 `Invocation<OptionsChecked>`。Runtime、session 准备和 backend 传递同一检查状态；backend 仅另查自己的能力限制，不重复通用选项检查。直接 HTTP/Codex 调用也先经过此转换。业务原始 schema 检查产生 `SchemaValue<SchemaChecked>`，规划执行器保留它到类型解码；provider 规范化 schema 属于不同协议约束，不能代替原始 schema。详见 [状态传递](runtime-architecture.md#已验证状态的传递)。
+
 ## CLI 后端
 
 | 后端 | 实现 | NEKOS 的协议与隔离 |
@@ -20,17 +24,21 @@
 
 Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../src/inference/backends/cli.rs)。意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 明确失败，不切换模型或 backend。
 
+Claude 与 Antigravity 的工作目录由共享所有权管理，最后一个 worker 或文件准备任务释放后才删除。文件准备与清理进入阻塞任务，同一目录的准备任务持锁串行执行；取消等待不会提前删除仍在写入的目录，也不会让旧准备任务覆盖后来的文件。同一路径在延迟清理前被重新使用时不会被旧清理任务删除。工作目录路径及原生恢复身份保持稳定。
+
+Codex app-server 在 `initialize` 响应和 `initialized` 通知完成后才向并发调用公开进程。初始化失败或取消会释放尚未公开的进程，后续调用可以重新初始化。最后一个进程持有者释放时终止 reader 和子进程；运行时仍可执行任务时，等待并回收子进程。
+
 ### Claude Code
 
 先在终端完成 `claude auth login`，用 `claude auth status` 检查。适配器要求本机 `claude.ai` 登录，不接受 API key、云供应商或网关认证。子进程清除认证覆盖环境变量，保留 CLI 读取登录所需的 HOME/配置路径，不复制登录 token。
 
-在 `runtime.toml` 的基础设施中声明 `claude_bin`，并为每项选用 Claude 的功能分别填写 backend、model 和推理选项。字段见 [显式配置](configuration.md)。适配器依赖 Claude Code 2.1.296+ 所用的认证状态及结构化协议；这不是对所有后续 CLI 版本的兼容承诺。effort 由适配器及上游模型校验，不隐式降级。显式禁用 thinking、`max_output_tokens` 和应用显式 `cache_key` 不受支持。
+在 `runtime.toml` 的 `llm_backends.claude_code` 中显式启用后端并声明 `bin`，并为每项选用 Claude 的功能分别填写 backend、model 和推理选项。字段见 [显式配置](configuration.md)。适配器依赖 Claude Code 2.1.296+ 所用的认证状态及结构化协议；这不是对所有后续 CLI 版本的兼容承诺。effort 由适配器及上游模型校验，不隐式降级。显式禁用 thinking、`max_output_tokens` 和应用显式 `cache_key` 不受支持。
 
-Snapshot 判定调用新建物理会话，History 在原生前缀兼容时可复用。配置/分支/历史改变或失败时由权威输入重建。普通 Snapshot 不进行经济轮换；可复用历史会话的硬阈值由 `infrastructure.claude_rotation_input_limit` 显式设置；示例为 128000。阈值不会截断完整历史，也不保证冷启动输入能装入上游上下文。
+Snapshot 判定调用新建物理会话，History 在原生前缀兼容时可复用。配置/分支/历史改变或失败时由权威输入重建。普通 Snapshot 不进行经济轮换；可复用历史会话的硬阈值由 `llm_backends.claude_code.rotation_input_limit` 显式设置；示例为 128000。阈值不会截断完整历史，也不保证冷启动输入能装入上游上下文。
 
 ### Antigravity
 
-先使用 `agy` 完成本机登录。在 `runtime.toml` 声明 `antigravity_bin` 及各功能的模型/effort；不作模型替换。子进程移除 `GEMINI_API_KEY` 和 `OPENAI_API_KEY`，避免其他 HTTP 后端的 key 改变认证来源。
+先使用 `agy` 完成本机登录。在 `runtime.toml` 的 `llm_backends.antigravity` 中显式启用后端并声明 `bin` 及各功能的模型/effort；不作模型替换。子进程移除 `GEMINI_API_KEY` 和 `OPENAI_API_KEY`，避免其他 HTTP 后端的 key 改变认证来源。
 
 Agent 使用 `excludeDefaultComponents`，独立临时工作目录，关闭 slash commands，仅允许 `finish` 作为结构化返回协议。不会修改用户全局配置；上游环境包装、账号策略及 hooks 仍可能存在，不能据此声称完全等同于裸 API。启动工具列表不是实际权限的可靠证明；运行中的非 finish 工具或 subagent 事件按失败处理。
 
@@ -44,9 +52,11 @@ Claude 计入当次 `result.usage`，不重复计入跨会话累计 `modelUsage`
 
 Codex/Antigravity 的经济轮换是依据配置的缓存价格比、干净输入估计与增长量计算的输入成本近似，硬输入阈值优先。不是订阅额度或完整费用公式；不包含输出成本及延迟，也不执行自动历史压缩。算法及持久状态见 [inference.rs](../src/inference/mod.rs) 和 [sessions.rs](../src/inference/sessions.rs)。
 
+极小的合法缓存价格比可能使经济轮换周期超出 `u64` 计数范围；此时不设置经济周期，硬输入阈值仍生效，不通过饱和转换或加法溢出生成错误周期。
+
 ## HTTP 后端
 
-[http.rs](../src/inference/backends/http.rs) 提供 Gemini、OpenAI、OpenRouter 和 DeepSeek（OpenAI 兼容协议）适配；CLI 允许哪些角色选择它们由参数类型定义。凭据环境变量名及 base URL 在 `runtime.toml` 的基础设施中显式声明，OpenRouter provider 在各功能的调用配置中分别给出。OpenRouter 固定所选 provider，不自动回退到另一 provider。
+[http.rs](../src/inference/backends/http.rs) 提供 Gemini、OpenAI、OpenRouter 和 DeepSeek（OpenAI 兼容协议）适配；CLI 允许哪些角色选择它们由参数类型定义。凭据环境变量名、base URL 及重试次数在 `runtime.toml` 各自的 `llm_backends.<backend>` 表中显式声明，OpenRouter provider 在各功能的调用配置中分别给出。OpenRouter 固定所选 provider，不自动回退到另一 provider。
 
 连接期限 10 秒；Gemini、OpenAI 和 OpenRouter 完整请求 120 秒，DeepSeek 为 300 秒，均包括读取正文。超时不自动重试；其他可重试错误有有限次数和退避上限。每次请求的显式选项覆盖已配置默认；不支持的选项在发送前明确失败。缓存句柄与原生响应属于通用 inference 数据，不泄漏为业务角色专用接口。
 
@@ -61,3 +71,11 @@ Codex/Antigravity 的经济轮换是依据配置的缓存价格比、干净输�
 CLI 的缺失会话适配保留在各自后端。Claude 的 `result` 事件可使用通用 `error_during_execution`，具体缺失原因仍在 `errors` 和 stderr；仅凭这个 subtype 不能授权重建。适配匹配 `No conversation found with session ID: <请求的 ID>`，不将其他模型或工具的 “not found” 当成会话丢失。Antigravity 可警告请求的会话不存在后输出另一个会话的 init；适配仍拒绝 ID 不匹配，且只在尚未发送本次输入时将明确缺失诊断转换为恢复类型。支持的文本形状及其反例由后端内的分类测试维护，恢复一次及不重放已接受输入由 `tests/backend_sessions.rs` 验证。
 
 本机空 stdin 的缺失会话检查确认了上述两种协议形状，没有发送模型输入；这是适配依据，不保证其他 CLI 版本的错误文字稳定。没有特定缺失诊断的错误继续按失败处理，不扩大恢复条件。
+
+## provider 身份与 CLI 执行边界
+
+兼容 HTTP transport 使用互斥的 OpenAI、OpenRouter（具名 route）和 DeepSeek 模式；切换模式同时替换协议、身份、角色编码和 HTTP 超时策略，不能叠加冲突开关。请求编码与发送重试分开；`max_output_tokens` 未设置时不发送 `max_tokens` 或 `max_output_tokens`。
+
+Claude 与 Antigravity 分别持有自身的 worker 准备和事件收集过程，共用已存在的 worker 池管理。具名生成请求承载调用输入；worker 在整个 await/取消期间从池中取出并由调用栈持有，仅成功完成后归还，取消仍触发 kill-on-drop。各 provider 的事件状态机保持独立。
+
+审校请求删除末尾空 input part，保留实际共享输入的缓存边界。该变化会改变相关请求/准备指纹，旧缓存不再等价；不将旧请求指纹映射到新请求。识别与创作准备重放均保留来源，诊断使用 `local/prepared_cache`，用量为零。

@@ -1,7 +1,7 @@
 //! Typed draw diagnostics. JSON is produced only at the persistence/debug boundary.
 use super::{
-    ActivityCoupling, BTreeMap, BTreeSet, Eligibility, InterventionAssessment, Leave, Metrics,
-    Selection, Serialize,
+    ActivityCoupling, BTreeMap, BTreeSet, DeparturePermission, Eligibility, InterventionAssessment,
+    Metrics, Selection, Serialize,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -18,7 +18,8 @@ pub(super) struct DramaTrace {
     pub protected_actors: BTreeSet<String>,
     pub probability: f64,
     pub roll: Option<f64>,
-    pub self_leave: BTreeMap<String, Leave>,
+    #[serde(rename = "self_leave")]
+    pub draw_departure_permissions: BTreeMap<String, DeparturePermission>,
     pub topology_adjustments: Vec<crate::domain::drama::topology::Adjustment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skip: Option<String>,
@@ -56,13 +57,13 @@ pub(super) struct CastDraw {
 
 impl DramaTrace {
     pub(super) fn new(
-        ctx: &super::AdvanceCtx<'_>,
+        ctx: &super::DramaAdvanceContext<'_>,
         a: &InterventionAssessment,
-        state: &super::InterventionState,
+        state: &super::DramaState,
         repeating_actors: BTreeSet<String>,
         protected_actors: BTreeSet<String>,
     ) -> Self {
-        let super::AdvanceCtx {
+        let super::DramaAdvanceContext {
             turn, window_turns, ..
         } = *ctx;
         Self {
@@ -78,7 +79,7 @@ impl DramaTrace {
             protected_actors,
             probability: 0.0,
             roll: None,
-            self_leave: BTreeMap::new(),
+            draw_departure_permissions: BTreeMap::new(),
             topology_adjustments: vec![],
             skip: None,
             filtered_eligibility: None,

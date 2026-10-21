@@ -25,7 +25,7 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
         attempt_id: "attempt".into(),
         stage_index: u32::MAX,
         stage: "stage".into(),
-        provider: "provider".into(),
+        backend: "provider".into(),
         model: "model".into(),
         output: "output".into(),
         usage: crate::contracts::Usage::ZERO,

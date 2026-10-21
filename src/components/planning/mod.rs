@@ -6,7 +6,10 @@ pub(crate) mod prepared;
 pub(crate) mod recognition;
 mod tasks;
 pub(crate) use output::PlannedWorld;
-pub use planner::BackgroundPlanner;
+pub use planner::{
+    Background, BackgroundChecked, Recognition, RecognitionChecked, UpdatePending, UpdateReady,
+    WorldPlanningSession, WorldUpdate,
+};
 pub use tasks::{
     CharacterizationsResult, EventsResult, InteractionResult, MetricsResult, PersonaResult,
     PlanningRequest, PlanningTask, RecognitionResult,

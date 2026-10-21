@@ -2,7 +2,7 @@ use super::support::{
     LONG_AGO, advance, chain, chain_from, chain_scenes, fixture, scene, structure,
 };
 use nekos::domain::drama::{
-    Eligibility, InterventionState,
+    DramaState, Eligibility,
     realization::{Scale, default_profiles},
     topology::{Action, Kind, PendingRequest, Span},
 };
@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 #[test]
 fn leaving_follows_activity_time_not_turn_count() {
     let (config, assessment, mut initial, actors) = fixture(Kind::Dyadic, &["a", "b"]);
-    let broken = |state: &InterventionState| {
+    let broken = |state: &DramaState| {
         (0..1000)
             .filter(|seed| {
                 let mut next = state.clone();
@@ -148,7 +148,7 @@ fn ordinary_draw_prefers_counterparts_who_are_free() {
     for seed in 0..2000 {
         let mut next = initial.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
-        for s in next.directions().flat_map(|d| &d.episode.selections) {
+        for s in next.directions().flat_map(|d| &d.core.selections) {
             if s.actor == "a"
                 && let Some(name) = &s.realization.counterpart
             {
@@ -182,7 +182,7 @@ fn asleep_npcs_are_approached_at_the_floor_but_never_act_and_absent_ones_are_nev
     for seed in 0..1000 {
         let mut next = initial.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
-        for s in next.directions().flat_map(|d| &d.episode.selections) {
+        for s in next.directions().flat_map(|d| &d.core.selections) {
             assert_eq!(s.actor, "a");
             *counts
                 .entry(s.realization.counterpart.clone().unwrap())
@@ -204,7 +204,7 @@ fn npcs_not_ready_to_turn_from_their_activity_are_never_cast() {
             p
         })
         .collect();
-    config.cast_weights = [1, 0, 0];
+    config.cast_size_weights = [1, 0, 0];
     // a and b just started playing; c holds a direction but is free of activities.
     initial.topology = chain_from(
         vec![vec![], vec![structure(Kind::Dyadic, &["a", "b"], 2)]],
@@ -216,8 +216,8 @@ fn npcs_not_ready_to_turn_from_their_activity_are_never_cast() {
     for seed in 0..300 {
         let mut next = initial.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
-        for d in next.directions().filter(|d| d.episode.created_turn == 3) {
-            for s in &d.episode.selections {
+        for d in next.directions().filter(|d| d.core.created_turn == 3) {
+            for s in &d.core.selections {
                 // Someone not ready to turn from her activity is never cast.
                 assert!(
                     next.last_trace.as_ref().unwrap()["self_leave"][&s.actor]["turn_away"]
@@ -229,7 +229,7 @@ fn npcs_not_ready_to_turn_from_their_activity_are_never_cast() {
         // Nobody belongs to two live directions.
         let occupancy_holders: Vec<_> = next
             .directions()
-            .flat_map(|d| &d.episode.selections)
+            .flat_map(|d| &d.core.selections)
             .map(|s| s.actor.clone())
             .collect();
         let unique: std::collections::BTreeSet<_> = occupancy_holders.iter().collect();
@@ -240,7 +240,7 @@ fn npcs_not_ready_to_turn_from_their_activity_are_never_cast() {
 #[test]
 fn npcs_with_the_player_stay_until_the_activity_outlasts_its_longest() {
     let (config, assessment, mut initial, actors) = fixture(Kind::Dyadic, &["a", "b"]);
-    let reason = |state: &InterventionState| {
+    let reason = |state: &DramaState| {
         let mut next = state.clone();
         advance(&config, &assessment, &mut next, &actors, 0);
         next.last_trace.unwrap()["self_leave"]["a"]["reason"]
@@ -267,7 +267,7 @@ fn npcs_with_the_player_stay_until_the_activity_outlasts_its_longest() {
 #[test]
 fn a_scene_too_young_to_leave_keeps_counterparts_inside_it() {
     let (mut config, assessment, mut initial, actors) = fixture(Kind::Dyadic, &["a", "b"]);
-    config.cast_weights = [1, 0, 0];
+    config.cast_size_weights = [1, 0, 0];
     initial.pressure = 100.0;
     initial.cooldown_remaining = 0;
     let breakfast = |start: &str| {
@@ -288,12 +288,12 @@ fn a_scene_too_young_to_leave_keeps_counterparts_inside_it() {
             &[LONG_AGO, start],
         )
     };
-    let draw = |state: &InterventionState| {
+    let draw = |state: &DramaState| {
         let mut seen = BTreeMap::<(String, Option<String>, bool), usize>::new();
         for seed in 0..600 {
             let mut next = state.clone();
             advance(&config, &assessment, &mut next, &actors, seed);
-            for s in next.directions().flat_map(|d| &d.episode.selections) {
+            for s in next.directions().flat_map(|d| &d.core.selections) {
                 *seen
                     .entry((
                         s.actor.clone(),

@@ -81,7 +81,40 @@ fn zero_tool_config() -> Value {
 struct Process {
     stdin: Arc<Mutex<ChildStdin>>,
     events: broadcast::Sender<Value>,
-    child: Mutex<Child>,
+    child: Mutex<Option<Child>>,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+impl Process {
+    async fn is_running(&self) -> Result<bool> {
+        let mut child = self.child.lock().await;
+        match child.as_mut() {
+            Some(child) => Ok(child.try_wait()?.is_none()),
+            None => Ok(false),
+        }
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.reader.abort();
+        if let Some(mut child) = self.child.get_mut().take() {
+            // Signal synchronously even if the runtime is shutting down. When it
+            // is still running, also wait for process exit to reap the child.
+            if let Err(error) = child.start_kill() {
+                tracing::warn!(%error, "app-server process cleanup failed");
+            }
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    match tokio::time::timeout(CLEANUP_TIMEOUT, child.wait()).await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(error)) => tracing::warn!(%error, "app-server wait failed"),
+                        Err(_) => tracing::warn!("app-server cleanup deadline elapsed"),
+                    }
+                });
+            }
+        }
+    }
 }
 
 struct Rpc {
@@ -102,7 +135,7 @@ impl Rpc {
     async fn process(&self) -> Result<Arc<Process>> {
         let mut slot = self.process.lock().await;
         if let Some(process) = slot.as_ref()
-            && process.child.lock().await.try_wait()?.is_none()
+            && process.is_running().await?
         {
             return Ok(Arc::clone(process));
         }
@@ -117,13 +150,10 @@ impl Rpc {
             .take()
             .ok_or_else(|| Error::AppServer("missing stdout".into()))?;
         let (events, _) = broadcast::channel(2048);
-        let process = Arc::new(Process {
-            stdin: Arc::new(Mutex::new(stdin)),
-            events: events.clone(),
-            child: Mutex::new(child),
-        });
-        let approval_stdin = Arc::clone(&process.stdin);
-        tokio::spawn(async move {
+        let stdin = Arc::new(Mutex::new(stdin));
+        let approval_stdin = Arc::clone(&stdin);
+        let reader_events = events.clone();
+        let reader = tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 match serde_json::from_str::<Value>(&line) {
@@ -144,20 +174,27 @@ impl Rpc {
                             )
                             .await;
                         }
-                        let _ = events.send(value);
+                        let _ = reader_events.send(value);
                     }
                     Err(error) => tracing::warn!(%error, "ignored malformed app-server JSON line"),
                 }
             }
-            let _ = events.send(json!({"method":"nekos/eof"}));
+            let _ = reader_events.send(json!({"method":"nekos/eof"}));
         });
-        *slot = Some(Arc::clone(&process));
-        drop(slot);
+        let process = Arc::new(Process {
+            stdin,
+            events,
+            child: Mutex::new(Some(child)),
+            reader,
+        });
         self.request_on(&process, "initialize", json!({
             "clientInfo": {"name": "nekos", "title": "NEKOS", "version": env!("CARGO_PKG_VERSION")},
             "capabilities": {"experimentalApi": true}
         })).await?;
         self.notify_on(&process, "initialized", json!({})).await?;
+        // Keep the initialization lock until the peer is ready. Cancellation or
+        // failure drops this unpublished process, leaving the slot empty.
+        *slot = Some(Arc::clone(&process));
         Ok(process)
     }
 
@@ -244,6 +281,7 @@ fn app_server_command(binary: &str) -> Command {
         .arg("apps._default.enabled=false")
         .arg("--listen")
         .arg("stdio://")
+        .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
@@ -338,7 +376,7 @@ impl CodexTransport {
         &self,
         request: &crate::inference::types::StructuredRequest,
     ) -> Result<ModelOutput<Value>> {
-        request.options.validate()?;
+        let request = crate::inference::types::Invocation::new(request.clone()).check()?;
         if request.options.max_output_tokens.is_some() {
             return Err(crate::inference::types::CallOptions::unsupported(
                 "codex-app-server",
@@ -360,13 +398,13 @@ impl CodexTransport {
         bounded(
             &format!("structured call {}", request.name),
             CALL_TIMEOUT,
-            self.complete_request_inner(request),
+            self.complete_request_inner(&request),
         )
         .await
     }
     async fn complete_request_inner(
         &self,
-        request: &crate::inference::types::StructuredRequest,
+        request: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
     ) -> Result<ModelOutput<Value>> {
         let instructions = &request.instructions;
         let input = request.input.text();
@@ -615,6 +653,127 @@ impl StructuredClient for CodexTransport {
     }
 }
 
+impl crate::inference::Backend for CodexTransport {
+    fn execution_timeout(&self) -> Option<std::time::Duration> {
+        Some(CALL_TIMEOUT)
+    }
+    fn policy(&self) -> crate::inference::SessionPolicy {
+        let mut p = crate::inference::SessionPolicy::for_backend("codex-app-server");
+        p.cache_read_ratio = Some(self.cache_read_ratio);
+        p
+    }
+    fn name(&self) -> &'static str {
+        "codex-app-server"
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    fn identity(&self) -> String {
+        StructuredClient::cache_identity(self).unwrap()
+    }
+    fn generate<'a>(
+        &'a self,
+        request: &'a crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
+        context: &'a crate::inference::LogicalContext,
+        handle: Option<&'a str>,
+        events: &'a dyn crate::inference::SessionEvents,
+        _cache: Option<&'a str>,
+        _messages: &'a [crate::inference::types::ModelContent],
+    ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
+        Box::pin(async move {
+            if context.kind == crate::inference::ContextKind::History {
+                return Err(crate::inference::types::CallOptions::unsupported(
+                    "codex-app-server",
+                    "native history",
+                ));
+            }
+            for (bad, field) in [
+                (
+                    request.options.max_output_tokens.is_some(),
+                    "max_output_tokens",
+                ),
+                (request.options.cache_key.is_some(), "cache_key"),
+                (
+                    request.options.thinking_enabled == Some(false),
+                    "thinking_enabled=false",
+                ),
+            ] {
+                if bad {
+                    return Err(crate::inference::types::CallOptions::unsupported(
+                        "codex-app-server",
+                        field,
+                    ));
+                }
+            }
+            let started = Instant::now();
+            let thread = if let Some(h) = handle {
+                self.resume_conversation(h).await?;
+                h.to_owned()
+            } else {
+                let h = self
+                    .start_conversation(
+                        &request.instructions,
+                        &format!(
+                            "Return only the structured result. No tools.\n{}",
+                            request.developer_instructions
+                        ),
+                        &self.cwd,
+                    )
+                    .await?;
+                events.initialized(&h).await?;
+                h
+            };
+            let mut schema = request.schema.clone();
+            crate::inference::backends::http::normalize_strict_schema_for_provider(&mut schema);
+            let (value, usage, _) = bounded(
+                "scoped inference",
+                CALL_TIMEOUT,
+                self.run_turn::<Value>(
+                    &thread,
+                    &context.wire_input(),
+                    schema,
+                    request
+                        .options
+                        .reasoning_effort
+                        .as_deref()
+                        .unwrap_or(&self.effort),
+                ),
+            )
+            .await?;
+            Ok(crate::inference::BackendResponse {
+                physical_input_tokens: None,
+                output: ModelOutput {
+                    value,
+                    usage,
+                    metrics: ModelMetrics {
+                        duration_ms: {
+                            #[allow(
+                                clippy::cast_possible_truncation,
+                                reason = "u64 milliseconds span over 584 million years; this measures one operation"
+                            )]
+                            let millis = started.elapsed().as_millis() as u64;
+                            millis
+                        },
+                        request_attempts: 1,
+                        retry_wait_ms: 0,
+                    },
+                    context: (),
+                },
+                response: None,
+                handle: Some(thread),
+            })
+        })
+    }
+    fn close<'a>(&'a self, handle: &'a str) -> crate::inference::BackendFuture<'a, ()> {
+        Box::pin(self.archive_conversation(handle))
+    }
+}
+
+fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
+    find_string(params, &["turnId"]).as_deref() == Some(turn_id)
+        || find_string(params, &["turn", "id"]).as_deref() == Some(turn_id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CodexTransport, bounded};
@@ -778,126 +937,4 @@ mod tests {
             ": invalid_json_schema: missing known_by"
         );
     }
-}
-
-impl crate::inference::Backend for CodexTransport {
-    fn execution_timeout(&self) -> Option<std::time::Duration> {
-        Some(CALL_TIMEOUT)
-    }
-    fn policy(&self) -> crate::inference::SessionPolicy {
-        let mut p = crate::inference::SessionPolicy::for_backend("codex-app-server");
-        p.cache_read_ratio = Some(self.cache_read_ratio);
-        p
-    }
-    fn name(&self) -> &'static str {
-        "codex-app-server"
-    }
-    fn model(&self) -> &str {
-        &self.model
-    }
-    fn identity(&self) -> String {
-        StructuredClient::cache_identity(self).unwrap()
-    }
-    fn generate<'a>(
-        &'a self,
-        request: &'a StructuredRequest,
-        context: &'a crate::inference::LogicalContext,
-        handle: Option<&'a str>,
-        events: &'a dyn crate::inference::SessionEvents,
-        _cache: Option<&'a str>,
-        _messages: &'a [crate::inference::types::ModelContent],
-    ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
-        Box::pin(async move {
-            if context.kind == crate::inference::ContextKind::History {
-                return Err(crate::inference::types::CallOptions::unsupported(
-                    "codex-app-server",
-                    "native history",
-                ));
-            }
-            request.options.validate()?;
-            for (bad, field) in [
-                (
-                    request.options.max_output_tokens.is_some(),
-                    "max_output_tokens",
-                ),
-                (request.options.cache_key.is_some(), "cache_key"),
-                (
-                    request.options.thinking_enabled == Some(false),
-                    "thinking_enabled=false",
-                ),
-            ] {
-                if bad {
-                    return Err(crate::inference::types::CallOptions::unsupported(
-                        "codex-app-server",
-                        field,
-                    ));
-                }
-            }
-            let started = Instant::now();
-            let thread = if let Some(h) = handle {
-                self.resume_conversation(h).await?;
-                h.to_owned()
-            } else {
-                let h = self
-                    .start_conversation(
-                        &request.instructions,
-                        &format!(
-                            "Return only the structured result. No tools.\n{}",
-                            request.developer_instructions
-                        ),
-                        &self.cwd,
-                    )
-                    .await?;
-                events.initialized(&h).await?;
-                h
-            };
-            let mut schema = request.schema.clone();
-            crate::inference::backends::http::normalize_strict_schema_for_provider(&mut schema);
-            let (value, usage, _) = bounded(
-                "scoped inference",
-                CALL_TIMEOUT,
-                self.run_turn::<Value>(
-                    &thread,
-                    &context.wire_input(),
-                    schema,
-                    request
-                        .options
-                        .reasoning_effort
-                        .as_deref()
-                        .unwrap_or(&self.effort),
-                ),
-            )
-            .await?;
-            Ok(crate::inference::BackendResponse {
-                physical_input_tokens: None,
-                output: ModelOutput {
-                    value,
-                    usage,
-                    metrics: ModelMetrics {
-                        duration_ms: {
-                            #[allow(
-                                clippy::cast_possible_truncation,
-                                reason = "u64 milliseconds span over 584 million years; this measures one operation"
-                            )]
-                            let millis = started.elapsed().as_millis() as u64;
-                            millis
-                        },
-                        request_attempts: 1,
-                        retry_wait_ms: 0,
-                    },
-                    context: (),
-                },
-                response: None,
-                handle: Some(thread),
-            })
-        })
-    }
-    fn close<'a>(&'a self, handle: &'a str) -> crate::inference::BackendFuture<'a, ()> {
-        Box::pin(self.archive_conversation(handle))
-    }
-}
-
-fn event_matches_turn(params: &Value, turn_id: &str) -> bool {
-    find_string(params, &["turnId"]).as_deref() == Some(turn_id)
-        || find_string(params, &["turn", "id"]).as_deref() == Some(turn_id)
 }

@@ -4,7 +4,7 @@ use crate::{
     contracts::persistence::{ArchivedTurn, Boundary, CommitBatch, Document, Session},
     domain::{
         narrative::{SuggestedOption, TurnDraft},
-        turns::{CompletedTurn, ContextDraft, PendingTurn, TranscriptTurn},
+        turns::{CommittedContext, CompletedTurn, PendingTurn, TranscriptTurn},
         world::WorldState,
     },
     inference::types::ModelContent,
@@ -28,6 +28,7 @@ impl super::Repository<'_> {
         }
         WorldState::decode(&serde_json::to_string(
             &document
+                .into_data()
                 .payload
                 .ok_or(crate::domain::Error::IncompatibleWorldState)?,
         )?)
@@ -123,7 +124,7 @@ impl super::Repository<'_> {
             })
             .collect()
     }
-    pub async fn load_context(&self, session_id: &str) -> Result<ContextDraft> {
+    pub async fn load_context(&self, session_id: &str) -> Result<CommittedContext> {
         let session = self.storage.get_session(session_id).await?;
         // Pin history to the head captured above, even if a different request commits concurrently.
         let transcript = self.transcript_at(&session).await?;
@@ -135,7 +136,7 @@ impl super::Repository<'_> {
             Some(id) => self.storage.scene_context(id).await?,
             None => String::new(),
         };
-        Ok(ContextDraft {
+        Ok(CommittedContext {
             character_canon: self.storage.character_canon(session_id).await?,
             session,
             current_time,

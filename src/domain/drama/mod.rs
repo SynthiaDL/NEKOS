@@ -1,5 +1,6 @@
 //! Local dramatic casting and independent facet draws; models report facts, not plots.
 use crate::domain::{Error, Result};
+use strum::VariantArray;
 pub mod events;
 pub mod realization;
 pub mod time;
@@ -75,7 +76,7 @@ impl InterventionConfig {
         {
             return Err(invalid("invalid intervention configuration"));
         }
-        self.activity_time.validate()
+        Ok(())
     }
 }
 
@@ -206,7 +207,8 @@ pub struct InterventionAssessment {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Direction {
-    pub episode: Episode,
+    #[serde(rename = "episode")]
+    pub core: DirectionCore,
     pub topology_allocation: bool,
     pub opening: Option<crate::domain::drama::events::Opening>,
 }
@@ -226,9 +228,9 @@ pub enum ExitKind {
     Superseded,
 }
 
-/// What an NPC may do on her own initiative this beat; see `InterventionState::self_leave`.
+/// What an NPC may do on her own initiative this beat; see `DramaState::draw_departure_permissions`.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Leave {
+pub(crate) struct DeparturePermission {
     pub turn_away: bool,
     pub leave_scene: bool,
     pub reason: String,
@@ -241,7 +243,8 @@ pub struct Replacement {
     /// `holder` or `required_counterpart` in the replaced direction.
     pub role: String,
     /// The new direction that took her.
-    pub by: String,
+    #[serde(rename = "by")]
+    pub replacement_direction_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -255,14 +258,15 @@ pub struct RetiredDirection {
 /// Independent dramatic lifecycle, persisted with committed world state.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
-pub struct InterventionState {
+pub struct DramaState {
     /// Recomputed at each boundary; stored at the current boundary.
     pub activity_coupling: Option<ActivityCoupling>,
     pub topology: crate::domain::drama::topology::State,
     pub creative: crate::domain::drama::events::CreativeState,
     pub pending_allocation: Option<PendingAllocation>,
     pub appearances: Vec<AppearanceBatch>,
-    pub appearances_through: usize,
+    #[serde(rename = "appearances_through")]
+    pub appearances_through_turn: usize,
     pub missed_facets: BTreeMap<String, BTreeMap<String, u64>>,
     pub pressure: f64,
     pub cooldown_remaining: usize,
@@ -273,7 +277,8 @@ pub struct InterventionState {
     pub decided_at: Option<String>,
     /// NPCs whose old emphasis a new direction replaced in the latest draw.
     pub replaced: Vec<Replacement>,
-    pub history: Vec<Vec<String>>,
+    #[serde(rename = "history")]
+    pub cast_history: Vec<Vec<String>>,
     pub facet_history: BTreeMap<String, Vec<String>>,
     pub ended: Vec<RetiredDirection>,
     pub window_turns: Vec<usize>,
@@ -286,11 +291,12 @@ mod advance;
 pub mod brief;
 mod casting;
 mod lifecycle;
+pub use lifecycle::{DirectionReview, ReviewChecked, ReviewPending};
 pub mod projection;
 mod schedule;
 mod trace;
-mod validate;
-pub use advance::AdvanceCtx;
+pub mod validate;
+pub use advance::DramaAdvanceContext;
 use trace::DramaTrace;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -308,14 +314,14 @@ pub struct Facet {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DramaConfig {
+pub struct DramaConfigData {
     #[serde(
         default,
         skip_serializing_if = "crate::domain::characterization::Config::is_disabled"
     )]
     pub characterizations: crate::domain::characterization::Config,
     #[serde(default)]
-    pub event_designer: crate::domain::drama::events::DesignerConfig,
+    pub event_designer: crate::domain::drama::events::CreativePlanningConfig,
     #[serde(default)]
     pub intervention: InterventionConfig,
     pub enabled: bool,
@@ -327,22 +333,31 @@ pub struct DramaConfig {
     pub actor_history_window: usize,
     pub facet_history_window: usize,
     pub input_windows: BTreeMap<crate::domain::planning::PlanningTask, usize>,
-    pub cast_weights: [u32; 3],
+    pub cast_size_weights: [u32; 3],
 }
 
-/// Immutable runtime configuration, validated against its own character roster.
+/// Configuration transitions from editable input to an immutable roster-bound value.
 #[derive(Debug, Clone)]
-pub struct ValidatedDramaConfig {
-    config: std::sync::Arc<DramaConfig>,
+pub struct DramaConfig<State = crate::contracts::state::Unchecked> {
+    config: std::sync::Arc<DramaConfigData>,
+    state: State,
+}
+#[derive(Debug, Clone)]
+pub struct ConfigChecked {
     characters: std::sync::Arc<[String]>,
 }
-impl std::ops::Deref for ValidatedDramaConfig {
-    type Target = DramaConfig;
-    fn deref(&self) -> &DramaConfig {
+impl<State> std::ops::Deref for DramaConfig<State> {
+    type Target = DramaConfigData;
+    fn deref(&self) -> &DramaConfigData {
         &self.config
     }
 }
-impl Serialize for ValidatedDramaConfig {
+impl std::ops::DerefMut for DramaConfig {
+    fn deref_mut(&mut self) -> &mut DramaConfigData {
+        std::sync::Arc::make_mut(&mut self.config)
+    }
+}
+impl<State> Serialize for DramaConfig<State> {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
@@ -350,28 +365,51 @@ impl Serialize for ValidatedDramaConfig {
         self.config.serialize(serializer)
     }
 }
-impl ValidatedDramaConfig {
-    pub fn characters(&self) -> &[String] {
-        &self.characters
+impl<'de> Deserialize<'de> for DramaConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        DramaConfigData::deserialize(deserializer).map(Into::into)
     }
 }
-
+impl From<DramaConfigData> for DramaConfig {
+    fn from(config: DramaConfigData) -> Self {
+        Self {
+            config: std::sync::Arc::new(config),
+            state: crate::contracts::state::Unchecked,
+        }
+    }
+}
+impl<State> DramaConfig<State> {
+    /// Extract wire data. Any subsequent use as configuration requires validation again.
+    pub fn into_data(self) -> DramaConfigData {
+        std::sync::Arc::unwrap_or_clone(self.config)
+    }
+}
+impl DramaConfig<ConfigChecked> {
+    pub fn characters(&self) -> &[String] {
+        &self.state.characters
+    }
+}
 impl DramaConfig {
-    pub fn into_validated(self, characters: &[String]) -> Result<ValidatedDramaConfig> {
+    pub fn check(self, characters: &[String]) -> Result<DramaConfig<ConfigChecked>> {
         if characters.is_empty()
             || characters.iter().any(|c| c.trim().is_empty())
             || characters.iter().collect::<BTreeSet<_>>().len() != characters.len()
         {
             return Err(invalid("characters require unique nonempty names"));
         }
-        self.validate(characters)?;
-        Ok(ValidatedDramaConfig {
-            config: std::sync::Arc::new(self),
-            characters: characters.into(),
+        self.config.validate(characters)?;
+        Ok(DramaConfig {
+            config: self.config,
+            state: ConfigChecked {
+                characters: characters.into(),
+            },
         })
     }
-
-    pub fn validate(&self, characters: &[String]) -> Result<()> {
+}
+impl DramaConfigData {
+    fn validate(&self, characters: &[String]) -> Result<()> {
         self.characterizations.validate(&self.facets, characters)?;
         for c in [
             &self.event_designer.opening,
@@ -399,16 +437,12 @@ impl DramaConfig {
                 "review and revision operate on exactly one selected opening",
             ));
         }
-        for task in [
-            crate::domain::planning::PlanningTask::Background,
-            crate::domain::planning::PlanningTask::Persona,
-            crate::domain::planning::PlanningTask::Interaction,
-            crate::domain::planning::PlanningTask::Events,
-            crate::domain::planning::PlanningTask::Metrics,
-            crate::domain::planning::PlanningTask::Characterizations,
-            crate::domain::planning::PlanningTask::Coupling,
-        ] {
-            if !self.input_windows.get(&task).is_some_and(|w| *w <= 1000) {
+        for task in crate::domain::planning::PlanningTask::VARIANTS
+            .iter()
+            .copied()
+            .filter(|task| task.uses_input_window())
+        {
+            if self.input_windows.get(&task).is_none_or(|w| *w > 1000) {
                 return Err(invalid("missing or invalid function input window"));
             }
         }
@@ -445,10 +479,19 @@ impl DramaConfig {
             || self.facet_history_window == 0
             || self.actor_history_window > 1000
             || self.facet_history_window > 1000
-            || self.cast_weights.iter().map(|v| u64::from(*v)).sum::<u64>() == 0
+            || self
+                .cast_size_weights
+                .iter()
+                .map(|v| u64::from(*v))
+                .sum::<u64>()
+                == 0
         {
             return Err(invalid("invalid sampling configuration"));
         }
+        self.validate_facets(characters)
+    }
+
+    fn validate_facets(&self, characters: &[String]) -> Result<()> {
         let mut ids = BTreeSet::new();
         for f in &self.facets {
             let mut scales = BTreeMap::new();
@@ -566,7 +609,7 @@ pub struct Selection {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Episode {
+pub struct DirectionCore {
     pub id: String,
     pub selections: Vec<Selection>,
     pub created_turn: usize,
@@ -625,16 +668,16 @@ mod tests {
     fn runtime_configuration_is_an_immutable_snapshot_with_stable_seed_serialization() {
         let (mut raw, _, actors) = intervention_fixture();
         let expected = serde_json::to_value(&raw).unwrap();
-        let checked = raw.clone().into_validated(&actors).unwrap();
+        let checked = raw.clone().check(&actors).unwrap();
         raw.turn_pressure += 10.0;
         assert_eq!(serde_json::to_value(&checked).unwrap(), expected);
         assert_eq!(checked.characters(), actors);
-        assert!(raw.clone().into_validated(&[]).is_err());
+        assert!(raw.clone().check(&[]).is_err());
         let mut duplicate = actors.clone();
         duplicate.push(actors[0].clone());
-        assert!(raw.clone().into_validated(&duplicate).is_err());
+        assert!(raw.clone().check(&duplicate).is_err());
         raw.probability_divisor = 0.0;
-        assert!(raw.into_validated(&actors).is_err());
+        assert!(raw.check(&actors).is_err());
     }
 
     #[test]
@@ -654,7 +697,7 @@ mod tests {
         });
         cases.push(exclusion);
         for invalid in cases {
-            let mut state = InterventionState {
+            let mut state = DramaState {
                 cooldown_remaining: 100,
                 ..Default::default()
             };
@@ -671,7 +714,7 @@ mod tests {
             appearance_window: 1,
             ..Default::default()
         };
-        let mut s = InterventionState::default();
+        let mut s = DramaState::default();
         let committed = vec![(1, "first final".into()), (2, "second final".into())];
         let mut batches = vec![
             AppearanceBatch {
@@ -693,12 +736,12 @@ mod tests {
             s.refresh_appearances(&c, &batches, &committed, "player")
                 .is_err()
         );
-        assert_eq!(s.appearances_through, 0);
+        assert_eq!(s.appearances_through_turn, 0);
         assert!(s.appearances.is_empty());
         batches[1].facets[0].facet_id = "f1".into();
         s.refresh_appearances(&c, &batches, &committed, "player")
             .unwrap();
-        assert_eq!(s.appearances_through, 2);
+        assert_eq!(s.appearances_through_turn, 2);
         assert_eq!(s.appearances.len(), 1);
         s.refresh_appearances(&c, &[], &committed, "player")
             .unwrap();
@@ -712,7 +755,7 @@ mod tests {
     fn v10_missed_allocations_and_actual_performance_are_independent_weights() {
         let (mut c, a, _) = intervention_fixture();
         c.intervention.diversity = DiversityConfig::default();
-        let mut s = InterventionState::default();
+        let mut s = DramaState::default();
         s.missed_facets
             .entry("a".into())
             .or_default()
@@ -782,22 +825,21 @@ mod tests {
             current_step: "共同操作".into(),
             strong_coupling: true,
         };
-        let mut state = InterventionState {
+        let mut state = DramaState {
             activity_coupling: Some(gate.clone()),
             ..Default::default()
         };
         advance_intervention(&mut state, &config, &assessment, &actors, 4, 0.0).unwrap();
         assert!(state.pending_allocation.is_none());
-        assert!(!state.history.is_empty());
+        assert!(!state.cast_history.is_empty());
         assert!(
             state
                 .directions()
-                .flat_map(|d| &d.episode.selections)
+                .flat_map(|d| &d.core.selections)
                 .all(|s| s.facet.id == "f0"
                     && s.realization.scale == crate::domain::drama::realization::Scale::SingleBeat)
         );
-        let weak =
-            InterventionState::default().draw_pool(&config, &assessment.eligibility, "player");
+        let weak = DramaState::default().draw_pool(&config, &assessment.eligibility, "player");
         assert!(weak.values().flatten().any(|f| f.id != "f0"));
         assert!(weak.values().flatten().any(|f| {
             f.profiles
@@ -805,25 +847,25 @@ mod tests {
                 .any(|p| p.scale == crate::domain::drama::realization::Scale::MultiBeat)
         }));
         config.intervention.activity_coupling.verbal_facets.clear();
-        let mut empty = InterventionState {
+        let mut empty = DramaState {
             activity_coupling: Some(gate),
             ..Default::default()
         };
         advance_intervention(&mut empty, &config, &assessment, &actors, 4, 0.0).unwrap();
-        assert!(empty.history.is_empty());
+        assert!(empty.cast_history.is_empty());
         assert!(empty.pending_allocation.is_none());
         assert!(empty.directions.is_empty());
         assert!(empty.pressure > 0.0);
     }
 
-    fn review_intervention(s: &InterventionState, a: &mut InterventionAssessment) {
+    fn review_intervention(s: &DramaState, a: &mut InterventionAssessment) {
         a.reviews = s
             .directions()
             .map(|d| Review {
-                episode_id: d.episode.id.clone(),
-                status: d.episode.status.clone(),
+                episode_id: d.core.id.clone(),
+                status: d.core.status.clone(),
                 evidence: d
-                    .episode
+                    .core
                     .selections
                     .iter()
                     .map(|s| Evidence {
@@ -838,7 +880,7 @@ mod tests {
     }
 
     fn advance_intervention(
-        s: &mut InterventionState,
+        s: &mut DramaState,
         c: &DramaConfig,
         a: &InterventionAssessment,
         actors: &[String],
@@ -846,19 +888,24 @@ mod tests {
         minutes: f64,
     ) -> Result<()> {
         let window: Vec<_> = (turn.saturating_sub(8).max(1)..turn).collect();
-        let config = c.clone().into_validated(actors)?;
-        s.advance_with(
-            crate::domain::drama::AdvanceCtx {
-                config: &config,
-                player: "player",
-                seed: &format!("seed-{turn}"),
-                turn,
-                at: "2026-09-06T08:00:00+09:00",
-                minutes,
-                window_turns: &window,
-            },
-            a,
-        )
+        let config = c.clone().check(actors)?;
+        {
+            crate::domain::drama::validate::Assessment::new(a)
+                .check(
+                    s,
+                    crate::domain::drama::DramaAdvanceContext {
+                        config: &config,
+                        player: "player",
+                        seed: &format!("seed-{turn}"),
+                        turn,
+                        at: "2026-09-06T08:00:00+09:00",
+                        minutes,
+                        window_turns: &window,
+                    },
+                )
+                .and_then(crate::domain::drama::validate::Assessment::advance)
+                .map(|next| *s = next)
+        }
     }
 
     fn all_repeating() -> Metrics {
@@ -876,7 +923,7 @@ mod tests {
 
     fn test_direction(config: &DramaConfig, actor: &str, id: &str) -> Direction {
         Direction {
-            episode: Episode {
+            core: DirectionCore {
                 id: id.into(),
                 created_turn: 1,
                 created_at: "2026-09-06T08:00:00+09:00".into(),
@@ -906,8 +953,8 @@ mod tests {
     fn paused_review_releases_emphasis_without_closing_its_event() {
         let (config, mut assessment, actors) = intervention_fixture();
         let mut direction = test_direction(&config, "a", "playing");
-        direction.episode.status = Status::Active;
-        let mut state = InterventionState {
+        direction.core.status = Status::Active;
+        let mut state = DramaState {
             directions: vec![direction],
             ..Default::default()
         };
@@ -952,7 +999,7 @@ mod tests {
             selection_actors: vec!["a".into()],
             unresolved: "will play".into(),
         });
-        let mut state = InterventionState {
+        let mut state = DramaState {
             directions: vec![direction],
             ..Default::default()
         };
@@ -961,7 +1008,7 @@ mod tests {
                 ["beginning"],
             "pick up rope"
         );
-        state.directions[0].episode.status = Status::Active;
+        state.directions[0].core.status = Status::Active;
         let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
         assert!(brief["directions_by_actor"][0]["opening"].is_null());
         assert!(
@@ -977,11 +1024,11 @@ mod tests {
     fn topology_change_suspends_old_emphasis_without_claiming_activity_paused() {
         let (config, _, _) = intervention_fixture();
         let mut old = test_direction(&config, "a", "old");
-        old.episode.status = Status::Active;
-        old.episode.selections[0].realization.counterpart = Some("b".into());
+        old.core.status = Status::Active;
+        old.core.selections[0].realization.counterpart = Some("b".into());
         let mut new = test_direction(&config, "b", "new");
-        new.episode.created_turn = 2;
-        let mut state = InterventionState {
+        new.core.created_turn = 2;
+        let mut state = DramaState {
             directions: vec![old, new],
             ..Default::default()
         };
@@ -1010,7 +1057,7 @@ mod tests {
         assert_eq!(brief["paused_events"], serde_json::json!([]));
         assert_eq!(state, before);
         // A counterpart's topology adjustment cannot cancel a protected slot.
-        state.directions[0].episode.selections[0]
+        state.directions[0].core.selections[0]
             .facet
             .planner_interruptible = false;
         let protected_brief = serde_json::to_value(state.writer_projection(2)).unwrap();
@@ -1031,13 +1078,13 @@ mod tests {
         for e in &mut a.eligibility {
             e.available = false;
         }
-        let mut s = InterventionState::default();
+        let mut s = DramaState::default();
         advance_intervention(&mut s, &c, &a, &actors, 4, 45.0).unwrap();
         assert_eq!(s.pressure, 9.0);
         for m in &mut a.metrics.as_mut().unwrap().actors[1..] {
             m.persona_facets = Repetition::MostlyChanging;
         }
-        let mut state = InterventionState::default();
+        let mut state = DramaState::default();
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
         assert_eq!(state.pressure, 3.0);
         assert_eq!(
@@ -1050,29 +1097,33 @@ mod tests {
     fn ordinary_cast_includes_changing_actors_and_doubles_repeating_weight() {
         let (mut c, mut a, actors) = intervention_fixture();
         c.turn_pressure = 12.0;
-        c.cast_weights = [1, 0, 0];
+        c.cast_size_weights = [1, 0, 0];
         a.metrics = Some(all_repeating());
         for m in &mut a.metrics.as_mut().unwrap().actors[1..] {
             m.persona_facets = Repetition::MostlyChanging;
         }
         let mut drawn = BTreeSet::new();
         for seed in 0..100 {
-            let mut state = InterventionState::default();
-            state
-                .advance_with(
-                    crate::domain::drama::AdvanceCtx {
-                        config: &(c).clone().into_validated(&actors).unwrap(),
-                        player: "player",
-                        seed: &seed.to_string(),
-                        turn: 4,
-                        at: "2026-09-06T08:00:00+09:00",
-                        minutes: 0.0,
-                        window_turns: &[1, 2, 3],
-                    },
-                    &a,
-                )
-                .unwrap();
-            drawn.insert(state.directions[0].episode.selections[0].actor.clone());
+            let mut state = DramaState::default();
+            {
+                crate::domain::drama::validate::Assessment::new(&a)
+                    .check(
+                        &state,
+                        crate::domain::drama::DramaAdvanceContext {
+                            config: &(c).clone().check(&actors).unwrap(),
+                            player: "player",
+                            seed: &seed.to_string(),
+                            turn: 4,
+                            at: "2026-09-06T08:00:00+09:00",
+                            minutes: 0.0,
+                            window_turns: &[1, 2, 3],
+                        },
+                    )
+                    .and_then(crate::domain::drama::validate::Assessment::advance)
+                    .map(|next| state = next)
+            }
+            .unwrap();
+            drawn.insert(state.directions[0].core.selections[0].actor.clone());
             let trace = state.last_trace.unwrap();
             assert_eq!(
                 trace["casting"]["draws"][0]["actors"],
@@ -1086,8 +1137,8 @@ mod tests {
         assert_eq!(drawn, actors.iter().cloned().collect());
 
         // Recent casting still discounts a repeating actor: 2 * 1000/(1+1).
-        let mut state = InterventionState::default();
-        state.history.push(vec!["a".into()]);
+        let mut state = DramaState::default();
+        state.cast_history.push(vec!["a".into()]);
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
         assert_eq!(
             state.last_trace.unwrap()["casting"]["draws"][0]["actor_weights"],
@@ -1102,7 +1153,7 @@ mod tests {
         for m in &mut a.metrics.as_mut().unwrap().actors {
             m.persona_facets = Repetition::MostlyChanging;
         }
-        let mut state = InterventionState::default();
+        let mut state = DramaState::default();
         // Keep the first roll below the trigger threshold so pressure remains visible.
         c.probability_divisor = 1e12;
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
@@ -1111,7 +1162,7 @@ mod tests {
 
         c.turn_pressure = 12.0;
         c.probability_divisor = 12.0;
-        let mut state = InterventionState::default();
+        let mut state = DramaState::default();
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
         assert!(!state.directions.is_empty());
         assert_eq!(
@@ -1121,7 +1172,7 @@ mod tests {
 
         // Before the recognition window is ready, all legal actors retain base weight.
         a.metrics = None;
-        let mut state = InterventionState::default();
+        let mut state = DramaState::default();
         advance_intervention(&mut state, &c, &a, &actors, 1, 0.0).unwrap();
         assert!(!state.directions.is_empty());
         assert_eq!(
@@ -1141,22 +1192,26 @@ mod tests {
             evidence: vec![crate::domain::drama::events::Citation { turn: 1 }],
         });
         for seed in 0..100 {
-            let mut state = InterventionState::default();
-            state
-                .advance_with(
-                    crate::domain::drama::AdvanceCtx {
-                        config: &(c).clone().into_validated(&actors).unwrap(),
-                        player: "player",
-                        seed: &seed.to_string(),
-                        turn: 4,
-                        at: "2026-09-06T08:00:00+09:00",
-                        minutes: 0.0,
-                        window_turns: &[1, 2, 3],
-                    },
-                    &a,
-                )
-                .unwrap();
-            for selected in &state.directions[0].episode.selections {
+            let mut state = DramaState::default();
+            {
+                crate::domain::drama::validate::Assessment::new(&a)
+                    .check(
+                        &state,
+                        crate::domain::drama::DramaAdvanceContext {
+                            config: &(c).clone().check(&actors).unwrap(),
+                            player: "player",
+                            seed: &seed.to_string(),
+                            turn: 4,
+                            at: "2026-09-06T08:00:00+09:00",
+                            minutes: 0.0,
+                            window_turns: &[1, 2, 3],
+                        },
+                    )
+                    .and_then(crate::domain::drama::validate::Assessment::advance)
+                    .map(|next| state = next)
+            }
+            .unwrap();
+            for selected in &state.directions[0].core.selections {
                 assert_ne!(selected.actor, "a");
                 assert_ne!(selected.realization.counterpart.as_deref(), Some("a"));
             }
@@ -1164,21 +1219,21 @@ mod tests {
         for e in &mut a.eligibility[1..] {
             e.available = false;
         }
-        let mut state = InterventionState::default();
+        let mut state = DramaState::default();
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert!(state.history.is_empty());
+        assert!(state.cast_history.is_empty());
         a.eligibility[0].active_facets.clear();
         advance_intervention(&mut state, &c, &a, &actors, 5, 0.0).unwrap();
-        assert_eq!(state.directions[0].episode.selections[0].actor, "a");
+        assert_eq!(state.directions[0].core.selections[0].actor, "a");
     }
 
     #[test]
     fn assign_releases_members_and_their_dependents_without_claiming_completion() {
         let (c, a, _) = intervention_fixture();
         let mut needs_b = test_direction(&c, "a", "needs-b");
-        needs_b.episode.selections[0].realization.required = true;
-        needs_b.episode.selections[0].realization.counterpart = Some("b".into());
-        let mut state = InterventionState {
+        needs_b.core.selections[0].realization.required = true;
+        needs_b.core.selections[0].realization.counterpart = Some("b".into());
+        let mut state = DramaState {
             directions: vec![needs_b, test_direction(&c, "c", "keeps-c")],
             ..Default::default()
         };
@@ -1187,25 +1242,25 @@ mod tests {
         let ids: Vec<_> = state
             .directions
             .iter()
-            .map(|d| d.episode.id.as_str())
+            .map(|d| d.core.id.as_str())
             .collect();
         assert_eq!(ids, ["keeps-c", "takes-b"]);
         assert_eq!(state.ended[0].exit, ExitKind::Superseded);
-        assert_eq!(state.ended[0].direction.episode.status, Status::Pending);
+        assert_eq!(state.ended[0].direction.core.status, Status::Pending);
         assert_eq!(state.replaced[0].actor, "b");
         assert_eq!(state.replaced[0].role, "required_counterpart");
         state.assign(test_direction(&c, "c", "takes-c"), &a.eligibility, 3);
         let ids: Vec<_> = state
             .directions
             .iter()
-            .map(|d| d.episode.id.as_str())
+            .map(|d| d.core.id.as_str())
             .collect();
         assert_eq!(ids, ["takes-b", "takes-c"]);
         assert_eq!(state.replaced[1].role, "holder");
         // Nobody belongs to two live directions.
         let mut seen = BTreeSet::new();
         for d in &state.directions {
-            for s in &d.episode.selections {
+            for s in &d.core.selections {
                 assert!(seen.insert(s.actor.clone()));
             }
         }
@@ -1216,7 +1271,7 @@ mod tests {
         let (mut c, mut a, actors) = intervention_fixture();
         c.turn_pressure = 12.0;
         c.intervention.max_direction_actors = 2;
-        let mut state = InterventionState {
+        let mut state = DramaState {
             directions: vec![
                 test_direction(&c, "a", "one"),
                 test_direction(&c, "b", "two"),
@@ -1226,7 +1281,7 @@ mod tests {
         review_intervention(&state, &mut a);
         a.metrics = Some(all_repeating());
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert!(state.history.is_empty());
+        assert!(state.cast_history.is_empty());
         assert_eq!(
             state.last_trace.as_ref().unwrap()["skip"],
             "direction capacity full"
@@ -1234,17 +1289,15 @@ mod tests {
         // A local protected member in a mixed direction loses its emphasis next beat.
         c.facets[0].planner_interruptible = false;
         let mut mixed = test_direction(&c, "a", "mixed");
-        mixed.episode.selections[0].realization.scale =
+        mixed.core.selections[0].realization.scale =
             crate::domain::drama::realization::Scale::SingleBeat;
         c.facets[0].planner_interruptible = true;
-        mixed.episode.selections.push(
-            test_direction(&c, "b", "other")
-                .episode
-                .selections
-                .remove(0),
-        );
-        assert!(!InterventionState::protected(&mixed));
-        let mut state = InterventionState {
+        mixed
+            .core
+            .selections
+            .push(test_direction(&c, "b", "other").core.selections.remove(0));
+        assert!(!DramaState::protected(&mixed));
+        let mut state = DramaState {
             directions: vec![mixed],
             ..Default::default()
         };
@@ -1257,9 +1310,9 @@ mod tests {
     #[test]
     fn single_beat_expires_without_claiming_fact_completion_and_multi_beat_waits() {
         let (c, mut a, actors) = intervention_fixture();
-        let mut state = InterventionState::default();
+        let mut state = DramaState::default();
         let mut local = test_direction(&c, "a", "local");
-        local.episode.selections[0].realization.scale =
+        local.core.selections[0].realization.scale =
             crate::domain::drama::realization::Scale::SingleBeat;
         state.directions.push(local);
         state.expire_single_beat(2);
@@ -1278,17 +1331,17 @@ mod tests {
         }
         a.block_new_reason = Some("no new direction".into());
         advance_intervention(&mut state, &c, &a, &actors, 100, 10000.0).unwrap();
-        assert_eq!(state.directions[0].episode.status, Status::Waiting);
+        assert_eq!(state.directions[0].core.status, Status::Waiting);
     }
 
     #[test]
     fn invalid_actor_metrics_and_active_facets_are_atomic() {
         let (c, mut a, actors) = intervention_fixture();
         a.metrics = Some(all_repeating());
-        let mut state = InterventionState::default();
+        let mut state = DramaState::default();
         a.metrics.as_mut().unwrap().actors.pop();
         assert!(advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).is_err());
-        assert_eq!(state, InterventionState::default());
+        assert_eq!(state, DramaState::default());
         a.metrics = Some(all_repeating());
         a.metrics.as_mut().unwrap().actors[0].evidence.truncate(1);
         assert!(advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).is_err());
@@ -1298,7 +1351,7 @@ mod tests {
             evidence: vec![],
         });
         assert!(advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).is_err());
-        assert_eq!(state, InterventionState::default());
+        assert_eq!(state, DramaState::default());
     }
 
     #[test]
@@ -1337,9 +1390,9 @@ mod tests {
 
     fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
         let actors: Vec<String> = ["a", "b", "c"].into_iter().map(String::from).collect();
-        let config = DramaConfig {
-            characterizations: Default::default(),
-            event_designer: crate::domain::drama::events::DesignerConfig::default(),
+        let config = DramaConfigData {
+            characterizations: crate::domain::characterization::Config::default(),
+            event_designer: crate::domain::drama::events::CreativePlanningConfig::default(),
             intervention: InterventionConfig::default(),
             enabled: true,
             facets: (0..3)
@@ -1362,19 +1415,13 @@ mod tests {
             probability_divisor: 10.0,
             actor_history_window: 8,
             facet_history_window: 8,
-            input_windows: [
-                crate::domain::planning::PlanningTask::Background,
-                crate::domain::planning::PlanningTask::Persona,
-                crate::domain::planning::PlanningTask::Interaction,
-                crate::domain::planning::PlanningTask::Events,
-                crate::domain::planning::PlanningTask::Metrics,
-                crate::domain::planning::PlanningTask::Characterizations,
-                crate::domain::planning::PlanningTask::Coupling,
-            ]
-            .into_iter()
-            .map(|t| (t, 8))
-            .collect(),
-            cast_weights: [1, 2, 1],
+            input_windows: crate::domain::planning::PlanningTask::VARIANTS
+                .iter()
+                .copied()
+                .filter(|task| task.uses_input_window())
+                .map(|t| (t, 8))
+                .collect(),
+            cast_size_weights: [1, 2, 1],
         };
         let assessment = InterventionAssessment {
             characterizations: vec![],
@@ -1396,12 +1443,12 @@ mod tests {
                 .collect(),
             block_new_reason: None,
         };
-        (config, assessment, actors)
+        (config.into(), assessment, actors)
     }
     #[test]
     fn review_deltas_preserve_old_realization_and_merge_without_duplicates() {
         let (config, _, _) = intervention_fixture();
-        let mut episode = test_direction(&config, "a", "delta").episode;
+        let mut episode = test_direction(&config, "a", "delta").core;
         let mut review = Review {
             episode_id: "delta".into(),
             status: Status::Active,
@@ -1412,10 +1459,16 @@ mod tests {
                 turn: Some(1),
             }],
         };
-        episode.apply_review(&review, 2).unwrap();
+        DirectionReview::new(review.clone())
+            .check(&episode, 2)
+            .map(|review| review.apply(&mut episode))
+            .unwrap();
         review.evidence.clear();
         review.status = Status::Waiting;
-        episode.apply_review(&review, 3).unwrap();
+        DirectionReview::new(review.clone())
+            .check(&episode, 3)
+            .map(|review| review.apply(&mut episode))
+            .unwrap();
         assert_eq!(episode.evidence.len(), 1);
         assert!(episode.evidence[0].realized);
         review.evidence = vec![Evidence {
@@ -1424,24 +1477,38 @@ mod tests {
             realized: true,
             turn: Some(3),
         }];
-        episode.apply_review(&review, 4).unwrap();
-        episode.apply_review(&review, 4).unwrap();
+        DirectionReview::new(review.clone())
+            .check(&episode, 4)
+            .map(|review| review.apply(&mut episode))
+            .unwrap();
+        DirectionReview::new(review.clone())
+            .check(&episode, 4)
+            .map(|review| review.apply(&mut episode))
+            .unwrap();
         assert_eq!(episode.evidence.len(), 2);
         review.evidence.clear();
         review.status = Status::Completed;
-        episode.apply_review(&review, 4).unwrap();
+        DirectionReview::new(review.clone())
+            .check(&episode, 4)
+            .map(|review| review.apply(&mut episode))
+            .unwrap();
         assert_eq!(episode.evidence[0].turn, Some(1));
     }
 
     #[test]
     fn completed_review_requires_realization_but_not_an_interaction_summary() {
         let (config, _, _) = intervention_fixture();
-        let mut episode = test_direction(&config, "a", "completed").episode;
+        let mut episode = test_direction(&config, "a", "completed").core;
         let mut review: Review = serde_json::from_value(serde_json::json!({
             "episode_id": "completed", "status": "completed", "evidence": []
         }))
         .unwrap();
-        assert!(episode.apply_review(&review, 2).is_err());
+        assert!(
+            DirectionReview::new(review.clone())
+                .check(&episode, 2)
+                .map(|review| review.apply(&mut episode))
+                .is_err()
+        );
         review.evidence.push(Evidence {
             actor: "a".into(),
             facet_id: "f0".into(),
@@ -1450,10 +1517,18 @@ mod tests {
         });
         let original = episode.clone();
         review.evidence[0].turn = Some(2);
-        assert!(episode.apply_review(&review, 2).is_err());
+        assert!(
+            DirectionReview::new(review.clone())
+                .check(&episode, 2)
+                .map(|review| review.apply(&mut episode))
+                .is_err()
+        );
         assert_eq!(episode, original);
         review.evidence[0].turn = Some(1);
-        episode.apply_review(&review, 2).unwrap();
+        DirectionReview::new(review.clone())
+            .check(&episode, 2)
+            .map(|review| review.apply(&mut episode))
+            .unwrap();
         assert_eq!(episode.status, Status::Completed);
     }
 
@@ -1461,8 +1536,8 @@ mod tests {
     fn cumulative_reviews_preserve_committed_realization_and_reject_duplicate_evidence() {
         let (mut config, mut assessment, actors) = intervention_fixture();
         config.turn_pressure = 12.0;
-        config.cast_weights = [1, 0, 0];
-        let mut state = InterventionState::default();
+        config.cast_size_weights = [1, 0, 0];
+        let mut state = DramaState::default();
         state
             .directions
             .push(test_direction(&config, "a", "cumulative"));

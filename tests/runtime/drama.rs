@@ -5,7 +5,7 @@ use super::support::{
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::domain::Error as DomainError;
 use nekos::{
-    domain::drama::ExitKind, inference::types::ModelOutput, prompt_config::PromptConfig,
+    domain::drama::ExitKind, inference::types::ModelOutput, prompt_config::BehaviorConfig,
     repository::Repository,
 };
 use std::{future::Future, sync::Arc};
@@ -26,12 +26,9 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     let planner = EndpointClient::default();
     let mut config = endpoint_prompts();
     // This replay fixture needs a quiet next turn; production cooldown is now zero.
-    config
-        .drama_designer
-        .as_mut()
-        .unwrap()
-        .intervention
-        .cooldown_turns = 2;
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.intervention.cooldown_turns = 2;
+    });
     let failure = DomainError::InvalidModelOutput("writer failed".into());
     let runtime = fixture_runtime(
         storage.clone(),
@@ -84,7 +81,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
         .drama
         .unwrap();
     assert!(next_state.directions.is_empty());
-    assert_eq!(next_state.history.len(), 1);
+    assert_eq!(next_state.cast_history.len(), 1);
     assert_eq!(next_state.ended[0].exit, ExitKind::Superseded);
     let markers = storage
         .history_from_head(Some(second.turn_id.clone()), Some(first.turn_id.clone()))
@@ -100,7 +97,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
             .is_empty()
     );
     let fork = Repository::new(&storage)
-        .fork_before_with_world(&session.id, &second.turn_id)
+        .fork_before_validating_world(&session.id, &second.turn_id)
         .await
         .unwrap();
     assert_eq!(
@@ -181,7 +178,7 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
         .unwrap()
         .transcript;
     let topology = prepared.drama.as_mut().unwrap();
-    let through = topology.topology.through;
+    let through = topology.topology.recognized_through_turn;
     topology.topology.turns = committed
         .iter()
         .filter(|t| usize::try_from(t.turn.turn_sequence).unwrap() <= through)
@@ -263,7 +260,7 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
         .await
         .unwrap();
     let fork = Repository::new(&storage)
-        .fork_before_with_world(&session.id, &second.turn_id)
+        .fork_before_validating_world(&session.id, &second.turn_id)
         .await
         .unwrap();
     assert_eq!(
@@ -349,17 +346,17 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         creative: creator.clone(),
     };
     let mut config = endpoint_prompts();
-    let production = PromptConfig::load(std::path::Path::new("prompts.toml"))
+    let production = BehaviorConfig::load(std::path::Path::new("prompts.toml"))
         .unwrap()
         .drama_designer
-        .unwrap();
-    config.drama_designer.as_mut().unwrap().facets = production.facets;
-    config
-        .drama_designer
-        .as_mut()
         .unwrap()
-        .intervention
-        .activity_coupling = production.intervention.activity_coupling;
+        .into_data();
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.facets = production.facets;
+    });
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.intervention.activity_coupling = production.intervention.activity_coupling;
+    });
     let allowed = config
         .drama_designer
         .as_ref()
@@ -391,9 +388,9 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         .unwrap();
     assert!(state.strongly_coupled());
     assert!(state.pending_allocation.is_none());
-    assert!(!state.history.is_empty());
+    assert!(!state.cast_history.is_empty());
     for direction in &state.directions {
-        for selection in &direction.episode.selections {
+        for selection in &direction.core.selections {
             assert!(allowed.contains(&selection.facet.id));
             assert_eq!(
                 selection.realization.scale,
@@ -466,38 +463,39 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
         .unwrap();
     let mut config = endpoint_prompts();
     let characters = config.planner.as_ref().unwrap().characters.clone();
-    let drama = config.drama_designer.as_mut().unwrap();
-    drama.characterizations.enabled = true;
-    // Require a named counterpart so every drawn selection has one candidate.
-    // Optional solo realizations are covered in tests/characterization.rs.
-    drama.characterizations.candidates.clear();
-    for facet in &mut drama.facets {
-        for profile in &mut facet.profiles {
-            profile.required = true;
-        }
-        for actor in &facet.characters {
-            for partner in characters
-                .iter()
-                .chain(std::iter::once(&session.player_character))
-            {
-                if partner == actor {
-                    continue;
+    let total = crate::typestate::edit_drama(&mut config, |drama| {
+        drama.characterizations.enabled = true;
+        // Require a named counterpart so every drawn selection has one candidate.
+        // Optional solo realizations are covered in tests/characterization.rs.
+        drama.characterizations.candidates.clear();
+        for facet in &mut drama.facets {
+            for profile in &mut facet.profiles {
+                profile.required = true;
+            }
+            for actor in &facet.characters {
+                for partner in characters
+                    .iter()
+                    .chain(std::iter::once(&session.player_character))
+                {
+                    if partner == actor {
+                        continue;
+                    }
+                    drama.characterizations.candidates.push(
+                        nekos::domain::characterization::Candidate {
+                            id: format!("{actor}:{}:{partner}", facet.id),
+                            actor: actor.clone(),
+                            facet_id: facet.id.clone(),
+                            counterpart: partner.clone(),
+                            characterization: "自然表达当前侧面".into(),
+                            prerequisite: "当事人在场".into(),
+                            weight: 1,
+                        },
+                    );
                 }
-                drama.characterizations.candidates.push(
-                    nekos::domain::characterization::Candidate {
-                        id: format!("{actor}:{}:{partner}", facet.id),
-                        actor: actor.clone(),
-                        facet_id: facet.id.clone(),
-                        counterpart: partner.clone(),
-                        characterization: "自然表达当前侧面".into(),
-                        prerequisite: "当事人在场".into(),
-                        weight: 1,
-                    },
-                );
             }
         }
-    }
-    let total = drama.characterizations.candidates.len();
+        drama.characterizations.candidates.len()
+    });
     let planner = EndpointClient::default();
     let runtime = fixture_runtime(
         storage.clone(),
@@ -576,7 +574,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
             state
                 .directions
                 .iter()
-                .flat_map(|d| &d.episode.selections)
+                .flat_map(|d| &d.core.selections)
                 .any(|s| s
                     .characterization
                     .as_ref()

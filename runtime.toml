@@ -1,27 +1,59 @@
-version = 1
+version = 3
 database = ".nekos/nekos.sqlite3"
 prompt_config = "prompts.toml"
 character_canon = ""
 player_character = "嘉祥"
 
-[infrastructure]
-log_filter = "nekos=info"
-claude_bin = "claude"
-claude_rotation_input_limit = 128000
-antigravity_bin = "agy"
-codex_bin = "codex"
-codex_cache_read_ratio = 0.1
-gemini_api_key_env = "GEMINI_API_KEY"
-gemini_api_base = "https://generativelanguage.googleapis.com/v1beta"
-gemini_proxy = "none"
-gemini_bind_address = "none"
-openai_api_key_env = "OPENAI_API_KEY"
-openai_api_base = "https://api.openai.com/v1"
-openrouter_api_key_env = "OPENROUTER_API_KEY"
-openrouter_api_base = "https://openrouter.ai/api/v1"
-deepseek_api_key_env = "DEEPSEEK_API_KEY"
-deepseek_api_base = "https://api.deepseek.com"
-max_attempts = 3
+[logging]
+filter = "nekos=info"
+
+# Enable only the backends used by active functions or explicit experiments.
+[llm_backends.claude_code]
+enabled = false
+# To enable, replace enabled = false with all of:
+# enabled = true
+# bin = "claude"
+# rotation_input_limit = 128000
+
+[llm_backends.antigravity]
+enabled = true
+bin = "agy"
+
+[llm_backends.codex_app_server]
+enabled = true
+bin = "codex"
+cache_read_ratio = 0.1
+
+[llm_backends.gemini]
+enabled = false
+# To enable, replace enabled = false with all of:
+# enabled = true
+# api_key_env = "GEMINI_API_KEY"
+# api_base = "https://generativelanguage.googleapis.com/v1beta"
+# proxy = "none"
+# bind_address = "none"
+# max_attempts = 3
+
+[llm_backends.openai]
+enabled = false
+# enabled = true
+# api_key_env = "OPENAI_API_KEY"
+# api_base = "https://api.openai.com/v1"
+# max_attempts = 3
+
+[llm_backends.openrouter]
+enabled = false
+# enabled = true
+# api_key_env = "OPENROUTER_API_KEY"
+# api_base = "https://openrouter.ai/api/v1"
+# max_attempts = 3
+
+[llm_backends.deepseek]
+enabled = false
+# enabled = true
+# api_key_env = "DEEPSEEK_API_KEY"
+# api_base = "https://api.deepseek.com"
+# max_attempts = 3
 
 [draft]
 backend = "antigravity"

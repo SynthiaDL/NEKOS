@@ -1,13 +1,36 @@
 //! Schedule creative generation and review; domain components own eligibility and selection.
-use super::{AttemptTrace, BackgroundPlanner, ContextDraft, PlanningPipeline, Result};
+use super::{AttemptTrace, CommittedContext, PlanningPipeline, Result, WorldPlanningSession};
 use crate::components::planning::creative::{CreativePlanning, decode_opening_review};
 use crate::inference::Error as InferenceError;
 impl PlanningPipeline<'_> {
+    async fn execute_creative<T>(
+        &self,
+        task: &crate::components::planning::PlanningRequest,
+        timeout_seconds: u64,
+        events: &mut Vec<crate::components::planning::prepared::CallEvent>,
+        decode: impl Fn(
+            crate::inference::types::SchemaValue<crate::inference::types::SchemaChecked>,
+        ) -> Result<T>,
+    ) -> Result<T> {
+        let call = self.call(task)?;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(timeout_seconds),
+            call.execute(task, events, decode),
+        )
+        .await
+        .map_err(|_| {
+            InferenceError::RequestTimeout(format!(
+                "{} exceeded {timeout_seconds}s",
+                task.request.name
+            ))
+        })?
+    }
+
     pub(super) async fn design_creative(
         &self,
-        planner: &mut BackgroundPlanner,
-        config: &crate::domain::drama::ValidatedDramaConfig,
-        context: &ContextDraft,
+        planner: &mut WorldPlanningSession,
+        config: &crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>,
+        context: &CommittedContext,
         input: &str,
         root: &str,
         trace: &mut AttemptTrace<'_>,
@@ -40,8 +63,7 @@ impl PlanningPipeline<'_> {
         let setup = async {
             match &setup_task {
                 Some(task) => self
-                    .call(task)?
-                    .creative(
+                    .execute_creative(
                         task,
                         creative.timeout_seconds(task.task),
                         &mut setup_events,
@@ -55,8 +77,7 @@ impl PlanningPipeline<'_> {
         let opening = async {
             match &opening_task {
                 Some((plan, task)) => self
-                    .call(task)?
-                    .creative(
+                    .execute_creative(
                         task,
                         creative.timeout_seconds(task.task),
                         &mut opening_events,
@@ -99,8 +120,7 @@ impl PlanningPipeline<'_> {
             if let Some(task) = selected.revision_task(&creative, &result??)? {
                 let mut events = Vec::new();
                 let result = self
-                    .call(&task)?
-                    .creative(
+                    .execute_creative(
                         &task,
                         creative.timeout_seconds(task.task),
                         &mut events,

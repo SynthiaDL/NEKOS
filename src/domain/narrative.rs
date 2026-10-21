@@ -31,7 +31,7 @@ fn is_zero(value: &u32) -> bool {
 impl TurnDraft {
     pub fn validate(
         &self,
-        options_enabled: bool,
+        suggested_options_enabled: bool,
         player_character: &str,
     ) -> crate::domain::Result<()> {
         if self.narrative.trim().is_empty() {
@@ -49,7 +49,7 @@ impl TurnDraft {
                 "writer generated a {forbidden} block"
             )));
         }
-        if !options_enabled && !self.options.is_empty() {
+        if !suggested_options_enabled && !self.options.is_empty() {
             return Err(crate::domain::Error::InvalidModelOutput(
                 "writer returned options while suggestions are disabled".into(),
             ));
@@ -65,11 +65,4 @@ impl TurnDraft {
         }
         Ok(())
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct NarrativeOutput {
-    pub turn_id: String,
-    pub narrative: String,
-    pub options: Vec<SuggestedOption>,
 }

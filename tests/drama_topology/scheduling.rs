@@ -1,9 +1,9 @@
 use super::support::{advance, fixture, history, structure};
 use nekos::domain::drama::{
-    ActiveFacet, ActivityCoupling, DramaConfig, Impact, InterventionState,
+    ActiveFacet, ActivityCoupling, DramaConfig, DramaState, Impact,
     events::Citation,
     realization::{Scale, default_profiles},
-    topology::{Action, DurationBasis, Key, Kind, RequiredActor, Scene, Span},
+    topology::{Action, ActivityScene, DurationBasis, Key, Kind, RequiredActor, Span},
 };
 
 #[test]
@@ -33,7 +33,7 @@ fn forced_schedule_bypasses_persona_readiness_and_cooldown_and_draws_uniformly()
                 }));
                 assert_eq!(a.target_initiators, vec![a.actor.clone().unwrap()]);
                 assert!(next.directions[0].topology_allocation);
-                assert_eq!(next.history.len(), 1);
+                assert_eq!(next.cast_history.len(), 1);
                 assert_eq!(next.cooldown_remaining, 2);
             }
             Action::Pair => unreachable!("no bystanders share a scene"),
@@ -99,7 +99,7 @@ fn overlapping_structures_share_one_action_and_omit_never_mutates_world_facts() 
     );
     assert_eq!(state.topology.omitted().len(), 1);
     assert_eq!(state.creative, creative);
-    assert!(state.history.is_empty());
+    assert!(state.cast_history.is_empty());
     assert_eq!(
         serde_json::to_value(state.writer_projection(3)).unwrap()["omitted_actors"],
         serde_json::json!(["a"])
@@ -122,10 +122,10 @@ fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_con
         })
         .unwrap();
     let retry = next.clone();
-    assert!(next.history.is_empty());
+    assert!(next.cast_history.is_empty());
     next.accept_opening(None, &config, 3);
     assert_eq!(next.topology.adjustments[0].action, Some(Action::Omit));
-    assert!(next.history.is_empty());
+    assert!(next.cast_history.is_empty());
     assert_eq!(next.pressure, 7.0);
     assert_eq!(next.cooldown_remaining, 2);
     let mut accepted = retry;
@@ -140,7 +140,7 @@ fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_con
         &config,
         3,
     );
-    assert_eq!(accepted.history.len(), 1);
+    assert_eq!(accepted.cast_history.len(), 1);
     assert!(accepted.directions[0].opening.is_some());
     assert_eq!(accepted.pressure, 7.0);
     assert_eq!(accepted.cooldown_remaining, 2);
@@ -219,7 +219,7 @@ fn coupled_topology_rewire_cannot_escape_single_beat_subset() {
             saw_rewire = true;
             assert!(
                 next.directions[0]
-                    .episode
+                    .core
                     .selections
                     .iter()
                     .all(|s| s.realization.scale == Scale::SingleBeat)
@@ -245,7 +245,7 @@ fn coupled_topology_rewire_cannot_escape_single_beat_subset() {
 #[test]
 fn lone_bystander_comments_are_paired_into_co_observation_by_probability() {
     let (mut config, assessment, mut state, actors) = fixture(Kind::Dyadic, &["a", "player"]);
-    let scene = Scene {
+    let scene = ActivityScene {
         matter: "早餐".into(),
         participants: vec!["a".into(), "b".into(), "c".into(), "player".into()],
         shortest: Span::QuarterHour,
@@ -262,7 +262,7 @@ fn lone_bystander_comments_are_paired_into_co_observation_by_probability() {
     let latest = state.topology.turns.last_mut().unwrap();
     latest.structures.extend([comment("b"), comment("c")]);
     latest.scenes = vec![scene];
-    let pairs = |config: &DramaConfig, state: &InterventionState| {
+    let pairs = |config: &DramaConfig, state: &DramaState| {
         (0..400)
             .filter_map(|seed| {
                 let mut next = state.clone();
@@ -294,7 +294,7 @@ fn lone_bystander_comments_are_paired_into_co_observation_by_probability() {
     // A bystander already co-observing with the same partner for two turns is not paired again.
     config.intervention.co_observe_permille = 1000;
     let mut repeated = state.clone();
-    for turn in repeated.topology.turns.iter_mut() {
+    for turn in &mut repeated.topology.turns {
         let mut co = structure(Kind::CoObserve, &["b", "c"], turn.turn);
         co.matter = "旁观".into();
         turn.structures.push(co);

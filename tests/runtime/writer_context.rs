@@ -46,7 +46,7 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
         assert!(
             stages
                 .iter()
-                .any(|stage| { stage.stage == "writer_draft" && stage.provider == "openrouter" })
+                .any(|stage| { stage.stage == "writer_draft" && stage.backend == "openrouter" })
         );
     }
 }

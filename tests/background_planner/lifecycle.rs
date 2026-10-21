@@ -1,8 +1,8 @@
 use super::support::planner_with_history;
+use nekos::components::planning::output::WorldPlanningUpdate;
 use nekos::{
-    components::planning::PlanningTask,
-    domain::background::{BackgroundOutput, BackgroundUpdate},
-    prompt_config::PromptConfig,
+    components::planning::PlanningTask, domain::background::BackgroundUpdate,
+    prompt_config::BehaviorConfig,
 };
 
 #[test]
@@ -12,7 +12,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         contracts::persistence::ArchivedTurn,
         domain::{
             drama::{
-                Direction, Eligibility, Episode, ExitKind, InterventionAssessment, Review,
+                Direction, DirectionCore, Eligibility, ExitKind, InterventionAssessment, Review,
                 Selection, Status,
                 events::{ActualEvent, Citation, EventStatus, EventUpdate, FactReview},
                 realization::{Realization, Relation, Scale},
@@ -40,7 +40,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     })
     .collect();
     let mut planner = planner_with_history(true, transcript);
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let actors = config.planner.as_ref().unwrap().characters.clone();
     let facet = config
         .drama_designer
@@ -51,43 +51,45 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         .find(|f| f.id == "shared_play")
         .unwrap()
         .clone();
-    let state = planner.state.drama.as_mut().unwrap();
-    state.directions.push(Direction {
-        episode: Episode {
-            id: "game-direction".into(),
-            created_turn: 1,
-            created_at: "2026-01-01T00:00:00Z".into(),
-            status: Status::Active,
-            selections: vec![Selection {
-                characterization: None,
-                stays_in: None,
-                actor: "巧克力".into(),
-                facet,
-                realization: Realization {
-                    scale: Scale::MultiBeat,
-                    required: true,
-                    relation: Some(Relation::Participation),
-                    counterpart: Some("香草".into()),
-                    player_dependent: false,
-                },
-            }],
-            evidence: vec![],
-            reason: String::new(),
-        },
-        topology_allocation: false,
-        opening: None,
-    });
-    state.creative.events.push(ActualEvent {
-        id: "game".into(),
-        source_direction: Some("game-direction".into()),
-        actors: vec!["巧克力".into(), "香草".into()],
-        cause: "晃动流苏".into(),
-        matter: "玩流苏".into(),
-        changes: vec![],
-        unresolved: vec!["巧克力请求交换持绳角色，香草尚未回应。".into()],
-        player_dependency: None,
-        status: EventStatus::Active,
-        evidence: vec![Citation { turn: 1 }],
+    super::support::edit_initial_state(&mut planner, |initial| {
+        let state = initial.drama.as_mut().unwrap();
+        state.directions.push(Direction {
+            core: DirectionCore {
+                id: "game-direction".into(),
+                created_turn: 1,
+                created_at: "2026-01-01T00:00:00Z".into(),
+                status: Status::Active,
+                selections: vec![Selection {
+                    characterization: None,
+                    stays_in: None,
+                    actor: "巧克力".into(),
+                    facet,
+                    realization: Realization {
+                        scale: Scale::MultiBeat,
+                        required: true,
+                        relation: Some(Relation::Participation),
+                        counterpart: Some("香草".into()),
+                        player_dependent: false,
+                    },
+                }],
+                evidence: vec![],
+                reason: String::new(),
+            },
+            topology_allocation: false,
+            opening: None,
+        });
+        state.creative.events.push(ActualEvent {
+            id: "game".into(),
+            source_direction: Some("game-direction".into()),
+            actors: vec!["巧克力".into(), "香草".into()],
+            cause: "晃动流苏".into(),
+            matter: "玩流苏".into(),
+            changes: vec![],
+            unresolved: vec!["巧克力请求交换持绳角色，香草尚未回应。".into()],
+            player_dependency: None,
+            status: EventStatus::Active,
+            evidence: vec![Citation { turn: 1 }],
+        });
     });
     let update = EventUpdate {
         id: "game".into(),
@@ -97,7 +99,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         player_dependency: None,
         evidence: vec![Citation { turn: 2 }],
     };
-    let output = BackgroundOutput {
+    let output = WorldPlanningUpdate {
         background: BackgroundUpdate {
             target_time: "2026-01-01T00:00:00Z".into(),
             foreground: actors.clone(),
@@ -155,11 +157,11 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     };
     let mut inconsistent = output.clone();
     inconsistent.drama.as_mut().unwrap().reviews[0].status = Status::Active;
-    let before = planner.state.clone();
-    assert!(planner.accept(&inconsistent).is_err());
-    assert_eq!(planner.state, before);
-    planner.accept(&output).unwrap();
-    let state = planner.state.drama.as_ref().unwrap();
+    let before = planner.state().clone();
+    assert!(crate::typestate::accept_world(&mut planner, inconsistent.clone()).is_err());
+    assert_eq!(*planner.state(), before);
+    crate::typestate::accept_world(&mut planner, output.clone()).unwrap();
+    let state = planner.state().drama.as_ref().unwrap();
     assert!(state.directions.is_empty());
     assert_eq!(state.ended[0].exit, ExitKind::Paused);
     let brief: serde_json::Value = serde_json::from_str(
@@ -182,7 +184,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
 
     // A later actual role swap resumes the same event, even though its creative
     // direction is archived; no allocation or new event is needed.
-    let mut resumed_state = planner.state.clone();
+    let mut resumed_state = planner.state().clone();
     resumed_state.observed_through_turn_id = Some("t2".into());
     let mut transcript = vec![];
     for (n, narrative) in ["玩流苏。", "交回绳子吃葡萄。", "香草拿起流苏，巧克力扑抓。"]
@@ -203,7 +205,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         });
     }
     let mut next = planner_with_history(true, transcript);
-    next.state = resumed_state;
+    super::support::edit_initial_state(&mut next, |initial| *initial = resumed_state);
     let mut resume = output;
     resume.appearances = vec![nekos::domain::drama::AppearanceBatch {
         turn: 3,
@@ -232,8 +234,8 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     update.unresolved.clear();
     update.changes = vec!["香草持绳，巧克力扑抓，角色交换已落实。".into()];
     update.evidence = vec![Citation { turn: 3 }];
-    next.accept(&resume).unwrap();
-    let state = next.state.drama.as_ref().unwrap();
+    crate::typestate::accept_world(&mut next, resume.clone()).unwrap();
+    let state = next.state().drama.as_ref().unwrap();
     assert!(state.directions.is_empty());
     assert_eq!(state.creative.events.len(), 1);
     assert_eq!(state.creative.events[0].status, EventStatus::Active);

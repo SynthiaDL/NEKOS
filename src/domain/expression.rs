@@ -1,9 +1,6 @@
 //! Independent expression draws. A draw never allocates an appearance or a persona facet.
 use crate::domain::{Error, Result};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::{Deserialize, Serialize};
@@ -21,7 +18,7 @@ pub struct Style {
 }
 
 #[derive(Debug, Deserialize)]
-struct Catalog {
+pub struct Catalog {
     #[serde(default)]
     characters: Vec<String>,
     character: Option<String>,
@@ -56,11 +53,7 @@ fn invalid(message: impl std::fmt::Display) -> Error {
     Error::InvalidConfiguration(format!("expression styles: {message}"))
 }
 
-fn read_catalog(path: &Path) -> Result<Catalog> {
-    let source = std::fs::read_to_string(path)
-        .map_err(|error| invalid(format!("cannot read {}: {error}", path.display())))?;
-    let catalog: Catalog = serde_json::from_str(&source)
-        .map_err(|error| invalid(format!("{}: {error}", path.display())))?;
+fn validate_catalog(catalog: &Catalog) -> Result<()> {
     let mut ids = BTreeSet::new();
     for style in catalog.fallback.iter().chain(&catalog.styles) {
         if style.id.trim().is_empty()
@@ -68,10 +61,7 @@ fn read_catalog(path: &Path) -> Result<Catalog> {
             || style.instruction.trim().is_empty()
             || !ids.insert(&style.id)
         {
-            return Err(invalid(format!(
-                "{}: empty or duplicate style",
-                path.display()
-            )));
+            return Err(invalid(format!("{}: empty or duplicate style", "catalog")));
         }
     }
     if catalog.fallback.as_ref().is_some_and(|s| s.id != "natural")
@@ -79,12 +69,12 @@ fn read_catalog(path: &Path) -> Result<Catalog> {
     {
         return Err(invalid("natural must be the fallback, not a style"));
     }
-    Ok(catalog)
+    Ok(())
 }
 
 impl ExpressionConfig {
-    pub fn load(shared_path: &Path, character_paths: &[std::path::PathBuf]) -> Result<Self> {
-        let shared = read_catalog(shared_path)?;
+    pub fn from_catalogs(shared: Catalog, characters: Vec<Catalog>) -> Result<Self> {
+        validate_catalog(&shared)?;
         let natural = shared
             .fallback
             .ok_or_else(|| invalid("shared catalog requires natural fallback"))?;
@@ -103,12 +93,14 @@ impl ExpressionConfig {
             );
         }
         let mut overridden = BTreeSet::new();
-        for path in character_paths {
-            let catalog = read_catalog(path)?;
+        for catalog in characters {
+            validate_catalog(&catalog)?;
             let actor = catalog
                 .character
                 .filter(|a| !a.trim().is_empty())
-                .ok_or_else(|| invalid(format!("{}: character is required", path.display())))?;
+                .ok_or_else(|| {
+                    invalid(format!("{}: character is required", "character catalog"))
+                })?;
             if !overridden.insert(actor.clone()) {
                 return Err(invalid(format!("duplicate character catalog: {actor}")));
             }
@@ -193,9 +185,10 @@ impl ExpressionConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn configured() -> ExpressionConfig {
-        ExpressionConfig::load(
+        crate::config::catalogs::load_expression(
             Path::new("prompts/nekomimi-expression-styles.json"),
             &["chocola", "vanilla", "azuki", "fraise"].map(|name| {
                 std::path::PathBuf::from(format!("prompts/{name}-expression-styles.json"))
@@ -295,7 +288,7 @@ mod tests {
         ] {
             std::fs::write(&character, source).unwrap();
             assert!(
-                ExpressionConfig::load(
+                crate::config::catalogs::load_expression(
                     Path::new("prompts/nekomimi-expression-styles.json"),
                     std::slice::from_ref(&character)
                 )

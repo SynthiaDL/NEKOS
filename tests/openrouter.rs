@@ -2,7 +2,7 @@ mod common;
 use std::io::{Read, Write};
 
 use nekos::{
-    components::review::client::{OpenRouterWriterClient, WriterClient},
+    components::review::client::WriterClient,
     inference::types::{ModelContent, StructuredClient, StructuredRequest},
 };
 use serde_json::{Value, json};
@@ -71,9 +71,70 @@ fn response(content: &str) -> Value {
 }
 
 #[tokio::test]
+async fn provider_assembly_preserves_explicit_claim_ledger() {
+    use nekos::components::review::client::{AuditTask, CorrectorClient, ReviewAdapter};
+    for openrouter in [false, true] {
+        let content = if openrouter {
+            r#"{"outcome":"pass","content":"ok","proposal_rejections":[],"claims":[]}"#
+        } else {
+            r#"{"requires_revision":false,"review":"ok","proposal_rejections":[],"claims":[]}"#
+        };
+        let mut contracts = Vec::new();
+        for ledger_first in [false, true] {
+            let (url, captured) = mock_http(response(content));
+            let transport = nekos::inference::backends::http::OpenAiClient::new(
+                "key".into(),
+                &url,
+                "model".into(),
+                1,
+                "none".into(),
+            )
+            .unwrap();
+            let transport = if openrouter {
+                transport
+                    .with_openrouter_provider("provider".into())
+                    .unwrap()
+            } else {
+                transport.with_deepseek().unwrap()
+            };
+            let format = if openrouter {
+                nekos::components::review::client::AuditFormat::Outcome
+            } else {
+                nekos::components::review::client::AuditFormat::Review
+            };
+            let mut client = ReviewAdapter::new(
+                nekos::inference::InferenceClient::new(std::sync::Arc::new(transport), None),
+                format,
+            );
+            if ledger_first {
+                client = client.with_claim_ledger();
+            }
+            if !ledger_first {
+                client = client.with_claim_ledger();
+            }
+            let result = client
+                .audit_task(
+                    AuditTask::General,
+                    "audit",
+                    "review",
+                    &common::history_context(&[], "input"),
+                )
+                .await
+                .unwrap();
+            assert!(!result.value.requires_revision);
+            let (_, body) = captured.join().unwrap();
+            let contract = body["messages"][0]["content"].as_str().unwrap().to_owned();
+            assert!(contract.contains("\"claims\""), "{contract}");
+            contracts.push(contract);
+        }
+        assert_eq!(contracts[0], contracts[1]);
+    }
+}
+
+#[tokio::test]
 async fn writer_pins_io_net_and_converts_history() {
     let (url, request) = mock_http(response(r#"{"narrative":"巧克力：欢迎回来！"}"#));
-    let writer = OpenRouterWriterClient::new(
+    let writer = nekos::inference::backends::http::OpenRouterClient::new(
         "secret-key".into(),
         &url,
         "deepseek/deepseek-v4.1-flash".into(),
@@ -81,6 +142,11 @@ async fn writer_pins_io_net_and_converts_history() {
         "none".into(),
         1,
     )
+    .map(|backend| {
+        nekos::components::review::client::WriterAdapter::new(
+            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
+        )
+    })
     .unwrap();
     let output = writer
         .write_context(
@@ -92,8 +158,10 @@ async fn writer_pins_io_net_and_converts_history() {
                 ],
                 "new input",
             ),
-            false,
-            true,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: true,
+            },
         )
         .await
         .unwrap();
@@ -141,13 +209,13 @@ async fn writer_pins_io_net_and_converts_history() {
             .unwrap()
             .contains("Schema:")
     );
-    assert_eq!(request["max_tokens"], 16_384);
+    assert!(request.get("max_tokens").is_none());
 }
 
 #[tokio::test]
 async fn anthropic_writer_enables_automatic_prompt_caching() {
     let (url, request) = mock_http(response(r#"{"narrative":"时雨：嗯。"}"#));
-    let writer = OpenRouterWriterClient::new(
+    let writer = nekos::inference::backends::http::OpenRouterClient::new(
         "key".into(),
         &url,
         "anthropic/claude-opus-4.6".into(),
@@ -155,14 +223,21 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
         "none".into(),
         1,
     )
+    .map(|backend| {
+        nekos::components::review::client::WriterAdapter::new(
+            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
+        )
+    })
     .unwrap();
 
     let output = writer
         .write_context(
             "instructions",
             &common::history_context(&[], "input"),
-            false,
-            false,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: false,
+            },
         )
         .await
         .unwrap();
@@ -176,7 +251,7 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
 #[tokio::test]
 async fn writer_can_disable_reasoning() {
     let (url, request) = mock_http(response(r#"{"narrative":"香草：完成。"}"#));
-    let writer = OpenRouterWriterClient::new(
+    let writer = nekos::inference::backends::http::OpenRouterClient::new(
         "key".into(),
         &url,
         "deepseek/deepseek-v4.1-flash".into(),
@@ -184,13 +259,20 @@ async fn writer_can_disable_reasoning() {
         "none".into(),
         1,
     )
+    .map(|backend| {
+        nekos::components::review::client::WriterAdapter::new(
+            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
+        )
+    })
     .unwrap();
     writer
         .write_context(
             "instructions",
             &common::history_context(&[], "input"),
-            false,
-            false,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: false,
+            },
         )
         .await
         .unwrap();
@@ -209,7 +291,7 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
         .unwrap_or_else(|_| "https://openrouter.ai/api/v1".into());
     let provider = std::env::var("NEKOS_OPENROUTER_PROVIDER").unwrap_or_else(|_| "io-net".into());
     let model = "deepseek/deepseek-v4.1-flash";
-    let writer = OpenRouterWriterClient::new(
+    let writer = nekos::inference::backends::http::OpenRouterClient::new(
         api_key.clone(),
         &api_base,
         model.into(),
@@ -217,13 +299,20 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
         "none".into(),
         1,
     )
+    .map(|backend| {
+        nekos::components::review::client::WriterAdapter::new(
+            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
+        )
+    })
     .unwrap();
     let draft = writer
         .write_context(
             "只写一句简短的中文角色对白。输出必须符合给定 schema。",
             &common::history_context(&[], "角色巧克力向客人问好。"),
-            false,
-            true,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: true,
+            },
         )
         .await
         .unwrap();
@@ -257,7 +346,7 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
     let (url, request) = mock_http(response(
         r#"{"requires_revision":true,"review":"桂不知道这件事。"}"#,
     ));
-    let client = nekos::components::review::client::OpenAiCorrectorClient::new(
+    let transport = nekos::inference::backends::http::OpenAiClient::new(
         "key".into(),
         &url,
         "deepseek-flash".into(),
@@ -267,6 +356,10 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
     .unwrap()
     .with_deepseek()
     .unwrap();
+    let client = nekos::components::review::client::ReviewAdapter::new(
+        nekos::inference::InferenceClient::new(std::sync::Arc::new(transport), None),
+        nekos::components::review::client::AuditFormat::Review,
+    );
     assert_eq!(
         nekos::components::review::client::CorrectorClient::backend_name(&client),
         "deepseek"

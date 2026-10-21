@@ -3,7 +3,7 @@ use std::path::PathBuf;
 #[derive(Debug, Parser)]
 #[command(version, about)]
 pub(super) struct Args {
-    /// Complete runtime configuration. Business settings have no implicit defaults or role inheritance.
+    /// Path to the complete runtime configuration file.
     #[arg(long, env = "NEKOS_CONFIG")]
     pub config: PathBuf,
 }

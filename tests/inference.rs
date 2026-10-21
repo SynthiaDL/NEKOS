@@ -31,7 +31,7 @@ impl Backend for Fake {
     fn name(&self) -> &'static str {
         self.kind
     }
-    fn model(&self) -> &str {
+    fn model(&self) -> &'static str {
         "fixture"
     }
     fn identity(&self) -> String {
@@ -39,7 +39,7 @@ impl Backend for Fake {
     }
     fn generate<'a>(
         &'a self,
-        r: &'a StructuredRequest,
+        r: &'a nekos::inference::types::Invocation<nekos::inference::types::OptionsChecked>,
         c: &'a LogicalContext,
         h: Option<&'a str>,
         events: &'a dyn SessionEvents,
@@ -47,9 +47,7 @@ impl Backend for Fake {
         messages: &'a [ModelContent],
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
-            let handle = h
-                .map(str::to_owned)
-                .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+            let handle = h.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
             events.initialized(&handle).await?;
             self.calls.calls.lock().unwrap().push((
                 handle.clone(),
@@ -229,7 +227,7 @@ async fn failed_or_invalid_output_is_not_reused() {
         c.input = text.into();
         if text == "bad-schema" {
             let raw = rt.execute(&request(), &c).await.unwrap();
-            assert!(request().decode::<Value>(raw.output).is_err());
+            assert!(request().decode::<Value, _>(raw.output).is_err());
             rt.finish_attempt("a", None).await.unwrap();
         } else {
             assert!(rt.execute(&request(), &c).await.is_err());
@@ -305,14 +303,17 @@ async fn same_scope_serializes_and_distinct_lanes_overlap_across_managers() {
         });
         let dir = tempfile::tempdir().unwrap();
         let store = Storage::open(dir.path().join("db")).await.unwrap();
-        let a = Runtime::new(backend.clone(), Some(store.clone()));
-        let b = Runtime::new(backend, Some(store));
-        let x = context("one", "audit", "a");
-        let y = context("one", if same { "audit" } else { "persona" }, "a");
-        let r = request();
-        let (a, b) = tokio::join!(a.execute(&r, &x), b.execute(&r, &y));
-        a.unwrap();
-        b.unwrap();
+        let first_runtime = Runtime::new(backend.clone(), Some(store.clone()));
+        let second_runtime = Runtime::new(backend, Some(store));
+        let first_context = context("one", "audit", "a");
+        let second_context = context("one", if same { "audit" } else { "persona" }, "a");
+        let request = request();
+        let (first_runtime, second_runtime) = tokio::join!(
+            first_runtime.execute(&request, &first_context),
+            second_runtime.execute(&request, &second_context)
+        );
+        first_runtime.unwrap();
+        second_runtime.unwrap();
         assert_eq!(
             calls.max_active.load(Ordering::SeqCst),
             if same { 1 } else { 2 }
@@ -370,7 +371,7 @@ fn policies_are_provider_specific_and_invalid_settings_fail() {
     let p = SessionPolicy::for_backend("claude-code");
     assert_eq!(p.cache_read_ratio, None);
     assert!(!p.reuse_snapshots);
-    assert_eq!(p.history_input_limit, 128000);
+    assert_eq!(p.history_input_limit, 128_000);
     let (rt, _) = runtime("codex-app-server", None);
     let mut p = rt.policy().clone();
     p.cache_read_ratio = Some(1.0);
@@ -439,7 +440,7 @@ impl Backend for CacheBackend {
     fn name(&self) -> &'static str {
         "gemini"
     }
-    fn model(&self) -> &str {
+    fn model(&self) -> &'static str {
         "fixture"
     }
     fn identity(&self) -> String {
@@ -450,7 +451,7 @@ impl Backend for CacheBackend {
     }
     fn generate<'a>(
         &'a self,
-        _r: &'a StructuredRequest,
+        _r: &'a nekos::inference::types::Invocation<nekos::inference::types::OptionsChecked>,
         c: &'a LogicalContext,
         _h: Option<&'a str>,
         _e: &'a dyn SessionEvents,
@@ -510,10 +511,7 @@ async fn explicit_cache_and_inline_fallback_deliver_identical_complete_histories
             out.output.value["messages"][4]["parts"][0]["thoughtSignature"],
             "native-signature"
         );
-        assert_eq!(
-            backend.created.load(Ordering::SeqCst),
-            if fail { 0 } else { 1 }
-        );
+        assert_eq!(backend.created.load(Ordering::SeqCst), usize::from(!fail));
         c.authority.as_mut().unwrap().session_id = "fork".into();
         rt.execute(&request(), &c).await.unwrap();
         assert_eq!(
@@ -544,7 +542,7 @@ async fn explicit_cache_rebuilds_on_incompatible_history_in_the_same_session() {
 fn json_context_projection_preserves_every_field_and_rebinds_only_dynamic_input() {
     let full = json!({"scene":"bakery","drama":{"catalog":[{"id":"a"}],"active":"now"},"committed_turns":[{"turn":1,"narrative":"one"}],"current_input":"next"});
     let mut c = LogicalContext::json_snapshot(
-        full.to_string().into(),
+        &full.to_string().into(),
         None,
         &["scene", "drama.catalog"],
         &["committed_turns"],

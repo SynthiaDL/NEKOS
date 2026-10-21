@@ -4,7 +4,7 @@ pub(crate) mod auditing;
 pub(crate) mod balance;
 pub(crate) mod context;
 pub(crate) mod feedback;
-mod protocol;
+pub(crate) mod protocol;
 pub(crate) mod requirements;
 pub(crate) mod verification;
 pub(crate) mod voice;

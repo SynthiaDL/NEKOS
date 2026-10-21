@@ -1,11 +1,12 @@
 //! Business findings stay structured until a model request is rendered.
 use super::feedback::ReviewFeedback;
+use super::protocol::{FeedbackChecked, ReviewResult};
 use crate::{
     Result,
     components::review::types::{AuditResult, VerificationResult},
     domain::{
         narrative::TurnDraft,
-        proposal_feedback::{ProposalRejection, RejectionRecord},
+        proposal_feedback::{RejectionRecord, Rejections, RejectionsChecked},
     },
 };
 use std::fmt::Write as _;
@@ -23,16 +24,19 @@ pub(crate) struct Finding {
     pub scope: RequirementScope,
     pub requires_revision: bool,
     pub review: String,
-    pub rejections: Vec<ProposalRejection>,
+    pub rejections: Option<Rejections<RejectionsChecked>>,
 }
 impl Finding {
-    pub(crate) fn from_audit(source: &str, audit: &AuditResult) -> Self {
+    pub(crate) fn from_audit(
+        source: &str,
+        audit: &ReviewResult<AuditResult, FeedbackChecked>,
+    ) -> Self {
         Self {
             source: source.into(),
             scope: RequirementScope::Required,
             requires_revision: audit.requires_revision,
             review: audit.review.clone(),
-            rejections: audit.proposal_rejections.clone(),
+            rejections: Some(audit.rejections().clone()),
         }
     }
     pub(crate) fn adjustment(source: &str, requires_revision: bool, review: String) -> Self {
@@ -41,7 +45,7 @@ impl Finding {
             scope: RequirementScope::AuthorizedAdjustment,
             requires_revision,
             review,
-            rejections: Vec::new(),
+            rejections: None,
         }
     }
 }
@@ -168,13 +172,16 @@ impl RevisionState {
     pub(crate) fn assess(
         &mut self,
         mut revised: TurnDraft,
-        verification: VerificationResult,
+        verification: ReviewResult<VerificationResult, FeedbackChecked>,
         continuity: &super::auditing::Assessment,
         feedback: &mut ReviewFeedback<'_>,
     ) -> Result<RevisionDecision> {
         let old_count = feedback.rejections.len();
-        feedback.merge("verification", &verification.proposal_rejections)?;
-        feedback.merge("revision_continuity", &continuity.finding.rejections)?;
+        let (verification, rejections) = verification.into_parts();
+        feedback.merge("verification", &rejections)?;
+        if let Some(rejections) = &continuity.finding.rejections {
+            feedback.merge("revision_continuity", rejections)?;
+        }
         feedback.refresh()?;
         self.requirements
             .rejections
@@ -200,12 +207,9 @@ pub(crate) fn merge_findings(
     feedback: &mut ReviewFeedback<'_>,
 ) -> Result<()> {
     for finding in findings {
-        crate::domain::proposal_feedback::validate(
-            &finding.rejections,
-            &feedback.proposals,
-            finding.requires_revision,
-        )?;
-        feedback.merge(&finding.source, &finding.rejections)?;
+        if let Some(rejections) = &finding.rejections {
+            feedback.merge(&finding.source, rejections)?;
+        }
     }
     feedback.refresh()
 }
@@ -220,7 +224,7 @@ mod tests {
             scope,
             requires_revision: true,
             review: review.into(),
-            rejections: vec![],
+            rejections: None,
         }
     }
     #[test]
@@ -317,11 +321,13 @@ mod tests {
             let decision = state
                 .assess(
                     candidate,
-                    VerificationResult {
+                    ReviewResult::<VerificationResult>::new(VerificationResult {
                         proposal_rejections: vec![],
                         passed: verified,
                         review: "verification".into(),
-                    },
+                    })
+                    .check(&feedback.proposals)
+                    .unwrap(),
                     &continuity,
                     &mut feedback,
                 )

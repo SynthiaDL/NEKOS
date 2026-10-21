@@ -2,7 +2,7 @@
 use crate::domain::Error as DomainError;
 use crate::{
     Result,
-    domain::turns::ContextDraft,
+    domain::turns::CommittedContext,
     inference::{Authority, LogicalContext, types::StructuredRequest},
 };
 use serde::{Deserialize, Serialize};
@@ -34,7 +34,12 @@ pub struct PlanningRequest {
     pub committed_turns: Vec<u64>,
 }
 impl PlanningRequest {
-    pub fn bind(&mut self, context: &ContextDraft, attempt: &str, request_id: &str) -> Result<()> {
+    pub fn bind(
+        &mut self,
+        context: &CommittedContext,
+        attempt: &str,
+        request_id: &str,
+    ) -> Result<()> {
         let selected: std::collections::BTreeSet<_> =
             self.committed_turns.iter().copied().collect();
         if selected.len() != self.committed_turns.len()
@@ -66,7 +71,7 @@ impl PlanningRequest {
                 .collect(),
         };
         self.request.logical_context = Some(LogicalContext::json_snapshot(
-            self.request.input.clone(),
+            &self.request.input,
             Some(authority),
             &[
                 "protocol",

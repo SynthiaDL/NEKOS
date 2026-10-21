@@ -1,29 +1,36 @@
 use nekos::{
-    components::planning::BackgroundPlanner,
+    components::planning::WorldPlanningSession,
     contracts::persistence::Session,
     domain::{
         characterization::{Chosen, Config},
         drama::{
-            Direction, Episode, InterventionState, Selection, Status,
+            Direction, DirectionCore, DramaState, Selection, Status,
             realization::{Realization, Scale},
         },
-        turns::ContextDraft,
+        turns::CommittedContext,
         world::WorldState,
     },
-    prompt_config::PromptConfig,
+    prompt_config::BehaviorConfig,
 };
 use serde_json::{Value, json};
 fn config() -> nekos::domain::drama::DramaConfig {
-    PromptConfig::load(std::path::Path::new("prompts.toml"))
+    BehaviorConfig::load(std::path::Path::new("prompts.toml"))
         .unwrap()
         .drama_designer
         .unwrap()
+        .into_data()
+        .into()
 }
 fn selection(actor: &str, facet: &str, partner: Option<&str>, scale: Scale) -> Selection {
     Selection {
         stays_in: None,
         actor: actor.into(),
-        facet: config().facets.into_iter().find(|f| f.id == facet).unwrap(),
+        facet: config()
+            .into_data()
+            .facets
+            .into_iter()
+            .find(|f| f.id == facet)
+            .unwrap(),
         realization: Realization {
             scale,
             required: true,
@@ -34,25 +41,24 @@ fn selection(actor: &str, facet: &str, partner: Option<&str>, scale: Scale) -> S
         characterization: None,
     }
 }
-fn planner(enabled: bool) -> BackgroundPlanner {
+fn planner(enabled: bool) -> WorldPlanningSession {
     planner_with_turns(enabled, 0)
 }
-fn planner_with_turns(enabled: bool, turns: u64) -> BackgroundPlanner {
-    let mut cfg = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
-    let mut drama = cfg.drama_designer.take().unwrap();
+fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
+    let mut cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let mut drama: nekos::domain::drama::DramaConfig =
+        cfg.drama_designer.take().unwrap().into_data().into();
     drama.characterizations.enabled = enabled;
     let mut state = WorldState::default();
     state.background.foreground = vec!["红豆".into(), "椰子".into()];
-    state.drama = Some(InterventionState {
-        appearances_through: usize::try_from(turns).unwrap(),
+    state.drama = Some(DramaState {
+        appearances_through_turn: usize::try_from(turns).unwrap(),
         ..Default::default()
     });
-    BackgroundPlanner::new(
+    WorldPlanningSession::new(
         state,
-        (drama)
-            .into_validated(&(cfg.planner.unwrap().characters))
-            .unwrap(),
-        ContextDraft {
+        (drama).check(&(cfg.planner.unwrap().characters)).unwrap(),
+        CommittedContext {
             session: Session {
                 id: "test".into(),
                 player_character: "嘉祥".into(),
@@ -143,7 +149,7 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
 }
 #[test]
 fn applicable_subset_zero_weights_and_disabled_feature() {
-    let mut cs = config().characterizations;
+    let mut cs = config().into_data().characterizations;
     let fg = vec!["红豆".into(), "椰子".into()];
     let offered = cs.offered(&fg, "嘉祥");
     let vs: Vec<String> = vec![];
@@ -173,7 +179,7 @@ fn applicable_subset_zero_weights_and_disabled_feature() {
 }
 #[test]
 fn characterization_task_alone_receives_candidates_and_validates_complete_verdicts() {
-    let cfg = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let p = planner(true);
     let tasks = p
         .recognition_tasks(&cfg.planner.unwrap().instructions)
@@ -224,7 +230,12 @@ fn characterization_task_alone_receives_candidates_and_validates_complete_verdic
                 nekos::components::planning::PlanningTask::Characterizations,
                 fields.clone(),
             )
-            .and_then(|value| p.validate_recognition(&value, &bg))
+            .and_then(|value| {
+                p.check_recognition(
+                    nekos::components::planning::Recognition::new(value),
+                    &p.check_background(nekos::components::planning::Background::new(bg.clone()))?,
+                )
+            })
             .unwrap();
             let mut missing = fields.clone();
             missing.as_object_mut().unwrap().remove("characterizations");
@@ -233,12 +244,15 @@ fn characterization_task_alone_receives_candidates_and_validates_complete_verdic
                     nekos::components::planning::PlanningTask::Characterizations,
                     missing
                 )
-                .and_then(|value| p.validate_recognition(&value, &bg))
+                .and_then(|value| p.check_recognition(
+                    nekos::components::planning::Recognition::new(value),
+                    &p.check_background(nekos::components::planning::Background::new(bg.clone()))?
+                ))
                 .is_err()
             );
         }
     }
-    let cfg = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let task = planner(false)
         .recognition_tasks(&cfg.planner.unwrap().instructions)
         .unwrap()
@@ -273,9 +287,9 @@ fn old_selection_and_mixed_direction_lifetime() {
         id: "maple".into(),
         characterization: "想相伴".into(),
     });
-    let mut state = InterventionState::default();
+    let mut state = DramaState::default();
     state.directions.push(Direction {
-        episode: Episode {
+        core: DirectionCore {
             id: "mixed".into(),
             selections: vec![single, multi],
             created_turn: 1,
@@ -288,9 +302,9 @@ fn old_selection_and_mixed_direction_lifetime() {
         opening: None,
     });
     let encoded = serde_json::to_string(&state).unwrap();
-    let mut state: InterventionState = serde_json::from_str(&encoded).unwrap();
+    let mut state: DramaState = serde_json::from_str(&encoded).unwrap();
     state.expire_single_beat(2);
-    let ss = &state.directions[0].episode.selections;
+    let ss = &state.directions[0].core.selections;
     assert!(ss[0].characterization.is_none());
     assert!(ss[1].characterization.is_some());
     let brief = serde_json::to_value(state.writer_projection(2))
@@ -303,18 +317,17 @@ fn old_selection_and_mixed_direction_lifetime() {
 }
 #[test]
 fn default_catalog_validates_and_rejects_unknown_facet_or_duplicate_id() {
-    let cfg = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let chars = cfg.planner.unwrap().characters;
-    let mut c = cfg.drama_designer.unwrap();
-    assert!(c.validate(&chars).is_ok());
+    let mut c: nekos::domain::drama::DramaConfig = cfg.drama_designer.unwrap().into_data().into();
+    assert!(c.clone().check(&chars).is_ok());
     c.characterizations.candidates[0].facet_id = "missing".into();
-    assert!(c.validate(&chars).is_err());
+    assert!(c.clone().check(&chars).is_err());
     let mut c = config();
-    c.characterizations
-        .candidates
-        .push(c.characterizations.candidates[0].clone());
-    assert!(c.validate(&chars).is_err());
-    let disabled: Config = Default::default();
+    let duplicate = c.characterizations.candidates[0].clone();
+    c.characterizations.candidates.push(duplicate);
+    assert!(c.clone().check(&chars).is_err());
+    let disabled = Config::default();
     assert!(!disabled.enabled);
 }
 #[test]
@@ -338,56 +351,64 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
         .candidates
         .retain(|c| c.actor == "红豆" && c.facet_id == "azuki_1");
     cfg.probability_divisor = 0.00001;
-    cfg.cast_weights = [1, 0, 0];
+    cfg.cast_size_weights = [1, 0, 0];
     let chars = vec!["红豆".into(), "椰子".into()];
     let assessment:nekos::domain::drama::InterventionAssessment=serde_json::from_value(json!({"metrics":null,"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"topology_turns":[],"required_actors":[],"characterizations":cfg.characterizations.candidates.iter().map(|c|c.id.clone()).collect::<Vec<_>>()})).unwrap();
-    let mut ordinary = InterventionState::default();
-    ordinary
-        .advance_with(
-            nekos::domain::drama::AdvanceCtx {
-                config: &(cfg).clone().into_validated(&chars).unwrap(),
-                player: "嘉祥",
-                seed: "ordinary",
-                turn: 1,
-                at: "2026-01-01T00:00:00Z",
-                minutes: 0.0,
-                window_turns: &[],
-            },
-            &assessment,
-        )
-        .unwrap();
+    let mut ordinary = DramaState::default();
+    {
+        nekos::domain::drama::validate::Assessment::new(&assessment)
+            .check(
+                &ordinary,
+                nekos::domain::drama::DramaAdvanceContext {
+                    config: &(cfg).clone().check(&chars).unwrap(),
+                    player: "嘉祥",
+                    seed: "ordinary",
+                    turn: 1,
+                    at: "2026-01-01T00:00:00Z",
+                    minutes: 0.0,
+                    window_turns: &[],
+                },
+            )
+            .and_then(nekos::domain::drama::validate::Assessment::advance)
+            .map(|next| ordinary = next)
+    }
+    .unwrap();
     let d = &ordinary.directions[0];
-    assert_eq!(d.episode.selections.len(), 1);
-    assert_eq!(d.episode.selections[0].actor, "红豆");
-    assert!(d.episode.selections[0].characterization.is_some());
+    assert_eq!(d.core.selections.len(), 1);
+    assert_eq!(d.core.selections[0].actor, "红豆");
+    assert!(d.core.selections[0].characterization.is_some());
     assert_eq!(
-        d.episode.selections[0].realization.counterpart.as_deref(),
+        d.core.selections[0].realization.counterpart.as_deref(),
         Some("椰子")
     );
     let baseline = ordinary.clone();
     let mut off = cfg.clone();
     off.characterizations.enabled = false;
-    let mut ordinary_off = InterventionState::default();
-    ordinary_off
-        .advance_with(
-            nekos::domain::drama::AdvanceCtx {
-                config: &(off).clone().into_validated(&chars).unwrap(),
-                player: "嘉祥",
-                seed: "ordinary",
-                turn: 1,
-                at: "2026-01-01T00:00:00Z",
-                minutes: 0.0,
-                window_turns: &[],
-            },
-            &assessment,
-        )
-        .unwrap();
+    let mut ordinary_off = DramaState::default();
+    {
+        nekos::domain::drama::validate::Assessment::new(&assessment)
+            .check(
+                &ordinary_off,
+                nekos::domain::drama::DramaAdvanceContext {
+                    config: &(off).clone().check(&chars).unwrap(),
+                    player: "嘉祥",
+                    seed: "ordinary",
+                    turn: 1,
+                    at: "2026-01-01T00:00:00Z",
+                    minutes: 0.0,
+                    window_turns: &[],
+                },
+            )
+            .and_then(nekos::domain::drama::validate::Assessment::advance)
+            .map(|next| ordinary_off = next)
+    }
+    .unwrap();
     let mut with = baseline.directions[0].clone();
-    with.episode.selections[0].characterization = None;
+    with.core.selections[0].characterization = None;
     assert_eq!(with, ordinary_off.directions[0].clone());
     let mut rewired = false;
     for n in 0..80 {
-        let mut state = InterventionState::default();
+        let mut state = DramaState::default();
         state.topology.turns = vec![1, 2]
             .into_iter()
             .map(|turn| nekos::domain::drama::topology::Turn {
@@ -405,23 +426,27 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
                 }],
             })
             .collect();
-        state.topology.through = 2;
-        state
-            .advance_with(
-                nekos::domain::drama::AdvanceCtx {
-                    config: &(cfg).clone().into_validated(&chars).unwrap(),
-                    player: "嘉祥",
-                    seed: &n.to_string(),
-                    turn: 3,
-                    at: "2026-01-01T00:00:00Z",
-                    minutes: 0.0,
-                    window_turns: &[],
-                },
-                &assessment,
-            )
-            .unwrap();
+        state.topology.recognized_through_turn = 2;
+        {
+            nekos::domain::drama::validate::Assessment::new(&assessment)
+                .check(
+                    &state,
+                    nekos::domain::drama::DramaAdvanceContext {
+                        config: &(cfg).clone().check(&chars).unwrap(),
+                        player: "嘉祥",
+                        seed: &n.to_string(),
+                        turn: 3,
+                        at: "2026-01-01T00:00:00Z",
+                        minutes: 0.0,
+                        window_turns: &[],
+                    },
+                )
+                .and_then(nekos::domain::drama::validate::Assessment::advance)
+                .map(|next| state = next)
+        }
+        .unwrap();
         if let Some(d) = state.directions.iter().find(|d| d.topology_allocation) {
-            assert!(d.episode.selections[0].characterization.is_some());
+            assert!(d.core.selections[0].characterization.is_some());
             assert!(state.last_trace.as_ref().unwrap()["characterizations"].is_array());
             rewired = true;
             break;
@@ -432,8 +457,9 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
 #[test]
 fn characterization_task_uses_recent_history_and_current_directions_instead_of_full_history() {
     let mut p = planner_with_turns(true, 30);
-    p.state.drama.as_mut().unwrap().directions.push(Direction {
-        episode: Episode {
+    let mut world = p.state().clone();
+    world.drama.as_mut().unwrap().directions.push(Direction {
+        core: DirectionCore {
             id: "continuing".into(),
             selections: vec![selection("红豆", "azuki_1", Some("椰子"), Scale::MultiBeat)],
             created_turn: 1,
@@ -445,7 +471,15 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
         topology_allocation: false,
         opening: None,
     });
-    let cfg = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    p = WorldPlanningSession::new(
+        world,
+        cfg.drama_designer.clone().unwrap(),
+        p.context().clone(),
+        String::new(),
+        "seed".into(),
+    )
+    .unwrap();
     let requests = p
         .recognition_tasks(&cfg.planner.unwrap().instructions)
         .unwrap();

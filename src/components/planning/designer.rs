@@ -3,7 +3,7 @@ use crate::domain::Error as DomainError;
 use crate::{
     Result,
     domain::drama::{
-        events::{ActualEvent, CreativeState, DesignerConfig, HookProposals, Openings},
+        events::{ActualEvent, CreativePlanningConfig, CreativeState, HookProposals, Openings},
         realization::{Realization, Scale},
     },
     inference::types::{CallOptions, StructuredRequest},
@@ -23,8 +23,8 @@ pub enum DesignerPhase {
 impl DesignerPhase {
     pub fn settings(
         self,
-        config: &DesignerConfig,
-    ) -> &crate::domain::drama::events::CreativeFunction {
+        config: &CreativePlanningConfig,
+    ) -> &crate::domain::drama::events::CreativeTaskConfig {
         match self {
             Self::Opening => &config.opening,
             Self::Setups => &config.setups,
@@ -42,7 +42,7 @@ impl DesignerPhase {
 /// A generic wire envelope; callers retain typed inputs for semantic validation.
 pub fn designer_request<T: Serialize>(
     phase: DesignerPhase,
-    config: &DesignerConfig,
+    config: &CreativePlanningConfig,
     player_character: &str,
     payload: &T,
 ) -> Result<StructuredRequest> {
@@ -75,7 +75,7 @@ pub fn designer_request<T: Serialize>(
 /// Isolated tool input is decoded once, before requests are rendered. Additional reference
 /// fields are passed through opaquely; they never select a task or acceptance condition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DesignerInput {
+pub struct DesignerInputData {
     pub player_character: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub foreground: Option<Vec<String>>,
@@ -88,6 +88,40 @@ pub struct DesignerInput {
     _candidate_count: Option<usize>,
     #[serde(flatten)]
     reference: std::collections::BTreeMap<String, Value>,
+}
+#[derive(Debug, Clone)]
+pub struct DesignerInput<State = crate::contracts::state::Unchecked> {
+    data: DesignerInputData,
+    state: State,
+}
+#[derive(Debug, Clone)]
+pub struct PhaseChecked {
+    phase: DesignerPhase,
+    opening: Option<OpeningConstraints>,
+}
+impl<State> std::ops::Deref for DesignerInput<State> {
+    type Target = DesignerInputData;
+    fn deref(&self) -> &DesignerInputData {
+        &self.data
+    }
+}
+impl<State> Serialize for DesignerInput<State> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.data.serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for DesignerInput {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        Ok(Self {
+            data: DesignerInputData::deserialize(deserializer)?,
+            state: crate::contracts::state::Unchecked,
+        })
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesignerTurn {
@@ -105,7 +139,8 @@ pub enum DesignerTask {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpeningTask {
-    episode: OpeningEpisode,
+    #[serde(rename = "episode")]
+    core: OpeningEpisode,
     #[serde(flatten)]
     reference: std::collections::BTreeMap<String, Value>,
 }
@@ -122,14 +157,14 @@ struct OpeningSelection {
     #[serde(flatten)]
     reference: std::collections::BTreeMap<String, Value>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct OpeningConstraints {
     pub foreground: Vec<String>,
     pub required: Vec<String>,
     pub counterparts: Vec<String>,
 }
 impl DesignerInput {
-    pub fn validate_phase(&self, phase: DesignerPhase) -> Result<()> {
+    pub fn check(self, phase: DesignerPhase) -> Result<DesignerInput<PhaseChecked>> {
         if (matches!(phase, DesignerPhase::Setups) && self.committed_turns.is_none())
             || (!matches!(phase, DesignerPhase::Setups) && self.foreground.is_none())
         {
@@ -149,15 +184,22 @@ impl DesignerInput {
             )
             .into());
         }
-        Ok(())
+        let opening = if matches!(phase, DesignerPhase::Setups) {
+            None
+        } else {
+            Some(self.constraints()?)
+        };
+        Ok(DesignerInput {
+            data: self.data,
+            state: PhaseChecked { phase, opening },
+        })
     }
-    pub fn opening_constraints(&self, phase: DesignerPhase) -> Result<OpeningConstraints> {
-        self.validate_phase(phase)?;
+    fn constraints(&self) -> Result<OpeningConstraints> {
         let mut required = Vec::new();
         let mut counterparts = Vec::new();
         if let DesignerTask::Opening(task) = &self.task {
             for s in task
-                .episode
+                .core
                 .selections
                 .iter()
                 .filter(|s| s.realization.scale == Scale::MultiBeat)
@@ -179,18 +221,28 @@ impl DesignerInput {
         })
     }
 }
+impl DesignerInput<PhaseChecked> {
+    pub fn phase(&self) -> DesignerPhase {
+        self.state.phase
+    }
+    pub fn opening_constraints(&self) -> Result<&OpeningConstraints> {
+        self.state.opening.as_ref().ok_or_else(|| {
+            DomainError::InvalidModelOutput("setups have no opening constraints".into()).into()
+        })
+    }
+}
 #[derive(Clone, Copy)]
 pub enum OpeningMode {
     Opening,
     Payoff,
 }
 pub fn valid_opening_indices(
-    phase: OpeningMode,
+    mode: OpeningMode,
     result: &Openings,
     constraints: &OpeningConstraints,
-    count: usize,
+    expected_candidate_count: usize,
 ) -> Result<Vec<usize>> {
-    if !result.candidates.is_empty() && result.candidates.len() != count {
+    if !result.candidates.is_empty() && result.candidates.len() != expected_candidate_count {
         return Err(DomainError::InvalidModelOutput(
             "return configured candidate count or an empty list".into(),
         )
@@ -203,7 +255,7 @@ pub fn valid_opening_indices(
         .enumerate()
         .filter(|(_, p)| {
             beginnings.insert(p.beginning.trim())
-                && match phase {
+                && match mode {
                     OpeningMode::Opening => {
                         p.validate(&constraints.foreground, &constraints.required)
                     }
@@ -219,21 +271,17 @@ pub fn valid_opening_indices(
 }
 /// Validate an isolated response without applying it to a gameplay world.
 pub fn validate_designer_output(
-    phase: DesignerPhase,
-    input: &DesignerInput,
+    input: &DesignerInput<PhaseChecked>,
     candidate_count: usize,
-    request: &StructuredRequest,
-    raw: Value,
+    raw: crate::inference::types::SchemaValue<crate::inference::types::SchemaChecked>,
 ) -> Result<Value> {
-    input.validate_phase(phase)?;
-    jsonschema::validate(&request.schema, &raw)
-        .map_err(|e| DomainError::InvalidModelOutput(e.to_string()))?;
+    let phase = input.phase();
     match phase {
         DesignerPhase::Opening | DesignerPhase::Payoff => {
-            let result: Openings = serde_json::from_value(raw)?;
-            let constraints = input.opening_constraints(phase)?;
+            let result: Openings = raw.decode()?;
+            let constraints = input.opening_constraints()?;
             Ok(
-                serde_json::json!({"valid_indices":valid_opening_indices(if matches!(phase, DesignerPhase::Opening) { OpeningMode::Opening } else { OpeningMode::Payoff }, &result, &constraints, candidate_count)?}),
+                serde_json::json!({"valid_indices":valid_opening_indices(if matches!(phase, DesignerPhase::Opening) { OpeningMode::Opening } else { OpeningMode::Payoff }, &result, constraints, candidate_count)?}),
             )
         }
         DesignerPhase::Setups => {
@@ -253,7 +301,7 @@ pub fn validate_designer_output(
                 ..Default::default()
             };
             state.accept_hooks(
-                &serde_json::from_value(raw)?,
+                &raw.decode()?,
                 &committed,
                 candidate_count,
                 &serde_json::to_string(input)?,

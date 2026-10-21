@@ -12,16 +12,16 @@ use planning::{PlanningPipeline, PlanningPrompts};
 use review::ReviewPipeline;
 use trace::AttemptTrace;
 
+use crate::domain::time::advance_time;
 use crate::{
     Result,
     components::review::client::{CorrectorClient, WriterClient},
     contracts::persistence::GenerationAttempt,
-    domain::turns::{CompletedTurn, ContextDraft, PendingTurn},
-    prompt_config::PromptConfig,
+    domain::turns::{CommittedContext, CompletedTurn, PendingTurn},
+    prompt_config::BehaviorConfig,
     storage::Storage,
 };
 use std::{sync::Arc, time::Instant};
-use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::components::planning::PlannedWorld;
@@ -29,28 +29,32 @@ use crate::components::planning::PlannedWorld;
 pub struct Orchestrator<W, C> {
     clients: Clients<W, C>,
     storage: Storage,
-    prompts: PromptConfig,
-    drama: Option<crate::domain::drama::ValidatedDramaConfig>,
+    prompts: BehaviorConfig,
+    drama: Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
 }
 
 impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     pub fn new(
         storage: Storage,
         mut clients: Clients<W, C>,
-        mut prompts: PromptConfig,
+        mut prompts: BehaviorConfig,
     ) -> Result<Self> {
-        let drama = prompts
-            .drama_designer
-            .take()
-            .map(|config| -> Result<_> {
-                let planner = prompts.planner.as_ref().ok_or_else(|| {
-                    ConfigError::InvalidConfiguration(
-                        "drama configuration requires planner characters".into(),
-                    )
-                })?;
-                Ok(config.into_validated(&planner.characters)?)
-            })
-            .transpose()?;
+        let drama = prompts.drama_designer.take();
+        if let Some(config) = &drama {
+            let planner = prompts.planner.as_ref().ok_or_else(|| {
+                ConfigError::InvalidConfiguration(
+                    "drama configuration requires planner characters".into(),
+                )
+            })?;
+            if config.characters() != planner.characters {
+                return Err(ConfigError::InvalidConfiguration(
+                    "checked drama configuration belongs to a different planner character roster"
+                        .into(),
+                )
+                .into());
+            }
+        }
+
         for audit in &prompts.corrector.audits {
             if !clients.audits.contains_key(&audit.name) {
                 return Err(ConfigError::InvalidConfiguration(format!(
@@ -60,13 +64,13 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 .into());
             }
         }
-        if prompts.corrector.balance.is_some() && clients.balance.is_none() {
+        if prompts.corrector.balance.policy.is_some() && clients.balance.is_none() {
             return Err(ConfigError::InvalidConfiguration(
                 "enabled Balance requires its own client".into(),
             )
             .into());
         }
-        if prompts.corrector.voice_monitor.is_some() && clients.voice.is_none() {
+        if prompts.corrector.voice.monitoring.is_some() && clients.voice.is_none() {
             return Err(ConfigError::InvalidConfiguration(
                 "enabled Voice requires its own client".into(),
             )
@@ -139,7 +143,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         }
         let session_lease =
             crate::inference::attempt_lease(&self.inference_runtimes(), session_id).await;
-        let _session_guard = if let Some(guard) = session_lease {
+        let session_guard = if let Some(guard) = session_lease {
             if let Some(existing) = self
                 .repository()
                 .completed_by_request(session_id, &request_id)
@@ -155,7 +159,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         } else {
             None
         };
-        let context = if _session_guard.is_some() {
+        let context = if session_guard.is_some() {
             self.repository().load_context(session_id).await?
         } else {
             initial_context
@@ -218,7 +222,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     #[allow(clippy::too_many_lines)]
     async fn run_attempt(
         &self,
-        context: &ContextDraft,
+        context: &CommittedContext,
         input: &str,
         request_id: &str,
         attempt_id: &str,
@@ -245,9 +249,9 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             balance_labels,
             proposal_rejections,
         } = review
-            .generate_reviewed(context, input, request_id, &plan, &mut trace)
+            .generate_reviewed(context, input, request_id, plan.as_ref(), &mut trace)
             .await?;
-        let mut world_snapshot = plan.snapshot;
+        let mut world_snapshot = plan.map(|p| p.snapshot);
         if let Some(state) = world_snapshot.as_mut().and_then(|s| s.drama.as_mut()) {
             crate::domain::proposal_feedback::apply(state, &proposal_rejections);
         }
@@ -312,12 +316,13 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 context_revision: context.session.context_revision,
             })
             .await?;
-        if let (Some(config), Some(labels)) = (&self.prompts.corrector.balance, balance_labels)
+        if let (Some(config), Some(labels)) =
+            (&self.prompts.corrector.balance.policy, balance_labels)
             && completed.turn_id == pending_turn_id
             && let Err(error) = self
                 .repository()
                 .save_balance_labels(
-                    &config.version,
+                    &config.recognition_fingerprint,
                     &[(completed.turn_id.clone(), labels)].into_iter().collect(),
                 )
                 .await
@@ -340,7 +345,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
     async fn notify_inference_attempt(&self, attempt: &str, committed: Option<&str>) {
         for r in self.inference_runtimes() {
             if let Err(e) = r.finish_attempt(attempt, committed).await {
-                tracing::warn!(error = %format_args!("{e:#}"),attempt,"backend lifecycle notification failed; next call rebuilds pending context")
+                tracing::warn!(error = %format_args!("{e:#}"),attempt,"backend lifecycle notification failed; next call rebuilds pending context");
             }
         }
     }
@@ -365,30 +370,5 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
 
     pub fn storage(&self) -> &Storage {
         &self.storage
-    }
-}
-
-fn advance_time(current: &str, elapsed_minutes: u32) -> Result<String> {
-    let current = OffsetDateTime::parse(current, &Rfc3339)
-        .map_err(|error| DomainError::InvalidWorldTime(format!("{error:#}")))?;
-    Ok(current
-        .checked_add(Duration::minutes(i64::from(elapsed_minutes)))
-        .ok_or_else(|| {
-            DomainError::InvalidWorldTime("elapsed time overflows RFC 3339 range".into())
-        })?
-        .format(&Rfc3339)
-        .map_err(|error| DomainError::InvalidWorldTime(format!("{error:#}")))?)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::advance_time;
-
-    #[test]
-    fn elapsed_minutes_advance_mechanically() {
-        assert_eq!(
-            advance_time("2026-09-03T12:59:00+09:00", 2).unwrap(),
-            "2026-09-03T13:01:00+09:00"
-        );
     }
 }

@@ -72,7 +72,7 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
         Document::encode("nekos.world", 16, &later).unwrap()
     );
     let fork = Repository::new(&storage)
-        .fork_before_with_world(&session.id, "old")
+        .fork_before_validating_world(&session.id, "old")
         .await
         .unwrap();
     assert_eq!(

@@ -3,13 +3,13 @@ use nekos::config::Error as ConfigError;
 use nekos::inference::Error as InferenceError;
 use nekos::repository::Error as RepositoryError;
 use nekos::storage::Error as StorageError;
-use nekos::{config::RuntimeFile, inference::types::CallOptions};
+use nekos::{config::RuntimeConfigFile, inference::types::CallOptions};
 
 #[test]
 fn configuration_read_failure_preserves_path_and_io_cause_in_diagnostics() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("missing-runtime.toml");
-    let failure = RuntimeFile::load(&path).err().unwrap();
+    let failure = RuntimeConfigFile::load(&path).err().unwrap();
     assert!(matches!(
         &failure,
         ConfigError::ReadFile { path: failed_path, source }
@@ -23,6 +23,34 @@ fn configuration_read_failure_preserves_path_and_io_cause_in_diagnostics() {
     assert!(rendered.contains("missing-runtime.toml"));
     assert!(diagnostic.root_cause().is::<std::io::Error>());
     assert!(diagnostic.is::<ConfigError>());
+}
+
+#[test]
+fn configuration_parse_failure_preserves_file_field_and_toml_cause() {
+    let input = "[logging]\nfilter = 42\n";
+    let error = RuntimeConfigFile::parse(input).err().unwrap();
+    assert!(matches!(error, ConfigError::Toml(_)));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("bad-runtime.toml");
+    std::fs::write(&path, input).unwrap();
+    let error = anyhow::Error::new(RuntimeConfigFile::load(&path).err().unwrap());
+    let rendered = format!("{error:#}");
+    assert!(rendered.contains(&path.display().to_string()));
+    assert!(rendered.contains("filter"));
+    assert!(error.root_cause().is::<toml::de::Error>());
+}
+
+#[test]
+fn referenced_prompt_file_failure_preserves_both_paths_and_io_cause() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("runtime.toml");
+    std::fs::write(&path, include_str!("../runtime.toml")).unwrap();
+    let error = anyhow::Error::new(RuntimeConfigFile::load(&path).err().unwrap());
+    let rendered = format!("{error:#}");
+    assert!(rendered.contains(&path.display().to_string()));
+    assert!(rendered.contains(&directory.path().join("prompts.toml").display().to_string()));
+    assert!(rendered.contains("prompt_config"));
+    assert!(error.root_cause().is::<std::io::Error>());
 }
 
 #[test]

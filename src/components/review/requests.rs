@@ -1,18 +1,18 @@
 //! Request construction shared by workflows and explicit component replay.
-use super::{auditing::Candidate, client::AuditTask, context::ReviewTurn};
+use super::{auditing::CandidateReviewInputs, client::AuditTask, context::ReviewTurn};
 use crate::{
     Result,
-    domain::{narrative::TurnDraft, turns::ContextDraft},
+    domain::{narrative::TurnDraft, turns::CommittedContext},
     inference::LogicalContext,
-    prompt_config::{AuditPrompt, PromptConfig, WriterPrompt},
+    prompt_config::{AuditPrompt, BehaviorConfig, WriterPrompt},
 };
 
 #[derive(Clone, Copy)]
 pub struct AuditInput<'a> {
-    pub context: &'a ContextDraft,
+    pub context: &'a CommittedContext,
     pub user_input: &'a str,
     pub draft: &'a TurnDraft,
-    pub authority: &'a str,
+    pub world_context_text: &'a str,
     pub attempt_id: &'a str,
     pub request_id: &'a str,
 }
@@ -23,10 +23,10 @@ pub struct AuditRequest {
     pub context: LogicalContext,
 }
 pub fn audit_request(
-    prompts: &PromptConfig,
+    prompts: &BehaviorConfig,
     audit: &AuditPrompt,
     input: AuditInput<'_>,
-) -> Result<AuditRequest> {
+) -> AuditRequest {
     let scope = ReviewTurn::new(
         input.context,
         input.user_input,
@@ -35,26 +35,26 @@ pub fn audit_request(
         &input.context.session.id,
         prompts,
     );
-    let candidate = Candidate::new(&prompts.corrector, &scope, input.authority, input.draft);
-    candidate.request(&scope, input.authority, input.draft, audit)
+    let candidate = CandidateReviewInputs::new(
+        &prompts.corrector,
+        &scope,
+        input.world_context_text,
+        input.draft,
+    );
+    candidate.request(&scope, input.world_context_text, input.draft, audit)
 }
 pub struct WriterInput {
     pub text: String,
     pub expression_draws: Option<Vec<crate::domain::expression::Draw>>,
 }
 pub fn writer_draft_input(
-    context: &ContextDraft,
+    context: &CommittedContext,
     user_input: &str,
     world: &str,
     prompt: &WriterPrompt,
     boundary: &str,
 ) -> Result<WriterInput> {
-    let mut text = crate::components::review::inputs::writer_tail(
-        context,
-        context.transcript.len(),
-        user_input,
-        prompt.options_enabled,
-    );
+    let mut text = crate::components::review::inputs::render_writer_turn_input(context, user_input);
     text.push_str(world);
     let expression_draws = prompt
         .expression_styles

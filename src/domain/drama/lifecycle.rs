@@ -1,9 +1,9 @@
 use super::{
-    BTreeMap, BTreeSet, Direction, DramaConfig, Eligibility, Episode, ExitKind, InterventionState,
-    Replacement, Result, RetiredDirection, Review, Status, invalid,
+    BTreeMap, BTreeSet, Direction, DirectionCore, DramaConfigData, DramaState, Eligibility,
+    ExitKind, Replacement, Result, RetiredDirection, Review, Status, invalid,
 };
 
-impl InterventionState {
+impl DramaState {
     pub fn strongly_coupled(&self) -> bool {
         self.activity_coupling
             .as_ref()
@@ -18,13 +18,13 @@ impl InterventionState {
     pub fn occupancy(&self, player: &str) -> BTreeMap<String, String> {
         let mut occupied = BTreeMap::new();
         for d in &self.directions {
-            for s in &d.episode.selections {
-                occupied.insert(s.actor.clone(), d.episode.id.clone());
+            for s in &d.core.selections {
+                occupied.insert(s.actor.clone(), d.core.id.clone());
                 if s.realization.required
                     && let Some(partner) = s.realization.counterpart.as_ref()
                     && partner != player
                 {
-                    occupied.insert(partner.clone(), d.episode.id.clone());
+                    occupied.insert(partner.clone(), d.core.id.clone());
                 }
             }
         }
@@ -35,7 +35,7 @@ impl InterventionState {
     pub(super) fn holders(&self) -> BTreeSet<&String> {
         self.directions
             .iter()
-            .flat_map(|d| &d.episode.selections)
+            .flat_map(|d| &d.core.selections)
             .map(|s| &s.actor)
             .collect()
     }
@@ -45,9 +45,9 @@ impl InterventionState {
     pub(super) fn release(&mut self, actor: &str, by: &str, turn: usize) {
         let mut kept = Vec::new();
         for mut d in std::mem::take(&mut self.directions) {
-            let before = d.episode.selections.len();
+            let before = d.core.selections.len();
             let mut role = None;
-            d.episode.selections.retain(|s| {
+            d.core.selections.retain(|s| {
                 if s.actor == actor {
                     role = Some("holder");
                     false
@@ -63,12 +63,12 @@ impl InterventionState {
             if let Some(role) = role {
                 self.replaced.push(Replacement {
                     actor: actor.into(),
-                    episode_id: d.episode.id.clone(),
+                    episode_id: d.core.id.clone(),
                     role: role.into(),
-                    by: by.into(),
+                    replacement_direction_id: by.into(),
                 });
             }
-            if d.episode.selections.is_empty() && before > 0 {
+            if d.core.selections.is_empty() && before > 0 {
                 self.retire(
                     d,
                     ExitKind::Superseded,
@@ -98,7 +98,7 @@ impl InterventionState {
     }
 
     pub(super) fn protected(direction: &Direction) -> bool {
-        direction.episode.selections.iter().any(|s| {
+        direction.core.selections.iter().any(|s| {
             !s.facet.planner_interruptible
                 && s.realization.scale == crate::domain::drama::realization::Scale::MultiBeat
         })
@@ -108,7 +108,7 @@ impl InterventionState {
     /// `npcs` names every NPC; the player is never released.
     pub(super) fn assign(&mut self, direction: Direction, npcs: &[Eligibility], turn: usize) {
         let mut members = Vec::new();
-        for s in &direction.episode.selections {
+        for s in &direction.core.selections {
             members.push(s.actor.clone());
             if s.realization.required
                 && let Some(partner) = &s.realization.counterpart
@@ -118,7 +118,7 @@ impl InterventionState {
             }
         }
         for member in members {
-            self.release(&member, &direction.episode.id, turn);
+            self.release(&member, &direction.core.id, turn);
         }
         self.directions.push(direction);
     }
@@ -127,8 +127,8 @@ impl InterventionState {
     /// This never closes an actual event or invents a completion fact.
     pub fn expire_single_beat(&mut self, turn: usize) {
         for mut direction in std::mem::take(&mut self.directions) {
-            if direction.episode.created_turn < turn
-                && direction.episode.selections.iter().all(|s| {
+            if direction.core.created_turn < turn
+                && direction.core.selections.iter().all(|s| {
                     s.realization.scale == crate::domain::drama::realization::Scale::SingleBeat
                 })
             {
@@ -139,8 +139,8 @@ impl InterventionState {
                     "single-beat emphasis expired",
                 );
             } else {
-                if direction.episode.created_turn < turn {
-                    for s in &mut direction.episode.selections {
+                if direction.core.created_turn < turn {
+                    for s in &mut direction.core.selections {
                         if s.realization.scale
                             == crate::domain::drama::realization::Scale::SingleBeat
                         {
@@ -153,20 +153,20 @@ impl InterventionState {
         }
     }
 
-    pub(super) fn commit_allocation(
+    pub(super) fn apply_allocation(
         &mut self,
         direction: Direction,
         eligibility: &[Eligibility],
-        config: &DramaConfig,
+        config: &DramaConfigData,
         turn: usize,
     ) {
-        let selections = &direction.episode.selections;
+        let selections = &direction.core.selections;
         self.record_misses(selections, eligibility, config);
-        self.history
+        self.cast_history
             .push(selections.iter().map(|s| s.actor.clone()).collect());
-        self.history.drain(
+        self.cast_history.drain(
             ..self
-                .history
+                .cast_history
                 .len()
                 .saturating_sub(config.actor_history_window),
         );
@@ -186,13 +186,13 @@ impl InterventionState {
     pub fn accept_opening(
         &mut self,
         opening: Option<crate::domain::drama::events::Opening>,
-        config: &DramaConfig,
+        config: &DramaConfigData,
         turn: usize,
     ) {
         if let Some(mut pending) = self.pending_allocation.take() {
             if let Some(opening) = opening {
                 pending.direction.opening = Some(opening);
-                self.commit_allocation(pending.direction, &pending.eligibility, config, turn);
+                self.apply_allocation(pending.direction, &pending.eligibility, config, turn);
             } else if pending.direction.topology_allocation {
                 for adjustment in &mut self.topology.adjustments {
                     if adjustment.action == Some(crate::domain::drama::topology::Action::Rewire) {
@@ -212,8 +212,8 @@ impl InterventionState {
     }
 }
 
-impl Episode {
-    pub(super) fn apply_review(&mut self, r: &Review, turn: usize) -> Result<()> {
+impl DirectionCore {
+    fn reviewed_evidence(&self, r: &Review, turn: usize) -> Result<Vec<super::Evidence>> {
         let e = self;
         if e.id != r.episode_id {
             return Err(invalid("review must match the current episode"));
@@ -260,25 +260,72 @@ impl Episode {
         {
             return Err(invalid("unperformed pending episode cannot be completed"));
         }
-        e.status = r.status.clone();
-        e.evidence = evidence;
-        Ok(())
+        Ok(evidence)
+    }
+}
+pub struct DirectionReview<State = ReviewPending> {
+    state: State,
+}
+pub struct ReviewPending {
+    review: Review,
+}
+impl DirectionReview {
+    pub fn new(review: Review) -> Self {
+        Self {
+            state: ReviewPending { review },
+        }
+    }
+    pub fn check(
+        self,
+        core: &DirectionCore,
+        turn: usize,
+    ) -> Result<DirectionReview<ReviewChecked>> {
+        let review = self.state.review;
+        let evidence = core.reviewed_evidence(&review, turn)?;
+        Ok(DirectionReview {
+            state: ReviewChecked {
+                id: core.id.clone(),
+                status: review.status,
+                evidence,
+            },
+        })
     }
 }
 
-impl InterventionState {
-    pub(super) fn apply_reviews(&mut self, reviews: &[Review], turn: usize) -> Result<()> {
+pub struct ReviewChecked {
+    id: String,
+    status: Status,
+    evidence: Vec<super::Evidence>,
+}
+
+impl DirectionReview<ReviewChecked> {
+    pub(super) fn apply(self, core: &mut DirectionCore) {
+        assert_eq!(core.id, self.state.id, "checked direction identity");
+        core.status = self.state.status;
+        core.evidence = self.state.evidence;
+    }
+}
+
+impl DramaState {
+    pub(super) fn apply_reviews(
+        &mut self,
+        reviews: Vec<DirectionReview<ReviewChecked>>,
+        turn: usize,
+    ) {
+        let mut reviews = reviews
+            .into_iter()
+            .map(|r| (r.state.id.clone(), r.state))
+            .collect::<BTreeMap<_, _>>();
         for mut d in std::mem::take(&mut self.directions) {
             let review = reviews
-                .iter()
-                .find(|r| r.episode_id == d.episode.id)
-                .unwrap();
-            d.episode.apply_review(review, turn)?;
+                .remove(&d.core.id)
+                .expect("checked direction review");
+            DirectionReview { state: review }.apply(&mut d.core);
             if matches!(
-                d.episode.status,
+                d.core.status,
                 Status::Completed | Status::Interrupted | Status::Paused
             ) {
-                let exit = match d.episode.status {
+                let exit = match d.core.status {
                     Status::Completed => ExitKind::Completed,
                     Status::Paused => ExitKind::Paused,
                     _ => ExitKind::Interrupted,
@@ -288,11 +335,10 @@ impl InterventionState {
                 self.directions.push(d);
             }
         }
-        Ok(())
     }
 }
 
-impl InterventionState {
+impl DramaState {
     /// Reject creative execution while preserving established events, hook facts and evidence.
     pub(crate) fn reject_proposals(
         &mut self,
@@ -313,19 +359,20 @@ impl InterventionState {
             match r.original.kind {
                 ProposalKind::Opening => {
                     if r.rejection.scope == RejectionScope::FuturePlan {
-                        self.directions
-                            .retain(|d| d.episode.id != r.original.owner_id);
+                        self.directions.retain(|d| d.core.id != r.original.owner_id);
                     } else {
                         for d in &mut self.directions {
-                            if d.episode.id == r.original.owner_id {
+                            if d.core.id == r.original.owner_id {
                                 d.opening = None;
                             }
                         }
                     }
                 }
                 ProposalKind::Setup | ProposalKind::Payoff => {
-                    if self.creative.selected_payoff.as_deref() == Some(&r.original.owner_id) {
-                        self.creative.selected_payoff = None;
+                    if self.creative.selected_payoff_hook_id.as_deref()
+                        == Some(&r.original.owner_id)
+                    {
+                        self.creative.selected_payoff_hook_id = None;
                         self.creative.payoff_opening = None;
                     }
                 }
@@ -334,16 +381,16 @@ impl InterventionState {
     }
 }
 
-impl InterventionState {
+impl DramaState {
     pub(super) fn stage_allocation(
         &mut self,
         direction: Direction,
         eligibility: Vec<Eligibility>,
-        config: &DramaConfig,
+        config: &DramaConfigData,
         turn: usize,
     ) {
         if direction
-            .episode
+            .core
             .selections
             .iter()
             .any(|s| s.realization.scale == crate::domain::drama::realization::Scale::MultiBeat)
@@ -353,7 +400,7 @@ impl InterventionState {
                 eligibility,
             });
         } else {
-            self.commit_allocation(direction, &eligibility, config, turn);
+            self.apply_allocation(direction, &eligibility, config, turn);
         }
     }
 }

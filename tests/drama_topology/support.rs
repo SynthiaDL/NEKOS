@@ -1,9 +1,10 @@
 use nekos::domain::drama::{
-    DramaConfig, Eligibility, Facet, Impact, InterventionAssessment, InterventionConfig,
-    InterventionState,
+    DramaConfig, DramaState, Eligibility, Facet, Impact, InterventionAssessment,
+    InterventionConfig,
     realization::{Scale, default_profiles},
-    topology::{DurationBasis, Kind, Scene, Span, State, Structure, Turn},
+    topology::{ActivityScene, DurationBasis, Kind, Span, State, Structure, Turn},
 };
+use strum::VariantArray;
 
 pub(super) fn structure(kind: Kind, names: &[&str], _turn: usize) -> Structure {
     let activity = matches!(kind, Kind::Dyadic | Kind::Group);
@@ -46,17 +47,12 @@ pub(super) fn history(first: Vec<Structure>, second: Vec<Structure>) -> State {
 pub(super) fn fixture(
     kind: Kind,
     participants: &[&str],
-) -> (
-    DramaConfig,
-    InterventionAssessment,
-    InterventionState,
-    Vec<String>,
-) {
+) -> (DramaConfig, InterventionAssessment, DramaState, Vec<String>) {
     let actors = vec!["a".into(), "b".into(), "c".into()];
-    let config = DramaConfig {
-        characterizations: Default::default(),
+    let config: DramaConfig = nekos::domain::drama::DramaConfigData {
+        characterizations: nekos::domain::characterization::Config::default(),
         enabled: true,
-        event_designer: nekos::domain::drama::events::DesignerConfig::default(),
+        event_designer: nekos::domain::drama::events::CreativePlanningConfig::default(),
         intervention: InterventionConfig::default(),
         facets: vec![Facet {
             id: "play".into(),
@@ -76,20 +72,15 @@ pub(super) fn fixture(
         probability_divisor: 12.0,
         actor_history_window: 8,
         facet_history_window: 8,
-        input_windows: [
-            nekos::components::planning::PlanningTask::Background,
-            nekos::components::planning::PlanningTask::Persona,
-            nekos::components::planning::PlanningTask::Interaction,
-            nekos::components::planning::PlanningTask::Events,
-            nekos::components::planning::PlanningTask::Metrics,
-            nekos::components::planning::PlanningTask::Characterizations,
-            nekos::components::planning::PlanningTask::Coupling,
-        ]
-        .into_iter()
-        .map(|t| (t, 8))
-        .collect(),
-        cast_weights: [1, 2, 1],
-    };
+        input_windows: nekos::components::planning::PlanningTask::VARIANTS
+            .iter()
+            .copied()
+            .filter(|task| task.uses_input_window())
+            .map(|t| (t, 8))
+            .collect(),
+        cast_size_weights: [1, 2, 1],
+    }
+    .into();
     let assessment = InterventionAssessment {
         characterizations: vec![],
         metrics: None,
@@ -110,7 +101,7 @@ pub(super) fn fixture(
             })
             .collect(),
     };
-    let state = InterventionState {
+    let state = DramaState {
         topology: history(
             vec![structure(kind, participants, 1)],
             vec![structure(kind, participants, 2)],
@@ -125,24 +116,28 @@ pub(super) fn fixture(
 pub(super) fn advance(
     config: &DramaConfig,
     assessment: &InterventionAssessment,
-    state: &mut InterventionState,
+    state: &mut DramaState,
     actors: &[String],
     seed: usize,
 ) {
-    state
-        .advance_with(
-            nekos::domain::drama::AdvanceCtx {
-                config: &(config).clone().into_validated(actors).unwrap(),
-                player: "player",
-                seed: &seed.to_string(),
-                turn: 3,
-                at: DRAW_AT,
-                minutes: 0.0,
-                window_turns: &[1, 2],
-            },
-            assessment,
-        )
-        .unwrap();
+    {
+        nekos::domain::drama::validate::Assessment::new(assessment)
+            .check(
+                state,
+                nekos::domain::drama::DramaAdvanceContext {
+                    config: &(config).clone().check(actors).unwrap(),
+                    player: "player",
+                    seed: &seed.to_string(),
+                    turn: 3,
+                    at: DRAW_AT,
+                    minutes: 0.0,
+                    window_turns: &[1, 2],
+                },
+            )
+            .and_then(nekos::domain::drama::validate::Assessment::advance)
+            .map(|next| *state = next)
+    }
+    .unwrap();
 }
 
 pub(super) fn chain(batches: Vec<Vec<Structure>>, names: &[&str]) -> State {
@@ -159,7 +154,7 @@ pub(super) fn chain_from(batches: Vec<Vec<Structure>>, names: &[&str], starts: &
 }
 
 pub(super) fn chain_scenes(
-    batches: Vec<(Vec<Structure>, Vec<Scene>)>,
+    batches: Vec<(Vec<Structure>, Vec<ActivityScene>)>,
     names: &[&str],
     starts: &[&str],
 ) -> State {
@@ -191,8 +186,8 @@ pub(super) fn scene(
     names: &[&str],
     continues: Option<usize>,
     range: (Span, Span),
-) -> Scene {
-    Scene {
+) -> ActivityScene {
+    ActivityScene {
         matter: matter.into(),
         participants: names.iter().map(|s| (*s).into()).collect(),
         shortest: range.0,

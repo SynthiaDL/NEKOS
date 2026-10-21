@@ -2,16 +2,17 @@
 use nekos::{
     Result,
     domain::drama::{
-        Direction, InterventionState,
+        Direction, DramaState,
         events::{Hook, HookStatus},
     },
 };
 use serde_json::{Value, json};
+use strum::VariantArray;
 
 const USAGE: &str = "用法：:debug drama [draw|history|json|<id>]";
 
 pub(super) fn format(
-    state: Option<&InterventionState>,
+    state: Option<&DramaState>,
     turn: usize,
     view: Option<&str>,
 ) -> Result<String> {
@@ -24,8 +25,8 @@ pub(super) fn format(
         Some("history") => history(state),
         Some("json") => {
             let ages: Vec<_> = state.directions().map(|d| json!({
-                "id":d.episode.id,"committed_rounds":(turn + 1).saturating_sub(d.episode.created_turn),
-                "unrealized":d.episode.selections.iter().filter(|s| !d.episode.evidence.iter().any(|e|
+                "id":d.core.id,"committed_rounds":(turn + 1).saturating_sub(d.core.created_turn),
+                "unrealized":d.core.selections.iter().filter(|s| !d.core.evidence.iter().any(|e|
                     e.actor == s.actor && e.facet_id == s.facet.id && e.realized)).collect::<Vec<_>>()
             })).collect();
             Ok(serde_json::to_string_pretty(
@@ -246,7 +247,7 @@ fn tree(out: &mut String, key: &str, value: &Value, depth: usize) {
 }
 
 fn direction(out: &mut String, d: &Direction, turn: usize) -> Result<()> {
-    let e = &d.episode;
+    let e = &d.core;
     let status = serde_json::to_value(&e.status)?;
     field(
         out,
@@ -323,7 +324,7 @@ fn hook_line(out: &mut String, h: &Hook) -> Result<()> {
     Ok(())
 }
 
-fn summary(s: &InterventionState, turn: usize) -> Result<String> {
+fn summary(s: &DramaState, turn: usize) -> Result<String> {
     let mut out = format!(
         "Drama · 已提交 {turn} 轮\n\n当前创作方向（{}）\n",
         s.directions().count()
@@ -365,13 +366,7 @@ fn summary(s: &InterventionState, turn: usize) -> Result<String> {
         );
     }
     out.push_str("\n伏笔\n");
-    for status in [
-        HookStatus::Proposed,
-        HookStatus::Established,
-        HookStatus::Ready,
-        HookStatus::Recovered,
-        HookStatus::Invalidated,
-    ] {
+    for &status in HookStatus::VARIANTS {
         let count = s
             .creative
             .hooks
@@ -398,7 +393,7 @@ fn summary(s: &InterventionState, turn: usize) -> Result<String> {
     Ok(out)
 }
 
-fn draw(s: &InterventionState, turn: usize, full: bool) -> String {
+fn draw(s: &DramaState, turn: usize, full: bool) -> String {
     let Some(trace) = &s.last_trace else {
         return "最近一次抽选：暂无抽选记录\n".into();
     };
@@ -474,7 +469,7 @@ fn draw(s: &InterventionState, turn: usize, full: bool) -> String {
     out
 }
 
-fn history(s: &InterventionState) -> Result<String> {
+fn history(s: &DramaState) -> Result<String> {
     let mut out = "已退出方向\n".to_owned();
     let mut ended: Vec<_> = s.ended.iter().collect();
     ended.sort_by_key(|r| std::cmp::Reverse(r.turn));
@@ -482,20 +477,15 @@ fn history(s: &InterventionState) -> Result<String> {
         field(&mut out, "历史", "无", 1);
     }
     for r in ended {
-        tree(
-            &mut out,
-            &r.direction.episode.id,
-            &serde_json::to_value(r)?,
-            1,
-        );
+        tree(&mut out, &r.direction.core.id, &serde_json::to_value(r)?, 1);
     }
     Ok(out)
 }
 
-fn detail(s: &InterventionState, id: &str) -> Result<String> {
-    let value = if let Some(d) = s.directions().find(|d| d.episode.id == id) {
+fn detail(s: &DramaState, id: &str) -> Result<String> {
+    let value = if let Some(d) = s.directions().find(|d| d.core.id == id) {
         Some(serde_json::to_value(d)?)
-    } else if let Some(r) = s.ended.iter().find(|r| r.direction.episode.id == id) {
+    } else if let Some(r) = s.ended.iter().find(|r| r.direction.core.id == id) {
         Some(serde_json::to_value(r)?)
     } else if let Some(e) = s.creative.events.iter().find(|e| e.id == id) {
         Some(serde_json::to_value(e)?)
@@ -520,7 +510,7 @@ mod tests {
         events::{ActualEvent, EventStatus},
     };
 
-    fn fixture() -> InterventionState {
+    fn fixture() -> DramaState {
         let direction: Direction = serde_json::from_value(json!({
             "episode": {
                 "id":"d23", "created_turn":23, "created_at":"2026-10-19T10:35:00Z",
@@ -536,7 +526,7 @@ mod tests {
                 "evidence":[{"actor":"巧克力", "facet_id":"attention", "realized":true, "turn":24}]
             }, "topology_allocation":false, "opening":null
         })).unwrap();
-        let mut s = InterventionState::default();
+        let mut s = DramaState::default();
         s.directions.push(direction);
         s.creative.events.push(ActualEvent {
             id: "e17".into(),
@@ -563,7 +553,7 @@ mod tests {
         s.last_trace = Some(
             json!({"turn":24, "pressure_before":2.0, "pressure_after":0.0,
                 "cooldown_before":0, "cooldown_after":2, "probability":0.8, "roll":0.2,
-                "realizations":s.directions[0].episode.selections,
+                "realizations":s.directions[0].core.selections,
                 "casting":{"draws":[{"actors":["巧克力"], "actor_weights":[1000], "actor_roll":42}]},
                 "filtered_eligibility":[{"actor":"香草", "exclusions":[{"facet_id":"quiet", "reason":"already in an effective direction"}]}]
             }),
@@ -639,7 +629,7 @@ mod tests {
         let mut s = fixture();
         for (id, turn) in [("old", 20), ("recent", 23)] {
             let mut d = s.directions[0].clone();
-            d.episode.id = id.into();
+            d.core.id = id.into();
             s.ended.push(RetiredDirection {
                 direction: d,
                 exit: ExitKind::Completed,
@@ -673,12 +663,12 @@ mod tests {
             value["direction_debug"],
             json!([{"id":"d23", "committed_rounds":2, "unrealized":[]}])
         );
-        s.directions[0].episode.evidence.clear();
+        s.directions[0].core.evidence.clear();
         let value: Value =
             serde_json::from_str(&format(Some(&s), 24, Some("json")).unwrap()).unwrap();
         assert_eq!(
             value["direction_debug"][0]["unrealized"],
-            json!(s.directions[0].episode.selections)
+            json!(s.directions[0].core.selections)
         );
     }
 
@@ -693,7 +683,7 @@ mod tests {
         ] {
             assert_eq!(format(None, 0, view).unwrap(), "Drama 未启用");
         }
-        let s = InterventionState::default();
+        let s = DramaState::default();
         assert!(format(Some(&s), 0, None).unwrap().contains("方向：无"));
         assert!(history(&s).unwrap().contains("历史：无"));
         let mut out = String::new();

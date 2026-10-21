@@ -17,7 +17,10 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         check: RevisionCheck<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<(
-        crate::components::review::types::VerificationResult,
+        crate::components::review::protocol::ReviewResult<
+            crate::components::review::types::VerificationResult,
+            crate::components::review::protocol::FeedbackChecked,
+        >,
         Assessment,
     )> {
         let component = self.verification();

@@ -1,15 +1,15 @@
 use super::{
-    AdvanceCtx, BTreeMap, BTreeSet, Digest, Direction, DramaConfig, DramaTrace, Eligibility,
-    Episode, Exclusion, Facet, InterventionAssessment, InterventionState, Leave, Result, Selection,
-    Sha256, Status, invalid, pick,
+    BTreeMap, BTreeSet, DeparturePermission, Digest, Direction, DirectionCore, DramaAdvanceContext,
+    DramaConfigData, DramaState, DramaTrace, Eligibility, Exclusion, Facet, InterventionAssessment,
+    Result, Selection, Sha256, Status, pick,
 };
 use crate::domain::drama::topology::{Action, Adjustment, Key, Kind};
 
-impl InterventionState {
+impl DramaState {
     /// Minutes the activity started at `since` had run at the previous draw and now.
     pub(super) fn activity_minutes(
         &self,
-        since: Option<&crate::domain::drama::topology::Since>,
+        since: Option<&crate::domain::drama::topology::ActivityStart>,
         at: &str,
     ) -> (f64, f64) {
         let start = since.and_then(|s| s.at.as_deref());
@@ -43,22 +43,23 @@ impl InterventionState {
     /// scene's own length. She must be able to act and be unprotected; an activity with the
     /// player holds her until it outlasts its longest plausible length; an unanswered request
     /// from a current partner holds her.
-    pub(super) fn self_leave(
+    pub(super) fn draw_departure_permissions(
         &self,
-        config: &DramaConfig,
-        a: &InterventionAssessment,
+        config: &DramaConfigData,
+        assessment: &InterventionAssessment,
         protected: &BTreeSet<String>,
         player: &str,
         seed: &str,
-        at: &str,
-    ) -> BTreeMap<String, Leave> {
+        current_time: &str,
+    ) -> BTreeMap<String, DeparturePermission> {
         let time = &config.intervention.activity_time;
-        let held = |reason: String| Leave {
+        let held = |reason: String| DeparturePermission {
             turn_away: false,
             leave_scene: false,
             reason,
         };
-        a.eligibility
+        assessment
+            .eligibility
             .iter()
             .map(|e| {
                 let actor = &e.actor;
@@ -76,7 +77,7 @@ impl InterventionState {
                     .filter(|s| s.participants.iter().any(|p| p == actor))
                     .map(|s| {
                         let estimate = s.since.as_ref().and_then(|x| x.estimate);
-                        let (t1, t2) = self.activity_minutes(s.since.as_ref(), at);
+                        let (t1, t2) = self.activity_minutes(s.since.as_ref(), current_time);
                         (s, estimate, t1, t2)
                     })
                     .collect();
@@ -94,7 +95,7 @@ impl InterventionState {
                     held(format!(
                         "with the player for {minutes:.0} min, within its plausible length"
                     ))
-                } else if let Some(r) = a
+                } else if let Some(r) = assessment
                     .pending_requests
                     .iter()
                     .find(|r| &r.to == actor && partners.contains(&r.from))
@@ -117,7 +118,8 @@ impl InterventionState {
                     let leave_scene = match self.topology.scene_of(actor) {
                         None => true,
                         Some(scene) => {
-                            let (t1, t2) = self.activity_minutes(scene.since.as_ref(), at);
+                            let (t1, t2) =
+                                self.activity_minutes(scene.since.as_ref(), current_time);
                             let estimate = scene.since.as_ref().and_then(|x| x.estimate);
                             let p = time.leave_permille(estimate, t1, t2);
                             reason = format!(
@@ -127,7 +129,7 @@ impl InterventionState {
                             roll("scene-leave", p)
                         }
                     };
-                    Leave {
+                    DeparturePermission {
                         turn_away,
                         leave_scene,
                         reason,
@@ -139,18 +141,18 @@ impl InterventionState {
     }
 
     /// Per-mille counterpart weights for NPCs who are busy: unable to act (asleep) gets the
-    /// floor; one in a dyad or group is approached as readily as her activity would have
+    /// floor; one in assessment dyad or group is approached as readily as her activity would have
     /// ended by now, and, by someone from outside her scene, as her scene would have.
     /// Free NPCs and the player are absent and keep full weight (1000).
     pub(super) fn partner_weights(
         &self,
-        config: &DramaConfig,
+        config: &DramaConfigData,
         eligibility: &[Eligibility],
         at: &str,
         approacher: &str,
     ) -> BTreeMap<String, u64> {
         let time = &config.intervention.activity_time;
-        let approach = |since: Option<&crate::domain::drama::topology::Since>| {
+        let approach = |since: Option<&crate::domain::drama::topology::ActivityStart>| {
             let (_, now) = self.activity_minutes(since, at);
             time.approach_permille(since.and_then(|x| x.estimate), now)
         };
@@ -170,7 +172,7 @@ impl InterventionState {
                     .chain(scene)
                     .min()
             } else {
-                Some(time.approach_floor_permille)
+                Some(time.approach_floor_permille())
             };
             if let Some(weight) = weight {
                 busy.insert(e.actor.clone(), u64::from(weight.max(1)));
@@ -182,12 +184,13 @@ impl InterventionState {
     #[allow(clippy::too_many_lines)]
     pub(super) fn schedule_topology(
         &mut self,
-        ctx: &AdvanceCtx<'_>,
+        ctx: &DramaAdvanceContext<'_>,
         assessment: &InterventionAssessment,
-        leave: &BTreeMap<String, Leave>,
+        required_actors: &BTreeSet<String>,
+        leave: &BTreeMap<String, DeparturePermission>,
         trace: &mut DramaTrace,
     ) -> Result<()> {
-        let AdvanceCtx {
+        let DramaAdvanceContext {
             config,
             player,
             seed,
@@ -195,20 +198,8 @@ impl InterventionState {
             at,
             ..
         } = *ctx;
-        let characters = config.characters();
         self.topology.adjustments.clear();
-        let mut required = BTreeSet::new();
-        for entry in &assessment.required_actors {
-            if entry.actor == player
-                || !characters.contains(&entry.actor)
-                || !required.insert(entry.actor.clone())
-                || entry.reason.trim().is_empty()
-            {
-                return Err(invalid(
-                    "required actors need unique NPCs and concrete participation reasons",
-                ));
-            }
-        }
+        let mut required = required_actors.clone();
         required.extend(self.protected_actors.iter().cloned());
         let runs = self.topology.runs();
         // NPCs currently interacting with the player may be sought out, but never leave on
@@ -227,29 +218,8 @@ impl InterventionState {
                 entry.available = false;
                 entry.present = false;
             }
-            for selection in self
-                .directions()
-                .flat_map(|d| {
-                    d.episode.selections.iter().filter(move |s| {
-                        d.episode.created_turn == turn
-                            || s.realization.scale
-                                == crate::domain::drama::realization::Scale::MultiBeat
-                    })
-                })
-                .filter(|s| s.actor == entry.actor)
-            {
-                if !entry
-                    .exclusions
-                    .iter()
-                    .any(|e| e.facet_id == selection.facet.id)
-                {
-                    entry.exclusions.push(Exclusion {
-                        facet_id: selection.facet.id.clone(),
-                        reason: "effective direction".into(),
-                    });
-                }
-            }
         }
+        self.exclude_effective_facets(&mut eligibility, turn, "effective direction");
         for (key, _) in runs.iter().filter(|(_, run)| **run >= 2) {
             let label = serde_json::to_string(key)?;
             let already = self.topology.adjustments.iter().find_map(|adjustment| {
@@ -336,96 +306,22 @@ impl InterventionState {
                     .scene_of(&actor)
                     .filter(|_| !leave.get(&actor).is_some_and(|l| l.leave_scene));
                 // Sample a partner first, then retain facet diversity and independent scale weights.
-                let pool = self.draw_pool(config, &eligibility, player);
-                let mut partners: BTreeMap<String, Vec<Facet>> = BTreeMap::new();
-                for facet in pool.get(&actor).into_iter().flatten() {
-                    for profile in crate::domain::drama::realization::legal_profiles(
-                        facet,
-                        &actor,
-                        &eligibility,
-                        player,
-                    ) {
-                        for partner in profile.targets(&actor, &eligibility, player) {
-                            let mut participants = vec![actor.clone(), partner.clone()];
-                            participants.sort();
-                            if reserved.contains(&partner)
-                                || self.topology.omitted().contains(&partner)
-                                || scene.is_some_and(|s| !s.participants.contains(&partner))
-                                || runs
-                                    .get(&Key {
-                                        kind: Kind::Dyadic,
-                                        participants,
-                                        initiators: vec![actor.clone()],
-                                    })
-                                    .is_some_and(|run| *run >= 2)
-                            {
-                                continue;
-                            }
-                            let mut constrained = profile.clone();
-                            constrained.required = true;
-                            constrained.target = if partner == player {
-                                crate::domain::drama::realization::Target::Player
-                            } else {
-                                crate::domain::drama::realization::Target::Specific(partner.clone())
-                            };
-                            let facets = partners.entry(partner).or_default();
-                            if let Some(existing) = facets.iter_mut().find(|f| f.id == facet.id) {
-                                if !existing.profiles.contains(&constrained) {
-                                    existing.profiles.push(constrained);
-                                }
-                            } else {
-                                let mut variant = facet.clone();
-                                variant.profiles = vec![constrained];
-                                facets.push(variant);
-                            }
-                        }
-                    }
-                }
+                let mut partners = self.rewire_candidates(RewireContext {
+                    config,
+                    eligibility: &eligibility,
+                    player,
+                    actor: &actor,
+                    scene,
+                    runs: &runs,
+                    reserved: &reserved,
+                });
                 if partners.is_empty() {
                     adjustment.reason =
                         "rewire draw has no legal new partner/profile; omit instead".into();
                 } else {
-                    let options: Vec<_> = partners.keys().cloned().collect();
-                    let targets: Vec<_> = options.iter().map(|name| Some(name.as_str())).collect();
-                    let weights = crate::domain::drama::realization::busy_weights(
-                        &targets,
-                        crate::domain::drama::realization::counterpart_weights(&actor, &targets),
-                        &self.partner_weights(config, &eligibility, at, &actor),
-                    );
-                    let (index, _) = pick(seed, &format!("topology-partner-{label}"), &weights);
-                    let counterpart = options[index].clone();
-                    let mut facets = partners.remove(&counterpart).unwrap();
-                    facets.sort_by(|a, b| a.id.cmp(&b.id));
-                    let weights = self.diversity_weights(config, &eligibility);
-                    let (index, _) = pick(
-                        seed,
-                        &format!("topology-facet-{label}"),
-                        &facets
-                            .iter()
-                            .map(|f| weights[&actor][&f.id])
-                            .collect::<Vec<_>>(),
-                    );
-                    let constrained = &facets[index];
-                    let realization = crate::domain::drama::realization::sample(
-                        constrained,
-                        &actor,
-                        &eligibility,
-                        player,
-                        &format!("{seed}\n{label}"),
-                    );
-                    let facet = config
-                        .facets
-                        .iter()
-                        .find(|f| f.id == constrained.id)
-                        .unwrap()
-                        .clone();
-                    selections.push(Selection {
-                        characterization: None,
-                        actor: actor.clone(),
-                        facet,
-                        realization,
-                        stays_in: scene.map(|s| s.matter.clone()),
-                    });
+                    let (selection, counterpart) =
+                        self.draw_rewire(ctx, &actor, &label, &eligibility, scene, &mut partners);
+                    selections.push(selection);
                     adjustment.action = Some(Action::Rewire);
                     adjustment.counterpart = Some(counterpart.clone());
                     adjustment.target_initiators = vec![actor.clone()];
@@ -454,7 +350,7 @@ impl InterventionState {
                 seed,
             ));
             let direction = Direction {
-                episode: Episode {
+                core: DirectionCore {
                     id: format!("topology-{:x}", Sha256::digest(seed)),
                     selections,
                     created_turn: turn,
@@ -477,7 +373,7 @@ impl InterventionState {
     /// structures; never reserves a direction slot and never makes either of them speak.
     pub(super) fn schedule_pair(
         &mut self,
-        config: &DramaConfig,
+        config: &DramaConfigData,
         player: &str,
         seed: &str,
         required: &BTreeSet<String>,
@@ -579,5 +475,162 @@ impl InterventionState {
             target_initiators: vec![],
             matter: Some(matter),
         });
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RewireContext<'a> {
+    config: &'a super::DramaConfig<super::ConfigChecked>,
+    eligibility: &'a [Eligibility],
+    player: &'a str,
+    actor: &'a String,
+    scene: Option<&'a super::topology::ActivityScene>,
+    runs: &'a BTreeMap<Key, usize>,
+    reserved: &'a BTreeSet<String>,
+}
+
+impl DramaState {
+    fn rewire_candidates(&self, context: RewireContext<'_>) -> BTreeMap<String, Vec<Facet>> {
+        let RewireContext {
+            config,
+            eligibility,
+            player,
+            actor,
+            scene,
+            runs,
+            reserved,
+        } = context;
+        let pool = self.draw_pool(config, eligibility, player);
+        let mut partners: BTreeMap<String, Vec<Facet>> = BTreeMap::new();
+        for facet in pool.get(actor).into_iter().flatten() {
+            for profile in
+                crate::domain::drama::realization::legal_profiles(facet, actor, eligibility, player)
+            {
+                for partner in profile.targets(actor, eligibility, player) {
+                    let mut participants = vec![actor.clone(), partner.clone()];
+                    participants.sort();
+                    if reserved.contains(&partner)
+                        || self.topology.omitted().contains(&partner)
+                        || scene.is_some_and(|s| !s.participants.contains(&partner))
+                        || runs
+                            .get(&Key {
+                                kind: Kind::Dyadic,
+                                participants,
+                                initiators: vec![actor.clone()],
+                            })
+                            .is_some_and(|run| *run >= 2)
+                    {
+                        continue;
+                    }
+                    let mut constrained = profile.clone();
+                    constrained.required = true;
+                    constrained.target = if partner == player {
+                        crate::domain::drama::realization::Target::Player
+                    } else {
+                        crate::domain::drama::realization::Target::Specific(partner.clone())
+                    };
+                    let facets = partners.entry(partner).or_default();
+                    if let Some(existing) = facets.iter_mut().find(|f| f.id == facet.id) {
+                        if !existing.profiles.contains(&constrained) {
+                            existing.profiles.push(constrained);
+                        }
+                    } else {
+                        let mut variant = facet.clone();
+                        variant.profiles = vec![constrained];
+                        facets.push(variant);
+                    }
+                }
+            }
+        }
+        partners
+    }
+    fn draw_rewire(
+        &self,
+        ctx: &DramaAdvanceContext<'_>,
+        actor: &String,
+        label: &str,
+        eligibility: &[Eligibility],
+        scene: Option<&super::topology::ActivityScene>,
+        partners: &mut BTreeMap<String, Vec<Facet>>,
+    ) -> (Selection, String) {
+        let DramaAdvanceContext {
+            config,
+            player,
+            seed,
+            at,
+            ..
+        } = *ctx;
+        let options: Vec<_> = partners.keys().cloned().collect();
+        let targets: Vec<_> = options.iter().map(|name| Some(name.as_str())).collect();
+        let weights = crate::domain::drama::realization::busy_weights(
+            &targets,
+            crate::domain::drama::realization::counterpart_weights(actor, &targets),
+            &self.partner_weights(config, eligibility, at, actor),
+        );
+        let (index, _) = pick(seed, &format!("topology-partner-{label}"), &weights);
+        let counterpart = options[index].clone();
+        let mut facets = partners.remove(&counterpart).unwrap();
+        facets.sort_by(|a, b| a.id.cmp(&b.id));
+        let weights = self.diversity_weights(config, eligibility);
+        let (index, _) = pick(
+            seed,
+            &format!("topology-facet-{label}"),
+            &facets
+                .iter()
+                .map(|f| weights[actor][&f.id])
+                .collect::<Vec<_>>(),
+        );
+        let constrained = &facets[index];
+        let realization = crate::domain::drama::realization::sample(
+            constrained,
+            actor,
+            eligibility,
+            player,
+            &format!("{seed}\n{label}"),
+        );
+        let facet = config
+            .facets
+            .iter()
+            .find(|f| f.id == constrained.id)
+            .unwrap()
+            .clone();
+        let selection = Selection {
+            characterization: None,
+            actor: actor.clone(),
+            facet,
+            realization,
+            stays_in: scene.map(|s| s.matter.clone()),
+        };
+        (selection, counterpart)
+    }
+    pub(super) fn exclude_effective_facets(
+        &self,
+        eligibility: &mut [Eligibility],
+        turn: usize,
+        reason: &str,
+    ) {
+        for entry in eligibility {
+            for selection in self
+                .directions()
+                .flat_map(|d| {
+                    d.core.selections.iter().filter(move |s| {
+                        d.core.created_turn == turn
+                            || s.realization.scale == super::realization::Scale::MultiBeat
+                    })
+                })
+                .filter(|s| s.actor == entry.actor)
+            {
+                if !entry
+                    .exclusions
+                    .iter()
+                    .any(|e| e.facet_id == selection.facet.id)
+                {
+                    entry.exclusions.push(Exclusion {
+                        facet_id: selection.facet.id.clone(),
+                        reason: reason.into(),
+                    });
+                }
+            }
+        }
     }
 }

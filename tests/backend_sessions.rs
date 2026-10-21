@@ -25,7 +25,7 @@ fn backend(kind: &str) -> Arc<dyn Backend> {
                 env!("CARGO_BIN_EXE_fake_claude").into(),
                 "fixture".into(),
                 "low".into(),
-                128000,
+                128_000,
             )
             .unwrap(),
         ),
@@ -274,7 +274,7 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
                         env!("CARGO_BIN_EXE_fake_claude").into(),
                         "restore-missing".into(),
                         "low".into(),
-                        128000,
+                        128_000,
                     )
                     .unwrap(),
                 )

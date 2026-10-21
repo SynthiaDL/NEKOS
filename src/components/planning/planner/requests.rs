@@ -1,7 +1,7 @@
 //! Each function selects typed business inputs before rendering a transport request.
 use super::{
-    BackgroundPlanner, EventsResult, InteractionResult, MetricsResult, PersonaResult,
-    PlanningRequest, PlanningTask, Result, StructuredRequest, invalid,
+    EventsResult, InteractionResult, MetricsResult, PersonaResult, PlanningRequest, PlanningTask,
+    Result, StructuredRequest, WorldPlanningSession, invalid,
 };
 use crate::domain::{
     characterization::Candidate,
@@ -169,7 +169,7 @@ struct CouplingInput<'a> {
     current_input: &'a str,
     committed_turns: Vec<CommittedTurn<'a>>,
 }
-impl BackgroundPlanner {
+impl WorldPlanningSession {
     pub(super) fn metric_window(&self, limit: usize) -> Vec<CommittedTurn<'_>> {
         self.context
             .transcript
@@ -342,7 +342,7 @@ impl BackgroundPlanner {
     }
     fn persona_request(
         &self,
-        state: &crate::domain::drama::InterventionState,
+        state: &crate::domain::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
         let mut turns: BTreeSet<_> = self
@@ -353,7 +353,7 @@ impl BackgroundPlanner {
             .context
             .transcript
             .iter()
-            .filter(|t| t.turn.turn_sequence > state.appearances_through as u64)
+            .filter(|t| t.turn.turn_sequence > state.appearances_through_turn as u64)
             .map(|t| t.turn.turn_sequence)
             .collect();
         turns.extend(&appearances);
@@ -371,14 +371,14 @@ impl BackgroundPlanner {
     }
     fn interaction_request(
         &self,
-        state: &crate::domain::drama::InterventionState,
+        state: &crate::domain::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
         let topology: Vec<_> = self
             .context
             .transcript
             .iter()
-            .filter(|t| t.turn.turn_sequence > state.topology.through as u64)
+            .filter(|t| t.turn.turn_sequence > state.topology.recognized_through_turn as u64)
             .map(|t| t.turn.turn_sequence)
             .collect();
         let mut turns: BTreeSet<_> = self
@@ -424,7 +424,7 @@ impl BackgroundPlanner {
     }
     fn event_request(
         &self,
-        state: &crate::domain::drama::InterventionState,
+        state: &crate::domain::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
         let event_start = match &self.state.observed_through_turn_id {

@@ -1,9 +1,6 @@
 //! Sparse background authorship. No checkpoint simulation or foreground activity registry.
+use crate::domain::world::timestamp;
 use crate::domain::{Error, Result};
-use crate::domain::{
-    drama::{AppearanceBatch, InterventionAssessment},
-    world::timestamp,
-};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,21 +113,6 @@ pub struct BackgroundUpdate {
     /// Normal turn: changed background actors only. Jump: all endpoint background actors.
     pub updates: Vec<BackgroundAction>,
     pub visible: Vec<Perceptible>,
-}
-/// Internal merge of independently generated components; applied atomically.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct BackgroundOutput {
-    pub background: BackgroundUpdate,
-    pub drama: Option<InterventionAssessment>,
-    pub appearances: Vec<AppearanceBatch>,
-}
-/// Recognition is independent of this turn's authored offscreen endpoint.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct DramaOutput {
-    pub drama: Option<InterventionAssessment>,
-    pub appearances: Vec<AppearanceBatch>,
 }
 impl BackgroundState {
     pub fn apply(

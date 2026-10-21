@@ -1,14 +1,12 @@
 use super::support::{planner, planner_with_drama};
+use nekos::components::planning::output::WorldPlanningUpdate;
 use nekos::config::Error as ConfigError;
-use nekos::{
-    domain::background::{BackgroundOutput, BackgroundUpdate},
-    prompt_config::PromptConfig,
-};
+use nekos::{domain::background::BackgroundUpdate, prompt_config::BehaviorConfig};
 
 #[test]
 fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
     let p = planner_with_drama(true);
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let tasks = p
         .recognition_tasks(&config.planner.as_ref().unwrap().instructions)
         .unwrap();
@@ -51,7 +49,7 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
 #[test]
 fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     let mut p = planner();
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let request = p
         .background_task(&config.planner.unwrap().instructions)
         .unwrap()
@@ -60,7 +58,7 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     assert!(request.schema["properties"].get("drama").is_none());
     let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
     let chars = serde_json::from_value(input["characters"].clone()).unwrap();
-    let result = BackgroundOutput {
+    let result = WorldPlanningUpdate {
         background: BackgroundUpdate {
             target_time: "2026-01-01T00:00:00Z".into(),
             foreground: chars,
@@ -72,12 +70,12 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     };
     let mut invalid = result.clone();
     invalid.background.foreground.clear();
-    let before = p.state.clone();
-    assert!(p.accept(&invalid).is_err());
-    assert_eq!(p.state, before);
-    p.accept(&result).unwrap();
-    assert!(p.state.drama.is_none());
-    assert!(p.accept(&result).is_err());
+    let before = p.state().clone();
+    assert!(crate::typestate::accept_world(&mut p, invalid.clone()).is_err());
+    assert_eq!(*p.state(), before);
+    crate::typestate::accept_world(&mut p, result.clone()).unwrap();
+    assert!(p.state().drama.is_none());
+    assert!(crate::typestate::accept_world(&mut p, result.clone()).is_err());
     assert!(!p.writer_input().unwrap().contains("background_pipeline"));
 }
 
@@ -93,7 +91,7 @@ fn obsolete_configuration_versions_and_fields_are_rejected() {
         )
         .unwrap();
         assert!(matches!(
-            PromptConfig::load(&path),
+            BehaviorConfig::load(&path),
             Err(ConfigError::InvalidConfiguration(_))
         ));
     }
@@ -106,13 +104,13 @@ fn obsolete_configuration_versions_and_fields_are_rejected() {
         ),
     )
     .unwrap();
-    assert!(PromptConfig::load(&path).is_err());
+    assert!(BehaviorConfig::load(&path).is_err());
 }
 
 #[test]
 fn parallel_schemas_omit_redundant_evidence_text() {
     let planner = planner_with_drama(true);
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let instructions = &config.planner.unwrap().instructions;
     let background = planner.background_task(instructions).unwrap().request;
     assert!(background.schema["properties"].get("drama").is_none());

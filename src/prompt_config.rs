@@ -8,6 +8,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+use strum::VariantArray;
 pub type PlanningInstructions = BTreeMap<PlanningTask, String>;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,13 +16,14 @@ pub struct WorkflowConfig {
     pub max_revision_rounds: usize,
 }
 #[derive(Debug, Clone)]
-pub struct PromptConfig {
+pub struct BehaviorConfig {
     pub workflow: WorkflowConfig,
-    pub drama_designer: Option<crate::domain::drama::DramaConfig>,
+    pub drama_designer:
+        Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
     pub planner: Option<PlannerPrompt>,
     pub writer: WriterPrompt,
     pub revision: WriterPrompt,
-    pub corrector: CorrectorPrompt,
+    pub corrector: ReviewConfig,
 }
 #[derive(Debug, Clone)]
 pub struct PlannerPrompt {
@@ -32,24 +34,17 @@ pub struct PlannerPrompt {
 pub struct WriterPrompt {
     pub instructions: String,
     pub expression_styles: Option<crate::domain::expression::ExpressionConfig>,
-    pub options_enabled: bool,
+    pub suggested_options_enabled: bool,
     pub thinking_enabled: bool,
     pub revision_thought_signatures: bool,
     pub turn_reminder: Option<String>,
 }
 #[derive(Debug, Clone)]
-pub struct CorrectorPrompt {
-    pub voice_recognition: VoicePrompt,
-    /// Instructions and input window owned only by Balance recognition.
-    pub balance_instructions: String,
-    pub balance_history_window: usize,
-    pub voice_monitor: Option<crate::domain::voice_monitor::Config>,
-    pub balance: Option<crate::domain::balance::Config>,
+pub struct ReviewConfig {
+    pub voice: VoiceConfig,
+    pub balance: BalanceConfig,
     pub audits: Vec<AuditPrompt>,
-    pub verification: String,
-    pub verification_instructions: String,
-    pub verification_window: usize,
-    pub verification_full_context: bool,
+    pub verification: VerificationConfig,
     pub revision_continuity: AuditPrompt,
 }
 #[derive(Debug, Clone)]
@@ -64,10 +59,9 @@ pub struct AuditPrompt {
     pub task: AuditTask,
     pub instructions: String,
     pub question: String,
-    pub full_context: bool,
-    pub history_window: usize,
+    pub history: HistorySelection,
 }
-impl CorrectorPrompt {
+impl ReviewConfig {
     pub fn continuity(&self) -> Result<&AuditPrompt> {
         let mut tasks = self
             .audits
@@ -106,7 +100,8 @@ struct RawPlanner {
 #[serde(deny_unknown_fields)]
 struct RawWriter {
     instructions_files: Vec<PathBuf>,
-    options_enabled: bool,
+    #[serde(rename = "options_enabled")]
+    suggested_options_enabled: bool,
     thinking_enabled: bool,
     revision_thought_signatures: bool,
     turn_reminder_file: String,
@@ -146,7 +141,7 @@ struct RawVerification {
 struct RawCorrector {
     voice_recognition: RawVoice,
     voice_monitor: crate::domain::voice_monitor::Config,
-    balance: crate::domain::balance::RawConfig,
+    balance: crate::config::catalogs::BalanceSettings,
     balance_recognition: RawInput,
     audits: Vec<RawAudit>,
     verification: RawVerification,
@@ -169,7 +164,8 @@ struct RawDrama {
     actor_history_window: usize,
     facet_history_window: usize,
     input_windows: BTreeMap<PlanningTask, usize>,
-    cast_weights: [u32; 3],
+    #[serde(rename = "cast_weights")]
+    cast_size_weights: [u32; 3],
 }
 fn read(base: &Path, path: &Path) -> Result<String> {
     std::fs::read_to_string(base.join(path)).map_err(|source| Error::ReadFile {
@@ -192,7 +188,7 @@ fn instructions(base: &Path, paths: &[PathBuf]) -> Result<String> {
 fn writer(base: &Path, r: RawWriter) -> Result<WriterPrompt> {
     Ok(WriterPrompt {
         instructions: instructions(base, &r.instructions_files)?,
-        options_enabled: r.options_enabled,
+        suggested_options_enabled: r.suggested_options_enabled,
         thinking_enabled: r.thinking_enabled,
         revision_thought_signatures: r.revision_thought_signatures,
         turn_reminder: if r.turn_reminder_file == "none" {
@@ -201,7 +197,7 @@ fn writer(base: &Path, r: RawWriter) -> Result<WriterPrompt> {
             Some(read(base, Path::new(&r.turn_reminder_file))?)
         },
         expression_styles: if r.expression_styles.enabled {
-            Some(crate::domain::expression::ExpressionConfig::load(
+            Some(crate::config::catalogs::load_expression(
                 &base.join(r.expression_styles.shared_catalog_file),
                 &r.expression_styles
                     .character_catalog_files
@@ -220,13 +216,32 @@ fn audit(base: &Path, r: RawAudit) -> Result<AuditPrompt> {
         task: r.task,
         instructions: instructions(base, &r.instructions_files)?,
         question: read(base, &r.question_file)?,
-        full_context: r.history_window.resolve()?.0,
-        history_window: r.history_window.resolve()?.1,
+        history: r.history_window.resolve()?,
     })
 }
-impl PromptConfig {
+impl BehaviorConfig {
+    pub fn planning_active(&self, task: PlanningTask) -> bool {
+        if self.planner.is_none() {
+            return false;
+        }
+        if task == PlanningTask::Background {
+            return true;
+        }
+        let Some(d) = self.drama_designer.as_ref().filter(|d| d.enabled) else {
+            return false;
+        };
+        match task {
+            PlanningTask::Characterizations => d.characterizations.enabled,
+            PlanningTask::Coupling => d.intervention.activity_coupling.enabled,
+            PlanningTask::OpeningReview | PlanningTask::OpeningRevision => {
+                d.event_designer.opening_review_enabled
+            }
+            _ => true,
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
-        Self::parse(
+        Self::load_from_str(
             &std::fs::read_to_string(path).map_err(|source| Error::ReadFile {
                 path: path.into(),
                 source,
@@ -234,7 +249,7 @@ impl PromptConfig {
             path.parent().unwrap_or_else(|| Path::new(".")),
         )
     }
-    pub fn parse(source: &str, base: &Path) -> Result<Self> {
+    pub fn load_from_str(source: &str, base: &Path) -> Result<Self> {
         let r: RawPromptConfig = toml::from_str(source)?;
         if r.version != 17 {
             return Err(Error::InvalidConfiguration(format!(
@@ -243,24 +258,12 @@ impl PromptConfig {
             )));
         }
         let planner = if r.planner.enabled {
-            let unique: std::collections::BTreeSet<_> = r.planner.characters.iter().collect();
-            if unique.is_empty()
-                || unique.len() != r.planner.characters.len()
-                || unique.iter().any(|c| c.trim().is_empty())
-            {
-                return Err(Error::InvalidConfiguration(
-                    "planner.characters requires unique nonempty names".into(),
-                ));
-            }
             let mut loaded = BTreeMap::new();
-            for task in [
-                PlanningTask::Background,
-                PlanningTask::Persona,
-                PlanningTask::Interaction,
-                PlanningTask::Events,
-                PlanningTask::Metrics,
-                PlanningTask::Characterizations,
-            ] {
+            for task in PlanningTask::VARIANTS
+                .iter()
+                .copied()
+                .filter(|task| task.uses_planner_instructions())
+            {
                 let files = r.planner.instructions_files.get(&task).ok_or_else(|| {
                     Error::InvalidConfiguration(format!("missing instructions for {task:?}"))
                 })?;
@@ -274,49 +277,49 @@ impl PromptConfig {
             None
         };
         let config = drama(base, r.drama_designer)?;
-        if let Some(p) = &planner {
-            config.validate(&p.characters)?;
+        let config = if let Some(p) = &planner {
+            Some(config.check(&p.characters)?)
         } else if config.enabled {
             return Err(Error::InvalidConfiguration(
                 "enabled drama requires planner".into(),
             ));
-        }
+        } else {
+            None
+        };
         let c = r.corrector;
         let loaded = Self {
             workflow: r.workflow,
             writer: writer(base, r.writer)?,
             revision: revision(base, &r.revision)?,
             planner,
-            drama_designer: if config.enabled || r.planner.enabled {
-                Some(config)
-            } else {
-                None
-            },
-            corrector: CorrectorPrompt {
-                voice_recognition: VoicePrompt {
-                    instructions: instructions(base, &c.voice_recognition.instructions_files)?,
-                    question: read(base, &c.voice_recognition.question_file)?,
+            drama_designer: config,
+            corrector: ReviewConfig {
+                voice: VoiceConfig {
+                    recognition: VoicePrompt {
+                        instructions: instructions(base, &c.voice_recognition.instructions_files)?,
+                        question: read(base, &c.voice_recognition.question_file)?,
+                    },
+                    monitoring: if c.voice_monitor.enabled {
+                        Some(c.voice_monitor)
+                    } else {
+                        None
+                    },
                 },
-                balance_instructions: instructions(
-                    base,
-                    &c.balance_recognition.instructions_files,
-                )?,
-                balance_history_window: c.balance_recognition.history_window,
-                voice_monitor: if c.voice_monitor.enabled {
-                    Some(c.voice_monitor)
-                } else {
-                    None
+                balance: BalanceConfig {
+                    instructions: instructions(base, &c.balance_recognition.instructions_files)?,
+                    history_window: c.balance_recognition.history_window,
+                    policy: crate::config::catalogs::load_balance(base, &c.balance)?,
                 },
-                balance: crate::domain::balance::Config::load(base, &c.balance)?,
                 audits: c
                     .audits
                     .into_iter()
                     .map(|a| audit(base, a))
                     .collect::<Result<_>>()?,
-                verification: read(base, &c.verification.question_file)?,
-                verification_instructions: instructions(base, &c.verification.instructions_files)?,
-                verification_window: c.verification.history_window.resolve()?.1,
-                verification_full_context: c.verification.history_window.resolve()?.0,
+                verification: VerificationConfig {
+                    question: read(base, &c.verification.question_file)?,
+                    instructions: instructions(base, &c.verification.instructions_files)?,
+                    history: c.verification.history_window.resolve()?,
+                },
                 revision_continuity: audit(base, c.revision_continuity)?,
             },
         };
@@ -340,7 +343,7 @@ impl PromptConfig {
             if a.name.trim().is_empty()
                 || a.instructions.trim().is_empty()
                 || a.question.trim().is_empty()
-                || (!a.full_context && a.history_window == 0)
+                || !a.history.is_valid()
             {
                 return Err(Error::InvalidConfiguration(
                     "audit requires instructions, question, name and positive history_window"
@@ -358,7 +361,7 @@ impl PromptConfig {
                 "revision continuity must declare continuity task".into(),
             ));
         }
-        if let Some(v) = &self.corrector.voice_monitor {
+        if let Some(v) = &self.corrector.voice.monitoring {
             v.validate()?;
         }
         for w in [&self.writer, &self.revision] {
@@ -371,12 +374,11 @@ impl PromptConfig {
                 styles.validate_actors(&p.characters)?;
             }
         }
-        if self.corrector.balance_instructions.trim().is_empty()
-            || self.corrector.verification_instructions.trim().is_empty()
-            || self.corrector.verification.trim().is_empty()
-            || self.corrector.balance_history_window == 0
-            || (!self.corrector.verification_full_context
-                && self.corrector.verification_window == 0)
+        if self.corrector.balance.instructions.trim().is_empty()
+            || self.corrector.verification.instructions.trim().is_empty()
+            || self.corrector.verification.question.trim().is_empty()
+            || self.corrector.balance.history_window == 0
+            || !self.corrector.verification.history.is_valid()
         {
             return Err(Error::InvalidConfiguration(
                 "review functions require instructions and positive windows".into(),
@@ -411,8 +413,8 @@ struct RawDesigner {
 fn creative(
     base: &Path,
     r: &RawCreative,
-) -> Result<crate::domain::drama::events::CreativeFunction> {
-    Ok(crate::domain::drama::events::CreativeFunction {
+) -> Result<crate::domain::drama::events::CreativeTaskConfig> {
+    Ok(crate::domain::drama::events::CreativeTaskConfig {
         candidate_count: r.candidate_count,
         recent_events: r.recent_events,
         history_window: r.history_window,
@@ -420,8 +422,11 @@ fn creative(
         instructions: instructions(base, &r.instructions_files)?,
     })
 }
-fn designer(base: &Path, r: &RawDesigner) -> Result<crate::domain::drama::events::DesignerConfig> {
-    Ok(crate::domain::drama::events::DesignerConfig {
+fn designer(
+    base: &Path,
+    r: &RawDesigner,
+) -> Result<crate::domain::drama::events::CreativePlanningConfig> {
+    Ok(crate::domain::drama::events::CreativePlanningConfig {
         opening_review_enabled: r.opening_review_enabled,
         opening: creative(base, &r.opening)?,
         setups: creative(base, &r.setups)?,
@@ -460,10 +465,10 @@ enum HistoryWindow {
     Recent(usize),
 }
 impl HistoryWindow {
-    fn resolve(&self) -> Result<(bool, usize)> {
+    fn resolve(&self) -> Result<HistorySelection> {
         match self {
-            Self::Mode(s) if s == "full" => Ok((true, 0)),
-            Self::Recent(n) if *n > 0 && *n <= 1000 => Ok((false, *n)),
+            Self::Mode(s) if s == "full" => Ok(HistorySelection::Full),
+            Self::Recent(n) if *n > 0 && *n <= 1000 => Ok(HistorySelection::Recent { turns: *n }),
             _ => Err(Error::InvalidConfiguration(
                 "history_window must be full or a number in 1..1000".into(),
             )),
@@ -475,7 +480,8 @@ impl HistoryWindow {
 #[serde(deny_unknown_fields)]
 struct RawRevision {
     instructions_files: Vec<PathBuf>,
-    options_enabled: bool,
+    #[serde(rename = "options_enabled")]
+    suggested_options_enabled: bool,
     thinking_enabled: bool,
     revision_thought_signatures: bool,
     turn_reminder_file: String,
@@ -483,7 +489,7 @@ struct RawRevision {
 fn revision(base: &Path, r: &RawRevision) -> Result<WriterPrompt> {
     Ok(WriterPrompt {
         instructions: instructions(base, &r.instructions_files)?,
-        options_enabled: r.options_enabled,
+        suggested_options_enabled: r.suggested_options_enabled,
         thinking_enabled: r.thinking_enabled,
         revision_thought_signatures: r.revision_thought_signatures,
         turn_reminder: if r.turn_reminder_file == "none" {
@@ -517,7 +523,7 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::domain::drama::DramaConfig> 
         },
         co_observe_permille: v.co_observe_permille,
     };
-    Ok(crate::domain::drama::DramaConfig {
+    Ok(crate::domain::drama::DramaConfigData {
         characterizations: crate::domain::characterization::Config {
             enabled: d.characterizations_enabled,
             candidates: serde_json::from_str(&read(base, &d.characterization_catalog_file)?)?,
@@ -533,8 +539,9 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::domain::drama::DramaConfig> 
         actor_history_window: d.actor_history_window,
         facet_history_window: d.facet_history_window,
         input_windows: d.input_windows,
-        cast_weights: d.cast_weights,
-    })
+        cast_size_weights: d.cast_size_weights,
+    }
+    .into())
 }
 
 #[derive(Deserialize)]
@@ -542,4 +549,46 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::domain::drama::DramaConfig> 
 struct RawVoice {
     instructions_files: Vec<PathBuf>,
     question_file: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct VerificationConfig {
+    pub question: String,
+    pub instructions: String,
+    pub history: HistorySelection,
+}
+/// Selection of committed transcript only; each function owns its selection.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+pub enum HistorySelection {
+    Full,
+    Recent { turns: usize },
+}
+impl HistorySelection {
+    pub fn is_valid(self) -> bool {
+        match self {
+            Self::Full => true,
+            Self::Recent { turns } => turns > 0 && turns <= 1000,
+        }
+    }
+    pub fn start_index(self, history_len: usize) -> usize {
+        match self {
+            Self::Full => 0,
+            Self::Recent { turns } => history_len.saturating_sub(turns),
+        }
+    }
+    pub fn select<T>(self, history: &[T]) -> &[T] {
+        &history[self.start_index(history.len())..]
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct VoiceConfig {
+    pub recognition: VoicePrompt,
+    pub monitoring: Option<crate::domain::voice_monitor::Config>,
+}
+#[derive(Debug, Clone)]
+pub struct BalanceConfig {
+    pub instructions: String,
+    pub history_window: usize,
+    pub policy: Option<crate::domain::balance::Config>,
 }

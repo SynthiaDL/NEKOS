@@ -1,13 +1,14 @@
 use nekos::components::review::inputs::render_inputs;
 use nekos::domain::{
-    drama::{InterventionState, events::*},
+    drama::{DramaState, events::*},
     proposal_feedback::*,
     world::WorldState,
 };
 use serde_json::json;
+use strum::VariantArray;
 
-fn fixture() -> InterventionState {
-    let mut s = InterventionState::default();
+fn fixture() -> DramaState {
+    let mut s = DramaState::default();
     s.creative.events.push(ActualEvent {
         id: "recipe".into(),
         source_direction: None,
@@ -37,7 +38,7 @@ fn fixture() -> InterventionState {
         created_turn: 2,
         reason: "记录已见".into(),
     });
-    s.creative.selected_payoff = Some("approval".into());
+    s.creative.selected_payoff_hook_id = Some("approval".into());
     s.creative.payoff_opening = Some(Opening {
         beginning: "红豆自己批准过，大家揭穿她嘴硬".into(),
         new_details: vec![],
@@ -63,7 +64,7 @@ fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
     let before = s.clone();
     let proposals = catalog(&s, 3);
     let mut records = vec![];
-    merge(
+    merge_rejections(
         &mut records,
         &proposals,
         &[rejection(RejectionScope::CurrentProposal)],
@@ -72,7 +73,7 @@ fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
     )
     .unwrap();
     apply(&mut s, &records);
-    assert!(s.creative.selected_payoff.is_none());
+    assert!(s.creative.selected_payoff_hook_id.is_none());
     assert!(s.creative.payoff_opening.is_none());
     assert_eq!(s.creative.ready_hook().unwrap().id, "approval");
     assert_eq!(s.creative.events, before.creative.events);
@@ -85,7 +86,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     let mut s = fixture();
     let before = s.clone();
     let mut records = vec![];
-    merge(
+    merge_rejections(
         &mut records,
         &catalog(&s, 3),
         &[rejection(RejectionScope::FuturePlan)],
@@ -136,12 +137,12 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
 fn setup_rejection_does_not_cancel_parent_event_and_is_hidden_from_writer() {
     let mut s = fixture();
     s.creative.hooks[0].status = HookStatus::Proposed;
-    s.creative.selected_payoff = None;
+    s.creative.selected_payoff_hook_id = None;
     s.creative.payoff_opening = None;
     let mut r = rejection(RejectionScope::CurrentProposal);
     r.proposal_ref = "setup:approval:turn-2".into();
     let mut records = vec![];
-    merge(&mut records, &catalog(&s, 2), &[r], "audit", 2).unwrap();
+    merge_rejections(&mut records, &catalog(&s, 2), &[r], "audit", 2).unwrap();
     apply(&mut s, &records);
     assert_eq!(s.creative.events.len(), 1);
     assert!(
@@ -159,16 +160,16 @@ fn reject_invalid_or_contradictory_feedback_and_merge_duplicate_audits() {
     let s = fixture();
     let proposals = catalog(&s, 3);
     let r = rejection(RejectionScope::CurrentProposal);
-    assert!(validate(std::slice::from_ref(&r), &proposals, false).is_err());
+    assert!(check_rejections(std::slice::from_ref(&r), &proposals, false).is_err());
     let mut invalid = r.clone();
     invalid.proposal_ref = "payoff:missing".into();
-    assert!(validate(&[invalid], &proposals, true).is_err());
+    assert!(check_rejections(&[invalid], &proposals, true).is_err());
     let mut invalid = rejection(RejectionScope::FuturePlan);
     invalid.future_impact = None;
-    assert!(validate(&[invalid], &proposals, true).is_err());
+    assert!(check_rejections(&[invalid], &proposals, true).is_err());
     let mut records = vec![];
-    merge(&mut records, &proposals, std::slice::from_ref(&r), "a", 3).unwrap();
-    merge(&mut records, &proposals, &[r], "b", 3).unwrap();
+    merge_rejections(&mut records, &proposals, std::slice::from_ref(&r), "a", 3).unwrap();
+    merge_rejections(&mut records, &proposals, &[r], "b", 3).unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].sources, ["a", "b"]);
 }
@@ -190,13 +191,13 @@ fn old_saved_states_and_old_corrector_payloads_default_to_no_rejections() {
 
 #[test]
 fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
-    use nekos::domain::drama::{Direction, Episode, Status};
-    for scope in [RejectionScope::CurrentProposal, RejectionScope::FuturePlan] {
+    use nekos::domain::drama::{Direction, DirectionCore, Status};
+    for &scope in RejectionScope::VARIANTS {
         let mut s = fixture();
         s.directions.push(Direction {
             topology_allocation: false,
             opening: s.creative.payoff_opening.clone(),
-            episode: Episode {
+            core: DirectionCore {
                 id: "recipe-direction".into(),
                 selections: vec![],
                 created_turn: 3,
@@ -211,7 +212,7 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
         let mut r = rejection(scope);
         r.proposal_ref = "opening:recipe-direction:turn-3".into();
         let mut records = vec![];
-        merge(&mut records, &catalog(&s, 3), &[r], "audit", 3).unwrap();
+        merge_rejections(&mut records, &catalog(&s, 3), &[r], "audit", 3).unwrap();
         apply(&mut s, &records);
         assert_eq!(s.creative.events, before);
         assert!(s.directions.iter().all(|d| d.opening.is_none()));
@@ -223,7 +224,7 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
     let mut s = fixture();
     let original = catalog(&s, 3);
     let mut records = vec![];
-    merge(
+    merge_rejections(
         &mut records,
         &original,
         &[rejection(RejectionScope::CurrentProposal)],
@@ -232,7 +233,7 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
     )
     .unwrap();
     apply(&mut s, &records);
-    s.creative.selected_payoff = Some("approval".into());
+    s.creative.selected_payoff_hook_id = Some("approval".into());
     s.creative.payoff_opening = Some(Opening {
         beginning: "看见自己的试吃记录，红豆想起当年的口味".into(),
         new_details: vec![],
@@ -259,7 +260,7 @@ fn feedback_preserves_distinct_grounds_and_literal_source_labels() {
     let mut shorter = first.clone();
     shorter.basis = first.basis.chars().take(2).collect();
     let mut records = Vec::new();
-    merge(
+    merge_rejections(
         &mut records,
         &proposals,
         std::slice::from_ref(&first),
@@ -267,7 +268,7 @@ fn feedback_preserves_distinct_grounds_and_literal_source_labels() {
         3,
     )
     .unwrap();
-    merge(
+    merge_rejections(
         &mut records,
         &proposals,
         std::slice::from_ref(&first),
@@ -275,7 +276,7 @@ fn feedback_preserves_distinct_grounds_and_literal_source_labels() {
         3,
     )
     .unwrap();
-    merge(&mut records, &proposals, &[first, shorter], "audit", 3).unwrap();
+    merge_rejections(&mut records, &proposals, &[first, shorter], "audit", 3).unwrap();
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].sources, ["audit,a", "audit"]);
     assert_eq!(records[1].sources, ["audit"]);
@@ -286,7 +287,7 @@ fn historical_feedback_sources_are_migrated_only_when_loading_worlds() {
     let mut state = fixture();
     let r = rejection(RejectionScope::CurrentProposal);
     let proposals = catalog(&state, 3);
-    merge(
+    merge_rejections(
         &mut state.creative.proposal_rejections,
         &proposals,
         &[r],
@@ -310,4 +311,22 @@ fn historical_feedback_sources_are_migrated_only_when_loading_worlds() {
         loaded.drama.unwrap().creative.proposal_rejections[0].sources,
         ["audit", "verification"]
     );
+}
+
+fn check_rejections(
+    rejections: &[ProposalRejection],
+    proposals: &[Proposal],
+    revision: bool,
+) -> nekos::domain::Result<Rejections<RejectionsChecked>> {
+    Rejections::new(rejections.to_vec()).check(&ProposalCatalog::new(proposals.to_vec()), revision)
+}
+fn merge_rejections(
+    records: &mut Vec<RejectionRecord>,
+    proposals: &[Proposal],
+    rejections: &[ProposalRejection],
+    source: &str,
+    turn: usize,
+) -> nekos::domain::Result<()> {
+    check_rejections(rejections, proposals, true)?.merge_into(records, source, turn);
+    Ok(())
 }

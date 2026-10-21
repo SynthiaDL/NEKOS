@@ -4,13 +4,13 @@ use nekos::config::Error as ConfigError;
 use nekos::domain::Error as DomainError;
 use nekos::{
     Result,
-    components::planning::{BackgroundPlanner, PlanningTask, RecognitionResult},
+    components::planning::{PlanningTask, RecognitionResult, WorldPlanningSession},
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
-        turns::{ContextDraft, TranscriptTurn},
+        turns::{CommittedContext, TranscriptTurn},
         world::WorldState,
     },
-    prompt_config::PromptConfig,
+    prompt_config::BehaviorConfig,
 };
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -40,7 +40,7 @@ struct Turn {
 fn main() -> Result<()> {
     let args = Args::parse();
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(args.fixture)?)?;
-    let cfg = PromptConfig::load(&args.config)?;
+    let cfg = BehaviorConfig::load(&args.config)?;
     let (p, bg, instructions) = prepare(fixture, cfg)?;
     let request = p
         .recognition_tasks(&instructions)?
@@ -53,7 +53,10 @@ fn main() -> Result<()> {
         args.output_dir.join("instructions.txt"),
         &request.instructions,
     )?;
-    std::fs::write(args.output_dir.join("input.json"), request.input.text())?;
+    std::fs::write(
+        args.output_dir.join("input.json"),
+        request.input.text().as_bytes(),
+    )?;
     std::fs::write(
         args.output_dir.join("schema.json"),
         serde_json::to_string_pretty(&request.schema)?,
@@ -61,10 +64,15 @@ fn main() -> Result<()> {
     if let Some(path) = args.result {
         let result: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
         let value = &result["value"];
-        jsonschema::validate(&request.schema, value)
-            .map_err(|e| DomainError::InvalidModelOutput(e.to_string()))?;
-        let semantic = RecognitionResult::decode(PlanningTask::Persona, value.clone())
-            .and_then(|result| p.validate_recognition(&result, &bg));
+        let checked = request.check_output(value.clone())?;
+        let semantic = checked
+            .decode_with(|value| RecognitionResult::decode(PlanningTask::Persona, value))
+            .and_then(|result| {
+                p.check_recognition(
+                    nekos::components::planning::Recognition::new(result),
+                    &p.check_background(nekos::components::planning::Background::new(bg.clone()))?,
+                )
+            });
         std::fs::write(
             args.output_dir.join("validation.json"),
             serde_json::to_string_pretty(
@@ -79,9 +87,9 @@ use serde_json::Value;
 
 fn prepare(
     fixture: Fixture,
-    cfg: PromptConfig,
+    cfg: BehaviorConfig,
 ) -> Result<(
-    BackgroundPlanner,
+    WorldPlanningSession,
     nekos::domain::background::BackgroundUpdate,
     nekos::prompt_config::PlanningInstructions,
 )> {
@@ -130,10 +138,10 @@ fn prepare(
             narrative: t.narrative,
         })
         .collect();
-    let p = BackgroundPlanner::new(
+    let p = WorldPlanningSession::new(
         state,
-        drama.into_validated(&chars)?,
-        ContextDraft {
+        drama,
+        CommittedContext {
             session: Session {
                 id: "probe".into(),
                 player_character: "嘉祥".into(),

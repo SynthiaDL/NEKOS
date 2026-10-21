@@ -4,7 +4,7 @@ use super::{
     ReviewPipeline, ReviewTurn, WriterClient,
 };
 use crate::components::review::{
-    auditing::{Candidate, ReviewReport},
+    auditing::{CandidateReviewInputs, ReviewReport},
     balance::CandidateLabels,
 };
 use crate::config::Error as ConfigError;
@@ -14,6 +14,10 @@ pub(super) struct Audited {
     pub(super) candidate_labels: CandidateLabels,
 }
 impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep concurrent audit scheduling and result publication in one workflow"
+    )]
     pub(super) async fn audit_draft(
         &self,
         scope: &ReviewTurn<'_>,
@@ -21,12 +25,19 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         draft: &Drafted,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Audited> {
-        let auditing = self.auditing(&*self.clients.revision_continuity);
-        let candidate = auditing.candidate(scope, feedback, &draft.output.value);
-        let recognizer = scope.recognizer(self.prompts.corrector.balance_history_window);
+        let candidate = CandidateReviewInputs::new(
+            &self.prompts.corrector,
+            scope,
+            &feedback.review_world_input,
+            &draft.output.value,
+        );
+        let recognizer = scope.recognizer(
+            self.prompts.corrector.balance.history_window,
+            &self.prompts.corrector.balance.instructions,
+        );
         let balance = self.balance();
         let recognition = async {
-            match &self.prompts.corrector.balance {
+            match &self.prompts.corrector.balance.policy {
                 Some(config) if !candidate.recognition.is_empty() => balance
                     .as_ref()
                     .ok_or_else(|| {
@@ -50,7 +61,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 })?;
                 crate::components::review::voice::VoiceRecognition {
                     client,
-                    prompt: &self.prompts.corrector.voice_recognition,
+                    prompt: &self.prompts.corrector.voice.recognition,
                 }
                 .recognize(scope, &check.window)
                 .await
@@ -95,7 +106,10 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         }
         let audits = audits?;
         let candidate_labels = recognition?.map_or_else(Vec::new, |r| r.candidate);
-        let decisions = auditing.decide(
+        let decisions = crate::components::review::auditing::ReviewAdjudicator {
+            prompt: &self.prompts.corrector,
+        }
+        .decide(
             scope,
             &candidate,
             &audits,
@@ -133,7 +147,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             candidate_labels: CandidateLabels::new(
                 &draft.output.value.narrative,
                 candidate_labels,
-                self.prompts.corrector.balance.is_some(),
+                self.prompts.corrector.balance.policy.is_some(),
             ),
         })
     }
@@ -142,7 +156,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         scope: &ReviewTurn<'_>,
         feedback: &ReviewFeedback<'_>,
         draft: &Drafted,
-        candidate: &Candidate<'_>,
+        candidate: &CandidateReviewInputs<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Vec<Assessment>> {
         let requests = self

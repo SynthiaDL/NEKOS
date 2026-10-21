@@ -1,10 +1,12 @@
 //! Proposal review feedback is planning metadata, never a rollback of world facts.
-use crate::domain::drama::{InterventionState, events::HookStatus};
+use crate::domain::drama::{DramaState, events::HookStatus};
 use crate::domain::{Error, Result};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(
+    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectionScope {
     CurrentProposal,
@@ -47,14 +49,14 @@ pub struct RejectionRecord {
     pub original: Proposal,
 }
 
-pub fn catalog(state: &InterventionState, turn: usize) -> Vec<Proposal> {
+pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
     let mut out = Vec::new();
     for d in state.directions() {
         if let Some(opening) = d.projection().opening {
             out.push(Proposal {
-                reference: format!("opening:{}:turn-{turn}", d.episode.id),
+                reference: format!("opening:{}:turn-{turn}", d.core.id),
                 kind: ProposalKind::Opening,
-                owner_id: d.episode.id.clone(),
+                owner_id: d.core.id.clone(),
                 content: ProposalContent::Opening(opening.clone()),
             });
         }
@@ -72,7 +74,7 @@ pub fn catalog(state: &InterventionState, turn: usize) -> Vec<Proposal> {
             });
         }
     }
-    if let Some(id) = &state.creative.selected_payoff
+    if let Some(id) = &state.creative.selected_payoff_hook_id
         && let Some(opening) = &state.creative.payoff_opening
     {
         out.push(Proposal {
@@ -85,63 +87,96 @@ pub fn catalog(state: &InterventionState, turn: usize) -> Vec<Proposal> {
     out
 }
 
-pub fn validate(
-    rejections: &[ProposalRejection],
-    proposals: &[Proposal],
-    needs_revision: bool,
-) -> Result<()> {
-    if !rejections.is_empty() && !needs_revision {
-        return Err(Error::InvalidModelOutput(
-            "proposal rejection requires a revision verdict".into(),
-        ));
+/// Immutable proposal identity for one review attempt.
+#[derive(Debug, Clone)]
+pub struct ProposalCatalog(std::sync::Arc<Vec<Proposal>>);
+impl ProposalCatalog {
+    pub fn new(proposals: Vec<Proposal>) -> Self {
+        Self(std::sync::Arc::new(proposals))
     }
-    for r in rejections {
-        if !proposals.iter().any(|p| p.reference == r.proposal_ref)
-            || r.faulty_premise.trim().is_empty()
-            || r.basis.trim().is_empty()
-            || (r.scope == RejectionScope::FuturePlan
-                && r.future_impact.as_ref().is_none_or(|s| s.trim().is_empty()))
-            || (r.scope == RejectionScope::CurrentProposal && r.future_impact.is_some())
-        {
+}
+impl std::ops::Deref for ProposalCatalog {
+    type Target = [Proposal];
+    fn deref(&self) -> &[Proposal] {
+        &self.0
+    }
+}
+#[derive(Debug, Clone)]
+pub struct Rejections<State = crate::contracts::state::Unchecked> {
+    values: Vec<ProposalRejection>,
+    state: State,
+}
+#[derive(Debug, Clone)]
+pub struct RejectionsChecked {
+    catalog: ProposalCatalog,
+    originals: Vec<Proposal>,
+}
+impl Rejections {
+    pub fn new(values: Vec<ProposalRejection>) -> Self {
+        Self {
+            values,
+            state: crate::contracts::state::Unchecked,
+        }
+    }
+    pub fn check(
+        self,
+        catalog: &ProposalCatalog,
+        needs_revision: bool,
+    ) -> Result<Rejections<RejectionsChecked>> {
+        if !self.values.is_empty() && !needs_revision {
             return Err(Error::InvalidModelOutput(
-                "invalid proposal rejection reference, grounds or scope".into(),
+                "proposal rejection requires a revision verdict".into(),
             ));
         }
-    }
-    Ok(())
-}
-
-/// Aggregate by proposal, premise and scope; preserve distinct grounds and reviewers.
-pub fn merge(
-    records: &mut Vec<RejectionRecord>,
-    proposals: &[Proposal],
-    rejections: &[ProposalRejection],
-    source: &str,
-    turn: usize,
-) -> Result<()> {
-    validate(rejections, proposals, true)?;
-    for r in rejections {
-        if let Some(old) = records
-            .iter_mut()
-            .find(|old| old.turn == turn && old.rejection == *r)
-        {
-            if !old.sources.iter().any(|s| s == source) {
-                old.sources.push(source.into());
+        let mut originals = Vec::with_capacity(self.values.len());
+        for r in &self.values {
+            let original = catalog.iter().find(|p| p.reference == r.proposal_ref);
+            if original.is_none()
+                || r.faulty_premise.trim().is_empty()
+                || r.basis.trim().is_empty()
+                || (r.scope == RejectionScope::FuturePlan
+                    && r.future_impact.as_ref().is_none_or(|s| s.trim().is_empty()))
+                || (r.scope == RejectionScope::CurrentProposal && r.future_impact.is_some())
+            {
+                return Err(Error::InvalidModelOutput(
+                    "invalid proposal rejection reference, grounds or scope".into(),
+                ));
             }
-        } else {
-            records.push(RejectionRecord {
-                turn,
-                sources: vec![source.into()],
-                rejection: r.clone(),
-                original: proposals
-                    .iter()
-                    .find(|p| p.reference == r.proposal_ref)
-                    .unwrap()
-                    .clone(),
-            });
+            originals.push(original.expect("checked reference").clone());
+        }
+        Ok(Rejections {
+            values: self.values,
+            state: RejectionsChecked {
+                catalog: catalog.clone(),
+                originals,
+            },
+        })
+    }
+}
+impl Rejections<RejectionsChecked> {
+    pub fn belongs_to(&self, catalog: &ProposalCatalog) -> bool {
+        std::sync::Arc::ptr_eq(&self.state.catalog.0, &catalog.0)
+    }
+    /// Aggregation consumes already resolved references; it does not repeat semantic checks.
+    pub fn merge_into(&self, records: &mut Vec<RejectionRecord>, source: &str, turn: usize) {
+        for (r, original) in self.values.iter().zip(&self.state.originals) {
+            if let Some(old) = records
+                .iter_mut()
+                .find(|old| old.turn == turn && old.rejection == *r)
+            {
+                if !old.sources.iter().any(|s| s == source) {
+                    old.sources.push(source.into());
+                }
+            } else {
+                records.push(RejectionRecord {
+                    turn,
+                    sources: vec![source.into()],
+                    rejection: r.clone(),
+                    original: original.clone(),
+                });
+            }
         }
     }
-    Ok(())
 }
 
 impl crate::domain::drama::events::CreativeState {
@@ -160,7 +195,7 @@ impl crate::domain::drama::events::CreativeState {
 }
 
 /// Remove only creative instructions. Events, established setup details and evidence survive.
-pub fn apply(state: &mut InterventionState, records: &[RejectionRecord]) {
+pub fn apply(state: &mut DramaState, records: &[RejectionRecord]) {
     state.reject_proposals(records);
 }
 

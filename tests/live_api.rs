@@ -4,19 +4,25 @@ use nekos::repository::Repository;
 use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
-    components::review::client::{CorrectorClient, GeminiWriterClient, OpenAiCorrectorClient},
-    prompt_config::PromptConfig,
+    components::review::client::{CorrectorClient, ReviewAdapter},
+    prompt_config::BehaviorConfig,
     storage::Storage,
 };
 
-fn live_corrector(_prompts: &PromptConfig) -> OpenAiCorrectorClient {
-    OpenAiCorrectorClient::new(
+fn live_corrector(_prompts: &BehaviorConfig) -> ReviewAdapter {
+    nekos::inference::backends::http::OpenAiClient::new(
         required("OPENAI_API_KEY"),
         &env::var("NEKOS_OPENAI_API_BASE").unwrap_or_else(|_| "https://api.openai.com/v1".into()),
         required("NEKOS_CORRECTOR_MODEL"),
         3,
         env::var("NEKOS_CORRECTOR_REASONING_EFFORT").unwrap_or_else(|_| "medium".into()),
     )
+    .map(|backend| {
+        nekos::components::review::client::ReviewAdapter::new(
+            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
+            nekos::components::review::client::AuditFormat::Outcome,
+        )
+    })
     .unwrap()
 }
 
@@ -28,7 +34,7 @@ fn required(name: &str) -> String {
 #[ignore = "uses paid Gemini and OpenAI APIs"]
 async fn live_corrector_writer_turn() {
     dotenvy::dotenv().ok();
-    let mut prompts = PromptConfig::load(Path::new(
+    let mut prompts = BehaviorConfig::load(Path::new(
         &env::var("NEKOS_PROMPT_CONFIG").unwrap_or_else(|_| "prompts.toml".into()),
     ))
     .unwrap();
@@ -40,7 +46,7 @@ async fn live_corrector_writer_turn() {
         .transpose()
         .unwrap();
     let writer_model = required("NEKOS_WRITER_MODEL");
-    let writer = GeminiWriterClient::new_with_network(
+    let writer = nekos::inference::backends::http::GeminiClient::new_with_network(
         required("GEMINI_API_KEY"),
         &env::var("NEKOS_GEMINI_API_BASE")
             .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into()),
@@ -49,6 +55,11 @@ async fn live_corrector_writer_turn() {
         env::var("NEKOS_GEMINI_PROXY").ok().as_deref(),
         bind_address,
     )
+    .map(|backend| {
+        nekos::components::review::client::WriterAdapter::new(
+            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
+        )
+    })
     .unwrap();
     let corrector = live_corrector(&prompts);
     let directory = tempfile::tempdir().unwrap();
@@ -96,7 +107,7 @@ async fn live_corrector_writer_turn() {
         for stage in storage.stages(&attempt.id).await.unwrap() {
             println!(
                 "stage={} provider={} model={} usage={:?}\n{}",
-                stage.stage, stage.provider, stage.model, stage.usage, stage.output
+                stage.stage, stage.backend, stage.model, stage.usage, stage.output
             );
         }
     }
@@ -106,7 +117,7 @@ async fn live_corrector_writer_turn() {
 #[ignore = "uses paid OpenAI API"]
 async fn live_corrector_reuses_cache_between_audit_and_verification() {
     dotenvy::dotenv().ok();
-    let prompts = PromptConfig::load(Path::new(
+    let prompts = BehaviorConfig::load(Path::new(
         &env::var("NEKOS_PROMPT_CONFIG").unwrap_or_else(|_| "prompts.toml".into()),
     ))
     .unwrap();

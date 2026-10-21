@@ -45,7 +45,6 @@ pub struct ClaudeTransport {
     model: String,
     effort: String,
     root: PathBuf,
-    structured_cwd: PathBuf,
     workers: crate::inference::backends::cli::Workers<Worker>,
     rotation_input_limit: u64,
     authenticated: std::sync::Arc<tokio::sync::OnceCell<()>>,
@@ -64,6 +63,7 @@ struct Worker {
     last_input_tokens: u64,
     resolved_model: Option<String>,
     system_file: PathBuf,
+    directory: std::sync::Arc<crate::inference::backends::cli::WorkingDirectory>,
 }
 
 impl crate::inference::backends::cli::ConversationWorker for Worker {
@@ -88,7 +88,10 @@ fn validate_schema(value: &Value, schema: &Value) -> Result<()> {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.diagnostics.abort();
-        let _ = std::fs::remove_file(&self.system_file);
+        crate::inference::backends::cli::remove_file(
+            self.system_file.clone(),
+            self.directory.clone(),
+        );
     }
 }
 
@@ -172,7 +175,6 @@ impl ClaudeTransport {
         }
         let root = std::env::temp_dir().join("nekos-claude-code");
         Ok(Self {
-            structured_cwd: root.join(uuid::Uuid::now_v7().to_string()),
             root,
             binary,
             model,
@@ -205,36 +207,22 @@ impl ClaudeTransport {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn generate<T: DeserializeOwned, H: crate::inference::sessions::ConversationHooks>(
         &self,
-        cwd: &Path,
-        instructions: &str,
-        input: &str,
-        schema: Value,
-        conversation: Option<&str>,
-        hooks: Option<&H>,
-        effort: &str,
-        reference_history: Option<&[ModelContent]>,
+        request: GenerationRequest<'_, H>,
     ) -> Result<Generated<T>> {
+        let GenerationRequest {
+            cwd,
+            instructions,
+            input,
+            schema,
+            conversation,
+            hooks,
+            effort,
+            reference_history,
+        } = request;
         self.authenticate().await?;
-        let slot = {
-            let mut workers = self.workers.lock().await;
-            // Evict only idle slots; active callers hold an extra Arc.
-            while workers.len() >= 32 && !workers.contains_key(cwd) {
-                let idle = workers
-                    .iter()
-                    .find(|(_, slot)| std::sync::Arc::strong_count(slot) == 1)
-                    .map(|(key, _)| key.clone());
-                if let Some(key) = idle {
-                    workers.remove(&key);
-                } else {
-                    break;
-                }
-            }
-            workers
-                .entry(cwd.to_path_buf())
-                .or_insert_with(|| std::sync::Arc::new(Mutex::new(None)))
-                .clone()
-        };
+        let slot = crate::inference::backends::cli::worker_slot(&self.workers, cwd).await;
         let mut slot = slot.lock().await;
+        let directory = crate::inference::backends::cli::WorkingDirectory::acquire(cwd).await;
         let signature = crate::inference::types::configuration_fingerprint(&json!([
             instructions,
             schema,
@@ -274,215 +262,27 @@ impl ClaudeTransport {
         let mut worker = if let Some(worker) = cached {
             worker
         } else {
-            std::fs::create_dir_all(cwd)?;
-            let system_file = cwd.join(format!("system-{}.txt", uuid::Uuid::now_v7()));
-            std::fs::write(&system_file, format!("{instructions}\n\n{OUTPUT_PROTOCOL}"))?;
-            let id = conversation.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
-            let mut command = subscription_command(&self.binary);
-            command
-                .current_dir(cwd)
-                .args([
-                    "-p",
-                    "--safe-mode",
-                    "--setting-sources",
-                    "",
-                    "--tools",
-                    "",
-                    "--strict-mcp-config",
-                    "--mcp-config",
-                    "{\"mcpServers\":{}}",
-                    "--no-chrome",
-                    "--disable-slash-commands",
-                    "--permission-mode",
-                    "dontAsk",
-                    "--input-format",
-                    "stream-json",
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                    "--model",
-                    &self.model,
-                    "--effort",
-                    effort,
-                    "--system-prompt-file",
-                ])
-                .arg(&system_file)
-                .arg("--json-schema")
-                .arg(serde_json::to_string(&schema)?);
-            if conversation.is_some() {
-                command.args(["--resume", &id]);
-            } else {
-                command.args(["--session-id", &id]);
-            }
-            let child = command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn();
-            let mut child = match child {
-                Ok(child) => child,
-                Err(error) => {
-                    let _ = std::fs::remove_file(&system_file);
-                    return Err(error.into());
-                }
-            };
-            let stdin = child
-                .stdin
-                .take()
-                .ok_or_else(|| Error::ClaudeCode("stdin unavailable".into()))?;
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| Error::ClaudeCode("stdout unavailable".into()))?;
-            let stderr = child
-                .stderr
-                .take()
-                .ok_or_else(|| Error::ClaudeCode("stderr unavailable".into()))?;
-            let diagnostic_tail = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-            let tail = diagnostic_tail.clone();
-            let diagnostics = tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let mut tail = tail.lock().unwrap();
-                    tail.push_str(&line);
-                    tail.push('\n');
-                    if tail.len() > 8192 {
-                        let mut start = tail.len() - 8192;
-                        while !tail.is_char_boundary(start) {
-                            start += 1;
-                        }
-                        tail.drain(..start);
-                    }
-                }
-            });
-            Worker {
-                child,
-                stdin,
-                lines: BufReader::new(stdout).lines(),
-                conversation_id: id,
+            self.spawn_worker(WorkerPreparation {
+                cwd,
+                instructions,
+                schema: &schema,
+                conversation,
+                effort,
                 signature,
-                diagnostics,
-                diagnostic_tail,
-                reference_history: None,
-                last_input_tokens: 0,
-                resolved_model: None,
-                system_file,
-            }
+                directory,
+            })
+            .await?
         };
         let id = worker.conversation_id.clone();
-        let mut initialized = false;
-        let read = async {
-            // Reserve/persist identity and in_flight before writing any input.
-            if let Some(hooks) = hooks {
-                hooks.initialized(&id).await?;
-            }
-            send_input(&mut worker.stdin, &sent_input).await?;
-            while let Some(line) = worker.lines.next_line().await? {
-                let event: Value = serde_json::from_str(&line)
-                    .map_err(|e| Error::ClaudeCode(format!("malformed NDJSON: {e}")))?;
-                if event
-                    .get("session_id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| s != id)
-                {
-                    return Err(Error::ClaudeCode("event session mismatch".into()));
-                }
-                match event["type"].as_str() {
-                    Some("system") if event["subtype"] == "init" => {
-                        if initialized || event["session_id"] != id {
-                            return Err(Error::ClaudeCode("invalid or duplicate init".into()));
-                        }
-                        let tools = event["tools"]
-                            .as_array()
-                            .ok_or_else(|| Error::ClaudeCode("init omitted tool list".into()))?;
-                        if tools.iter().any(|tool| tool != "StructuredOutput") {
-                            return Err(Error::ClaudeCode(
-                                "CLI enabled unexpected business tools".into(),
-                            ));
-                        }
-                        let actual = event["model"]
-                            .as_str()
-                            .ok_or_else(|| Error::ClaudeCode("init omitted model".into()))?;
-                        if (self.model.starts_with("claude-") && actual != self.model)
-                            || worker
-                                .resolved_model
-                                .as_deref()
-                                .is_some_and(|m| m != actual)
-                        {
-                            return Err(Error::ClaudeCode(
-                                "CLI changed the requested model".into(),
-                            ));
-                        }
-                        worker.resolved_model = Some(actual.into());
-                        initialized = true;
-                    }
-                    Some("assistant") => {
-                        if let Some(blocks) =
-                            event.pointer("/message/content").and_then(Value::as_array)
-                        {
-                            for block in blocks {
-                                if block["type"] == "tool_use"
-                                    && block["name"] != "StructuredOutput"
-                                {
-                                    return Err(Error::ClaudeCode(
-                                        "unexpected tool invocation".into(),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    Some("result") => {
-                        if event["subtype"] != "success" || event["is_error"] != false {
-                            let detail =
-                                event.get("errors").unwrap_or(&event["result"]).to_string();
-                            if !initialized
-                                && conversation.is_some_and(|id| missing_conversation(&detail, id))
-                            {
-                                return Err(Error::ClaudeConversationMissing(detail));
-                            }
-                            return Err(Error::ClaudeCode(format!(
-                                "result {}: {detail}",
-                                event["subtype"]
-                            )));
-                        }
-                        if !initialized || event["session_id"] != id {
-                            return Err(Error::ClaudeCode("result without matching init".into()));
-                        }
-                        let value = event
-                            .get("structured_output")
-                            .filter(|v| !v.is_null())
-                            .ok_or_else(|| {
-                                Error::InvalidModelOutput(
-                                    "Claude Code returned no structured_output".into(),
-                                )
-                            })?;
-                        validate_schema(value, &schema)?;
-                        let usage = event.get("usage").map_or_else(
-                            || {
-                                tracing::warn!("Claude result omitted per-request usage");
-                                Usage::ZERO
-                            },
-                            parse_usage,
-                        );
-                        // modelUsage is cumulative across turns/resume: never charge it.
-                        let physical_usage = event
-                            .pointer("/usage/iterations")
-                            .and_then(Value::as_array)
-                            .and_then(|v| v.last())
-                            .map_or_else(|| usage.clone(), parse_usage);
-                        worker.last_input_tokens = physical_usage.input_tokens;
-                        return Ok((
-                            serde_json::from_value::<T>(value.clone())?,
-                            usage,
-                            value.clone(),
-                            physical_usage,
-                        ));
-                    }
-                    _ => {} // Notification/stream events are never business output.
-                }
-            }
-            Err(Error::ClaudeCode("CLI stdout closed without result".into()))
-        };
+        let mut state = CollectionState { initialized: false };
+        let read = self.collect_events::<T, H>(EventCollection {
+            worker: &mut worker,
+            state: &mut state,
+            sent_input: &sent_input,
+            schema: &schema,
+            conversation,
+            hooks,
+        });
         let mut outcome = tokio::time::timeout(TURN_TIMEOUT, read)
             .await
             .unwrap_or_else(|_| {
@@ -497,7 +297,9 @@ impl ClaudeTransport {
             }
             let _ = tokio::time::timeout(CLEANUP_TIMEOUT, &mut worker.diagnostics).await;
             let detail = worker.diagnostic_tail.lock().unwrap().clone();
-            if !initialized && conversation.is_some_and(|id| missing_conversation(&detail, id)) {
+            if !state.initialized
+                && conversation.is_some_and(|id| missing_conversation(&detail, id))
+            {
                 return Err(Error::ClaudeConversationMissing(detail));
             }
             if let Err(error) = &outcome {
@@ -519,19 +321,7 @@ impl ClaudeTransport {
             elapsed_ms = started.elapsed().as_millis(), "Claude structured result received");
         *slot = Some(worker);
         // Concurrent activity may temporarily grow the pool beyond its idle cap.
-        let mut workers = self.workers.lock().await;
-        while workers.len() > 32 {
-            let idle = workers
-                .iter()
-                .find(|(_, slot)| std::sync::Arc::strong_count(slot) == 1)
-                .map(|(key, _)| key.clone());
-            if let Some(key) = idle {
-                workers.remove(&key);
-            } else {
-                break;
-            }
-        }
-        drop(workers);
+        crate::inference::backends::cli::trim_idle_workers(&self.workers).await;
         Ok(Generated {
             output: ModelOutput {
                 value,
@@ -560,14 +350,6 @@ impl ClaudeTransport {
         request: &StructuredRequest,
     ) -> Result<ModelOutput<Value>> {
         crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), request).await
-    }
-}
-
-impl Drop for ClaudeTransport {
-    fn drop(&mut self) {
-        if std::sync::Arc::strong_count(&self.workers) == 1 {
-            let _ = std::fs::remove_dir_all(&self.structured_cwd);
-        }
     }
 }
 
@@ -632,7 +414,7 @@ impl crate::inference::Backend for ClaudeTransport {
     }
     fn generate<'a>(
         &'a self,
-        request: &'a StructuredRequest,
+        request: &'a crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
         context: &'a crate::inference::LogicalContext,
         handle: Option<&'a str>,
         events: &'a dyn crate::inference::SessionEvents,
@@ -679,16 +461,16 @@ impl crate::inference::Backend for ClaudeTransport {
             let bridge = crate::inference::backends::cli::EventBridge(events);
             let result = tokio::time::timeout(
                 CALL_TIMEOUT,
-                self.generate::<Value, _>(
-                    &cwd,
-                    &instructions,
-                    &wire_input,
+                self.generate::<Value, _>(GenerationRequest {
+                    cwd: &cwd,
+                    instructions: &instructions,
+                    input: &wire_input,
                     schema,
-                    handle,
-                    Some(&bridge),
+                    conversation: handle,
+                    hooks: Some(&bridge),
                     effort,
-                    history,
-                ),
+                    reference_history: history,
+                }),
             )
             .await
             .map_err(|_| Error::RequestTimeout("native inference timed out".into()))??;
@@ -722,6 +504,287 @@ fn missing_conversation(message: &str, handle: &str) -> bool {
 async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
     let message = json!({"type":"user","message":{"role":"user","content":input}});
     crate::inference::backends::cli::send_input(stdin, message).await
+}
+
+struct GenerationRequest<'a, H> {
+    cwd: &'a Path,
+    instructions: &'a str,
+    input: &'a str,
+    schema: Value,
+    conversation: Option<&'a str>,
+    hooks: Option<&'a H>,
+    effort: &'a str,
+    reference_history: Option<&'a [ModelContent]>,
+}
+struct WorkerPreparation<'a> {
+    cwd: &'a Path,
+    instructions: &'a str,
+    schema: &'a Value,
+    conversation: Option<&'a str>,
+    effort: &'a str,
+    signature: String,
+    directory: std::sync::Arc<crate::inference::backends::cli::WorkingDirectory>,
+}
+impl ClaudeTransport {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one worker owns process pipes, diagnostics and temporary system-file cleanup"
+    )]
+    async fn spawn_worker(&self, preparation: WorkerPreparation<'_>) -> Result<Worker> {
+        let WorkerPreparation {
+            cwd,
+            instructions,
+            schema,
+            conversation,
+            effort,
+            signature,
+            directory,
+        } = preparation;
+
+        let system = format!("{instructions}\n\n{OUTPUT_PROTOCOL}");
+        let system_file =
+            crate::inference::backends::cli::prepare_files(directory.clone(), move |cwd| {
+                std::fs::create_dir_all(cwd)?;
+                let path = cwd.join(format!("system-{}.txt", uuid::Uuid::now_v7()));
+                std::fs::write(&path, system)?;
+                Ok(path)
+            })
+            .await?;
+        let id = conversation.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
+        let mut command = subscription_command(&self.binary);
+        command
+            .current_dir(cwd)
+            .args([
+                "-p",
+                "--safe-mode",
+                "--setting-sources",
+                "",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--mcp-config",
+                "{\"mcpServers\":{}}",
+                "--no-chrome",
+                "--disable-slash-commands",
+                "--permission-mode",
+                "dontAsk",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--model",
+                &self.model,
+                "--effort",
+                effort,
+                "--system-prompt-file",
+            ])
+            .arg(&system_file)
+            .arg("--json-schema")
+            .arg(serde_json::to_string(&schema)?);
+        if conversation.is_some() {
+            command.args(["--resume", &id]);
+        } else {
+            command.args(["--session-id", &id]);
+        }
+        let child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match child {
+            Ok(child) => child,
+            Err(error) => {
+                crate::inference::backends::cli::remove_file(
+                    system_file.clone(),
+                    directory.clone(),
+                );
+                return Err(error.into());
+            }
+        };
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::ClaudeCode("stdin unavailable".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error::ClaudeCode("stdout unavailable".into()))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| Error::ClaudeCode("stderr unavailable".into()))?;
+        let diagnostic_tail = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let tail = diagnostic_tail.clone();
+        let diagnostics = tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let mut tail = tail.lock().unwrap();
+                tail.push_str(&line);
+                tail.push('\n');
+                if tail.len() > 8192 {
+                    let mut start = tail.len() - 8192;
+                    while !tail.is_char_boundary(start) {
+                        start += 1;
+                    }
+                    tail.drain(..start);
+                }
+            }
+        });
+        Ok(Worker {
+            directory,
+            child,
+            stdin,
+            lines: BufReader::new(stdout).lines(),
+            conversation_id: id,
+            signature,
+            diagnostics,
+            diagnostic_tail,
+            reference_history: None,
+            last_input_tokens: 0,
+            resolved_model: None,
+            system_file,
+        })
+    }
+}
+
+struct CollectionState {
+    initialized: bool,
+}
+struct EventCollection<'a, H> {
+    worker: &'a mut Worker,
+    state: &'a mut CollectionState,
+    sent_input: &'a str,
+    schema: &'a Value,
+    conversation: Option<&'a str>,
+    hooks: Option<&'a H>,
+}
+impl ClaudeTransport {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep the provider-specific NDJSON state machine and its terminal acceptance checks together"
+    )]
+    async fn collect_events<
+        T: DeserializeOwned,
+        H: crate::inference::sessions::ConversationHooks,
+    >(
+        &self,
+        collection: EventCollection<'_, H>,
+    ) -> Result<(T, Usage, Value, Usage)> {
+        let EventCollection {
+            worker,
+            state,
+            sent_input,
+            schema,
+            conversation,
+            hooks,
+        } = collection;
+        let id = worker.conversation_id.clone();
+
+        // Reserve/persist identity and in_flight before writing any input.
+        if let Some(hooks) = hooks {
+            hooks.initialized(&id).await?;
+        }
+        send_input(&mut worker.stdin, sent_input).await?;
+        while let Some(line) = worker.lines.next_line().await? {
+            let event: Value = serde_json::from_str(&line)
+                .map_err(|e| Error::ClaudeCode(format!("malformed NDJSON: {e}")))?;
+            if event
+                .get("session_id")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s != id)
+            {
+                return Err(Error::ClaudeCode("event session mismatch".into()));
+            }
+            match event["type"].as_str() {
+                Some("system") if event["subtype"] == "init" => {
+                    if state.initialized || event["session_id"] != id {
+                        return Err(Error::ClaudeCode("invalid or duplicate init".into()));
+                    }
+                    let tools = event["tools"]
+                        .as_array()
+                        .ok_or_else(|| Error::ClaudeCode("init omitted tool list".into()))?;
+                    if tools.iter().any(|tool| tool != "StructuredOutput") {
+                        return Err(Error::ClaudeCode(
+                            "CLI enabled unexpected business tools".into(),
+                        ));
+                    }
+                    let actual = event["model"]
+                        .as_str()
+                        .ok_or_else(|| Error::ClaudeCode("init omitted model".into()))?;
+                    if (self.model.starts_with("claude-") && actual != self.model)
+                        || worker
+                            .resolved_model
+                            .as_deref()
+                            .is_some_and(|m| m != actual)
+                    {
+                        return Err(Error::ClaudeCode("CLI changed the requested model".into()));
+                    }
+                    worker.resolved_model = Some(actual.into());
+                    state.initialized = true;
+                }
+                Some("assistant") => {
+                    if let Some(blocks) =
+                        event.pointer("/message/content").and_then(Value::as_array)
+                    {
+                        for block in blocks {
+                            if block["type"] == "tool_use" && block["name"] != "StructuredOutput" {
+                                return Err(Error::ClaudeCode("unexpected tool invocation".into()));
+                            }
+                        }
+                    }
+                }
+                Some("result") => {
+                    if event["subtype"] != "success" || event["is_error"] != false {
+                        let detail = event.get("errors").unwrap_or(&event["result"]).to_string();
+                        if !state.initialized
+                            && conversation.is_some_and(|id| missing_conversation(&detail, id))
+                        {
+                            return Err(Error::ClaudeConversationMissing(detail));
+                        }
+                        return Err(Error::ClaudeCode(format!(
+                            "result {}: {detail}",
+                            event["subtype"]
+                        )));
+                    }
+                    if !state.initialized || event["session_id"] != id {
+                        return Err(Error::ClaudeCode("result without matching init".into()));
+                    }
+                    let value = event
+                        .get("structured_output")
+                        .filter(|v| !v.is_null())
+                        .ok_or_else(|| {
+                            Error::InvalidModelOutput(
+                                "Claude Code returned no structured_output".into(),
+                            )
+                        })?;
+                    validate_schema(value, schema)?;
+                    let usage = event.get("usage").map_or_else(
+                        || {
+                            tracing::warn!("Claude result omitted per-request usage");
+                            Usage::ZERO
+                        },
+                        parse_usage,
+                    );
+                    // modelUsage is cumulative across turns/resume: never charge it.
+                    let physical_usage = event
+                        .pointer("/usage/iterations")
+                        .and_then(Value::as_array)
+                        .and_then(|v| v.last())
+                        .map_or_else(|| usage.clone(), parse_usage);
+                    worker.last_input_tokens = physical_usage.input_tokens;
+                    return Ok((
+                        serde_json::from_value::<T>(value.clone())?,
+                        usage,
+                        value.clone(),
+                        physical_usage,
+                    ));
+                }
+                _ => {} // Notification/stream events are never business output.
+            }
+        }
+        Err(Error::ClaudeCode("CLI stdout closed without result".into()))
+    }
 }
 
 #[cfg(test)]

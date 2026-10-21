@@ -9,3 +9,6 @@ mod lifecycle;
 mod recognition;
 #[path = "background_planner/support.rs"]
 mod support;
+
+#[path = "support/typestate.rs"]
+mod typestate;

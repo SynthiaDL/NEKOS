@@ -1,4 +1,5 @@
 //! Explicit remote caches are delivery optimizations over an already selected logical history.
+pub use crate::contracts::backend::PrefixCache;
 use crate::inference::{Error, Result};
 use crate::{
     inference::{
@@ -7,17 +8,8 @@ use crate::{
     },
     storage::Storage,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PrefixCache {
-    pub name: String,
-    pub expires_at: String,
-    pub cached_tokens: u64,
-    pub message_count: usize,
-    pub digest: String,
-}
 pub(crate) async fn prepare(
     store: Option<&Storage>,
     backend: &dyn Backend,
@@ -59,7 +51,7 @@ pub(crate) async fn prepare(
                             store.save_backend_prefix_cache(&key, &saved).await?;
                         }
                         Err(e) => {
-                            tracing::warn!(%e,"explicit cache renewal unavailable; retaining unexpired prefix")
+                            tracing::warn!(%e,"explicit cache renewal unavailable; retaining unexpired prefix");
                         }
                     }
                 }

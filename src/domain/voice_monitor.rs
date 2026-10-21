@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::domain::turns::ContextDraft;
+use crate::domain::turns::CommittedContext;
 
 pub const INPUT_MARKER: &str = "\n\nRuntime 声线识别数据：\n";
 
@@ -13,28 +13,29 @@ pub const INPUT_MARKER: &str = "\n\nRuntime 声线识别数据：\n";
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub enabled: bool,
-    pub window: usize,
+    #[serde(rename = "window")]
+    pub speech_window: usize,
     pub rejection_step: f64,
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
             enabled: true,
-            window: 8,
+            speech_window: 8,
             rejection_step: 0.25,
         }
     }
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
-        if self.window == 0
-            || self.window > 100
+        if self.speech_window == 0
+            || self.speech_window > 100
             || !self.rejection_step.is_finite()
             || self.rejection_step <= 0.0
             || self.rejection_step > 1.0
         {
             return Err(Error::InvalidConfiguration(
-                "voice_monitor requires window 1..100 and rejection_step (0,1]".into(),
+                "voice_monitor requires speech_window 1..100 and rejection_step (0,1]".into(),
             ));
         }
         Ok(())
@@ -115,7 +116,7 @@ fn speech_blocks(narrative: &str) -> Vec<String> {
 }
 
 impl Window {
-    pub fn new(context: &ContextDraft, candidate: &str, config: &Config) -> Option<Self> {
+    pub fn new(context: &CommittedContext, candidate: &str, config: &Config) -> Option<Self> {
         if !config.enabled || context.session.player_character == "香草" {
             return None;
         }
@@ -131,11 +132,11 @@ impl Window {
                     utterance: index + 1,
                     text,
                 });
-                if history.len() == config.window {
+                if history.len() == config.speech_window {
                     break;
                 }
             }
-            if history.len() == config.window {
+            if history.len() == config.speech_window {
                 break;
             }
         }
@@ -241,8 +242,8 @@ mod tests {
         domain::turns::TranscriptTurn,
     };
 
-    fn context(rows: &[&str]) -> ContextDraft {
-        ContextDraft {
+    fn context(rows: &[&str]) -> CommittedContext {
+        CommittedContext {
             session: Session {
                 id: "session".into(),
                 player_character: "嘉祥".into(),
@@ -283,9 +284,9 @@ mod tests {
             },
         }
     }
-    fn assessment(window: &Window, count: usize, candidate: bool) -> Assessment {
+    fn assessment(speech_window: &Window, count: usize, candidate: bool) -> Assessment {
         Assessment {
-            history: window
+            history: speech_window
                 .history
                 .iter()
                 .enumerate()
@@ -295,7 +296,7 @@ mod tests {
                     detection: detection(&s.text, i < count),
                 })
                 .collect(),
-            candidate: detection(&window.candidate, candidate),
+            candidate: detection(&speech_window.candidate, candidate),
         }
     }
     #[test]
@@ -313,12 +314,12 @@ mod tests {
             "香草：第三句。",
         ]);
         let config = Config {
-            window: 3,
+            speech_window: 3,
             ..Config::default()
         };
-        let window = Window::new(&c, "香草：现在。", &config).unwrap();
+        let speech_window = Window::new(&c, "香草：现在。", &config).unwrap();
         assert_eq!(
-            window
+            speech_window
                 .history
                 .iter()
                 .map(|s| (s.turn, s.utterance, s.text.as_str()))
@@ -352,11 +353,13 @@ mod tests {
             "香草：四。",
             "香草：五。",
         ]);
-        let window = Window::new(&c, "香草：机能停止。", &config).unwrap();
+        let speech_window = Window::new(&c, "香草：机能停止。", &config).unwrap();
         for count in 0..=5 {
-            let a = assessment(&window, count, true);
-            let decision = window.decide(a.clone(), &config, "boundary").unwrap();
-            let replay = window.decide(a, &config, "boundary").unwrap();
+            let a = assessment(&speech_window, count, true);
+            let decision = speech_window
+                .decide(a.clone(), &config, "boundary")
+                .unwrap();
+            let replay = speech_window.decide(a, &config, "boundary").unwrap();
             assert_eq!(decision.previous_occurrences, count);
             assert_eq!(
                 decision.probability,
@@ -371,8 +374,8 @@ mod tests {
                 assert!(decision.requires_revision);
             }
         }
-        let natural = window
-            .decide(assessment(&window, 5, false), &config, "boundary")
+        let natural = speech_window
+            .decide(assessment(&speech_window, 5, false), &config, "boundary")
             .unwrap();
         assert!(natural.disallowed);
         assert!(!natural.requires_revision);
@@ -380,25 +383,25 @@ mod tests {
     #[test]
     fn rejects_incomplete_duplicate_and_fabricated_evidence() {
         let config = Config::default();
-        let window =
+        let speech_window =
             Window::new(&context(&["香草：一。\n香草：二。"]), "香草：三。", &config).unwrap();
-        let valid = assessment(&window, 2, true);
-        assert!(window.decide(valid.clone(), &config, "b").is_ok());
+        let valid = assessment(&speech_window, 2, true);
+        assert!(speech_window.decide(valid.clone(), &config, "b").is_ok());
         let mut missing = valid.clone();
         missing.history.pop();
-        assert!(window.decide(missing, &config, "b").is_err());
+        assert!(speech_window.decide(missing, &config, "b").is_err());
         let mut duplicate = valid.clone();
         duplicate.history[1] = duplicate.history[0].clone();
-        assert!(window.decide(duplicate, &config, "b").is_err());
+        assert!(speech_window.decide(duplicate, &config, "b").is_err());
         let mut fabricated = valid.clone();
         fabricated.candidate.evidence = "旁白的分析".into();
-        assert!(window.decide(fabricated, &config, "b").is_err());
+        assert!(speech_window.decide(fabricated, &config, "b").is_err());
         let mut wrong_turn = valid.clone();
         wrong_turn.history[0].turn = 100;
-        assert!(window.decide(wrong_turn, &config, "b").is_err());
+        assert!(speech_window.decide(wrong_turn, &config, "b").is_err());
         let mut inconsistent = valid;
         inconsistent.candidate.technical = false;
-        assert!(window.decide(inconsistent, &config, "b").is_err());
+        assert!(speech_window.decide(inconsistent, &config, "b").is_err());
     }
     #[test]
     fn reports_entries_omitted_by_turn_sliding_window() {
@@ -415,13 +418,13 @@ mod tests {
             "香草：第八句。",
             "巧克力：再见。",
         ]);
-        let window = Window::new(&c, "香草：现在。", &config).unwrap();
-        let complete = assessment(&window, 0, false);
-        assert!(window.decide(complete.clone(), &config, "b").is_ok());
+        let speech_window = Window::new(&c, "香草：现在。", &config).unwrap();
+        let complete = assessment(&speech_window, 0, false);
+        assert!(speech_window.decide(complete.clone(), &config, "b").is_ok());
         let mut truncated = complete;
-        // A five-turn audit window contains only three of the eight speech blocks.
+        // A five-turn audit speech_window contains only three of the eight speech blocks.
         truncated.history.retain(|row| row.turn >= 6);
-        let error = window.decide(truncated, &config, "b").unwrap_err();
+        let error = speech_window.decide(truncated, &config, "b").unwrap_err();
         assert!(error.to_string().contains("expected 8 entries, received 3"));
         assert!(error.to_string().contains("(1, 1)"));
         assert!(error.to_string().contains("(5, 1)"));
@@ -429,10 +432,10 @@ mod tests {
     #[test]
     fn validates_configuration() {
         assert!(Config::default().validate().is_ok());
-        for window in [0, 101] {
+        for speech_window in [0, 101] {
             assert!(
                 Config {
-                    window,
+                    speech_window,
                     ..Config::default()
                 }
                 .validate()

@@ -38,7 +38,7 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    let config = nekos::prompt_config::PromptConfig::load(&args.config)?
+    let config = nekos::prompt_config::BehaviorConfig::load(&args.config)?
         .drama_designer
         .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?;
     let phase = match args.phase {
@@ -48,7 +48,7 @@ async fn main() -> Result<()> {
     };
     let input: nekos::components::planning::designer::DesignerInput =
         serde_json::from_str(&std::fs::read_to_string(args.input)?)?;
-    input.validate_phase(phase)?;
+    let input = input.check(phase)?;
     let request = nekos::components::planning::designer::designer_request(
         phase,
         &config.event_designer,
@@ -82,8 +82,8 @@ async fn main() -> Result<()> {
             .clone();
         if let Some(backend) = args.backend {
             client_config.backend = match backend {
-                Backend::Antigravity => nekos::config::BackendConfig::Antigravity,
-                Backend::Gemini => nekos::config::BackendConfig::Gemini,
+                Backend::Antigravity => nekos::config::BackendKind::Antigravity,
+                Backend::Gemini => nekos::config::BackendKind::Gemini,
             };
         }
         if let Some(model) = args.model {
@@ -92,21 +92,23 @@ async fn main() -> Result<()> {
         if let Some(effort) = args.effort {
             client_config.reasoning_effort = effort;
         }
-        let client = client_config.build_structured(&runtime.infrastructure, None)?;
+        let client = client_config
+            .clone()
+            .check(&runtime.llm_backends)?
+            .prepare()?
+            .build_structured(None)?;
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(phase.settings(&config.event_designer).timeout_seconds),
             client.complete(&request),
         )
         .await
         .map_err(|_| InferenceError::RequestTimeout("isolated drama probe".into()))??;
-        let result = request.decode::<serde_json::Value>(result)?;
+        let checked = request.check_output(result.value.clone())?;
         artifact["validation"] =
             match nekos::components::planning::designer::validate_designer_output(
-                phase,
                 &input,
                 phase.settings(&config.event_designer).candidate_count,
-                &request,
-                result.value.clone(),
+                checked,
             ) {
                 Ok(report) => serde_json::json!({"passed":true,"report":report}),
                 Err(error) => serde_json::json!({"passed":false,"error":error.to_string()}),

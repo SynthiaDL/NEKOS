@@ -43,6 +43,10 @@ pub(super) fn render(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep exhaustive presentation of the event enum in one dispatcher"
+)]
 fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Result<()> {
     match event {
         Event::SessionCreated {
@@ -71,6 +75,12 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
                 "Use :scene list to inspect available files, or :scene load <path>."
             )?;
         }
+        Event::SceneWarning(warning) => writeln!(
+            err,
+            "scene scan warning: {}: {:#}",
+            warning.path.display(),
+            warning.error
+        )?,
         Event::PlayerRequired => writeln!(
             err,
             "cannot create session: set player_character in the runtime configuration"
@@ -193,7 +203,7 @@ fn print_stage_detail(out: &mut impl Write, stage: &GenerationStage) -> Result<(
         out,
         "\n[{} {}:{} model={}]\ntiming: duration_ms={} requests={} retry_wait_ms={}\nusage: input={} cached={} output={} visible={} reasoning={} total={}",
         stage.stage_index,
-        stage.provider,
+        stage.backend,
         stage.stage,
         stage.model,
         stage.duration_ms,
@@ -290,10 +300,7 @@ pub(super) fn export_markdown(session_id: &str, transcript: &[TranscriptTurn]) -
 fn render_scenes(
     out: &mut impl Write,
     imported: &[nekos::contracts::persistence::Scene],
-    files: &[(
-        std::path::PathBuf,
-        nekos::domain::Result<nekos::domain::scene::SceneFile>,
-    )],
+    files: &[(std::path::PathBuf, nekos::domain::scene::SceneFile)],
 ) -> Result<()> {
     let ids: HashSet<_> = imported.iter().map(|s| s.id.as_str()).collect();
     writeln!(out, "Imported scenes:")?;
@@ -308,21 +315,18 @@ fn render_scenes(
         writeln!(out, "  (none found under scenes/)")?;
     }
     for (path, scene) in files {
-        match scene {
-            Ok(scene) => writeln!(
-                out,
-                "  {}  {}  [{}]  {}",
-                scene.id,
-                scene.title,
-                if ids.contains(scene.id.as_str()) {
-                    "imported"
-                } else {
-                    "available"
-                },
-                path.display()
-            )?,
-            Err(error) => writeln!(out, "  [invalid] {}  {error}", path.display())?,
-        }
+        writeln!(
+            out,
+            "  {}  {}  [{}]  {}",
+            scene.id,
+            scene.title,
+            if ids.contains(scene.id.as_str()) {
+                "imported"
+            } else {
+                "available"
+            },
+            path.display()
+        )?;
     }
 
     Ok(())
@@ -348,7 +352,10 @@ fn render_sessions(
 
     Ok(())
 }
-fn render_state(out: &mut impl Write, context: &nekos::domain::turns::ContextDraft) -> Result<()> {
+fn render_state(
+    out: &mut impl Write,
+    context: &nekos::domain::turns::CommittedContext,
+) -> Result<()> {
     writeln!(
         out,
         "session={} player={} scene={} time={} turns={} last={}",

@@ -1,4 +1,7 @@
-//! Structured world-planning results and their model-facing projections.
+use crate::domain::drama::{AppearanceBatch, InterventionAssessment};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+// Structured world-planning results and their model-facing projections.
 /// Structured planning data, kept separate from prompt formatting throughout review.
 #[derive(Debug, Clone)]
 pub struct WorldInputs {
@@ -61,10 +64,9 @@ impl WorldInputs {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct PlannedWorld {
-    pub(crate) snapshot: Option<crate::domain::world::WorldState>,
-    pub(crate) inputs: Option<WorldInputs>,
+    pub(crate) snapshot: crate::domain::world::WorldState,
+    pub(crate) inputs: WorldInputs,
 }
 
 pub(crate) fn world_authority_input(state: &impl serde::Serialize) -> crate::Result<String> {
@@ -72,4 +74,13 @@ pub(crate) fn world_authority_input(state: &impl serde::Serialize) -> crate::Res
         "\n\n## 世界状态（background 是已结算事实；drama 中方向、opening、proposed 伏笔及未来回收方向不是事实或玩家承诺；仅 actual events/终稿证据已成立。离屏事实不得因此让玩家或角色全知）\n{}",
         serde_json::to_string(state)?
     ))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+/// Merge of independent planning results, accepted atomically.
+pub struct WorldPlanningUpdate {
+    pub background: crate::domain::background::BackgroundUpdate,
+    pub drama: Option<InterventionAssessment>,
+    pub appearances: Vec<AppearanceBatch>,
 }

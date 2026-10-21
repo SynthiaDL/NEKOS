@@ -11,12 +11,12 @@ use nekos::domain::Error as DomainError;
 use nekos::{
     components::review::{
         client::WriterClient,
-        inputs::{writer_context_cache_prefix, writer_revision_input},
+        inputs::{context_cache_prefix, writer_revision_input},
     },
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
         background::BackgroundUpdate,
-        turns::{ContextDraft, TranscriptTurn},
+        turns::{CommittedContext, TranscriptTurn},
         world::WorldState,
     },
     inference::{Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent},
@@ -52,6 +52,10 @@ struct Fixture {
     background: BackgroundUpdate,
 }
 #[tokio::main]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep experiment setup, measurement, and artifact export as one explicit sequence"
+)]
 async fn main() -> nekos::Result<()> {
     let args = Args::parse();
     let dir = args.directory;
@@ -68,9 +72,9 @@ async fn main() -> nekos::Result<()> {
         &prompts.writer
     };
     let writer_config = if is_revision {
-        &runtime.revision
+        &runtime.clients().revision
     } else {
-        &runtime.draft
+        &runtime.clients().draft
     };
     let base_instructions =
         match std::fs::read_to_string(dir.join(format!("variant-{variant}.instructions.txt"))) {
@@ -84,11 +88,7 @@ async fn main() -> nekos::Result<()> {
         None
     } else {
         let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
-        Some(writer_config.build_role(
-            &runtime.infrastructure,
-            &store,
-            nekos::config::ClientPurpose::Writer,
-        )?)
+        Some(writer_config.clone().prepare()?.build_writer(&store)?)
     };
     let history_file = dir.join(format!("variant-{variant}.history.json"));
     let history_file = if history_file.exists() {
@@ -108,8 +108,8 @@ async fn main() -> nekos::Result<()> {
     } else {
         writer_prompt.turn_reminder.clone()
     };
-    let options =
-        writer_prompt.options_enabled || dir.join(format!("variant-{variant}.options")).exists();
+    let options = writer_prompt.suggested_options_enabled
+        || dir.join(format!("variant-{variant}.options")).exists();
     let thinking = writer_prompt.thinking_enabled;
     let mut pending = FuturesUnordered::new();
     for name in &fixtures {
@@ -122,7 +122,7 @@ async fn main() -> nekos::Result<()> {
         } else {
             WorldState::decode(&fixture.world.to_string())?
         };
-        let context = ContextDraft {
+        let context = CommittedContext {
             session: fixture.session,
             transcript: fixture
                 .transcript
@@ -154,7 +154,7 @@ async fn main() -> nekos::Result<()> {
             world.push_str(extra.trim_end());
         }
         let mut writer_prompt = writer_prompt.clone();
-        writer_prompt.options_enabled = options;
+        writer_prompt.suggested_options_enabled = options;
         writer_prompt.turn_reminder.clone_from(&turn_reminder);
         let boundary = format!(
             "{}:{}",
@@ -207,11 +207,9 @@ async fn main() -> nekos::Result<()> {
                 });
                 let mut revision = writer_revision_input(
                     &context,
-                    context.transcript.len(),
                     &fixture.current_input,
                     &draft,
                     revise["repair"].as_str().unwrap(),
-                    options,
                 );
                 revision.push_str(&world);
                 if let Some(reminder) = &turn_reminder {
@@ -257,9 +255,7 @@ async fn main() -> nekos::Result<()> {
                         .map(|t| t.turn.id.clone())
                         .collect(),
                 }),
-                fixed: vec![ModelContent::user_text(writer_context_cache_prefix(
-                    &context,
-                ))],
+                fixed: vec![ModelContent::user_text(context_cache_prefix(&context))],
                 history,
                 input: input.into(),
             };
@@ -279,7 +275,9 @@ async fn main() -> nekos::Result<()> {
             pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
-                    writer.write_context(&instructions, &logical, options, thinking),
+                    writer.write_context(&instructions,
+&logical,
+nekos::components::review::client::WriterOptions { suggested_options_enabled: options, thinking_enabled: thinking }),
                 )
                 .await;
                 let record = match result {

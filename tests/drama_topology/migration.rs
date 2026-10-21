@@ -1,6 +1,6 @@
 use super::support::{advance, fixture};
 use nekos::domain::drama::{
-    InterventionState,
+    DramaState,
     topology::{Estimate, Kind, Span, Structure},
 };
 
@@ -42,7 +42,7 @@ fn two_slot_snapshots_load_into_the_direction_list() {
     let mut legacy = serde_json::to_value(&state).unwrap();
     legacy["main"] = serde_json::to_value(&drawn).unwrap();
     legacy.as_object_mut().unwrap().remove("directions");
-    assert!(serde_json::from_value::<InterventionState>(legacy.clone()).is_err());
+    assert!(serde_json::from_value::<DramaState>(legacy.clone()).is_err());
     let mut world = serde_json::to_value(nekos::domain::world::WorldState::default()).unwrap();
     world["drama"] = legacy;
     let loaded = nekos::domain::world::WorldState::decode(&world.to_string())

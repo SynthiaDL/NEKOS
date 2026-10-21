@@ -6,7 +6,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct SceneFile {
+pub struct SceneData {
     pub version: u32,
     pub id: String,
     pub title: String,
@@ -16,15 +16,57 @@ pub struct SceneFile {
     pub context: String,
 }
 
-impl SceneFile {
+use crate::contracts::state::Unchecked;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneFile<State = SceneChecked> {
+    data: SceneData,
+    state: State,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneChecked;
+impl<State> std::ops::Deref for SceneFile<State> {
+    type Target = SceneData;
+    fn deref(&self) -> &SceneData {
+        &self.data
+    }
+}
+impl<State> Serialize for SceneFile<State> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        self.data.serialize(s)
+    }
+}
+impl<'de> Deserialize<'de> for SceneFile<Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        SceneData::deserialize(d).map(Self::new)
+    }
+}
+impl SceneFile<Unchecked> {
+    pub fn new(data: SceneData) -> Self {
+        Self {
+            data,
+            state: Unchecked,
+        }
+    }
+    pub fn check(self) -> Result<SceneFile<SceneChecked>> {
+        self.data.validate()?;
+        Ok(SceneFile {
+            data: self.data,
+            state: SceneChecked,
+        })
+    }
+}
+impl SceneFile<SceneChecked> {
     pub fn load(path: &Path) -> Result<Self> {
         let source = std::fs::read_to_string(path)?;
-        let scene: Self = toml::from_str(&source)?;
-        scene.validate()?;
-        Ok(scene)
+        let scene: SceneFile<Unchecked> = toml::from_str(&source)?;
+        scene.check()
     }
-
-    pub fn validate(&self) -> Result<()> {
+    pub fn into_data(self) -> SceneData {
+        self.data
+    }
+}
+impl SceneData {
+    fn validate(&self) -> Result<()> {
         if self.version != 1 {
             return Err(Error::InvalidScene(format!(
                 "unsupported version {}; expected 1",
@@ -49,11 +91,12 @@ impl SceneFile {
 
 #[cfg(test)]
 mod tests {
-    use super::SceneFile;
+    use super::{SceneData, SceneFile};
+    use crate::contracts::state::Unchecked;
 
     #[test]
     fn invariant_scene_has_valid_current_time_and_nonempty_context() {
-        let valid = SceneFile {
+        let valid = SceneData {
             version: 1,
             id: "bakery".into(),
             title: "Bakery".into(),
@@ -61,24 +104,24 @@ mod tests {
             current_time: "2026-09-03T12:00:00+09:00".into(),
             context: "### 时间：2026-09-03T12:00:00+09:00\n\n世界：店内很安静。".into(),
         };
-        valid.validate().unwrap();
+        SceneFile::<Unchecked>::new(valid.clone()).check().unwrap();
 
         let mut invalid = valid.clone();
         invalid.current_time = "noon".into();
-        assert!(invalid.validate().is_err());
+        assert!(SceneFile::<Unchecked>::new(invalid).check().is_err());
 
         let mut invalid = valid;
         invalid.context.clear();
-        assert!(invalid.validate().is_err());
+        assert!(SceneFile::<Unchecked>::new(invalid).check().is_err());
     }
 
     #[test]
     fn invariant_bundled_example_scene_has_supported_complete_schema() {
-        let scene: SceneFile = toml::from_str(include_str!(concat!(
+        let scene: SceneFile<Unchecked> = toml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/scenes/eval-small-group-splitting.toml"
         )))
         .unwrap();
-        scene.validate().unwrap();
+        scene.check().unwrap();
     }
 }

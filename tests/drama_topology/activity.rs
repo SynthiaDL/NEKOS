@@ -1,5 +1,7 @@
 use super::support::{chain_from, chain_scenes, scene, structure};
-use nekos::domain::drama::topology::{DurationBasis, Estimate, Kind, Scene, Span, State, Turn};
+use nekos::domain::drama::topology::{
+    ActivityScene, DurationBasis, Estimate, Kind, Span, State, Turn,
+};
 
 #[test]
 fn activity_estimates_are_kept_from_the_start_unless_a_duration_is_stated() {
@@ -98,7 +100,7 @@ fn scenes_continue_by_index_and_restart_when_the_occasion_changes() {
     assert_eq!(state.scene_of("player").unwrap().matter, "tea");
     assert!(state.scene_of("nobody").is_none());
 
-    let refresh = |scenes: Vec<Scene>| {
+    let refresh = |scenes: Vec<ActivityScene>| {
         let mut state = chain_scenes(
             vec![(vec![], vec![scene("breakfast", &["a", "b"], None, meal)])],
             &names,

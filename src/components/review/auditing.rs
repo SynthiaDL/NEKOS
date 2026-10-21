@@ -1,6 +1,7 @@
 //! Specialist input selection, typed evidence and local review rules.
+use super::protocol::{FeedbackChecked, ReviewResult};
 use super::{
-    context::{ReviewTurn, logical_authority},
+    context::ReviewTurn,
     feedback::ReviewFeedback,
     protocol::checked_audit,
     requirements::{Finding, RepairRequirements, merge_findings},
@@ -11,15 +12,12 @@ use crate::{
     Result,
     components::review::{
         client::{AuditTask, CorrectorClient, CorrectorOutput},
-        inputs::{audit_input, corrector_candidate_input, corrector_shared_input},
+        inputs::{corrector_candidate_input, corrector_shared_input},
         types::AuditResult,
     },
     domain::narrative::TurnDraft,
-    inference::{
-        ContextKind, LogicalContext,
-        types::{CallInput, InputPart, ModelContent},
-    },
-    prompt_config::{AuditPrompt, CorrectorPrompt, render_player_character},
+    inference::types::{CallInput, InputPart},
+    prompt_config::{AuditPrompt, ReviewConfig, render_player_character},
 };
 
 pub(crate) enum Evidence {
@@ -32,7 +30,10 @@ pub(crate) struct Assessment {
     pub(crate) evidence: Evidence,
 }
 impl Assessment {
-    pub(crate) fn from_output(prompt: &AuditPrompt, value: &AuditResult) -> Self {
+    pub(crate) fn from_output(
+        prompt: &AuditPrompt,
+        value: &ReviewResult<AuditResult, FeedbackChecked>,
+    ) -> Self {
         let evidence = match prompt.task {
             AuditTask::Continuity => Evidence::Continuity {
                 elapsed_minutes: value.elapsed_minutes,
@@ -58,15 +59,15 @@ impl Assessment {
         }
     }
 }
-pub(crate) struct Auditing<'a, C> {
+pub(crate) struct AuditExecutor<'a, C> {
     pub(crate) client: &'a C,
-    pub(crate) prompt: &'a CorrectorPrompt,
+    pub(crate) prompt: &'a ReviewConfig,
 }
 pub(crate) struct VoiceCheck<'a> {
     pub(crate) window: crate::domain::voice_monitor::Window,
     config: &'a crate::domain::voice_monitor::Config,
 }
-pub(crate) struct Candidate<'a> {
+pub(crate) struct CandidateReviewInputs<'a> {
     pub(crate) voice: Option<VoiceCheck<'a>>,
     pub(crate) speech: Vec<crate::domain::balance::Speech>,
     pub(crate) recognition: crate::domain::balance::Request,
@@ -88,30 +89,26 @@ impl ReviewReport {
         draft
     }
 }
-impl<'a, C: CorrectorClient> Auditing<'a, C> {
+impl<C: CorrectorClient> AuditExecutor<'_, C> {
     pub(crate) async fn continuity(
         &self,
         scope: &ReviewTurn<'_>,
         feedback: &ReviewFeedback<'_>,
         revised: &TurnDraft,
-    ) -> Result<CorrectorOutput<AuditResult>> {
+    ) -> Result<CorrectorOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
         let prompt = &self.prompt.revision_continuity;
         let question =
             render_player_character(&prompt.question, &scope.context.session.player_character);
         let shared = corrector_shared_input(
             scope.context,
-            scope.committed_boundary,
+            scope.committed_history_len,
             scope.input,
             revised,
-        ) + &feedback.authority;
+        ) + &feedback.review_world_input;
         let context = scope.snapshot(
             "revision_continuity",
-            prompt.full_context,
-            prompt.history_window,
-            CallInput::Parts(vec![
-                InputPart::cached(shared),
-                InputPart::text(audit_input()),
-            ]),
+            prompt.history,
+            CallInput::Parts(vec![InputPart::cached(shared)]),
         );
         checked_audit(
             self.client,
@@ -126,24 +123,15 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         )
         .await
     }
-    pub(crate) fn candidate(
-        &self,
-        scope: &ReviewTurn<'_>,
-        feedback: &ReviewFeedback<'_>,
-        draft: &TurnDraft,
-    ) -> Candidate<'a> {
-        Candidate::new(self.prompt, scope, &feedback.authority, draft)
-    }
-
     pub(crate) async fn audit(
         &self,
         scope: &ReviewTurn<'_>,
         feedback: &ReviewFeedback<'_>,
         draft: &TurnDraft,
         prompt: &AuditPrompt,
-        candidate: &Candidate<'_>,
-    ) -> Result<CorrectorOutput<AuditResult>> {
-        let request = candidate.request(scope, &feedback.authority, draft, prompt)?;
+        candidate: &CandidateReviewInputs<'_>,
+    ) -> Result<CorrectorOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
+        let request = candidate.request(scope, &feedback.review_world_input, draft, prompt);
         checked_audit(
             self.client,
             request.task,
@@ -154,10 +142,16 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         )
         .await
     }
+}
+/// Client-free business adjudication.
+pub(crate) struct ReviewAdjudicator<'a> {
+    pub(crate) prompt: &'a ReviewConfig,
+}
+impl ReviewAdjudicator<'_> {
     pub(crate) fn decide(
         &self,
         scope: &ReviewTurn<'_>,
-        candidate: &Candidate<'_>,
+        candidate: &CandidateReviewInputs<'_>,
         audits: &[Assessment],
         history: Option<&super::balance::History>,
         labels: &[crate::domain::balance::Label],
@@ -171,7 +165,7 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
             })?;
             let decision = voice
                 .window
-                .decide(assessment, voice.config, &scope.boundary)?;
+                .decide(assessment, voice.config, &scope.sampling_key)?;
             findings.push(Finding::adjustment(
                 "voice_style_frequency",
                 decision.requires_revision,
@@ -184,12 +178,13 @@ impl<'a, C: CorrectorClient> Auditing<'a, C> {
         } else {
             None
         };
-        let balance = if let (Some(config), Some(history)) = (&self.prompt.balance, history) {
+        let balance = if let (Some(config), Some(history)) = (&self.prompt.balance.policy, history)
+        {
             let decisions = config.suppress(
                 &history.labels(),
                 labels,
                 &candidate.speech,
-                &scope.boundary,
+                &scope.sampling_key,
             );
             let required = decisions.iter().any(|d| d.requires_revision);
             let repair = config.repair(&decisions);
@@ -245,19 +240,20 @@ impl ReviewReport {
     }
 }
 
-impl<'a> Candidate<'a> {
+impl<'a> CandidateReviewInputs<'a> {
     pub(crate) fn new(
-        prompt: &'a CorrectorPrompt,
+        prompt: &'a ReviewConfig,
         scope: &ReviewTurn<'_>,
         authority: &str,
         draft: &TurnDraft,
     ) -> Self {
-        let voice = prompt.voice_monitor.as_ref().and_then(|config| {
+        let voice = prompt.voice.monitoring.as_ref().and_then(|config| {
             crate::domain::voice_monitor::Window::new(scope.context, &draft.narrative, config)
                 .map(|window| VoiceCheck { window, config })
         });
         let speech = prompt
             .balance
+            .policy
             .as_ref()
             .map(|config| {
                 config
@@ -270,7 +266,7 @@ impl<'a> Candidate<'a> {
         };
         let recent_shared =
             corrector_candidate_input(scope.context, scope.input, draft) + authority;
-        Candidate {
+        CandidateReviewInputs {
             voice,
             speech,
             recognition,
@@ -283,49 +279,31 @@ impl<'a> Candidate<'a> {
         authority: &str,
         draft: &TurnDraft,
         prompt: &AuditPrompt,
-    ) -> Result<super::requests::AuditRequest> {
+    ) -> super::requests::AuditRequest {
         let question =
             render_player_character(&prompt.question, &scope.context.session.player_character);
-        let shared = if prompt.full_context {
-            corrector_shared_input(scope.context, scope.committed_boundary, scope.input, draft)
-                + authority
+        let shared = if prompt.history == crate::prompt_config::HistorySelection::Full {
+            corrector_shared_input(
+                scope.context,
+                scope.committed_history_len,
+                scope.input,
+                draft,
+            ) + authority
         } else {
             self.recent_shared.clone()
         };
-        let recent_history = crate::components::review::inputs::recent_transcript_input(
-            scope.context,
-            prompt.history_window,
-        );
-        let history = if prompt.full_context {
-            &scope.corrector_committed_history
-        } else {
-            &recent_history
-        };
-        Ok(super::requests::AuditRequest {
+        super::requests::AuditRequest {
             task: prompt.task,
             instructions: render_player_character(
                 &prompt.instructions,
                 &scope.context.session.player_character,
             ),
             question,
-            context: LogicalContext {
-                input_binding: crate::inference::InputBinding::Whole,
-                authority: Some(logical_authority(
-                    scope.context,
-                    scope.attempt_id,
-                    scope.request_id,
-                    &format!("audit:{}", prompt.name),
-                    prompt.full_context,
-                    prompt.history_window,
-                )),
-                kind: ContextKind::Snapshot,
-                fixed: vec![ModelContent::user_text(&scope.corrector_cache_prefix)],
-                history: vec![ModelContent::user_text(history)],
-                input: CallInput::Parts(vec![
-                    InputPart::cached(&shared),
-                    InputPart::text(audit_input()),
-                ]),
-            },
-        })
+            context: scope.snapshot(
+                &format!("audit:{}", prompt.name),
+                prompt.history,
+                CallInput::Parts(vec![InputPart::cached(&shared)]),
+            ),
+        }
     }
 }

@@ -78,7 +78,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         json!({"status":"completed","output":[{"content":[{"type":"output_text","text":text}]}],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}),
     );
     let client = OpenAiClient::new("fake".into(), &url, "model".into(), 1, "medium".into())?;
-    let output = r.decode::<Value>(client.complete(&r).await?)?;
+    let output = r.decode::<Value, _>(client.complete(&r).await?)?;
     assert_eq!(output.value["greeting"], "hello");
     assert_eq!(
         captured.join().unwrap()["text"]["format"]["schema"]["properties"],
@@ -91,7 +91,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         GeminiClient::new_with_network("fake".into(), &url, "gemini-2.5-flash", 1, None, None)?
             .with_thinking(false);
     assert_eq!(
-        r.decode::<Value>(client.complete(&r).await?)?.value["greeting"],
+        r.decode::<Value, _>(client.complete(&r).await?)?.value["greeting"],
         "hello"
     );
     assert_eq!(
@@ -104,7 +104,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
     let client = OpenAiClient::new("fake".into(), &url, "model".into(), 1, "none".into())?
         .with_openrouter_provider("io-net".into())?;
     assert_eq!(
-        r.decode::<Value>(client.complete(&r).await?)?.value["greeting"],
+        r.decode::<Value, _>(client.complete(&r).await?)?.value["greeting"],
         "hello"
     );
     let captured = captured.join().unwrap();
@@ -135,7 +135,7 @@ async fn independent_call_uses_isolated_process_backend_sessions() -> Result<()>
         &agy as &dyn StructuredClient,
     ] {
         for _ in 0..2 {
-            let output = r.decode::<Value>(client.complete(&r).await?)?;
+            let output = r.decode::<Value, _>(client.complete(&r).await?)?;
             assert_eq!(output.value["greeting"], "hello");
         }
     }
@@ -240,7 +240,7 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
     r.options.max_output_tokens = Some(512);
     r.options.thinking_enabled = Some(false);
     r.developer_instructions = "developer context".into();
-    let output = r.decode::<Value>(client.complete(&r).await?)?;
+    let output = r.decode::<Value, _>(client.complete(&r).await?)?;
     assert_eq!(output.value["answer"], "hello");
     let call = captured.join().unwrap();
     assert_eq!(call["max_tokens"], 512);
@@ -380,26 +380,33 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
 #[tokio::test]
 async fn gemini_writer_adapter_preserves_native_history_and_selects_business_schema() -> Result<()>
 {
-    use nekos::components::review::client::{GeminiWriterClient, WriterClient};
+    use nekos::components::review::client::WriterClient;
     let response = |text: &str| json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"thought":true,"text":"private reasoning"},{"text":text,"thoughtSignature":"opaque-signature"}]}}]});
     let (url, captured) = mock_http_many(vec![
         response(r#"{"narrative":"draft"}"#),
         response(r#"{"narrative":"revision","options":[{"label":"Next","input":"continue"}]}"#),
     ]);
-    let writer = GeminiWriterClient::new_with_network(
+    let writer = nekos::inference::backends::http::GeminiClient::new_with_network(
         "fake".into(),
         &url,
         "gemini-2.5-flash",
         1,
         None,
         None,
-    )?;
+    )
+    .map(|backend| {
+        nekos::components::review::client::WriterAdapter::new(
+            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
+        )
+    })?;
     let first = writer
         .write_context(
             "writer instructions",
             &common::history_context(&[], "input"),
-            false,
-            true,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: true,
+            },
         )
         .await?;
     let history = first.context.unwrap();
@@ -409,8 +416,10 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
         .write_context(
             "writer instructions",
             &common::history_context(&[history], "revision request"),
-            true,
-            false,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: true,
+                thinking_enabled: false,
+            },
         )
         .await?;
     assert_eq!(second.value.narrative, "revision");
@@ -532,14 +541,14 @@ async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_com
     let mut r = request();
     r.input=json!({"scene":"FIXED SCENE","committed_turns":[{"turn":3,"narrative":"SELECTED ONLY"}],"question":"CURRENT INPUT"}).to_string().into();
     r.logical_context = Some(nekos::inference::LogicalContext::json_snapshot(
-        r.input.clone(),
+        &r.input,
         None,
         &["scene"],
         &["committed_turns"],
     )?);
     let output = client.complete(&r).await?;
     assert!(
-        r.decode::<Value>(output).is_err(),
+        r.decode::<Value, _>(output).is_err(),
         "component must still receive malformed-shape JSON to perform its existing repair"
     );
     let body = captured.join().unwrap().to_string();

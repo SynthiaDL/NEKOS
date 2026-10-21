@@ -1,8 +1,6 @@
 use super::support::planner_with_history;
-use nekos::{
-    contracts::persistence::Session,
-    domain::{background::BackgroundOutput, turns::ContextDraft},
-};
+use nekos::components::planning::output::WorldPlanningUpdate;
+use nekos::{contracts::persistence::Session, domain::turns::CommittedContext};
 
 #[test]
 fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
@@ -23,14 +21,14 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
         .collect();
     let mut planner = planner_with_history(true, transcript);
     let config =
-        nekos::prompt_config::PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+        nekos::prompt_config::BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let request = planner
         .background_task(&config.planner.unwrap().instructions)
         .unwrap()
         .request;
     let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
     let characters = input["characters"].as_array().unwrap();
-    let mut result:BackgroundOutput=serde_json::from_value(serde_json::json!({
+    let mut result:WorldPlanningUpdate=serde_json::from_value(serde_json::json!({
         "background":{"target_time":"2026-01-01T00:00:00Z","foreground":characters,"updates":[],"visible":[]},
         "drama":{"metrics":{"actors":characters.iter().map(|a|serde_json::json!({"actor":a,
             "persona_facets":if a=="巧克力" {"mostly_repeating"} else {"mostly_changing"},
@@ -41,7 +39,7 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
             "block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"required_actors":[],"topology_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"structures":[],"scenes":[]})).collect::<Vec<_>>()},
         "appearances":(1..=3).map(|turn|serde_json::json!({"turn":turn,"facets":[]})).collect::<Vec<_>>()
     })).unwrap();
-    let original = planner.state.clone();
+    let original = planner.state().clone();
     result
         .drama
         .as_mut()
@@ -52,8 +50,8 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
         .actors[0]
         .evidence[0]
         .turn = 4;
-    assert!(planner.accept(&result).is_err());
-    assert_eq!(planner.state, original);
+    assert!(crate::typestate::accept_world(&mut planner, result.clone()).is_err());
+    assert_eq!(*planner.state(), original);
     result
         .drama
         .as_mut()
@@ -70,10 +68,10 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
             facet_id: "shared_play".into(),
             evidence: vec![nekos::domain::drama::events::Citation { turn: 4 }],
         });
-    assert!(planner.accept(&result).is_err());
-    assert_eq!(planner.state, original);
+    assert!(crate::typestate::accept_world(&mut planner, result.clone()).is_err());
+    assert_eq!(*planner.state(), original);
     result.drama.as_mut().unwrap().eligibility[0].active_facets[0].evidence[0].turn = 3;
-    planner.accept(&result).unwrap();
+    crate::typestate::accept_world(&mut planner, result.clone()).unwrap();
 }
 
 #[test]
@@ -84,7 +82,7 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
         domain::turns::TranscriptTurn,
         inference::types::{CallOptions, StructuredRequest},
     };
-    let context = ContextDraft {
+    let context = CommittedContext {
         session: Session {
             id: "session".into(),
             player_character: "player".into(),

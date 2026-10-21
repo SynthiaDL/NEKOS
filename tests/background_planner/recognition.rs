@@ -1,8 +1,10 @@
 use super::support::{planner_with_drama, planner_with_history};
+use nekos::components::planning::{Background, Recognition};
 use nekos::{
     components::planning::PlanningTask, domain::background::BackgroundUpdate,
-    prompt_config::PromptConfig,
+    prompt_config::BehaviorConfig,
 };
+use strum::VariantArray;
 
 #[test]
 #[allow(clippy::too_many_lines)] // Shared fixture verifies each task scope and observation boundary.
@@ -26,18 +28,20 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
         })
         .collect();
     let mut planner = planner_with_history(true, transcript);
-    planner.state.drama.as_mut().unwrap().appearances_through = 11;
-    planner.state.observed_through_turn_id = Some("turn-9".into());
-    planner.state.background.foreground = vec!["巧克力".into()];
-    planner.state.background.actors.insert(
-        "枫".into(),
-        nekos::domain::background::BackgroundAction {
-            actor: "枫".into(),
-            location: "后台地点标记".into(),
-            action: "后台动作标记".into(),
-        },
-    );
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    super::support::edit_initial_state(&mut planner, |initial| {
+        initial.drama.as_mut().unwrap().appearances_through_turn = 11;
+        initial.observed_through_turn_id = Some("turn-9".into());
+        initial.background.foreground = vec!["巧克力".into()];
+        initial.background.actors.insert(
+            "枫".into(),
+            nekos::domain::background::BackgroundAction {
+                actor: "枫".into(),
+                location: "后台地点标记".into(),
+                action: "后台动作标记".into(),
+            },
+        );
+    });
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let tasks = planner
         .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
@@ -77,9 +81,16 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
     }
     // Events must not lose an old backlog merely because the metric window or
     // the other recognition boundaries have advanced further.
-    planner.state.observed_through_turn_id = Some("turn-1".into());
-    planner.state.drama.as_mut().unwrap().topology.through = 12;
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    super::support::edit_initial_state(&mut planner, |initial| {
+        initial.observed_through_turn_id = Some("turn-1".into());
+        initial
+            .drama
+            .as_mut()
+            .unwrap()
+            .topology
+            .recognized_through_turn = 12;
+    });
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let tasks = planner
         .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
@@ -95,8 +106,10 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
     .unwrap();
     assert_eq!(events["committed_turns"][0]["turn"], 2);
     assert_eq!(events["committed_turns"].as_array().unwrap().len(), 11);
-    planner.state.observed_through_turn_id = Some("other-branch-turn".into());
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    super::support::edit_initial_state(&mut planner, |initial| {
+        initial.observed_through_turn_id = Some("other-branch-turn".into());
+    });
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     assert!(
         planner
             .recognition_tasks(&config.planner.unwrap().instructions)
@@ -107,7 +120,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
 #[test]
 fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
     let planner = planner_with_drama(true);
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let tasks = planner
         .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
@@ -169,54 +182,54 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
 fn recognition_filters_archives_without_deleting_history_or_designer_context() {
     use nekos::domain::drama::events::{ActualEvent, EventStatus, Hook, HookCandidate, HookStatus};
     let mut planner = planner_with_drama(true);
-    let creative = &mut planner.state.drama.as_mut().unwrap().creative;
-    for (id, status) in [
-        ("active", EventStatus::Active),
-        ("paused", EventStatus::Paused),
-        ("waiting", EventStatus::Waiting),
-        ("completed", EventStatus::Completed),
-        ("interrupted", EventStatus::Interrupted),
-    ] {
-        creative.events.push(ActualEvent {
-            id: id.into(),
-            source_direction: None,
-            actors: vec!["巧克力".into()],
-            cause: "起因".into(),
-            matter: "事项".into(),
-            changes: vec![],
-            unresolved: vec![],
-            player_dependency: None,
-            status,
-            evidence: vec![],
-        });
-    }
-    for (id, status) in [
-        ("proposed", HookStatus::Proposed),
-        ("established", HookStatus::Established),
-        ("ready", HookStatus::Ready),
-        ("recovered", HookStatus::Recovered),
-        ("invalidated", HookStatus::Invalidated),
-    ] {
-        creative.hooks.push(Hook {
-            id: id.into(),
-            event_id: "completed".into(),
-            proposal: HookCandidate {
-                detail: "细节".into(),
-                existing_evidence: None,
-                future_direction: "方向".into(),
-                earliest_time: None,
-                required_conditions: vec!["条件".into()],
-                invalidating_conditions: vec![],
-            },
-            status,
-            evidence: vec![],
-            ready_since: None,
-            created_turn: 1,
-            reason: "状态".into(),
-        });
-    }
-    let before = planner.state.clone();
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    super::support::edit_initial_state(&mut planner, |initial| {
+        let creative = &mut initial.drama.as_mut().unwrap().creative;
+        for &status in EventStatus::VARIANTS {
+            let id = serde_json::to_value(status)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned();
+            creative.events.push(ActualEvent {
+                id,
+                source_direction: None,
+                actors: vec!["巧克力".into()],
+                cause: "起因".into(),
+                matter: "事项".into(),
+                changes: vec![],
+                unresolved: vec![],
+                player_dependency: None,
+                status,
+                evidence: vec![],
+            });
+        }
+        for &status in HookStatus::VARIANTS {
+            let id = serde_json::to_value(status)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned();
+            creative.hooks.push(Hook {
+                id,
+                event_id: "completed".into(),
+                proposal: HookCandidate {
+                    detail: "细节".into(),
+                    existing_evidence: None,
+                    future_direction: "方向".into(),
+                    earliest_time: None,
+                    required_conditions: vec!["条件".into()],
+                    invalidating_conditions: vec![],
+                },
+                status,
+                evidence: vec![],
+                ready_since: None,
+                created_turn: 1,
+                reason: "状态".into(),
+            });
+        }
+    });
+    let before = planner.state().clone();
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let tasks = planner
         .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
@@ -236,10 +249,10 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
     };
     assert_eq!(ids("events"), vec!["active", "paused", "waiting"]);
     assert_eq!(ids("hooks"), vec!["proposed", "established", "ready"]);
-    assert_eq!(planner.state, before);
+    assert_eq!(*planner.state(), before);
     assert_eq!(
         planner
-            .state
+            .state()
             .drama
             .as_ref()
             .unwrap()
@@ -254,7 +267,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
 fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplicate_batches() {
     use nekos::components::planning::{PlanningTask, RecognitionResult};
     use serde_json::json;
-    let config = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
     let characters = config.planner.unwrap().characters;
     let background = BackgroundUpdate {
         target_time: "2026-01-01T00:00:00Z".into(),
@@ -271,25 +284,38 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
         RecognitionResult::decode(PlanningTask::Events, events.clone()).unwrap(),
     ];
     let mut expected = planner_with_drama(true);
-    expected
-        .accept(
-            &serde_json::from_value(json!({"background":background,"appearances":[],"drama":{
-                "metrics":null,"characterizations":[],"eligibility":persona["eligibility"],
-                "topology_turns":[],"required_actors":[],"pending_requests":[],
-                "reviews":[],"facts":events["facts"],"block_new_reason":events["block_new_reason"]
-            }}))
-            .unwrap(),
-        )
-        .unwrap();
+    crate::typestate::accept_world(
+        &mut expected,
+        serde_json::from_value(json!({"background":background,"appearances":[],"drama":{
+            "metrics":null,"characterizations":[],"eligibility":persona["eligibility"],
+            "topology_turns":[],"required_actors":[],"pending_requests":[],
+            "reviews":[],"facts":events["facts"],"block_new_reason":events["block_new_reason"]
+        }}))
+        .unwrap(),
+    )
+    .unwrap();
     let mut actual = planner_with_drama(true);
     let mut reversed = parts.clone();
     reversed.reverse();
+    let checked_background = actual
+        .check_background(Background::new(background.clone()))
+        .unwrap();
+    let checked = reversed
+        .into_iter()
+        .map(|r| {
+            actual
+                .check_recognition(Recognition::new(r), &checked_background)
+                .unwrap()
+        })
+        .collect();
     actual
-        .accept_recognitions(background.clone(), reversed)
+        .prepare_recognitions(checked_background, checked)
+        .unwrap()
+        .apply(&mut actual)
         .unwrap();
     assert_eq!(
-        serde_json::to_value(&actual.state).unwrap(),
-        serde_json::to_value(expected.state).unwrap()
+        serde_json::to_value(actual.state()).unwrap(),
+        serde_json::to_value(expected.state()).unwrap()
     );
     for invalid in [
         vec![parts[0].clone(), parts[1].clone()],
@@ -300,14 +326,175 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
             parts[2].clone(),
         ],
     ] {
-        let mut rejected = planner_with_drama(true);
-        let before = serde_json::to_value(&rejected.state).unwrap();
+        let rejected = planner_with_drama(true);
+        let before = serde_json::to_value(rejected.state()).unwrap();
+        let checked_background = rejected
+            .check_background(Background::new(background.clone()))
+            .unwrap();
+        let checked = invalid
+            .into_iter()
+            .map(|r| {
+                rejected
+                    .check_recognition(Recognition::new(r), &checked_background)
+                    .unwrap()
+            })
+            .collect();
         assert!(
             rejected
-                .accept_recognitions(background.clone(), invalid)
+                .prepare_recognitions(checked_background, checked)
                 .is_err()
         );
-        assert_eq!(serde_json::to_value(rejected.state).unwrap(), before);
+        assert_eq!(serde_json::to_value(rejected.state()).unwrap(), before);
     }
     assert!(RecognitionResult::decode(PlanningTask::Events, persona).is_err());
+}
+
+#[test]
+fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() {
+    use nekos::components::planning::RecognitionResult;
+    let fixture = planner_with_drama(true);
+    let mut config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let characters = config.planner.as_ref().unwrap().characters.clone();
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.characterizations.enabled = false;
+        drama.enabled = true;
+        drama.turn_pressure = f64::MAX;
+    });
+    let mut world = fixture.state().clone();
+    world.drama.as_mut().unwrap().pressure = f64::MAX;
+    // Advancing this boundary would overflow casting pressure. Single-result validation
+    // must still succeed, so cloning and running the complete transition cannot pass.
+    let planner = nekos::components::planning::WorldPlanningSession::new(
+        world,
+        config.drama_designer.unwrap(),
+        fixture.context().clone(),
+        String::new(),
+        "seed".into(),
+    )
+    .unwrap();
+    let background = BackgroundUpdate {
+        target_time: "2026-01-01T00:00:00Z".into(),
+        foreground: characters.clone(),
+        updates: vec![],
+        visible: vec![],
+    };
+    let background = planner
+        .check_background(Background::new(background))
+        .unwrap();
+    let before = planner.state().clone();
+    let persona = RecognitionResult::decode(PlanningTask::Persona, serde_json::json!({
+        "appearances": [], "eligibility": characters.iter().map(|actor| serde_json::json!({"actor":actor,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()
+    })).unwrap();
+    planner
+        .check_recognition(Recognition::new(persona.clone()), &background)
+        .unwrap();
+    assert_eq!(planner.state(), &before);
+    assert!(planner.state().drama.as_ref().unwrap().last_trace.is_none());
+    let invalid = RecognitionResult::decode(PlanningTask::Interaction, serde_json::json!({
+        "topology_turns":[],"required_actors":[{"actor":"嘉祥","reason":"player must not be allocated"}],"pending_requests":[]
+    })).unwrap();
+    assert!(
+        planner
+            .check_recognition(Recognition::new(invalid), &background)
+            .is_err()
+    );
+    assert_eq!(planner.state(), &before);
+    let interaction = RecognitionResult::decode(
+        PlanningTask::Interaction,
+        serde_json::json!({"topology_turns":[],"required_actors":[],"pending_requests":[]}),
+    )
+    .unwrap();
+    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":null})).unwrap();
+    let validated = [&persona, &interaction, &events]
+        .into_iter()
+        .map(|result| {
+            planner
+                .check_recognition(Recognition::new(result.clone()), &background)
+                .unwrap()
+        })
+        .collect();
+    let error = planner
+        .prepare_recognitions(background, validated)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("pressure overflow"));
+    assert_eq!(planner.state(), &before);
+}
+
+#[test]
+fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
+    use nekos::components::planning::RecognitionResult;
+    let planner = planner_with_drama(true);
+    let other = planner_with_drama(true);
+    let background = BackgroundUpdate {
+        target_time: "2026-01-01T00:00:00Z".into(),
+        foreground: BehaviorConfig::load(std::path::Path::new("prompts.toml"))
+            .unwrap()
+            .planner
+            .unwrap()
+            .characters,
+        updates: vec![],
+        visible: vec![],
+    };
+    let first = planner
+        .check_background(Background::new(background.clone()))
+        .unwrap();
+    let second = planner
+        .check_background(Background::new(background))
+        .unwrap();
+    let interaction = || {
+        Recognition::new(
+            RecognitionResult::decode(
+                PlanningTask::Interaction,
+                serde_json::json!({"topology_turns":[],"required_actors":[],"pending_requests":[]}),
+            )
+            .unwrap(),
+        )
+    };
+    let before = planner.state().clone();
+    assert!(other.check_recognition(interaction(), &first).is_err());
+    let checked = planner.check_recognition(interaction(), &first).unwrap();
+    let error = planner
+        .prepare_recognitions(second, vec![checked])
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("different planning boundary or background")
+    );
+    assert_eq!(planner.state(), &before);
+}
+
+#[test]
+fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
+    use nekos::components::planning::{WorldUpdate, output::WorldPlanningUpdate};
+    let mut planner = planner_with_drama(false);
+    let mut other = planner_with_drama(false);
+    let update = || {
+        WorldUpdate::new(WorldPlanningUpdate {
+            background: BackgroundUpdate {
+                target_time: "2026-01-01T00:00:00Z".into(),
+                foreground: BehaviorConfig::load(std::path::Path::new("prompts.toml"))
+                    .unwrap()
+                    .planner
+                    .unwrap()
+                    .characters,
+                updates: vec![],
+                visible: vec![],
+            },
+            drama: None,
+            appearances: vec![],
+        })
+    };
+    let foreign = update().prepare(&planner).unwrap();
+    let other_before = other.state().clone();
+    assert!(foreign.apply(&mut other).is_err());
+    assert_eq!(other.state(), &other_before);
+    let accepted = update().prepare(&planner).unwrap();
+    let stale = update().prepare(&planner).unwrap();
+    accepted.apply(&mut planner).unwrap();
+    let after = planner.state().clone();
+    assert!(stale.apply(&mut planner).is_err());
+    assert_eq!(planner.state(), &after);
 }

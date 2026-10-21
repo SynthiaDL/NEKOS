@@ -5,7 +5,27 @@ use crate::storage::{Error, Result};
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 
 impl Storage {
-    pub async fn prepared_step(
+    pub async fn load_prepared_result(
+        &self,
+        run_key: &str,
+        request: &str,
+    ) -> Result<Option<serde_json::Value>> {
+        self.prepared_result(run_key, request, None).await
+    }
+    /// Insert once and return the winner, including a concurrent executor's result.
+    pub async fn insert_prepared_result_if_absent(
+        &self,
+        run_key: &str,
+        request: &str,
+        candidate: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.prepared_result(run_key, request, Some(candidate))
+            .await?
+            .ok_or_else(|| {
+                Error::PreparationConflict("preparation insert returned no winner".into())
+            })
+    }
+    async fn prepared_result(
         &self,
         run_key: &str,
         request: &str,

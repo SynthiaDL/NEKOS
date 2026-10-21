@@ -1,18 +1,26 @@
 use nekos::inference::Error as InferenceError;
 use nekos::{
-    components::review::client::{AuditTask, ClaudeCodeClient, CorrectorClient},
+    components::review::client::{AuditTask, CorrectorClient, ReviewAdapter},
     repository::Repository,
     storage::Storage,
 };
 use serde_json::Value;
-fn client(storage: &Storage, model: &str) -> ClaudeCodeClient {
-    ClaudeCodeClient::new(
-        storage.clone(),
+fn client(storage: &Storage, model: &str) -> ReviewAdapter {
+    nekos::inference::backends::claude_code::ClaudeTransport::new(
         env!("CARGO_BIN_EXE_fake_claude").into(),
         model.into(),
         "low".into(),
         128_000,
     )
+    .map(|backend| {
+        nekos::components::review::client::ReviewAdapter::new(
+            nekos::inference::InferenceClient::new(
+                std::sync::Arc::new(backend),
+                Some(storage.clone()),
+            ),
+            nekos::components::review::client::AuditFormat::Review,
+        )
+    })
     .unwrap()
 }
 fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
@@ -196,7 +204,7 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
         env!("CARGO_BIN_EXE_fake_claude").into(),
         "fixture".into(),
         "medium".into(),
-        128000,
+        128_000,
     )
     .unwrap();
     let input = format!("CURRENT USER\nEVIDENCE={}", capture.display());

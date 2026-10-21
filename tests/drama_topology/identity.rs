@@ -155,7 +155,7 @@ fn topology_validation_is_atomic_and_retains_eight_turns() {
         .unwrap();
     assert_eq!(state.turns.len(), 8);
     assert_eq!(state.turns[0].turn, 3);
-    assert_eq!(state.through, 10);
+    assert_eq!(state.recognized_through_turn, 10);
     assert!(
         state
             .refresh(

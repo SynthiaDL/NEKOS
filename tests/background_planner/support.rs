@@ -1,26 +1,28 @@
 use nekos::{
-    components::planning::BackgroundPlanner,
+    components::planning::WorldPlanningSession,
     contracts::persistence::Session,
-    domain::{turns::ContextDraft, world::WorldState},
-    prompt_config::PromptConfig,
+    domain::{turns::CommittedContext, world::WorldState},
+    prompt_config::BehaviorConfig,
 };
 
-pub(super) fn planner() -> BackgroundPlanner {
+pub(super) fn planner() -> WorldPlanningSession {
     planner_with_drama(false)
 }
 
-pub(super) fn planner_with_drama(enabled: bool) -> BackgroundPlanner {
+pub(super) fn planner_with_drama(enabled: bool) -> WorldPlanningSession {
     planner_with_history(enabled, vec![])
 }
 
 pub(super) fn planner_with_history(
     enabled: bool,
     transcript: Vec<nekos::domain::turns::TranscriptTurn>,
-) -> BackgroundPlanner {
-    let mut p = PromptConfig::load(std::path::Path::new("prompts.toml")).unwrap();
-    p.drama_designer.as_mut().unwrap().enabled = enabled;
-    p.drama_designer.as_mut().unwrap().characterizations.enabled = false;
-    let context = ContextDraft {
+) -> WorldPlanningSession {
+    let mut p = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    crate::typestate::edit_drama(&mut p, |d| {
+        d.enabled = enabled;
+        d.characterizations.enabled = false;
+    });
+    let context = CommittedContext {
         session: Session {
             id: "session".into(),
             player_character: "嘉祥".into(),
@@ -35,14 +37,33 @@ pub(super) fn planner_with_history(
         character_canon: String::new(),
         transcript,
     };
-    BackgroundPlanner::new(
+    WorldPlanningSession::new(
         WorldState::default(),
-        (p.drama_designer.unwrap())
-            .into_validated(&(p.planner.unwrap().characters))
-            .unwrap(),
+        p.drama_designer.unwrap(),
         context,
         String::new(),
         "seed".into(),
     )
     .unwrap()
+}
+
+pub(super) fn edit_initial_state(
+    planner: &mut WorldPlanningSession,
+    edit: impl FnOnce(&mut WorldState),
+) {
+    let mut state = planner.state().clone();
+    edit(&mut state);
+    let mut prompts = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    crate::typestate::edit_drama(&mut prompts, |config| {
+        config.enabled = state.drama.is_some();
+        config.characterizations.enabled = false;
+    });
+    *planner = WorldPlanningSession::new(
+        state,
+        prompts.drama_designer.unwrap(),
+        planner.context().clone(),
+        String::new(),
+        "seed".into(),
+    )
+    .unwrap();
 }

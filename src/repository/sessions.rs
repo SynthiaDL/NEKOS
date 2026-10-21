@@ -37,7 +37,7 @@ impl super::Repository<'_> {
             .map_err(Into::into)
     }
     pub async fn import_scene(&self, scene: SceneFile) -> Result<Scene> {
-        scene.validate()?;
+        let scene = scene.into_data();
         self.storage
             .import_scene_record(crate::contracts::persistence::SceneRecord {
                 id: scene.id,
@@ -49,7 +49,7 @@ impl super::Repository<'_> {
             .await
             .map_err(Into::into)
     }
-    pub async fn fork_before_with_world(
+    pub async fn fork_before_validating_world(
         &self,
         session_id: &str,
         target_turn_id: &str,

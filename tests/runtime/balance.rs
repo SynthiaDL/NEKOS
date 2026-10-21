@@ -1,5 +1,5 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
-use crate::common::fixture_runtime;
+use crate::common::{fixture_balance_runtime, fixture_runtime};
 use nekos::domain::Error as DomainError;
 use nekos::{
     Result,
@@ -8,7 +8,7 @@ use nekos::{
         types::{AuditResult, VerificationResult},
     },
     inference::LogicalContext,
-    prompt_config::PromptConfig,
+    prompt_config::BehaviorConfig,
     repository::Repository,
 };
 use std::{
@@ -46,47 +46,7 @@ impl CorrectorClient for BalanceCorrector {
             elapsed_minutes: Some(2),
         })))
     }
-    fn recognize_balance(
-        &self,
-        _: &str,
-        _: &str,
-        context: &LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<nekos::domain::balance::Recognition>>> + Send
-    {
-        self.lanes
-            .lock()
-            .unwrap()
-            .push(context.authority.as_ref().unwrap().lane.clone());
-        let input = context.input.text();
-        let data = input
-            .rsplit_once(nekos::domain::balance::INPUT_MARKER)
-            .unwrap()
-            .1;
-        let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
-        std::future::ready(Ok(output(nekos::domain::balance::Recognition {
-            items: items
-                .iter()
-                .map(|i| {
-                    let line = i["line"].as_str().unwrap();
-                    nekos::domain::balance::RecognizedItem {
-                        id: i["id"].as_str().unwrap().into(),
-                        categories: if line.contains("昨天吃了两份蛋糕") {
-                            vec!["vanilla_chocola_expose".into()]
-                        } else if line.contains("快走") {
-                            vec!["dispatch".into()]
-                        } else {
-                            vec![]
-                        },
-                        relations: if line.contains("最可爱") {
-                            vec!["vanilla_chocola_fond".into()]
-                        } else {
-                            vec![]
-                        },
-                    }
-                })
-                .collect(),
-        })))
-    }
+
     fn verify_context(
         &self,
         _: &str,
@@ -96,7 +56,7 @@ impl CorrectorClient for BalanceCorrector {
         self.verifications
             .lock()
             .unwrap()
-            .push(context.input.text());
+            .push(context.input.text().into_owned());
         std::future::ready(Ok(output(VerificationResult {
             proposal_rejections: vec![],
             passed: true,
@@ -113,13 +73,16 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::domain::balance::Config::load(
+    let mut balance = nekos::config::catalogs::load_balance(
         std::path::Path::new("."),
-        &nekos::domain::balance::RawConfig {
+        &nekos::config::catalogs::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             min_window: 1,
             rejection_step: 1.0,
-            ..Default::default()
+            enabled: true,
+            window: 8,
+            total_window: 32,
+            horizon_turns: 12,
         },
     )
     .unwrap()
@@ -129,8 +92,8 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     for category in &mut balance.catalog.categories {
         category.limit = 0;
     }
-    let version = balance.version.clone();
-    config.corrector.balance = Some(balance);
+    let version = balance.recognition_fingerprint.clone();
+    config.corrector.balance.policy = Some(balance);
     let writer = FakeWriter::new(vec![
         Ok(draft(
             1,
@@ -143,9 +106,10 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
             "香草：嗯。\n巧克力：好。\n红豆：*先往门口走去*我去开门。",
         )),
     ]);
-    let writes = writer.writes.clone();
+    let captured_inputs = writer.writes.clone();
     let corrector = BalanceCorrector::default();
-    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
+    let runtime =
+        fixture_balance_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
     for i in 0..3 {
         runtime
             .run_turn(&session.id, "继续", Some(&format!("balance-{i}")))
@@ -169,11 +133,18 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
             .count(),
         0
     );
-    let writes = writes.lock().unwrap().clone();
-    assert_eq!(writes.len(), 4);
-    assert!(writes.iter().all(|w| !w.contains("本轮人物立场签")));
+    let captured_inputs = captured_inputs.lock().unwrap().clone();
+    assert_eq!(captured_inputs.len(), 4);
+    assert!(
+        captured_inputs
+            .iter()
+            .all(|w| !w.contains("本轮人物立场签"))
+    );
     // The revision still carries the targeted repair and the offending line as evidence.
-    assert!(writes[3].contains("balance_frequency") && writes[3].contains("红豆：大家快走。"));
+    assert!(
+        captured_inputs[3].contains("balance_frequency")
+            && captured_inputs[3].contains("红豆：大家快走。")
+    );
     let verifications = corrector.verifications.lock().unwrap().clone();
     assert_eq!(verifications.len(), 1);
     assert!(verifications[0].contains("本轮没有一致性修复要求"));
@@ -198,11 +169,16 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
         .await
         .unwrap();
     let mut config = prompts();
-    config.corrector.balance = nekos::domain::balance::Config::load(
+    config.corrector.balance.policy = nekos::config::catalogs::load_balance(
         std::path::Path::new("."),
-        &nekos::domain::balance::RawConfig {
+        &nekos::config::catalogs::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
-            ..Default::default()
+            enabled: true,
+            window: 8,
+            min_window: 4,
+            total_window: 32,
+            rejection_step: 0.25,
+            horizon_turns: 12,
         },
     )
     .unwrap();
@@ -210,9 +186,10 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
         Ok(draft(1, "香草：巧克力昨天吃了两份蛋糕。\n巧克力：香草！")),
         Ok(draft(1, "香草：主人别逗巧克力了。\n巧克力：就是嘛！")),
     ]);
-    let writes = writer.writes.clone();
+    let captured_inputs = writer.writes.clone();
     let corrector = BalanceCorrector::default();
-    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
+    let runtime =
+        fixture_balance_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
     runtime
         .run_turn(
             &session.id,
@@ -221,19 +198,25 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
         )
         .await
         .unwrap();
-    let writes = writes.lock().unwrap();
-    assert_eq!(writes.len(), 2);
-    assert!(writes.iter().all(|w| !w.contains("本轮人物立场签")));
-    assert!(writes[1].contains("巧克力昨天吃了两份蛋糕"));
-    assert!(writes[1].contains("runtime 本轮限制香草揭巧克力的短"));
-    assert!(
-        !corrector
-            .lanes
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("audit:balance_gate"))
-    );
+    {
+        let captured_inputs = captured_inputs.lock().unwrap();
+        assert_eq!(captured_inputs.len(), 2);
+        assert!(
+            captured_inputs
+                .iter()
+                .all(|w| !w.contains("本轮人物立场签"))
+        );
+        assert!(captured_inputs[1].contains("巧克力昨天吃了两份蛋糕"));
+        assert!(captured_inputs[1].contains("runtime 本轮限制香草揭巧克力的短"));
+        assert!(
+            !corrector
+                .lanes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.starts_with("audit:balance_gate"))
+        );
+    }
     let transcript = Repository::new(&storage)
         .transcript(&session.id)
         .await
@@ -250,43 +233,54 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::domain::balance::Config::load(
+    let mut balance = nekos::config::catalogs::load_balance(
         std::path::Path::new("."),
-        &nekos::domain::balance::RawConfig {
+        &nekos::config::catalogs::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             min_window: 1,
-            ..Default::default()
+            enabled: true,
+            window: 8,
+            total_window: 32,
+            rejection_step: 0.25,
+            horizon_turns: 12,
         },
     )
     .unwrap()
     .unwrap();
     balance.catalog.relations.truncate(1);
-    config.corrector.balance = Some(balance);
+    config.corrector.balance.policy = Some(balance);
     let writer = FakeWriter::new(vec![
         Ok(draft(1, "香草：我想喝茶。\n巧克力：好呀。")),
         Ok(draft(1, "香草：我要冰淇淋。\n巧克力：我也要。")),
         Ok(draft(1, "[香草坐在巧克力身边。]\n巧克力：香草也在这里哦。")),
     ]);
-    let writes = writer.writes.clone();
+    let captured_inputs = writer.writes.clone();
     let corrector = BalanceCorrector::default();
-    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
+    let runtime =
+        fixture_balance_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
     for i in 0..3 {
         runtime
             .run_turn(&session.id, "继续", Some(&format!("no-sign-{i}")))
             .await
             .unwrap();
     }
-    let writes = writes.lock().unwrap();
-    assert_eq!(writes.len(), 3);
-    assert!(writes.iter().all(|w| !w.contains("本轮人物立场签")));
-    assert!(
-        !corrector
-            .lanes
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|l| l.starts_with("audit:balance_gate"))
-    );
+    {
+        let captured_inputs = captured_inputs.lock().unwrap();
+        assert_eq!(captured_inputs.len(), 3);
+        assert!(
+            captured_inputs
+                .iter()
+                .all(|w| !w.contains("本轮人物立场签"))
+        );
+        assert!(
+            !corrector
+                .lanes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.starts_with("audit:balance_gate"))
+        );
+    }
     for attempt in storage.attempts(&session.id).await.unwrap() {
         let stages = storage.stages(&attempt.id).await.unwrap();
         assert!(!stages.iter().any(|s| matches!(
@@ -318,16 +312,7 @@ impl CorrectorClient for FailingBalanceAudits {
         )
         .into()))
     }
-    async fn recognize_balance(
-        &self,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<nekos::domain::balance::Recognition>> {
-        self.0
-            .recognize_balance(instructions, question, context)
-            .await
-    }
+
     async fn verify_context(
         &self,
         instructions: &str,
@@ -338,13 +323,18 @@ impl CorrectorClient for FailingBalanceAudits {
     }
 }
 
-fn balance_diagnostic_prompts() -> PromptConfig {
+fn balance_diagnostic_prompts() -> BehaviorConfig {
     let mut config = prompts();
-    config.corrector.balance = nekos::domain::balance::Config::load(
+    config.corrector.balance.policy = nekos::config::catalogs::load_balance(
         std::path::Path::new("."),
-        &nekos::domain::balance::RawConfig {
+        &nekos::config::catalogs::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
-            ..Default::default()
+            enabled: true,
+            window: 8,
+            min_window: 4,
+            total_window: 32,
+            rejection_step: 0.25,
+            horizon_turns: 12,
         },
     )
     .unwrap();
@@ -368,7 +358,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     .run_turn(&session.id, "hello", Some("seed"))
     .await
     .unwrap();
-    let runtime = fixture_runtime(
+    let runtime = fixture_balance_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
             "draft failed".into(),
@@ -406,7 +396,7 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
-    let runtime = fixture_runtime(
+    let runtime = fixture_balance_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FailingBalanceAudits::default(),
@@ -428,4 +418,78 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     assert!(recognized.usage.input_tokens > 0);
     assert_eq!(attempt.status, "failed");
     assert!(storage.history(&session.id).await.unwrap().is_empty());
+}
+
+impl nekos::components::review::client::BalanceClient for BalanceCorrector {
+    fn model_name(&self) -> &str {
+        CorrectorClient::model_name(self)
+    }
+    fn backend_name(&self) -> &'static str {
+        CorrectorClient::backend_name(self)
+    }
+    fn recognize_balance<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        context: &'a LogicalContext,
+    ) -> nekos::components::review::client::RecognitionFuture<'a, nekos::domain::balance::Recognition>
+    {
+        Box::pin({
+            self.lanes
+                .lock()
+                .unwrap()
+                .push(context.authority.as_ref().unwrap().lane.clone());
+            let input = context.input.text();
+            let data = input
+                .rsplit_once(nekos::domain::balance::INPUT_MARKER)
+                .unwrap()
+                .1;
+            let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
+            std::future::ready(Ok(output(nekos::domain::balance::Recognition {
+                items: items
+                    .iter()
+                    .map(|i| {
+                        let line = i["line"].as_str().unwrap();
+                        nekos::domain::balance::RecognizedItem {
+                            id: i["id"].as_str().unwrap().into(),
+                            categories: if line.contains("昨天吃了两份蛋糕") {
+                                vec!["vanilla_chocola_expose".into()]
+                            } else if line.contains("快走") {
+                                vec!["dispatch".into()]
+                            } else {
+                                vec![]
+                            },
+                            relations: if line.contains("最可爱") {
+                                vec!["vanilla_chocola_fond".into()]
+                            } else {
+                                vec![]
+                            },
+                        }
+                    })
+                    .collect(),
+            })))
+        })
+    }
+}
+
+impl nekos::components::review::client::BalanceClient for FailingBalanceAudits {
+    fn model_name(&self) -> &str {
+        CorrectorClient::model_name(self)
+    }
+    fn backend_name(&self) -> &'static str {
+        CorrectorClient::backend_name(self)
+    }
+    fn recognize_balance<'a>(
+        &'a self,
+        instructions: &'a str,
+        question: &'a str,
+        context: &'a LogicalContext,
+    ) -> nekos::components::review::client::RecognitionFuture<'a, nekos::domain::balance::Recognition>
+    {
+        Box::pin(async move {
+            self.0
+                .recognize_balance(instructions, question, context)
+                .await
+        })
+    }
 }

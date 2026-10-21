@@ -13,50 +13,29 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
-    path::{Path, PathBuf},
 };
 
 pub const INPUT_MARKER: &str = "\n\nRuntime 台词识别数据：\n";
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RawConfig {
-    pub enabled: bool,
-    /// Per-speaker window of recent labeled speech blocks.
-    pub window: usize,
-    /// Below this many blocks of a speaker, her frequency is not judged.
-    pub min_window: usize,
-    /// All-speaker window for categories with a `total_limit`.
-    pub total_window: usize,
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub speaker_speech_window: usize,
+    pub minimum_speech_samples: usize,
+    pub total_speech_window: usize,
     pub rejection_step: f64,
-    /// Committed turns looked back for windows and absences; unlabeled ones are recognized.
     pub horizon_turns: usize,
-    pub catalog_file: PathBuf,
-}
-impl Default for RawConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            window: 8,
-            min_window: 4,
-            total_window: 32,
-            rejection_step: 0.25,
-            horizon_turns: 12,
-            catalog_file: PathBuf::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    pub window: usize,
-    pub min_window: usize,
-    pub total_window: usize,
+    pub speaker_speech_window: usize,
+    pub minimum_speech_samples: usize,
+    pub total_speech_window: usize,
     pub rejection_step: f64,
     pub horizon_turns: usize,
     pub catalog: Catalog,
-    /// Identity of the recognition definitions; cached labels of another version are ignored.
-    pub version: String,
+    /// Identity of the recognition definitions; cached labels with a different fingerprint are ignored.
+    pub recognition_fingerprint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,9 +53,9 @@ pub struct Catalog {
 pub struct Category {
     pub id: String,
     pub definition: String,
-    /// Blocks allowed in a speaker's window before rejection becomes possible.
+    /// Blocks allowed in one speaker's speech window before rejection becomes possible.
     pub limit: usize,
-    /// Blocks allowed in the all-speaker window, so suppression cannot just rotate speakers.
+    /// Blocks allowed in the all-speaker speech window, so suppression cannot just rotate speakers.
     #[serde(default)]
     pub total_limit: Option<usize>,
     /// Speakers the category applies to; empty means every listed speaker.
@@ -84,7 +63,8 @@ pub struct Category {
     pub speakers: Vec<String>,
     /// A character violation rather than a frequency drift: every occurrence is revised.
     #[serde(default)]
-    pub always: bool,
+    #[serde(rename = "always")]
+    pub always_requires_revision: bool,
     pub repair: String,
 }
 impl Category {
@@ -102,17 +82,9 @@ pub struct Relation {
 }
 
 impl Config {
-    pub fn load(base: &Path, raw: &RawConfig) -> Result<Option<Self>> {
-        if !raw.enabled {
-            return Ok(None);
-        }
-        let path = base.join(&raw.catalog_file);
-        let text = std::fs::read_to_string(&path).map_err(|error| {
-            Error::InvalidConfiguration(format!("cannot read {}: {error}", path.display()))
-        })?;
-        let catalog: Catalog = serde_json::from_str(&text)
-            .map_err(|error| Error::InvalidConfiguration(format!("balance catalog: {error}")))?;
-        let version = {
+    pub fn from_catalog(settings: &Settings, catalog: Catalog) -> Result<Self> {
+        let raw = settings;
+        let recognition_fingerprint = {
             let definitions = serde_json::json!({
                 "speakers": catalog.speakers, "aliases": catalog.aliases,
                 "recognition": catalog.recognition,
@@ -123,24 +95,24 @@ impl Config {
             format!("balance-v1:{}", hex(&digest[..8]))
         };
         let config = Self {
-            window: raw.window,
-            min_window: raw.min_window,
-            total_window: raw.total_window,
+            speaker_speech_window: raw.speaker_speech_window,
+            minimum_speech_samples: raw.minimum_speech_samples,
+            total_speech_window: raw.total_speech_window,
             rejection_step: raw.rejection_step,
             horizon_turns: raw.horizon_turns,
             catalog,
-            version,
+            recognition_fingerprint,
         };
         config.validate()?;
-        Ok(Some(config))
+        Ok(config)
     }
 
     pub fn validate(&self) -> Result<()> {
         let bad = |detail: &str| Err(Error::InvalidConfiguration(format!("balance: {detail}")));
-        if self.window == 0
-            || self.window > 100
-            || self.min_window > self.window
-            || self.total_window < self.window
+        if self.speaker_speech_window == 0
+            || self.speaker_speech_window > 100
+            || self.minimum_speech_samples > self.speaker_speech_window
+            || self.total_speech_window < self.speaker_speech_window
             || self.horizon_turns == 0
             || self.horizon_turns > 100
             || !self.rejection_step.is_finite()
@@ -148,7 +120,7 @@ impl Config {
             || self.rejection_step > 1.0
         {
             return bad(
-                "requires window 1..100, min_window <= window <= total_window, horizon 1..100 and rejection_step (0,1]",
+                "requires speaker_speech_window 1..100, minimum_speech_samples <= speaker_speech_window <= total_speech_window, horizon 1..100 and rejection_step (0,1]",
             );
         }
         let c = &self.catalog;
@@ -453,7 +425,8 @@ impl Config {
         boundary: &str,
     ) -> Vec<Suppression> {
         let blocks: Vec<&Label> = history.iter().flatten().collect();
-        let total: Vec<&Label> = blocks[blocks.len().saturating_sub(self.total_window)..].to_vec();
+        let total: Vec<&Label> =
+            blocks[blocks.len().saturating_sub(self.total_speech_window)..].to_vec();
         let actors: BTreeSet<&str> = candidate.iter().map(|l| l.speaker.as_str()).collect();
         let mut result = Vec::new();
         for category in &self.catalog.categories {
@@ -468,9 +441,9 @@ impl Config {
                     .copied()
                     .filter(|l| l.speaker == *actor)
                     .collect();
-                let own = &own[own.len().saturating_sub(self.window)..];
+                let own = &own[own.len().saturating_sub(self.speaker_speech_window)..];
                 let actor_count = own.iter().filter(|l| has(l)).count();
-                let actor_excess = if own.len() < self.min_window {
+                let actor_excess = if own.len() < self.minimum_speech_samples {
                     0
                 } else {
                     actor_count.saturating_sub(category.limit)
@@ -482,7 +455,7 @@ impl Config {
                 } else {
                     actor_excess.max(total_excess)
                 };
-                let probability = if category.always {
+                let probability = if category.always_requires_revision {
                     1.0
                 } else {
                     (count_f64(excess) * self.rejection_step).min(1.0)
@@ -556,14 +529,16 @@ mod tests {
     use super::*;
 
     fn config() -> Config {
-        Config::load(
-            Path::new("."),
-            &RawConfig {
-                catalog_file: "prompts/balance.json".into(),
-                ..RawConfig::default()
+        Config::from_catalog(
+            &Settings {
+                speaker_speech_window: 8,
+                minimum_speech_samples: 4,
+                total_speech_window: 32,
+                rejection_step: 0.25,
+                horizon_turns: 12,
             },
+            serde_json::from_str(include_str!("../../prompts/balance.json")).unwrap(),
         )
-        .unwrap()
         .unwrap()
     }
     fn label(index: usize, speaker: &str, categories: &[&str], relations: &[&str]) -> Label {
@@ -578,7 +553,7 @@ mod tests {
     #[test]
     fn production_catalog_loads_and_versions_definitions() {
         let c = config();
-        assert!(c.version.starts_with("balance-v1:"));
+        assert!(c.recognition_fingerprint.starts_with("balance-v1:"));
         assert!(
             c.catalog
                 .recognition_question()
@@ -670,7 +645,7 @@ mod tests {
             label(0, "红豆", &["dispatch"], &[]),
             label(1, "红豆", &[], &[]),
         ];
-        // Three earlier blocks are below min_window: never judged.
+        // Three earlier blocks are below minimum_speech_samples: never judged.
         let short: Vec<_> = (0..3)
             .map(|i| vec![label(i, "红豆", &["dispatch"], &[])])
             .collect();
@@ -688,7 +663,7 @@ mod tests {
                 .collect();
             let d = c.suppress(&history, &candidate, &speeches, "b");
             assert_eq!(d.len(), 1);
-            assert_eq!(d[0].probability, ((count - 1) as f64 * 0.25).min(1.0));
+            assert_eq!(d[0].probability, (f64::from(count - 1) * 0.25).min(1.0));
             assert_eq!(d[0].evidence, vec!["红豆：大家快走。"]);
             assert_eq!(d[0].requires_revision, d[0].roll < d[0].probability);
             let replay = c.suppress(&history, &candidate, &speeches, "b");

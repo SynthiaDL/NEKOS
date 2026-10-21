@@ -10,7 +10,7 @@ fn invalid(s: &str) -> Error {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct CreativeFunction {
+pub struct CreativeTaskConfig {
     pub candidate_count: usize,
     pub recent_events: usize,
     pub history_window: usize,
@@ -19,17 +19,17 @@ pub struct CreativeFunction {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct DesignerConfig {
+pub struct CreativePlanningConfig {
     pub opening_review_enabled: bool,
-    pub opening: CreativeFunction,
-    pub setups: CreativeFunction,
-    pub payoff: CreativeFunction,
-    pub review: CreativeFunction,
-    pub revision: CreativeFunction,
+    pub opening: CreativeTaskConfig,
+    pub setups: CreativeTaskConfig,
+    pub payoff: CreativeTaskConfig,
+    pub review: CreativeTaskConfig,
+    pub revision: CreativeTaskConfig,
 }
-impl Default for DesignerConfig {
+impl Default for CreativePlanningConfig {
     fn default() -> Self {
-        let generation = CreativeFunction {
+        let generation = CreativeTaskConfig {
             candidate_count: 5,
             recent_events: 8,
             history_window: 8,
@@ -43,7 +43,7 @@ impl Default for DesignerConfig {
         Self {
             opening_review_enabled: false,
             opening: generation.clone(),
-            setups: CreativeFunction {
+            setups: CreativeTaskConfig {
                 instructions: include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/prompts/planning/setups.md"
@@ -51,7 +51,7 @@ impl Default for DesignerConfig {
                 .into(),
                 ..generation.clone()
             },
-            payoff: CreativeFunction {
+            payoff: CreativeTaskConfig {
                 instructions: include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/prompts/planning/payoff.md"
@@ -59,7 +59,7 @@ impl Default for DesignerConfig {
                 .into(),
                 ..generation.clone()
             },
-            review: CreativeFunction {
+            review: CreativeTaskConfig {
                 candidate_count: 1,
                 instructions: include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -68,7 +68,7 @@ impl Default for DesignerConfig {
                 .into(),
                 ..generation.clone()
             },
-            revision: CreativeFunction {
+            revision: CreativeTaskConfig {
                 candidate_count: 1,
                 instructions: include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -93,7 +93,9 @@ impl Citation {
         Ok(())
     }
 }
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(
+    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum EventStatus {
     Active,
@@ -123,7 +125,9 @@ pub struct ActualEvent {
     pub status: EventStatus,
     pub evidence: Vec<Citation>,
 }
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(
+    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum HookStatus {
     Proposed,
@@ -277,8 +281,10 @@ pub struct CreativeState {
     pub proposal_rejections: Vec<crate::domain::proposal_feedback::RejectionRecord>,
     pub events: Vec<ActualEvent>,
     pub hooks: Vec<Hook>,
-    pub setup_attempted: Vec<String>,
-    pub selected_payoff: Option<String>,
+    #[serde(rename = "setup_attempted")]
+    pub setup_attempted_event_ids: Vec<String>,
+    #[serde(rename = "selected_payoff")]
+    pub selected_payoff_hook_id: Option<String>,
     pub payoff_opening: Option<Opening>,
     pub opening_trace: Option<serde_json::Value>,
 }
@@ -293,6 +299,18 @@ impl CreativeState {
         turn: usize,
     ) -> Result<()> {
         let mut next = self.clone();
+        next.update_event_ledger(review, committed, characters)?;
+        next.update_hooks(review, committed, at, turn)?;
+        next.clear_turn_selection();
+        *self = next;
+        Ok(())
+    }
+    fn update_event_ledger(
+        &mut self,
+        review: &FactReview,
+        committed: &[(usize, String)],
+        characters: &[String],
+    ) -> Result<()> {
         let ids: BTreeSet<_> = review
             .events
             .iter()
@@ -323,13 +341,13 @@ impl CreativeState {
             for cite in &e.evidence {
                 cite.validate(committed)?;
             }
-            if next.events.iter().any(|old| old.id == e.id) {
+            if self.events.iter().any(|old| old.id == e.id) {
                 return Err(invalid("existing actual event needs an incremental update"));
             }
-            next.events.push(e.clone());
+            self.events.push(e.clone());
         }
         for update in &review.event_updates {
-            let old = next
+            let old = self
                 .events
                 .iter_mut()
                 .find(|e| e.id == update.id)
@@ -377,12 +395,21 @@ impl CreativeState {
             }
             *old = merged;
         }
+        Ok(())
+    }
+    fn update_hooks(
+        &mut self,
+        review: &FactReview,
+        committed: &[(usize, String)],
+        at: &str,
+        turn: usize,
+    ) -> Result<()> {
         let hook_ids: BTreeSet<_> = review.hooks.iter().map(|r| &r.id).collect();
         if hook_ids.len() != review.hooks.len() {
             return Err(invalid("duplicate hook update"));
         }
         for r in &review.hooks {
-            let h = next
+            let h = self
                 .hooks
                 .iter_mut()
                 .find(|h| h.id == r.id)
@@ -442,10 +469,11 @@ impl CreativeState {
                 h.ready_since.get_or_insert(turn);
             }
         }
-        next.selected_payoff = None;
-        next.payoff_opening = None;
-        *self = next;
         Ok(())
+    }
+    fn clear_turn_selection(&mut self) {
+        self.selected_payoff_hook_id = None;
+        self.payoff_opening = None;
     }
     pub fn ready_hook(&self) -> Option<&Hook> {
         self.hooks
@@ -458,7 +486,7 @@ impl CreativeState {
             .iter()
             .filter(|e| {
                 matches!(e.status, EventStatus::Completed | EventStatus::Interrupted)
-                    && !self.setup_attempted.contains(&e.id)
+                    && !self.setup_attempted_event_ids.contains(&e.id)
             })
             .collect()
     }
@@ -535,9 +563,90 @@ impl CreativeState {
                     reason: "optional authored setup, not future fact".into(),
                 });
             }
-            next.setup_attempted.push(p.event_id.clone());
+            next.setup_attempted_event_ids.push(p.event_id.clone());
         }
         *self = next;
         Ok(())
+    }
+}
+
+pub fn validate_direction_events(
+    status: &crate::domain::drama::Status,
+    events: &[&crate::domain::drama::events::ActualEvent],
+) -> Result<()> {
+    use crate::domain::drama::{Status, events::EventStatus};
+    // Activity state is independent of outstanding requests. Pausing releases
+    // creative emphasis without closing the event or withdrawing its requests.
+    let live = |event: &&crate::domain::drama::events::ActualEvent| {
+        matches!(event.status, EventStatus::Active | EventStatus::Waiting)
+    };
+    let valid = match status {
+        Status::Active => events.iter().any(live),
+        Status::Paused => {
+            events
+                .iter()
+                .any(|event| event.status == EventStatus::Paused)
+                && !events.iter().any(live)
+        }
+        Status::Waiting => events.iter().any(|event| {
+            event.status == EventStatus::Waiting
+                && !event.unresolved.is_empty()
+                && event
+                    .player_dependency
+                    .as_ref()
+                    .is_some_and(|s| !s.trim().is_empty())
+        }),
+        _ => true,
+    };
+    if !valid {
+        return Err(invalid(
+            "direction status must match related activity; paused cannot have live events, and waiting needs a player dependency",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod direction_event_tests {
+    use super::*;
+    use crate::domain::drama::{
+        Status,
+        events::{ActualEvent, EventStatus},
+    };
+
+    #[test]
+    fn direction_status_tracks_activity_and_waiting_needs_player_choice() {
+        assert!(validate_direction_events(&Status::Completed, &[]).is_ok());
+        assert!(validate_direction_events(&Status::Active, &[]).is_err());
+        assert!(validate_direction_events(&Status::Waiting, &[]).is_err());
+        let mut event = ActualEvent {
+            id: "event".into(),
+            source_direction: Some("direction".into()),
+            actors: vec!["香草".into()],
+            cause: "询问床位".into(),
+            matter: "比较住宿安排".into(),
+            changes: vec![],
+            unresolved: vec!["等待回答".into()],
+            player_dependency: None,
+            status: EventStatus::Active,
+            evidence: vec![],
+        };
+        assert!(validate_direction_events(&Status::Active, &[&event]).is_ok());
+        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
+        event.status = EventStatus::Waiting;
+        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
+        event.player_dependency = Some("嘉祥选择床型".into());
+        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_ok());
+        // Ending creative emphasis does not cancel the outstanding event.
+        assert!(validate_direction_events(&Status::Completed, &[&event]).is_ok());
+        event.unresolved.clear();
+        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
+        event.status = EventStatus::Active;
+        assert!(validate_direction_events(&Status::Active, &[&event]).is_ok());
+        event.status = EventStatus::Paused;
+        assert!(validate_direction_events(&Status::Paused, &[&event]).is_ok());
+        assert!(validate_direction_events(&Status::Active, &[&event]).is_err());
+        event.status = EventStatus::Completed;
+        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
     }
 }

@@ -1,15 +1,106 @@
 //! Typed recognition assembly and semantic checks over a disposable world preview.
 use super::{
-    BackgroundOutput, BackgroundPlanner, EventsResult, InteractionResult, MetricsResult,
-    PersonaResult, PlanningRequest, PlanningTask, RecognitionResult, Result, invalid,
+    EventsResult, InteractionResult, MetricsResult, PersonaResult, PlanningRequest, PlanningTask,
+    RecognitionResult, Result, WorldPlanningSession, WorldPlanningUpdate, invalid,
 };
 use crate::storage::Error as StorageError;
 use crate::{
     components::planning::{
         PlannedWorld, recognition::CharacterizationTemplate, tasks::CharacterizationsResult,
     },
-    domain::drama::{ActorMetrics, Eligibility, InterventionAssessment, Metrics, Repetition},
+    domain::drama::InterventionAssessment,
 };
+
+use crate::contracts::state::Unchecked;
+use std::sync::Arc;
+
+pub struct Recognition<State = Unchecked> {
+    result: RecognitionResult,
+    state: State,
+}
+pub struct RecognitionChecked {
+    origin: Arc<()>,
+    background: Arc<()>,
+    prepared: RecognitionPreparation,
+}
+enum RecognitionPreparation {
+    Plain,
+    Persona {
+        protected: std::collections::BTreeSet<String>,
+        appearances: Vec<crate::domain::drama::AppearanceBatch>,
+        through: usize,
+    },
+    Interaction {
+        topology: crate::domain::drama::topology::State,
+        required: std::collections::BTreeSet<String>,
+    },
+    Events {
+        creative: Box<crate::domain::drama::events::CreativeState>,
+        reviews: Vec<crate::domain::drama::DirectionReview<crate::domain::drama::ReviewChecked>>,
+    },
+}
+impl Recognition {
+    pub fn new(result: RecognitionResult) -> Self {
+        Self {
+            result,
+            state: Unchecked,
+        }
+    }
+}
+pub struct Background<State = Unchecked> {
+    value: crate::domain::background::BackgroundUpdate,
+    state: State,
+}
+pub struct BackgroundChecked {
+    origin: Arc<()>,
+    identity: Arc<()>,
+    next: crate::domain::background::BackgroundState,
+}
+impl Background {
+    pub fn new(value: crate::domain::background::BackgroundUpdate) -> Self {
+        Self {
+            value,
+            state: Unchecked,
+        }
+    }
+}
+impl<State> Background<State> {
+    pub fn update(&self) -> &crate::domain::background::BackgroundUpdate {
+        &self.value
+    }
+}
+pub struct WorldUpdate<State = UpdatePending> {
+    state: State,
+}
+pub struct UpdatePending {
+    value: WorldPlanningUpdate,
+}
+impl WorldUpdate {
+    pub fn new(value: WorldPlanningUpdate) -> Self {
+        Self {
+            state: UpdatePending { value },
+        }
+    }
+    pub fn prepare(self, planner: &WorldPlanningSession) -> Result<WorldUpdate<UpdateReady>> {
+        planner.prepare_update(self.state.value)
+    }
+}
+pub struct UpdateReady {
+    origin: Arc<()>,
+    planner: WorldPlanningSession,
+}
+impl WorldUpdate<UpdateReady> {
+    pub fn apply(self, planner: &mut WorldPlanningSession) -> Result<()> {
+        if !Arc::ptr_eq(&self.state.origin, &planner.boundary) {
+            return Err(invalid(
+                "prepared world belongs to a different planning boundary",
+            ));
+        }
+        *planner = self.state.planner;
+        planner.boundary = Arc::new(());
+        Ok(())
+    }
+}
 
 #[derive(Default)]
 struct Recognitions {
@@ -40,7 +131,7 @@ impl Recognitions {
         background: crate::domain::background::BackgroundUpdate,
         enabled: bool,
     ) -> Result<(
-        BackgroundOutput,
+        WorldPlanningUpdate,
         Option<crate::domain::drama::ActivityCoupling>,
     )> {
         if !enabled {
@@ -54,7 +145,7 @@ impl Recognitions {
                 return Err(invalid("disabled drama must not return assessments"));
             }
             return Ok((
-                BackgroundOutput {
+                WorldPlanningUpdate {
                     background,
                     drama: None,
                     appearances: vec![],
@@ -72,7 +163,7 @@ impl Recognitions {
             .events
             .ok_or_else(|| invalid("missing events result"))?;
         Ok((
-            BackgroundOutput {
+            WorldPlanningUpdate {
                 background,
                 appearances: persona.appearances,
                 drama: Some(InterventionAssessment {
@@ -93,7 +184,7 @@ impl Recognitions {
         ))
     }
 }
-impl BackgroundPlanner {
+impl WorldPlanningSession {
     pub fn background_task(
         &self,
         instructions: &crate::prompt_config::PlanningInstructions,
@@ -138,179 +229,335 @@ impl BackgroundPlanner {
                 .collect(),
         )
     }
-    pub(crate) fn validate_background(
-        &self,
-        value: &crate::domain::background::BackgroundUpdate,
-    ) -> Result<()> {
-        self.state.background.apply(
-            value,
+    pub fn check_background(&self, value: Background) -> Result<Background<BackgroundChecked>> {
+        if self.output.is_some() {
+            return Err(invalid("endpoint already accepted"));
+        }
+        let next = self.state.background.apply(
+            &value.value,
             &self.characters,
             &self.context.session.player_character,
             &self.context.current_time,
         )?;
-        Ok(())
-    }
-    fn neutral_assessment(&self) -> Result<InterventionAssessment> {
-        let ready = self
-            .context
-            .transcript
-            .len()
-            .min(self.config.intervention.window)
-            >= self.config.intervention.minimum_samples;
-        Ok(InterventionAssessment {
-            metrics: ready.then(|| Metrics {
-                actors: self
-                    .characters
-                    .iter()
-                    .filter(|a| *a != &self.context.session.player_character)
-                    .map(|actor| ActorMetrics {
-                        actor: actor.clone(),
-                        persona_facets: Repetition::MostlyChanging,
-                        evidence: vec![],
-                    })
-                    .collect(),
-            }),
-            characterizations: vec![],
-            reviews: vec![],
-            eligibility: self
-                .characters
-                .iter()
-                .filter(|a| *a != &self.context.session.player_character)
-                .map(|actor| Eligibility {
-                    actor: actor.clone(),
-                    available: false,
-                    present: false,
-                    exclusions: vec![],
-                    active_facets: vec![],
-                })
-                .collect(),
-            block_new_reason: None,
-            facts: crate::domain::drama::events::FactReview {
-                events: vec![],
-                event_updates: vec![],
-                hooks: vec![],
+        Ok(Background {
+            value: value.value,
+            state: BackgroundChecked {
+                origin: self.boundary.clone(),
+                identity: Arc::new(()),
+                next,
             },
-            topology_turns: self
-                .context
-                .transcript
-                .iter()
-                .filter(|t| {
-                    t.turn.turn_sequence
-                        > self.state.drama.as_ref().map_or(0, |s| s.topology.through) as u64
-                })
-                .map(|t| {
-                    Ok(crate::domain::drama::topology::Turn {
-                        turn: usize::try_from(t.turn.turn_sequence).map_err(|_| {
-                            StorageError::InvalidStoredDocument(
-                                "turn sequence exceeds platform index range".into(),
-                            )
-                        })?,
-                        structures: vec![],
-                        scenes: vec![],
-                    })
-                })
-                .collect::<Result<_>>()?,
-            required_actors: vec![],
-            pending_requests: vec![],
         })
     }
-    fn neutral_appearances(&self) -> Result<Vec<crate::domain::drama::AppearanceBatch>> {
-        let through = self
-            .state
-            .drama
-            .as_ref()
-            .map_or(0, |s| s.appearances_through);
+    fn committed_evidence(&self) -> Result<Vec<(usize, String)>> {
         self.context
             .transcript
             .iter()
-            .filter(|t| t.turn.turn_sequence > through as u64)
             .map(|t| {
-                Ok(crate::domain::drama::AppearanceBatch {
-                    turn: usize::try_from(t.turn.turn_sequence).map_err(|_| {
+                Ok((
+                    usize::try_from(t.turn.turn_sequence).map_err(|_| {
                         StorageError::InvalidStoredDocument(
                             "turn sequence exceeds platform index range".into(),
                         )
                     })?,
-                    facets: vec![],
-                })
+                    t.narrative.clone(),
+                ))
             })
             .collect()
     }
-    pub fn validate_recognition(
+    /// Check one recognition without advancing directions or drawing any allocations.
+    pub fn check_recognition(
         &self,
-        result: &RecognitionResult,
+        result: Recognition,
+        background: &Background<BackgroundChecked>,
+    ) -> Result<Recognition<RecognitionChecked>> {
+        if !Arc::ptr_eq(&background.state.origin, &self.boundary) {
+            return Err(invalid(
+                "background belongs to a different planning boundary",
+            ));
+        }
+        let value = result.result;
+        let mut prepared = RecognitionPreparation::Plain;
+        let state = self
+            .state
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        let committed = self.committed_evidence()?;
+        let player = &self.context.session.player_character;
+        let turn = self.context.transcript.len() + 1;
+        match &value {
+            RecognitionResult::Coupling(value) => value.validate()?,
+            RecognitionResult::Characterizations(value) => {
+                self.config.characterizations.validate_verdicts(
+                    &self.characterization_candidates(),
+                    &value.characterizations,
+                )?;
+            }
+            RecognitionResult::Persona(value) => {
+                let protected = crate::domain::drama::validate::validate_persona(
+                    &self.config,
+                    &value.eligibility,
+                    player,
+                    turn,
+                )?;
+                for citation in value
+                    .eligibility
+                    .iter()
+                    .flat_map(|e| &e.active_facets)
+                    .flat_map(|f| &f.evidence)
+                {
+                    if !committed.iter().any(|(n, _)| *n == citation.turn) {
+                        return Err(invalid("active facet evidence needs a committed turn"));
+                    }
+                }
+                let mut next = state.clone();
+                next.refresh_appearances(&self.config, &value.appearances, &committed, player)?;
+                prepared = RecognitionPreparation::Persona {
+                    protected,
+                    appearances: next.appearances,
+                    through: next.appearances_through_turn,
+                };
+            }
+            RecognitionResult::Interaction(value) => {
+                let mut topology = state.topology.clone();
+                let mut characters = self.characters.clone();
+                characters.push(player.clone());
+                topology.refresh(&value.topology_turns, &committed, &characters)?;
+                let required = crate::domain::drama::validate::validate_required_actors(
+                    &value.required_actors,
+                    &self.characters,
+                    player,
+                )?;
+                for request in &value.pending_requests {
+                    request.validate(&self.characters, committed.last().map_or(0, |(n, _)| *n))?;
+                }
+                prepared = RecognitionPreparation::Interaction { topology, required };
+            }
+            RecognitionResult::Metrics(value) => {
+                let window = self.metric_window(self.config.intervention.window);
+                if window.len() < self.config.intervention.minimum_samples {
+                    return Err(invalid("metrics returned before window ready"));
+                }
+                let turns = window
+                    .iter()
+                    .map(|t| {
+                        usize::try_from(t.turn).map_err(|_| {
+                            StorageError::InvalidStoredDocument(
+                                "turn sequence exceeds platform index range".into(),
+                            )
+                        })
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                value.metrics.validate(&self.config, player, &turns)?;
+            }
+            RecognitionResult::Events(value) => {
+                prepared = self.prepare_events(value, &background.value)?;
+            }
+        }
+        Ok(Recognition {
+            result: value,
+            state: RecognitionChecked {
+                origin: self.boundary.clone(),
+                background: background.state.identity.clone(),
+                prepared,
+            },
+        })
+    }
+    fn prepare_events(
+        &self,
+        value: &EventsResult,
         background: &crate::domain::background::BackgroundUpdate,
-    ) -> Result<()> {
-        if let RecognitionResult::Coupling(coupling) = result {
-            return Ok(coupling.validate()?);
+    ) -> Result<RecognitionPreparation> {
+        let state = self
+            .state
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?;
+        let committed = self.committed_evidence()?;
+        let player = &self.context.session.player_character;
+        let turn = self.context.transcript.len() + 1;
+
+        let mut creative = state.creative.clone();
+        let mut characters = self.characters.clone();
+        characters.push(player.clone());
+        creative.reconcile(
+            &value.facts,
+            &committed,
+            &characters,
+            &background.target_time,
+            turn,
+        )?;
+        if value
+            .block_new_reason
+            .as_ref()
+            .is_some_and(|r| r.trim().is_empty())
+        {
+            return Err(invalid("empty block reason"));
         }
-        if let RecognitionResult::Characterizations(value) = result {
-            self.config.characterizations.validate_verdicts(
-                &self.characterization_candidates(),
-                &value.characterizations,
-            )?;
+        if value.reviews.len() != state.directions().count()
+            || state.directions().any(|d| {
+                value
+                    .reviews
+                    .iter()
+                    .filter(|r| r.episode_id == d.core.id)
+                    .count()
+                    != 1
+            })
+        {
+            return Err(invalid(
+                "reviews must cover every effective direction exactly once",
+            ));
         }
-        let mut preview = self.clone();
-        if !matches!(result, RecognitionResult::Events(_)) {
-            preview
+        for review in &value.reviews {
+            if review.evidence.iter().any(|e| {
+                e.turn
+                    .is_some_and(|n| !committed.iter().any(|(t, _)| *t == n))
+            }) {
+                return Err(invalid("drama evidence outside committed branch"));
+            }
+            let related = creative
+                .events
+                .iter()
+                .filter(|e| e.source_direction.as_deref() == Some(review.episode_id.as_str()))
+                .collect::<Vec<_>>();
+            crate::domain::drama::events::validate_direction_events(&review.status, &related)?;
+        }
+        let mut reviews = Vec::new();
+        for direction in state.directions() {
+            let review = value
+                .reviews
+                .iter()
+                .find(|r| r.episode_id == direction.core.id)
+                .ok_or_else(|| invalid("missing direction review"))?;
+            reviews.push(
+                crate::domain::drama::DirectionReview::new(review.clone())
+                    .check(&direction.core, turn)?,
+            );
+        }
+        self.validate_event_sources(&creative, &value.facts)?;
+        Ok(RecognitionPreparation::Events {
+            creative: Box::new(creative),
+            reviews,
+        })
+    }
+    pub fn prepare_recognitions(
+        &self,
+        background: Background<BackgroundChecked>,
+        values: Vec<Recognition<RecognitionChecked>>,
+    ) -> Result<WorldUpdate<UpdateReady>> {
+        if self.output.is_some() {
+            return Err(invalid("endpoint already accepted"));
+        }
+        if !Arc::ptr_eq(&background.state.origin, &self.boundary) {
+            return Err(invalid(
+                "background belongs to a different planning boundary",
+            ));
+        }
+        let mut batch = Recognitions::default();
+        let mut next = self.clone();
+        let mut protected = std::collections::BTreeSet::new();
+        let mut required = std::collections::BTreeSet::new();
+        let mut reviews = Vec::new();
+        for result in values {
+            if !Arc::ptr_eq(&result.state.origin, &self.boundary)
+                || !Arc::ptr_eq(&result.state.background, &background.state.identity)
+            {
+                return Err(invalid(
+                    "recognition belongs to a different planning boundary or background",
+                ));
+            }
+            batch.insert(result.result)?;
+            let drama = next
                 .state
                 .drama
                 .as_mut()
-                .ok_or_else(|| invalid("missing drama state"))?
-                .directions
-                .clear();
-        }
-        let mut assessment = self.neutral_assessment()?;
-        let mut appearances = self.neutral_appearances()?;
-        match result {
-            RecognitionResult::Persona(v) => {
-                appearances.clone_from(&v.appearances);
-                assessment.eligibility.clone_from(&v.eligibility);
+                .ok_or_else(|| invalid("missing drama state"))?;
+            match result.state.prepared {
+                RecognitionPreparation::Plain => {}
+                RecognitionPreparation::Persona {
+                    protected: actors,
+                    appearances,
+                    through,
+                } => {
+                    protected = actors;
+                    drama.appearances = appearances;
+                    drama.appearances_through_turn = through;
+                }
+                RecognitionPreparation::Interaction {
+                    topology,
+                    required: actors,
+                } => {
+                    drama.topology = topology;
+                    required = actors;
+                }
+                RecognitionPreparation::Events {
+                    creative,
+                    reviews: changes,
+                } => {
+                    drama.creative = *creative;
+                    reviews = changes;
+                }
             }
-            RecognitionResult::Interaction(v) => {
-                assessment.topology_turns.clone_from(&v.topology_turns);
-                assessment.required_actors.clone_from(&v.required_actors);
-                assessment.pending_requests.clone_from(&v.pending_requests);
-            }
-            RecognitionResult::Events(v) => {
-                assessment.reviews.clone_from(&v.reviews);
-                assessment.facts.clone_from(&v.facts);
-                assessment.block_new_reason.clone_from(&v.block_new_reason);
-            }
-            RecognitionResult::Metrics(v) => assessment.metrics = Some(v.metrics.clone()),
-            RecognitionResult::Characterizations(v) => assessment
-                .characterizations
-                .clone_from(&v.characterizations),
-            RecognitionResult::Coupling(_) => unreachable!(),
         }
-        preview.accept(&BackgroundOutput {
-            background: background.clone(),
-            drama: Some(assessment),
-            appearances,
-        })
-    }
-    pub fn accept_recognitions(
-        &mut self,
-        background: crate::domain::background::BackgroundUpdate,
-        values: Vec<RecognitionResult>,
-    ) -> Result<()> {
-        let mut batch = Recognitions::default();
-        for result in values {
-            batch.insert(result)?;
-        }
-        let (output, coupling) = batch.output(background, self.config.enabled)?;
-        let mut next = self.clone();
+        let (output, coupling) = batch.output(background.value, self.config.enabled)?;
         if let Some(coupling) = coupling {
-            coupling.validate()?;
             next.state
                 .drama
                 .as_mut()
                 .ok_or_else(|| invalid("missing drama state"))?
                 .activity_coupling = Some(coupling);
         }
-        next.accept(&output)?;
-        *self = next;
-        Ok(())
+        next.apply_prepared(
+            &output,
+            background.state.next,
+            crate::domain::drama::validate::AdvanceChecks {
+                protected_actors: protected,
+                required_actors: required,
+                reviews,
+            },
+        )?;
+        Ok(WorldUpdate {
+            state: UpdateReady {
+                origin: self.boundary.clone(),
+                planner: next,
+            },
+        })
+    }
+    /// Check an external aggregate through the same single-component acceptance path.
+    fn prepare_update(&self, value: WorldPlanningUpdate) -> Result<WorldUpdate<UpdateReady>> {
+        let background = self.check_background(Background::new(value.background))?;
+        let mut values = Vec::new();
+        if let Some(a) = value.drama {
+            values.push(RecognitionResult::Persona(PersonaResult {
+                eligibility: a.eligibility,
+                appearances: value.appearances,
+            }));
+            values.push(RecognitionResult::Interaction(InteractionResult {
+                topology_turns: a.topology_turns,
+                required_actors: a.required_actors,
+                pending_requests: a.pending_requests,
+            }));
+            values.push(RecognitionResult::Events(EventsResult {
+                facts: a.facts,
+                reviews: a.reviews,
+                block_new_reason: a.block_new_reason,
+            }));
+            if let Some(metrics) = a.metrics {
+                values.push(RecognitionResult::Metrics(MetricsResult { metrics }));
+            }
+            values.push(RecognitionResult::Characterizations(
+                CharacterizationsResult {
+                    characterizations: a.characterizations,
+                },
+            ));
+        } else if !value.appearances.is_empty() {
+            return Err(invalid("appearances require drama assessment"));
+        }
+        let values = values
+            .into_iter()
+            .map(|v| self.check_recognition(Recognition::new(v), &background))
+            .collect::<Result<_>>()?;
+        self.prepare_recognitions(background, values)
     }
     pub(crate) fn new_direction_blocked(&self) -> bool {
         self.output
@@ -328,8 +575,8 @@ impl BackgroundPlanner {
             .world_inputs()?
             .with_timing(&self.context.current_time, start);
         Ok(PlannedWorld {
-            snapshot: Some(self.state),
-            inputs: Some(inputs),
+            snapshot: self.state,
+            inputs,
         })
     }
 }

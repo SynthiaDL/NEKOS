@@ -1,4 +1,4 @@
-//! Compare balance catalogs against a frozen `ContextDraft` JSON file. The gameplay database is never opened.
+//! Compare balance catalogs against a frozen `CommittedContext` JSON file. The gameplay database is never opened.
 use clap::Parser;
 use nekos::config::Error as ConfigError;
 use std::path::PathBuf;
@@ -15,9 +15,10 @@ struct Args {
 }
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
-    components::review::{client::CorrectorClient, inputs::context_cache_prefix},
-    domain::balance::{Config, RawConfig, Request},
-    domain::turns::ContextDraft,
+    components::review::{client::BalanceClient, inputs::context_cache_prefix},
+    config::catalogs::BalanceSettings,
+    domain::balance::{Config, Request},
+    domain::turns::CommittedContext,
     inference::{
         Authority, ContextKind, InputBinding, LogicalContext,
         types::{CallInput, InputPart, ModelContent},
@@ -28,6 +29,10 @@ use nekos::{
 const BATCH: usize = 40;
 
 #[tokio::main]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep experiment setup, measurement, and artifact export as one explicit sequence"
+)]
 async fn main() -> nekos::Result<()> {
     let args = Args::parse();
     let limit = args.turns;
@@ -36,34 +41,37 @@ async fn main() -> nekos::Result<()> {
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = &runtime.prompts;
-    let production = prompts.corrector.balance.as_ref().ok_or_else(|| {
+    let production = prompts.corrector.balance.policy.as_ref().ok_or_else(|| {
         ConfigError::InvalidConfiguration(
             "Balance probe requires its own enabled recognition configuration".into(),
         )
     })?;
-    let config = Config::load(
+    let config = nekos::config::catalogs::load_balance(
         std::path::Path::new("."),
-        &RawConfig {
+        &BalanceSettings {
             catalog_file: catalog.clone(),
             enabled: true,
-            window: production.window,
-            min_window: production.min_window,
-            total_window: production.total_window,
+            window: production.speaker_speech_window,
+            min_window: production.minimum_speech_samples,
+            total_window: production.total_speech_window,
             rejection_step: production.rejection_step,
             horizon_turns: production.horizon_turns,
         },
     )?
     .unwrap();
-    let context: ContextDraft = serde_json::from_str(&std::fs::read_to_string(args.context)?)?;
+    let context: CommittedContext = serde_json::from_str(&std::fs::read_to_string(args.context)?)?;
     let player = context.session.player_character.clone();
     let Corpus { request, sources } = speech_corpus(&context, &config, limit);
     let store = nekos::storage::Storage::open(out.with_extension("sqlite3")).await?;
-    let client = runtime.balance.build_role(
-        &runtime.infrastructure,
-        &store,
-        nekos::config::ClientPurpose::Corrector,
-    )?;
-    let instructions = render_player_character(&prompts.corrector.balance_instructions, &player);
+    let client = runtime
+        .clients()
+        .balance
+        .as_ref()
+        .ok_or_else(|| ConfigError::InvalidConfiguration("Balance is disabled".into()))?
+        .clone()
+        .prepare()?
+        .build_balance(&store)?;
+    let instructions = render_player_character(&prompts.corrector.balance.instructions, &player);
     let question = config.catalog.recognition_question();
     let prefix = context_cache_prefix(&context);
     let batches: Vec<Request> = request
@@ -146,7 +154,7 @@ struct Corpus {
     request: Request,
     sources: Vec<SpeechSource>,
 }
-fn speech_corpus(context: &ContextDraft, config: &Config, limit: Option<usize>) -> Corpus {
+fn speech_corpus(context: &CommittedContext, config: &Config, limit: Option<usize>) -> Corpus {
     let player = &context.session.player_character;
     let start = limit.map_or(0, |n| context.transcript.len().saturating_sub(n));
     let mut request = Request::default();

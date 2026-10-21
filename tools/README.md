@@ -22,7 +22,9 @@ Model-call tools require an explicit `NEKOS_CONFIG` pointing to a complete runti
 file. Production replay uses the selected function's settings. Backend/model
 comparison tools keep their explicit experiment overrides; network addresses,
 credentials, binaries, retry and rotation settings come from the declared
-infrastructure. Backend changes do not translate incompatible model options.
+`llm_backends.<backend>` settings. Explicitly enable the backend selected for an
+experiment; selecting a disabled backend fails. Each HTTP backend has its own
+`max_attempts`. Logging uses `logging.filter`. Backend changes do not translate incompatible model options.
 Export-only Persona and Drama take an explicit `--config` prompt file; Writer and
 opening-pair exports use the runtime file and start no backend. The Claude latency
 experiment requires Claude Code to be selected for each audited function.

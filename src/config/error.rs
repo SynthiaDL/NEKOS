@@ -2,6 +2,22 @@
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("configuration file {}", path.display())]
+    AtFile {
+        path: std::path::PathBuf,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    #[error("configuration field {field}")]
+    AtField {
+        field: String,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    #[error(transparent)]
+    MissingCredential(#[from] super::MissingCredential),
+    #[error("invalid log filter: {0}")]
+    LoggingFilter(#[source] tracing_subscriber::filter::ParseError),
     #[error("cannot read {}", path.display())]
     ReadFile {
         path: std::path::PathBuf,
@@ -20,6 +36,22 @@ pub enum Error {
     Domain(#[from] crate::domain::Error),
     #[error("model client configuration failed: {0}")]
     Inference(#[from] crate::inference::Error),
+}
+
+impl Error {
+    pub(crate) fn at_file(self, path: &std::path::Path) -> Self {
+        Self::AtFile {
+            path: path.into(),
+            source: Box::new(self),
+        }
+    }
+
+    pub(crate) fn at_field(self, field: impl Into<String>) -> Self {
+        Self::AtField {
+            field: field.into(),
+            source: Box::new(self),
+        }
+    }
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

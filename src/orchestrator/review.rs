@@ -3,7 +3,7 @@ use super::{PlannedWorld, trace::AttemptTrace};
 use crate::{
     Result,
     components::review::{
-        auditing::{Assessment, Auditing},
+        auditing::{Assessment, AuditExecutor},
         balance::BalanceRecognition,
         client::{CorrectorClient, WriterClient, WriterOutput},
         context::ReviewTurn,
@@ -12,16 +12,16 @@ use crate::{
         verification::Verification,
         writing::Writing,
     },
-    domain::turns::ContextDraft,
+    domain::turns::CommittedContext,
     inference::types::{ModelContent, ModelMetrics},
-    prompt_config::PromptConfig,
+    prompt_config::BehaviorConfig,
     storage::Storage,
 };
 
 pub(super) struct ReviewPipeline<'a, W, C> {
     pub(super) storage: &'a Storage,
     pub(super) clients: &'a super::Clients<W, C>,
-    pub(super) prompts: &'a PromptConfig,
+    pub(super) prompts: &'a BehaviorConfig,
 }
 mod audit;
 mod draft;
@@ -34,10 +34,10 @@ use verification::RevisionCheck;
 impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     pub(super) async fn generate_reviewed(
         &self,
-        context: &ContextDraft,
+        context: &CommittedContext,
         input: &str,
         request_id: &str,
-        plan: &PlannedWorld,
+        plan: Option<&PlannedWorld>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Reviewed> {
         let root = self.storage.root_session_id(&context.session.id).await?;
@@ -50,8 +50,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             self.prompts,
         );
         let mut feedback = ReviewFeedback::new(
-            plan.inputs.as_ref(),
-            plan.snapshot.as_ref(),
+            plan.map(|p| &p.inputs),
+            plan.map(|p| &p.snapshot),
             context.transcript.len() + 1,
         )?;
         let draft = self.generate_draft(&scope, &feedback, trace).await?;
@@ -104,13 +104,13 @@ impl<W, C> ReviewPipeline<'_, W, C> {
             storage: self.storage,
         }
     }
-    fn auditing<'a>(&'a self, client: &'a C) -> Auditing<'a, C> {
-        Auditing {
+    fn auditing<'a>(&'a self, client: &'a C) -> AuditExecutor<'a, C> {
+        AuditExecutor {
             client,
             prompt: &self.prompts.corrector,
         }
     }
-    fn balance(&self) -> Option<BalanceRecognition<'_, C>> {
+    fn balance(&self) -> Option<BalanceRecognition<'_>> {
         self.clients
             .balance
             .as_deref()

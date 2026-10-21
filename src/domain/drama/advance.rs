@@ -1,11 +1,9 @@
 //! Atomic boundary advancement and ordinary casting orchestration.
-use super::{
-    BTreeSet, DramaTrace, InterventionAssessment, InterventionState, Repetition, Result, invalid,
-};
+use super::{BTreeSet, DramaState, DramaTrace, Repetition, Result, invalid};
 
 #[derive(Clone, Copy)]
-pub struct AdvanceCtx<'a> {
-    pub config: &'a super::ValidatedDramaConfig,
+pub struct DramaAdvanceContext<'a> {
+    pub config: &'a super::DramaConfig<super::ConfigChecked>,
     pub player: &'a str,
     pub seed: &'a str,
     pub turn: usize,
@@ -14,31 +12,32 @@ pub struct AdvanceCtx<'a> {
     pub window_turns: &'a [usize],
 }
 
-impl InterventionState {
-    /// Advance atomically from one committed boundary. Failed transitions leave `self` intact.
-    pub fn advance_with(
-        &mut self,
-        ctx: AdvanceCtx<'_>,
-        assessment: &InterventionAssessment,
-    ) -> Result<()> {
+impl super::validate::Assessment<'_, super::validate::AssessmentChecked<'_>> {
+    /// Consume the checked snapshot; no caller can substitute a different state or context.
+    pub fn advance(self) -> Result<DramaState> {
+        let super::validate::Assessment { assessment, state } = self;
+        let super::validate::AssessmentChecked {
+            context: ctx,
+            mut snapshot,
+            checks,
+        } = state;
         crate::domain::world::timestamp(ctx.at)?;
         if ctx.turn == 0 {
             return Err(invalid("turn numbers start at one"));
         }
-        let mut next = self.clone();
-        next.expire_single_beat(ctx.turn);
-        let checked = assessment.validate_against(&next, &ctx)?;
-        next.advance_inner(&ctx, checked)?;
-        *self = next;
-        Ok(())
+        super::validate::check_boundary(&snapshot, assessment, &ctx)?;
+        snapshot.advance_inner(&ctx, assessment, checks)?;
+        Ok(snapshot)
     }
-
+}
+impl DramaState {
     fn advance_inner(
         &mut self,
-        ctx: &AdvanceCtx<'_>,
-        checked: super::validate::ValidatedAssessment<'_>,
+        ctx: &DramaAdvanceContext<'_>,
+        a: &super::InterventionAssessment,
+        checks: super::validate::AdvanceChecks,
     ) -> Result<()> {
-        let AdvanceCtx {
+        let DramaAdvanceContext {
             config,
             player,
             seed,
@@ -48,12 +47,13 @@ impl InterventionState {
             window_turns,
             ..
         } = *ctx;
-        let super::validate::ValidatedAssessment {
-            assessment: a,
+        let super::validate::AdvanceChecks {
             mut protected_actors,
-        } = checked;
+            required_actors,
+            reviews,
+        } = checks;
         let v = &config.intervention;
-        self.apply_reviews(&a.reviews, turn)?;
+        self.apply_reviews(reviews, turn);
         self.window_turns = window_turns.to_vec();
         self.metrics.clone_from(&a.metrics);
         let repeating = |r| r == Repetition::MostlyRepeating;
@@ -68,7 +68,7 @@ impl InterventionState {
             .filter(|m| m.repeating())
             .map(|m| m.actor.clone())
             .collect();
-        for s in self.directions().flat_map(|d| &d.episode.selections) {
+        for s in self.directions().flat_map(|d| &d.core.selections) {
             if !s.facet.planner_interruptible
                 && s.realization.scale == crate::domain::drama::realization::Scale::MultiBeat
             {
@@ -85,9 +85,9 @@ impl InterventionState {
             };
         let mut trace = DramaTrace::new(ctx, a, self, repeating_actors, protected_actors.clone());
         self.replaced.clear();
-        let leave = self.self_leave(config, a, &protected_actors, player, seed, at);
-        trace.self_leave = leave.clone();
-        self.schedule_topology(ctx, a, &leave, &mut trace)?;
+        let leave = self.draw_departure_permissions(config, a, &protected_actors, player, seed, at);
+        trace.draw_departure_permissions = leave.clone();
+        self.schedule_topology(ctx, a, &required_actors, &leave, &mut trace)?;
         trace
             .topology_adjustments
             .clone_from(&self.topology.adjustments);
@@ -97,7 +97,7 @@ impl InterventionState {
             .is_some_and(|p| p.direction.topology_allocation)
             || self
                 .directions()
-                .any(|d| d.topology_allocation && d.episode.created_turn == turn)
+                .any(|d| d.topology_allocation && d.core.created_turn == turn)
         {
             trace.skip = Some("topology allocation takes priority".into());
         } else if !self.strongly_coupled()

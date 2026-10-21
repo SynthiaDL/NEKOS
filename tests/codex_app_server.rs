@@ -1,8 +1,109 @@
-use nekos::{
-    components::review::client::{CodexAppServerClient, CorrectorClient},
-    repository::Repository,
-    storage::Storage,
-};
+use nekos::{components::review::client::VoiceClient, repository::Repository, storage::Storage};
+
+#[cfg(unix)]
+mod lifecycle {
+    use nekos::inference::{
+        backends::codex_app_server::CodexTransport,
+        types::{CallOptions, StructuredClient, StructuredRequest},
+    };
+    use serde_json::json;
+    use std::{
+        path::{Path, PathBuf},
+        time::Duration,
+    };
+
+    fn fixture(control: &serde_json::Value) -> (tempfile::TempDir, PathBuf, CodexTransport) {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("test-codex");
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake_codex"), &binary).unwrap();
+        std::fs::write(binary.with_extension("json"), control.to_string()).unwrap();
+        let client = CodexTransport::new(
+            binary.to_str().unwrap().into(),
+            "fixture".into(),
+            "low".into(),
+        )
+        .unwrap();
+        (directory, binary, client)
+    }
+
+    fn request() -> StructuredRequest {
+        StructuredRequest {
+            logical_context: None,
+            name: "initialization".into(),
+            instructions: "test".into(),
+            developer_instructions: String::new(),
+            input: "test".into(),
+            schema: json!({"type":"object","properties":{"greeting":{"type":"string"}},"required":["greeting"]}),
+            options: CallOptions::default(),
+        }
+    }
+
+    async fn wait_for_path(path: &Path, exists: bool) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while path.exists() != exists {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn concurrent_first_calls_wait_for_the_complete_handshake() {
+        let (_directory, _, client) = fixture(&json!({"delay_ms":100}));
+        let request = request();
+        let (first, second) = tokio::join!(client.complete(&request), client.complete(&request));
+        assert_eq!(first.unwrap().value["greeting"], "hello");
+        assert_eq!(second.unwrap().value["greeting"], "hello");
+    }
+
+    #[tokio::test]
+    async fn failed_initialization_is_discarded_before_the_next_call() {
+        let (_directory, _, client) = fixture(&json!({"fail_first":true}));
+        let request = request();
+        assert!(
+            client
+                .complete(&request)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("injected initialization failure")
+        );
+        assert_eq!(
+            client.complete(&request).await.unwrap().value["greeting"],
+            "hello"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_initialization_leaves_no_partially_initialized_peer() {
+        let (_directory, binary, client) = fixture(&json!({"hang_first":true}));
+        let request = request();
+        let mut call = client.complete(&request);
+        let marker = binary.with_extension("initialized-once");
+        tokio::select! {
+            result = &mut call => panic!("initialization should remain pending: {result:?}"),
+            () = wait_for_path(&marker, true) => {},
+        }
+        drop(call);
+        assert_eq!(
+            client.complete(&request).await.unwrap().value["greeting"],
+            "hello"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn releasing_the_last_client_reaps_its_child_without_ending_the_runtime() {
+        let (_directory, binary, client) = fixture(&json!({}));
+        client.complete(&request()).await.unwrap();
+        let pid = std::fs::read_to_string(binary.with_extension("pid")).unwrap();
+        let process = PathBuf::from(format!("/proc/{pid}"));
+        assert!(process.exists());
+        drop(client);
+        wait_for_path(&process, false).await;
+    }
+}
 
 fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
     use nekos::inference::{
@@ -34,12 +135,17 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
         .create_session("2026-01-01T00:00:00Z", "", "player")
         .await
         .unwrap();
-    let client = CodexAppServerClient::new(
-        storage,
+    let client = nekos::inference::backends::codex_app_server::CodexTransport::new(
         env!("CARGO_BIN_EXE_fake_codex").into(),
         "gpt-6.1-sol".into(),
         "medium".into(),
     )
+    .map(|backend| {
+        nekos::components::review::client::VoiceAdapter::new(
+            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage)),
+            nekos::inference::types::CallOptions::default(),
+        )
+    })
     .unwrap();
     let mut logical = context(&session.id, "voice", "audit:stable_character");
     let shared = format!(

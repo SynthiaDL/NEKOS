@@ -6,7 +6,7 @@ use nekos::{
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
         narrative::TurnDraft,
-        turns::{ContextDraft, TranscriptTurn},
+        turns::{CommittedContext, TranscriptTurn},
         world::WorldState,
     },
 };
@@ -29,21 +29,25 @@ struct Fixture {
     draft: TurnDraft,
 }
 #[tokio::main]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep experiment setup, measurement, and artifact export as one explicit sequence"
+)]
 async fn main() -> nekos::Result<()> {
     let dir = PathBuf::from(std::env::args().nth(1).expect("artifact directory"));
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = &runtime.prompts;
     let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
-    let clients=runtime.audits.iter().map(|(name,config)|{
-        if config.backend!=nekos::config::BackendConfig::ClaudeCode {return Err(ConfigError::InvalidConfiguration("corrector_latency_probe requires explicit Claude Code settings for each audited function".into()).into());}
-        Ok((name.clone(),config.build_role(&runtime.infrastructure,&store,nekos::config::ClientPurpose::Corrector)?))
+    let clients=runtime.clients().audits.iter().map(|(name,config)|{
+        if config.backend!=nekos::config::BackendKind::ClaudeCode {return Err(ConfigError::InvalidConfiguration("corrector_latency_probe requires explicit Claude Code settings for each audited function".into()).into());}
+        Ok((name.clone(),config.clone().prepare()?.build_review(&store)?))
     }).collect::<nekos::Result<std::collections::BTreeMap<_,_>>>()?;
     for round in 1..=3 {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{round}.json")),
         )?)?;
-        let context = ContextDraft {
+        let context = CommittedContext {
             session: fixture.session,
             transcript: fixture
                 .transcript
@@ -62,17 +66,17 @@ async fn main() -> nekos::Result<()> {
         for audit in &prompts.corrector.audits {
             let attempt = format!("corrector-probe-{round}");
             let request = nekos::components::review::requests::audit_request(
-                &prompts,
+                prompts,
                 audit,
                 nekos::components::review::requests::AuditInput {
                     context: &context,
                     user_input: &fixture.current_input,
                     draft: &fixture.draft,
-                    authority: &world,
+                    world_context_text: &world,
                     attempt_id: &attempt,
                     request_id: &attempt,
                 },
-            )?;
+            );
             let instructions = &request.instructions;
             let question = &request.question;
             let logical = &request.context;

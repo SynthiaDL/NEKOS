@@ -56,7 +56,8 @@ pub struct GenerationStage {
     pub attempt_id: String,
     pub stage_index: u32,
     pub stage: String,
-    pub provider: String,
+    #[serde(rename = "provider")]
+    pub backend: String,
     pub model: String,
     pub output: String,
     pub usage: Usage,
@@ -82,21 +83,62 @@ impl From<&Session> for Boundary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Document {
+pub struct DocumentData {
     pub kind: String,
     pub version: u32,
-    /// `None` is a tombstone; `Some(Value::Null)` remains an ordinary JSON value.
+    /// None is a tombstone; JSON null remains an ordinary payload.
     pub payload: Option<Value>,
 }
-impl Document {
+#[derive(Debug, Clone, PartialEq)]
+pub struct Document<State = DocumentChecked> {
+    data: DocumentData,
+    state: State,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocumentChecked;
+impl<State> std::ops::Deref for Document<State> {
+    type Target = DocumentData;
+    fn deref(&self) -> &DocumentData {
+        &self.data
+    }
+}
+impl<State> Serialize for Document<State> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        self.data.serialize(s)
+    }
+}
+impl<'de> Deserialize<'de> for Document<super::state::Unchecked> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        DocumentData::deserialize(d).map(Self::new)
+    }
+}
+impl Document<super::state::Unchecked> {
+    pub fn new(data: DocumentData) -> Self {
+        Self {
+            data,
+            state: super::state::Unchecked,
+        }
+    }
+    pub fn check(self) -> Result<Document<DocumentChecked>> {
+        if self.data.kind.trim().is_empty() || self.data.version == 0 {
+            return Err(DocumentError::InvalidStoredDocument(
+                "document kind and version must be nonempty".into(),
+            ));
+        }
+        Ok(Document {
+            data: self.data,
+            state: DocumentChecked,
+        })
+    }
+}
+impl Document<DocumentChecked> {
     pub fn encode<T: Serialize>(kind: impl Into<String>, version: u32, value: &T) -> Result<Self> {
-        let document = Self {
+        Document::new(DocumentData {
             kind: kind.into(),
             version,
             payload: Some(serde_json::to_value(value)?),
-        };
-        document.validate()?;
-        Ok(document)
+        })
+        .check()
     }
     pub fn decode<T: serde::de::DeserializeOwned>(&self, version: u32) -> Result<T> {
         if self.version != version {
@@ -110,20 +152,16 @@ impl Document {
         })?;
         Ok(serde_json::from_value(value)?)
     }
-    pub fn deleted(kind: impl Into<String>) -> Self {
-        Self {
+    pub fn deleted(kind: impl Into<String>) -> Result<Self> {
+        Document::new(DocumentData {
             kind: kind.into(),
             version: 1,
             payload: None,
-        }
+        })
+        .check()
     }
-    pub fn validate(&self) -> Result<()> {
-        if self.kind.trim().is_empty() || self.version == 0 {
-            return Err(DocumentError::InvalidStoredDocument(
-                "document kind and version must be nonempty".into(),
-            ));
-        }
-        Ok(())
+    pub fn into_data(self) -> DocumentData {
+        self.data
     }
 }
 

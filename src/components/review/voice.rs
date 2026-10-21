@@ -1,7 +1,7 @@
 //! One speech-classification capability, independent of character auditing.
 use super::{
-    client::{CorrectorClient, CorrectorOutput},
-    context::{ReviewTurn, logical_authority},
+    client::{CorrectorOutput, VoiceClient},
+    context::{ReviewTurn, authority_for_turn_ids},
 };
 use crate::{
     Result,
@@ -12,25 +12,17 @@ use crate::{
     },
     prompt_config::{VoicePrompt, render_player_character},
 };
-pub(crate) struct VoiceRecognition<'a, C> {
-    pub client: &'a C,
+pub(crate) struct VoiceRecognition<'a> {
+    pub client: &'a dyn VoiceClient,
     pub prompt: &'a VoicePrompt,
 }
-impl<C: CorrectorClient> VoiceRecognition<'_, C> {
+impl VoiceRecognition<'_> {
     pub async fn recognize(
         &self,
         scope: &ReviewTurn<'_>,
         window: &Window,
     ) -> Result<CorrectorOutput<Assessment>> {
-        let mut authority = logical_authority(
-            scope.context,
-            scope.attempt_id,
-            scope.request_id,
-            "voice_recognition",
-            false,
-            0,
-        );
-        authority.committed_turn_ids = scope
+        let selected_turn_ids = scope
             .context
             .transcript
             .iter()
@@ -42,6 +34,13 @@ impl<C: CorrectorClient> VoiceRecognition<'_, C> {
             })
             .map(|t| t.turn.id.clone())
             .collect();
+        let authority = authority_for_turn_ids(
+            scope.context,
+            scope.attempt_id,
+            scope.request_id,
+            "voice_recognition",
+            selected_turn_ids,
+        );
         let context = LogicalContext {
             input_binding: InputBinding::Whole,
             authority: Some(authority),

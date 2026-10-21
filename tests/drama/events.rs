@@ -2,6 +2,7 @@ use super::support::{citation, event};
 use nekos::domain::drama::events::{
     ActualEvent, CreativeState, EventStatus, EventUpdate, FactReview,
 };
+use strum::VariantArray;
 
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -122,7 +123,11 @@ fn paused_activity_preserves_requests_resumes_with_evidence_and_closes_normally(
 
 #[test]
 fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
-    for status in [EventStatus::Active, EventStatus::Paused] {
+    for status in EventStatus::VARIANTS
+        .iter()
+        .copied()
+        .filter(|status| matches!(status, EventStatus::Active | EventStatus::Paused))
+    {
         let mut activity = event(status);
         activity.unresolved.clear();
         let mut state = CreativeState::default();

@@ -21,9 +21,19 @@ pub enum Kind {
     /// third party or the scene) as one side; neither joins the commented matter.
     CoObserve,
 }
-/// One end of a recognized plausible length.
+/// One end of a recognized plausible length, ordered from shortest to longest.
 #[derive(
-    Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+    strum::VariantArray,
+    Debug,
+    Clone,
+    Copy,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Span {
@@ -48,7 +58,7 @@ pub struct Estimate {
 }
 /// Program-carried start of the run a dyad, group or scene belongs to.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Since {
+pub struct ActivityStart {
     pub turn: usize,
     pub at: Option<String>,
     pub estimate: Option<Estimate>,
@@ -69,13 +79,13 @@ pub struct Structure {
     pub duration_basis: Option<DurationBasis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
-    pub since: Option<Since>,
+    pub since: Option<ActivityStart>,
 }
 /// A larger occasion several people are part of, such as breakfast, a nap or a queue; not a
 /// conversation or a gesture. It bounds when someone may plausibly walk away from it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Scene {
+pub struct ActivityScene {
     pub matter: String,
     pub participants: Vec<String>,
     pub shortest: Span,
@@ -85,9 +95,9 @@ pub struct Scene {
     pub continues: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
-    pub since: Option<Since>,
+    pub since: Option<ActivityStart>,
 }
-impl Scene {
+impl ActivityScene {
     pub fn estimate(&self) -> Estimate {
         Estimate {
             shortest: self.shortest,
@@ -100,7 +110,7 @@ impl Scene {
 pub struct Turn {
     pub turn: usize,
     pub structures: Vec<Structure>,
-    pub scenes: Vec<Scene>,
+    pub scenes: Vec<ActivityScene>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Key {
@@ -207,7 +217,8 @@ pub struct Adjustment {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct State {
     pub turns: Vec<Turn>,
-    pub through: usize,
+    #[serde(rename = "through")]
+    pub recognized_through_turn: usize,
     pub adjustments: Vec<Adjustment>,
 }
 impl State {
@@ -219,7 +230,7 @@ impl State {
     ) -> Result<()> {
         let pending: Vec<_> = committed
             .iter()
-            .filter(|(t, _)| *t > self.through)
+            .filter(|(t, _)| *t > self.recognized_through_turn)
             .collect();
         if pending.len() != batches.len()
             || pending.iter().zip(batches).any(|((t, _), b)| *t != b.turn)
@@ -260,7 +271,7 @@ impl State {
                 }
             }
             next.turns.push(batch.clone());
-            next.through = *turn;
+            next.recognized_through_turn = *turn;
         }
         next.turns.drain(..next.turns.len().saturating_sub(8));
         *self = next;
@@ -276,22 +287,24 @@ impl State {
             participants.sort();
             (s.kind, participants)
         };
-        let carry =
-            |carried: Option<Since>, turn: usize, estimate: Option<Estimate>, stated: bool| {
-                match carried {
-                    Some(mut since) => {
-                        if stated || since.estimate.is_none() {
-                            since.estimate = estimate;
-                        }
-                        since
+        let carry = |carried: Option<ActivityStart>,
+                     turn: usize,
+                     estimate: Option<Estimate>,
+                     stated: bool| {
+            match carried {
+                Some(mut since) => {
+                    if stated || since.estimate.is_none() {
+                        since.estimate = estimate;
                     }
-                    None => Since {
-                        turn,
-                        at: start_of(turn),
-                        estimate,
-                    },
+                    since
                 }
-            };
+                None => ActivityStart {
+                    turn,
+                    at: start_of(turn),
+                    estimate,
+                },
+            }
+        };
         for index in 0..self.turns.len() {
             let (earlier, rest) = self.turns.split_at_mut(index);
             let current = &mut rest[0];
@@ -332,7 +345,7 @@ impl State {
         }
     }
     /// The latest committed turn's scene that `actor` is part of.
-    pub fn scene_of(&self, actor: &str) -> Option<&Scene> {
+    pub fn scene_of(&self, actor: &str) -> Option<&ActivityScene> {
         self.turns
             .last()?
             .scenes

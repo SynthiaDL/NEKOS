@@ -1,6 +1,6 @@
 # 命令行与交互
 
-[args.rs](../src/cli/args.rs) 只解析 `--config` / `NEKOS_CONFIG`；[config/](../src/config/) 负责读取完整配置、解析凭据来源及校验，[assembly.rs](../src/cli/assembly.rs) 构建客户端与 runtime，[repl/](../src/cli/repl/) 提供交互。配置及 transport 构造错误在打开数据库前检查。
+[args.rs](../src/cli/args.rs) 只解析 `--config` / `NEKOS_CONFIG`；[config/](../src/config/) 负责读取完整配置、解析凭据来源及校验，[startup.rs](../src/cli/startup.rs) 校验启动配置、打开存储、构建客户端与 runtime 并进入 REPL，[repl/](../src/cli/repl/) 提供交互。配置及 transport 构造错误在打开数据库前检查。
 
 ```sh
 cargo run -- --config runtime.toml
@@ -36,6 +36,10 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 | `:quit` | 退出 |
 
 普通文本是本轮玩家输入。空白行忽略；`:continue` 将空输入送入同一规划、生成、审校和提交管线，不代表玩家采取动作、同意建议或默认继续先前计划。重复调用的幂等由请求身份控制，新的继续命令是新的请求。
+
+`:scene list` 扫描 `scenes/` 中的 TOML 文件；`:new <scene-id>` 在已导入场景中找不到 ID 时执行相同扫描。扫描按路径排序并检查所有候选文件，即使已找到目标场景也继续检查。单个文件读取或解析失败、单个目录项读取失败时，向错误流报告路径及原因并继续；有效场景仍可列出、导入及新建会话。无法打开场景目录则作为命令失败报告。显式 `:scene load <path>` 的加载错误直接使该命令失败。
+
+场景扫描、文件加载和导出写入在阻塞任务中执行，避免占用异步运行时的工作线程。
 
 ## 导出
 

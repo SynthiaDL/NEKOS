@@ -62,13 +62,13 @@ impl CorrectorClient for ProposalCorrector {
     fn model_name(&self) -> &'static str {
         "proposal-feedback-fixture"
     }
-    async fn audit_task(
+    fn audit_task(
         &self,
         _: AuditTask,
         _: &str,
         _: &str,
         context: &LogicalContext,
-    ) -> Result<CorrectorOutput<AuditResult>> {
+    ) -> impl std::future::Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
         let scope = context.authority.as_ref().unwrap();
         let shared = context.input.text();
         let mut result = AuditResult {
@@ -95,19 +95,19 @@ impl CorrectorClient for ProposalCorrector {
                 }
             }
         }
-        Ok(output(result))
+        std::future::ready(Ok(output(result)))
     }
-    async fn verify_context(
+    fn verify_context(
         &self,
         _: &str,
         _: &str,
         context: &LogicalContext,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
+    ) -> impl std::future::Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
         let shared = context.input.text();
         let mut calls = self.verification_calls.lock().unwrap();
         *calls += 1;
         let reject = self.reject_in_verification && *calls == 1;
-        Ok(output(VerificationResult {
+        std::future::ready(Ok(output(VerificationResult {
             passed: !reject,
             review: if reject {
                 "返修仍以已接单为前提安排赶工；拒绝未来计划。"
@@ -120,7 +120,7 @@ impl CorrectorClient for ProposalCorrector {
             } else {
                 vec![]
             },
-        }))
+        })))
     }
 }
 
@@ -181,7 +181,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
             "时雨：这张供货单先给哥哥看看，要不要接由哥哥决定。",
         )),
     ]);
-    let writes = writer.writes.clone();
+    let captured_inputs = writer.writes.clone();
     let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
@@ -192,8 +192,8 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         .unwrap();
     assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
     assert_eq!(*corrector.audit_calls.lock().unwrap(), 2); // One bounded protocol correction.
-    assert_eq!(writes.lock().unwrap().len(), 2);
-    let revised: serde_json::Value = writes.lock().unwrap()[1]
+    assert_eq!(captured_inputs.lock().unwrap().len(), 2);
+    let revised: serde_json::Value = captured_inputs.lock().unwrap()[1]
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .find(|v| v.get("drama_directions").is_some())

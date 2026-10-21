@@ -348,11 +348,12 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         .await
         .unwrap();
     let mut config = endpoint_prompts();
-    let drama = config.drama_designer.as_mut().unwrap();
-    drama.characterizations.enabled = true;
-    drama.turn_pressure = 0.0;
-    drama.minute_cap = 0.0;
-    drama.intervention.persona_pressure = 0.0;
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.characterizations.enabled = true;
+        drama.turn_pressure = 0.0;
+        drama.minute_cap = 0.0;
+        drama.intervention.persona_pressure = 0.0;
+    });
     // Background + interaction + events + appearance and repetition tasks.
     let barrier = Arc::new(Barrier::new(5));
     let planner = EndpointClient {
@@ -373,7 +374,7 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         ..Default::default()
     };
     let writer = FakeWriter::successful(1);
-    let writes = writer.writes.clone();
+    let captured_inputs = writer.writes.clone();
     let runtime = fixture_runtime(
         storage.clone(),
         writer,
@@ -400,7 +401,7 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
             .unwrap(),
         before
     );
-    assert!(writes.lock().unwrap().is_empty());
+    assert!(captured_inputs.lock().unwrap().is_empty());
     let calls: Vec<serde_json::Value> = persona
         .calls
         .lock()
@@ -464,12 +465,14 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         .run_turn(&session.id, "", Some("split-retry"))
         .await
         .unwrap();
-    let calls = retry.calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&calls[0]).unwrap()["phase"],
-        "drama_metrics"
-    );
+    {
+        let calls = retry.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&calls[0]).unwrap()["phase"],
+            "drama_metrics"
+        );
+    }
     let attempts = storage.attempts(&session.id).await.unwrap();
     let attempt = attempts
         .iter()
@@ -478,8 +481,19 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
     let stages = storage.stages(&attempt.id).await.unwrap();
     assert!(!stages.iter().any(|s| s.stage == "drama_characterizations"));
     for name in ["drama_persona", "drama_metrics"] {
-        let stage = stages.iter().find(|s| s.stage == name).unwrap();
-        assert_eq!(stage.model, "split-persona");
+        let stage_name = if name == "drama_persona" {
+            "drama_persona_replay"
+        } else {
+            name
+        };
+        let stage = stages.iter().find(|s| s.stage == stage_name).unwrap();
+        if name == "drama_persona" {
+            assert_eq!(stage.model, "prepared_cache");
+            assert_eq!(stage.backend, "local");
+            assert_eq!(stage.usage, nekos::contracts::Usage::ZERO);
+        } else {
+            assert_eq!(stage.model, "split-persona");
+        }
         let value: serde_json::Value = serde_json::from_str(&stage.output).unwrap();
         let expected = match name {
             "drama_persona" => vec!["appearances", "eligibility"],
@@ -494,4 +508,25 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
             .collect();
         assert_eq!(actual, expected.into_iter().collect());
     }
+}
+
+#[tokio::test]
+async fn checked_drama_configuration_cannot_be_rebound_to_another_roster() {
+    let (_dir, storage) = database().await;
+    let mut prompts = endpoint_prompts();
+    prompts.planner.as_mut().unwrap().characters.pop();
+    let result = fixture_runtime(
+        storage,
+        FakeWriter::successful(0),
+        FakeCorrector::passing(0),
+        prompts,
+    );
+    let error = result
+        .err()
+        .expect("the checked roster must match its consumer");
+    assert!(
+        error
+            .to_string()
+            .contains("different planner character roster")
+    );
 }

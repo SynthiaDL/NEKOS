@@ -19,9 +19,29 @@ use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 
 #[derive(Clone, Deserialize)]
-struct Case {
+#[serde(bound(
+    deserialize = "nekos::components::planning::designer::DesignerInput<State>: Deserialize<'de>"
+))]
+struct Case<State = nekos::contracts::state::Unchecked> {
     key: String,
-    input: nekos::components::planning::designer::DesignerInput,
+    input: nekos::components::planning::designer::DesignerInput<State>,
+}
+
+fn load_cases(
+    path: &std::path::Path,
+) -> nekos::Result<Vec<Case<nekos::components::planning::designer::PhaseChecked>>> {
+    let cases: Vec<Case> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    cases
+        .into_iter()
+        .map(|case| {
+            Ok(Case {
+                key: case.key,
+                input: case
+                    .input
+                    .check(nekos::components::planning::designer::DesignerPhase::Opening)?,
+            })
+        })
+        .collect()
 }
 
 #[tokio::main]
@@ -35,18 +55,14 @@ async fn main() -> nekos::Result<()> {
             ConfigError::InvalidConfiguration("concurrency must be positive".into()).into(),
         );
     }
-    let cases: Vec<Case> =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("latency-cases.json"))?)?;
-    for case in &cases {
-        case.input
-            .validate_phase(nekos::components::planning::designer::DesignerPhase::Opening)?;
-    }
+    let cases = load_cases(&dir.join("latency-cases.json"))?;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.prompts.clone();
     let config = prompts
         .drama_designer
         .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?
+        .into_data()
         .event_designer;
     std::fs::write(
         dir.join("latency-instructions.txt"),
@@ -61,8 +77,12 @@ async fn main() -> nekos::Result<()> {
     if let Some(model) = args.model {
         client_config.model = model;
     }
-    let model = client_config.model.as_str();
-    let client = client_config.build_structured(&runtime.infrastructure, None)?;
+    let model = client_config.model.clone();
+    let client = client_config
+        .clone()
+        .check(&runtime.llm_backends)?
+        .prepare()?
+        .build_structured(None)?;
     let mut jobs = Vec::new();
     for rep in 1..=repeats {
         for (index, case) in cases.iter().enumerate() {
@@ -72,7 +92,7 @@ async fn main() -> nekos::Result<()> {
     // Each block runs its two counts sequentially; default to one block at a time.
     // Alternate AB/BA to balance ordering; wall time excludes waiting for a block slot.
     let results = stream::iter(jobs).map(|(case, rep, one_first)| {
-        let (client, config, dir) = (&client, &config, &dir);
+        let (client, config, dir, model) = (&client, &config, &dir, &model);
         async move {
             for count in if one_first { [1, 5] } else { [5, 1] } {
                 let path = dir.join(format!("latency-{}-r{rep}-n{count}.json", case.key));
@@ -87,7 +107,7 @@ async fn main() -> nekos::Result<()> {
                 ).await;
                 let wall_ms = started.elapsed().as_millis();
                 let decoded = match result {
-                    Ok(Ok(result)) => request.decode::<Openings>(result).map_err(|e| e.to_string()),
+                    Ok(Ok(result)) => request.decode::<Openings, _>(result).map_err(|e| e.to_string()),
                     Ok(Err(e)) => Err(e.to_string()),
                     Err(e) => Err(e.to_string()),
                 };
@@ -95,9 +115,9 @@ async fn main() -> nekos::Result<()> {
                     "count":count,"one_first":one_first,"wall_ms":wall_ms,"model":model});
                 match decoded {
                     Ok(result) => {
-                        let constraints = case.input.opening_constraints(nekos::components::planning::designer::DesignerPhase::Opening)?;
+                        let constraints = case.input.opening_constraints()?;
                         let validation = nekos::components::planning::designer::valid_opening_indices(
-                            nekos::components::planning::designer::OpeningMode::Opening, &result.value, &constraints, count);
+                            nekos::components::planning::designer::OpeningMode::Opening, &result.value, constraints, count);
                         artifact["ok"] = true.into();
                         artifact["count_matches"] = (result.value.candidates.len() == count).into();
                         artifact["valid_indices"] = match validation {
@@ -124,8 +144,8 @@ async fn main() -> nekos::Result<()> {
 }
 
 fn export_requests(
-    cases: &[Case],
-    config: &nekos::domain::drama::events::DesignerConfig,
+    cases: &[Case<nekos::components::planning::designer::PhaseChecked>],
+    config: &nekos::domain::drama::events::CreativePlanningConfig,
     dir: &std::path::Path,
 ) -> nekos::Result<()> {
     for case in cases {

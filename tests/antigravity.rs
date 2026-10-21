@@ -1,18 +1,45 @@
 use nekos::repository::Repository;
 mod common;
 use nekos::{
-    components::review::client::{AntigravityClient, AuditTask, CorrectorClient, WriterClient},
+    components::review::client::{AuditTask, CorrectorClient, ReviewAdapter, WriterClient},
     inference::types::ModelContent,
     storage::Storage,
 };
 use serde_json::Value;
-fn client(storage: &Storage, model: &str) -> AntigravityClient {
-    AntigravityClient::new(
-        storage.clone(),
+fn client(storage: &Storage, model: &str) -> ReviewAdapter {
+    nekos::inference::backends::antigravity::AntigravityTransport::new(
         env!("CARGO_BIN_EXE_fake_agy").into(),
         model.into(),
         "low".into(),
     )
+    .map(|backend| {
+        nekos::components::review::client::ReviewAdapter::new(
+            nekos::inference::InferenceClient::new(
+                std::sync::Arc::new(backend),
+                Some(storage.clone()),
+            ),
+            nekos::components::review::client::AuditFormat::Review,
+        )
+    })
+    .unwrap()
+}
+fn writer_client(
+    storage: &Storage,
+    model: &str,
+) -> nekos::components::review::client::WriterAdapter {
+    nekos::inference::backends::antigravity::AntigravityTransport::new(
+        env!("CARGO_BIN_EXE_fake_agy").into(),
+        model.into(),
+        "low".into(),
+    )
+    .map(|backend| {
+        nekos::components::review::client::WriterAdapter::new(
+            nekos::inference::InferenceClient::new(
+                std::sync::Arc::new(backend),
+                Some(storage.clone()),
+            ),
+        )
+    })
     .unwrap()
 }
 fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
@@ -88,7 +115,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
 #[tokio::test]
 async fn long_writer_history_preserves_current_repair_without_truncation() {
     let (dir, storage, _) = fixture().await;
-    let c = client(&storage, "writer");
+    let c = writer_client(&storage, "writer");
     // Exceed the observed CLI single-item truncation with multibyte text.
     let history_text = "已提交的中文历史。".repeat(12_000);
     let history = [ModelContent::model_text(&history_text)];
@@ -100,8 +127,10 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
         .write_context(
             "writer instructions",
             &common::history_context(&history, &input),
-            false,
-            true,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: true,
+            },
         )
         .await
         .unwrap();
@@ -138,8 +167,10 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
             &resumed_history,
             &format!("EVIDENCE={}\nsecond repair", capture.display()),
         ),
-        false,
-        true,
+        nekos::components::review::client::WriterOptions {
+            suggested_options_enabled: false,
+            thinking_enabled: true,
+        },
     )
     .await
     .unwrap();
@@ -151,13 +182,15 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
 #[tokio::test]
 async fn oversized_current_writer_request_fails_before_cli_truncation() {
     let (_, storage, _) = fixture().await;
-    let c = client(&storage, "writer");
+    let c = writer_client(&storage, "writer");
     let error = c
         .write_context(
             "instructions",
             &common::history_context(&[], &"字".repeat(50_000)),
-            false,
-            true,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: true,
+            },
         )
         .await
         .unwrap_err();
@@ -167,13 +200,15 @@ async fn oversized_current_writer_request_fails_before_cli_truncation() {
 #[tokio::test]
 async fn turn_without_finish_rejects_stale_structured_output() {
     let (_, storage, _) = fixture().await;
-    let c = client(&storage, "writer");
+    let c = writer_client(&storage, "writer");
     let error = c
         .write_context(
             "instructions",
             &common::history_context(&[], "PROBE_NO_FINISH"),
-            false,
-            true,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: true,
+            },
         )
         .await
         .unwrap_err();
@@ -183,7 +218,7 @@ async fn turn_without_finish_rejects_stale_structured_output() {
 #[tokio::test]
 async fn writer_inline_options_history_and_per_step_usage() {
     let (dir, storage, _) = fixture().await;
-    let c = client(&storage, "writer");
+    let c = writer_client(&storage, "writer");
     let history = [
         ModelContent::user_text("committed user"),
         ModelContent::model_text("committed final"),
@@ -196,8 +231,10 @@ async fn writer_inline_options_history_and_per_step_usage() {
         .write_context(
             "writer instructions: 不得调用工具。",
             &common::history_context(&history, &input),
-            true,
-            true,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: true,
+                thinking_enabled: true,
+            },
         )
         .await
         .unwrap();
@@ -205,8 +242,10 @@ async fn writer_inline_options_history_and_per_step_usage() {
         .write_context(
             "writer instructions",
             &common::history_context(&history, &input),
-            false,
-            true,
+            nekos::components::review::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: true,
+            },
         )
         .await
         .unwrap();
@@ -244,7 +283,34 @@ async fn writer_inline_options_history_and_per_step_usage() {
 async fn configuration_is_explicit() {
     let (_, storage, _) = fixture().await;
     assert!(
-        AntigravityClient::new(storage.clone(), "agy".into(), String::new(), "low".into()).is_err()
+        nekos::inference::backends::antigravity::AntigravityTransport::new(
+            "agy".into(),
+            String::new(),
+            "low".into()
+        )
+        .map(
+            |backend| nekos::components::review::client::ReviewAdapter::new(
+                nekos::inference::InferenceClient::new(
+                    std::sync::Arc::new(backend),
+                    Some(storage.clone())
+                ),
+                nekos::components::review::client::AuditFormat::Review
+            )
+        )
+        .is_err()
     );
-    assert!(AntigravityClient::new(storage, "agy".into(), "model".into(), "none".into()).is_err());
+    assert!(
+        nekos::inference::backends::antigravity::AntigravityTransport::new(
+            "agy".into(),
+            "model".into(),
+            "none".into()
+        )
+        .map(
+            |backend| nekos::components::review::client::ReviewAdapter::new(
+                nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage)),
+                nekos::components::review::client::AuditFormat::Review
+            )
+        )
+        .is_err()
+    );
 }

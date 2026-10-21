@@ -44,3 +44,13 @@ fn infrastructure_has_no_gameplay_or_role_adapter_dependencies() {
         }
     }
 }
+
+#[test]
+fn durable_backend_records_do_not_depend_on_inference_execution() {
+    for source in [
+        include_str!("../src/storage/backend.rs"),
+        include_str!("../src/contracts/backend.rs"),
+    ] {
+        assert!(!source.contains("crate::inference"));
+    }
+}

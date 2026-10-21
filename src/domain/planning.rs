@@ -1,6 +1,8 @@
 //! Identity shared by planning configuration and business calls.
 use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    strum::VariantArray, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanningTask {
     Background,
@@ -18,6 +20,42 @@ pub enum PlanningTask {
 }
 
 impl PlanningTask {
+    /// Uses `planner.instructions_files`; coupling and designer tasks own separate prompts.
+    pub fn uses_planner_instructions(self) -> bool {
+        match self {
+            Self::Background
+            | Self::Persona
+            | Self::Interaction
+            | Self::Events
+            | Self::Metrics
+            | Self::Characterizations => true,
+            Self::Coupling
+            | Self::Setups
+            | Self::Opening
+            | Self::Payoff
+            | Self::OpeningReview
+            | Self::OpeningRevision => false,
+        }
+    }
+
+    /// Uses `drama_designer.input_windows`; designer tasks own separate history settings.
+    pub fn uses_input_window(self) -> bool {
+        match self {
+            Self::Background
+            | Self::Persona
+            | Self::Interaction
+            | Self::Events
+            | Self::Metrics
+            | Self::Characterizations
+            | Self::Coupling => true,
+            Self::Setups
+            | Self::Opening
+            | Self::Payoff
+            | Self::OpeningReview
+            | Self::OpeningRevision => false,
+        }
+    }
+
     /// Field name in the explicit configuration, independent of diagnostic labels.
     pub fn configuration_key(self) -> &'static str {
         match self {

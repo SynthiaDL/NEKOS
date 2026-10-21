@@ -8,7 +8,7 @@
 
 任务由 `PlanningTask` 直接选择其独立配置的客户端。Background、Persona、Interaction、Events、Metrics、Characterizations、Coupling 及各项 creative 分别绑定，不存在 Persona→Assessment→Planner 回退。
 
-`ValidatedDramaConfig` 固定已校验配置与人物名册，`AdvanceCtx` 承载推进所需输入。校验、选角、生命周期、调度、brief 和 trace 分开实现；trace 和 brief 有类型。不能从 trace JSON 反推运行时决策。
+`DramaConfig<ConfigChecked>` 固定已校验配置与人物名册；`Assessment<AssessmentChecked>` 绑定检查时的世界快照和 `DramaAdvanceContext`，消费式推进保留已算出的保护角色、必需角色及方向 review。状态转换规则见 [运行时架构](runtime-architecture.md#已验证状态的传递)。校验、选角、生命周期、调度、brief 和 trace 分开实现；trace 和 brief 有类型。不能从 trace JSON 反推运行时决策。
 
 ## 方向与事实
 
@@ -17,6 +17,8 @@
 保护、在场、是否可离场、具体玩家互动和现有义务共同决定合法选角。不可中断的有效方向或活跃 facet 可保护整个 actor。省略人物只限制本轮 Writer 表现，不删除其意图、承诺或真实事件。方向占用的释放在临时推进中准备，只有终稿提交才生效。
 
 Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可选结构。先选合法规模和 profile，再选合法对象，不用另一个人的抽签结果推断配对。权重属于演出采样策略，不代表原作发生频率。具体 profile、概率、时间桶和拓扑参数以 [drama-facets.json](../prompts/drama-facets.json) 与配置为准。
+
+活动时间表通过 `ActivityTimeConfig::new` 或反序列化入口校验，字段不开放直接修改；完整时间桶、范围与单调性在构造时建立，调度过程使用已验证的值。序列化字段与配置格式保持不变。
 
 ## 抽签身份
 

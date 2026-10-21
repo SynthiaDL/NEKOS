@@ -1,4 +1,5 @@
 //! Independent model operations; the workflow chooses when to run them.
+use super::protocol::{FeedbackChecked, ReviewResult};
 use super::{
     context::ReviewTurn, feedback::ReviewFeedback, protocol::checked_verification,
     requirements::RevisionState,
@@ -12,11 +13,11 @@ use crate::{
     },
     domain::narrative::TurnDraft,
     inference::types::{CallInput, InputPart},
-    prompt_config::CorrectorPrompt,
+    prompt_config::ReviewConfig,
 };
 pub(crate) struct Verification<'a, C> {
     pub(crate) client: &'a C,
-    pub(crate) prompt: &'a CorrectorPrompt,
+    pub(crate) prompt: &'a ReviewConfig,
 }
 impl<C: CorrectorClient> Verification<'_, C> {
     pub(crate) async fn verify(
@@ -26,13 +27,13 @@ impl<C: CorrectorClient> Verification<'_, C> {
         original: &TurnDraft,
         revised: &TurnDraft,
         state: &RevisionState,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
-        let shared = corrector_context_input(scope.context, scope.committed_boundary, scope.input)
-            + &feedback.authority;
+    ) -> Result<CorrectorOutput<ReviewResult<VerificationResult, FeedbackChecked>>> {
+        let shared =
+            corrector_context_input(scope.context, scope.committed_history_len, scope.input)
+                + &feedback.review_world_input;
         let context = scope.snapshot(
             "verification",
-            self.prompt.verification_full_context,
-            self.prompt.verification_window,
+            self.prompt.verification.history,
             CallInput::Parts(vec![
                 InputPart::cached(shared),
                 InputPart::text(verification_input(
@@ -46,8 +47,14 @@ impl<C: CorrectorClient> Verification<'_, C> {
         checked_verification(
             self.client,
             &feedback.proposals,
-            &scope.verification_instructions,
-            &scope.verification_question,
+            &crate::prompt_config::render_player_character(
+                &self.prompt.verification.instructions,
+                &scope.context.session.player_character,
+            ),
+            &crate::prompt_config::render_player_character(
+                &self.prompt.verification.question,
+                &scope.context.session.player_character,
+            ),
             &context,
         )
         .await

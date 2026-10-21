@@ -81,7 +81,7 @@ impl<'a> AttemptTrace<'a> {
                 attempt_id: attempt_id.to_owned(),
                 stage_index: *stage_index,
                 stage: stage.to_owned(),
-                provider: provider.to_owned(),
+                backend: provider.to_owned(),
                 model: model.to_owned(),
                 output: output.to_owned(),
                 usage: usage.clone(),

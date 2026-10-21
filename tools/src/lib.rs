@@ -4,14 +4,14 @@ use nekos::{
     Result,
     components::{planning::output::WorldInputs, review::inputs::render_inputs},
     domain::{
-        background::BackgroundUpdate, proposal_feedback::catalog, turns::ContextDraft,
+        background::BackgroundUpdate, proposal_feedback::catalog, turns::CommittedContext,
         world::WorldState,
     },
 };
 
 /// Use the production projections and rejection filtering at this frozen boundary.
 pub fn world_inputs(
-    context: &ContextDraft,
+    context: &CommittedContext,
     state: &WorldState,
     background: Option<&BackgroundUpdate>,
 ) -> Result<(String, String)> {
@@ -49,16 +49,14 @@ pub fn runtime_configuration() -> Result<nekos::config::StartupConfig> {
             "NEKOS_CONFIG must name a complete runtime configuration for this replay".into(),
         )
     })?;
-    Ok(nekos::config::RuntimeFile::load(std::path::Path::new(
-        &path,
-    ))?)
+    Ok(nekos::config::RuntimeConfigFile::load(
+        std::path::Path::new(&path),
+    )?)
 }
 
 pub fn init_logging(config: &nekos::config::StartupConfig) -> Result<()> {
-    let filter = tracing_subscriber::EnvFilter::try_new(&config.infrastructure.log_filter)
-        .map_err(|e| ConfigError::InvalidConfiguration(format!("invalid log_filter: {e}")))?;
     Ok(tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        .with_env_filter(config.logging.filter.clone())
         .with_writer(std::io::stderr)
         .with_target(false)
         .try_init()

@@ -4,7 +4,7 @@ use crate::inference::{Error, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{borrow::Cow, future::Future, pin::Pin, sync::Arc};
 #[derive(Debug, Clone)]
 pub struct ModelOutput<T, C = ()> {
     pub value: T,
@@ -13,6 +13,17 @@ pub struct ModelOutput<T, C = ()> {
     pub context: C,
 }
 impl<T, C> ModelOutput<T, C> {
+    pub fn try_map<U, E>(
+        self,
+        f: impl FnOnce(T) -> std::result::Result<U, E>,
+    ) -> std::result::Result<ModelOutput<U, C>, E> {
+        Ok(ModelOutput {
+            value: f(self.value)?,
+            usage: self.usage,
+            metrics: self.metrics,
+            context: self.context,
+        })
+    }
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> ModelOutput<U, C> {
         ModelOutput {
             value: f(self.value),
@@ -104,14 +115,16 @@ pub enum CallInput {
     Parts(Vec<InputPart>),
 }
 impl CallInput {
-    pub fn text(&self) -> String {
+    pub fn text(&self) -> Cow<'_, str> {
         match self {
-            Self::Text(s) => s.clone(),
-            Self::Parts(parts) => parts
-                .iter()
-                .map(|p| p.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n\n"),
+            Self::Text(s) => Cow::Borrowed(s),
+            Self::Parts(parts) => Cow::Owned(
+                parts
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+            ),
         }
     }
 }
@@ -125,6 +138,11 @@ impl From<&str> for CallInput {
         Self::Text(s.into())
     }
 }
+impl From<Cow<'_, str>> for CallInput {
+    fn from(text: Cow<'_, str>) -> Self {
+        Self::Text(text.into_owned())
+    }
+}
 #[derive(Debug, Clone)]
 pub struct StructuredRequest {
     pub logical_context: Option<crate::inference::LogicalContext>,
@@ -134,6 +152,45 @@ pub struct StructuredRequest {
     pub input: CallInput,
     pub schema: Value,
     pub options: CallOptions,
+}
+/// An immutable invocation after resolving and checking effective call options.
+#[derive(Debug, Clone)]
+pub struct Invocation<State = crate::contracts::state::Unchecked> {
+    request: StructuredRequest,
+    _state: State,
+}
+#[derive(Debug, Clone)]
+pub struct OptionsChecked;
+impl<State> std::ops::Deref for Invocation<State> {
+    type Target = StructuredRequest;
+    fn deref(&self) -> &StructuredRequest {
+        &self.request
+    }
+}
+impl Invocation {
+    pub fn new(request: StructuredRequest) -> Self {
+        Self {
+            request,
+            _state: crate::contracts::state::Unchecked,
+        }
+    }
+    pub fn check(self) -> Result<Invocation<OptionsChecked>> {
+        self.request.options.validate()?;
+        Ok(Invocation {
+            request: self.request,
+            _state: OptionsChecked,
+        })
+    }
+}
+impl Invocation<OptionsChecked> {
+    pub(crate) fn with_input(mut self, input: CallInput) -> Self {
+        self.request.input = input;
+        self
+    }
+    pub(crate) fn with_cache_key(mut self, key: String) -> Self {
+        self.request.options.cache_key = Some(key);
+        self
+    }
 }
 impl StructuredRequest {
     /// Persistent preparations require an explicit, non-secret transport identity.
@@ -151,18 +208,65 @@ impl StructuredRequest {
         }))))
     }
 
-    pub(crate) fn validate_output(&self, value: &Value) -> Result<()> {
-        jsonschema::validate(&self.schema, value)
-            .map_err(|e| Error::InvalidModelOutput(format!("{} schema mismatch: {e}", self.name)))
+    pub fn check_output(&self, value: Value) -> Result<SchemaValue<SchemaChecked>> {
+        SchemaValue::new(value).check(&self.schema, &self.name)
     }
 
-    pub fn decode<T: DeserializeOwned>(
+    pub fn decode<T: DeserializeOwned, C>(
         &self,
-        output: ModelOutput<Value>,
-    ) -> Result<ModelOutput<T>> {
-        self.validate_output(&output.value)?;
-        let value = serde_json::from_value(output.value.clone())?;
-        Ok(output.map(|_| value))
+        output: ModelOutput<Value, C>,
+    ) -> Result<ModelOutput<T, C>> {
+        output.try_map(|value| self.check_output(value)?.decode())
+    }
+}
+/// A JSON value checked against the schema retained by its checked state.
+#[derive(Debug, Clone)]
+pub struct SchemaValue<State = crate::contracts::state::Unchecked> {
+    value: Value,
+    state: State,
+}
+#[derive(Debug, Clone)]
+pub struct SchemaChecked {
+    schema: Value,
+}
+impl SchemaValue {
+    pub fn new(value: Value) -> Self {
+        Self {
+            value,
+            state: crate::contracts::state::Unchecked,
+        }
+    }
+    pub fn check(self, schema: &Value, label: &str) -> Result<SchemaValue<SchemaChecked>> {
+        jsonschema::validate(schema, &self.value)
+            .map_err(|e| Error::InvalidModelOutput(format!("{label} schema mismatch: {e}")))?;
+        Ok(SchemaValue {
+            value: self.value,
+            state: SchemaChecked {
+                schema: schema.clone(),
+            },
+        })
+    }
+}
+impl SchemaValue<SchemaChecked> {
+    pub fn schema(&self) -> &Value {
+        &self.state.schema
+    }
+    pub fn decode<T: DeserializeOwned>(self) -> Result<T> {
+        Ok(serde_json::from_value(self.value)?)
+    }
+    pub fn decode_with<T, E>(
+        self,
+        decode: impl FnOnce(Value) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        decode(self.value)
+    }
+}
+impl<State> Serialize for SchemaValue<State> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.value.serialize(serializer)
     }
 }
 pub fn configuration_fingerprint(value: &Value) -> String {
@@ -341,8 +445,5 @@ pub async fn execute_typed<T: DeserializeOwned>(
     request: &StructuredRequest,
 ) -> Result<NativeOutput<T>> {
     let output = client.complete_native(request).await?;
-    let receipt = output.context.clone();
-    Ok(request
-        .decode(output.into_completion())?
-        .with_context(receipt))
+    request.decode(output)
 }

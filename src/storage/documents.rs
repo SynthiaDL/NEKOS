@@ -8,7 +8,6 @@ use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 pub(super) fn validate_documents(documents: &[Document]) -> Result<()> {
     let mut kinds = BTreeSet::new();
     for document in documents {
-        document.validate()?;
         if !kinds.insert(&document.kind) {
             return Err(Error::InvalidStoredDocument(format!(
                 "duplicate document kind {}",
@@ -50,11 +49,14 @@ fn decode_document(kind: String, raw: Option<(u32, Option<String>)>) -> Result<O
     let Some((version, Some(payload))) = raw else {
         return Ok(None);
     };
-    Ok(Some(Document {
-        kind,
-        version,
-        payload: Some(serde_json::from_str(&payload)?),
-    }))
+    Ok(Some(
+        Document::new(crate::contracts::persistence::DocumentData {
+            kind,
+            version,
+            payload: Some(serde_json::from_str(&payload)?),
+        })
+        .check()?,
+    ))
 }
 
 impl Storage {

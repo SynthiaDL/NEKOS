@@ -125,7 +125,7 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
         let session = warmup_drama(&storage, &session).await;
         let reviewer = OpeningReviewer {
             planner: EndpointClient::default(),
-            calls: Default::default(),
+            calls: Arc::default(),
             revise: false,
             fail: false,
         };
@@ -137,12 +137,9 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
             ..Default::default()
         };
         let mut config = event_prompts();
-        config
-            .drama_designer
-            .as_mut()
-            .unwrap()
-            .event_designer
-            .opening_review_enabled = true;
+        crate::typestate::edit_drama(&mut config, |drama| {
+            drama.event_designer.opening_review_enabled = true;
+        });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
         let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
@@ -176,18 +173,15 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
         .unwrap();
     let reviewer = OpeningReviewer {
         planner: EndpointClient::default(),
-        calls: Default::default(),
+        calls: Arc::default(),
         revise: true,
         fail: false,
     };
     let creator = OpeningReviser::default();
     let mut config = event_prompts();
-    config
-        .drama_designer
-        .as_mut()
-        .unwrap()
-        .event_designer
-        .opening_review_enabled = true;
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.event_designer.opening_review_enabled = true;
+    });
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(InferenceError::InvalidModelOutput(
@@ -273,7 +267,7 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
             .unwrap();
         let reviewer = OpeningReviewer {
             planner: EndpointClient::default(),
-            calls: Default::default(),
+            calls: Arc::default(),
             revise: true,
             fail: fail_review,
         };
@@ -282,12 +276,9 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
             ..Default::default()
         };
         let mut config = event_prompts();
-        config
-            .drama_designer
-            .as_mut()
-            .unwrap()
-            .event_designer
-            .opening_review_enabled = true;
+        crate::typestate::edit_drama(&mut config, |drama| {
+            drama.event_designer.opening_review_enabled = true;
+        });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
         let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)

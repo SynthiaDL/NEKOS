@@ -19,9 +19,9 @@ fn opening_input() -> nekos::components::planning::designer::DesignerInput {
     .unwrap()
 }
 fn command(binary: &str) -> Command {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let mut command = Command::new(binary);
     command.current_dir(root());
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let directory = root().join("worklog/offline-tool-tests");
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join(format!(
@@ -32,19 +32,19 @@ fn command(binary: &str) -> Command {
     let source = include_str!("../../runtime.toml")
         .replace(
             "prompt_config = \"prompts.toml\"",
-            &format!("prompt_config = {:?}", root().join("prompts.toml")),
+            &format!(
+                "prompt_config = {}",
+                serde_json::to_string(root().join("prompts.toml").to_str().unwrap()).unwrap()
+            ),
+        )
+        .replace("bin = \"agy\"", "bin = \"/nonexistent/nekos-offline-agy\"")
+        .replace(
+            "bin = \"codex\"",
+            "bin = \"/nonexistent/nekos-offline-codex\"",
         )
         .replace(
-            "antigravity_bin = \"agy\"",
-            "antigravity_bin = \"/nonexistent/nekos-offline-agy\"",
-        )
-        .replace(
-            "codex_bin = \"codex\"",
-            "codex_bin = \"/nonexistent/nekos-offline-codex\"",
-        )
-        .replace(
-            "claude_bin = \"claude\"",
-            "claude_bin = \"/nonexistent/nekos-offline-claude\"",
+            "bin = \"claude\"",
+            "bin = \"/nonexistent/nekos-offline-claude\"",
         );
     std::fs::write(&path, source).unwrap();
     command.env("NEKOS_CONFIG", path);
@@ -104,40 +104,40 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
 }
 #[test]
 fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
-    let mut config = nekos::domain::drama::events::DesignerConfig::default();
+    let mut config = nekos::domain::drama::events::CreativePlanningConfig::default();
     config.opening.candidate_count = 1;
     let request =
         designer_request(DesignerPhase::Opening, &config, "嘉祥", &opening_input()).unwrap();
     let mut candidate = json!({"beginning":"巧克力邀请香草一起挖沙。","new_details":[],"actors":["巧克力","香草"],"selection_actors":["巧克力"],"unresolved":"香草是否一起挖沙"});
     assert_eq!(
         validate_designer_output(
-            DesignerPhase::Opening,
-            &opening_input(),
+            &opening_input().check(DesignerPhase::Opening).unwrap(),
             config.opening.candidate_count,
-            &request,
-            json!({"candidates":[candidate.clone()]})
+            request
+                .check_output(json!({"candidates":[candidate.clone()]}))
+                .unwrap()
         )
         .unwrap()["valid_indices"],
         json!([0])
     );
     assert!(
         validate_designer_output(
-            DesignerPhase::Opening,
-            &opening_input(),
+            &opening_input().check(DesignerPhase::Opening).unwrap(),
             config.opening.candidate_count,
-            &request,
-            json!({"candidates":[candidate.clone(),candidate.clone()]})
+            request
+                .check_output(json!({"candidates":[candidate.clone(),candidate.clone()]}))
+                .unwrap()
         )
         .is_err()
     );
     candidate["actors"] = json!(["巧克力", "不在场的人"]);
     assert_eq!(
         validate_designer_output(
-            DesignerPhase::Opening,
-            &opening_input(),
+            &opening_input().check(DesignerPhase::Opening).unwrap(),
             config.opening.candidate_count,
-            &request,
-            json!({"candidates":[candidate]})
+            request
+                .check_output(json!({"candidates":[candidate]}))
+                .unwrap()
         )
         .unwrap()["valid_indices"],
         json!([])
@@ -209,12 +209,12 @@ fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
         contracts::persistence::{ArchivedTurn, Session},
         domain::{
             background::BackgroundUpdate,
-            turns::{ContextDraft, TranscriptTurn},
+            turns::{CommittedContext, TranscriptTurn},
         },
         inference::types::ModelContent,
     };
     let dir = tempfile::tempdir().unwrap();
-    let context = ContextDraft {
+    let context = CommittedContext {
         session: Session {
             id: "fork".into(),
             player_character: "嘉祥".into(),

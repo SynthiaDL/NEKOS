@@ -1,5 +1,6 @@
 //! Opt-in experiment runner: explicit input artifacts, storage-free transports, no gameplay commit.
 use clap::{Parser, ValueEnum};
+use nekos::config::{BackendKind, ClientConfig};
 use nekos::{Result, inference::types::StructuredRequest};
 use std::path::PathBuf;
 #[derive(Clone, ValueEnum)]
@@ -53,15 +54,14 @@ async fn main() -> Result<()> {
         input: std::fs::read_to_string(args.input)?.into(),
         schema: serde_json::from_str(&std::fs::read_to_string(args.schema)?)?,
     };
-    use nekos::config::{BackendConfig, ClientConfig};
     let backend = match args.backend {
-        Backend::Openai => BackendConfig::Openai,
-        Backend::Openrouter => BackendConfig::Openrouter,
-        Backend::Gemini => BackendConfig::Gemini,
-        Backend::Codex => BackendConfig::CodexAppServer,
-        Backend::Antigravity => BackendConfig::Antigravity,
+        Backend::Openai => BackendKind::Openai,
+        Backend::Openrouter => BackendKind::Openrouter,
+        Backend::Gemini => BackendKind::Gemini,
+        Backend::Codex => BackendKind::CodexAppServer,
+        Backend::Antigravity => BackendKind::Antigravity,
     };
-    let config = ClientConfig {
+    let config: ClientConfig = nekos::config::ClientSettings {
         backend,
         model: args.model,
         reasoning_effort: args.effort,
@@ -70,15 +70,20 @@ async fn main() -> Result<()> {
             "disabled" => Some(false),
             _ => None,
         },
-        provider: args.provider,
+        openrouter_provider: args.provider,
         max_output_tokens: if args.max_output_tokens == 0 {
             None
         } else {
             Some(args.max_output_tokens)
         },
-    };
-    let client = config.build_structured(&runtime.infrastructure, None)?;
-    let result = request.decode::<serde_json::Value>(client.complete(&request).await?)?;
+    }
+    .into();
+    let client = config
+        .clone()
+        .check(&runtime.llm_backends)?
+        .prepare()?
+        .build_structured(None)?;
+    let result = request.decode::<serde_json::Value, _>(client.complete(&request).await?)?;
     let artifact = serde_json::json!({"value":result.value,"usage":result.usage,"metrics":{"duration_ms":result.metrics.duration_ms,"request_attempts":result.metrics.request_attempts,"retry_wait_ms":result.metrics.retry_wait_ms}});
     std::fs::write(args.output, serde_json::to_string_pretty(&artifact)?)?;
     Ok(())

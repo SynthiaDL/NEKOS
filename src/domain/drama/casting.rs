@@ -1,14 +1,14 @@
 use super::{
-    AdvanceCtx, BTreeMap, BTreeSet, Digest, Direction, DramaConfig, DramaTrace, Eligibility,
-    Episode, Exclusion, Facet, InterventionAssessment, InterventionState, Leave, Result, Rng,
-    SeedableRng, Selection, Sha256, Status, StdRng, invalid, pick, repetition_weight,
+    BTreeMap, BTreeSet, DeparturePermission, Digest, Direction, DirectionCore, DramaAdvanceContext,
+    DramaConfigData, DramaState, DramaTrace, Eligibility, Facet, InterventionAssessment, Result,
+    Rng, SeedableRng, Selection, Sha256, Status, StdRng, invalid, pick, repetition_weight,
     trace::{CastDraw, CastingTrace},
 };
 
-impl InterventionState {
+impl DramaState {
     pub(super) fn draw_pool(
         &self,
-        config: &DramaConfig,
+        config: &DramaConfigData,
         eligibility: &[Eligibility],
         player: &str,
     ) -> BTreeMap<String, Vec<Facet>> {
@@ -42,7 +42,7 @@ impl InterventionState {
 
     pub(super) fn diversity_weights(
         &self,
-        config: &DramaConfig,
+        config: &DramaConfigData,
         eligibility: &[Eligibility],
     ) -> BTreeMap<String, BTreeMap<String, u64>> {
         let d = &config.intervention.diversity;
@@ -101,7 +101,7 @@ impl InterventionState {
         &mut self,
         selections: &[Selection],
         eligibility: &[Eligibility],
-        config: &DramaConfig,
+        config: &DramaConfigData,
     ) {
         for s in selections {
             let e = eligibility.iter().find(|e| e.actor == s.actor).unwrap();
@@ -129,7 +129,7 @@ impl InterventionState {
 }
 
 pub(super) fn eligible_pool(
-    config: &DramaConfig,
+    config: &DramaConfigData,
     eligibility: &[Eligibility],
     player: &str,
 ) -> BTreeMap<String, Vec<Facet>> {
@@ -161,7 +161,7 @@ pub(super) fn eligible_pool(
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn sample_cast(
-    config: &DramaConfig,
+    config: &DramaConfigData,
     mut pool: BTreeMap<String, Vec<Facet>>,
     history: &[Vec<String>],
     facet_history: &BTreeMap<String, Vec<String>>,
@@ -170,11 +170,11 @@ pub(super) fn sample_cast(
     seed: &str,
     turn: usize,
     at: &str,
-) -> Option<(Episode, CastingTrace)> {
+) -> Option<(DirectionCore, CastingTrace)> {
     if pool.is_empty() {
         return None;
     }
-    let (size, size_roll) = pick(seed, "cast_size", &config.cast_weights.map(u64::from));
+    let (size, size_roll) = pick(seed, "cast_size", &config.cast_size_weights.map(u64::from));
     let size = (size + 1).min(pool.len());
     let mut selections = Vec::new();
     let mut draws = Vec::new();
@@ -244,7 +244,7 @@ pub(super) fn sample_cast(
             },
         });
     }
-    let episode = Episode {
+    let episode = DirectionCore {
         id: format!("drama-{:x}", Sha256::digest(seed)),
         selections,
         created_turn: turn,
@@ -262,16 +262,16 @@ pub(super) fn sample_cast(
     ))
 }
 
-impl InterventionState {
+impl DramaState {
     pub(super) fn draw_ordinary(
         &mut self,
-        ctx: &AdvanceCtx<'_>,
+        ctx: &DramaAdvanceContext<'_>,
         a: &InterventionAssessment,
-        leave: &BTreeMap<String, Leave>,
+        leave: &BTreeMap<String, DeparturePermission>,
         trace: &mut DramaTrace,
         increment: f64,
     ) -> Result<()> {
-        let AdvanceCtx {
+        let DramaAdvanceContext {
             config,
             player,
             seed,
@@ -302,25 +302,8 @@ impl InterventionState {
             if !leave.get(&e.actor).is_some_and(|l| l.turn_away) {
                 e.available = false;
             }
-            for s in self
-                .directions()
-                .flat_map(|d| {
-                    d.episode.selections.iter().filter(move |s| {
-                        d.episode.created_turn == turn
-                            || s.realization.scale
-                                == crate::domain::drama::realization::Scale::MultiBeat
-                    })
-                })
-                .filter(|s| s.actor == e.actor)
-            {
-                if !e.exclusions.iter().any(|x| x.facet_id == s.facet.id) {
-                    e.exclusions.push(Exclusion {
-                        facet_id: s.facet.id.clone(),
-                        reason: "already in an effective direction".into(),
-                    });
-                }
-            }
         }
+        self.exclude_effective_facets(&mut eligibility, turn, "already in an effective direction");
         trace.filtered_eligibility = Some(eligibility.clone());
         if roll < probability {
             let overrides = self.diversity_weights(config, &eligibility);
@@ -329,7 +312,7 @@ impl InterventionState {
             if let Some((mut episode, casting)) = sample_cast(
                 config,
                 pool,
-                &self.history,
+                &self.cast_history,
                 &self.facet_history,
                 &overrides,
                 &trace.repeating_actors,
@@ -355,7 +338,7 @@ impl InterventionState {
                 ));
                 trace.realizations = Some(episode.selections.clone());
                 let direction = Direction {
-                    episode,
+                    core: episode,
                     topology_allocation: false,
                     opening: None,
                 };
@@ -366,15 +349,15 @@ impl InterventionState {
     }
 }
 
-impl InterventionState {
+impl DramaState {
     fn realize_selections(
         &self,
-        ctx: &AdvanceCtx<'_>,
+        ctx: &DramaAdvanceContext<'_>,
         eligibility: &[Eligibility],
-        leave: &BTreeMap<String, Leave>,
+        leave: &BTreeMap<String, DeparturePermission>,
         selections: &mut Vec<Selection>,
     ) -> Vec<String> {
-        let AdvanceCtx {
+        let DramaAdvanceContext {
             config,
             player,
             seed,

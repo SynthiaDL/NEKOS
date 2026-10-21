@@ -14,8 +14,8 @@ pub struct Clients<W, C> {
     pub audits: BTreeMap<String, Arc<C>>,
     pub verification: Arc<C>,
     pub revision_continuity: Arc<C>,
-    pub balance: Option<Arc<C>>,
-    pub voice: Option<Arc<C>>,
+    pub balance: Option<Arc<dyn crate::components::review::client::BalanceClient>>,
+    pub voice: Option<Arc<dyn crate::components::review::client::VoiceClient>>,
     pub planning: BTreeMap<PlanningTask, Arc<dyn StructuredClient>>,
 }
 impl<W: WriterClient, C: CorrectorClient> Clients<W, C> {

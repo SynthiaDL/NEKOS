@@ -3,9 +3,20 @@ use crate::domain::drama::{Eligibility, Facet, pick};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use strum::VariantArray;
 
 #[derive(
-    Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+    strum::VariantArray,
+    Debug,
+    Clone,
+    Copy,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Scale {
@@ -46,8 +57,9 @@ pub struct Realization {
     pub player_dependent: bool,
 }
 pub fn default_profiles() -> Vec<Profile> {
-    [Scale::SingleBeat, Scale::MultiBeat]
-        .into_iter()
+    Scale::VARIANTS
+        .iter()
+        .copied()
         .map(|scale| Profile {
             scale,
             scale_weight: 1,

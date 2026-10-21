@@ -13,6 +13,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("inference file task failed: {0}")]
+    FileTask(#[from] tokio::task::JoinError),
     #[error("Antigravity conversation unavailable: {0}")]
     AntigravityConversationMissing(String),
     #[error("Antigravity CLI error: {0}")]

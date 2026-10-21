@@ -22,11 +22,12 @@ impl Storage {
             .map(|(key, (kind, version, raw))| {
                 Ok((
                     key,
-                    Document {
+                    Document::new(crate::contracts::persistence::DocumentData {
                         kind,
                         version,
                         payload: Some(serde_json::from_str(&raw)?),
-                    },
+                    })
+                    .check()?,
                 ))
             })
             .collect()
@@ -39,7 +40,6 @@ impl Storage {
         let namespace = namespace.to_owned();
         let mut rows = Vec::new();
         for (key, document) in documents {
-            document.validate()?;
             let payload = document
                 .payload
                 .as_ref()

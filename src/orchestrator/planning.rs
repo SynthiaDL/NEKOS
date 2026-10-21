@@ -4,11 +4,11 @@ use crate::config::Error as ConfigError;
 use crate::{
     Result,
     components::planning::{
-        BackgroundPlanner, PlanningRequest, PlanningTask,
-        prepared::{CallEvent, OutputOrigin, PreparedCall},
+        PlanningRequest, PlanningTask, WorldPlanningSession,
+        prepared::{CallEvent, OutputOrigin, PlanningCallExecutor},
         recognition::Recognizing,
     },
-    domain::turns::ContextDraft,
+    domain::turns::CommittedContext,
     inference::types::{ModelMetrics, StructuredClient},
     prompt_config::render_player_character,
     storage::Storage,
@@ -17,7 +17,8 @@ mod creative;
 
 pub(super) struct PlanningPrompts<'a> {
     pub(super) planner: Option<&'a crate::prompt_config::PlannerPrompt>,
-    pub(super) drama_designer: Option<&'a crate::domain::drama::ValidatedDramaConfig>,
+    pub(super) drama_designer:
+        Option<&'a crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
 }
 pub(super) struct PlanningPipeline<'a> {
     pub(super) storage: &'a Storage,
@@ -26,8 +27,11 @@ pub(super) struct PlanningPipeline<'a> {
         &'a std::collections::BTreeMap<PlanningTask, std::sync::Arc<dyn StructuredClient>>,
 }
 struct RecognizedWorld {
-    background: crate::domain::background::BackgroundUpdate,
-    results: Vec<crate::components::planning::RecognitionResult>,
+    background:
+        crate::components::planning::Background<crate::components::planning::BackgroundChecked>,
+    results: Vec<
+        crate::components::planning::Recognition<crate::components::planning::RecognitionChecked>,
+    >,
     deferred: Option<crate::components::planning::recognition::CharacterizationTemplate>,
 }
 impl PlanningPipeline<'_> {
@@ -41,20 +45,20 @@ impl PlanningPipeline<'_> {
             })?)
     }
 
-    fn call(&self, task: &PlanningRequest) -> Result<PreparedCall<'_>> {
-        Ok(PreparedCall {
+    fn call(&self, task: &PlanningRequest) -> Result<PlanningCallExecutor<'_>> {
+        Ok(PlanningCallExecutor {
             client: self.client(task)?,
             storage: self.storage,
         })
     }
     pub(super) async fn plan_world(
         &self,
-        context: &ContextDraft,
+        context: &CommittedContext,
         input: &str,
         trace: &mut AttemptTrace<'_>,
-    ) -> Result<PlannedWorld> {
+    ) -> Result<Option<PlannedWorld>> {
         let Some(prompt) = self.prompts.planner else {
-            return Ok(PlannedWorld::default());
+            return Ok(None);
         };
         let config = self.prompts.drama_designer.ok_or_else(|| {
             ConfigError::InvalidConfiguration("planner requires drama configuration".into())
@@ -70,7 +74,7 @@ impl PlanningPipeline<'_> {
                 )
             })
             .collect();
-        let mut planner = BackgroundPlanner::new(
+        let mut planner = WorldPlanningSession::new(
             crate::repository::Repository::new(self.storage)
                 .world_state(&context.session)
                 .await?,
@@ -92,7 +96,9 @@ impl PlanningPipeline<'_> {
         } = self
             .recognize_world(&planner, &instructions, config.enabled, context, trace)
             .await?;
-        planner.accept_recognitions(background, results)?;
+        planner
+            .prepare_recognitions(background, results)?
+            .apply(&mut planner)?;
         if let Some(mut drawn) = deferred
             .map(|template| template.narrow(&planner))
             .transpose()?
@@ -104,7 +110,7 @@ impl PlanningPipeline<'_> {
             let mut events = Vec::new();
             let result = drawn.recognize(&call, raw, &mut events).await;
             self.record_events(&drawn.task, events, trace).await?;
-            planner.apply_draw_characterizations(&result?.characterizations)?;
+            planner.apply_draw_characterizations(result?)?;
         }
         self.design_creative(&mut planner, config, context, input, &root, trace)
             .await?;
@@ -113,18 +119,18 @@ impl PlanningPipeline<'_> {
                 "drama_draw",
                 "local",
                 "recency_weighted_rng",
-                &serde_json::to_string(&planner.state.drama)?,
+                &serde_json::to_string(&planner.state().drama)?,
                 ModelMetrics::default(),
             )
             .await?;
-        planner.into_plan()
+        planner.into_plan().map(Some)
     }
     async fn recognize_world(
         &self,
-        planner: &BackgroundPlanner,
+        planner: &WorldPlanningSession,
         instructions: &crate::prompt_config::PlanningInstructions,
         enabled: bool,
-        context: &ContextDraft,
+        context: &CommittedContext,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<RecognizedWorld> {
         let attempt_id = trace.attempt_id().to_owned();
@@ -169,15 +175,16 @@ impl PlanningPipeline<'_> {
             Err(error) => {
                 for (task, raw) in tasks.iter().zip(&raw) {
                     if let Ok(raw) = raw {
-                        let client = self.client(task)?;
-                        trace
-                            .record_model_stage(
-                                &format!("{}_unapplied", task.request.name),
-                                client.backend_name(),
-                                client.model_name(),
-                                raw,
-                            )
-                            .await?;
+                        self.record_events(
+                            task,
+                            vec![CallEvent::Output {
+                                label: format!("{}_unapplied", task.request.name),
+                                origin: raw.origin,
+                                output: raw.output.clone(),
+                            }],
+                            trace,
+                        )
+                        .await?;
                     }
                 }
                 return Err(error);

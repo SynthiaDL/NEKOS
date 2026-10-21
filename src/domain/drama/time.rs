@@ -3,33 +3,56 @@ use crate::domain::drama::topology::{Estimate, Span};
 use crate::domain::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-const SPANS: [Span; 5] = [
-    Span::FewMinutes,
-    Span::QuarterHour,
-    Span::HalfHour,
-    Span::Hour,
-    Span::Hours,
-];
+use strum::VariantArray;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "ActivityTimeFields")]
 pub struct ActivityTimeConfig {
     /// Lowest per-mille weight for approaching an NPC busy elsewhere or unable to act.
-    pub approach_floor_permille: u32,
+    approach_floor_permille: u32,
     /// Minutes each recognized span stands for as the shortest end of a range.
-    pub shortest_minutes: BTreeMap<Span, f64>,
+    shortest_minutes: BTreeMap<Span, f64>,
     /// Minutes each recognized span stands for as the longest end of a range.
-    pub longest_minutes: BTreeMap<Span, f64>,
+    longest_minutes: BTreeMap<Span, f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActivityTimeFields {
+    approach_floor_permille: u32,
+    shortest_minutes: BTreeMap<Span, f64>,
+    longest_minutes: BTreeMap<Span, f64>,
+}
+impl TryFrom<ActivityTimeFields> for ActivityTimeConfig {
+    type Error = Error;
+    fn try_from(fields: ActivityTimeFields) -> Result<Self> {
+        Self::new(
+            fields.approach_floor_permille,
+            fields.shortest_minutes,
+            fields.longest_minutes,
+        )
+    }
 }
 
 impl Default for ActivityTimeConfig {
     fn default() -> Self {
-        let table = |minutes: [f64; 5]| SPANS.into_iter().zip(minutes).collect();
+        let (shortest_minutes, longest_minutes) = Span::VARIANTS
+            .iter()
+            .map(|&span| {
+                let (shortest, longest) = match span {
+                    Span::FewMinutes => (2.0, 5.0),
+                    Span::QuarterHour => (10.0, 20.0),
+                    Span::HalfHour => (20.0, 40.0),
+                    Span::Hour => (45.0, 90.0),
+                    Span::Hours => (120.0, 300.0),
+                };
+                ((span, shortest), (span, longest))
+            })
+            .unzip();
         Self {
             approach_floor_permille: 150,
-            shortest_minutes: table([2.0, 10.0, 20.0, 45.0, 120.0]),
-            longest_minutes: table([5.0, 20.0, 40.0, 90.0, 300.0]),
+            shortest_minutes,
+            longest_minutes,
         }
     }
 }
@@ -41,10 +64,26 @@ const UNKNOWN: Estimate = Estimate {
 };
 
 impl ActivityTimeConfig {
-    pub fn validate(&self) -> Result<()> {
+    pub fn new(
+        approach_floor_permille: u32,
+        shortest_minutes: BTreeMap<Span, f64>,
+        longest_minutes: BTreeMap<Span, f64>,
+    ) -> Result<Self> {
+        let config = Self {
+            approach_floor_permille,
+            shortest_minutes,
+            longest_minutes,
+        };
+        config.validate()?;
+        Ok(config)
+    }
+    pub fn approach_floor_permille(&self) -> u32 {
+        self.approach_floor_permille
+    }
+    fn validate(&self) -> Result<()> {
         let increasing = |table: &BTreeMap<Span, f64>| {
-            table.len() == SPANS.len()
-                && SPANS
+            table.len() == Span::VARIANTS.len()
+                && Span::VARIANTS
                     .iter()
                     .map(|s| table.get(s).copied().unwrap_or(f64::NAN))
                     .try_fold(0.0, |previous, m| {
@@ -55,7 +94,7 @@ impl ActivityTimeConfig {
         if self.approach_floor_permille > 1000
             || !increasing(&self.shortest_minutes)
             || !increasing(&self.longest_minutes)
-            || SPANS
+            || Span::VARIANTS
                 .iter()
                 .any(|s| self.shortest_minutes[s] >= self.longest_minutes[s])
         {
@@ -89,18 +128,29 @@ impl ActivityTimeConfig {
     }
 
     /// Per-mille chance that an activity still running `t1` minutes after it began ends by `t2`.
-    pub fn leave_permille(&self, estimate: Option<Estimate>, t1: f64, t2: f64) -> u32 {
-        let before = 1.0 - self.ended(estimate, t1);
+    pub fn leave_permille(
+        &self,
+        estimate: Option<Estimate>,
+        previous_elapsed_minutes: f64,
+        current_elapsed_minutes: f64,
+    ) -> u32 {
+        let before = 1.0 - self.ended(estimate, previous_elapsed_minutes);
         if before <= 0.0 {
             return 1000;
         }
-        let hazard = 1.0 - (1.0 - self.ended(estimate, t2.max(t1))) / before;
+        let hazard = 1.0
+            - (1.0
+                - self.ended(
+                    estimate,
+                    current_elapsed_minutes.max(previous_elapsed_minutes),
+                ))
+                / before;
         permille(hazard)
     }
 
     /// Per-mille weight for drawing an NPC whose activity has run `t` minutes as a counterpart.
-    pub fn approach_permille(&self, estimate: Option<Estimate>, t: f64) -> u32 {
-        permille(self.ended(estimate, t)).max(self.approach_floor_permille)
+    pub fn approach_permille(&self, estimate: Option<Estimate>, elapsed_minutes: f64) -> u32 {
+        permille(self.ended(estimate, elapsed_minutes)).max(self.approach_floor_permille)
     }
 
     /// Whether an activity has run past its longest plausible length.
@@ -176,5 +226,19 @@ mod tests {
         let mut c = ActivityTimeConfig::default();
         c.shortest_minutes.insert(FewMinutes, 5.0);
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn deserialization_rejects_missing_spans_and_preserves_the_wire_shape() {
+        let config = ActivityTimeConfig::default();
+        let value = serde_json::to_value(&config).unwrap();
+        let decoded: ActivityTimeConfig = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+        let mut missing = value.clone();
+        missing["shortest_minutes"].as_object_mut().unwrap().clear();
+        assert!(serde_json::from_value::<ActivityTimeConfig>(missing).is_err());
+        let mut invalid = value;
+        invalid["approach_floor_permille"] = serde_json::json!(1001);
+        assert!(serde_json::from_value::<ActivityTimeConfig>(invalid).is_err());
     }
 }

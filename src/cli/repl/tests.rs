@@ -1,6 +1,6 @@
 use super::{
     command::Command,
-    files::{export_session, find_scene_file, scene_files},
+    files::{export_session, scan_scenes},
 };
 use nekos::{contracts::Usage, domain::scene::SceneFile, repository::Repository};
 use std::{collections::HashSet, path::Path};
@@ -168,22 +168,21 @@ async fn export_includes_branch_ancestors_and_preserves_existing_files() {
     assert!(!missing_output.exists());
 }
 
-#[test]
-fn bundled_scenes_are_valid_unique_and_discoverable() {
+#[tokio::test]
+async fn bundled_scenes_are_valid_unique_and_discoverable() {
     let directory = Path::new("scenes");
-    let paths = scene_files(directory).unwrap();
-    assert!(!paths.is_empty());
+    let scan = scan_scenes(directory).await.unwrap();
+    assert!(!scan.files.is_empty());
+    assert!(scan.warnings.is_empty());
 
     let mut ids = HashSet::new();
-    for path in paths {
-        let scene = SceneFile::load(&path).unwrap();
+    for (path, scene) in scan.files {
         assert!(
             ids.insert(scene.id.clone()),
             "duplicate scene id {}",
             scene.id
         );
-        let (_, discovered) = find_scene_file(directory, &scene.id).unwrap().unwrap();
-        assert_eq!(discovered, scene);
+        assert_eq!(SceneFile::load(&path).unwrap(), scene);
     }
 }
 
@@ -228,8 +227,7 @@ impl nekos::components::review::client::WriterClient for OfflineClient {
         &self,
         _: &str,
         _: &nekos::inference::LogicalContext,
-        _: bool,
-        _: bool,
+        _: nekos::components::review::client::WriterOptions,
     ) -> impl std::future::Future<
         Output = nekos::Result<
             nekos::components::review::client::WriterOutput<nekos::domain::narrative::TurnDraft>,
@@ -277,11 +275,12 @@ async fn offline_runtime(
 ) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient> {
     use std::{collections::BTreeMap, sync::Arc};
     let storage = nekos::storage::Storage::open(path).await.unwrap();
-    let mut prompts = nekos::prompt_config::PromptConfig::load(Path::new("prompts.toml")).unwrap();
+    let mut prompts =
+        nekos::prompt_config::BehaviorConfig::load(Path::new("prompts.toml")).unwrap();
     prompts.planner = None;
     prompts.drama_designer = None;
-    prompts.corrector.balance = None;
-    prompts.corrector.voice_monitor = None;
+    prompts.corrector.balance.policy = None;
+    prompts.corrector.voice.monitoring = None;
     let client = Arc::new(OfflineClient);
     let clients = nekos::orchestrator::Clients {
         draft: client.clone(),

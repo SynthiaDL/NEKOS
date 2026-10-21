@@ -2,9 +2,9 @@
 use nekos::{
     contracts::persistence::{GenerationAttempt, GenerationStage, Scene, Session},
     domain::{
-        drama::InterventionState,
+        drama::DramaState,
         scene::SceneFile,
-        turns::{CompletedTurn, ContextDraft, TranscriptTurn},
+        turns::{CommittedContext, CompletedTurn, TranscriptTurn},
         world::WorldState,
     },
 };
@@ -32,11 +32,12 @@ pub(super) enum Event {
         path: PathBuf,
     },
     SceneMissing(String),
+    SceneWarning(super::files::SceneWarning),
     PlayerRequired,
     SceneLoaded(Scene),
     Scenes {
         imported: Vec<Scene>,
-        files: Vec<(PathBuf, nekos::domain::Result<SceneFile>)>,
+        files: Vec<(PathBuf, SceneFile)>,
     },
     Sessions(Vec<(Session, String)>),
     SessionLoaded(String),
@@ -50,10 +51,10 @@ pub(super) enum Event {
         session: Session,
         turn: String,
     },
-    State(Box<ContextDraft>),
+    State(Box<CommittedContext>),
     World(Box<WorldState>),
     Drama {
-        state: Option<Box<InterventionState>>,
+        state: Option<Box<DramaState>>,
         turn: usize,
         view: Option<String>,
     },
