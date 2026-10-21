@@ -1,4 +1,5 @@
-use nekos::domain::drama::{MetricEvidence, Metrics};
+use nekos::components::planning::drama::MetricEvidence;
+use nekos::components::planning::drama::Metrics;
 
 #[test]
 fn metrics_are_per_actor_and_obsolete_global_schema_is_rejected() {
@@ -20,7 +21,7 @@ fn metrics_are_per_actor_and_obsolete_global_schema_is_rejected() {
 #[test]
 fn compact_topology_schema_rejects_removed_analysis_fields() {
     let schema = serde_json::to_string(&schemars::schema_for!(
-        nekos::domain::drama::topology::Structure
+        nekos::components::planning::drama::topology::Structure
     ))
     .unwrap();
     for field in ["roles", "edges", "stimulus", "evidence"] {
@@ -29,8 +30,10 @@ fn compact_topology_schema_rejects_removed_analysis_fields() {
     assert!(schema.contains("matter"));
     assert!(!schema.contains("quote"));
     assert!(
-        serde_json::from_value::<nekos::domain::drama::topology::Structure>(serde_json::json!({
-        "kind":"dyadic","participants":["a","b"],"matter":"original","roles":[]}))
+        serde_json::from_value::<nekos::components::planning::drama::topology::Structure>(
+            serde_json::json!({
+        "kind":"dyadic","participants":["a","b"],"matter":"original","roles":[]})
+        )
         .is_err()
     );
 }

@@ -42,7 +42,7 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
             .as_ref()
             .map(|c| {
                 c.build_balance(&storage).map(|v| {
-                    Arc::new(v) as Arc<dyn nekos::components::review::client::BalanceClient>
+                    Arc::new(v) as Arc<dyn nekos::components::balance::client::BalanceClient>
                 })
             })
             .transpose()?,
@@ -51,7 +51,7 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
             .as_ref()
             .map(|c| {
                 c.build_voice(&storage)
-                    .map(|v| Arc::new(v) as Arc<dyn nekos::components::review::client::VoiceClient>)
+                    .map(|v| Arc::new(v) as Arc<dyn nekos::components::voice::client::VoiceClient>)
             })
             .transpose()?,
         planning,

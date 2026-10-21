@@ -14,17 +14,20 @@ struct Args {
     turns: Option<usize>,
 }
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::{
-    components::prompt::render_player_character,
-    components::review::config::balance::BalanceSettings,
-    components::review::{client::BalanceClient, inputs::context_cache_prefix},
-    domain::balance::{Config, Request},
-    domain::turns::CommittedContext,
-    inference::{
-        Authority, ContextKind, InputBinding, LogicalContext,
-        types::{CallInput, InputPart, ModelContent},
-    },
-};
+use nekos::components::balance::client::BalanceClient;
+use nekos::components::balance::config::BalanceSettings;
+use nekos::components::balance::policy::Config;
+use nekos::components::balance::policy::Request;
+use nekos::components::context::CommittedContext;
+use nekos::components::context::context_cache_prefix;
+use nekos::components::prompt::render_player_character;
+use nekos::inference::Authority;
+use nekos::inference::ContextKind;
+use nekos::inference::InputBinding;
+use nekos::inference::LogicalContext;
+use nekos::inference::types::CallInput;
+use nekos::inference::types::InputPart;
+use nekos::inference::types::ModelContent;
 
 const BATCH: usize = 40;
 
@@ -46,7 +49,7 @@ async fn main() -> nekos::Result<()> {
             "Balance probe requires its own enabled recognition configuration".into(),
         )
     })?;
-    let config = nekos::components::review::config::balance::load_balance(
+    let config = nekos::components::balance::config::load_balance(
         std::path::Path::new("."),
         &BalanceSettings {
             catalog_file: catalog.clone(),

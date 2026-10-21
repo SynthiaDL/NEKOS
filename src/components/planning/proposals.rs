@@ -1,0 +1,474 @@
+//! Proposal review feedback is planning metadata, never a rollback of world facts.
+use crate::components::error::Error;
+use crate::components::error::Result;
+use crate::components::planning::drama::DramaState;
+use crate::components::planning::drama::events::HookStatus;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RejectionScope {
+    CurrentProposal,
+    FuturePlan { impact: String },
+}
+impl RejectionScope {
+    pub fn is_future(&self) -> bool {
+        matches!(self, Self::FuturePlan { .. })
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "ProposalRejectionWire", into = "ProposalRejectionWire")]
+#[schemars(with = "ProposalRejectionWire")]
+pub struct ProposalRejection {
+    pub proposal_ref: String,
+    pub scope: RejectionScope,
+    pub faulty_premise: String,
+    pub basis: String,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[schemars(rename = "RejectionScope")]
+enum ScopeWire {
+    CurrentProposal,
+    FuturePlan,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "ProposalRejection")]
+struct ProposalRejectionWire {
+    proposal_ref: String,
+    scope: ScopeWire,
+    faulty_premise: String,
+    basis: String,
+    future_impact: Option<String>,
+}
+impl TryFrom<ProposalRejectionWire> for ProposalRejection {
+    type Error = String;
+    fn try_from(w: ProposalRejectionWire) -> std::result::Result<Self, String> {
+        let scope = match (w.scope, w.future_impact) {
+            (ScopeWire::CurrentProposal, None) => RejectionScope::CurrentProposal,
+            (ScopeWire::FuturePlan, Some(impact)) if !impact.trim().is_empty() => {
+                RejectionScope::FuturePlan { impact }
+            }
+            _ => return Err("invalid proposal rejection scope/impact".into()),
+        };
+        Ok(Self {
+            proposal_ref: w.proposal_ref,
+            scope,
+            faulty_premise: w.faulty_premise,
+            basis: w.basis,
+        })
+    }
+}
+impl From<ProposalRejection> for ProposalRejectionWire {
+    fn from(r: ProposalRejection) -> Self {
+        let (scope, future_impact) = match r.scope {
+            RejectionScope::CurrentProposal => (ScopeWire::CurrentProposal, None),
+            RejectionScope::FuturePlan { impact } => (ScopeWire::FuturePlan, Some(impact)),
+        };
+        Self {
+            proposal_ref: r.proposal_ref,
+            scope,
+            future_impact,
+            faulty_premise: r.faulty_premise,
+            basis: r.basis,
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalKind {
+    Opening,
+    Setup,
+    Payoff,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProposalContent {
+    Opening {
+        direction_id: String,
+        opening: crate::components::planning::drama::events::Opening,
+    },
+    Setup {
+        hook_id: String,
+        candidate: crate::components::planning::drama::events::HookCandidate,
+    },
+    Payoff {
+        hook_id: String,
+        opening: crate::components::planning::drama::events::Opening,
+    },
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "ProposalWire", into = "ProposalWire")]
+pub struct Proposal {
+    pub reference: String,
+    pub content: ProposalContent,
+}
+impl Proposal {
+    pub fn kind(&self) -> ProposalKind {
+        match self.content {
+            ProposalContent::Opening { .. } => ProposalKind::Opening,
+            ProposalContent::Setup { .. } => ProposalKind::Setup,
+            ProposalContent::Payoff { .. } => ProposalKind::Payoff,
+        }
+    }
+    pub fn owner_id(&self) -> &str {
+        match &self.content {
+            ProposalContent::Opening { direction_id, .. } => direction_id,
+            ProposalContent::Setup { hook_id, .. } | ProposalContent::Payoff { hook_id, .. } => {
+                hook_id
+            }
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProposalWire {
+    reference: String,
+    kind: ProposalKind,
+    owner_id: String,
+    content: ProposalContentWire,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum ProposalContentWire {
+    Opening(crate::components::planning::drama::events::Opening),
+    Setup(crate::components::planning::drama::events::HookCandidate),
+}
+impl TryFrom<ProposalWire> for Proposal {
+    type Error = String;
+    fn try_from(w: ProposalWire) -> std::result::Result<Self, Self::Error> {
+        let content = match (w.kind, w.content) {
+            (ProposalKind::Opening, ProposalContentWire::Opening(opening)) => {
+                ProposalContent::Opening {
+                    direction_id: w.owner_id,
+                    opening,
+                }
+            }
+            (ProposalKind::Setup, ProposalContentWire::Setup(candidate)) => {
+                ProposalContent::Setup {
+                    hook_id: w.owner_id,
+                    candidate,
+                }
+            }
+            (ProposalKind::Payoff, ProposalContentWire::Opening(opening)) => {
+                ProposalContent::Payoff {
+                    hook_id: w.owner_id,
+                    opening,
+                }
+            }
+            _ => return Err("proposal kind does not match content".into()),
+        };
+        Ok(Self {
+            reference: w.reference,
+            content,
+        })
+    }
+}
+impl From<Proposal> for ProposalWire {
+    fn from(p: Proposal) -> Self {
+        let kind = p.kind();
+        let owner_id = p.owner_id().to_owned();
+        let content = match p.content {
+            ProposalContent::Opening { opening, .. } | ProposalContent::Payoff { opening, .. } => {
+                ProposalContentWire::Opening(opening)
+            }
+            ProposalContent::Setup { candidate, .. } => ProposalContentWire::Setup(candidate),
+        };
+        Self {
+            reference: p.reference,
+            kind,
+            owner_id,
+            content,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RejectionRecord {
+    pub turn: usize,
+    pub sources: Vec<String>,
+    pub rejection: ProposalRejection,
+    pub original: Proposal,
+}
+
+pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
+    let mut out = Vec::new();
+    for d in state.directions() {
+        if let Some(opening) = d.projection().opening {
+            out.push(Proposal {
+                reference: format!("opening:{}:turn-{turn}", d.core.id),
+                content: ProposalContent::Opening {
+                    direction_id: d.core.id.clone(),
+                    opening: opening.clone(),
+                },
+            });
+        }
+    }
+    for h in &state.creative.hooks {
+        if h.status == HookStatus::Proposed
+            && h.created_turn == turn
+            && !state.creative.hook_plan_blocked(&h.id)
+        {
+            out.push(Proposal {
+                reference: format!("setup:{}:turn-{turn}", h.id),
+                content: ProposalContent::Setup {
+                    hook_id: h.id.clone(),
+                    candidate: h.proposal.clone(),
+                },
+            });
+        }
+    }
+    if let Some(payoff) = &state.creative.selected_payoff {
+        out.push(Proposal {
+            reference: format!("payoff:{}:turn-{turn}", payoff.hook_id),
+            content: ProposalContent::Payoff {
+                hook_id: payoff.hook_id.clone(),
+                opening: payoff.opening.clone(),
+            },
+        });
+    }
+    out
+}
+
+/// Immutable proposal identity for one review attempt.
+#[derive(Debug, Clone)]
+pub struct ProposalCatalog(std::sync::Arc<Vec<Proposal>>);
+impl ProposalCatalog {
+    pub fn new(proposals: Vec<Proposal>) -> Self {
+        Self(std::sync::Arc::new(proposals))
+    }
+}
+impl std::ops::Deref for ProposalCatalog {
+    type Target = [Proposal];
+    fn deref(&self) -> &[Proposal] {
+        &self.0
+    }
+}
+#[derive(Debug, Clone)]
+pub struct Rejections<State = crate::contracts::state::Unchecked> {
+    values: Vec<ProposalRejection>,
+    state: State,
+}
+#[derive(Debug, Clone)]
+pub struct RejectionsChecked {
+    catalog: ProposalCatalog,
+    originals: Vec<Proposal>,
+}
+impl Rejections {
+    pub fn new(values: Vec<ProposalRejection>) -> Self {
+        Self {
+            values,
+            state: crate::contracts::state::Unchecked,
+        }
+    }
+    pub fn check(
+        self,
+        catalog: &ProposalCatalog,
+        needs_revision: bool,
+    ) -> Result<Rejections<RejectionsChecked>> {
+        if !self.values.is_empty() && !needs_revision {
+            return Err(Error::InvalidModelOutput(
+                "proposal rejection requires a revision verdict".into(),
+            ));
+        }
+        let mut originals = Vec::with_capacity(self.values.len());
+        for r in &self.values {
+            let original = catalog.iter().find(|p| p.reference == r.proposal_ref);
+            if original.is_none()
+                || r.faulty_premise.trim().is_empty()
+                || r.basis.trim().is_empty()
+                || matches!(&r.scope, RejectionScope::FuturePlan { impact } if impact.trim().is_empty())
+            {
+                return Err(Error::InvalidModelOutput(
+                    "invalid proposal rejection reference, grounds or scope".into(),
+                ));
+            }
+            originals.push(original.expect("checked reference").clone());
+        }
+        Ok(Rejections {
+            values: self.values,
+            state: RejectionsChecked {
+                catalog: catalog.clone(),
+                originals,
+            },
+        })
+    }
+}
+impl Rejections<RejectionsChecked> {
+    pub fn belongs_to(&self, catalog: &ProposalCatalog) -> bool {
+        std::sync::Arc::ptr_eq(&self.state.catalog.0, &catalog.0)
+    }
+    /// Aggregation consumes already resolved references; it does not repeat semantic checks.
+    pub fn merge_into(&self, records: &mut Vec<RejectionRecord>, source: &str, turn: usize) {
+        for (r, original) in self.values.iter().zip(&self.state.originals) {
+            if let Some(old) = records
+                .iter_mut()
+                .find(|old| old.turn == turn && old.rejection == *r)
+            {
+                if !old.sources.iter().any(|s| s == source) {
+                    old.sources.push(source.into());
+                }
+            } else {
+                records.push(RejectionRecord {
+                    turn,
+                    sources: vec![source.into()],
+                    rejection: r.clone(),
+                    original: original.clone(),
+                });
+            }
+        }
+    }
+}
+
+impl crate::components::planning::drama::events::CreativeState {
+    pub fn hook_plan_blocked(&self, id: &str) -> bool {
+        self.proposal_rejections.iter().any(|r| {
+            r.original.owner_id() == id
+                && r.original.kind() != ProposalKind::Opening
+                && (r.rejection.scope.is_future()
+                    || (r.original.kind() == ProposalKind::Setup
+                        && self
+                            .hooks
+                            .iter()
+                            .any(|h| h.id == id && h.status == HookStatus::Proposed)))
+        })
+    }
+}
+
+/// Remove only creative instructions. Events, established setup details and evidence survive.
+pub fn apply(state: &mut DramaState, records: &[RejectionRecord]) {
+    state.reject_proposals(records);
+}
+
+/// Model-facing feedback deliberately excludes archived rejected content.
+#[derive(Debug, Clone, Serialize)]
+pub struct FeedbackView<'a> {
+    turn: usize,
+    sources: &'a [String],
+    rejection: &'a ProposalRejection,
+}
+pub fn feedback_input(records: &[RejectionRecord]) -> Vec<FeedbackView<'_>> {
+    records
+        .iter()
+        .map(|r| FeedbackView {
+            turn: r.turn,
+            sources: &r.sources,
+            rejection: &r.rejection,
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HookView<'a> {
+    id: &'a str,
+    event_id: &'a str,
+    proposal: HookProposalView<'a>,
+    status: HookStatus,
+    evidence: &'a [crate::components::planning::drama::events::Citation],
+    ready_since: Option<usize>,
+    created_turn: usize,
+    reason: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    future_plan_disabled: Option<bool>,
+}
+#[derive(Debug, Clone, Serialize)]
+struct HookProposalView<'a> {
+    detail: &'a str,
+    existing_evidence: &'a Option<crate::components::planning::drama::events::Citation>,
+    future_direction: Option<&'a str>,
+    earliest_time: &'a Option<String>,
+    required_conditions: &'a [String],
+    invalidating_conditions: &'a [String],
+}
+pub fn hook_projection(
+    h: &crate::components::planning::drama::events::Hook,
+    blocked: bool,
+) -> HookView<'_> {
+    HookView {
+        id: &h.id,
+        event_id: &h.event_id,
+        status: h.status,
+        evidence: &h.evidence,
+        ready_since: h.ready_since,
+        created_turn: h.created_turn,
+        reason: &h.reason,
+        future_plan_disabled: blocked.then_some(true),
+        proposal: HookProposalView {
+            detail: &h.proposal.detail,
+            existing_evidence: &h.proposal.existing_evidence,
+            future_direction: (!blocked).then_some(h.proposal.future_direction.as_str()),
+            earliest_time: &h.proposal.earliest_time,
+            required_conditions: if blocked {
+                &[]
+            } else {
+                &h.proposal.required_conditions
+            },
+            invalidating_conditions: if blocked {
+                &[]
+            } else {
+                &h.proposal.invalidating_conditions
+            },
+        },
+    }
+}
+
+/// Rejected proposals retain identity, but never become active creative instructions again.
+#[derive(Serialize)]
+pub struct ActiveProposalView<'a> {
+    reference: &'a str,
+    kind: ProposalKind,
+    owner_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<ProposalContentWire>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rejected: Option<bool>,
+}
+pub fn active_catalog<'a>(
+    proposals: &'a [Proposal],
+    records: &[RejectionRecord],
+) -> Vec<ActiveProposalView<'a>> {
+    proposals
+        .iter()
+        .map(|p| {
+            let rejected = records
+                .iter()
+                .any(|r| r.rejection.proposal_ref == p.reference);
+            ActiveProposalView {
+                reference: &p.reference,
+                kind: p.kind(),
+                owner_id: p.owner_id(),
+                content: (!rejected).then(|| ProposalWire::from(p.clone()).content),
+                rejected: rejected.then_some(true),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn scope_wire_rejects_missing_and_irrelevant_impact() {
+        let mut wire = json!({"proposal_ref":"p", "scope":"current_proposal", "faulty_premise":"premise", "basis":"evidence", "future_impact":null});
+        let current: ProposalRejection = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(current).unwrap(), wire);
+        wire["future_impact"] = json!("impact");
+        assert!(serde_json::from_value::<ProposalRejection>(wire.clone()).is_err());
+        wire["scope"] = json!("future_plan");
+        let future: ProposalRejection = serde_json::from_value(wire.clone()).unwrap();
+        assert!(future.scope.is_future());
+        assert_eq!(serde_json::to_value(future).unwrap(), wire);
+        wire["future_impact"] = json!(null);
+        assert!(serde_json::from_value::<ProposalRejection>(wire).is_err());
+    }
+
+    #[test]
+    fn proposal_wire_dispatches_content_by_kind() {
+        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"beginning":"begin","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next"}});
+        let opening: Proposal = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(opening.owner_id(), "d");
+        assert_eq!(serde_json::to_value(opening).unwrap(), wire);
+        wire["kind"] = json!("setup");
+        assert!(serde_json::from_value::<Proposal>(wire).is_err());
+    }
+}

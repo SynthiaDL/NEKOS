@@ -1,4 +1,6 @@
-use nekos::{components::review::client::VoiceClient, repository::Repository, storage::Storage};
+use nekos::components::voice::client::VoiceClient;
+use nekos::repository::Repository;
+use nekos::storage::Storage;
 
 #[cfg(unix)]
 mod lifecycle {
@@ -141,7 +143,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
         "medium".into(),
     )
     .map(|backend| {
-        nekos::components::review::client::VoiceAdapter::new(
+        nekos::components::voice::client::VoiceAdapter::new(
             nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage)),
             nekos::inference::types::CallOptions::default(),
         )
@@ -150,7 +152,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let mut logical = context(&session.id, "voice", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::domain::voice_monitor::INPUT_MARKER
+        nekos::components::voice::policy::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = temp.path().join(format!("evidence-{index}"));

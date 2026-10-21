@@ -1,4 +1,4 @@
-version = 1
+version = 2
 
 [planner]
 enabled = true
@@ -100,7 +100,7 @@ history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-event-opening-revision.md"]
 
-[drama_designer.input_windows]
+[planner.input_windows]
 background = 8
 persona = 8
 interaction = 0

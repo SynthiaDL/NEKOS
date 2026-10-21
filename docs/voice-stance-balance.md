@@ -4,11 +4,11 @@
 
 ## 职责
 
-[Voice monitor](../src/domain/voice_monitor.rs) 处理其配置的表达漂移。[Balance 领域规则](../src/domain/balance.rs) 与 [识别部件](../src/components/review/balance.rs) 使用 [balance.json](../prompts/balance.json) 中的类别与关系定义。共享类别处理说法及叙事功能的频率，关系识别保留具体互动的证据。
+[Voice monitor](../src/components/voice/policy.rs) 处理其配置的表达漂移。[Balance 领域规则](../src/components/balance/policy.rs) 与 [Balance 部件](../src/components/balance/) 使用 [balance.json](../prompts/balance.json) 中的类别与关系定义。共享类别处理说法及叙事功能的频率，关系识别保留具体互动的证据。
 
-Voice 与 Balance 各自拥有模型绑定、prompt 和结构化识别结果。Voice 结果不再附在人物审校中；识别后由领域规则根据证据、窗口和抽样决定是否修订。运行态 `Detection` 使用 `Absent | Present { evidence }`，模型 JSON 仍为 technical/evidence；肯定识别必须有非空证据，否定识别必须为空，源文本中的引文真实性继续在领域接受边界检查。有香草发言的初稿会增加一次 Voice 调用，与审校并行，无相应发言则跳过。
+[Voice 部件](../src/components/voice/) 与 Balance 部件各自拥有客户端、wire/schema、配置加载、模型输入和结构化识别结果；runtime 中的模型绑定仍逐功能独立。Review 配置文件聚合引用两者的独立配置，不使它们依赖 Review 的状态或配置类型。Voice 的 `VoiceCheck` 准备发言窗口、调用识别并形成领域决定和保留提示。Balance 准备候选台词与识别请求、补齐历史标签，并形成压制决定与修复文字。Voice 结果不再附在人物审校中；识别后由领域规则根据证据、窗口和抽样决定是否修订。运行态 `Detection` 使用 `Absent | Present { evidence }`，模型 JSON 仍为 technical/evidence；肯定识别必须有非空证据，否定识别必须为空，源文本中的引文真实性继续在领域接受边界检查。有香草发言的初稿会增加一次 Voice 调用，与审校并行，无相应发言则跳过。
 
-Balance 是独立的识别能力，返回结构化识别结果；它不是审校 verdict，也不要求 backend 认识“Balance”。编排根据识别结果和领域规则构造返修要求。标签、speaker、类别、关系及证据在决策结束前保留为数据，不通过搜索 prompt 判断状态。
+Balance 是独立的识别能力，返回结构化识别结果；它不是审校 verdict，也不要求 backend 认识“Balance”。Balance 部件根据识别结果和领域规则形成结构化压制决定；Review 将它与独立审校的 Finding 合并为返修要求。标签、speaker、类别、关系及证据在决策结束前保留为数据，不通过搜索 prompt 判断状态。
 
 ## 修复边界
 
@@ -16,6 +16,8 @@ Balance 是独立的识别能力，返回结构化识别结果；它不是审校
 
 修复应针对具体偏移，保留原句中有效的事件与人物意图。减少调度、播报或解释时，NPC 可以按自己的意图行动，旁白不能借“大家”替玩家决定行动。少写一种功能不能靠把同样功能转交另一人物蒙混过去，也不应为了补足人物特征凭空制造触发。
 
+Voice 的本轮抽签在返修时不重抽；抽签禁止某种风格但候选尚未出现该风格时，部件返回保留提示，约束修复其他问题时也不得引入该风格。Balance 的识别历史正文和 authority 使用同一个独立窗口；频率统计的 horizon 与台词窗口由自己的 policy 控制。候选标签绑定识别时的完整正文，正文改变后不会将旧标签保存成新正文的结果，历史无台词的回合仍可缓存空标签。
+
 Voice/Balance 的修订要求进入同一 review 流程，返修后的 verification 与 continuity 均通过才可提交。识别缓存是可重算数据，正文和世界状态仍按 [提交边界](persistence.md) 保存。
 
-验证入口：[runtime voice](../tests/runtime/voice.rs)、[runtime audits](../tests/runtime/audits.rs)、[组件边界](../tests/component_boundaries.rs)。自然度、功能转移及漏报/误报需按 [评估原则](authoring/evaluation.md) 检查；离线接线测试不代替质量评估。
+验证入口包括 [Voice 组件](../src/components/voice/mod.rs)、[Balance 组件](../src/components/balance/mod.rs) 中的边界测试，以及 [runtime voice](../tests/runtime/voice.rs)、[runtime audits](../tests/runtime/audits.rs)、[组件边界](../tests/component_boundaries.rs)。自然度、功能转移及漏报/误报需按 [评估原则](authoring/evaluation.md) 检查；离线接线测试不代替质量评估。

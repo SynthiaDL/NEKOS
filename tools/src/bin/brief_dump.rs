@@ -1,5 +1,5 @@
 //! Print Writer directions from JSONL {key, turn, world} snapshots; invalid snapshots fail explicitly.
-use nekos::domain::world::WorldState;
+use nekos::components::planning::world::WorldState;
 use serde::Deserialize;
 use std::io::BufRead;
 

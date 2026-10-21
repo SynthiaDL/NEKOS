@@ -1,44 +1,23 @@
-use crate::{
-    Result,
-    domain::proposal_feedback::{ProposalCatalog, RejectionRecord, Rejections, RejectionsChecked},
-};
+use crate::Result;
+use crate::components::planning::proposals::ProposalCatalog;
+use crate::components::planning::proposals::RejectionRecord;
+use crate::components::planning::proposals::Rejections;
+use crate::components::planning::proposals::RejectionsChecked;
 
 /// Owns tentative proposal changes and their rendered views throughout this attempt.
-pub(crate) struct ReviewFeedback<'a> {
-    inputs: Option<&'a crate::components::planning::output::WorldInputs>,
-    snapshot: Option<crate::domain::world::WorldState>,
-    pub(crate) proposals: ProposalCatalog,
-    pub(crate) rejections: Vec<RejectionRecord>,
-    previous_rejections: usize,
-    turn: usize,
+pub(crate) struct ReviewFeedback {
+    plan: crate::components::planning::PlanReview,
     pub(crate) writer_world_input: String,
     pub(crate) review_world_input: String,
 }
-impl<'a> ReviewFeedback<'a> {
+impl ReviewFeedback {
     pub(crate) fn new(
-        inputs: Option<&'a crate::components::planning::output::WorldInputs>,
-        snapshot: Option<&crate::domain::world::WorldState>,
+        plan: Option<&crate::components::planning::PlannedWorld>,
         turn: usize,
     ) -> Result<Self> {
-        let snapshot = snapshot.cloned();
-        let proposals = snapshot
-            .as_ref()
-            .and_then(|s| s.drama.as_ref())
-            .map(|s| crate::domain::proposal_feedback::catalog(s, turn))
-            .unwrap_or_default();
-        let rejections = snapshot
-            .as_ref()
-            .and_then(|s| s.drama.as_ref())
-            .map(|s| s.creative.proposal_rejections.clone())
-            .unwrap_or_default();
-        let previous_rejections = rejections.len();
+        let plan = crate::components::planning::PlanReview::new(plan, turn);
         let mut feedback = Self {
-            inputs,
-            snapshot,
-            proposals: ProposalCatalog::new(proposals),
-            rejections,
-            previous_rejections,
-            turn,
+            plan,
             writer_world_input: String::new(),
             review_world_input: String::new(),
         };
@@ -50,34 +29,37 @@ impl<'a> ReviewFeedback<'a> {
         source: &str,
         rejections: &Rejections<RejectionsChecked>,
     ) -> Result<()> {
-        if !rejections.belongs_to(&self.proposals) {
-            return Err(crate::domain::Error::InvalidModelOutput(
-                "feedback belongs to a different proposal catalog".into(),
-            )
-            .into());
-        }
-        rejections.merge_into(&mut self.rejections, source, self.turn);
+        self.plan.merge_feedback(source, rejections)?;
         Ok(())
     }
+    pub(crate) fn proposals(&self) -> &ProposalCatalog {
+        self.plan.proposals()
+    }
+    pub(crate) fn rejections(&self) -> &[RejectionRecord] {
+        self.plan.rejections()
+    }
     pub(crate) fn refresh(&mut self) -> Result<()> {
-        if let Some(state) = self.snapshot.as_mut().and_then(|s| s.drama.as_mut()) {
-            crate::domain::proposal_feedback::apply(
-                state,
-                &self.rejections[self.previous_rejections..],
-            );
-        }
-        (self.writer_world_input, self.review_world_input) =
-            crate::components::review::inputs::render_inputs(
-                self.inputs,
-                self.snapshot.as_ref(),
-                &self.proposals,
-                &self.rejections,
-                self.turn,
-            )?;
+        self.plan.refresh();
+        let metadata =
+            super::inputs::proposal_feedback_input(self.plan.proposals(), self.plan.rejections());
+        self.writer_world_input = match self.plan.writing_view() {
+            Some(view) => crate::components::writing::inputs::render_world_input(
+                view,
+                self.plan
+                    .inputs()
+                    .and_then(|i| i.timing())
+                    .map(|t| (t.previous_time(), t.narrative_start())),
+            )?,
+            None => String::new(),
+        } + &metadata;
+        self.review_world_input = super::inputs::render_world_input(
+            self.plan.inputs(),
+            self.plan.review_view().as_ref(),
+        )? + &metadata;
         Ok(())
     }
     pub(crate) fn new_rejections(&self) -> &[RejectionRecord] {
-        &self.rejections[self.previous_rejections..]
+        self.plan.new_rejections()
     }
 }
 
@@ -86,13 +68,13 @@ mod tests {
     use super::*;
     #[test]
     fn checked_feedback_cannot_cross_catalogs_even_when_their_contents_match() {
-        let mut first = ReviewFeedback::new(None, None, 1).unwrap();
-        let mut second = ReviewFeedback::new(None, None, 1).unwrap();
+        let mut first = ReviewFeedback::new(None, 1).unwrap();
+        let mut second = ReviewFeedback::new(None, 1).unwrap();
         let checked = Rejections::new(vec![])
-            .check(&first.proposals, false)
+            .check(first.proposals(), false)
             .unwrap();
         first.merge("audit", &checked).unwrap();
         assert!(second.merge("audit", &checked).is_err());
-        assert!(second.rejections.is_empty());
+        assert!(second.rejections().is_empty());
     }
 }

@@ -1,8 +1,12 @@
 use super::support::{catalog, eligible};
-use nekos::domain::drama::{
-    Impact,
-    realization::{Profile, Relation, Scale, Target, legal_profiles, sample, sample_weighted},
-};
+use nekos::components::planning::drama::Impact;
+use nekos::components::planning::drama::realization::Profile;
+use nekos::components::planning::drama::realization::Relation;
+use nekos::components::planning::drama::realization::Scale;
+use nekos::components::planning::drama::realization::Target;
+use nekos::components::planning::drama::realization::legal_profiles;
+use nekos::components::planning::drama::realization::sample;
+use nekos::components::planning::drama::realization::sample_weighted;
 
 #[test]
 fn profiles_require_actual_counterparts_and_never_summon_offscreen_family() {

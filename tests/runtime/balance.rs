@@ -1,6 +1,6 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
 use crate::common::{fixture_balance_runtime, fixture_runtime};
-use nekos::domain::Error as DomainError;
+use nekos::components::error::Error as ComponentError;
 use nekos::{
     Result,
     components::review::{
@@ -73,9 +73,9 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::components::review::config::balance::load_balance(
+    let mut balance = nekos::components::balance::config::load_balance(
         std::path::Path::new("."),
-        &nekos::components::review::config::balance::BalanceSettings {
+        &nekos::components::balance::config::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             min_window: 1,
             rejection_step: 1.0,
@@ -169,9 +169,9 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
         .await
         .unwrap();
     let mut config = prompts();
-    config.review.balance.policy = nekos::components::review::config::balance::load_balance(
+    config.review.balance.policy = nekos::components::balance::config::load_balance(
         std::path::Path::new("."),
-        &nekos::components::review::config::balance::BalanceSettings {
+        &nekos::components::balance::config::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             enabled: true,
             window: 8,
@@ -233,9 +233,9 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::components::review::config::balance::load_balance(
+    let mut balance = nekos::components::balance::config::load_balance(
         std::path::Path::new("."),
-        &nekos::components::review::config::balance::BalanceSettings {
+        &nekos::components::balance::config::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             min_window: 1,
             enabled: true,
@@ -307,7 +307,7 @@ impl CorrectorClient for FailingBalanceAudits {
         _: &str,
         _: &LogicalContext,
     ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
-        std::future::ready(Err(DomainError::InvalidModelOutput(
+        std::future::ready(Err(ComponentError::InvalidModelOutput(
             "specialist failed".into(),
         )
         .into()))
@@ -325,9 +325,9 @@ impl CorrectorClient for FailingBalanceAudits {
 
 fn balance_diagnostic_prompts() -> StartupData {
     let mut config = prompts();
-    config.review.balance.policy = nekos::components::review::config::balance::load_balance(
+    config.review.balance.policy = nekos::components::balance::config::load_balance(
         std::path::Path::new("."),
-        &nekos::components::review::config::balance::BalanceSettings {
+        &nekos::components::balance::config::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             enabled: true,
             window: 8,
@@ -360,7 +360,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     .unwrap();
     let runtime = fixture_balance_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+        FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
             "draft failed".into(),
         )
         .into())]),
@@ -420,7 +420,7 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 
-impl nekos::components::review::client::BalanceClient for BalanceCorrector {
+impl nekos::components::balance::client::BalanceClient for BalanceCorrector {
     fn model_name(&self) -> &str {
         CorrectorClient::model_name(self)
     }
@@ -432,8 +432,10 @@ impl nekos::components::review::client::BalanceClient for BalanceCorrector {
         _: &'a str,
         _: &'a str,
         context: &'a LogicalContext,
-    ) -> nekos::components::review::client::RecognitionFuture<'a, nekos::domain::balance::Recognition>
-    {
+    ) -> nekos::components::balance::client::RecognitionFuture<
+        'a,
+        nekos::components::balance::policy::Recognition,
+    > {
         Box::pin({
             self.lanes
                 .lock()
@@ -441,38 +443,40 @@ impl nekos::components::review::client::BalanceClient for BalanceCorrector {
                 .push(context.authority.as_ref().unwrap().lane.clone());
             let input = context.input.text();
             let data = input
-                .rsplit_once(nekos::domain::balance::INPUT_MARKER)
+                .rsplit_once(nekos::components::balance::policy::INPUT_MARKER)
                 .unwrap()
                 .1;
             let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
-            std::future::ready(Ok(output(nekos::domain::balance::Recognition {
-                items: items
-                    .iter()
-                    .map(|i| {
-                        let line = i["line"].as_str().unwrap();
-                        nekos::domain::balance::RecognizedItem {
-                            id: i["id"].as_str().unwrap().into(),
-                            categories: if line.contains("昨天吃了两份蛋糕") {
-                                vec!["vanilla_chocola_expose".into()]
-                            } else if line.contains("快走") {
-                                vec!["dispatch".into()]
-                            } else {
-                                vec![]
-                            },
-                            relations: if line.contains("最可爱") {
-                                vec!["vanilla_chocola_fond".into()]
-                            } else {
-                                vec![]
-                            },
-                        }
-                    })
-                    .collect(),
-            })))
+            std::future::ready(Ok(output(
+                nekos::components::balance::policy::Recognition {
+                    items: items
+                        .iter()
+                        .map(|i| {
+                            let line = i["line"].as_str().unwrap();
+                            nekos::components::balance::policy::RecognizedItem {
+                                id: i["id"].as_str().unwrap().into(),
+                                categories: if line.contains("昨天吃了两份蛋糕") {
+                                    vec!["vanilla_chocola_expose".into()]
+                                } else if line.contains("快走") {
+                                    vec!["dispatch".into()]
+                                } else {
+                                    vec![]
+                                },
+                                relations: if line.contains("最可爱") {
+                                    vec!["vanilla_chocola_fond".into()]
+                                } else {
+                                    vec![]
+                                },
+                            }
+                        })
+                        .collect(),
+                },
+            )))
         })
     }
 }
 
-impl nekos::components::review::client::BalanceClient for FailingBalanceAudits {
+impl nekos::components::balance::client::BalanceClient for FailingBalanceAudits {
     fn model_name(&self) -> &str {
         CorrectorClient::model_name(self)
     }
@@ -484,8 +488,10 @@ impl nekos::components::review::client::BalanceClient for FailingBalanceAudits {
         instructions: &'a str,
         question: &'a str,
         context: &'a LogicalContext,
-    ) -> nekos::components::review::client::RecognitionFuture<'a, nekos::domain::balance::Recognition>
-    {
+    ) -> nekos::components::balance::client::RecognitionFuture<
+        'a,
+        nekos::components::balance::policy::Recognition,
+    > {
         Box::pin(async move {
             self.0
                 .recognize_balance(instructions, question, context)

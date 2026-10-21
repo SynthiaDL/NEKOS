@@ -2,11 +2,11 @@
 //!
 //! Checked configurations are immutable, and cannot repeat the unchecked transition:
 //! ```compile_fail
-//! use nekos::domain::drama::{DramaConfig, ConfigChecked};
+//! use nekos::components::planning::drama::{DramaConfig, ConfigChecked};
 //! fn change(mut config: DramaConfig<ConfigChecked>) { config.enabled = false; }
 //! ```
 //! ```compile_fail
-//! use nekos::domain::drama::{DramaConfig, ConfigChecked};
+//! use nekos::components::planning::drama::{DramaConfig, ConfigChecked};
 //! fn recheck(config: DramaConfig<ConfigChecked>) { config.check(&[]); }
 //! ```
 //! A wire document must enter the unchecked state before its envelope can be trusted:

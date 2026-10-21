@@ -1,22 +1,27 @@
+use nekos::Result;
+use nekos::components::review::client::AuditTask;
+use nekos::components::review::client::CorrectorClient;
+use nekos::components::review::client::CorrectorOutput;
+use nekos::components::review::config::AuditConfig;
+use nekos::components::review::config::ReviewConfig;
+use nekos::components::review::types::AuditResult;
+use nekos::components::review::types::VerificationResult;
+use nekos::components::scenes::SceneFile;
+use nekos::components::writing::TurnDraft;
+use nekos::components::writing::client::WriterClient;
+use nekos::components::writing::client::WriterOutput;
+use nekos::components::writing::config::WritingConfig;
+use nekos::config::StartupData;
+use nekos::contracts::Usage;
 use nekos::inference::Error as InferenceError;
-use nekos::{
-    Result,
-    components::review::config::AuditConfig,
-    components::review::config::ReviewConfig,
-    components::review::config::WritingConfig,
-    components::review::{
-        client::{AuditTask, CorrectorClient, CorrectorOutput, WriterClient, WriterOutput},
-        types::{AuditResult, VerificationResult},
-    },
-    config::StartupData,
-    contracts::Usage,
-    domain::{narrative::TurnDraft, scene::SceneFile},
-    inference::{
-        LogicalContext,
-        types::{CacheFuture, CacheOutput, ExplicitCache, ModelContent, ModelMetrics, ModelOutput},
-    },
-    storage::Storage,
-};
+use nekos::inference::LogicalContext;
+use nekos::inference::types::CacheFuture;
+use nekos::inference::types::CacheOutput;
+use nekos::inference::types::ExplicitCache;
+use nekos::inference::types::ModelContent;
+use nekos::inference::types::ModelMetrics;
+use nekos::inference::types::ModelOutput;
+use nekos::storage::Storage;
 use std::{
     collections::VecDeque,
     future::Future,
@@ -97,7 +102,7 @@ impl WriterClient for FakeWriter {
         &self,
         _: &str,
         context: &LogicalContext,
-        _: nekos::components::review::client::WriterOptions,
+        _: nekos::components::writing::client::WriterOptions,
     ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send {
         let drafts = self.drafts.clone();
         let writes = self.writes.clone();
@@ -223,14 +228,14 @@ pub(crate) fn prompts() -> StartupData {
             turn_reminder: None,
         },
         review: ReviewConfig {
-            voice: nekos::components::review::config::VoiceConfig {
-                recognition: nekos::components::review::config::VoiceRecognitionConfig {
+            voice: nekos::components::voice::config::VoiceConfig {
+                recognition: nekos::components::voice::config::VoiceRecognitionConfig {
                     instructions: "voice classifier".into(),
                     question: "classify speech".into(),
                 },
                 monitoring: None,
             },
-            balance: nekos::components::review::config::BalanceConfig {
+            balance: nekos::components::balance::config::BalanceConfig {
                 instructions: "critic".into(),
                 history_window: 5,
                 policy: None,
@@ -246,23 +251,23 @@ pub(crate) fn prompts() -> StartupData {
                     },
                     question: format!("question {index}"),
                     history: if index == 0 {
-                        nekos::components::review::config::HistorySelection::Full
+                        nekos::components::context::HistorySelection::Full
                     } else {
-                        nekos::components::review::config::HistorySelection::Recent { turns: 5 }
+                        nekos::components::context::HistorySelection::Recent { turns: 5 }
                     },
                 })
                 .collect(),
             verification: nekos::components::review::config::VerificationConfig {
                 question: "verify".into(),
                 instructions: "critic".into(),
-                history: nekos::components::review::config::HistorySelection::Full,
+                history: nekos::components::context::HistorySelection::Full,
             },
             revision_continuity: AuditConfig {
                 id: nekos::components::review::AuditId::new("revision_continuity").unwrap(),
                 task: nekos::components::review::client::AuditTask::Continuity,
                 instructions: "critic".into(),
                 question: "question 0".into(),
-                history: nekos::components::review::config::HistorySelection::Full,
+                history: nekos::components::context::HistorySelection::Full,
             },
         },
         ..crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap()
@@ -282,9 +287,9 @@ pub(crate) fn prompts_with_audit_count(count: usize) -> StartupData {
             },
             question: format!("question {index}"),
             history: if index == 0 {
-                nekos::components::review::config::HistorySelection::Full
+                nekos::components::context::HistorySelection::Full
             } else {
-                nekos::components::review::config::HistorySelection::Recent { turns: 5 }
+                nekos::components::context::HistorySelection::Recent { turns: 5 }
             },
         })
         .collect();
@@ -335,7 +340,7 @@ pub(crate) async fn database() -> (tempfile::TempDir, Storage) {
 }
 
 pub(crate) fn bakery_scene() -> SceneFile {
-    SceneFile::new(nekos::domain::scene::SceneData {
+    SceneFile::new(nekos::components::scenes::SceneData {
         version: 1,
         id: "bakery-noon".into(),
         title: "Bakery Noon".into(),
@@ -420,8 +425,8 @@ impl ExplicitCache for FakeWriter {
     }
 }
 
-pub(crate) fn expression_config() -> nekos::domain::expression::ExpressionConfig {
-    nekos::components::review::config::expression::load_expression(
+pub(crate) fn expression_config() -> nekos::components::writing::expression::ExpressionConfig {
+    nekos::components::writing::config::expression::load_expression(
         std::path::Path::new("prompts/nekomimi-expression-styles.json"),
         &["chocola", "vanilla", "azuki", "fraise"]
             .map(|name| std::path::PathBuf::from(format!("prompts/{name}-expression-styles.json"))),

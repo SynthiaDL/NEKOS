@@ -22,7 +22,7 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 ## 版本与迁移
 
-世界仅支持 v16；v15 及更早世界会明确拒绝，不推断补全也不重写为新版本。已知 v16 旧形状的加载规范化集中在 [world/migrate.rs](../src/domain/world/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
+世界仅支持 v16；v15 及更早世界会明确拒绝，不推断补全也不重写为新版本。已知 v16 旧形状的加载规范化集中在 [world/migrate.rs](../src/components/planning/world/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
 
 SQLite 布局迁移是另一个边界，见 [storage/migrations.rs](../src/storage/migrations.rs)。迁移在启动时执行并记录具名 marker，失败事务回滚；普通读写不检查旧布局，也不向旧业务表镜像写入。
 
@@ -34,7 +34,7 @@ SQLite 布局迁移是另一个边界，见 [storage/migrations.rs](../src/stora
 
 验证入口：[document_migration](../tests/document_migration.rs)、[history_migration](../tests/history_migration.rs)、[runtime commit](../tests/runtime/commit.rs)、[runtime history](../tests/runtime/history.rs)。
 
-当前 v16 世界加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `domain/world/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup/Payoff 的归档 JSON 形状保持不变，加载后提案变体同时持有对应内容及所有者，不能独立设置相互冲突的 kind 与内容。
+当前 v16 世界加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `components/planning/world/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup/Payoff 的归档 JSON 形状保持不变，加载后提案变体同时持有对应内容及所有者，不能独立设置相互冲突的 kind 与内容。
 
 ## 内部命名与准备结果
 
@@ -47,3 +47,5 @@ SQLite 布局迁移是另一个边界，见 [storage/migrations.rs](../src/stora
 文档查找内部通过 `Invisible | Visible(Option<Row>)` 区分无权限边界与可见查询结果；对外仍分别返回 `TurnNotFound` 或文档有无。无记录、tombstone 与 JSON null 的继承含义保持独立。
 
 历史 v16 拓扑记录可以缺少整组时长字段，领域状态明确表示为 `ActivityDuration::Unknown`，重存保留未知而不补造估计；当前互动识别的接受校验拒绝这种状态。旧拓扑降级为 omit 后可能遗留单个 initiator，存档规范化只按明确的动作和载荷形状清除该不适用字段；当前调整解码拒绝带有额外动作参数的 omit，不读取诊断 reason 决定业务意义。
+
+回合提交接收 Turns 组件的 `PreparedTurn`，其中正文时间已按 Planning 提供的结算时间检查。规划快照保留在 `PlanningCommit` 内部，由其编码为原有世界文档；workflow 只组合准备结果与提交身份，仍由一次 repository 提交保证正文、世界及用量原子可见。

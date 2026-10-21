@@ -1,9 +1,9 @@
 #![allow(dead_code)]
-use nekos::{
-    components::planning::{WorldPlanningSession, output::WorldPlanningUpdate},
-    config::StartupData,
-    domain::drama::{DramaConfig, DramaConfigData},
-};
+use nekos::components::planning::WorldPlanningSession;
+use nekos::components::planning::drama::DramaConfig;
+use nekos::components::planning::drama::DramaConfigData;
+use nekos::components::planning::output::WorldPlanningUpdate;
+use nekos::config::StartupData;
 pub fn edit_drama<R>(prompts: &mut StartupData, edit: impl FnOnce(&mut DramaConfigData) -> R) -> R {
     let mut data = prompts.drama_designer.take().unwrap().into_data();
     let result = edit(&mut data);

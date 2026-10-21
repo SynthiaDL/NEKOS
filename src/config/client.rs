@@ -1,13 +1,14 @@
 use super::backends::require_backend;
+use crate::components::review::client::AuditFormat;
+use crate::components::review::client::ReviewAdapter;
+use crate::components::writing::client::WriterAdapter;
 use crate::config::{LlmBackendsConfig, Result};
-use crate::{
-    components::review::client::{AuditFormat, ReviewAdapter, WriterAdapter},
-    inference::{
-        Backend, InferenceClient,
-        types::{CallOptions, ConfiguredClient, StructuredClient},
-    },
-    storage::Storage,
-};
+use crate::inference::Backend;
+use crate::inference::InferenceClient;
+use crate::inference::types::CallOptions;
+use crate::inference::types::ConfiguredClient;
+use crate::inference::types::StructuredClient;
+use crate::storage::Storage;
 use std::sync::Arc;
 
 #[derive(strum::VariantArray, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -353,8 +354,8 @@ impl ClientConfig<ClientReady> {
     pub fn build_voice(
         &self,
         storage: &Storage,
-    ) -> Result<crate::components::review::client::VoiceAdapter> {
-        Ok(crate::components::review::client::VoiceAdapter::new(
+    ) -> Result<crate::components::voice::client::VoiceAdapter> {
+        Ok(crate::components::voice::client::VoiceAdapter::new(
             InferenceClient::new(self.state.backend.clone(), Some(storage.clone())),
             self.call_options(),
         ))
@@ -362,8 +363,8 @@ impl ClientConfig<ClientReady> {
     pub fn build_balance(
         &self,
         storage: &Storage,
-    ) -> Result<crate::components::review::client::BalanceAdapter> {
-        Ok(crate::components::review::client::BalanceAdapter::new(
+    ) -> Result<crate::components::balance::client::BalanceAdapter> {
+        Ok(crate::components::balance::client::BalanceAdapter::new(
             InferenceClient::new(self.state.backend.clone(), Some(storage.clone())),
             self.call_options(),
         ))

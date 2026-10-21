@@ -1,7 +1,8 @@
-use nekos::domain::drama::{
-    DramaConfig, Eligibility,
-    events::{ActualEvent, Citation, EventStatus},
-};
+use nekos::components::planning::drama::DramaConfig;
+use nekos::components::planning::drama::Eligibility;
+use nekos::components::planning::drama::events::ActualEvent;
+use nekos::components::planning::drama::events::Citation;
+use nekos::components::planning::drama::events::EventStatus;
 
 pub(super) fn catalog() -> DramaConfig {
     crate::common::load_config(std::path::Path::new("runtime.toml"))

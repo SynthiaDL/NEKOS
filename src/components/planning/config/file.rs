@@ -25,6 +25,7 @@ struct RawPlanner {
     enabled: bool,
     characters: Vec<String>,
     instructions_files: BTreeMap<PlanningTask, Vec<PathBuf>>,
+    input_windows: BTreeMap<PlanningTask, usize>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,16 +43,15 @@ struct RawDrama {
     probability_divisor: f64,
     actor_history_window: usize,
     facet_history_window: usize,
-    input_windows: BTreeMap<PlanningTask, usize>,
     #[serde(rename = "cast_weights")]
     cast_size_weights: [u32; 3],
 }
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 1 {
+        if file.version != 2 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v1 is supported",
+                "unsupported planning config version {}; only v2 is supported",
                 file.version
             )));
         }
@@ -64,20 +64,28 @@ impl PlanningConfigFile {
     pub fn planner(&self, base: &Path) -> Result<Option<PlanningConfig>> {
         let planner = if self.planner.enabled {
             let mut loaded = BTreeMap::new();
-            for task in PlanningTask::VARIANTS
-                .iter()
-                .copied()
-                .filter(|task| task.uses_planner_instructions())
-            {
+            for task in PlanningTask::VARIANTS.iter().copied().filter(|task| {
+                task.uses_planner_instructions()
+                    && (*task == PlanningTask::Background
+                        || (self.drama_designer.enabled
+                            && (*task != PlanningTask::Characterizations
+                                || self.drama_designer.characterizations_enabled)))
+            }) {
                 let files = self.planner.instructions_files.get(&task).ok_or_else(|| {
-                    Error::InvalidConfiguration(format!("missing instructions for {task:?}"))
+                    Error::InvalidConfiguration(format!(
+                        "missing planner.instructions_files.{}",
+                        task.configuration_key()
+                    ))
                 })?;
                 loaded.insert(task, instructions(base, files)?);
             }
-            Some(PlanningConfig {
+            let config = PlanningConfig {
                 instructions: loaded,
                 characters: self.planner.characters.clone(),
-            })
+                input_windows: self.planner.input_windows.clone(),
+            };
+            config.validate()?;
+            Some(config)
         } else {
             None
         };
@@ -87,19 +95,21 @@ impl PlanningConfigFile {
         &self,
         base: &Path,
         planner: Option<&PlanningConfig>,
-    ) -> Result<Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>>
-    {
-        let config = drama(base, self.drama_designer.clone())?;
-        let config = if let Some(p) = planner {
-            Some(config.check(&p.characters)?)
-        } else if config.enabled {
-            return Err(Error::InvalidConfiguration(
-                "enabled drama requires planner".into(),
-            ));
-        } else {
-            None
-        };
-        Ok(config)
+    ) -> Result<
+        Option<
+            crate::components::planning::drama::DramaConfig<
+                crate::components::planning::drama::ConfigChecked,
+            >,
+        >,
+    > {
+        if !self.drama_designer.enabled {
+            return Ok(None);
+        }
+        let planner = planner
+            .ok_or_else(|| Error::InvalidConfiguration("enabled drama requires planner".into()))?;
+        Ok(Some(
+            drama(base, self.drama_designer.clone())?.check(&planner.characters)?,
+        ))
     }
 }
 #[derive(Clone, Deserialize)]
@@ -124,27 +134,31 @@ struct RawDesigner {
 fn creative(
     base: &Path,
     r: &RawCreative,
-) -> Result<crate::domain::drama::events::CreativeTaskConfig> {
-    Ok(crate::domain::drama::events::CreativeTaskConfig {
-        candidate_count: r.candidate_count,
-        recent_events: r.recent_events,
-        history_window: r.history_window,
-        timeout_seconds: r.timeout_seconds,
-        instructions: instructions(base, &r.instructions_files)?,
-    })
+) -> Result<crate::components::planning::drama::events::CreativeTaskConfig> {
+    Ok(
+        crate::components::planning::drama::events::CreativeTaskConfig {
+            candidate_count: r.candidate_count,
+            recent_events: r.recent_events,
+            history_window: r.history_window,
+            timeout_seconds: r.timeout_seconds,
+            instructions: instructions(base, &r.instructions_files)?,
+        },
+    )
 }
 fn designer(
     base: &Path,
     r: &RawDesigner,
-) -> Result<crate::domain::drama::events::CreativePlanningConfig> {
-    Ok(crate::domain::drama::events::CreativePlanningConfig {
-        opening_review_enabled: r.opening_review_enabled,
-        opening: creative(base, &r.opening)?,
-        setups: creative(base, &r.setups)?,
-        payoff: creative(base, &r.payoff)?,
-        review: creative(base, &r.review)?,
-        revision: creative(base, &r.revision)?,
-    })
+) -> Result<crate::components::planning::drama::events::CreativePlanningConfig> {
+    Ok(
+        crate::components::planning::drama::events::CreativePlanningConfig {
+            opening_review_enabled: r.opening_review_enabled,
+            opening: creative(base, &r.opening)?,
+            setups: creative(base, &r.setups)?,
+            payoff: creative(base, &r.payoff)?,
+            review: creative(base, &r.review)?,
+            revision: creative(base, &r.revision)?,
+        },
+    )
 }
 
 #[derive(Clone, Deserialize)]
@@ -158,21 +172,21 @@ struct RawCoupling {
 #[serde(deny_unknown_fields)]
 struct RawIntervention {
     activity_coupling: RawCoupling,
-    diversity: crate::domain::drama::DiversityConfig,
+    diversity: crate::components::planning::drama::DiversityConfig,
     window: usize,
     minimum_samples: usize,
     persona_pressure: f64,
     cooldown_turns: usize,
-    activity_time: crate::domain::drama::time::ActivityTimeConfig,
+    activity_time: crate::components::planning::drama::time::ActivityTimeConfig,
     max_direction_actors: usize,
     sampling_seed: String,
     co_observe_permille: u64,
 }
 
-fn drama(base: &Path, d: RawDrama) -> Result<crate::domain::drama::DramaConfig> {
+fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama::DramaConfig> {
     let v = d.intervention;
-    let intervention = crate::domain::drama::InterventionConfig {
-        activity_coupling: crate::domain::drama::ActivityCouplingConfig {
+    let intervention = crate::components::planning::drama::InterventionConfig {
+        activity_coupling: crate::components::planning::drama::ActivityCouplingConfig {
             enabled: v.activity_coupling.enabled,
             verbal_facets: v.activity_coupling.verbal_facets,
             instructions: instructions(base, &v.activity_coupling.instructions_files)?,
@@ -191,8 +205,8 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::domain::drama::DramaConfig> 
         },
         co_observe_permille: v.co_observe_permille,
     };
-    Ok(crate::domain::drama::DramaConfigData {
-        characterizations: crate::domain::characterization::Config {
+    Ok(crate::components::planning::drama::DramaConfigData {
+        characterizations: crate::components::planning::characterization::Config {
             enabled: d.characterizations_enabled,
             candidates: serde_json::from_str(&read(base, &d.characterization_catalog_file)?)?,
         },
@@ -206,7 +220,6 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::domain::drama::DramaConfig> 
         probability_divisor: d.probability_divisor,
         actor_history_window: d.actor_history_window,
         facet_history_window: d.facet_history_window,
-        input_windows: d.input_windows,
         cast_size_weights: d.cast_size_weights,
     }
     .into())
@@ -221,7 +234,13 @@ pub fn load_planning_config(path: &Path) -> Result<Option<PlanningConfig>> {
 /// Load and check drama against the roster declared in the same configuration file.
 pub fn load_drama_config(
     path: &Path,
-) -> Result<Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>> {
+) -> Result<
+    Option<
+        crate::components::planning::drama::DramaConfig<
+            crate::components::planning::drama::ConfigChecked,
+        >,
+    >,
+> {
     let file = PlanningConfigFile::load(path).map_err(|error| error.at_file(path))?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let planner = file.planner(base).map_err(|error| error.at_file(path))?;

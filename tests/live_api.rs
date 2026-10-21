@@ -56,7 +56,7 @@ async fn live_corrector_writer_turn() {
         bind_address,
     )
     .map(|backend| {
-        nekos::components::review::client::WriterAdapter::new(
+        nekos::components::writing::client::WriterAdapter::new(
             nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
         )
     })

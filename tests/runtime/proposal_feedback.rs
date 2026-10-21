@@ -3,7 +3,7 @@ use super::support::{
     output, warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::domain::Error as DomainError;
+use nekos::components::error::Error as ComponentError;
 use nekos::{
     Result,
     components::review::{
@@ -43,8 +43,8 @@ fn proposal_reference(shared: &str) -> String {
 fn supply_rejection(
     reference: String,
     future: bool,
-) -> nekos::domain::proposal_feedback::ProposalRejection {
-    use nekos::domain::proposal_feedback::*;
+) -> nekos::components::planning::proposals::ProposalRejection {
+    use nekos::components::planning::proposals::*;
     ProposalRejection {
         proposal_ref: reference,
         scope: if future {
@@ -215,7 +215,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     assert_eq!(state.creative.proposal_rejections.len(), 1);
     assert!(state.creative.events.is_empty());
     assert!(state.directions.iter().all(|d| d.opening.is_none()));
-    let nekos::domain::proposal_feedback::ProposalContent::Opening { opening, .. } =
+    let nekos::components::planning::proposals::ProposalContent::Opening { opening, .. } =
         &state.creative.proposal_rejections[0].original.content
     else {
         panic!("opening archive")
@@ -312,7 +312,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
         };
         let writer = FakeWriter::new(vec![
             Ok(draft(1, "时雨：哥哥已经接单。")),
-            Err(DomainError::InvalidModelOutput("revision failed".into()).into()),
+            Err(ComponentError::InvalidModelOutput("revision failed".into()).into()),
         ]);
         let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
             .unwrap()

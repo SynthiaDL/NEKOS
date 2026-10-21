@@ -1,12 +1,14 @@
 use super::support::{planner_with_drama, planner_with_history};
+use nekos::components::planning::PlanningTask;
+use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::{Background, Recognition};
-use nekos::{components::planning::PlanningTask, domain::background::BackgroundUpdate};
 use strum::VariantArray;
 
 #[test]
 #[allow(clippy::too_many_lines)] // Shared fixture verifies each task scope and observation boundary.
 fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns() {
-    use nekos::{contracts::persistence::ArchivedTurn, domain::turns::TranscriptTurn};
+    use nekos::components::context::TranscriptTurn;
+    use nekos::contracts::persistence::ArchivedTurn;
     let transcript = (1..=12)
         .map(|turn| TranscriptTurn {
             turn: ArchivedTurn {
@@ -31,7 +33,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
         initial.background.foreground = vec!["巧克力".into()];
         initial.background.actors.insert(
             "枫".into(),
-            nekos::domain::background::BackgroundAction {
+            nekos::components::planning::background::BackgroundAction {
                 actor: "枫".into(),
                 location: "后台地点标记".into(),
                 action: "后台动作标记".into(),
@@ -177,7 +179,11 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
 
 #[test]
 fn recognition_filters_archives_without_deleting_history_or_designer_context() {
-    use nekos::domain::drama::events::{ActualEvent, EventStatus, Hook, HookCandidate, HookStatus};
+    use nekos::components::planning::drama::events::ActualEvent;
+    use nekos::components::planning::drama::events::EventStatus;
+    use nekos::components::planning::drama::events::Hook;
+    use nekos::components::planning::drama::events::HookCandidate;
+    use nekos::components::planning::drama::events::HookStatus;
     let mut planner = planner_with_drama(true);
     super::support::edit_initial_state(&mut planner, |initial| {
         let creative = &mut initial.drama.as_mut().unwrap().creative;
@@ -363,7 +369,8 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     // must still succeed, so cloning and running the complete transition cannot pass.
     let planner = nekos::components::planning::WorldPlanningSession::new(
         world,
-        config.drama_designer.unwrap(),
+        config.planner.unwrap(),
+        config.drama_designer,
         fixture.context().clone(),
         String::new(),
         "seed".into(),

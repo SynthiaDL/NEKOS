@@ -1,8 +1,9 @@
 use super::support::{
-    EndpointClient, FakeCorrector, FakeWriter, database, endpoint_prompts, warmup_drama,
+    EndpointClient, FakeCorrector, FakeWriter, background_prompts, database, endpoint_prompts,
+    warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::domain::Error as DomainError;
+use nekos::components::error::Error as ComponentError;
 use nekos::{inference::types::ModelOutput, repository::Repository};
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
@@ -296,7 +297,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
     let client = Arc::new(UncachedEndpoint(EndpointClient::default()));
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+        FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
             "writer failed".into(),
         )
         .into())]),
@@ -529,4 +530,52 @@ async fn checked_drama_configuration_cannot_be_rebound_to_another_roster() {
             .to_string()
             .contains("different planner character roster")
     );
+}
+
+#[tokio::test]
+async fn background_only_workflow_commits_without_drama_clients() {
+    let (_dir, storage) = database().await;
+    let session = Repository::new(&storage)
+        .create_session("2026-09-03T12:00:00+09:00", "海滩", "嘉祥")
+        .await
+        .unwrap();
+    let background = EndpointClient::default();
+    let prompts = background_prompts();
+    assert!(prompts.planner.is_some());
+    assert!(prompts.drama_designer.is_none());
+    let writer = FakeWriter::successful(1);
+    let runtime = fixture_runtime(
+        storage.clone(),
+        writer.clone(),
+        FakeCorrector::passing(1),
+        prompts,
+    )
+    .unwrap()
+    .with_fixture_background(Arc::new(background.clone()));
+    let completed = runtime
+        .run_turn(&session.id, "跳时", Some("background-only"))
+        .await
+        .unwrap();
+    let current = storage.get_session(&session.id).await.unwrap();
+    assert_eq!(
+        current.last_turn_id.as_deref(),
+        Some(completed.turn_id.as_str())
+    );
+    let context = Repository::new(&storage)
+        .load_context(&current.id)
+        .await
+        .unwrap();
+    assert_eq!(context.transcript.len(), 1);
+    assert_eq!(context.transcript[0].turn.user_input, "跳时");
+    let world = Repository::new(&storage)
+        .world_state(&current)
+        .await
+        .unwrap();
+    assert!(world.drama.is_none());
+    assert_eq!(writer.writes.lock().unwrap().len(), 1);
+    let calls = background.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let input: serde_json::Value = serde_json::from_str(&calls[0]).unwrap();
+    assert_eq!(input["phase"], "update");
+    assert!(input["drama"]["state"]["directions"].is_null());
 }

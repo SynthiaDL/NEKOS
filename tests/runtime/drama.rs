@@ -3,8 +3,10 @@ use super::support::{
     warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::domain::Error as DomainError;
-use nekos::{domain::drama::ExitKind, inference::types::ModelOutput, repository::Repository};
+use nekos::components::error::Error as ComponentError;
+use nekos::components::planning::drama::ExitKind;
+use nekos::inference::types::ModelOutput;
+use nekos::repository::Repository;
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
 
@@ -26,7 +28,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.intervention.cooldown_turns = 2;
     });
-    let failure = DomainError::InvalidModelOutput("writer failed".into());
+    let failure = ComponentError::InvalidModelOutput("writer failed".into());
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(failure.into())]),
@@ -134,8 +136,8 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
     let turn = runtime.run_turn(&session.id, "跳时", None).await.unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
     assert_eq!(
-        nekos::domain::world::timestamp(&turn.end_time).unwrap(),
-        nekos::domain::world::timestamp("2026-09-03T14:01:00+09:00").unwrap()
+        nekos::components::turns::time::timestamp(&turn.end_time).unwrap(),
+        nekos::components::turns::time::timestamp("2026-09-03T14:01:00+09:00").unwrap()
     );
     assert!(writes.lock().unwrap()[0].contains("narrative_start_time"));
     let stages = storage
@@ -179,11 +181,11 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     topology.topology.turns = committed
         .iter()
         .filter(|t| usize::try_from(t.turn.turn_sequence).unwrap() <= through)
-        .map(|t| nekos::domain::drama::topology::Turn {
+        .map(|t| nekos::components::planning::drama::topology::Turn {
             turn: usize::try_from(t.turn.turn_sequence).unwrap(),
             scenes: vec![],
-            structures: vec![nekos::domain::drama::topology::Structure {
-                interaction: nekos::domain::drama::topology::StructureKind::IndependentEnvironment,
+            structures: vec![nekos::components::planning::drama::topology::Structure {
+                interaction: nekos::components::planning::drama::topology::StructureKind::IndependentEnvironment,
                 participants: vec!["巧克力".into()],
                 initiators: vec!["巧克力".into()],
                 matter: t.narrative.clone(),
@@ -203,7 +205,7 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     let config = endpoint_prompts();
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+        FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
             "writer failed".into(),
         )
         .into())]),
@@ -319,18 +321,19 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         ready: Some(barrier.clone()),
         ..Default::default()
     };
-    planner.facts.lock().unwrap().events = vec![nekos::domain::drama::events::ActualEvent {
-        id: "closed-shell".into(),
-        source_direction: None,
-        actors: vec!["巧克力".into()],
-        cause: "发现贝壳".into(),
-        matter: "收好贝壳".into(),
-        changes: vec!["挂件收好了".into()],
-        unresolved: vec![],
-        player_dependency: None,
-        status: nekos::domain::drama::events::EventStatus::Completed,
-        evidence: vec![nekos::domain::drama::events::Citation { turn: 3 }],
-    }];
+    planner.facts.lock().unwrap().events =
+        vec![nekos::components::planning::drama::events::ActualEvent {
+            id: "closed-shell".into(),
+            source_direction: None,
+            actors: vec!["巧克力".into()],
+            cause: "发现贝壳".into(),
+            matter: "收好贝壳".into(),
+            changes: vec!["挂件收好了".into()],
+            unresolved: vec![],
+            player_dependency: None,
+            status: nekos::components::planning::drama::events::EventStatus::Completed,
+            evidence: vec![nekos::components::planning::drama::events::Citation { turn: 3 }],
+        }];
     let strong = Arc::new(AtomicBool::new(true));
     let creator = CreativeClient::default();
     let client = CouplingClient {
@@ -387,7 +390,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
             assert!(allowed.contains(&selection.facet.id));
             assert_eq!(
                 selection.realization.scale,
-                nekos::domain::drama::realization::Scale::SingleBeat
+                nekos::components::planning::drama::realization::Scale::SingleBeat
             );
         }
         assert!(direction.opening.is_none());
@@ -413,7 +416,8 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     )));
     strong.store(false, Ordering::SeqCst);
     // Facts were already recognized on the first beat.
-    *planner.facts.lock().unwrap() = nekos::domain::drama::events::FactReview::default();
+    *planner.facts.lock().unwrap() =
+        nekos::components::planning::drama::events::FactReview::default();
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
         runtime.run_turn(&session.id, "共同操作结束", Some("weak")),
@@ -474,7 +478,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
                         continue;
                     }
                     drama.characterizations.candidates.push(
-                        nekos::domain::characterization::Candidate {
+                        nekos::components::planning::characterization::Candidate {
                             id: format!("{actor}:{}:{partner}", facet.id),
                             actor: actor.clone(),
                             facet_id: facet.id.clone(),
@@ -492,7 +496,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     let planner = EndpointClient::default();
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+        FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
             "writer failed".into(),
         )
         .into())]),

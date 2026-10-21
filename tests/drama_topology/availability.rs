@@ -1,11 +1,14 @@
 use super::support::{
     LONG_AGO, advance, chain, chain_from, chain_scenes, fixture, scene, structure,
 };
-use nekos::domain::drama::{
-    DramaState, Eligibility,
-    realization::{Scale, default_profiles},
-    topology::{AdjustmentAction, Kind, PendingRequest, Span},
-};
+use nekos::components::planning::drama::DramaState;
+use nekos::components::planning::drama::Eligibility;
+use nekos::components::planning::drama::realization::Scale;
+use nekos::components::planning::drama::realization::default_profiles;
+use nekos::components::planning::drama::topology::AdjustmentAction;
+use nekos::components::planning::drama::topology::Kind;
+use nekos::components::planning::drama::topology::PendingRequest;
+use nekos::components::planning::drama::topology::Span;
 use std::collections::BTreeMap;
 
 #[test]

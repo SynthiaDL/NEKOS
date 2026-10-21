@@ -1,13 +1,13 @@
 //! Task semantics are independent of diagnostic names and inference lanes.
-use crate::domain::Error as DomainError;
-use crate::{
-    Result,
-    domain::turns::CommittedContext,
-    inference::{Authority, LogicalContext, types::StructuredRequest},
-};
+use crate::Result;
+use crate::components::context::CommittedContext;
+use crate::components::error::Error as ComponentError;
+use crate::inference::Authority;
+use crate::inference::LogicalContext;
+use crate::inference::types::StructuredRequest;
 use serde::{Deserialize, Serialize};
 
-pub use crate::domain::planning::PlanningTask;
+pub use crate::components::planning::task::PlanningTask;
 impl PlanningTask {
     pub fn label(self) -> &'static str {
         match self {
@@ -50,7 +50,7 @@ impl PlanningRequest {
                     .any(|entry| entry.turn.turn_sequence == *turn)
             })
         {
-            return Err(DomainError::InvalidModelOutput(
+            return Err(ComponentError::InvalidModelOutput(
                 "planning history selection must contain unique committed turns from this boundary"
                     .into(),
             )
@@ -91,28 +91,28 @@ impl PlanningRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PersonaResult {
-    pub appearances: Vec<crate::domain::drama::AppearanceBatch>,
-    pub eligibility: Vec<crate::domain::drama::Eligibility>,
+    pub appearances: Vec<crate::components::planning::drama::AppearanceBatch>,
+    pub eligibility: Vec<crate::components::planning::drama::Eligibility>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionResult {
-    pub topology_turns: Vec<crate::domain::drama::topology::Turn>,
-    pub required_actors: Vec<crate::domain::drama::topology::RequiredActor>,
-    pub pending_requests: Vec<crate::domain::drama::topology::PendingRequest>,
+    pub topology_turns: Vec<crate::components::planning::drama::topology::Turn>,
+    pub required_actors: Vec<crate::components::planning::drama::topology::RequiredActor>,
+    pub pending_requests: Vec<crate::components::planning::drama::topology::PendingRequest>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EventsResult {
-    pub reviews: Vec<crate::domain::drama::Review>,
-    pub facts: crate::domain::drama::events::FactReview,
+    pub reviews: Vec<crate::components::planning::drama::Review>,
+    pub facts: crate::components::planning::drama::events::FactReview,
     #[schemars(required, schema_with = "nullable_reason_schema")]
     pub block_new_reason: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MetricsResult {
-    pub metrics: crate::domain::drama::Metrics,
+    pub metrics: crate::components::planning::drama::Metrics,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -126,7 +126,7 @@ pub enum RecognitionResult {
     Events(EventsResult),
     Metrics(MetricsResult),
     Characterizations(CharacterizationsResult),
-    Coupling(crate::domain::drama::ActivityCoupling),
+    Coupling(crate::components::planning::drama::ActivityCoupling),
 }
 impl RecognitionResult {
     pub fn decode(task: PlanningTask, value: serde_json::Value) -> Result<Self> {
@@ -140,7 +140,7 @@ impl RecognitionResult {
             }
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
             _ => {
-                return Err(DomainError::InvalidModelOutput(
+                return Err(ComponentError::InvalidModelOutput(
                     "task is not a recognition component".into(),
                 )
                 .into());

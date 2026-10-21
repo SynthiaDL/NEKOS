@@ -1,22 +1,29 @@
 use super::support::planner_with_history;
+use nekos::components::planning::PlanningTask;
+use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::output::WorldPlanningUpdate;
-use nekos::{components::planning::PlanningTask, domain::background::BackgroundUpdate};
 
 #[test]
 #[allow(clippy::too_many_lines)]
 fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
-    use nekos::{
-        contracts::persistence::ArchivedTurn,
-        domain::{
-            drama::{
-                Direction, DirectionCore, Eligibility, ExitKind, InterventionAssessment, Review,
-                Selection, Status,
-                events::{ActualEvent, Citation, EventStatus, EventUpdate, FactReview},
-                realization::{Realization, Relation, Scale},
-            },
-            turns::TranscriptTurn,
-        },
-    };
+    use nekos::components::context::TranscriptTurn;
+    use nekos::components::planning::drama::Direction;
+    use nekos::components::planning::drama::DirectionCore;
+    use nekos::components::planning::drama::Eligibility;
+    use nekos::components::planning::drama::ExitKind;
+    use nekos::components::planning::drama::InterventionAssessment;
+    use nekos::components::planning::drama::Review;
+    use nekos::components::planning::drama::Selection;
+    use nekos::components::planning::drama::Status;
+    use nekos::components::planning::drama::events::ActualEvent;
+    use nekos::components::planning::drama::events::Citation;
+    use nekos::components::planning::drama::events::EventStatus;
+    use nekos::components::planning::drama::events::EventUpdate;
+    use nekos::components::planning::drama::events::FactReview;
+    use nekos::components::planning::drama::realization::Realization;
+    use nekos::components::planning::drama::realization::Relation;
+    use nekos::components::planning::drama::realization::Scale;
+    use nekos::contracts::persistence::ArchivedTurn;
     let transcript = vec![
         "巧克力请香草拿流苏逗自己。",
         "香草交回流苏，离开沙发去吃葡萄。",
@@ -63,9 +70,9 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
                     facet,
                     realization: Realization {
                         scale: Scale::MultiBeat,
-                        relationship: nekos::domain::drama::realization::Relationship::Required {
+                        relationship: nekos::components::planning::drama::realization::Relationship::Required {
                             relation: Relation::Participation,
-                            counterpart: nekos::domain::drama::realization::Counterpart::Npc(
+                            counterpart: nekos::components::planning::drama::realization::Counterpart::Npc(
                                 "香草".into(),
                             ),
                         },
@@ -106,11 +113,11 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
             visible: vec![],
         },
         appearances: vec![
-            nekos::domain::drama::AppearanceBatch {
+            nekos::components::planning::drama::AppearanceBatch {
                 turn: 1,
                 facets: vec![],
             },
-            nekos::domain::drama::AppearanceBatch {
+            nekos::components::planning::drama::AppearanceBatch {
                 turn: 2,
                 facets: vec![],
             },
@@ -136,12 +143,12 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
             block_new_reason: Some("本轮不新增活动".into()),
             pending_requests: vec![],
             topology_turns: vec![
-                nekos::domain::drama::topology::Turn {
+                nekos::components::planning::drama::topology::Turn {
                     turn: 1,
                     scenes: vec![],
                     structures: vec![],
                 },
-                nekos::domain::drama::topology::Turn {
+                nekos::components::planning::drama::topology::Turn {
                     turn: 2,
                     scenes: vec![],
                     structures: vec![],
@@ -163,23 +170,14 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     let state = planner.state().drama.as_ref().unwrap();
     assert!(state.directions.is_empty());
     assert_eq!(state.ended[0].exit, ExitKind::Paused);
-    let brief: serde_json::Value = serde_json::from_str(
-        planner
-            .writer_input()
-            .unwrap()
-            .split('\n')
-            .find(|line| line.starts_with('{'))
-            .unwrap(),
-    )
-    .unwrap();
+    let brief =
+        serde_json::to_value(state.writer_projection(planner.context().transcript.len() + 1))
+            .unwrap();
     assert_eq!(
-        brief["drama_directions"]["paused_events"][0]["unresolved"][0],
+        brief["paused_events"][0]["unresolved"][0],
         "巧克力请求交换持绳角色，香草尚未回应。"
     );
-    assert_eq!(
-        brief["drama_directions"]["actual_events"],
-        serde_json::json!([])
-    );
+    assert_eq!(brief["actual_events"], serde_json::json!([]));
 
     // A later actual role swap resumes the same event, even though its creative
     // direction is archived; no allocation or new event is needed.
@@ -206,24 +204,24 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     let mut next = planner_with_history(true, transcript);
     super::support::edit_initial_state(&mut next, |initial| *initial = resumed_state);
     let mut resume = output;
-    resume.appearances = vec![nekos::domain::drama::AppearanceBatch {
+    resume.appearances = vec![nekos::components::planning::drama::AppearanceBatch {
         turn: 3,
         facets: vec![],
     }];
     let assessment = resume.drama.as_mut().unwrap();
     assessment.reviews.clear();
-    assessment.topology_turns = vec![nekos::domain::drama::topology::Turn {
+    assessment.topology_turns = vec![nekos::components::planning::drama::topology::Turn {
         turn: 3,
         scenes: vec![],
         structures: vec![],
     }];
-    assessment.metrics = Some(nekos::domain::drama::Metrics {
+    assessment.metrics = Some(nekos::components::planning::drama::Metrics {
         actors: assessment
             .eligibility
             .iter()
-            .map(|e| nekos::domain::drama::ActorMetrics {
+            .map(|e| nekos::components::planning::drama::ActorMetrics {
                 actor: e.actor.clone(),
-                persona_facets: nekos::domain::drama::Repetition::MostlyChanging,
+                persona_facets: nekos::components::planning::drama::Repetition::MostlyChanging,
                 evidence: vec![],
             })
             .collect(),

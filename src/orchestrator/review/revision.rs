@@ -4,12 +4,12 @@ use super::{
     ReviewTurn, Reviewed, RevisionCheck, RevisionDecision, RevisionState, WriterClient,
     log_writer_completion,
 };
-use crate::domain::Error as DomainError;
+use crate::components::error::Error as ComponentError;
 impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     pub(super) async fn revise_and_verify(
         &self,
         scope: &ReviewTurn<'_>,
-        feedback: &mut ReviewFeedback<'_>,
+        feedback: &mut ReviewFeedback,
         mut draft: Drafted,
         mut audit: Audited,
         trace: &mut AttemptTrace<'_>,
@@ -17,7 +17,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         let max_revision_rounds = self.workflow.max_revision_rounds;
         let (final_result, response) = if let Some(requirements) = audit.report.repair.take() {
             if max_revision_rounds == 0 {
-                return Err(DomainError::InvalidModelOutput(
+                return Err(ComponentError::InvalidModelOutput(
                     "draft requires repair but revision budget is zero".into(),
                 )
                 .into());
@@ -27,7 +27,14 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             for round in 1..=max_revision_rounds {
                 let written = self
                     .revision_writing()
-                    .revise(scope, feedback, &state, &mut draft.session)
+                    .revise(
+                        &scope.writing(&feedback.writer_world_input),
+                        &super::RevisionInput {
+                            candidate: &state.candidate,
+                            repair: &state.repair(),
+                        },
+                        &mut draft.session,
+                    )
                     .await?;
                 let diagnostic_name = if round == 1 {
                     "writer_revision".into()
@@ -68,7 +75,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     }
                     RevisionDecision::Rejected { source, review } => {
                         if round == max_revision_rounds {
-                            return Err(DomainError::InvalidModelOutput(format!(
+                            return Err(ComponentError::InvalidModelOutput(format!(
                                 "{source} failed after {max_revision_rounds} revision rounds: {review}"
                             )).into());
                         }

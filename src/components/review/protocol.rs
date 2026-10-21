@@ -1,5 +1,7 @@
+use crate::components::planning::proposals::ProposalCatalog;
+use crate::components::planning::proposals::Rejections;
+use crate::components::planning::proposals::RejectionsChecked;
 use crate::contracts::state::Unchecked;
-use crate::domain::proposal_feedback::{ProposalCatalog, Rejections, RejectionsChecked};
 #[derive(Debug, Clone)]
 pub(crate) struct ReviewResult<T, State = Unchecked> {
     value: T,

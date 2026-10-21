@@ -21,7 +21,7 @@ pub(crate) struct EndpointClient {
     pub(crate) invalid_component: Option<&'static str>,
     pub(crate) persistent_invalid: bool,
     pub(crate) repeat_topology: bool,
-    pub(crate) facts: Arc<Mutex<nekos::domain::drama::events::FactReview>>,
+    pub(crate) facts: Arc<Mutex<nekos::components::planning::drama::events::FactReview>>,
 }
 
 impl nekos::inference::types::StructuredClient for EndpointClient {
@@ -59,6 +59,15 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
             {
                 return Ok(output(serde_json::json!({"background_pipeline":{}})));
             }
+            if matches!(
+                r.name.as_str(),
+                "drama_persona" | "drama_metrics" | "drama_characterizations"
+            ) {
+                assert!(
+                    input.get("current_input").is_none(),
+                    "committed recognition must not use the uncommitted turn, including at the first boundary"
+                );
+            }
             let chars = input["characters"].as_array().unwrap();
             let mut foreground = chars.clone();
             if self.invalid
@@ -67,8 +76,10 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
                 foreground.clear();
             }
             let time = if input["current_input"] == "跳时" {
-                let at = nekos::domain::world::timestamp(input["committed_time"].as_str().unwrap())
-                    .unwrap();
+                let at = nekos::components::turns::time::timestamp(
+                    input["committed_time"].as_str().unwrap(),
+                )
+                .unwrap();
                 (at + Duration::hours(2)).format(&Rfc3339).unwrap()
             } else {
                 input["committed_time"].as_str().unwrap().into()
@@ -117,6 +128,16 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
     }
 }
 
+/// Background-only workflow configuration with no drama catalogs or policies loaded.
+pub(crate) fn background_prompts() -> StartupData {
+    let mut p = prompts();
+    p.planner = nekos::components::planning::config::file::load_planning_config(
+        std::path::Path::new("planning.toml"),
+    )
+    .unwrap();
+    p
+}
+
 pub(crate) fn endpoint_prompts() -> StartupData {
     let mut p = prompts();
     let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
@@ -131,9 +152,10 @@ pub(crate) fn endpoint_prompts() -> StartupData {
         drama.characterizations.enabled = false;
         // These endpoint-only regressions deliberately avoid the opt-in creative call.
         for f in &mut drama.facets {
-            f.impact = nekos::domain::drama::Impact::SingleOrMultiBeat;
-            f.profiles
-                .retain(|p| p.scale == nekos::domain::drama::realization::Scale::SingleBeat);
+            f.impact = nekos::components::planning::drama::Impact::SingleOrMultiBeat;
+            f.profiles.retain(|p| {
+                p.scale == nekos::components::planning::drama::realization::Scale::SingleBeat
+            });
         }
         drama.facets.retain(|f| !f.profiles.is_empty());
     });
@@ -248,8 +270,9 @@ pub(crate) fn event_prompts() -> StartupData {
     crate::typestate::edit_drama(&mut p, |drama| {
         drama.facets = original.drama_designer.unwrap().into_data().facets;
         for f in &mut drama.facets {
-            f.profiles
-                .retain(|p| p.scale == nekos::domain::drama::realization::Scale::MultiBeat);
+            f.profiles.retain(|p| {
+                p.scale == nekos::components::planning::drama::realization::Scale::MultiBeat
+            });
         }
     });
     p

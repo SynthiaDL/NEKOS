@@ -9,7 +9,7 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 | 部分 | 当前实现 | 职责 |
 | --- | --- | --- |
 | Workflow 编排 | [orchestrator/](../src/orchestrator/) | 阶段依赖、并发、截止时间、业务返修预算、诊断记录和最终提交 |
-| 业务部件 | [components/](../src/components/) 与 [domain/](../src/domain/) | 输入选择、prompt/schema、结果解释、领域不变量和单项能力的执行 |
+| 业务部件 | [components/](../src/components/) | 输入选择、prompt/schema、结果解释、领域不变量和单项能力的执行 |
 | 模型调用 | [inference/](../src/inference/) | 通用结构化请求、provider 协议、原生响应、会话与缓存 |
 | 持久化 | [storage/](../src/storage/) 与 [contracts/persistence.rs](../src/contracts/persistence.rs) | 提交、分支、版本化不透明文档、诊断、准备结果及后端状态 |
 | 命令行 | [cli/](../src/cli/) | 参数入口、客户端装配、REPL 与结果展示；通用配置解析在 `config/` |
@@ -19,6 +19,18 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 实验入口及其文件路径、artifact DTO、变体开关和输出报告位于 [`tools/`](../tools/README.md)。工具依赖生产能力；主项目不保存仅供工具使用的来源或实验状态。可复用的业务请求、schema、领域校验和中立传输继续由所属生产模块维护，工具通过这些入口调用。隔离 Designer 的请求封装在工具侧；生产创作管线自行选择历史和业务输入，两者共用候选接受规则。
 
 运行时装配指把用户配置转换成客户端和角色分配，再构造 `Orchestrator`。它是 CLI 的启动工作；每项功能的配置在 `runtime.toml` 明确声明，workflow 使用按功能建立的客户端绑定。
+
+## 组件所有权与公开契约
+
+已采用按能力归属的组件组织。此前横向拆分模型与执行代码，使 workflow 及消费者需要进入世界/Drama 状态应用反馈；因此每个组件完整拥有其业务模型、状态转换、校验、配置和执行实现；内部模块按实际复杂度组织。事件生命周期、选角、方向与创作状态归 Planning，正文与表达风格归 Writing，频率规则分别归 Voice 和 Balance，场景导入归 Scenes，回合完成和时间合法性归 Turns。
+
+Workflow 只依据组件的公开契约组合能力，负责依赖、并发、业务返修预算及最终原子提交。它可以读取明确公开的业务决定，但不访问组件内部状态布局，不直接执行提案否决、生命周期变化或时间合法性规则。Planning 提供私有快照的计划产物、反馈应用操作和消费者所需的类型化只读视图；Review 输出反馈，Planning 决定其对计划的影响；Writing 与 Review 分别渲染自己的模型输入。回合组件校验完成时间并准备提交产物，workflow 决定何时交给 repository 提交。
+
+复用首先在所属组件内部处理。其他组件使用拥有者公开的操作、结果或视图；多个调用方不改变所有权。确有共同语义的回合上下文与组件错误契约在 `components/context.rs`、`components/error.rs` 显式共享，不将各能力配置、prompt 或策略合并。共享存储契约仍在 `contracts/`。Repository 使用组件自己的存档类型编码文档，不使存储后端依赖业务类型。
+
+考虑过只移动目录、继续公开可变快照，或保留顶层 domain 并增加重导出；这些方案不能消除 workflow 和其他消费者对内部状态的了解，故本次同时迁移调用契约，不保留旧路径兼容层。组件边界不要求统一 trait、运行引擎或不可解释的动态结果，也不隐藏 workflow 需要独立调度的创作与审校步骤。
+
+迁移保持模型请求与 schema、配置取值、抽样身份、协议纠错及业务返修预算、v16 存档和失败原子性。验证包含调用方及工具编译、跨目录/快照反馈拒绝、反馈视图与事实保留、时间越界拒绝、分支与提交冲突及完整离线回归；依赖检查确保 workflow 不重新进入组件内部模型。
 
 ## 控制流归属
 
@@ -32,7 +44,9 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 2. `generate_reviewed` 生成 draft，并发运行配置的审校，按配置并行执行 Balance 与独立 Voice 识别，按显式预算进行 Writer 返修。每次返修后的 verification 和 continuity 并发执行；两者必须通过，continuity 提供最终经过时间。
 3. 外层 attempt 生命周期一次提交终稿、世界文档、usage 和请求身份。生成、审校或提交失败不推进 gameplay head；已记录诊断和准备结果可保留。
 
-[review/](../src/orchestrator/review/) 分为 draft、audit、revision 和 verification 阶段；业务操作在 [components/review/](../src/components/review/)。`ReviewTurn` 固定所选已提交上下文，`ReviewFeedback` 保存临时 proposal 调整，`RevisionState` 保留候选和验证反馈，到调用模型时才渲染文本。
+[review/](../src/orchestrator/review/) 分为 draft、audit、revision 和 verification 阶段；workflow 的 `ReviewTurn` 固定调用上下文和本轮抽样身份。业务能力分属 [Writing](../src/components/writing/)、[Review](../src/components/review/)、[Voice](../src/components/voice/) 和 [Balance](../src/components/balance/)。Planning 的 `PlanReview` 拥有提案目录身份、否决记录和临时计划，负责检查反馈归属、合并并应用调整；Review 的 `ReviewFeedback` 委托这些操作，显式调用 Writing 与 Review 各自的世界输入渲染器，并为两方附上提案否决指导；`RevisionState` 保留候选和验证反馈；Writing 使用自己的初稿/返修输入契约，workflow 将候选和修复要求传入，Writing 自行构造模型请求。
+
+共享的 [`components::context`](../src/components/context.rs) 提供 `TurnContext`、`HistorySelection`、已提交文本渲染和调用 authority 构造。它只携带上下文与身份；各能力独立选择历史窗口、准备模型输入并拥有自身决策。`WorldInputs` 保留类型化背景和时间契约，Writing 与 Review 分别将这些数据渲染为自己的模型输入。
 
 `AttemptTrace` 统一记录阶段序号、诊断与用量。诊断事件和准备结果重放不新增模型用量。并发调用不共享可变 trace；结果由编排层收集记录，成功的兄弟任务结果在传播失败前也应保留。
 
@@ -52,7 +66,7 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 当前需要遍历变体的无数据枚举通过 `strum::VariantArray` 派生完整列表：任务与后端配置校验、审校 schema 测试、状态统计、默认表现规模和时间跨度校验不另维护枚举清单。规划任务的 prompt 和输入窗口子集由 `PlanningTask` 上穷尽匹配的语义方法筛选；调用顺序和带期望结果的测试用例仍显式表达。`Span` 的声明顺序为从短到长，时间表按此顺序校验；默认分钟值按具体变体穷尽匹配，不通过列表位置绑定。
 
-运行态配置类型随规划、写作审校和 workflow 的职责归属各模块；`StartupData` 直接持有各项配置，各业务模块拥有自己的文件契约、prompt 来源和策略加载，`config/` 只提供通用文件读取、TOML 解码与启动装配。Orchestrator 直接持有各项业务配置，组件只接收自身所需的配置或参数。模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
+运行态配置类型随 Planning、Writing、Review、Voice、Balance 和 workflow 的职责归属各模块；`StartupData` 直接持有各项配置，各业务模块拥有自己的文件契约、prompt 来源和策略加载，`config/` 只提供通用文件读取、TOML 解码与启动装配。Orchestrator 直接持有各项业务配置，组件只接收自身所需的配置或参数。模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
 
 审查中发现字符串判断时，先查它是否在代替缺失契约。不要机械地把所有文字改成 enum；对真正影响行为的语义建立契约。测试应能独立改变标签、顺序和 lane 而不改变业务含义。
 
@@ -74,22 +88,22 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 | --- | --- |
 | Drama 配置 | `DramaConfig<Unchecked> → DramaConfig<ConfigChecked>`，固定不可变配置和已检查人物名册 |
 | 规划识别 | `Background`、`Recognition` 的检查状态保留背景预览、appearance/topology/creative 更新、保护/必需角色集合和已规范化方向 review；聚合直接使用这些结果 |
-| 世界推进 | `WorldUpdate<UpdatePending> → WorldUpdate<UpdateReady> → apply`；独立 domain 入口为 `Assessment<Unchecked> → Assessment<AssessmentChecked> → advance`，后者绑定快照和推进上下文 |
+| 世界推进 | `WorldUpdate<UpdatePending> → WorldUpdate<UpdateReady> → apply`；组件内部的独立规则入口为 `Assessment<Unchecked> → Assessment<AssessmentChecked> → advance`，后者绑定快照和推进上下文 |
 | 选角后角色化 | `DrawVerdicts<Unchecked> → DrawVerdicts<DrawChecked>`，保留实际候选检查和规划边界身份 |
 | 审校反馈 | `ReviewResult<T, Unchecked> → ReviewResult<T, FeedbackChecked>`，携带 `Rejections<RejectionsChecked>`；proposal 引用在目录边界解析一次，合并保留解析结果 |
 | 配置装配 | `StartupConfig<Unchecked> → StartupConfig<StartupChecked> → StartupConfig<StartupReady>`；功能客户端同步经过 `ClientChecked` 和 `ClientReady` |
 | 通用调用与输出 | `Invocation<Unchecked> → Invocation<OptionsChecked>` 固定有效选项；`SchemaValue<Unchecked> → SchemaValue<SchemaChecked>` 保留所检查 schema，解码不重验 |
 | 持久化与场景 | `Document<Unchecked> → Document<DocumentChecked>`、`SceneFile<Unchecked> → SceneFile<SceneChecked>`，存储写入和 repository 导入只接收已检查值 |
 
-状态标签表达检查种类，不能独自证明运行时上下文相同。规划证明还绑定不可变快照及具体背景的身份；接受世界、安装创作状态或角色化结果会更换边界身份，过期结果不能应用到新状态。审校证明绑定不可变 `ProposalCatalog` 的身份；合并时只比较身份，不重新检查引用。独立 domain assessment 则持有所检查的快照与借用上下文，推进时不能替换它们。方向 review 使用 `DirectionReview<ReviewPending> → DirectionReview<ReviewChecked>` 保留已计算证据，应用只在所属 aggregate 内执行。
+状态标签表达检查种类，不能独自证明运行时上下文相同。规划证明还绑定不可变快照及具体背景的身份；接受世界、安装创作状态或角色化结果会更换边界身份，过期结果不能应用到新状态。审校证明绑定不可变 `ProposalCatalog` 的身份；合并时只比较身份，不重新检查引用。独立 Drama assessment 则持有所检查的快照与借用上下文，推进时不能替换它们。方向 review 使用 `DirectionReview<ReviewPending> → DirectionReview<ReviewChecked>` 保留已计算证据，应用只在所属 aggregate 内执行。
 
 边界检查按契约区分：单项合法性、聚合完整性、存储并发边界以及 provider 协议不是同一项检查。准备缓存中的 JSON 从外部边界重新进入检查；同一次调用得到的检查状态在内部保留。CLI provider 规范化 schema 和业务原始 schema 可能不同，两者仍各自检查。typestate 不用于删除这些独立约束，也不持久化进存档。隔离工具的输入 DTO 和检查状态由 `tools` 持有，候选接受仍复用生产领域校验。
 
-验证包括跨规划快照、跨背景、过期世界更新和跨 proposal 目录的拒绝测试，以及编译失败示例，确保未检查输入不能直接应用或构造客户端、已检查配置不能原地修改或重复转换、序列化数据不能伪造检查状态。配置和存档版本、抽样输入、事务与重试预算保持不变。
+验证包括跨规划快照、跨背景、过期世界更新和跨 proposal 目录的拒绝测试，以及编译失败示例，确保未检查输入不能直接应用或构造客户端、已检查配置不能原地修改或重复转换、序列化数据不能伪造检查状态。这些状态检查保持抽样输入、事务与重试预算；配置版本及迁移以 [配置设计](configuration.md) 为准，世界存档仍为 v16。
 
 ## 错误边界
 
-各层通过自己的 `Error` / `Result` 表达契约：`inference` 区分调用选项、传输、provider 协议、会话缺失及模型响应失败；`storage` 区分数据库故障、提交冲突和记录缺失；`domain` 表达领域校验失败；`config` 汇总配置解析与校验；`repository` 保留存储、文档和领域错误来源。文档编解码使用不依赖数据库的 `DocumentError`，通用 `CommitStore` 通过关联类型声明实现的错误。
+各层通过自己的 `Error` / `Result` 表达契约：`inference` 区分调用选项、传输、provider 协议、会话缺失及模型响应失败；`storage` 区分数据库故障、提交冲突和记录缺失；组件的 `components::error` 表达业务校验失败；`config` 汇总配置解析与校验；`repository` 保留存储、文档和领域错误来源。文档编解码使用不依赖数据库的 `DocumentError`，通用 `CommitStore` 通过关联类型声明实现的错误。
 
 需要决定恢复或拒绝行为的调用方，在转换前匹配所属边界的类型，不扫描诊断文字。HTTP 重试资格、超时排除和退避由 HTTP 调用层决定；错误类型不提供全局 `is_retryable()`。原生会话缺失仍只允许在确认输入未被接受时重建一次。协议纠错由业务部件处理校验结果，提交冲突不自动重放业务生成。
 
@@ -115,16 +129,18 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 新增能力本身不要求给每个 backend 加方法，或给 SQLite 增加领域字段。新增模型协议或改变事务语义才涉及这两层自己的扩展。共享抽象应从真实重复中提取；当前不引入预设 workflow 图或插件注册表。
 
-当前 runtime 配置为 v4，规划、写作和审校配置分别为 v1，世界版本仍为 v16。旧配置形状拒绝；已知 v16 存储形状的规范化集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
+配置版本和升级步骤以 [配置设计与迁移](configuration.md) 为准，世界版本仍为 v16。旧配置形状拒绝；已知 v16 存储形状的规范化集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
 
 验证入口：[组件边界](../tests/component_boundaries.rs)、[通用结构化调用](../tests/structured_calls.rs)、[推理](../tests/inference.rs)、[运行时](../tests/runtime.rs)、[存储文档迁移](../tests/document_migration.rs)。离线测试验证接线与不变量，不证明模型输出的文学质量。
 
 ## 规划和审校的接受边界
 
-`WorldPlanningSession` 以只读 `state()` 暴露临时世界；创作部件通过明确的应用入口安装已准备的创作状态。背景和单项识别分别转换为 `Background<BackgroundChecked>` 与 `Recognition<RecognitionChecked>`。识别的待检查状态为 `RecognitionPending`；检查后仅在同一个 `CheckedRecognition` 变体中保存该任务的结果和对应派生状态，所属快照及背景身份独立保留。单项识别不推进方向、不执行选角。聚合消费这些状态，只检查缺失、重复、所属快照、背景身份及完整批次的指标就绪等条件，在克隆世界上完成一次推进，产生 `WorldUpdate<UpdateReady>`；`apply` 消费它并检查原规划边界仍有效，失败不改变原状态。外部完整 DTO `WorldPlanningUpdate` 从 `WorldUpdate::new(...).prepare(...)` 进入同一路径。关闭规划用 `Option<PlannedWorld>` 表示，已规划结果同时包含 snapshot 和 inputs。
+`WorldPlanningSession` 显式接收 `PlanningConfig` 与可选的已检查 `DramaConfig`，Background 的请求和窗口无需 Drama 配置；禁用 Drama 时传入 `None`。它以只读 `state()` 暴露临时世界；创作部件通过明确的应用入口安装已准备的创作状态。背景和单项识别分别转换为 `Background<BackgroundChecked>` 与 `Recognition<RecognitionChecked>`。识别的待检查状态为 `RecognitionPending`；检查后仅在同一个 `CheckedRecognition` 变体中保存该任务的结果和对应派生状态，所属快照及背景身份独立保留。单项识别不推进方向、不执行选角。聚合消费这些状态，只检查缺失、重复、所属快照、背景身份及完整批次的指标就绪等条件，在克隆世界上完成一次推进，产生 `WorldUpdate<UpdateReady>`；`apply` 消费它并检查原规划边界仍有效，失败不改变原状态。外部完整 DTO `WorldPlanningUpdate` 从 `WorldUpdate::new(...).prepare(...)` 进入同一路径。关闭规划用 `Option<PlannedWorld>` 表示；已规划产物封装私有 snapshot 和 inputs。`PlanReview` 提供提案目录、反馈操作及 `WritingView` / `ReviewView`，消费者不访问世界状态。`PreparedTurn` 通过 `PlanningCommit` 的公开时间契约检查正文计时，repository 消费准备好的内容与 Planning 的文档编码产物；workflow 不拆解快照。
 
 `PlanningCallExecutor` 的两阶段接口支持先并发调用、后依赖背景完成语义校验。识别和创作复用相同的 schema/语义校验、局部协议纠错和竞争结果保存路径；`PreparedOutput` 独立携带来源，重放以 `local/prepared_cache` 记录且不新增用量。整个创作能力调用的 deadline 由 workflow 包围，组件不隐藏截止时间策略。
 
-模型审校由 `AuditExecutor` 执行；`CandidateReviewInputs` 准备候选派生输入，`ReviewAdjudicator` 在没有 client 的情况下综合审校、Voice 和 Balance。业务裁决仍在组件内。`ReviewTurn` 固定上下文和调用身份，各能力调用时才渲染自己的指令。历史范围保留 `HistorySelection::Full | Recent { turns }`，正文选择和 authority 使用同一选择规则。Full 只表示完整已提交历史。
+模型审校由 `AuditExecutor` 执行，单项请求只接收 `AuditConfig` 与具名 `AuditInput`；`Verification` 只持有所需 `VerificationConfig`。Voice 的 `VoiceCheck` 拥有发言窗口、识别请求和频率裁决；Balance 拥有候选台词、识别与历史标签缓存、频率压制及修复文字。它们返回独立的结构化决定，Review 将决定转换为 Finding 并合并修复要求。Review 不再执行 Voice/Balance 专属的抽签或拼写它们的修复说明。
+
+各能力调用时才渲染自己的指令。历史范围保留 `HistorySelection::Full | Recent { turns }`，正文选择和 authority 使用同一选择规则；Balance 的两者均来自自身识别窗口。Full 只表示完整已提交历史。Persona 与 Metrics 始终只使用已提交证据，Characterization 的开关不改变它们的输入范围。
 
 `DramaState` 保持一个原子 aggregate。`CreativeState` 在克隆上按事件账本、hook 生命周期、本轮选择三个操作组合后一次应用；方向的生命周期组合称为 `DirectionCore`。topology 和普通选角共用有效 facet 排除，rewire 分成候选计算与抽样；两条路径保留各自保护、场景与容量规则，抽样 seed、标签和顺序不变。

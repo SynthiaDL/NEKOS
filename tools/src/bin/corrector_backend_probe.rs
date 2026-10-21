@@ -2,18 +2,18 @@
 //! Usage: `NEKOS_REVIEW_CONFIG=path corrector_backend_probe <dir> <deepseek|codex|claude> <model> <effort> <label> <parallel_sessions>`
 //! Sessions run concurrently; attempts within a session run in order, lanes in parallel.
 use futures::{StreamExt, stream::FuturesUnordered};
+use nekos::components::context::CommittedContext;
+use nekos::components::context::TranscriptTurn;
+use nekos::components::review::client::AuditFormat;
+use nekos::components::review::client::CorrectorClient;
+use nekos::components::review::client::ReviewAdapter;
+use nekos::components::review::config::ReviewConfig;
+use nekos::components::review::requests::AuditRequest;
+use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
-use nekos::{
-    components::review::client::{AuditFormat, CorrectorClient, ReviewAdapter},
-    components::review::config::ReviewConfig,
-    components::review::requests::AuditRequest,
-    contracts::persistence::{ArchivedTurn, Session},
-    domain::{
-        narrative::TurnDraft,
-        turns::{CommittedContext, TranscriptTurn},
-    },
-    inference::types::StructuredClient,
-};
+use nekos::contracts::persistence::ArchivedTurn;
+use nekos::contracts::persistence::Session;
+use nekos::inference::types::StructuredClient;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -104,18 +104,17 @@ async fn run_attempt(
         scene_context: fixture.scene_context,
         character_canon: fixture.character_canon,
     };
-    let state: nekos::domain::world::WorldState =
-        nekos::domain::world::WorldState::decode(&fixture.state.to_string())?;
+    let state: nekos::components::planning::world::WorldState =
+        nekos::components::planning::world::WorldState::decode(&fixture.state.to_string())?;
     let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
     let attempt_id = format!("probe-{}", fixture.attempt.id);
     let wall = Instant::now();
     let mut pending: FuturesUnordered<_> = prompts
         .audits
         .iter()
-        .filter(|a| a.history == nekos::components::review::config::HistorySelection::Full)
+        .filter(|a| a.history == nekos::components::context::HistorySelection::Full)
         .map(|audit| {
             let request = nekos::components::review::requests::audit_request(
-                prompts,
                 audit,
                 nekos::components::review::requests::AuditInput {
                     context: &context,

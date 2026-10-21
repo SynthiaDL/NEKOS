@@ -1,7 +1,11 @@
 use super::support::{chain_from, chain_scenes, scene, structure};
-use nekos::domain::drama::topology::{
-    ActivityScene, DurationBasis, Estimate, Kind, Span, State, Turn,
-};
+use nekos::components::planning::drama::topology::ActivityScene;
+use nekos::components::planning::drama::topology::DurationBasis;
+use nekos::components::planning::drama::topology::Estimate;
+use nekos::components::planning::drama::topology::Kind;
+use nekos::components::planning::drama::topology::Span;
+use nekos::components::planning::drama::topology::State;
+use nekos::components::planning::drama::topology::Turn;
 
 #[test]
 fn activity_estimates_are_kept_from_the_start_unless_a_duration_is_stated() {
@@ -9,9 +13,9 @@ fn activity_estimates_are_kept_from_the_start_unless_a_duration_is_stated() {
     let range = |shortest, longest| Estimate { shortest, longest };
     let with = |shortest, longest, basis| {
         let mut s = structure(Kind::Dyadic, &["a", "b"], 1);
-        s.interaction = nekos::domain::drama::topology::StructureKind::Dyadic {
-            duration: nekos::domain::drama::topology::ActivityDuration::Estimated(
-                nekos::domain::drama::topology::Duration {
+        s.interaction = nekos::components::planning::drama::topology::StructureKind::Dyadic {
+            duration: nekos::components::planning::drama::topology::ActivityDuration::Estimated(
+                nekos::components::planning::drama::topology::Duration {
                     estimate: Estimate { shortest, longest },
                     basis,
                 },
@@ -52,7 +56,10 @@ fn activity_estimates_are_kept_from_the_start_unless_a_duration_is_stated() {
     // Dyads and groups must carry an ordered range; solo structures need none.
     let mut missing = serde_json::to_value(structure(Kind::Dyadic, &["a", "b"], 1)).unwrap();
     missing["longest"] = serde_json::Value::Null;
-    assert!(serde_json::from_value::<nekos::domain::drama::topology::Structure>(missing).is_err());
+    assert!(
+        serde_json::from_value::<nekos::components::planning::drama::topology::Structure>(missing)
+            .is_err()
+    );
 }
 
 #[test]
@@ -135,8 +142,9 @@ fn scenes_continue_by_index_and_restart_when_the_occasion_changes() {
         .is_err()
     );
     let mut reversed = structure(Kind::Dyadic, &["a", "b"], 1);
-    if let nekos::domain::drama::topology::StructureKind::Dyadic {
-        duration: nekos::domain::drama::topology::ActivityDuration::Estimated(duration),
+    if let nekos::components::planning::drama::topology::StructureKind::Dyadic {
+        duration:
+            nekos::components::planning::drama::topology::ActivityDuration::Estimated(duration),
         ..
     } = &mut reversed.interaction
     {

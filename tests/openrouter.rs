@@ -1,10 +1,10 @@
 mod common;
 use std::io::{Read, Write};
 
-use nekos::{
-    components::review::client::WriterClient,
-    inference::types::{ModelContent, StructuredClient, StructuredRequest},
-};
+use nekos::components::writing::client::WriterClient;
+use nekos::inference::types::ModelContent;
+use nekos::inference::types::StructuredClient;
+use nekos::inference::types::StructuredRequest;
 use serde_json::{Value, json};
 
 fn mock_http(response: Value) -> (String, std::thread::JoinHandle<(String, Value)>) {
@@ -139,7 +139,7 @@ async fn writer_pins_io_net_and_converts_history() {
         1,
     )
     .map(|backend| {
-        nekos::components::review::client::WriterAdapter::new(
+        nekos::components::writing::client::WriterAdapter::new(
             nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
         )
     })
@@ -154,7 +154,7 @@ async fn writer_pins_io_net_and_converts_history() {
                 ],
                 "new input",
             ),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: false,
                 thinking_enabled: true,
             },
@@ -220,7 +220,7 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
         1,
     )
     .map(|backend| {
-        nekos::components::review::client::WriterAdapter::new(
+        nekos::components::writing::client::WriterAdapter::new(
             nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
         )
     })
@@ -230,7 +230,7 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
         .write_context(
             "instructions",
             &common::history_context(&[], "input"),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: false,
                 thinking_enabled: false,
             },
@@ -256,7 +256,7 @@ async fn writer_can_disable_reasoning() {
         1,
     )
     .map(|backend| {
-        nekos::components::review::client::WriterAdapter::new(
+        nekos::components::writing::client::WriterAdapter::new(
             nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
         )
     })
@@ -265,7 +265,7 @@ async fn writer_can_disable_reasoning() {
         .write_context(
             "instructions",
             &common::history_context(&[], "input"),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: false,
                 thinking_enabled: false,
             },
@@ -296,7 +296,7 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
         1,
     )
     .map(|backend| {
-        nekos::components::review::client::WriterAdapter::new(
+        nekos::components::writing::client::WriterAdapter::new(
             nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
         )
     })
@@ -305,7 +305,7 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
         .write_context(
             "只写一句简短的中文角色对白。输出必须符合给定 schema。",
             &common::history_context(&[], "角色巧克力向客人问好。"),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: false,
                 thinking_enabled: true,
             },

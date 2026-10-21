@@ -1,21 +1,21 @@
 //! Creative task construction, deterministic selection and tentative lifecycle changes.
 use super::tasks::{PlanningRequest, PlanningTask};
-use crate::domain::Error as DomainError;
+use crate::Result;
+use crate::components::context::CommittedContext;
+use crate::components::error::Error as ComponentError;
+use crate::components::planning::WorldPlanningSession;
+use crate::components::planning::drama::ConfigChecked;
+use crate::components::planning::drama::DramaConfig;
+use crate::components::planning::drama::DramaState;
+use crate::components::planning::drama::events::HookProposals;
+use crate::components::planning::drama::events::Opening;
+use crate::components::planning::drama::events::OpeningReview;
+use crate::components::planning::drama::events::Openings;
+use crate::components::prompt::render_player_character;
+use crate::inference::types::CallOptions;
+use crate::inference::types::StructuredRequest;
 use crate::inference::types::{SchemaChecked, SchemaValue};
 use crate::storage::Error as StorageError;
-use crate::{
-    Result,
-    components::planning::WorldPlanningSession,
-    components::prompt::render_player_character,
-    domain::{
-        drama::{
-            ConfigChecked, DramaConfig, DramaState,
-            events::{HookProposals, Opening, OpeningReview, Openings},
-        },
-        turns::CommittedContext,
-    },
-    inference::types::{CallOptions, StructuredRequest},
-};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -42,11 +42,11 @@ impl OpeningKind {
 #[derive(Clone)]
 pub(crate) enum OpeningPlan {
     Opening {
-        direction: crate::domain::drama::Direction,
+        direction: crate::components::planning::drama::Direction,
         constraints: super::designer::OpeningConstraints,
     },
     Payoff {
-        hook: crate::domain::drama::events::Hook,
+        hook: crate::components::planning::drama::events::Hook,
         foreground: Vec<String>,
     },
 }
@@ -87,7 +87,7 @@ impl Serialize for OpeningPlan {
 }
 #[derive(Clone, Copy)]
 enum CreativeRequest<'a> {
-    Setups(&'a [&'a crate::domain::drama::events::ActualEvent]),
+    Setups(&'a [&'a crate::components::planning::drama::events::ActualEvent]),
     Generate(&'a OpeningPlan),
     Review(&'a SelectedOpening),
     Revise {
@@ -101,15 +101,15 @@ struct CreativeInput<'a, T> {
     canon: &'a str,
     current_time: &'a Option<String>,
     foreground: &'a [String],
-    visible_changes: &'a Option<Vec<crate::domain::background::Perceptible>>,
+    visible_changes: &'a Option<Vec<crate::components::planning::background::Perceptible>>,
     player_character: &'a str,
     current_input: &'a str,
     committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
-    recent_events: Vec<&'a crate::domain::drama::events::ActualEvent>,
-    proposal_rejections: Vec<crate::domain::proposal_feedback::FeedbackView<'a>>,
+    recent_events: Vec<&'a crate::components::planning::drama::events::ActualEvent>,
+    proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
     candidate_count: usize,
     protected_actors: &'a BTreeSet<String>,
-    topology_adjustments: &'a [crate::domain::drama::topology::Adjustment],
+    topology_adjustments: &'a [crate::components::planning::drama::topology::Adjustment],
     omitted_actors: BTreeSet<String>,
     phase: &'static str,
     task: &'a T,
@@ -125,7 +125,7 @@ pub(crate) struct CreativePlanning<'a> {
     seed: String,
     input: String,
     foreground: Vec<String>,
-    visible_changes: Option<Vec<crate::domain::background::Perceptible>>,
+    visible_changes: Option<Vec<crate::components::planning::background::Perceptible>>,
     through_time: Option<String>,
     committed: Vec<(usize, String)>,
     turn: usize,
@@ -134,7 +134,7 @@ pub(crate) struct CreativePlanning<'a> {
     opening: Option<OpeningPlan>,
 }
 /// A successfully prepared hook transition; application does not repeat validation or draws.
-pub(crate) struct PreparedSetups(crate::domain::drama::events::CreativeState);
+pub(crate) struct PreparedSetups(crate::components::planning::drama::events::CreativeState);
 pub(crate) struct SelectedOpening {
     plan: OpeningPlan,
     opening: Opening,
@@ -193,7 +193,7 @@ impl<'a> CreativePlanning<'a> {
         let mut foreground = planner.state().background.foreground.clone();
         foreground.retain(|a| !state.topology.omitted().contains(a));
         foreground.push(context.session.player_character.clone());
-        let seed = crate::domain::drama::projection::sampling_seed(
+        let seed = crate::components::planning::drama::projection::sampling_seed(
             config.intervention.sampling_seed.as_deref().unwrap_or(root),
             context.session.last_turn_id.as_deref(),
             input,
@@ -221,7 +221,8 @@ impl<'a> CreativePlanning<'a> {
                 .selections
                 .iter()
                 .filter(|s| {
-                    s.realization.scale == crate::domain::drama::realization::Scale::MultiBeat
+                    s.realization.scale
+                        == crate::components::planning::drama::realization::Scale::MultiBeat
                 })
                 .collect();
             let required = selections.iter().map(|s| s.actor.clone()).collect();
@@ -264,7 +265,7 @@ impl<'a> CreativePlanning<'a> {
     pub(crate) fn settings(
         &self,
         task: PlanningTask,
-    ) -> &crate::domain::drama::events::CreativeTaskConfig {
+    ) -> &crate::components::planning::drama::events::CreativeTaskConfig {
         match task {
             PlanningTask::Opening => &self.config.event_designer.opening,
             PlanningTask::Setups => &self.config.event_designer.setups,
@@ -333,7 +334,7 @@ impl<'a> CreativePlanning<'a> {
             current_input: &self.input,
             committed_turns: selected.iter().map(|t| (*t).into()).collect(),
             recent_events: self.state.creative.recent(settings.recent_events),
-            proposal_rejections: crate::domain::proposal_feedback::feedback_input(
+            proposal_rejections: crate::components::planning::proposals::feedback_input(
                 &self.state.creative.proposal_rejections,
             ),
             candidate_count: settings.candidate_count,
@@ -433,7 +434,7 @@ impl<'a> CreativePlanning<'a> {
             )
         } else {
             let (index, point) =
-                crate::domain::drama::pick(&self.seed, phase, &vec![1; valid.len()]);
+                crate::components::planning::drama::pick(&self.seed, phase, &vec![1; valid.len()]);
             (
                 json!({"phase":phase,"valid_indices":valid.iter().map(|(i,_)| i).collect::<Vec<_>>(),"point":point,"selected_index":valid[index].0}),
                 OpeningOutcome::Selected(Box::new(SelectedOpening {
@@ -455,7 +456,7 @@ impl<'a> CreativePlanning<'a> {
                 OpeningOutcome::Selected(selected) => match selected.plan {
                     OpeningPlan::Payoff { hook, .. } => {
                         self.state.creative.selected_payoff =
-                            Some(crate::domain::drama::events::SelectedPayoff {
+                            Some(crate::components::planning::drama::events::SelectedPayoff {
                                 hook_id: hook.id,
                                 opening: selected.opening,
                             });
@@ -516,7 +517,7 @@ impl SelectedOpening {
     ) -> Result<RevisedOpening> {
         let mut value: Openings = raw.decode()?;
         if value.candidates.len() != 1 {
-            return Err(DomainError::InvalidModelOutput(
+            return Err(ComponentError::InvalidModelOutput(
                 "opening revision must return exactly one candidate".into(),
             )
             .into());
@@ -535,7 +536,7 @@ impl SelectedOpening {
             || !same_members(&candidate.actors, &original.actors)
             || !same_members(&candidate.selection_actors, &original.selection_actors)
         {
-            return Err(DomainError::InvalidModelOutput(
+            return Err(ComponentError::InvalidModelOutput(
                 "opening revision must preserve selected casting and eligibility".into(),
             )
             .into());
@@ -564,10 +565,10 @@ mod tests {
         .unwrap()
     }
 
-    use crate::{
-        contracts::persistence::Session,
-        domain::drama::events::{ActualEvent, Citation, EventStatus},
-    };
+    use crate::components::planning::drama::events::ActualEvent;
+    use crate::components::planning::drama::events::Citation;
+    use crate::components::planning::drama::events::EventStatus;
+    use crate::contracts::persistence::Session;
 
     fn empty_context() -> CommittedContext {
         CommittedContext {
@@ -640,15 +641,15 @@ mod tests {
         };
         let mut selected = SelectedOpening {
             plan: OpeningPlan::Opening {
-                direction: crate::domain::drama::Direction {
+                direction: crate::components::planning::drama::Direction {
                     topology_allocation: false,
                     opening: None,
-                    core: crate::domain::drama::DirectionCore {
+                    core: crate::components::planning::drama::DirectionCore {
                         id: "fixture".into(),
                         selections: vec![],
                         created_turn: 1,
                         created_at: "2026-10-20T00:00:00Z".into(),
-                        status: crate::domain::drama::Status::Pending,
+                        status: crate::components::planning::drama::Status::Pending,
                         evidence: vec![],
                         reason: String::new(),
                     },
@@ -678,9 +679,10 @@ mod tests {
         assert_eq!(selected.opening.beginning, "revised");
         assert_eq!(selected.opening.actors, ["a", "b"]);
     }
-    fn ready_payoff_hook() -> crate::domain::drama::events::Hook {
-        use crate::domain::drama::events::{HookCandidate, HookStatus};
-        crate::domain::drama::events::Hook {
+    fn ready_payoff_hook() -> crate::components::planning::drama::events::Hook {
+        use crate::components::planning::drama::events::HookCandidate;
+        use crate::components::planning::drama::events::HookStatus;
+        crate::components::planning::drama::events::Hook {
             id: "ready".into(),
             event_id: "event".into(),
             proposal: HookCandidate {
@@ -703,13 +705,14 @@ mod tests {
         let prompts = crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml"))
             .map(crate::config::StartupConfig::into_data)
             .unwrap();
-        let characters = prompts.planner.unwrap().characters;
+        let planning = prompts.planner.unwrap();
+        let characters = planning.characters.clone();
         let first = prompts.drama_designer.unwrap();
         let mut second: DramaConfig = first.clone().into_data().into();
         second.event_designer.payoff.instructions = "independent replacement prompt".into();
         let second = second.check(&characters).unwrap();
         let context = empty_context();
-        let mut world = crate::domain::world::WorldState::default();
+        let mut world = crate::components::planning::world::WorldState::default();
         world.background.foreground = vec!["巧克力".into()];
         world
             .drama
@@ -724,7 +727,8 @@ mod tests {
         state.creative.opening_trace = Some(json!({"diagnostic_only":"also changed"}));
         let mut left = WorldPlanningSession::new(
             world,
-            first.clone(),
+            planning.clone(),
+            Some(first.clone()),
             context.clone(),
             "continue".into(),
             "root".into(),
@@ -732,7 +736,8 @@ mod tests {
         .unwrap();
         let mut right = WorldPlanningSession::new(
             changed,
-            second.clone(),
+            planning.clone(),
+            Some(second.clone()),
             context.clone(),
             "continue".into(),
             "root".into(),

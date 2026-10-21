@@ -29,7 +29,9 @@ impl PlanningPipeline<'_> {
     pub(super) async fn design_creative(
         &self,
         planner: &mut WorldPlanningSession,
-        config: &crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>,
+        config: &crate::components::planning::DramaConfig<
+            crate::components::planning::ConfigChecked,
+        >,
         context: &CommittedContext,
         input: &str,
         root: &str,

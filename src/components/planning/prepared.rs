@@ -1,7 +1,7 @@
 //! Preparation reuse and bounded component protocol correction.
 use super::tasks::PlanningRequest;
 #[cfg(test)]
-use crate::domain::Error as DomainError;
+use crate::components::error::Error as ComponentError;
 use crate::{
     Error, Result,
     contracts::Usage,
@@ -245,7 +245,9 @@ mod tests {
     fn accepted(raw: SchemaValue<SchemaChecked>) -> Result<Accepted> {
         let wire: Output = raw.decode()?;
         if !wire.accepted {
-            return Err(DomainError::InvalidModelOutput("rejected semantic value".into()).into());
+            return Err(
+                ComponentError::InvalidModelOutput("rejected semantic value".into()).into(),
+            );
         }
         Ok(Accepted)
     }
@@ -300,7 +302,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             call.finish(&task, raw, &mut vec![], accepted).await,
-            Err(ref error) if matches!(error.downcast_ref::<DomainError>(), Some(DomainError::InvalidModelOutput(_)))
+            Err(ref error) if matches!(error.downcast_ref::<ComponentError>(), Some(ComponentError::InvalidModelOutput(_)))
         ));
         assert_eq!(
             storage.load_prepared_result(&key, "{}").await.unwrap(),

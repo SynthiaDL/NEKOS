@@ -2,7 +2,7 @@ use super::support::{
     FakeCorrector, FakeWriter, database, draft, expression_config, output, prompts,
 };
 use crate::common::fixture_runtime;
-use nekos::domain::Error as DomainError;
+use nekos::components::error::Error as ComponentError;
 use nekos::{
     Result,
     components::review::{
@@ -229,9 +229,10 @@ impl CorrectorClient for ParallelRevisionCorrector {
         if revision {
             self.barrier.wait().await;
             if self.continuity_errors {
-                return Err(
-                    DomainError::InvalidModelOutput("continuity transport failed".into()).into(),
-                );
+                return Err(ComponentError::InvalidModelOutput(
+                    "continuity transport failed".into(),
+                )
+                .into());
             }
         }
         Ok(output(AuditResult {
@@ -386,7 +387,7 @@ struct FunctionWriter {
     model: &'static str,
     instructions: Arc<Mutex<Vec<String>>>,
 }
-impl nekos::components::review::client::WriterClient for FunctionWriter {
+impl nekos::components::writing::client::WriterClient for FunctionWriter {
     fn model_name(&self) -> &str {
         self.model
     }
@@ -401,9 +402,10 @@ impl nekos::components::review::client::WriterClient for FunctionWriter {
         &self,
         instructions: &str,
         context: &LogicalContext,
-        options: nekos::components::review::client::WriterOptions,
-    ) -> Result<nekos::components::review::client::WriterOutput<nekos::domain::narrative::TurnDraft>>
-    {
+        options: nekos::components::writing::client::WriterOptions,
+    ) -> Result<
+        nekos::components::writing::client::WriterOutput<nekos::components::writing::TurnDraft>,
+    > {
         self.instructions.lock().unwrap().push(instructions.into());
         self.inner
             .write_context(instructions, context, options)

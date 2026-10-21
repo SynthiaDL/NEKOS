@@ -1,24 +1,26 @@
 //! Planning workflow: task dependencies, parallel execution, replay diagnostics and failure propagation.
 use super::{PlannedWorld, trace::AttemptTrace};
+use crate::Result;
+use crate::components::context::CommittedContext;
+use crate::components::planning::PlanningRequest;
+use crate::components::planning::PlanningTask;
+use crate::components::planning::WorldPlanningSession;
+use crate::components::planning::prepared::CallEvent;
+use crate::components::planning::prepared::OutputOrigin;
+use crate::components::planning::prepared::PlanningCallExecutor;
+use crate::components::planning::recognition::Recognizing;
+use crate::components::prompt::render_player_character;
 use crate::config::Error as ConfigError;
-use crate::{
-    Result,
-    components::planning::{
-        PlanningRequest, PlanningTask, WorldPlanningSession,
-        prepared::{CallEvent, OutputOrigin, PlanningCallExecutor},
-        recognition::Recognizing,
-    },
-    components::prompt::render_player_character,
-    domain::turns::CommittedContext,
-    inference::types::{ModelMetrics, StructuredClient},
-    storage::Storage,
-};
+use crate::inference::types::ModelMetrics;
+use crate::inference::types::StructuredClient;
+use crate::storage::Storage;
 mod creative;
 
 pub(super) struct PlanningPrompts<'a> {
     pub(super) planner: Option<&'a crate::components::planning::config::PlanningConfig>,
-    pub(super) drama_designer:
-        Option<&'a crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
+    pub(super) drama_designer: Option<
+        &'a crate::components::planning::DramaConfig<crate::components::planning::ConfigChecked>,
+    >,
 }
 pub(super) struct PlanningPipeline<'a> {
     pub(super) storage: &'a Storage,
@@ -60,9 +62,7 @@ impl PlanningPipeline<'_> {
         let Some(prompt) = self.prompts.planner else {
             return Ok(None);
         };
-        let config = self.prompts.drama_designer.ok_or_else(|| {
-            ConfigError::InvalidConfiguration("planner requires drama configuration".into())
-        })?;
+        let config = self.prompts.drama_designer;
         let root = self.storage.root_session_id(&context.session.id).await?;
         let instructions = prompt
             .instructions
@@ -78,7 +78,8 @@ impl PlanningPipeline<'_> {
             crate::repository::Repository::new(self.storage)
                 .world_state(&context.session)
                 .await?,
-            config.clone(),
+            prompt.clone(),
+            config.cloned(),
             context.clone(),
             input.into(),
             format!(
@@ -94,7 +95,7 @@ impl PlanningPipeline<'_> {
             results,
             deferred,
         } = self
-            .recognize_world(&planner, &instructions, config.enabled, context, trace)
+            .recognize_world(&planner, &instructions, config.is_some(), context, trace)
             .await?;
         planner
             .prepare_recognitions(background, results)?
@@ -112,14 +113,16 @@ impl PlanningPipeline<'_> {
             self.record_events(&drawn.task, events, trace).await?;
             planner.apply_draw_characterizations(result?)?;
         }
-        self.design_creative(&mut planner, config, context, input, &root, trace)
-            .await?;
+        if let Some(config) = config {
+            self.design_creative(&mut planner, config, context, input, &root, trace)
+                .await?;
+        }
         trace
             .record_stage(
                 "drama_draw",
                 "local",
                 "recency_weighted_rng",
-                &serde_json::to_string(&planner.state().drama)?,
+                &planner.draw_diagnostic()?,
                 ModelMetrics::default(),
             )
             .await?;

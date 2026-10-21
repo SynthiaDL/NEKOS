@@ -1,13 +1,14 @@
 //! Structured command outcomes, shared by execution and presentation.
-use nekos::{
-    contracts::persistence::{GenerationAttempt, GenerationStage, Scene, Session},
-    domain::{
-        drama::DramaState,
-        scene::SceneFile,
-        turns::{CommittedContext, CompletedTurn, TranscriptTurn},
-        world::WorldState,
-    },
-};
+use nekos::components::context::CommittedContext;
+use nekos::components::context::TranscriptTurn;
+use nekos::components::planning::drama::DramaState;
+use nekos::components::planning::world::WorldState;
+use nekos::components::scenes::SceneFile;
+use nekos::components::turns::CompletedTurn;
+use nekos::contracts::persistence::GenerationAttempt;
+use nekos::contracts::persistence::GenerationStage;
+use nekos::contracts::persistence::Scene;
+use nekos::contracts::persistence::Session;
 use std::path::PathBuf;
 
 pub(super) struct Execution {

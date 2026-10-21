@@ -3,13 +3,11 @@ use super::{
     EventsResult, InteractionResult, MetricsResult, PersonaResult, PlanningRequest, PlanningTask,
     RecognitionResult, Result, WorldPlanningSession, WorldPlanningUpdate, invalid,
 };
+use crate::components::planning::PlannedWorld;
+use crate::components::planning::drama::InterventionAssessment;
+use crate::components::planning::recognition::CharacterizationTemplate;
+use crate::components::planning::tasks::CharacterizationsResult;
 use crate::storage::Error as StorageError;
-use crate::{
-    components::planning::{
-        PlannedWorld, recognition::CharacterizationTemplate, tasks::CharacterizationsResult,
-    },
-    domain::drama::InterventionAssessment,
-};
 
 use crate::contracts::state::Unchecked;
 use std::sync::Arc;
@@ -28,22 +26,26 @@ pub struct RecognitionChecked {
 enum CheckedRecognition {
     Metrics(MetricsResult),
     Characterizations(CharacterizationsResult),
-    Coupling(crate::domain::drama::ActivityCoupling),
+    Coupling(crate::components::planning::drama::ActivityCoupling),
     Persona {
         value: PersonaResult,
         protected: std::collections::BTreeSet<String>,
-        appearances: Vec<crate::domain::drama::AppearanceBatch>,
+        appearances: Vec<crate::components::planning::drama::AppearanceBatch>,
         through: usize,
     },
     Interaction {
         value: InteractionResult,
-        topology: crate::domain::drama::topology::State,
+        topology: crate::components::planning::drama::topology::State,
         required: std::collections::BTreeSet<String>,
     },
     Events {
         value: EventsResult,
-        creative: Box<crate::domain::drama::events::CreativeState>,
-        reviews: Vec<crate::domain::drama::DirectionReview<crate::domain::drama::ReviewChecked>>,
+        creative: Box<crate::components::planning::drama::events::CreativeState>,
+        reviews: Vec<
+            crate::components::planning::drama::DirectionReview<
+                crate::components::planning::drama::ReviewChecked,
+            >,
+        >,
     },
 }
 impl Recognition {
@@ -54,16 +56,16 @@ impl Recognition {
     }
 }
 pub struct Background<State = Unchecked> {
-    value: crate::domain::background::BackgroundUpdate,
+    value: crate::components::planning::background::BackgroundUpdate,
     state: State,
 }
 pub struct BackgroundChecked {
     origin: Arc<()>,
     identity: Arc<()>,
-    next: crate::domain::background::BackgroundState,
+    next: crate::components::planning::background::BackgroundState,
 }
 impl Background {
-    pub fn new(value: crate::domain::background::BackgroundUpdate) -> Self {
+    pub fn new(value: crate::components::planning::background::BackgroundUpdate) -> Self {
         Self {
             value,
             state: Unchecked,
@@ -71,7 +73,7 @@ impl Background {
     }
 }
 impl<State> Background<State> {
-    pub fn update(&self) -> &crate::domain::background::BackgroundUpdate {
+    pub fn update(&self) -> &crate::components::planning::background::BackgroundUpdate {
         &self.value
     }
 }
@@ -115,16 +117,16 @@ struct Recognitions {
     events: Option<EventsResult>,
     metrics: Option<MetricsResult>,
     characterizations: Option<CharacterizationsResult>,
-    coupling: Option<crate::domain::drama::ActivityCoupling>,
+    coupling: Option<crate::components::planning::drama::ActivityCoupling>,
 }
 impl Recognitions {
     fn output(
         self,
-        background: crate::domain::background::BackgroundUpdate,
+        background: crate::components::planning::background::BackgroundUpdate,
         enabled: bool,
     ) -> Result<(
         WorldPlanningUpdate,
-        Option<crate::domain::drama::ActivityCoupling>,
+        Option<crate::components::planning::drama::ActivityCoupling>,
     )> {
         if !enabled {
             if self.persona.is_some()
@@ -203,7 +205,7 @@ impl WorldPlanningSession {
                 self.context
                     .transcript
                     .len()
-                    .saturating_sub(self.config.input_windows[&task]),
+                    .saturating_sub(self.planning.input_windows[&task]),
             )
             .map(|t| t.turn.turn_sequence)
             .collect()
@@ -282,15 +284,15 @@ impl WorldPlanningSession {
                 CheckedRecognition::Coupling(value)
             }
             RecognitionResult::Characterizations(value) => {
-                self.config.characterizations.validate_verdicts(
+                self.drama_config()?.characterizations.validate_verdicts(
                     &self.characterization_candidates(),
                     &value.characterizations,
                 )?;
                 CheckedRecognition::Characterizations(value)
             }
             RecognitionResult::Persona(value) => {
-                let protected = crate::domain::drama::validate::validate_persona(
-                    &self.config,
+                let protected = crate::components::planning::drama::validate::validate_persona(
+                    self.drama_config()?,
                     &value.eligibility,
                     player,
                     turn,
@@ -306,7 +308,12 @@ impl WorldPlanningSession {
                     }
                 }
                 let mut next = state.clone();
-                next.refresh_appearances(&self.config, &value.appearances, &committed, player)?;
+                next.refresh_appearances(
+                    self.drama_config()?,
+                    &value.appearances,
+                    &committed,
+                    player,
+                )?;
                 CheckedRecognition::Persona {
                     value,
                     protected,
@@ -319,11 +326,12 @@ impl WorldPlanningSession {
                 let mut characters = self.characters.clone();
                 characters.push(player.clone());
                 topology.refresh(&value.topology_turns, &committed, &characters)?;
-                let required = crate::domain::drama::validate::validate_required_actors(
-                    &value.required_actors,
-                    &self.characters,
-                    player,
-                )?;
+                let required =
+                    crate::components::planning::drama::validate::validate_required_actors(
+                        &value.required_actors,
+                        &self.characters,
+                        player,
+                    )?;
                 for request in &value.pending_requests {
                     request.validate(&self.characters, committed.last().map_or(0, |(n, _)| *n))?;
                 }
@@ -333,24 +341,7 @@ impl WorldPlanningSession {
                     required,
                 }
             }
-            RecognitionResult::Metrics(value) => {
-                let window = self.metric_window(self.config.intervention.window);
-                if window.len() < self.config.intervention.minimum_samples {
-                    return Err(invalid("metrics returned before window ready"));
-                }
-                let turns = window
-                    .iter()
-                    .map(|t| {
-                        usize::try_from(t.turn).map_err(|_| {
-                            StorageError::InvalidStoredDocument(
-                                "turn sequence exceeds platform index range".into(),
-                            )
-                        })
-                    })
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                value.metrics.validate(&self.config, player, &turns)?;
-                CheckedRecognition::Metrics(value)
-            }
+            RecognitionResult::Metrics(value) => self.prepare_metrics(value, player)?,
             RecognitionResult::Events(value) => self.prepare_events(value, &background.value)?,
         };
         Ok(Recognition {
@@ -361,10 +352,29 @@ impl WorldPlanningSession {
             },
         })
     }
+    fn prepare_metrics(&self, value: MetricsResult, player: &str) -> Result<CheckedRecognition> {
+        let config = self.drama_config()?;
+        let window = self.metric_window(config.intervention.window);
+        if window.len() < config.intervention.minimum_samples {
+            return Err(invalid("metrics returned before window ready"));
+        }
+        let turns = window
+            .iter()
+            .map(|t| {
+                usize::try_from(t.turn).map_err(|_| {
+                    StorageError::InvalidStoredDocument(
+                        "turn sequence exceeds platform index range".into(),
+                    )
+                })
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        value.metrics.validate(config, player, &turns)?;
+        Ok(CheckedRecognition::Metrics(value))
+    }
     fn prepare_events(
         &self,
         value: EventsResult,
-        background: &crate::domain::background::BackgroundUpdate,
+        background: &crate::components::planning::background::BackgroundUpdate,
     ) -> Result<CheckedRecognition> {
         let state = self
             .state
@@ -418,7 +428,10 @@ impl WorldPlanningSession {
                 .iter()
                 .filter(|e| e.source_direction.as_deref() == Some(review.episode_id.as_str()))
                 .collect::<Vec<_>>();
-            crate::domain::drama::events::validate_direction_events(&review.status, &related)?;
+            crate::components::planning::drama::events::validate_direction_events(
+                &review.status,
+                &related,
+            )?;
         }
         let mut reviews = Vec::new();
         for direction in state.directions() {
@@ -428,7 +441,7 @@ impl WorldPlanningSession {
                 .find(|r| r.episode_id == direction.core.id)
                 .ok_or_else(|| invalid("missing direction review"))?;
             reviews.push(
-                crate::domain::drama::DirectionReview::new(review.clone())
+                crate::components::planning::drama::DirectionReview::new(review.clone())
                     .check(&direction.core, turn)?,
             );
         }
@@ -510,7 +523,7 @@ impl WorldPlanningSession {
                 return Err(invalid("duplicate recognition component"));
             }
         }
-        let (output, coupling) = batch.output(background.value, self.config.enabled)?;
+        let (output, coupling) = batch.output(background.value, self.config.is_some())?;
         if let Some(coupling) = coupling {
             next.state
                 .drama
@@ -521,7 +534,7 @@ impl WorldPlanningSession {
         next.apply_prepared(
             &output,
             background.state.next,
-            crate::domain::drama::validate::AdvanceChecks {
+            crate::components::planning::drama::validate::AdvanceChecks {
                 protected_actors: protected,
                 required_actors: required,
                 reviews,

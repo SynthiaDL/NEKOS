@@ -1,15 +1,13 @@
 //! Replay frozen real drafts through six concurrent Claude audits; no gameplay writes.
 use futures::{StreamExt, stream::FuturesUnordered};
+use nekos::components::context::CommittedContext;
+use nekos::components::context::TranscriptTurn;
+use nekos::components::planning::world::WorldState;
+use nekos::components::review::client::CorrectorClient;
+use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
-use nekos::{
-    components::review::client::CorrectorClient,
-    contracts::persistence::{ArchivedTurn, Session},
-    domain::{
-        narrative::TurnDraft,
-        turns::{CommittedContext, TranscriptTurn},
-        world::WorldState,
-    },
-};
+use nekos::contracts::persistence::ArchivedTurn;
+use nekos::contracts::persistence::Session;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 #[derive(Deserialize)]
@@ -66,7 +64,6 @@ async fn main() -> nekos::Result<()> {
         for audit in &prompts.audits {
             let attempt = format!("corrector-probe-{round}");
             let request = nekos::components::review::requests::audit_request(
-                prompts,
                 audit,
                 nekos::components::review::requests::AuditInput {
                     context: &context,

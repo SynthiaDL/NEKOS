@@ -563,7 +563,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("version = 1", "version = 0", 1),
+            &source.replacen("version = 2", "version = 0", 1),
             Path::new(".")
         )
         .is_err()
@@ -671,10 +671,9 @@ fn voice_configuration_is_independent_of_character_audit_presence() {
 
 #[test]
 fn component_files_have_independent_schemas_and_external_sources() {
-    use nekos::components::{
-        planning::config::file::PlanningConfigFile,
-        review::config::{review::ReviewConfigFile, writing::WritingConfigFile},
-    };
+    use nekos::components::planning::config::file::PlanningConfigFile;
+    use nekos::components::review::config::review::ReviewConfigFile;
+    use nekos::components::writing::config::file::WritingConfigFile;
     let planning = include_str!("../planning.toml");
     let writing = include_str!("../writing.toml");
     let review = include_str!("../review.toml");
@@ -740,4 +739,66 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     );
     assert!(config.revision_writer.turn_reminder.is_none());
     assert_eq!(config.workflow.max_revision_rounds, 5);
+}
+
+#[test]
+fn planning_windows_are_explicit_and_owned_by_planning() {
+    use nekos::components::planning::config::file::PlanningConfigFile;
+    let source = include_str!("../planning.toml");
+    let planning = PlanningConfigFile::parse(source)
+        .unwrap()
+        .planner(Path::new("."))
+        .unwrap()
+        .unwrap();
+    assert_eq!(planning.input_windows[&PlanningTask::Background], 8);
+    let mut edited: toml::Value = toml::from_str(source).unwrap();
+    edited["planner"]["input_windows"]
+        .as_table_mut()
+        .unwrap()
+        .remove("background");
+    let missing = PlanningConfigFile::parse(&toml::to_string(&edited).unwrap()).unwrap();
+    assert!(missing.planner(Path::new(".")).is_err());
+    let old_owner = source.replace("[planner.input_windows]", "[drama_designer.input_windows]");
+    assert!(PlanningConfigFile::parse(&old_owner).is_err());
+}
+
+#[test]
+fn startup_rejects_invalid_planning_and_drama_relationships() {
+    use nekos::config::StartupConfig;
+    let base = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    for (case, expected) in [
+        (
+            "disabled",
+            "disabled drama must be represented by no drama configuration",
+        ),
+        (
+            "missing_planner",
+            "drama configuration requires planner characters",
+        ),
+        ("wrong_roster", "different planner character roster"),
+    ] {
+        let mut data = base.clone();
+        match case {
+            "disabled" => {
+                let mut drama = data.drama_designer.take().unwrap().into_data();
+                drama.enabled = false;
+                data.drama_designer = Some(
+                    nekos::components::planning::drama::DramaConfig::from(drama)
+                        .check(&data.planner.as_ref().unwrap().characters)
+                        .unwrap(),
+                );
+            }
+            "missing_planner" => data.planner = None,
+            "wrong_roster" => {
+                data.planner.as_mut().unwrap().characters.pop();
+            }
+            _ => unreachable!(),
+        }
+        let error = StartupConfig::new(data)
+            .check()
+            .err()
+            .expect("invalid component relationship must fail before runtime assembly");
+        assert!(matches!(error, ConfigError::InvalidConfiguration(_)));
+        assert!(error.to_string().contains(expected), "{case}: {error}");
+    }
 }

@@ -380,7 +380,7 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
 #[tokio::test]
 async fn gemini_writer_adapter_preserves_native_history_and_selects_business_schema() -> Result<()>
 {
-    use nekos::components::review::client::WriterClient;
+    use nekos::components::writing::client::WriterClient;
     let response = |text: &str| json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"thought":true,"text":"private reasoning"},{"text":text,"thoughtSignature":"opaque-signature"}]}}]});
     let (url, captured) = mock_http_many(vec![
         response(r#"{"narrative":"draft"}"#),
@@ -395,7 +395,7 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
         None,
     )
     .map(|backend| {
-        nekos::components::review::client::WriterAdapter::new(
+        nekos::components::writing::client::WriterAdapter::new(
             nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
         )
     })?;
@@ -403,7 +403,7 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
         .write_context(
             "writer instructions",
             &common::history_context(&[], "input"),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: false,
                 thinking_enabled: true,
             },
@@ -416,7 +416,7 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
         .write_context(
             "writer instructions",
             &common::history_context(&[history], "revision request"),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: true,
                 thinking_enabled: false,
             },

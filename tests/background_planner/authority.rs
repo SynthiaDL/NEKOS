@@ -1,10 +1,12 @@
 use super::support::planner_with_history;
+use nekos::components::context::CommittedContext;
 use nekos::components::planning::output::WorldPlanningUpdate;
-use nekos::{contracts::persistence::Session, domain::turns::CommittedContext};
+use nekos::contracts::persistence::Session;
 
 #[test]
 fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
-    use nekos::{contracts::persistence::ArchivedTurn, domain::turns::TranscriptTurn};
+    use nekos::components::context::TranscriptTurn;
+    use nekos::contracts::persistence::ArchivedTurn;
     let transcript = (1..=3)
         .map(|turn| TranscriptTurn {
             turn: ArchivedTurn {
@@ -63,9 +65,9 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
         .turn = 1;
     result.drama.as_mut().unwrap().eligibility[0]
         .active_facets
-        .push(nekos::domain::drama::ActiveFacet {
+        .push(nekos::components::planning::drama::ActiveFacet {
             facet_id: "shared_play".into(),
-            evidence: vec![nekos::domain::drama::events::Citation { turn: 4 }],
+            evidence: vec![nekos::components::planning::drama::events::Citation { turn: 4 }],
         });
     assert!(crate::typestate::accept_world(&mut planner, result.clone()).is_err());
     assert_eq!(*planner.state(), original);
@@ -75,12 +77,12 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
 
 #[test]
 fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundaries() {
-    use nekos::{
-        components::planning::{PlanningRequest, PlanningTask},
-        contracts::persistence::ArchivedTurn,
-        domain::turns::TranscriptTurn,
-        inference::types::{CallOptions, StructuredRequest},
-    };
+    use nekos::components::context::TranscriptTurn;
+    use nekos::components::planning::PlanningRequest;
+    use nekos::components::planning::PlanningTask;
+    use nekos::contracts::persistence::ArchivedTurn;
+    use nekos::inference::types::CallOptions;
+    use nekos::inference::types::StructuredRequest;
     let context = CommittedContext {
         session: Session {
             id: "session".into(),

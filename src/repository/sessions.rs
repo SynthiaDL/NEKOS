@@ -1,10 +1,9 @@
 //! Business defaults and scene validation around the neutral session store.
 use super::world_document;
+use crate::components::scenes::SceneFile;
+use crate::contracts::persistence::Scene;
+use crate::contracts::persistence::Session;
 use crate::repository::Result;
-use crate::{
-    contracts::persistence::{Scene, Session},
-    domain::scene::SceneFile,
-};
 impl super::Repository<'_> {
     pub async fn create_session(
         &self,
@@ -17,7 +16,9 @@ impl super::Repository<'_> {
                 initial_time,
                 canon,
                 player_character,
-                vec![world_document(&crate::domain::world::WorldState::default())?],
+                vec![world_document(
+                    &crate::components::planning::world::WorldState::default(),
+                )?],
             )
             .await
             .map_err(Into::into)
@@ -31,7 +32,9 @@ impl super::Repository<'_> {
             .create_session_from_scene_with_documents(
                 scene_id,
                 player_character,
-                vec![world_document(&crate::domain::world::WorldState::default())?],
+                vec![world_document(
+                    &crate::components::planning::world::WorldState::default(),
+                )?],
             )
             .await
             .map_err(Into::into)

@@ -1,19 +1,20 @@
 use crate::components::planning::output::WorldPlanningUpdate;
 // Parallel v16 background authorship and committed narrative recognition.
-use crate::domain::Error as DomainError;
+use crate::Error;
+use crate::Result;
+use crate::components::context::CommittedContext;
+use crate::components::error::Error as ComponentError;
+use crate::components::planning::tasks::EventsResult;
+use crate::components::planning::tasks::InteractionResult;
+use crate::components::planning::tasks::MetricsResult;
+use crate::components::planning::tasks::PersonaResult;
+use crate::components::planning::tasks::PlanningRequest;
+use crate::components::planning::tasks::PlanningTask;
+use crate::components::planning::tasks::RecognitionResult;
+use crate::components::planning::world::WorldState;
+use crate::components::turns::time::timestamp;
+use crate::inference::types::StructuredRequest;
 use crate::storage::Error as StorageError;
-use crate::{
-    Error, Result,
-    components::planning::tasks::{
-        EventsResult, InteractionResult, MetricsResult, PersonaResult, PlanningRequest,
-        PlanningTask, RecognitionResult,
-    },
-    domain::{
-        turns::CommittedContext,
-        world::{WorldState, timestamp},
-    },
-    inference::types::StructuredRequest,
-};
 mod assembly;
 pub use assembly::{
     Background, BackgroundChecked, Recognition, RecognitionChecked, RecognitionPending,
@@ -22,14 +23,19 @@ pub use assembly::{
 pub(crate) mod requests;
 
 fn invalid(message: &str) -> Error {
-    DomainError::InvalidModelOutput(format!("world planning: {message}")).into()
+    ComponentError::InvalidModelOutput(format!("world planning: {message}")).into()
 }
 
 #[derive(Clone)]
 pub struct WorldPlanningSession {
     state: WorldState,
     boundary: std::sync::Arc<()>,
-    config: crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>,
+    planning: crate::components::planning::config::PlanningConfig,
+    config: Option<
+        crate::components::planning::drama::DramaConfig<
+            crate::components::planning::drama::ConfigChecked,
+        >,
+    >,
     characters: Vec<String>,
     context: CommittedContext,
     input: String,
@@ -39,23 +45,41 @@ pub struct WorldPlanningSession {
     output: Option<WorldPlanningUpdate>,
 }
 impl WorldPlanningSession {
+    fn drama_config(
+        &self,
+    ) -> Result<
+        &crate::components::planning::drama::DramaConfig<
+            crate::components::planning::drama::ConfigChecked,
+        >,
+    > {
+        self.config
+            .as_ref()
+            .ok_or_else(|| invalid("drama is disabled"))
+    }
     pub(super) fn boundary_id(&self) -> std::sync::Arc<()> {
         self.boundary.clone()
     }
     pub fn state(&self) -> &WorldState {
         &self.state
     }
+    /// Diagnostic serialization does not expose the mutable state representation to workflow.
+    pub(crate) fn draw_diagnostic(&self) -> Result<String> {
+        Ok(serde_json::to_string(&self.state.drama)?)
+    }
     pub fn context(&self) -> &CommittedContext {
         &self.context
     }
-    pub(super) fn apply_creative_state(&mut self, state: crate::domain::drama::DramaState) {
+    pub(super) fn apply_creative_state(
+        &mut self,
+        state: crate::components::planning::drama::DramaState,
+    ) {
         self.state.drama = Some(state);
         self.boundary = std::sync::Arc::new(());
     }
     fn validate_event_sources(
         &self,
-        creative: &crate::domain::drama::events::CreativeState,
-        facts: &crate::domain::drama::events::FactReview,
+        creative: &crate::components::planning::drama::events::CreativeState,
+        facts: &crate::components::planning::drama::events::FactReview,
     ) -> Result<()> {
         validate_event_sources(
             self.state
@@ -69,12 +93,26 @@ impl WorldPlanningSession {
 
     pub fn new(
         mut state: WorldState,
-        config: crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>,
+        planning: crate::components::planning::config::PlanningConfig,
+        config: Option<
+            crate::components::planning::drama::DramaConfig<
+                crate::components::planning::drama::ConfigChecked,
+            >,
+        >,
         context: CommittedContext,
         input: String,
         seed_material: String,
     ) -> Result<Self> {
-        let characters = config.characters().to_vec();
+        planning.validate()?;
+        let characters = planning.characters.clone();
+        if config
+            .as_ref()
+            .is_some_and(|c| !c.enabled || c.characters() != characters.as_slice())
+        {
+            return Err(invalid(
+                "drama configuration must be enabled and checked against the planning roster",
+            ));
+        }
         if state.version != 16
             || state
                 .through_time
@@ -83,11 +121,11 @@ impl WorldPlanningSession {
                 .transpose()?
                 .is_some_and(|t| timestamp(&context.current_time).is_ok_and(|now| t > now))
         {
-            return Err(DomainError::IncompatibleWorldState.into());
+            return Err(ComponentError::IncompatibleWorldState.into());
         }
         timestamp(&context.current_time)?;
-        if config.enabled && state.drama.is_none() {
-            return Err(DomainError::IncompatibleWorldState.into());
+        if config.is_some() && state.drama.is_none() {
+            return Err(ComponentError::IncompatibleWorldState.into());
         }
         if let Some(drama) = &mut state.drama {
             drama.expire_single_beat(context.transcript.len() + 1);
@@ -100,6 +138,7 @@ impl WorldPlanningSession {
         Ok(Self {
             state,
             boundary: std::sync::Arc::new(()),
+            planning,
             config,
             characters,
             context,
@@ -111,7 +150,9 @@ impl WorldPlanningSession {
         })
     }
     /// Only allocations made at this boundary may receive a new interpretation.
-    pub fn drawn_characterization_selections(&self) -> Vec<&crate::domain::drama::Selection> {
+    pub fn drawn_characterization_selections(
+        &self,
+    ) -> Vec<&crate::components::planning::drama::Selection> {
         let turn = self.context.transcript.len() + 1;
         self.state
             .drama
@@ -136,6 +177,7 @@ impl WorldPlanningSession {
                 "characterizations belong to a different planning boundary",
             ));
         }
+        let config = self.drama_config()?.clone();
         let verdicts = verdicts.value.characterizations;
         let turn = self.context.transcript.len() + 1;
         let seed = self
@@ -159,11 +201,10 @@ impl WorldPlanningSession {
             )
             .filter(|d| d.core.created_turn == turn)
         {
-            let assigned = self.config.characterizations.assign(
-                &mut direction.core.selections,
-                &verdicts,
-                seed,
-            );
+            let assigned =
+                config
+                    .characterizations
+                    .assign(&mut direction.core.selections, &verdicts, seed);
             traces.extend(assigned);
         }
         let realizations: Vec<_> = state
@@ -184,11 +225,13 @@ impl WorldPlanningSession {
         Ok(())
     }
 
-    fn characterization_candidates(&self) -> Vec<&crate::domain::characterization::Candidate> {
-        if !self.config.enabled {
+    fn characterization_candidates(
+        &self,
+    ) -> Vec<&crate::components::planning::characterization::Candidate> {
+        let Some(config) = &self.config else {
             return vec![];
-        }
-        self.config.characterizations.offered(
+        };
+        config.characterizations.offered(
             &self.state.background.foreground,
             &self.context.session.player_character,
         )
@@ -197,12 +240,11 @@ impl WorldPlanningSession {
     fn apply_prepared(
         &mut self,
         value: &WorldPlanningUpdate,
-        next: crate::domain::background::BackgroundState,
-        checks: crate::domain::drama::validate::AdvanceChecks,
+        next: crate::components::planning::background::BackgroundState,
+        checks: crate::components::planning::drama::validate::AdvanceChecks,
     ) -> Result<()> {
-        let c = &self.config;
-        let v = &c.intervention;
-        if c.enabled {
+        if let Some(c) = self.config.clone() {
+            let v = &c.intervention;
             let a = value
                 .drama
                 .as_ref()
@@ -226,7 +268,7 @@ impl WorldPlanningSession {
                     })
                 })
                 .collect::<std::result::Result<_, StorageError>>()?;
-            let seed = crate::domain::drama::projection::sampling_seed(
+            let seed = crate::components::planning::drama::projection::sampling_seed(
                 v.sampling_seed.as_deref().unwrap_or(&self.seed_material),
                 self.context.session.last_turn_id.as_deref(),
                 &self.input,
@@ -249,11 +291,11 @@ impl WorldPlanningSession {
                 - timestamp(&self.drama_start_time)?)
             .as_seconds_f64()
                 / 60.0;
-            *state = crate::domain::drama::validate::Assessment {
+            *state = crate::components::planning::drama::validate::Assessment {
                 assessment: a,
-                state: crate::domain::drama::validate::AssessmentChecked {
-                    context: crate::domain::drama::DramaAdvanceContext {
-                        config: c,
+                state: crate::components::planning::drama::validate::AssessmentChecked {
+                    context: crate::components::planning::drama::DramaAdvanceContext {
+                        config: &c,
                         player: &self.context.session.player_character,
                         seed: &seed,
                         turn: self.context.transcript.len() + 1,
@@ -291,11 +333,9 @@ impl WorldPlanningSession {
             ),
         )
     }
-    pub fn writer_input(&self) -> Result<String> {
-        self.world_inputs()?
-            .writer_input(Some(&self.state), self.context.transcript.len() + 1)
-    }
-    pub fn visible_changes(&self) -> Option<&[crate::domain::background::Perceptible]> {
+    pub fn visible_changes(
+        &self,
+    ) -> Option<&[crate::components::planning::background::Perceptible]> {
         self.output
             .as_ref()
             .map(|o| o.background.visible.as_slice())
@@ -303,9 +343,9 @@ impl WorldPlanningSession {
 }
 
 fn validate_event_sources(
-    state: &crate::domain::drama::DramaState,
-    creative: &crate::domain::drama::events::CreativeState,
-    facts: &crate::domain::drama::events::FactReview,
+    state: &crate::components::planning::drama::DramaState,
+    creative: &crate::components::planning::drama::events::CreativeState,
+    facts: &crate::components::planning::drama::events::FactReview,
 ) -> Result<()> {
     for event in creative.events.iter().filter(|e| {
         facts.events.iter().any(|n| n.id == e.id)

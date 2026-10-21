@@ -1,44 +1,17 @@
-//! Business role adapters. Provider transports never select a role's schema or context.
+//! Audit and verification adapters; provider transports remain business neutral.
 use crate::{
     Result,
-    components::review::types::{
-        AuditResult, VerificationResult, WriterResult, WriterResultWithOptions,
+    components::review::types::{AuditResult, VerificationResult},
+    inference::{
+        LogicalContext, Runtime,
+        types::{CallOptions, ModelOutput, StructuredRequest},
     },
-    domain::narrative::TurnDraft,
-    inference::types::{CallOptions, ModelContent, ModelOutput, StructuredRequest},
 };
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::future::Future;
-
-pub type WriterOutput<T> = ModelOutput<T, Option<ModelContent>>;
 pub type CorrectorOutput<T> = ModelOutput<T>;
-
-/// Explicit independent choices for a Writer call.
-#[derive(Debug, Clone, Copy)]
-pub struct WriterOptions {
-    pub suggested_options_enabled: bool,
-    pub thinking_enabled: bool,
-}
-
-pub trait WriterClient: Send + Sync {
-    fn runtime(&self) -> Option<&crate::inference::Runtime> {
-        None
-    }
-    fn write_context(
-        &self,
-        instructions: &str,
-        context: &crate::inference::LogicalContext,
-        options: WriterOptions,
-    ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send;
-
-    fn model_name(&self) -> &str;
-    fn backend_name(&self) -> &'static str {
-        "gemini"
-    }
-}
-
 /// Business task, independent of tracing lanes and provider selection.
 #[derive(strum::VariantArray, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -73,7 +46,7 @@ pub trait CorrectorClient: Send + Sync {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct CorrectorAuditWireResult {
     #[serde(default)]
-    proposal_rejections: Vec<crate::domain::proposal_feedback::ProposalRejection>,
+    proposal_rejections: Vec<crate::components::planning::proposals::ProposalRejection>,
     outcome: CorrectorOutcome,
     content: String,
     #[schemars(required)]
@@ -83,7 +56,7 @@ struct CorrectorAuditWireResult {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct CorrectorVerificationWireResult {
     #[serde(default)]
-    proposal_rejections: Vec<crate::domain::proposal_feedback::ProposalRejection>,
+    proposal_rejections: Vec<crate::components::planning::proposals::ProposalRejection>,
     outcome: CorrectorOutcome,
     content: String,
 }
@@ -95,7 +68,6 @@ enum CorrectorOutcome {
     Revise,
 }
 
-use crate::inference::{LogicalContext, Runtime};
 struct ModelExecutor {
     runtime: Runtime,
     call_options: CallOptions,
@@ -158,53 +130,6 @@ impl ReviewAdapter {
         self
     }
 }
-pub struct WriterAdapter {
-    core: ModelExecutor,
-}
-impl WriterAdapter {
-    pub fn new(client: crate::inference::InferenceClient) -> Self {
-        Self {
-            core: ModelExecutor {
-                runtime: client.into_runtime(),
-                call_options: CallOptions::default(),
-            },
-        }
-    }
-    #[must_use]
-    pub fn with_call_options(mut self, options: CallOptions) -> Self {
-        self.core.call_options = options;
-        self
-    }
-}
-macro_rules! writer_adapter {
-    ($t:ty) => {
-        impl WriterClient for $t {
-            fn model_name(&self) -> &str {
-                self.core.runtime.backend().model()
-            }
-            fn backend_name(&self) -> &'static str {
-                self.core.runtime.backend().name()
-            }
-            fn runtime(&self) -> Option<&Runtime> {
-                Some(&self.core.runtime)
-            }
-            async fn write_context(
-                &self,
-                instructions: &str,
-                context: &LogicalContext,
-                options: WriterOptions,
-            ) -> Result<WriterOutput<TurnDraft>> {
-                self.writer(
-                    instructions,
-                    context,
-                    options.suggested_options_enabled,
-                    options.thinking_enabled,
-                )
-                .await
-            }
-        }
-    };
-}
 macro_rules! corrector_adapter {
     ($t:ty) => {
         impl CorrectorClient for $t {
@@ -237,8 +162,76 @@ macro_rules! corrector_adapter {
         }
     };
 }
-writer_adapter!(WriterAdapter);
 corrector_adapter!(ReviewAdapter);
+impl ReviewAdapter {
+    async fn audit(
+        &self,
+        task_kind: AuditTask,
+        instructions: &str,
+        question: &str,
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<AuditResult>> {
+        let lane = context
+            .authority
+            .as_ref()
+            .map_or("audit:generic", |a| a.lane.as_str());
+        let schema = self.audit_format.audit_schema(task_kind)?;
+        let task = StructuredRequest {
+            logical_context: None,
+            name: lane.into(),
+            instructions: instructions.into(),
+            developer_instructions: question.into(),
+            input: context.input.clone(),
+            schema,
+            options: self.core.call_options.clone(),
+        };
+        let out = self.core.runtime.execute(&task, context).await?;
+        let out = task.decode::<Value, _>(out.output)?;
+        out.try_map(|value| self.audit_format.decode_audit(value))
+    }
+}
+
+impl ReviewAdapter {
+    async fn verify(
+        &self,
+        instructions: &str,
+        question: &str,
+        context: &LogicalContext,
+    ) -> Result<CorrectorOutput<VerificationResult>> {
+        let schema = if matches!(self.audit_format, AuditFormat::Outcome) {
+            serde_json::to_value(schema_for!(CorrectorVerificationWireResult))?
+        } else {
+            serde_json::to_value(schema_for!(
+                crate::components::review::wire::VerificationWire
+            ))?
+        };
+        let task = StructuredRequest {
+            logical_context: None,
+            name: "verification".into(),
+            instructions: instructions.into(),
+            developer_instructions: question.into(),
+            input: context.input.clone(),
+            schema,
+            options: self.core.call_options.clone(),
+        };
+        let out = self.core.runtime.execute(&task, context).await?;
+        let out = task.decode::<Value, _>(out.output)?;
+        out.try_map(|value| {
+            Ok(if matches!(self.audit_format, AuditFormat::Outcome) {
+                let w: CorrectorVerificationWireResult = serde_json::from_value(value)?;
+                VerificationResult {
+                    proposal_rejections: w.proposal_rejections,
+                    passed: w.outcome == CorrectorOutcome::Pass,
+                    review: w.content,
+                }
+            } else {
+                serde_json::from_value::<crate::components::review::wire::VerificationWire>(value)?
+                    .into()
+            })
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::CorrectorAuditWireResult;
@@ -274,6 +267,10 @@ mod tests {
 #[cfg(test)]
 mod task_contract_tests {
     use super::*;
+    use crate::components::{
+        balance::client::{BalanceAdapter, BalanceClient},
+        voice::client::{VoiceAdapter, VoiceClient},
+    };
     use crate::{
         contracts::Usage,
         inference::{
@@ -411,273 +408,5 @@ mod task_contract_tests {
         let voice = schemas[3]["properties"].as_object().unwrap();
         assert_eq!(voice.len(), 1);
         assert!(voice.contains_key("voice_style"));
-    }
-}
-
-pub type RecognitionFuture<'a, T> =
-    std::pin::Pin<Box<dyn Future<Output = Result<CorrectorOutput<T>>> + Send + 'a>>;
-pub trait VoiceClient: Send + Sync {
-    fn runtime(&self) -> Option<&Runtime> {
-        None
-    }
-    fn model_name(&self) -> &str;
-    fn backend_name(&self) -> &'static str;
-    fn recognize_voice<'a>(
-        &'a self,
-        instructions: &'a str,
-        question: &'a str,
-        context: &'a LogicalContext,
-    ) -> RecognitionFuture<'a, crate::domain::voice_monitor::Assessment>;
-}
-pub trait BalanceClient: Send + Sync {
-    fn runtime(&self) -> Option<&Runtime> {
-        None
-    }
-    fn model_name(&self) -> &str;
-    fn backend_name(&self) -> &'static str;
-    fn recognize_balance<'a>(
-        &'a self,
-        instructions: &'a str,
-        question: &'a str,
-        context: &'a LogicalContext,
-    ) -> RecognitionFuture<'a, crate::domain::balance::Recognition>;
-}
-pub struct VoiceAdapter {
-    core: ModelExecutor,
-}
-pub struct BalanceAdapter {
-    core: ModelExecutor,
-}
-impl VoiceAdapter {
-    pub fn new(client: crate::inference::InferenceClient, options: CallOptions) -> Self {
-        Self {
-            core: ModelExecutor {
-                runtime: client.into_runtime(),
-                call_options: options,
-            },
-        }
-    }
-}
-impl BalanceAdapter {
-    pub fn new(client: crate::inference::InferenceClient, options: CallOptions) -> Self {
-        Self {
-            core: ModelExecutor {
-                runtime: client.into_runtime(),
-                call_options: options,
-            },
-        }
-    }
-}
-impl VoiceClient for VoiceAdapter {
-    fn runtime(&self) -> Option<&Runtime> {
-        Some(&self.core.runtime)
-    }
-    fn model_name(&self) -> &str {
-        self.core.runtime.backend().model()
-    }
-    fn backend_name(&self) -> &'static str {
-        self.core.runtime.backend().name()
-    }
-    fn recognize_voice<'a>(
-        &'a self,
-        instructions: &'a str,
-        question: &'a str,
-        context: &'a LogicalContext,
-    ) -> RecognitionFuture<'a, crate::domain::voice_monitor::Assessment> {
-        Box::pin(self.recognize_voice_output(instructions, question, context))
-    }
-}
-impl BalanceClient for BalanceAdapter {
-    fn runtime(&self) -> Option<&Runtime> {
-        Some(&self.core.runtime)
-    }
-    fn model_name(&self) -> &str {
-        self.core.runtime.backend().model()
-    }
-    fn backend_name(&self) -> &'static str {
-        self.core.runtime.backend().name()
-    }
-    fn recognize_balance<'a>(
-        &'a self,
-        instructions: &'a str,
-        question: &'a str,
-        context: &'a LogicalContext,
-    ) -> RecognitionFuture<'a, crate::domain::balance::Recognition> {
-        Box::pin(self.recognize_balance_output(instructions, question, context))
-    }
-}
-
-impl WriterAdapter {
-    async fn writer(
-        &self,
-        instructions: &str,
-        context: &LogicalContext,
-        options: bool,
-        thinking: bool,
-    ) -> Result<WriterOutput<TurnDraft>> {
-        let task = StructuredRequest {
-            logical_context: None,
-            name: "writer_result".into(),
-            instructions: instructions.into(),
-            developer_instructions: String::new(),
-            input: context.input.clone(),
-            schema: if options {
-                serde_json::to_value(schema_for!(WriterResultWithOptions))?
-            } else {
-                serde_json::to_value(schema_for!(WriterResult))?
-            },
-            options: CallOptions {
-                thinking_enabled: self.core.call_options.thinking_enabled.or(Some(thinking)),
-                max_output_tokens: self.core.call_options.max_output_tokens,
-                ..Default::default()
-            },
-        };
-        let out = self.core.runtime.execute(&task, context).await?;
-        let response = out.response.clone();
-        let decoded = task.decode::<Value, _>(out.output)?;
-        let value = decoded.value;
-        let draft: TurnDraft = if options {
-            serde_json::from_value::<WriterResultWithOptions>(value)?.into()
-        } else {
-            serde_json::from_value::<WriterResult>(value)?.into()
-        };
-        // Preserve actual usage and native message parts (including same-attempt signatures).
-        // The schema was checked before interpreting the business result.
-        Ok(ModelOutput {
-            value: draft,
-            usage: decoded.usage,
-            metrics: decoded.metrics,
-            context: response,
-        })
-    }
-}
-
-impl ReviewAdapter {
-    async fn audit(
-        &self,
-        task_kind: AuditTask,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<AuditResult>> {
-        let lane = context
-            .authority
-            .as_ref()
-            .map_or("audit:generic", |a| a.lane.as_str());
-        let schema = self.audit_format.audit_schema(task_kind)?;
-        let task = StructuredRequest {
-            logical_context: None,
-            name: lane.into(),
-            instructions: instructions.into(),
-            developer_instructions: question.into(),
-            input: context.input.clone(),
-            schema,
-            options: self.core.call_options.clone(),
-        };
-        let out = self.core.runtime.execute(&task, context).await?;
-        let out = task.decode::<Value, _>(out.output)?;
-        out.try_map(|value| self.audit_format.decode_audit(value))
-    }
-}
-
-impl ReviewAdapter {
-    async fn verify(
-        &self,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
-        let schema = if matches!(self.audit_format, AuditFormat::Outcome) {
-            serde_json::to_value(schema_for!(CorrectorVerificationWireResult))?
-        } else {
-            serde_json::to_value(schema_for!(
-                crate::components::review::wire::VerificationWire
-            ))?
-        };
-        let task = StructuredRequest {
-            logical_context: None,
-            name: "verification".into(),
-            instructions: instructions.into(),
-            developer_instructions: question.into(),
-            input: context.input.clone(),
-            schema,
-            options: self.core.call_options.clone(),
-        };
-        let out = self.core.runtime.execute(&task, context).await?;
-        let out = task.decode::<Value, _>(out.output)?;
-        out.try_map(|value| {
-            Ok(if matches!(self.audit_format, AuditFormat::Outcome) {
-                let w: CorrectorVerificationWireResult = serde_json::from_value(value)?;
-                VerificationResult {
-                    proposal_rejections: w.proposal_rejections,
-                    passed: w.outcome == CorrectorOutcome::Pass,
-                    review: w.content,
-                }
-            } else {
-                serde_json::from_value::<crate::components::review::wire::VerificationWire>(value)?
-                    .into()
-            })
-        })
-    }
-}
-
-impl VoiceAdapter {
-    async fn recognize_voice_output(
-        &self,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<crate::domain::voice_monitor::Assessment>> {
-        #[derive(Serialize, Deserialize, JsonSchema)]
-        struct VoiceWire {
-            voice_style: crate::domain::voice_monitor::Assessment,
-        }
-        let task = StructuredRequest {
-            logical_context: None,
-            name: "voice_recognition".into(),
-            instructions: instructions.into(),
-            developer_instructions: question.into(),
-            input: context.input.clone(),
-            schema: serde_json::to_value(schema_for!(VoiceWire))?,
-            options: self.core.call_options.clone(),
-        };
-        let output = self.core.runtime.execute(&task, context).await?;
-        Ok(task
-            .decode::<VoiceWire, _>(output.output)?
-            .map(|v| v.voice_style))
-    }
-}
-
-impl BalanceAdapter {
-    async fn recognize_balance_output(
-        &self,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<crate::domain::balance::Recognition>> {
-        #[derive(Serialize, Deserialize, JsonSchema)]
-        struct RecognitionWire {
-            balance: crate::domain::balance::Recognition,
-        }
-        let question = format!(
-            "{question}\nException: Runtime speech recognition data lists its own speech blocks, including ones outside the canonical turn ids above. Label every supplied item only for balance; do not use them to expand any other check."
-        );
-        let task = StructuredRequest {
-            logical_context: None,
-            name: context
-                .authority
-                .as_ref()
-                .map_or("balance_recognition", |a| &a.lane)
-                .into(),
-            instructions: instructions.into(),
-            developer_instructions: question,
-            input: context.input.clone(),
-            schema: serde_json::to_value(schema_for!(RecognitionWire))?,
-            options: self.core.call_options.clone(),
-        };
-        let output = self.core.runtime.execute(&task, context).await?;
-        Ok(task
-            .decode::<RecognitionWire, _>(output.output)?
-            .map(|v| v.balance))
     }
 }

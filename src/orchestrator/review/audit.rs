@@ -3,10 +3,8 @@ use super::{
     Assessment, AttemptTrace, CorrectorClient, Drafted, ModelMetrics, Result, ReviewFeedback,
     ReviewPipeline, ReviewTurn, WriterClient,
 };
-use crate::components::review::{
-    auditing::{CandidateReviewInputs, ReviewReport},
-    balance::CandidateLabels,
-};
+use crate::components::balance::CandidateLabels;
+use crate::components::review::auditing::ReviewReport;
 use crate::config::Error as ConfigError;
 use futures::{StreamExt, stream::FuturesUnordered};
 pub(super) struct Audited {
@@ -21,20 +19,24 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     pub(super) async fn audit_draft(
         &self,
         scope: &ReviewTurn<'_>,
-        feedback: &mut ReviewFeedback<'_>,
+        feedback: &mut ReviewFeedback,
         draft: &Drafted,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Audited> {
-        let candidate = CandidateReviewInputs::new(
-            self.review,
-            scope,
+        let turn = scope.turn();
+        let candidate = crate::components::balance::Candidate::prepare(
+            &self.review.balance,
+            &turn,
+            &draft.output.value,
             &feedback.review_world_input,
+        );
+        let voice_check = crate::components::voice::VoiceCheck::prepare(
+            &self.review.voice,
+            &turn,
             &draft.output.value,
         );
-        let recognizer = scope.recognizer(
-            self.review.balance.history_window,
-            &self.review.balance.instructions,
-        );
+        let recognizer =
+            crate::components::balance::BalanceRecognitionContext::new(&turn, &self.review.balance);
         let balance = self.balance();
         let recognition = async {
             match &self.review.balance.policy {
@@ -46,7 +48,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                     .recognize(
                         &recognizer,
                         config,
-                        &candidate.recent_shared,
+                        &candidate.shared_input,
                         &candidate.recognition,
                     )
                     .await
@@ -55,23 +57,17 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             }
         };
         let voice = async {
-            if let Some(check) = &candidate.voice {
+            if let Some(check) = &voice_check {
                 let client = self.clients.voice.as_deref().ok_or_else(|| {
                     ConfigError::InvalidConfiguration("missing Voice client".into())
                 })?;
-                crate::components::review::voice::VoiceRecognition {
-                    client,
-                    prompt: &self.review.voice.recognition,
-                }
-                .recognize(scope, &check.window)
-                .await
-                .map(Some)
+                check.recognize(client, &turn).await.map(Some)
             } else {
                 Ok(None)
             }
         };
         let (audits, recognition, voice) = futures::join!(
-            self.run_audits(scope, feedback, draft, &candidate, trace),
+            self.run_audits(scope, feedback, draft, trace),
             recognition,
             voice
         );
@@ -106,17 +102,27 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         }
         let audits = audits?;
         let candidate_labels = recognition?.map_or_else(Vec::new, |r| r.candidate);
-        let decisions = crate::components::review::auditing::ReviewAdjudicator {
-            prompt: self.review,
-        }
-        .decide(
-            scope,
-            &candidate,
+        let voice_decision = match (&voice_check, voice?) {
+            (Some(check), Some(output)) => Some(check.decide(output.value, &scope.sampling_key)?),
+            (Some(_), None) => {
+                return Err(crate::components::error::Error::InvalidModelOutput(
+                    "missing voice recognition result".into(),
+                )
+                .into());
+            }
+            (None, _) => None,
+        };
+        let balance_decision = match (&self.review.balance.policy, &draft.balance_history) {
+            (Some(config), Some(history)) => {
+                Some(candidate.decide(config, history, &candidate_labels, &scope.sampling_key))
+            }
+            _ => None,
+        };
+        let decisions = crate::components::review::auditing::ReviewAdjudicator::decide(
             &audits,
-            draft.balance_history.as_ref(),
-            &candidate_labels,
-            voice?.map(|o| o.value),
-        )?;
+            voice_decision,
+            balance_decision,
+        );
         if let Some(voice) = &decisions.voice {
             trace
                 .record_stage(
@@ -154,9 +160,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     async fn run_audits(
         &self,
         scope: &ReviewTurn<'_>,
-        feedback: &ReviewFeedback<'_>,
+        feedback: &ReviewFeedback,
         draft: &Drafted,
-        candidate: &CandidateReviewInputs<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Vec<Assessment>> {
         let requests = self.review
@@ -165,14 +170,14 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             .enumerate()
             .map(|(index, prompt)| {
                 let client = &*self.clients.audits[&prompt.id];
-                let auditing = self.auditing(client);
+                let auditing = Self::auditing(client,prompt);
                 async move {
                     tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.id, "corrector audit started");
                     (
                         index,
                         prompt,
                         auditing
-                            .audit(scope, feedback, &draft.output.value, prompt, candidate)
+                            .audit(&scope.turn(), feedback, &draft.output.value)
                             .await,
                     )
                 }

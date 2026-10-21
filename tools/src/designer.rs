@@ -1,17 +1,19 @@
 //! Isolated designer artifacts and request envelopes; production validation stays in NEKOS.
+use nekos::Result;
+use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::designer::{
     OpeningConstraints, OpeningMode, valid_opening_indices,
 };
-use nekos::domain::Error as DomainError;
-use nekos::{
-    Result,
-    components::prompt::render_player_character,
-    domain::drama::{
-        events::{ActualEvent, CreativePlanningConfig, CreativeState, HookProposals, Openings},
-        realization::{Realization, Scale},
-    },
-    inference::types::{CallOptions, StructuredRequest},
-};
+use nekos::components::planning::drama::events::ActualEvent;
+use nekos::components::planning::drama::events::CreativePlanningConfig;
+use nekos::components::planning::drama::events::CreativeState;
+use nekos::components::planning::drama::events::HookProposals;
+use nekos::components::planning::drama::events::Openings;
+use nekos::components::planning::drama::realization::Realization;
+use nekos::components::planning::drama::realization::Scale;
+use nekos::components::prompt::render_player_character;
+use nekos::inference::types::CallOptions;
+use nekos::inference::types::StructuredRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -26,7 +28,7 @@ impl DesignerPhase {
     pub fn settings(
         self,
         config: &CreativePlanningConfig,
-    ) -> &nekos::domain::drama::events::CreativeTaskConfig {
+    ) -> &nekos::components::planning::drama::events::CreativeTaskConfig {
         match self {
             Self::Opening => &config.opening,
             Self::Setups => &config.setups,
@@ -101,7 +103,7 @@ pub enum PhaseChecked {
         constraints: OpeningConstraints,
     },
     Payoff {
-        hook: Box<nekos::domain::drama::events::Hook>,
+        hook: Box<nekos::components::planning::drama::events::Hook>,
         constraints: OpeningConstraints,
     },
     Setups {
@@ -176,7 +178,7 @@ pub struct DesignerTurn {
 #[serde(untagged)]
 pub enum DesignerTask {
     Opening(OpeningTask),
-    Payoff(Box<nekos::domain::drama::events::Hook>),
+    Payoff(Box<nekos::components::planning::drama::events::Hook>),
     Setups(Vec<ActualEvent>),
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,7 +206,7 @@ impl DesignerInput {
         if (matches!(phase, DesignerPhase::Setups) && self.committed_turns.is_none())
             || (!matches!(phase, DesignerPhase::Setups) && self.foreground.is_none())
         {
-            return Err(DomainError::InvalidModelOutput(
+            return Err(ComponentError::InvalidModelOutput(
                 "designer task is missing its required history or foreground".into(),
             )
             .into());
@@ -215,7 +217,7 @@ impl DesignerInput {
                 | (DesignerPhase::Payoff, DesignerTask::Payoff(_))
                 | (DesignerPhase::Setups, DesignerTask::Setups(_))
         ) {
-            return Err(DomainError::InvalidModelOutput(
+            return Err(ComponentError::InvalidModelOutput(
                 "designer phase does not match typed task".into(),
             )
             .into());
@@ -229,13 +231,13 @@ impl DesignerInput {
             DesignerTask::Opening(task) => PhaseChecked::Opening {
                 task,
                 constraints: constraints.ok_or_else(|| {
-                    DomainError::InvalidModelOutput("missing opening constraints".into())
+                    ComponentError::InvalidModelOutput("missing opening constraints".into())
                 })?,
             },
             DesignerTask::Payoff(hook) => PhaseChecked::Payoff {
                 hook,
                 constraints: constraints.ok_or_else(|| {
-                    DomainError::InvalidModelOutput("missing payoff constraints".into())
+                    ComponentError::InvalidModelOutput("missing payoff constraints".into())
                 })?,
             },
             DesignerTask::Setups(events) => PhaseChecked::Setups {
@@ -244,7 +246,9 @@ impl DesignerInput {
                     .data
                     .committed_turns
                     .as_ref()
-                    .ok_or_else(|| DomainError::InvalidModelOutput("missing setup history".into()))?
+                    .ok_or_else(|| {
+                        ComponentError::InvalidModelOutput("missing setup history".into())
+                    })?
                     .iter()
                     .map(|t| (t.turn, t.narrative.clone()))
                     .collect(),
@@ -275,7 +279,7 @@ impl DesignerInput {
         }
         Ok(OpeningConstraints {
             foreground: self.foreground.clone().ok_or_else(|| {
-                DomainError::InvalidModelOutput("opening requires foreground".into())
+                ComponentError::InvalidModelOutput("opening requires foreground".into())
             })?,
             required,
             counterparts,
@@ -294,7 +298,7 @@ impl DesignerInput<PhaseChecked> {
         match &self.state {
             PhaseChecked::Opening { constraints, .. }
             | PhaseChecked::Payoff { constraints, .. } => Ok(constraints),
-            PhaseChecked::Setups { .. } => Err(DomainError::InvalidModelOutput(
+            PhaseChecked::Setups { .. } => Err(ComponentError::InvalidModelOutput(
                 "setups have no opening constraints".into(),
             )
             .into()),

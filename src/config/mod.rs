@@ -28,10 +28,13 @@ pub struct StartupData {
     pub database: PathBuf,
     pub workflow: crate::orchestrator::config::WorkflowConfig,
     pub planner: Option<crate::components::planning::config::PlanningConfig>,
-    pub drama_designer:
-        Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
-    pub writer: crate::components::review::config::WritingConfig,
-    pub revision_writer: crate::components::review::config::WritingConfig,
+    pub drama_designer: Option<
+        crate::components::planning::drama::DramaConfig<
+            crate::components::planning::drama::ConfigChecked,
+        >,
+    >,
+    pub writer: crate::components::writing::config::WritingConfig,
+    pub revision_writer: crate::components::writing::config::WritingConfig,
     pub review: crate::components::review::config::ReviewConfig,
     pub character_canon: String,
     pub player_character: String,
@@ -57,6 +60,10 @@ impl StartupData {
     }
     fn validate_components(&self) -> Result<()> {
         self.workflow.validate()?;
+        crate::components::planning::config::validate_planning_pair(
+            self.planner.as_ref(),
+            self.drama_designer.as_ref(),
+        )?;
         self.review.validate()?;
         for writer in [&self.writer, &self.revision_writer] {
             writer.validate()?;

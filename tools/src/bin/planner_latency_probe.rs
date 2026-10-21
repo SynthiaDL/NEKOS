@@ -1,14 +1,14 @@
 //! Replay a captured planner component without opening or modifying gameplay storage.
 use clap::{Parser, ValueEnum};
+use nekos::components::context::CommittedContext;
+use nekos::components::context::TranscriptTurn;
+use nekos::components::planning::PlanningTask;
+use nekos::components::planning::RecognitionResult;
+use nekos::components::planning::WorldPlanningSession;
+use nekos::components::planning::world::WorldState;
 use nekos::config::Error as ConfigError;
-use nekos::{
-    components::planning::{PlanningTask, RecognitionResult, WorldPlanningSession},
-    contracts::persistence::{ArchivedTurn, Session},
-    domain::{
-        turns::{CommittedContext, TranscriptTurn},
-        world::WorldState,
-    },
-};
+use nekos::contracts::persistence::ArchivedTurn;
+use nekos::contracts::persistence::Session;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -74,7 +74,7 @@ struct Fixture {
     current_input: String,
     #[serde(default)]
     request_input: Option<serde_json::Value>,
-    background: nekos::domain::background::BackgroundUpdate,
+    background: nekos::components::planning::background::BackgroundUpdate,
 }
 #[tokio::main]
 #[expect(
@@ -95,7 +95,7 @@ async fn main() -> nekos::Result<()> {
         .into());
     }
     let state = fixture.state.clone();
-    let config = prompts.drama_designer.clone().unwrap();
+    let config = prompts.drama_designer.clone();
     let mut context = CommittedContext {
         session: fixture.session,
         current_time: fixture.current_time,
@@ -113,6 +113,7 @@ async fn main() -> nekos::Result<()> {
     let build_planner = |context: CommittedContext| {
         WorldPlanningSession::new(
             state.clone(),
+            prompt.clone(),
             config.clone(),
             context,
             fixture.current_input.clone(),

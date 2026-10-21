@@ -1,6 +1,8 @@
 //! Local scene discovery and export file effects.
 use anyhow::Context as _;
-use nekos::{Result, domain::scene::SceneFile, repository::Repository};
+use nekos::Result;
+use nekos::components::scenes::SceneFile;
+use nekos::repository::Repository;
 use std::{
     io::Write,
     path::{Path, PathBuf},

@@ -1,5 +1,8 @@
 use super::support::{chain, history, structure};
-use nekos::domain::drama::topology::{Kind, State, Structure, Turn};
+use nekos::components::planning::drama::topology::Kind;
+use nekos::components::planning::drama::topology::State;
+use nekos::components::planning::drama::topology::Structure;
+use nekos::components::planning::drama::topology::Turn;
 
 #[test]
 fn distinct_matters_preserve_local_pairs_and_repeat_each_relation_once() {

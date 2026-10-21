@@ -2,7 +2,7 @@ use super::support::{
     FakeCorrector, FakeWriter, database, draft, output, prompts, prompts_with_audit_count,
 };
 use crate::common::fixture_runtime;
-use nekos::domain::Error as DomainError;
+use nekos::components::error::Error as ComponentError;
 use nekos::inference::Error as InferenceError;
 use nekos::{
     Result,
@@ -94,7 +94,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
         .unwrap();
     let corrector = FakeCorrector {
         audits: Arc::new(Mutex::new(VecDeque::from([
-            Err(DomainError::InvalidModelOutput("audit failed".into()).into()),
+            Err(ComponentError::InvalidModelOutput("audit failed".into()).into()),
             Ok(AuditResult {
                 proposal_rejections: Vec::new(),
                 requires_revision: false,
@@ -149,7 +149,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     let corrector = FakeCorrector {
         audits: Arc::new(Mutex::new(VecDeque::from([
             pass(),
-            Err(DomainError::InvalidModelOutput("parallel audit failed".into()).into()),
+            Err(ComponentError::InvalidModelOutput("parallel audit failed".into()).into()),
             pass(),
             pass(),
         ]))),
@@ -211,7 +211,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
             _: &str,
             _: &LogicalContext,
         ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
-            std::future::ready(Err(DomainError::InvalidModelOutput(
+            std::future::ready(Err(ComponentError::InvalidModelOutput(
                 "unexpected verification".into(),
             )
             .into()))

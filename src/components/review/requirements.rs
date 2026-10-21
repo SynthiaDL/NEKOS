@@ -1,14 +1,13 @@
 //! Business findings stay structured until a model request is rendered.
 use super::feedback::ReviewFeedback;
 use super::protocol::{FeedbackChecked, ReviewResult};
-use crate::{
-    Result,
-    components::review::types::{AuditResult, VerificationResult},
-    domain::{
-        narrative::TurnDraft,
-        proposal_feedback::{RejectionRecord, Rejections, RejectionsChecked},
-    },
-};
+use crate::Result;
+use crate::components::planning::proposals::RejectionRecord;
+use crate::components::planning::proposals::Rejections;
+use crate::components::planning::proposals::RejectionsChecked;
+use crate::components::review::types::AuditResult;
+use crate::components::review::types::VerificationResult;
+use crate::components::writing::TurnDraft;
 use std::fmt::Write as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,8 +125,10 @@ fn rejection_requirements(records: &[RejectionRecord]) -> String {
     }
     format!(
         "\n必须消除以下被否决提案的错误前提，保留既定事实与相容内容，不按原提案恢复。终验检查实际消除错误，不要求逐字落实建议：\n{}",
-        serde_json::to_string(&crate::domain::proposal_feedback::feedback_input(records))
-            .expect("feedback is serializable")
+        serde_json::to_string(&crate::components::planning::proposals::feedback_input(
+            records
+        ))
+        .expect("feedback is serializable")
     )
 }
 
@@ -174,9 +175,9 @@ impl RevisionState {
         mut revised: TurnDraft,
         verification: ReviewResult<VerificationResult, FeedbackChecked>,
         continuity: &super::auditing::Assessment,
-        feedback: &mut ReviewFeedback<'_>,
+        feedback: &mut ReviewFeedback,
     ) -> Result<RevisionDecision> {
-        let old_count = feedback.rejections.len();
+        let old_count = feedback.rejections().len();
         let (verification, rejections) = verification.into_parts();
         feedback.merge("verification", &rejections)?;
         if let Some(rejections) = &continuity.finding.rejections {
@@ -185,7 +186,7 @@ impl RevisionState {
         feedback.refresh()?;
         self.requirements
             .rejections
-            .extend_from_slice(&feedback.rejections[old_count..]);
+            .extend_from_slice(&feedback.rejections()[old_count..]);
         if verification.passed && !continuity.finding.requires_revision {
             revised.elapsed_minutes = continuity.elapsed_minutes()?;
             return Ok(RevisionDecision::Accepted(revised));
@@ -202,10 +203,7 @@ impl RevisionState {
     }
 }
 
-pub(crate) fn merge_findings(
-    findings: &[Finding],
-    feedback: &mut ReviewFeedback<'_>,
-) -> Result<()> {
+pub(crate) fn merge_findings(findings: &[Finding], feedback: &mut ReviewFeedback) -> Result<()> {
     for finding in findings {
         if let Some(rejections) = &finding.rejections {
             feedback.merge(&finding.source, rejections)?;
@@ -317,7 +315,7 @@ mod tests {
                     elapsed_minutes: continuous.then_some(7),
                 },
             };
-            let mut feedback = ReviewFeedback::new(None, None, 1).unwrap();
+            let mut feedback = ReviewFeedback::new(None, 1).unwrap();
             let decision = state
                 .assess(
                     candidate,
@@ -326,7 +324,7 @@ mod tests {
                         passed: verified,
                         review: "verification".into(),
                     })
-                    .check(&feedback.proposals)
+                    .check(feedback.proposals())
                     .unwrap(),
                     &continuity,
                     &mut feedback,

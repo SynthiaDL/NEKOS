@@ -3,7 +3,7 @@ use super::support::{
     event_prompts, warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::domain::Error as DomainError;
+use nekos::components::error::Error as ComponentError;
 use nekos::inference::Error as InferenceError;
 use nekos::repository::Repository;
 use std::sync::Arc;
@@ -30,7 +30,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .unwrap();
     let runtime = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Err(DomainError::InvalidModelOutput(
+        FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
             "writer failed".into(),
         )
         .into())]),
@@ -186,7 +186,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_text() {
-    use nekos::domain::drama::events::*;
+    use nekos::components::planning::drama::events::*;
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
@@ -316,7 +316,9 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
 
 #[tokio::test]
 async fn designer_setups_and_opening_run_concurrently() {
-    use nekos::domain::drama::events::{ActualEvent, Citation, EventStatus};
+    use nekos::components::planning::drama::events::ActualEvent;
+    use nekos::components::planning::drama::events::Citation;
+    use nekos::components::planning::drama::events::EventStatus;
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
@@ -345,14 +347,15 @@ async fn designer_setups_and_opening_run_concurrently() {
     crate::typestate::edit_drama(&mut prompts, |config| {
         config.facets.truncate(1);
         config.facets[0].characters = vec!["巧克力".into()];
-        config.facets[0].profiles = vec![nekos::domain::drama::realization::Profile {
-            scale: nekos::domain::drama::realization::Scale::MultiBeat,
-            scale_weight: 1,
-            relation_weight: 1,
-            required: false,
-            relation: nekos::domain::drama::realization::Relation::Participation,
-            target: nekos::domain::drama::realization::Target::SceneNpc,
-        }];
+        config.facets[0].profiles =
+            vec![nekos::components::planning::drama::realization::Profile {
+                scale: nekos::components::planning::drama::realization::Scale::MultiBeat,
+                scale_weight: 1,
+                relation_weight: 1,
+                required: false,
+                relation: nekos::components::planning::drama::realization::Relation::Participation,
+                target: nekos::components::planning::drama::realization::Target::SceneNpc,
+            }];
         config.characterizations.candidates.clear();
     });
     let runtime = fixture_runtime(

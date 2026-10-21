@@ -1,17 +1,17 @@
 //! Export/review a production persona request against a small storage-free replay fixture.
 use clap::Parser;
+use nekos::Result;
+use nekos::components::context::CommittedContext;
+use nekos::components::context::TranscriptTurn;
+use nekos::components::error::Error as ComponentError;
+use nekos::components::planning::PlanningTask;
+use nekos::components::planning::RecognitionResult;
+use nekos::components::planning::WorldPlanningSession;
+use nekos::components::planning::config::PlanningConfig;
+use nekos::components::planning::world::WorldState;
 use nekos::config::Error as ConfigError;
-use nekos::domain::Error as DomainError;
-use nekos::{
-    Result,
-    components::planning::config::PlanningConfig,
-    components::planning::{PlanningTask, RecognitionResult, WorldPlanningSession},
-    contracts::persistence::{ArchivedTurn, Session},
-    domain::{
-        turns::{CommittedContext, TranscriptTurn},
-        world::WorldState,
-    },
-};
+use nekos::contracts::persistence::ArchivedTurn;
+use nekos::contracts::persistence::Session;
 use serde::Deserialize;
 use std::path::PathBuf;
 #[derive(Parser)]
@@ -51,7 +51,7 @@ fn main() -> Result<()> {
         .recognition_tasks(&instructions)?
         .into_iter()
         .find(|r| r.task == PlanningTask::Persona)
-        .ok_or_else(|| DomainError::InvalidModelOutput("persona task is unavailable".into()))?
+        .ok_or_else(|| ComponentError::InvalidModelOutput("persona task is unavailable".into()))?
         .request;
     std::fs::create_dir_all(&args.output_dir)?;
     std::fs::write(
@@ -93,21 +93,23 @@ use serde_json::Value;
 fn prepare(
     fixture: Fixture,
     planner: PlanningConfig,
-    drama: nekos::domain::drama::DramaConfig<nekos::domain::drama::ConfigChecked>,
+    drama: nekos::components::planning::drama::DramaConfig<
+        nekos::components::planning::drama::ConfigChecked,
+    >,
 ) -> Result<(
     WorldPlanningSession,
-    nekos::domain::background::BackgroundUpdate,
+    nekos::components::planning::background::BackgroundUpdate,
     nekos::components::planning::config::PlanningInstructions,
 )> {
-    let chars = planner.characters;
+    let chars = &planner.characters;
     let time = "2026-01-01T15:00:00Z";
     let mut state = WorldState::default();
     state.background.foreground = fixture.foreground;
-    for a in &chars {
+    for a in chars {
         if !state.background.foreground.contains(a) {
             state.background.actors.insert(
                 a.clone(),
-                nekos::domain::background::BackgroundAction {
+                nekos::components::planning::background::BackgroundAction {
                     actor: a.clone(),
                     location: "其他房间".into(),
                     action: "休息".into(),
@@ -115,7 +117,7 @@ fn prepare(
             );
         }
     }
-    let bg = nekos::domain::background::BackgroundUpdate {
+    let bg = nekos::components::planning::background::BackgroundUpdate {
         target_time: time.into(),
         foreground: state.background.foreground.clone(),
         updates: vec![],
@@ -140,7 +142,8 @@ fn prepare(
         .collect();
     let p = WorldPlanningSession::new(
         state,
-        drama,
+        planner.clone(),
+        Some(drama),
         CommittedContext {
             session: Session {
                 id: "probe".into(),

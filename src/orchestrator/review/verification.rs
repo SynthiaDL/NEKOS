@@ -4,8 +4,8 @@ use super::{
     RevisionState, WriterClient,
 };
 pub(super) struct RevisionCheck<'a> {
-    pub(super) original: &'a crate::domain::narrative::TurnDraft,
-    pub(super) revised: &'a crate::domain::narrative::TurnDraft,
+    pub(super) original: &'a crate::components::writing::TurnDraft,
+    pub(super) revised: &'a crate::components::writing::TurnDraft,
     pub(super) state: &'a RevisionState,
     pub(super) round: usize,
 }
@@ -13,7 +13,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     pub(super) async fn verify_revision(
         &self,
         scope: &ReviewTurn<'_>,
-        feedback: &ReviewFeedback<'_>,
+        feedback: &ReviewFeedback,
         check: RevisionCheck<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<(
@@ -24,10 +24,14 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         Assessment,
     )> {
         let component = self.verification();
-        let auditing = self.auditing(&*self.clients.revision_continuity);
+        let auditing = Self::auditing(
+            &*self.clients.revision_continuity,
+            &self.review.revision_continuity,
+        );
+        let turn = scope.turn();
         let (verification, continuity) = futures::join!(
-            component.verify(scope, feedback, check.original, check.revised, check.state),
-            auditing.continuity(scope, feedback, check.revised)
+            component.verify(&turn, feedback, check.original, check.revised, check.state),
+            auditing.continuity(&turn, feedback, check.revised)
         );
         let stage = if check.round == 1 {
             "verification".into()

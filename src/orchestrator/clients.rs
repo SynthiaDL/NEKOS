@@ -1,12 +1,9 @@
 //! Explicit per-function clients. Similar defaults never imply a runtime fallback.
+use crate::components::planning::PlanningTask;
 use crate::components::review::AuditId;
-use crate::{
-    components::{
-        planning::PlanningTask,
-        review::client::{CorrectorClient, WriterClient},
-    },
-    inference::types::StructuredClient,
-};
+use crate::components::review::client::CorrectorClient;
+use crate::components::writing::client::WriterClient;
+use crate::inference::types::StructuredClient;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub struct Clients<W, C> {
@@ -15,8 +12,8 @@ pub struct Clients<W, C> {
     pub audits: BTreeMap<AuditId, Arc<C>>,
     pub verification: Arc<C>,
     pub revision_continuity: Arc<C>,
-    pub balance: Option<Arc<dyn crate::components::review::client::BalanceClient>>,
-    pub voice: Option<Arc<dyn crate::components::review::client::VoiceClient>>,
+    pub balance: Option<Arc<dyn crate::components::balance::client::BalanceClient>>,
+    pub voice: Option<Arc<dyn crate::components::voice::client::VoiceClient>>,
     pub planning: BTreeMap<PlanningTask, Arc<dyn StructuredClient>>,
 }
 impl<W: WriterClient, C: CorrectorClient> Clients<W, C> {

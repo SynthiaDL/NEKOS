@@ -1,17 +1,19 @@
 use super::support::{advance, fixture};
-use nekos::domain::drama::{
-    DramaState,
-    topology::{Estimate, Kind, Span, Structure},
-};
+use nekos::components::planning::drama::DramaState;
+use nekos::components::planning::drama::topology::Estimate;
+use nekos::components::planning::drama::topology::Kind;
+use nekos::components::planning::drama::topology::Span;
+use nekos::components::planning::drama::topology::Structure;
 
 #[test]
 fn historical_quote_snapshots_load_but_serialize_as_matter() {
     let old = serde_json::json!({"kind":"dyadic","participants":["a","b"],"initiators":["a"],"quote":"递茶关照"});
     assert!(serde_json::from_value::<Structure>(old.clone()).is_err());
-    let mut world = serde_json::to_value(nekos::domain::world::WorldState::default()).unwrap();
+    let mut world =
+        serde_json::to_value(nekos::components::planning::world::WorldState::default()).unwrap();
     world["drama"]["topology"]["turns"] =
         serde_json::json!([{"turn":1,"structures":[old],"scenes":[]}]);
-    let record = nekos::domain::world::WorldState::decode(&world.to_string())
+    let record = nekos::components::planning::world::WorldState::decode(&world.to_string())
         .unwrap()
         .drama
         .unwrap()
@@ -24,17 +26,17 @@ fn historical_quote_snapshots_load_but_serialize_as_matter() {
     assert_eq!(record.estimate(), None);
     assert!(matches!(
         record.interaction,
-        nekos::domain::drama::topology::StructureKind::Dyadic {
-            duration: nekos::domain::drama::topology::ActivityDuration::Unknown,
+        nekos::components::planning::drama::topology::StructureKind::Dyadic {
+            duration: nekos::components::planning::drama::topology::ActivityDuration::Unknown,
             ..
         }
     ));
     // Stored historical unknown timing is readable, but current model recognition
     // cannot introduce a new dyad without a complete estimate.
     assert!(
-        nekos::domain::drama::topology::State::default()
+        nekos::components::planning::drama::topology::State::default()
             .refresh(
-                &[nekos::domain::drama::topology::Turn {
+                &[nekos::components::planning::drama::topology::Turn {
                     turn: 1,
                     structures: vec![record.clone()],
                     scenes: vec![]
@@ -68,9 +70,10 @@ fn two_slot_snapshots_load_into_the_direction_list() {
     legacy["main"] = serde_json::to_value(&drawn).unwrap();
     legacy.as_object_mut().unwrap().remove("directions");
     assert!(serde_json::from_value::<DramaState>(legacy.clone()).is_err());
-    let mut world = serde_json::to_value(nekos::domain::world::WorldState::default()).unwrap();
+    let mut world =
+        serde_json::to_value(nekos::components::planning::world::WorldState::default()).unwrap();
     world["drama"] = legacy;
-    let loaded = nekos::domain::world::WorldState::decode(&world.to_string())
+    let loaded = nekos::components::planning::world::WorldState::decode(&world.to_string())
         .unwrap()
         .drama
         .unwrap();
@@ -86,10 +89,11 @@ fn single_bucket_snapshots_load_as_ranges() {
         "matter":"queue","duration":"until_condition","duration_basis":"common_sense",
         "since":{"turn":1,"at":null,"estimate":"few_minutes"}});
     assert!(serde_json::from_value::<Structure>(old.clone()).is_err());
-    let mut world = serde_json::to_value(nekos::domain::world::WorldState::default()).unwrap();
+    let mut world =
+        serde_json::to_value(nekos::components::planning::world::WorldState::default()).unwrap();
     world["drama"]["topology"]["turns"] =
         serde_json::json!([{"turn":1,"structures":[old],"scenes":[]}]);
-    let record = nekos::domain::world::WorldState::decode(&world.to_string())
+    let record = nekos::components::planning::world::WorldState::decode(&world.to_string())
         .unwrap()
         .drama
         .unwrap()
@@ -121,7 +125,9 @@ fn single_bucket_snapshots_load_as_ranges() {
 
 #[test]
 fn realization_wire_preserves_complete_relations_and_rejects_partial_ones() {
-    use nekos::domain::drama::realization::{Counterpart, Realization, Relationship};
+    use nekos::components::planning::drama::realization::Counterpart;
+    use nekos::components::planning::drama::realization::Realization;
+    use nekos::components::planning::drama::realization::Relationship;
     for required in [false, true] {
         for player_dependent in [false, true] {
             let wire = serde_json::json!({"scale":"multi_beat", "required":required,
@@ -148,9 +154,9 @@ fn realization_wire_preserves_complete_relations_and_rejects_partial_ones() {
         assert!(serde_json::from_value::<Realization>(invalid).is_err());
     }
     let named = Realization {
-        scale: nekos::domain::drama::realization::Scale::SingleBeat,
+        scale: nekos::components::planning::drama::realization::Scale::SingleBeat,
         relationship: Relationship::Required {
-            relation: nekos::domain::drama::realization::Relation::Interaction,
+            relation: nekos::components::planning::drama::realization::Relation::Interaction,
             counterpart: Counterpart::Npc("npc".into()),
         },
     };
@@ -159,7 +165,7 @@ fn realization_wire_preserves_complete_relations_and_rejects_partial_ones() {
 
 #[test]
 fn adjustment_wire_keeps_branch_payloads_and_rejects_partial_actions() {
-    use nekos::domain::drama::topology::Adjustment;
+    use nekos::components::planning::drama::topology::Adjustment;
     let base = serde_json::json!({"structure":{"kind":"dyadic","participants":["a","b"],"initiators":["a"]},
         "actor":null,"action":null,"counterpart":null,"target_initiators":[],"reason":"test"});
     for (action, actor, counterpart, initiators, matter) in [

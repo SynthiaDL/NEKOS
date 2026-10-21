@@ -1,7 +1,7 @@
 use super::support::{planner, planner_with_drama};
+use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::output::WorldPlanningUpdate;
 use nekos::config::Error as ConfigError;
-use nekos::domain::background::BackgroundUpdate;
 
 #[test]
 fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
@@ -76,18 +76,18 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     crate::typestate::accept_world(&mut p, result.clone()).unwrap();
     assert!(p.state().drama.is_none());
     assert!(crate::typestate::accept_world(&mut p, result.clone()).is_err());
-    assert!(!p.writer_input().unwrap().contains("background_pipeline"));
+    assert_eq!(p.world_inputs().unwrap().background(), &result.background);
 }
 
 #[test]
 fn obsolete_configuration_versions_and_fields_are_rejected() {
     let source = std::fs::read_to_string("planning.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in [0, 2, 17] {
+    for version in [0, 1, 17] {
         let path = dir.path().join("planning.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 1", &format!("version = {version}"), 1),
+            source.replacen("version = 2", &format!("version = {version}"), 1),
         )
         .unwrap();
         let error = anyhow::Error::new(
@@ -162,4 +162,54 @@ fn parallel_schemas_omit_redundant_evidence_text() {
     }
     let input: serde_json::Value = serde_json::from_str(&background.input.text()).unwrap();
     assert!(input["drama"].get("catalog").is_none());
+}
+
+#[test]
+fn background_only_configuration_never_loads_drama_resources() {
+    use nekos::components::planning::{WorldPlanningSession, config::file::PlanningConfigFile};
+    use std::path::Path;
+    let mut source: toml::Value =
+        toml::from_str(&std::fs::read_to_string("planning.toml").unwrap()).unwrap();
+    source["drama_designer"]["enabled"] = false.into();
+    source["planner"]["instructions_files"]["persona"] =
+        toml::Value::Array(vec!["missing-persona.md".into()]);
+    source["drama_designer"]["catalog_file"] = "missing-drama-catalog.json".into();
+    source["drama_designer"]["characterization_catalog_file"] =
+        "missing-characterization-catalog.json".into();
+    source["drama_designer"]["event_designer"]["opening"]["instructions_files"] =
+        toml::Value::Array(vec!["missing-opening.md".into()]);
+    let file = PlanningConfigFile::parse(&toml::to_string(&source).unwrap()).unwrap();
+    let planning = file.planner(Path::new(".")).unwrap().unwrap();
+    let drama = file.drama(Path::new("."), Some(&planning)).unwrap();
+    assert!(drama.is_none());
+    let fixture = planner();
+    let session = WorldPlanningSession::new(
+        fixture.state().clone(),
+        planning.clone(),
+        drama,
+        fixture.context().clone(),
+        "continue".into(),
+        "root".into(),
+    )
+    .unwrap();
+    assert!(session.background_task(&planning.instructions).is_ok());
+    assert!(
+        session
+            .recognition_tasks(&planning.instructions)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(session.coupling_task().unwrap().is_none());
+}
+
+#[test]
+fn enabled_drama_requires_planner_before_reading_its_resources() {
+    use nekos::components::planning::config::file::PlanningConfigFile;
+    let source = std::fs::read_to_string("planning.toml")
+        .unwrap()
+        .replace("prompts/drama-facets.json", "missing-drama-catalog.json");
+    let file = PlanningConfigFile::parse(&source).unwrap();
+    let error = file.drama(std::path::Path::new("."), None).unwrap_err();
+    assert!(matches!(error, ConfigError::InvalidConfiguration(_)));
+    assert!(error.to_string().contains("enabled drama requires planner"));
 }

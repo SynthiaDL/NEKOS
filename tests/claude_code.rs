@@ -68,7 +68,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let mut logical = context(&session, "voice", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::domain::voice_monitor::INPUT_MARKER
+        nekos::components::voice::policy::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));

@@ -226,7 +226,7 @@ async fn missing_voice_client_is_rejected_before_generating_a_candidate() {
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 
-impl nekos::components::review::client::VoiceClient for VoiceCorrector {
+impl nekos::components::voice::client::VoiceClient for VoiceCorrector {
     fn model_name(&self) -> &str {
         CorrectorClient::model_name(self)
     }
@@ -238,16 +238,18 @@ impl nekos::components::review::client::VoiceClient for VoiceCorrector {
         _instructions: &'a str,
         _question: &'a str,
         context: &'a LogicalContext,
-    ) -> nekos::components::review::client::RecognitionFuture<
+    ) -> nekos::components::voice::client::RecognitionFuture<
         'a,
-        nekos::domain::voice_monitor::Assessment,
+        nekos::components::voice::policy::Assessment,
     > {
         Box::pin({
-            use nekos::domain::voice_monitor::{Assessment, Detection, HistoricalDetection};
+            use nekos::components::voice::policy::Assessment;
+            use nekos::components::voice::policy::Detection;
+            use nekos::components::voice::policy::HistoricalDetection;
             let (_, data) = context
                 .input
                 .text()
-                .rsplit_once(nekos::domain::voice_monitor::INPUT_MARKER)
+                .rsplit_once(nekos::components::voice::policy::INPUT_MARKER)
                 .map(|(prefix, data)| (prefix.to_owned(), data.to_owned()))
                 .expect("voice request");
             let value: serde_json::Value = serde_json::from_str(&data).unwrap();

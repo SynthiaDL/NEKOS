@@ -1,7 +1,6 @@
 //! Public turn lifecycle and the single gameplay commit boundary.
 pub mod config;
 use crate::config::Error as ConfigError;
-use crate::domain::Error as DomainError;
 use crate::repository::Repository;
 use crate::storage::Error as StorageError;
 mod clients;
@@ -13,18 +12,17 @@ use planning::{PlanningPipeline, PlanningPrompts};
 use review::ReviewPipeline;
 use trace::AttemptTrace;
 
-use crate::domain::time::advance_time;
-use crate::{
-    Result,
-    components::review::client::{CorrectorClient, WriterClient},
-    components::{
-        planning::config::PlanningConfig,
-        review::config::{ReviewConfig, WritingConfig},
-    },
-    contracts::persistence::GenerationAttempt,
-    domain::turns::{CommittedContext, CompletedTurn, PendingTurn},
-    storage::Storage,
-};
+use crate::Result;
+use crate::components::context::CommittedContext;
+use crate::components::planning::config::PlanningConfig;
+use crate::components::review::client::CorrectorClient;
+use crate::components::review::config::ReviewConfig;
+use crate::components::turns::CompletedTurn;
+use crate::components::turns::PendingTurn;
+use crate::components::writing::client::WriterClient;
+use crate::components::writing::config::WritingConfig;
+use crate::contracts::persistence::GenerationAttempt;
+use crate::storage::Storage;
 use std::{sync::Arc, time::Instant};
 use uuid::Uuid;
 
@@ -38,7 +36,9 @@ pub struct Orchestrator<W, C> {
     writer: WritingConfig,
     revision_writer: WritingConfig,
     review: ReviewConfig,
-    drama: Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
+    drama: Option<
+        crate::components::planning::DramaConfig<crate::components::planning::ConfigChecked>,
+    >,
 }
 
 impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
@@ -48,25 +48,17 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         mut clients: Clients<W, C>,
         workflow: config::WorkflowConfig,
         planner: Option<PlanningConfig>,
-        drama: Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
+        drama: Option<
+            crate::components::planning::DramaConfig<crate::components::planning::ConfigChecked>,
+        >,
         writer: WritingConfig,
         revision_writer: WritingConfig,
         review: ReviewConfig,
     ) -> Result<Self> {
-        if let Some(config) = &drama {
-            let planner = planner.as_ref().ok_or_else(|| {
-                ConfigError::InvalidConfiguration(
-                    "drama configuration requires planner characters".into(),
-                )
-            })?;
-            if config.characters() != planner.characters {
-                return Err(ConfigError::InvalidConfiguration(
-                    "checked drama configuration belongs to a different planner character roster"
-                        .into(),
-                )
-                .into());
-            }
-        }
+        crate::components::planning::config::validate_planning_pair(
+            planner.as_ref(),
+            drama.as_ref(),
+        )?;
 
         for audit in &review.audits {
             if !clients.audits.contains_key(&audit.id) {
@@ -150,10 +142,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             if !self
                 .clients
                 .planning
-                .contains_key(&crate::components::planning::PlanningTask::Interaction)
+                .contains_key(&crate::components::planning::PlanningTask::Background)
             {
                 return Err(ConfigError::InvalidConfiguration(
-                    "planner is enabled but no client is configured".into(),
+                    "planner is enabled but no Background client is configured".into(),
                 )
                 .into());
             }
@@ -181,9 +173,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         } else {
             initial_context
         };
-        if context.session.player_character.trim().is_empty() {
-            return Err(DomainError::MissingPlayerCharacter.into());
-        }
+        context.require_player()?;
         let attempt_id = Uuid::now_v7().to_string();
         let started_at = Instant::now();
         self.storage
@@ -270,10 +260,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         } = review
             .generate_reviewed(context, input, request_id, plan.as_ref(), &mut trace)
             .await?;
-        let mut world_snapshot = plan.map(|p| p.snapshot);
-        if let Some(state) = world_snapshot.as_mut().and_then(|s| s.drama.as_mut()) {
-            crate::domain::proposal_feedback::apply(state, &proposal_rejections);
-        }
+        let plan = plan.map(|p| p.with_feedback(&proposal_rejections));
         if !proposal_rejections.is_empty() {
             trace
                 .record_stage(
@@ -291,41 +278,17 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             .transcript
             .last()
             .map_or(1, |entry| entry.turn.turn_sequence + 1);
-        let narrative_start = world_snapshot
-            .as_ref()
-            .and_then(|s| s.through_time.as_deref())
-            .unwrap_or(&context.current_time);
-        if crate::domain::world::timestamp(narrative_start)?
-            < crate::domain::world::timestamp(&context.current_time)?
-        {
-            return Err(DomainError::InvalidModelOutput(
-                "narrative start precedes committed time; nothing committed".into(),
-            )
-            .into());
-        }
-        let end_time = advance_time(narrative_start, final_result.elapsed_minutes)?;
-        if let Some(at) = world_snapshot
-            .as_ref()
-            .and_then(|s| s.through_time.as_ref())
-            && crate::domain::world::timestamp(at)? > crate::domain::world::timestamp(&end_time)?
-        {
-            return Err(DomainError::InvalidModelOutput(
-                "audited turn time precedes world timeline; nothing committed".into(),
-            )
-            .into());
-        }
+        let prepared = crate::components::turns::PreparedTurn::new(context, final_result, plan)?;
         let completed = self
             .repository()
             .commit_turn(PendingTurn {
-                world_snapshot,
+                content: prepared,
                 turn_id: pending_turn_id.clone(),
                 request_id: request_id.to_owned(),
                 session_id: context.session.id.clone(),
                 parent_turn_id,
                 turn_sequence,
                 user_input: input.to_owned(),
-                end_time,
-                result: final_result,
                 usage: trace.into_usage(),
                 attempt_id: attempt_id.to_owned(),
                 writer_model,

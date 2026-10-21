@@ -2,7 +2,9 @@ use super::{
     command::Command,
     files::{export_session, scan_scenes},
 };
-use nekos::{contracts::Usage, domain::scene::SceneFile, repository::Repository};
+use nekos::components::scenes::SceneFile;
+use nekos::contracts::Usage;
+use nekos::repository::Repository;
 use std::{collections::HashSet, path::Path};
 
 #[test]
@@ -219,7 +221,7 @@ fn usage_summaries_include_cached_tokens() {
 
 // These tests execute commands without a terminal. Unexpected model calls fail locally.
 struct OfflineClient;
-impl nekos::components::review::client::WriterClient for OfflineClient {
+impl nekos::components::writing::client::WriterClient for OfflineClient {
     fn model_name(&self) -> &'static str {
         "offline"
     }
@@ -227,10 +229,10 @@ impl nekos::components::review::client::WriterClient for OfflineClient {
         &self,
         _: &str,
         _: &nekos::inference::LogicalContext,
-        _: nekos::components::review::client::WriterOptions,
+        _: nekos::components::writing::client::WriterOptions,
     ) -> impl std::future::Future<
         Output = nekos::Result<
-            nekos::components::review::client::WriterOutput<nekos::domain::narrative::TurnDraft>,
+            nekos::components::writing::client::WriterOutput<nekos::components::writing::TurnDraft>,
         >,
     > {
         std::future::ready(Err(anyhow::anyhow!("offline writer failure")))

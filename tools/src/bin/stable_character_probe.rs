@@ -1,15 +1,14 @@
 //! Compare explicit prompt variants on frozen drafts using the production audit request builder.
-//! Voice handling and full/sliding history follow the selected audit configuration.
+//! Full/sliding history and request rendering follow the selected audit configuration.
 use futures::{StreamExt, stream::FuturesUnordered};
+use nekos::components::context::CommittedContext;
+use nekos::components::context::TranscriptTurn;
+use nekos::components::review::AuditId;
+use nekos::components::review::client::CorrectorClient;
+use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
-use nekos::{
-    components::review::{AuditId, client::CorrectorClient},
-    contracts::persistence::{ArchivedTurn, Session},
-    domain::{
-        narrative::TurnDraft,
-        turns::{CommittedContext, TranscriptTurn},
-    },
-};
+use nekos::contracts::persistence::ArchivedTurn;
+use nekos::contracts::persistence::Session;
 use serde::Deserialize;
 use std::path::PathBuf;
 #[derive(Deserialize)]
@@ -92,8 +91,8 @@ async fn main() -> nekos::Result<()> {
             scene_context: fixture.scene_context,
             character_canon: fixture.character_canon,
         };
-        let state: nekos::domain::world::WorldState =
-            nekos::domain::world::WorldState::decode(&fixture.state.to_string())?;
+        let state: nekos::components::planning::world::WorldState =
+            nekos::components::planning::world::WorldState::decode(&fixture.state.to_string())?;
         let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
 
         let mut variant_audit = audit.clone();
@@ -106,7 +105,6 @@ async fn main() -> nekos::Result<()> {
             }
             let attempt = format!("stable-{variant}-{name}-{run}");
             let request = nekos::components::review::requests::audit_request(
-                prompts,
                 &variant_audit,
                 nekos::components::review::requests::AuditInput {
                     context: &context,

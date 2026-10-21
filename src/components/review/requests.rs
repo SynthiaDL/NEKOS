@@ -1,14 +1,17 @@
-//! Request construction shared by workflows and explicit component replay.
-use super::{auditing::CandidateReviewInputs, client::AuditTask, context::ReviewTurn};
-use crate::{
-    Result,
-    components::review::config::AuditConfig,
-    components::review::config::ReviewConfig,
-    components::review::config::WritingConfig,
-    domain::{narrative::TurnDraft, turns::CommittedContext},
-    inference::LogicalContext,
+//! Independent audit request construction, also used by explicit component replay.
+use super::{
+    client::AuditTask,
+    config::AuditConfig,
+    inputs::{corrector_candidate_input, corrector_shared_input},
 };
-
+use crate::components::context::CommittedContext;
+use crate::components::context::HistorySelection;
+use crate::components::context::TurnContext;
+use crate::components::prompt::render_player_character;
+use crate::components::writing::TurnDraft;
+use crate::inference::LogicalContext;
+use crate::inference::types::CallInput;
+use crate::inference::types::InputPart;
 #[derive(Clone, Copy)]
 pub struct AuditInput<'a> {
     pub context: &'a CommittedContext,
@@ -24,58 +27,178 @@ pub struct AuditRequest {
     pub question: String,
     pub context: LogicalContext,
 }
-pub fn audit_request(
-    review: &ReviewConfig,
-    audit: &AuditConfig,
-    input: AuditInput<'_>,
-) -> AuditRequest {
-    let scope = ReviewTurn::new(
+pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest {
+    let turn = TurnContext::new(
         input.context,
         input.user_input,
         input.request_id,
         input.attempt_id,
-        &input.context.session.id,
-        review.balance.history_window,
     );
-    let candidate =
-        CandidateReviewInputs::new(review, &scope, input.world_context_text, input.draft);
-    candidate.request(&scope, input.world_context_text, input.draft, audit)
+    let shared = if audit.history == HistorySelection::Full {
+        corrector_shared_input(
+            input.context,
+            input.context.transcript.len(),
+            input.user_input,
+            input.draft,
+        ) + input.world_context_text
+    } else {
+        candidate_input(&turn, input.world_context_text, input.draft)
+    };
+    request_with_shared(audit, input, &format!("audit:{}", audit.id), shared)
 }
-pub struct WriterInput {
-    pub text: String,
-    pub expression_draws: Option<Vec<crate::domain::expression::Draw>>,
+pub(crate) fn continuity_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest {
+    let shared = corrector_shared_input(
+        input.context,
+        input.context.transcript.len(),
+        input.user_input,
+        input.draft,
+    ) + input.world_context_text;
+    request_with_shared(audit, input, "revision_continuity", shared)
 }
-pub fn writer_draft_input(
-    context: &CommittedContext,
-    user_input: &str,
-    world: &str,
-    prompt: &WritingConfig,
-    boundary: &str,
-) -> Result<WriterInput> {
-    let mut text = crate::components::review::inputs::render_writer_turn_input(context, user_input);
-    text.push_str(world);
-    let expression_draws = prompt
-        .expression_styles
-        .as_ref()
-        .map(|styles| styles.draw(boundary, &context.session.player_character));
-    if let Some(draws) = &expression_draws {
-        let draws_json = serde_json::to_string(draws)?;
-        text.push_str("\n\n## 本轮独立表达签\n");
-        text.push_str(&draws_json);
-        text.push_str("\n表达签只用于人物本轮实际发生的表达，不要求人物出场、发言或使用。不需要先抽中人设侧面；先依完整人设、当前情境与已有方向形成反应，再在相容落点局部采用。没有落点或与当前状态冲突时可不用。不得为了兑现签新增情绪、欲望、疑问、事件或互动对象；保留实际需要的回应、感谢与赞美。omit 与玩家控制边界优先，不借表达签恢复被省略人物的独立对白、动作或静默姿态。自然表达不另加手法，不默认每轮重演旧的表达套路。签是创作提示，不是世界事实或必须兑现的审校要求。");
+fn request_with_shared(
+    audit: &AuditConfig,
+    input: AuditInput<'_>,
+    lane: &str,
+    shared: String,
+) -> AuditRequest {
+    let turn = TurnContext::new(
+        input.context,
+        input.user_input,
+        input.request_id,
+        input.attempt_id,
+    );
+    AuditRequest {
+        task: audit.task,
+        instructions: render_player_character(
+            &audit.instructions,
+            &input.context.session.player_character,
+        ),
+        question: render_player_character(&audit.question, &input.context.session.player_character),
+        context: turn.snapshot(
+            lane,
+            audit.history,
+            CallInput::Parts(vec![InputPart::cached(shared)]),
+        ),
     }
-    append_turn_reminder(&mut text, prompt);
-
-    Ok(WriterInput {
-        text,
-        expression_draws,
-    })
 }
-pub fn append_turn_reminder(input: &mut String, writer: &WritingConfig) {
-    if let Some(reminder) = &writer.turn_reminder {
-        input.push_str("\n\n");
-        input.push_str(reminder.trim_end());
+fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &TurnDraft) -> String {
+    corrector_candidate_input(turn.context, turn.input, draft) + world
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::context::TranscriptTurn;
+    use crate::components::review::AuditId;
+    use crate::contracts::persistence::ArchivedTurn;
+    use crate::contracts::persistence::Session;
+    fn context() -> CommittedContext {
+        CommittedContext {
+            session: Session {
+                id: "session".into(),
+                player_character: "player".into(),
+                scene_id: None,
+                fork_origin: None,
+                last_turn_id: Some("t2".into()),
+                context_revision: 0,
+            },
+            current_time: "2026-10-20T00:00:00Z".into(),
+            scene_context: "scene".into(),
+            character_canon: "canon".into(),
+            transcript: (1..=2)
+                .map(|n| TranscriptTurn {
+                    turn: ArchivedTurn {
+                        id: format!("t{n}"),
+                        session_id: "session".into(),
+                        parent_turn_id: None,
+                        request_id: format!("r{n}"),
+                        turn_sequence: n,
+                        user_input: format!("old-input-{n}"),
+                        end_time: "2026-10-20T00:00:00Z".into(),
+                    },
+                    narrative: format!("old-narrative-{n}"),
+                })
+                .collect(),
+        }
+    }
+    #[test]
+    fn isolated_audit_selects_its_own_history_without_other_capability_configuration() {
+        let context = context();
+        let draft = TurnDraft {
+            elapsed_minutes: 77,
+            narrative: "candidate".into(),
+            options: vec![],
+        };
+        let config = AuditConfig {
+            id: AuditId::new("arbitrary-name").unwrap(),
+            task: AuditTask::Continuity,
+            instructions: "for {{PLAYER_CHARACTER}}".into(),
+            question: "check".into(),
+            history: HistorySelection::Recent { turns: 1 },
+        };
+        let request = audit_request(
+            &config,
+            AuditInput {
+                context: &context,
+                user_input: "new-input",
+                draft: &draft,
+                world_context_text: "world",
+                attempt_id: "a",
+                request_id: "r",
+            },
+        );
+        assert_eq!(request.task, AuditTask::Continuity);
+        assert_eq!(request.instructions, "for player");
+        assert_eq!(
+            request.context.authority.unwrap().committed_turn_ids,
+            ["t2"]
+        );
+        let history = request.context.history[0].parts[0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(history.contains("old-narrative-2"));
+        assert!(!history.contains("old-narrative-1"));
+        let input = request.context.input.text();
+        assert!(input.contains("candidate"));
+        assert!(input.contains("world"));
+        assert!(!input.contains("elapsed_minutes"));
+    }
+    #[test]
+    fn revision_continuity_keeps_boundary_prefix_even_with_recent_history() {
+        let context = context();
+        let draft = TurnDraft {
+            elapsed_minutes: 77,
+            narrative: "candidate".into(),
+            options: vec![],
+        };
+        let config = AuditConfig {
+            id: AuditId::new("arbitrary-name").unwrap(),
+            task: AuditTask::Continuity,
+            instructions: "check".into(),
+            question: "check".into(),
+            history: HistorySelection::Recent { turns: 1 },
+        };
+        let request = continuity_request(
+            &config,
+            AuditInput {
+                context: &context,
+                user_input: "new-input",
+                draft: &draft,
+                world_context_text: "world",
+                attempt_id: "a",
+                request_id: "r",
+            },
+        );
+        assert!(
+            request
+                .context
+                .input
+                .text()
+                .starts_with("## 缓存锚点后的对话记录\n\n（无）\n")
+        );
+        assert_eq!(
+            request.context.authority.unwrap().committed_turn_ids,
+            ["t2"]
+        );
     }
 }
-
-pub use super::writer_context::committed_writer_history;

@@ -1,9 +1,11 @@
 //! Audit, verification, Voice and Balance prompt sources and review policies.
-use super::{
-    AuditConfig, BalanceConfig, HistorySelection, ReviewConfig, VerificationConfig, VoiceConfig,
-    VoiceRecognitionConfig,
+use super::{AuditConfig, ReviewConfig, VerificationConfig};
+use crate::components::{
+    balance::config::RawBalanceRecognition,
+    context::HistorySelection,
+    review::{AuditId, client::AuditTask},
+    voice::config::{RawVoice, RawVoiceMonitor, VoiceConfig},
 };
-use crate::components::review::{AuditId, client::AuditTask};
 use crate::{
     components::prompt::instructions,
     config::{
@@ -24,12 +26,6 @@ struct RawAudit {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawInput {
-    instructions_files: Vec<PathBuf>,
-    history_window: usize,
-}
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct RawVerification {
     instructions_files: Vec<PathBuf>,
     question_file: PathBuf,
@@ -41,33 +37,11 @@ pub struct ReviewConfigFile {
     version: u32,
     voice_recognition: RawVoice,
     voice_monitor: RawVoiceMonitor,
-    balance: crate::components::review::config::balance::BalanceSettings,
-    balance_recognition: RawInput,
+    balance: crate::components::balance::config::BalanceSettings,
+    balance_recognition: RawBalanceRecognition,
     audits: Vec<RawAudit>,
     verification: RawVerification,
     revision_continuity: RawAudit,
-}
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawVoiceMonitor {
-    enabled: bool,
-    window: usize,
-    rejection_step: f64,
-}
-impl RawVoiceMonitor {
-    fn resolve(self) -> Option<crate::domain::voice_monitor::Config> {
-        self.enabled
-            .then_some(crate::domain::voice_monitor::Config {
-                speech_window: self.window,
-                rejection_step: self.rejection_step,
-            })
-    }
-}
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawVoice {
-    instructions_files: Vec<PathBuf>,
-    question_file: PathBuf,
 }
 #[derive(Clone, Deserialize)]
 #[serde(untagged)]
@@ -115,17 +89,10 @@ impl ReviewConfigFile {
         let c = self.clone();
         let config = ReviewConfig {
             voice: VoiceConfig {
-                recognition: VoiceRecognitionConfig {
-                    instructions: instructions(base, &c.voice_recognition.instructions_files)?,
-                    question: read(base, &c.voice_recognition.question_file)?,
-                },
+                recognition: c.voice_recognition.resolve(base)?,
                 monitoring: c.voice_monitor.resolve(),
             },
-            balance: BalanceConfig {
-                instructions: instructions(base, &c.balance_recognition.instructions_files)?,
-                history_window: c.balance_recognition.history_window,
-                policy: crate::components::review::config::balance::load_balance(base, &c.balance)?,
-            },
+            balance: c.balance_recognition.resolve(base, &c.balance)?,
             audits: c
                 .audits
                 .into_iter()

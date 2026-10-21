@@ -1,10 +1,11 @@
 use nekos::repository::Repository;
 mod common;
-use nekos::{
-    components::review::client::{AuditTask, CorrectorClient, ReviewAdapter, WriterClient},
-    inference::types::ModelContent,
-    storage::Storage,
-};
+use nekos::components::review::client::AuditTask;
+use nekos::components::review::client::CorrectorClient;
+use nekos::components::review::client::ReviewAdapter;
+use nekos::components::writing::client::WriterClient;
+use nekos::inference::types::ModelContent;
+use nekos::storage::Storage;
 use serde_json::Value;
 fn client(storage: &Storage, model: &str) -> ReviewAdapter {
     nekos::inference::backends::antigravity::AntigravityTransport::new(
@@ -26,14 +27,14 @@ fn client(storage: &Storage, model: &str) -> ReviewAdapter {
 fn writer_client(
     storage: &Storage,
     model: &str,
-) -> nekos::components::review::client::WriterAdapter {
+) -> nekos::components::writing::client::WriterAdapter {
     nekos::inference::backends::antigravity::AntigravityTransport::new(
         env!("CARGO_BIN_EXE_fake_agy").into(),
         model.into(),
         "low".into(),
     )
     .map(|backend| {
-        nekos::components::review::client::WriterAdapter::new(
+        nekos::components::writing::client::WriterAdapter::new(
             nekos::inference::InferenceClient::new(
                 std::sync::Arc::new(backend),
                 Some(storage.clone()),
@@ -87,7 +88,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let mut logical = context(&session, "voice", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::domain::voice_monitor::INPUT_MARKER
+        nekos::components::voice::policy::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));
@@ -127,7 +128,7 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
         .write_context(
             "writer instructions",
             &common::history_context(&history, &input),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: false,
                 thinking_enabled: true,
             },
@@ -167,7 +168,7 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
             &resumed_history,
             &format!("EVIDENCE={}\nsecond repair", capture.display()),
         ),
-        nekos::components::review::client::WriterOptions {
+        nekos::components::writing::client::WriterOptions {
             suggested_options_enabled: false,
             thinking_enabled: true,
         },
@@ -187,7 +188,7 @@ async fn oversized_current_writer_request_fails_before_cli_truncation() {
         .write_context(
             "instructions",
             &common::history_context(&[], &"字".repeat(50_000)),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: false,
                 thinking_enabled: true,
             },
@@ -205,7 +206,7 @@ async fn turn_without_finish_rejects_stale_structured_output() {
         .write_context(
             "instructions",
             &common::history_context(&[], "PROBE_NO_FINISH"),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: false,
                 thinking_enabled: true,
             },
@@ -231,7 +232,7 @@ async fn writer_inline_options_history_and_per_step_usage() {
         .write_context(
             "writer instructions: 不得调用工具。",
             &common::history_context(&history, &input),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: true,
                 thinking_enabled: true,
             },
@@ -242,7 +243,7 @@ async fn writer_inline_options_history_and_per_step_usage() {
         .write_context(
             "writer instructions",
             &common::history_context(&history, &input),
-            nekos::components::review::client::WriterOptions {
+            nekos::components::writing::client::WriterOptions {
                 suggested_options_enabled: false,
                 thinking_enabled: true,
             },

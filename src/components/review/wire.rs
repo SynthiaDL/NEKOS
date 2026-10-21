@@ -20,7 +20,7 @@ pub fn specialize_audit_task(
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct AuditWire {
     #[serde(default)]
-    pub proposal_rejections: Vec<crate::domain::proposal_feedback::ProposalRejection>,
+    pub proposal_rejections: Vec<crate::components::planning::proposals::ProposalRejection>,
     pub requires_revision: bool,
     pub review: String,
     #[serde(default)]
@@ -29,7 +29,7 @@ pub(crate) struct AuditWire {
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct VerificationWire {
     #[serde(default)]
-    pub proposal_rejections: Vec<crate::domain::proposal_feedback::ProposalRejection>,
+    pub proposal_rejections: Vec<crate::components::planning::proposals::ProposalRejection>,
     pub passed: bool,
     pub review: String,
 }

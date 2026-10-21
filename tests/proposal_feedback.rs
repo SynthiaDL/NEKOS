@@ -1,10 +1,32 @@
-use nekos::components::review::inputs::render_inputs;
-use nekos::domain::{
-    drama::{DramaState, events::*},
-    proposal_feedback::*,
-    world::WorldState,
-};
+use nekos::components::planning::drama::DramaState;
+use nekos::components::planning::drama::events::*;
+use nekos::components::planning::proposals::*;
+use nekos::components::planning::world::WorldState;
 use serde_json::json;
+
+fn render_inputs(
+    inputs: Option<&nekos::components::planning::output::WorldInputs>,
+    snapshot: Option<&WorldState>,
+    proposals: &[Proposal],
+    records: &[RejectionRecord],
+    turn: usize,
+) -> nekos::Result<(String, String)> {
+    let metadata = nekos::components::review::inputs::proposal_feedback_input(proposals, records);
+    let writer = match inputs {
+        Some(inputs) => nekos::components::writing::inputs::render_world_input(
+            inputs.writing_view(snapshot, turn),
+            inputs
+                .timing()
+                .map(|t| (t.previous_time(), t.narrative_start())),
+        )?,
+        None => String::new(),
+    };
+    let authority = nekos::components::review::inputs::render_world_input(
+        inputs,
+        snapshot.map(WorldState::review_view).as_ref(),
+    )?;
+    Ok((writer + &metadata, authority + &metadata))
+}
 
 fn fixture() -> DramaState {
     let mut s = DramaState::default();
@@ -37,7 +59,7 @@ fn fixture() -> DramaState {
         created_turn: 2,
         reason: "记录已见".into(),
     });
-    s.creative.selected_payoff = Some(nekos::domain::drama::events::SelectedPayoff {
+    s.creative.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "approval".into(),
         opening: Opening {
             beginning: "红豆自己批准过，大家揭穿她嘴硬".into(),
@@ -106,7 +128,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     let (writer, authority) = render_inputs(
         Some(
             &nekos::components::planning::output::WorldInputs::from_background(
-                nekos::domain::background::BackgroundUpdate {
+                nekos::components::planning::background::BackgroundUpdate {
                     target_time: "clock".into(),
                     foreground: vec![],
                     updates: vec![],
@@ -195,7 +217,9 @@ fn old_saved_states_and_old_corrector_payloads_default_to_no_rejections() {
 
 #[test]
 fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
-    use nekos::domain::drama::{Direction, DirectionCore, Status};
+    use nekos::components::planning::drama::Direction;
+    use nekos::components::planning::drama::DirectionCore;
+    use nekos::components::planning::drama::Status;
     for scope in [
         RejectionScope::CurrentProposal,
         RejectionScope::FuturePlan {
@@ -246,7 +270,7 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
     )
     .unwrap();
     apply(&mut s, &records);
-    s.creative.selected_payoff = Some(nekos::domain::drama::events::SelectedPayoff {
+    s.creative.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: "approval".into(),
         opening: Opening {
             beginning: "看见自己的试吃记录，红豆想起当年的口味".into(),
@@ -332,7 +356,7 @@ fn check_rejections(
     rejections: &[ProposalRejection],
     proposals: &[Proposal],
     revision: bool,
-) -> nekos::domain::Result<Rejections<RejectionsChecked>> {
+) -> nekos::components::error::Result<Rejections<RejectionsChecked>> {
     Rejections::new(rejections.to_vec()).check(&ProposalCatalog::new(proposals.to_vec()), revision)
 }
 fn merge_rejections(
@@ -341,7 +365,7 @@ fn merge_rejections(
     rejections: &[ProposalRejection],
     source: &str,
     turn: usize,
-) -> nekos::domain::Result<()> {
+) -> nekos::components::error::Result<()> {
     check_rejections(rejections, proposals, true)?.merge_into(records, source, turn);
     Ok(())
 }

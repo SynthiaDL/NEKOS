@@ -106,7 +106,7 @@ impl RuntimeConfigFile {
             crate::components::planning::config::file::PlanningConfigFile::load(&planning_path)
                 .map_err(planning_error)?;
         let writing =
-            crate::components::review::config::writing::WritingConfigFile::load(&writing_path)
+            crate::components::writing::config::file::WritingConfigFile::load(&writing_path)
                 .map_err(writing_error)?;
         let review =
             crate::components::review::config::review::ReviewConfigFile::load(&review_path)

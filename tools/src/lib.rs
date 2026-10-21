@@ -1,15 +1,16 @@
 //! Explicit artifact adapters for the experiment executables.
 pub mod claim_ledger;
 pub mod designer;
+use nekos::Result;
+use nekos::components::context::CommittedContext;
+use nekos::components::planning::background::BackgroundUpdate;
+use nekos::components::planning::output::WorldInputs;
+use nekos::components::planning::proposals::catalog;
+use nekos::components::planning::world::WorldState;
+use nekos::components::review::inputs::proposal_feedback_input;
+use nekos::components::review::inputs::render_world_input as review_world_input;
+use nekos::components::writing::inputs::render_world_input as writer_world_input;
 use nekos::config::Error as ConfigError;
-use nekos::{
-    Result,
-    components::{planning::output::WorldInputs, review::inputs::render_inputs},
-    domain::{
-        background::BackgroundUpdate, proposal_feedback::catalog, turns::CommittedContext,
-        world::WorldState,
-    },
-};
 
 /// Use the production projections and rejection filtering at this frozen boundary.
 pub fn world_inputs(
@@ -41,7 +42,13 @@ pub fn world_inputs(
         .as_ref()
         .map(|s| s.creative.proposal_rejections.as_slice())
         .unwrap_or_default();
-    render_inputs(Some(&inputs), Some(state), &proposals, records, turn)
+    let timing = inputs
+        .timing()
+        .map(|timing| (timing.previous_time(), timing.narrative_start()));
+    let writer = writer_world_input(inputs.writing_view(Some(state), turn), timing)?;
+    let review = review_world_input(Some(&inputs), Some(&state.review_view()))?;
+    let feedback = proposal_feedback_input(&proposals, records);
+    Ok((writer + &feedback, review + &feedback))
 }
 
 /// Production function settings are selected explicitly; experiment controls stay in the tool.

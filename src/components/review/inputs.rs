@@ -1,62 +1,15 @@
 //! Prompt rendering for narrative generation, auditing and proposal feedback.
-use crate::{
-    Result,
-    domain::proposal_feedback::{Proposal, RejectionRecord, active_catalog, feedback_input},
-};
+use crate::Result;
+use crate::components::context::append_transcript;
+use crate::components::planning::proposals::Proposal;
+use crate::components::planning::proposals::RejectionRecord;
+use crate::components::planning::proposals::active_catalog;
+use crate::components::planning::proposals::feedback_input;
 use serde_json::json;
 use std::fmt::Write as _;
 
-use crate::domain::{
-    narrative::TurnDraft,
-    turns::{CommittedContext, TranscriptTurn},
-};
-
-pub fn context_cache_prefix(context: &CommittedContext) -> String {
-    let mut output = String::new();
-    output.push_str("## 主控人物\n\n");
-    output.push_str(&context.session.player_character);
-    output.push_str("\n\n## Session 追加设定（可选）\n\n");
-    output.push_str(or_none(&context.character_canon));
-    output.push_str("\n\n## 场景前情\n\n");
-    output.push_str(or_none(&context.scene_context));
-    output
-}
-
-pub fn render_transcript_prefix(context: &CommittedContext, end_index_exclusive: usize) -> String {
-    let mut output = String::new();
-    output.push_str("\n\n## 已提交对话记录\n");
-    append_transcript(&mut output, &context.transcript[..end_index_exclusive]);
-    output
-}
-
-pub fn recent_transcript_input(context: &CommittedContext, turns: usize) -> String {
-    let start = context.transcript.len().saturating_sub(turns);
-    let mut output = String::from("\n\n## 最近已提交对话记录\n");
-    append_transcript(&mut output, &context.transcript[start..]);
-    output
-}
-
-pub fn render_writer_turn_input(context: &CommittedContext, user_input: &str) -> String {
-    format!(
-        "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n依系统指令生成下一互动拍。",
-        context.current_time, user_input
-    )
-}
-
-pub fn writer_revision_input(
-    context: &CommittedContext,
-    user_input: &str,
-    draft: &TurnDraft,
-    instructions: &str,
-) -> String {
-    let mut output = render_writer_turn_input(context, user_input);
-    let draft = serialize_writer_draft(draft);
-    let _ = write!(
-        output,
-        "\n\n## 返修模式\n\n下面是待修订稿和必须执行的修复说明。执行范围受控的返修：解决修复说明指出的问题，并允许为自然整合修复而改写相邻句段、调整句序或段落结构。不得无关地新增、删除或实质改变原稿中的事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现及必要结果；但不要求逐句或逐字复原，语义与人物功能等价的换词、概括、重组和衔接调整不算改坏。为彻底消除被指出的同一问题模式，可以删除、合并或重写直接相关的完整句段。返回连贯自然的完整修订结果。\n\n### 待修订稿\n\n<draft>\n{draft}\n</draft>\n\n### 修复说明\n\n{instructions}"
-    );
-    output
-}
+use crate::components::context::CommittedContext;
+use crate::components::writing::TurnDraft;
 
 pub fn corrector_context_input(
     context: &CommittedContext,
@@ -129,81 +82,45 @@ fn serialize_writer_draft(draft: &TurnDraft) -> String {
     .expect("turn draft is serializable")
 }
 
-fn append_transcript(output: &mut String, entries: &[TranscriptTurn]) {
-    if entries.is_empty() {
-        output.push_str("\n（无）\n");
-        return;
-    }
-    for entry in entries {
-        let _ = write!(
-            output,
-            "\n### 时间：{}\n\n用户：\n{}\n\n场景：\n{}\n",
-            entry.turn.end_time, entry.turn.user_input, entry.narrative
-        );
-    }
-}
-
-fn or_none(value: &str) -> &str {
-    if value.trim().is_empty() {
-        "（无）"
-    } else {
-        value
-    }
-}
-
-/// Render from structured planning data after applying feedback, never by parsing prompt text.
-pub fn render_inputs(
+/// Review's authoritative world projection; planning supplies typed data only.
+pub fn render_world_input(
     inputs: Option<&crate::components::planning::output::WorldInputs>,
-    snapshot: Option<&crate::domain::world::WorldState>,
-    proposals: &[Proposal],
-    records: &[RejectionRecord],
-    turn: usize,
-) -> Result<(String, String)> {
-    #[derive(serde::Serialize)]
-    struct WorldView<'a> {
-        version: u32,
-        through_time: &'a Option<String>,
-        observed_through_turn_id: &'a Option<String>,
-        background: &'a crate::domain::background::BackgroundState,
-        drama: Option<crate::domain::drama::projection::StateView<'a>>,
+    state: Option<&crate::components::planning::ReviewView<'_>>,
+) -> Result<String> {
+    match inputs {
+        Some(inputs) => {
+            let timing=inputs.timing().map_or_else(String::new, |t|format!("\n\n## 本轮计时契约\n上一提交时间：{}。Planner 已结算至：{}。正文计时起点（narrative_start_time）：{}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。",t.previous_time(),t.narrative_start(),t.narrative_start()));
+            Ok(format!(
+                "\n\n## 世界状态（background 是已结算事实；drama 中方向、opening、proposed 伏笔及未来回收方向不是事实或玩家承诺；仅 actual events/终稿证据已成立。离屏事实不得因此让玩家或角色全知）\n{}{}",
+                serde_json::to_string(&state)?,
+                timing
+            ))
+        }
+        None => Ok(String::new()),
     }
-    let state = snapshot.map(|s| WorldView {
-        version: s.version,
-        through_time: &s.through_time,
-        observed_through_turn_id: &s.observed_through_turn_id,
-        background: &s.background,
-        drama: s.drama.as_ref().map(|d| d.model_view()),
-    });
-    let (writer, authority) = match inputs {
-        Some(inputs) => (
-            inputs.writer_input(snapshot, turn)?,
-            inputs.authority_input(&state)?,
-        ),
-        None => (String::new(), String::new()),
-    };
+}
+/// Explicit review feedback supplied to each consumer after applying tentative changes.
+pub fn proposal_feedback_input(proposals: &[Proposal], records: &[RejectionRecord]) -> String {
     let active_catalog = active_catalog(proposals, records);
-    let metadata = format!(
+    format!(
         "\n\n## 创作提案审查引用与否决反馈\n{}\n被否决的是创作指令及错误前提，不撤销已发生事实。不得为兑现提案恢复错误前提；允许保留相容内容。",
         json!({"proposal_catalog":active_catalog,"proposal_rejections":feedback_input(records)})
-    );
-    Ok((writer + &metadata, authority + &metadata))
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        context_cache_prefix, corrector_candidate_input, corrector_shared_input,
-        recent_transcript_input, render_transcript_prefix, render_writer_turn_input,
-        verification_input,
+    use super::{corrector_candidate_input, corrector_shared_input, verification_input};
+    use crate::components::context::CommittedContext;
+    use crate::components::context::TranscriptTurn;
+    use crate::components::writing::TurnDraft;
+    use crate::components::{
+        context::{context_cache_prefix, recent_transcript_input, render_transcript_prefix},
+        review::types::AuditResult,
+        writing::inputs::render_writer_turn_input,
     };
-    use crate::components::review::types::AuditResult;
-    use crate::{
-        contracts::persistence::{ArchivedTurn, Session},
-        domain::{
-            narrative::TurnDraft,
-            turns::{CommittedContext, TranscriptTurn},
-        },
-    };
+    use crate::contracts::persistence::ArchivedTurn;
+    use crate::contracts::persistence::Session;
 
     fn context() -> CommittedContext {
         CommittedContext {
@@ -305,9 +222,7 @@ mod tests {
                     &crate::components::review::protocol::ReviewResult::<AuditResult>::new(
                         audit.clone(),
                     )
-                    .check(&crate::domain::proposal_feedback::ProposalCatalog::new(
-                        vec![],
-                    ))
+                    .check(&crate::components::planning::proposals::ProposalCatalog::new(vec![]))
                     .unwrap(),
                 ),
             ],
@@ -318,8 +233,12 @@ mod tests {
         .repair();
         let followup = super::verification_repair_instructions(&original, "手机仍在玄关。");
         for instructions in [&original, &followup] {
-            let request =
-                super::writer_revision_input(&context, "嘉祥：看看照片。", &draft, instructions);
+            let request = crate::components::writing::inputs::writer_revision_input(
+                &context,
+                "嘉祥：看看照片。",
+                &draft,
+                instructions,
+            );
             assert_eq!(request.matches("执行范围受控的返修").count(), 1);
             assert_eq!(request.matches("态度与情绪强度、关系指向、笑点").count(), 1);
             assert!(request.contains(&audit.review));

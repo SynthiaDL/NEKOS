@@ -1,4 +1,4 @@
-use nekos::domain::drama::events::Opening;
+use nekos::components::planning::drama::events::Opening;
 
 #[test]
 fn payoff_accepts_tea_care_initiator_without_a_facet_draw_and_checks_participants() {

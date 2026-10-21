@@ -3,7 +3,7 @@ use super::{
     prepared::{CallEvent, PlanningCallExecutor, PreparedOutput},
     tasks::{CharacterizationsResult, PlanningRequest, RecognitionResult},
 };
-use crate::domain::Error as DomainError;
+use crate::components::error::Error as ComponentError;
 use crate::{Result, components::planning::WorldPlanningSession};
 
 pub(crate) struct Recognizing<'a> {
@@ -41,7 +41,7 @@ impl Recognizing<'_> {
 }
 pub(crate) struct CharacterizationTemplate {
     task: PlanningRequest,
-    offered: Vec<crate::domain::characterization::Candidate>,
+    offered: Vec<crate::components::planning::characterization::Candidate>,
     snapshot: WorldPlanningSession,
 }
 pub(crate) struct DrawCharacterizations {
@@ -65,7 +65,7 @@ impl DrawVerdicts {
             .iter()
             .any(|id| !task.ids.contains(id) || !seen.insert(id))
         {
-            return Err(DomainError::InvalidModelOutput(
+            return Err(ComponentError::InvalidModelOutput(
                 "characterization verdicts must be unique IDs from the drawn candidate pool".into(),
             )
             .into());
@@ -82,7 +82,7 @@ impl CharacterizationTemplate {
     pub(crate) fn new(
         task: PlanningRequest,
         snapshot: WorldPlanningSession,
-        offered: Vec<crate::domain::characterization::Candidate>,
+        offered: Vec<crate::components::planning::characterization::Candidate>,
     ) -> Self {
         Self {
             task,

@@ -3,15 +3,13 @@ use super::{
     EventsResult, InteractionResult, MetricsResult, PersonaResult, PlanningRequest, PlanningTask,
     Result, StructuredRequest, WorldPlanningSession, invalid,
 };
-use crate::domain::{
-    characterization::Candidate,
-    drama::{
-        brief::{DirectionBrief, FacetBrief},
-        events::{ActualEvent, EventStatus},
-        projection::CreativeView,
-    },
-    turns::TranscriptTurn,
-};
+use crate::components::context::TranscriptTurn;
+use crate::components::planning::characterization::Candidate;
+use crate::components::planning::drama::brief::DirectionBrief;
+use crate::components::planning::drama::brief::FacetBrief;
+use crate::components::planning::drama::events::ActualEvent;
+use crate::components::planning::drama::events::EventStatus;
+use crate::components::planning::drama::projection::CreativeView;
 use crate::inference::types::CallOptions;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -60,7 +58,7 @@ struct BackgroundInput<'a> {
     #[serde(flatten)]
     common: CommonInput<'a, BackgroundDrama<'a>>,
     previously_settled_at: &'a Option<String>,
-    background: &'a crate::domain::background::BackgroundState,
+    background: &'a crate::components::planning::background::BackgroundState,
     contract: &'static str,
 }
 #[derive(Serialize)]
@@ -82,7 +80,7 @@ struct RecognitionState<'a, C> {
 #[derive(Serialize)]
 struct EventCreative<'a> {
     events: Vec<&'a ActualEvent>,
-    hooks: Vec<crate::domain::proposal_feedback::HookView<'a>>,
+    hooks: Vec<crate::components::planning::proposals::HookView<'a>>,
 }
 #[derive(Serialize)]
 struct InteractionState<'a> {
@@ -223,7 +221,7 @@ impl WorldPlanningSession {
         &self,
         instructions: &crate::components::planning::config::PlanningInstructions,
     ) -> Result<StructuredRequest> {
-        let state = self.state.drama.as_ref().filter(|_| self.config.enabled);
+        let state = self.state.drama.as_ref().filter(|_| self.config.is_some());
         let drama = BackgroundDrama {
             state: BackgroundState {
                 protected_actors: state.map(|s| &s.protected_actors),
@@ -250,7 +248,7 @@ impl WorldPlanningSession {
             background: &self.state.background,
             contract: "Independent components run concurrently: background authors offscreen changes/jump endpoint, never a foreground ledger. Drama recognizes committed narrative and local creative lifecycle. No checkpoints, intermediate jump simulation or activity draws. Committed facts constrain invention but are not its only source.",
         };
-        Self::request_for::<_, crate::domain::background::BackgroundUpdate>(
+        Self::request_for::<_, crate::components::planning::background::BackgroundUpdate>(
             PlanningTask::Background,
             instructions
                 .get(&PlanningTask::Background)
@@ -259,21 +257,25 @@ impl WorldPlanningSession {
         )
     }
     pub fn coupling_request(&self) -> Result<Option<StructuredRequest>> {
-        let gate = &self.config.intervention.activity_coupling;
-        if !self.config.enabled || !gate.enabled {
+        let Some(config) = &self.config else {
+            return Ok(None);
+        };
+        let gate = &config.intervention.activity_coupling;
+        if !gate.enabled {
             return Ok(None);
         }
-        let mut request = Self::request_for::<_, crate::domain::drama::ActivityCoupling>(
-            PlanningTask::Coupling,
-            &gate.instructions,
-            &CouplingInput {
-                scene: &self.context.scene_context,
-                player_character: &self.context.session.player_character,
-                current_input: &self.input,
-                committed_turns: self
-                    .metric_window(self.config.input_windows[&PlanningTask::Coupling]),
-            },
-        )?;
+        let mut request =
+            Self::request_for::<_, crate::components::planning::drama::ActivityCoupling>(
+                PlanningTask::Coupling,
+                &gate.instructions,
+                &CouplingInput {
+                    scene: &self.context.scene_context,
+                    player_character: &self.context.session.player_character,
+                    current_input: &self.input,
+                    committed_turns: self
+                        .metric_window(self.planning.input_windows[&PlanningTask::Coupling]),
+                },
+            )?;
         request.options.thinking_enabled = Some(true);
         Ok(Some(request))
     }
@@ -287,8 +289,7 @@ impl WorldPlanningSession {
         let include_input = !matches!(
             task,
             PlanningTask::Persona | PlanningTask::Metrics | PlanningTask::Characterizations
-        ) || (!self.config.characterizations.enabled
-            && self.context.transcript.is_empty());
+        );
         let input = RecognitionInput {
             common: self.common(task.label(), drama, &turns, include_input),
             foreground: &self.state.background.foreground,
@@ -316,7 +317,7 @@ impl WorldPlanningSession {
         self.recognition_request::<_, super::super::tasks::CharacterizationsResult>(
             PlanningTask::Characterizations,
             CharacterizationInput {
-                enabled: self.config.enabled,
+                enabled: self.config.is_some(),
                 metric_window: self
                     .recent_turns(PlanningTask::Characterizations)
                     .into_iter()
@@ -342,7 +343,7 @@ impl WorldPlanningSession {
     }
     fn persona_request(
         &self,
-        state: &crate::domain::drama::DramaState,
+        state: &crate::components::planning::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
         let mut turns: BTreeSet<_> = self
@@ -363,7 +364,12 @@ impl WorldPlanningSession {
                 enabled: true,
                 metric_window: turn_refs(self.recent_turns(PlanningTask::Persona)),
                 appearance_turns: turn_refs(appearances),
-                catalog: self.config.facets.iter().map(FacetBrief::from).collect(),
+                catalog: self
+                    .drama_config()?
+                    .facets
+                    .iter()
+                    .map(FacetBrief::from)
+                    .collect(),
             },
             turns,
             rules,
@@ -371,7 +377,7 @@ impl WorldPlanningSession {
     }
     fn interaction_request(
         &self,
-        state: &crate::domain::drama::DramaState,
+        state: &crate::components::planning::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
         let topology: Vec<_> = self
@@ -424,7 +430,7 @@ impl WorldPlanningSession {
     }
     fn event_request(
         &self,
-        state: &crate::domain::drama::DramaState,
+        state: &crate::components::planning::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
         let event_start = match &self.state.observed_through_turn_id {
@@ -471,7 +477,7 @@ impl WorldPlanningSession {
             .into_iter()
             .collect();
         let window: Vec<_> = self
-            .metric_window(self.config.intervention.window)
+            .metric_window(self.drama_config()?.intervention.window)
             .into_iter()
             .map(|t| t.turn)
             .collect();
@@ -492,7 +498,7 @@ impl WorldPlanningSession {
         &self,
         instructions: &crate::components::planning::config::PlanningInstructions,
     ) -> Result<Vec<PlanningRequest>> {
-        if !self.config.enabled {
+        if self.config.is_none() {
             return Ok(Vec::new());
         }
         let state = self
@@ -514,12 +520,12 @@ impl WorldPlanningSession {
             .context
             .transcript
             .len()
-            .min(self.config.intervention.window)
-            >= self.config.intervention.minimum_samples
+            .min(self.drama_config()?.intervention.window)
+            >= self.drama_config()?.intervention.minimum_samples
         {
             requests.push(self.metric_request(rules(PlanningTask::Metrics)?)?);
         }
-        if self.config.characterizations.enabled {
+        if self.drama_config()?.characterizations.enabled {
             requests.push(self.characterization_request(
                 rules(PlanningTask::Characterizations)?,
                 &self.characterization_candidates(),

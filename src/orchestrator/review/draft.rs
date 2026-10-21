@@ -3,12 +3,11 @@ use super::{
     AttemptTrace, CorrectorClient, ModelMetrics, Result, ReviewFeedback, ReviewPipeline,
     ReviewTurn, WriterClient, WriterOutput, log_writer_completion,
 };
+use crate::components::balance::History;
+use crate::components::writing::TurnDraft;
+use crate::components::writing::WritingSession;
 use crate::config::Error as ConfigError;
-use crate::{
-    components::review::{balance::History, writing::WritingSession},
-    domain::narrative::TurnDraft,
-    inference::types::ModelContent,
-};
+use crate::inference::types::ModelContent;
 pub(super) struct Drafted {
     pub(super) output: WriterOutput<TurnDraft>,
     pub(super) response: ModelContent,
@@ -19,13 +18,15 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
     pub(super) async fn generate_draft(
         &self,
         scope: &ReviewTurn<'_>,
-        feedback: &ReviewFeedback<'_>,
+        feedback: &ReviewFeedback,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Drafted> {
         let writing = self.writing();
         let balance_component = self.balance();
         let balance_component = balance_component.as_ref();
-        let mut session = writing.prepare(scope, feedback).await?;
+        let mut session = writing
+            .prepare(&scope.writing(&feedback.writer_world_input))
+            .await?;
         if let Some(draws) = &session.expression_draws {
             trace
                 .record_stage(
@@ -37,10 +38,9 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 )
                 .await?;
         }
-        let recognizer = scope.recognizer(
-            self.review.balance.history_window,
-            &self.review.balance.instructions,
-        );
+        let turn = scope.turn();
+        let recognizer =
+            crate::components::balance::BalanceRecognitionContext::new(&turn, &self.review.balance);
         let balance = self.review.balance.policy.as_ref();
         let mut balance_history = match balance {
             Some(config) => Some(
@@ -63,7 +63,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 _ => Ok(None),
             }
         };
-        let (output, backfill) = futures::join!(writing.draft(scope, &session), backfill);
+        let (output, backfill) = futures::join!(writing.draft(&turn, &session), backfill);
         if let Ok(output) = &output {
             trace
                 .record_model_stage(
@@ -92,7 +92,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 )
                 .await?;
         }
-        let written = writing.accept_draft(scope, &mut session, output?)?;
+        let written = writing.accept_draft(&turn, &mut session, output?)?;
         if let (Some(config), Some(history), Some(recognized)) =
             (balance, balance_history.as_mut(), backfill?)
         {

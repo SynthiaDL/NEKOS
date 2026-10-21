@@ -1,19 +1,19 @@
 mod common;
-use nekos::{
-    components::planning::WorldPlanningSession,
-    contracts::persistence::Session,
-    domain::{
-        characterization::{Chosen, Config},
-        drama::{
-            Direction, DirectionCore, DramaState, Selection, Status,
-            realization::{Realization, Scale},
-        },
-        turns::CommittedContext,
-        world::WorldState,
-    },
-};
+use nekos::components::context::CommittedContext;
+use nekos::components::planning::WorldPlanningSession;
+use nekos::components::planning::characterization::Chosen;
+use nekos::components::planning::characterization::Config;
+use nekos::components::planning::drama::Direction;
+use nekos::components::planning::drama::DirectionCore;
+use nekos::components::planning::drama::DramaState;
+use nekos::components::planning::drama::Selection;
+use nekos::components::planning::drama::Status;
+use nekos::components::planning::drama::realization::Realization;
+use nekos::components::planning::drama::realization::Scale;
+use nekos::components::planning::world::WorldState;
+use nekos::contracts::persistence::Session;
 use serde_json::{Value, json};
-fn config() -> nekos::domain::drama::DramaConfig {
+fn config() -> nekos::components::planning::drama::DramaConfig {
     crate::common::load_config(std::path::Path::new("runtime.toml"))
         .unwrap()
         .drama_designer
@@ -34,10 +34,13 @@ fn selection(actor: &str, facet: &str, partner: Option<&str>, scale: Scale) -> S
         realization: Realization {
             scale,
             relationship: partner.map_or(
-                nekos::domain::drama::realization::Relationship::Solo,
-                |name| nekos::domain::drama::realization::Relationship::Required {
-                    relation: nekos::domain::drama::realization::Relation::Interaction,
-                    counterpart: nekos::domain::drama::realization::Counterpart::Npc(name.into()),
+                nekos::components::planning::drama::realization::Relationship::Solo,
+                |name| nekos::components::planning::drama::realization::Relationship::Required {
+                    relation:
+                        nekos::components::planning::drama::realization::Relation::Interaction,
+                    counterpart: nekos::components::planning::drama::realization::Counterpart::Npc(
+                        name.into(),
+                    ),
                 },
             ),
         },
@@ -49,7 +52,7 @@ fn planner(enabled: bool) -> WorldPlanningSession {
 }
 fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
     let mut cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    let mut drama: nekos::domain::drama::DramaConfig =
+    let mut drama: nekos::components::planning::drama::DramaConfig =
         cfg.drama_designer.take().unwrap().into_data().into();
     drama.characterizations.enabled = enabled;
     let mut state = WorldState::default();
@@ -60,7 +63,8 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
     });
     WorldPlanningSession::new(
         state,
-        (drama).check(&(cfg.planner.unwrap().characters)).unwrap(),
+        cfg.planner.clone().unwrap(),
+        Some((drama).check(&(cfg.planner.unwrap().characters)).unwrap()),
         CommittedContext {
             session: Session {
                 id: "test".into(),
@@ -74,7 +78,7 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
             scene_context: "两人在客厅，桌上有点心。".into(),
             character_canon: String::new(),
             transcript: (1..=turns)
-                .map(|n| nekos::domain::turns::TranscriptTurn {
+                .map(|n| nekos::components::context::TranscriptTurn {
                     turn: nekos::contracts::persistence::ArchivedTurn {
                         id: format!("turn-{n}"),
                         session_id: "test".into(),
@@ -109,7 +113,7 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
     let before = ss[0].clone();
     let eligible: Vec<_> = ["红豆", "椰子"]
         .into_iter()
-        .map(|a| nekos::domain::drama::Eligibility {
+        .map(|a| nekos::components::planning::drama::Eligibility {
             actor: a.into(),
             available: true,
             exclusions: vec![],
@@ -117,7 +121,7 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
             present: false,
         })
         .collect();
-    let stream = nekos::domain::drama::realization::sample(
+    let stream = nekos::components::planning::drama::realization::sample(
         &before.facet,
         &before.actor,
         &eligible,
@@ -130,7 +134,7 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
     assert_eq!(ss[0].facet, before.facet);
     assert_eq!(ss[0].realization, before.realization);
     assert_eq!(
-        nekos::domain::drama::realization::sample(
+        nekos::components::planning::drama::realization::sample(
             &before.facet,
             &before.actor,
             &eligible,
@@ -142,13 +146,17 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
     let one = ss[0].characterization.clone();
     cs.assign(&mut ss, &verdicts, "same");
     assert_eq!(ss[0].characterization, one);
-    ss[0].realization.relationship = nekos::domain::drama::realization::Relationship::Required {
-        relation: nekos::domain::drama::realization::Relation::Interaction,
-        counterpart: nekos::domain::drama::realization::Counterpart::Npc("枫".into()),
-    };
+    ss[0].realization.relationship =
+        nekos::components::planning::drama::realization::Relationship::Required {
+            relation: nekos::components::planning::drama::realization::Relation::Interaction,
+            counterpart: nekos::components::planning::drama::realization::Counterpart::Npc(
+                "枫".into(),
+            ),
+        };
     cs.assign(&mut ss, &verdicts, "same");
     assert!(ss[0].characterization.is_none());
-    ss[0].realization.relationship = nekos::domain::drama::realization::Relationship::Solo;
+    ss[0].realization.relationship =
+        nekos::components::planning::drama::realization::Relationship::Solo;
     cs.assign(&mut ss, &verdicts, "same");
     assert!(ss[0].characterization.is_none());
 }
@@ -211,7 +219,7 @@ fn characterization_task_alone_receives_candidates_and_validates_complete_verdic
                 && c.get("research").is_none()
                 && c.get("sources").is_none()));
             let fields = json!({"characterizations":[]});
-            let bg = nekos::domain::background::BackgroundUpdate {
+            let bg = nekos::components::planning::background::BackgroundUpdate {
                 target_time: "2026-01-01T00:00:00Z".into(),
                 foreground: vec!["红豆".into(), "椰子".into()],
                 updates: input["characters"]
@@ -221,7 +229,7 @@ fn characterization_task_alone_receives_candidates_and_validates_complete_verdic
                     .filter_map(|a| {
                         let a = a.as_str().unwrap();
                         (!["红豆", "椰子"].contains(&a)).then(|| {
-                            nekos::domain::background::BackgroundAction {
+                            nekos::components::planning::background::BackgroundAction {
                                 actor: a.into(),
                                 location: "后台".into(),
                                 action: "休息".into(),
@@ -324,7 +332,8 @@ fn old_selection_and_mixed_direction_lifetime() {
 fn default_catalog_validates_and_rejects_unknown_facet_or_duplicate_id() {
     let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let chars = cfg.planner.unwrap().characters;
-    let mut c: nekos::domain::drama::DramaConfig = cfg.drama_designer.unwrap().into_data().into();
+    let mut c: nekos::components::planning::drama::DramaConfig =
+        cfg.drama_designer.unwrap().into_data().into();
     assert!(c.clone().check(&chars).is_ok());
     c.characterizations.candidates[0].facet_id = "missing".into();
     assert!(c.clone().check(&chars).is_err());
@@ -345,11 +354,13 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
         f.profiles.retain(|p| {
             p.scale == Scale::SingleBeat
                 && p.required
-                && p.relation == nekos::domain::drama::realization::Relation::Interaction
+                && p.relation
+                    == nekos::components::planning::drama::realization::Relation::Interaction
         });
         // This fixture exercises sister-specific characterization attachment.
         for p in &mut f.profiles {
-            p.target = nekos::domain::drama::realization::Target::Specific("椰子".into());
+            p.target =
+                nekos::components::planning::drama::realization::Target::Specific("椰子".into());
         }
     }
     cfg.characterizations
@@ -358,13 +369,13 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     cfg.probability_divisor = 0.00001;
     cfg.cast_size_weights = [1, 0, 0];
     let chars = vec!["红豆".into(), "椰子".into()];
-    let assessment:nekos::domain::drama::InterventionAssessment=serde_json::from_value(json!({"metrics":null,"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"topology_turns":[],"required_actors":[],"characterizations":cfg.characterizations.candidates.iter().map(|c|c.id.clone()).collect::<Vec<_>>()})).unwrap();
+    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"metrics":null,"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"topology_turns":[],"required_actors":[],"characterizations":cfg.characterizations.candidates.iter().map(|c|c.id.clone()).collect::<Vec<_>>()})).unwrap();
     let mut ordinary = DramaState::default();
     {
-        nekos::domain::drama::validate::Assessment::new(&assessment)
+        nekos::components::planning::drama::validate::Assessment::new(&assessment)
             .check(
                 &ordinary,
-                nekos::domain::drama::DramaAdvanceContext {
+                nekos::components::planning::drama::DramaAdvanceContext {
                     config: &(cfg).clone().check(&chars).unwrap(),
                     player: "嘉祥",
                     seed: "ordinary",
@@ -374,7 +385,7 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
                     window_turns: &[],
                 },
             )
-            .and_then(nekos::domain::drama::validate::Assessment::advance)
+            .and_then(nekos::components::planning::drama::validate::Assessment::advance)
             .map(|next| ordinary = next)
     }
     .unwrap();
@@ -394,10 +405,10 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     off.characterizations.enabled = false;
     let mut ordinary_off = DramaState::default();
     {
-        nekos::domain::drama::validate::Assessment::new(&assessment)
+        nekos::components::planning::drama::validate::Assessment::new(&assessment)
             .check(
                 &ordinary_off,
-                nekos::domain::drama::DramaAdvanceContext {
+                nekos::components::planning::drama::DramaAdvanceContext {
                     config: &(off).clone().check(&chars).unwrap(),
                     player: "嘉祥",
                     seed: "ordinary",
@@ -407,7 +418,7 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
                     window_turns: &[],
                 },
             )
-            .and_then(nekos::domain::drama::validate::Assessment::advance)
+            .and_then(nekos::components::planning::drama::validate::Assessment::advance)
             .map(|next| ordinary_off = next)
     }
     .unwrap();
@@ -419,12 +430,12 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
         let mut state = DramaState::default();
         state.topology.turns = vec![1, 2]
             .into_iter()
-            .map(|turn| nekos::domain::drama::topology::Turn {
+            .map(|turn| nekos::components::planning::drama::topology::Turn {
                 turn,
                 scenes: vec![],
-                structures: vec![nekos::domain::drama::topology::Structure {
+                structures: vec![nekos::components::planning::drama::topology::Structure {
                     interaction:
-                        nekos::domain::drama::topology::StructureKind::IndependentEnvironment,
+                        nekos::components::planning::drama::topology::StructureKind::IndependentEnvironment,
                     participants: vec!["红豆".into()],
                     initiators: vec!["红豆".into()],
                     matter: "红豆独自评论点心".into(),
@@ -433,10 +444,10 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
             .collect();
         state.topology.recognized_through_turn = 2;
         {
-            nekos::domain::drama::validate::Assessment::new(&assessment)
+            nekos::components::planning::drama::validate::Assessment::new(&assessment)
                 .check(
                     &state,
-                    nekos::domain::drama::DramaAdvanceContext {
+                    nekos::components::planning::drama::DramaAdvanceContext {
                         config: &(cfg).clone().check(&chars).unwrap(),
                         player: "嘉祥",
                         seed: &n.to_string(),
@@ -446,7 +457,7 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
                         window_turns: &[],
                     },
                 )
-                .and_then(nekos::domain::drama::validate::Assessment::advance)
+                .and_then(nekos::components::planning::drama::validate::Assessment::advance)
                 .map(|next| state = next)
         }
         .unwrap();
@@ -479,7 +490,8 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
     let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     p = WorldPlanningSession::new(
         world,
-        cfg.drama_designer.clone().unwrap(),
+        cfg.planner.clone().unwrap(),
+        cfg.drama_designer.clone(),
         p.context().clone(),
         String::new(),
         "seed".into(),
@@ -512,5 +524,33 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
                 "string"
             );
         }
+    }
+}
+
+#[test]
+fn characterization_toggle_preserves_other_recognition_inputs_at_first_and_later_turns() {
+    use nekos::components::planning::PlanningTask;
+    let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    for turns in [0, 4] {
+        let inputs = |enabled| {
+            planner_with_turns(enabled, turns)
+                .recognition_tasks(&cfg.planner.as_ref().unwrap().instructions)
+                .unwrap()
+                .into_iter()
+                .filter(|task| task.task != PlanningTask::Characterizations)
+                .map(|task| {
+                    let input: Value = serde_json::from_str(&task.request.input.text()).unwrap();
+                    if matches!(task.task, PlanningTask::Persona | PlanningTask::Metrics) {
+                        assert!(input.get("current_input").is_none());
+                    }
+                    (task.task, input)
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let enabled = inputs(true);
+        let disabled = inputs(false);
+        assert_eq!(enabled, disabled);
+        assert!(enabled.contains_key(&PlanningTask::Persona));
+        assert_eq!(enabled.contains_key(&PlanningTask::Metrics), turns > 0);
     }
 }

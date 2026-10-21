@@ -1,8 +1,7 @@
 //! Candidate acceptance rules used by creative planning and isolated replay.
-use crate::{
-    Result,
-    domain::{Error as DomainError, drama::events::Openings},
-};
+use crate::Result;
+use crate::components::error::Error as ComponentError;
+use crate::components::planning::drama::events::Openings;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
@@ -23,7 +22,7 @@ pub fn valid_opening_indices(
     expected_candidate_count: usize,
 ) -> Result<Vec<usize>> {
     if !result.candidates.is_empty() && result.candidates.len() != expected_candidate_count {
-        return Err(DomainError::InvalidModelOutput(
+        return Err(ComponentError::InvalidModelOutput(
             "return configured candidate count or an empty list".into(),
         )
         .into());

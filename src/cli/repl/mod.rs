@@ -1,9 +1,8 @@
 //! Wire input, command execution and presentation together.
-use nekos::{
-    Result,
-    components::review::client::{CorrectorClient, WriterClient},
-    orchestrator::Orchestrator,
-};
+use nekos::Result;
+use nekos::components::review::client::CorrectorClient;
+use nekos::components::writing::client::WriterClient;
+use nekos::orchestrator::Orchestrator;
 mod command;
 mod drama_debug;
 mod execute;

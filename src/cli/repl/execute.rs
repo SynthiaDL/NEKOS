@@ -5,14 +5,14 @@ use super::{
     result::{Event, Execution, Failure},
 };
 use anyhow::Context as _;
-use nekos::{
-    Result,
-    components::review::client::{CorrectorClient, WriterClient},
-    domain::{scene::SceneFile, turns::CommittedContext},
-    orchestrator::Orchestrator,
-    repository::Error as RepositoryError,
-    storage::Error as StorageError,
-};
+use nekos::Result;
+use nekos::components::context::CommittedContext;
+use nekos::components::review::client::CorrectorClient;
+use nekos::components::scenes::SceneFile;
+use nekos::components::writing::client::WriterClient;
+use nekos::orchestrator::Orchestrator;
+use nekos::repository::Error as RepositoryError;
+use nekos::storage::Error as StorageError;
 use std::path::Path;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -319,7 +319,9 @@ impl<'a, W: WriterClient, C: CorrectorClient> Executor<'a, W, C> {
         } else {
             let time = OffsetDateTime::now_utc()
                 .format(&Rfc3339)
-                .map_err(|error| nekos::domain::Error::InvalidWorldTime(error.to_string()))?;
+                .map_err(|error| {
+                    nekos::components::error::Error::InvalidWorldTime(error.to_string())
+                })?;
             let session = self
                 .runtime
                 .repository()

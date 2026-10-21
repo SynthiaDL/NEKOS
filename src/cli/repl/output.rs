@@ -1,14 +1,13 @@
 //! Terminal and export formatting; consumes results without accessing the runtime.
 use super::result::{Event, Execution, Failure};
-use nekos::{
-    Result,
-    components::review::types::{AuditResult, VerificationResult},
-    contracts::{
-        Usage,
-        persistence::{GenerationAttempt, GenerationStage},
-    },
-    domain::{narrative::TurnDraft, turns::TranscriptTurn},
-};
+use nekos::Result;
+use nekos::components::context::TranscriptTurn;
+use nekos::components::review::types::AuditResult;
+use nekos::components::review::types::VerificationResult;
+use nekos::components::writing::TurnDraft;
+use nekos::contracts::Usage;
+use nekos::contracts::persistence::GenerationAttempt;
+use nekos::contracts::persistence::GenerationStage;
 use std::{collections::HashSet, io::Write};
 
 pub(super) fn banner(out: &mut impl Write, current: Option<&str>) -> Result<()> {
@@ -300,7 +299,7 @@ pub(super) fn export_markdown(session_id: &str, transcript: &[TranscriptTurn]) -
 fn render_scenes(
     out: &mut impl Write,
     imported: &[nekos::contracts::persistence::Scene],
-    files: &[(std::path::PathBuf, nekos::domain::scene::SceneFile)],
+    files: &[(std::path::PathBuf, nekos::components::scenes::SceneFile)],
 ) -> Result<()> {
     let ids: HashSet<_> = imported.iter().map(|s| s.id.as_str()).collect();
     writeln!(out, "Imported scenes:")?;
@@ -354,7 +353,7 @@ fn render_sessions(
 }
 fn render_state(
     out: &mut impl Write,
-    context: &nekos::domain::turns::CommittedContext,
+    context: &nekos::components::context::CommittedContext,
 ) -> Result<()> {
     writeln!(
         out,
@@ -433,7 +432,7 @@ fn render_history(out: &mut impl Write, entries: &[TranscriptTurn]) -> Result<()
     Ok(())
 }
 
-fn render_turn(out: &mut impl Write, turn: &nekos::domain::turns::CompletedTurn) -> Result<()> {
+fn render_turn(out: &mut impl Write, turn: &nekos::components::turns::CompletedTurn) -> Result<()> {
     writeln!(out, "\n{}", turn.narrative)?;
     for (index, option) in turn.options.iter().enumerate() {
         writeln!(out, "{}. {}", index + 1, option.label)?;

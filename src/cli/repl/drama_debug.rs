@@ -1,11 +1,9 @@
 //! Read-only views of the committed drama state.
-use nekos::{
-    Result,
-    domain::drama::{
-        Direction, DramaState,
-        events::{Hook, HookStatus},
-    },
-};
+use nekos::Result;
+use nekos::components::planning::drama::Direction;
+use nekos::components::planning::drama::DramaState;
+use nekos::components::planning::drama::events::Hook;
+use nekos::components::planning::drama::events::HookStatus;
 use serde_json::{Value, json};
 use strum::VariantArray;
 
@@ -505,10 +503,10 @@ fn detail(s: &DramaState, id: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nekos::domain::drama::{
-        ExitKind, RetiredDirection,
-        events::{ActualEvent, EventStatus},
-    };
+    use nekos::components::planning::drama::ExitKind;
+    use nekos::components::planning::drama::RetiredDirection;
+    use nekos::components::planning::drama::events::ActualEvent;
+    use nekos::components::planning::drama::events::EventStatus;
 
     fn fixture() -> DramaState {
         let direction: Direction = serde_json::from_value(json!({

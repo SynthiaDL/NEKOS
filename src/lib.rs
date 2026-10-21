@@ -2,7 +2,6 @@
 pub mod components;
 pub mod config;
 pub mod contracts;
-pub mod domain;
 pub mod error;
 pub mod inference;
 pub mod orchestrator;

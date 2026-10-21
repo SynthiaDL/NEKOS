@@ -12,7 +12,7 @@ NEKOS_CONFIG=runtime.toml cargo run
 
 CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等角色参数。旧配置字段和旧参数明确报错，没有兼容别名。程序不自动读取 `.env`，也不再使用旧的 `NEKOS_WRITER_*` 等角色环境变量。需要本地凭据文件时，由启动脚本显式导出；可参照 [.env.example](../.env.example)。
 
-`runtime.toml` 为 v4，planning 和 writing 为 v1，review 为 v2；世界存档仍为 v16。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
+`runtime.toml` 为 v4，planning 为 v2，writing 为 v1，review 为 v2；世界存档仍为 v16。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
 
 [RuntimeConfigFile](../src/config/load.rs) 将文件解析与凭据解析分开。凭据通过各 HTTP 后端的 `api_key_env` 明确引用环境变量，真实值不写入 Git，也不进入 Debug 或错误诊断。未启用功能不要求其 HTTP 凭据。配置来源只用于错误诊断：加载失败的错误链携带已知配置文件路径、字段或功能绑定；凭据缺失时报告 `api_key_env` 实际指定的变量名；直接解析内存字符串只报告字段/位置，不虚构文件路径。底层 I/O、TOML 和 inference 错误保留在错误链中。配置不进行隐式覆盖或继承。
 
@@ -40,15 +40,17 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 进程日志独立使用 `[logging]` 的 `filter`。文件态 `LoggingConfigFile` 保留字符串，`resolve` 将其解析一次后存入运行态 `LoggingConfig.filter`（`EnvFilter`）；CLI 和工具入口直接使用已解析的过滤器初始化日志设施。无效过滤表达式在配置加载时定位到 `logging.filter`。
 
-旧版本及旧配置结构不再接受。迁移至 runtime v4 时：删除 `prompt_config`，完整声明 `planning_config`、`writing_config`、`review_config`；把原 `[workflow]` 移入 runtime；原 `[planner]` 和 `[drama_designer]` 移入 planning v1，原 `[writer]` 和 `[revision]` 移入 writing v1，原 `[corrector]` 的内容移入 review v2 的根表。planning、writing 声明 `version = 1`，review 声明 `version = 2`；审校列表及 `[revision_continuity]` 中的 `name` 改为 `id`，保留原文本值。已经使用 review v1 的配置也按此方式升级；旧版本及 `name` 字段明确拒绝，不提供别名。保持各项参数和指令列表原值；若文件目录改变，显式调整相对资源路径。原 `prompts.toml` 已移除，不保留旧入口或兼容解析。模型绑定和后端表的形状不变。
+旧版本及旧配置结构不再接受。迁移至 runtime v4 时：删除 `prompt_config`，完整声明 `planning_config`、`writing_config`、`review_config`；把原 `[workflow]` 移入 runtime；原 `[planner]` 和 `[drama_designer]` 移入 planning，原 `[writer]` 和 `[revision]` 移入 writing v1，原 `[corrector]` 的内容移入 review v2 的根表。review 的审校列表及 `[revision_continuity]` 中的 `name` 改为 `id`，保留原文本值；review v1 及 `name` 字段明确拒绝，不提供别名。
+
+迁移 planning v1 至 v2 时，把 `[drama_designer.input_windows]` 整表移到 `[planner.input_windows]`，并声明 `version = 2`；各功能的窗口值保持原值。Background 的输入范围属于规划配置，可独立于 Drama 运行。writing 继续声明 `version = 1`，review 继续声明 `version = 2`。若文件目录改变，显式调整相对资源路径。原 `prompts.toml` 已移除，不保留旧入口或兼容解析。模型绑定和后端表的形状不变。
 
 ## Prompt 与上下文
 
 每个功能的 `instructions_files` 显式列出其输入来源。共同人物指南可作为共同知识被逐项引用；没有全局指令自动拼接，也不再从合并 prompt 按 Markdown 标题提取任务。提案否决协议分别维护在各项审校、终验和返修后 continuity 自身的指令文件中；运行时不检查文本是否包含某段共享指令，也不自动补入。识别任务的输出和证据范围说明同样位于各自的规划指令文件。规划指令位于 [prompts/planning/](../prompts/planning/)，审校、终验及 Balance 指令位于 [prompts/review/](../prompts/review/)。
 
-各项审校、终验及返修后 continuity 的 `history_window` 独立配置：`"full"` 表示完整已提交历史，正整数表示最近回合窗口。Balance 识别拥有自己的近期窗口；Voice 与 Balance 的频率统计窗口也分别配置。Voice 的模型绑定为 `runtime.toml` 的 `[voice]`，指令和识别问题在 `corrector.voice_recognition` 明确声明；它不再是人物审校的返回字段，也不要求配置某项 character 审校。
+各项审校、终验及返修后 continuity 的 `history_window` 独立配置：`"full"` 表示完整已提交历史，正整数表示最近回合窗口。Balance 识别拥有自己的近期窗口；Voice 与 Balance 的频率统计窗口也分别配置。Voice 的模型绑定为 `runtime.toml` 的 `[voice]`，指令和识别问题在 review 文件的 `[voice_recognition]` 明确声明；它不再是人物审校的返回字段，也不要求配置某项 character 审校。
 
-规划的 `intervention.window` 只定义指标统计所需范围；`input_windows` 分别定义各功能的近期上下文。`0` 明确表示不额外添加近期正文。未处理事件、互动记录和指标证据属于必要输入，不会为了满足近期窗口而被截掉；事件任务的 `event_turns` 始终只标记尚未识别的事实，额外上下文不会扩大处理范围。Actor 抽取历史与 facet 抽取历史分别由 `actor_history_window`、`facet_history_window` 控制。
+规划的 `intervention.window` 只定义指标统计所需范围；`planner.input_windows` 分别定义各规划功能的近期上下文，由 `PlanningConfig` 持有；Drama 的统计窗口与这些模型输入窗口独立。`0` 明确表示不额外添加近期正文。未处理事件、互动记录和指标证据属于必要输入，不会为了满足近期窗口而被截掉；事件任务的 `event_turns` 始终只标记尚未识别的事实，额外上下文不会扩大处理范围。Persona 与 Metrics 的证据始终只来自已提交历史；开关 Characterization 不会加入本轮输入或改变这两项能力的证据范围。Actor 抽取历史与 facet 抽取历史分别由 `actor_history_window`、`facet_history_window` 控制。
 
 Opening、Setups、Payoff、Opening review 和 Opening revision 各有指令、候选数量、近期事件数、历史窗口及期限。Review/revision 处理已经选定的一项 opening，候选数量必须为 1。Opening 的候选数量不再改变 Setups 或 Payoff。Workflow 的 Writer 返修预算由 `workflow.max_revision_rounds` 明确给出，范围为 1..10。
 
@@ -70,14 +72,16 @@ Draft 与 revision 可使用不同模型。跨模型时，仅以可见文本传�
 
 ## 运行态配置与加载边界
 
-运行态类型按职责归属：[`PlanningConfig`](../src/components/planning/config/mod.rs) 属于规划部件；[`WritingConfig`、`ReviewConfig` 及审校、终验、Voice、Balance 和 `HistorySelection`](../src/components/review/config/mod.rs) 属于写作与审校部件；[`WorkflowConfig`](../src/orchestrator/config.rs) 属于编排层。已有 Drama、Balance 和表达目录的领域配置及领域校验继续由 domain 持有。人物占位符替换位于[请求文本渲染工具](../src/components/prompt.rs)。
+运行态类型按职责归属：[`PlanningConfig`](../src/components/planning/config/mod.rs) 属于规划部件；[`WritingConfig`](../src/components/writing/config/mod.rs) 属于写作部件；[`ReviewConfig`、`AuditConfig` 与 `VerificationConfig`](../src/components/review/config/mod.rs) 属于审校部件；[`VoiceConfig`](../src/components/voice/config.rs) 和 [`BalanceConfig`](../src/components/balance/config.rs) 分属 Voice、Balance 部件；[`WorkflowConfig`](../src/orchestrator/config.rs) 属于编排层。`ReviewConfig` 保留本轮审校流程所需的 Voice/Balance 配置集合，但这些类型及其加载边界由各能力自己拥有。领域目录及领域校验由所属组件内部模块持有。
 
-[`StartupData`](../src/config/mod.rs) 直接持有各项配置，与启动及基础设施设置一起进入 `StartupConfig<Unchecked>::check()`，检查单项配置、表达目录与规划人物名册的跨配置约束以及功能客户端绑定。功能启用由规划模块的显式判定函数计算，启动配置仅提供调用入口。Orchestrator 直接接收并持有 workflow、规划、Drama、初稿、返修和审校配置；审校管线只借用其所需配置，审校请求接收 `ReviewConfig`，回合上下文只接收 Balance 历史窗口，不传递全局业务配置包。
+共享的 [`TurnContext` 和 `HistorySelection`](../src/components/context.rs) 只表达已提交上下文、调用身份和明确的历史选择，不保存某项能力的模型设置、输入窗口或抽签策略。各能力选择自身输入；单项 `audit_request` 只接收 `AuditConfig` 和具名 `AuditInput`，`Verification` 只持有 `VerificationConfig`。独立调用审校或写作无需准备 Voice/Balance 配置。
 
-[`config::load`](../src/config/load.rs) 只负责入口选择和启动装配；[`config::files`](../src/config/files.rs) 只提供通用文件读取和 TOML 解码，不声明业务字段、不组合 prompt。规划文件契约与加载位于 [`components::planning::config::file`](../src/components/planning/config/file.rs)；写作文件契约与加载位于 [`components::review::config::writing`](../src/components/review/config/writing.rs)；审校文件契约与加载位于 [`components::review::config::review`](../src/components/review/config/review.rs)。各业务模块声明自己的来源、窗口、开关和参数，并将明确列出的指令来源组合为自身请求的指令。共同指令读取/组合工具位于 `components::prompt`，没有自动追加的全局来源。Balance 和表达目录的解码分别属于 review 的 `config::balance` 和 `config::expression`；domain 接收解码数据并校验领域规则。
+[`StartupData`](../src/config/mod.rs) 直接持有各项配置，与启动及基础设施设置一起进入 `StartupConfig<Unchecked>::check()`，检查单项配置、表达目录与规划人物名册的跨配置约束以及功能客户端绑定。功能启用由规划模块的显式判定函数计算，启动配置仅提供调用入口。Orchestrator 直接接收并持有 workflow、规划、Drama、初稿、返修和审校配置。禁用 Drama 时加载结果为 `None`，不读取 Drama 的目录或指令资源；Background 使用规划自身的窗口和指令运行。
+
+[`config::load`](../src/config/load.rs) 只负责入口选择和启动装配；[`config::files`](../src/config/files.rs) 只提供通用文件读取和 TOML 解码。规划文件契约与加载位于 [`components::planning::config::file`](../src/components/planning/config/file.rs)，写作文件契约与加载位于 [`components::writing::config::file`](../src/components/writing/config/file.rs)，审校文件聚合加载位于 [`components::review::config::review`](../src/components/review/config/review.rs)，Voice 与 Balance 的 prompt 和策略加载分别位于各自的 `config` 模块。Balance 目录解码属于 [`balance::config`](../src/components/balance/config.rs)，表达目录解码属于 [`writing::config::expression`](../src/components/writing/config/expression.rs)。各模块声明自己的来源、窗口、开关和参数；所属组件接收解码数据并校验自己的领域规则。人物占位符替换及显式指令来源组合复用 [`components::prompt`](../src/components/prompt.rs)，没有自动追加的全局来源。
 
 `RuntimeConfigFile::resolve(path, environment)` 读取其明确引用的三份业务文件，调用各所有者的加载入口，再装配启动配置。成功配置只保留启动和执行需要的数据，不为工具保存业务文件来源路径。离线 Persona 和 Drama 的 `--config` 选择 planning 文件，Corrector 对比必须显式提供 `NEKOS_REVIEW_CONFIG` 选择 review 文件，工具自行加载，不从启动配置取回来源，其他生产重放通过 `NEKOS_CONFIG` 选择 runtime。各模块的文件 DTO 只位于加载边界，不作为业务执行时的全局配置包传递。
 
-Drama 配置在规划加载边界与人物名册一起转换为 `DramaConfig<ConfigChecked>`，orchestrator 接收该状态，只确认名册与其 planner 一致，不重新验证单项配置。通用状态转换与不可变性约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
+启用的 Drama 配置在规划加载边界与人物名册一起转换为 `DramaConfig<ConfigChecked>`，orchestrator 接收该状态，只确认名册与其 planner 一致，不重新验证单项配置。通用状态转换与不可变性约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
 
-内部 Rust 名称改变不改变配置文件形状：例如 `suggested_options_enabled` 对应原 `options_enabled`，`cast_size_weights` 对应原 `cast_weights`，`BackendSettings::Openrouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`。配置版本为 runtime v4、planning/writing v1、review v2；完整示例继续是所有值的权威来源。零输出上限解析为 None，在所有 HTTP provider 请求中均不发送上限字段。
+内部 Rust 名称改变不改变配置文件形状：例如 `suggested_options_enabled` 对应原 `options_enabled`，`cast_size_weights` 对应原 `cast_weights`，`BackendSettings::Openrouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`。配置版本为 runtime v4、planning v2、writing v1、review v2；完整示例继续是所有值的权威来源。零输出上限解析为 None，在所有 HTTP provider 请求中均不发送上限字段。

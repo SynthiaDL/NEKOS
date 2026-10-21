@@ -7,21 +7,22 @@
 //! No gameplay database is opened; calls use the experiment's own backend-session database.
 use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::domain::Error as DomainError;
-use nekos::{
-    components::prompt::render_player_character,
-    components::review::{
-        client::WriterClient,
-        inputs::{context_cache_prefix, writer_revision_input},
-    },
-    contracts::persistence::{ArchivedTurn, Session},
-    domain::{
-        background::BackgroundUpdate,
-        turns::{CommittedContext, TranscriptTurn},
-        world::WorldState,
-    },
-    inference::{Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent},
-};
+use nekos::components::context::CommittedContext;
+use nekos::components::context::TranscriptTurn;
+use nekos::components::context::context_cache_prefix;
+use nekos::components::error::Error as ComponentError;
+use nekos::components::planning::background::BackgroundUpdate;
+use nekos::components::planning::world::WorldState;
+use nekos::components::prompt::render_player_character;
+use nekos::components::writing::client::WriterClient;
+use nekos::components::writing::inputs::writer_revision_input;
+use nekos::contracts::persistence::ArchivedTurn;
+use nekos::contracts::persistence::Session;
+use nekos::inference::Authority;
+use nekos::inference::ContextKind;
+use nekos::inference::InputBinding;
+use nekos::inference::LogicalContext;
+use nekos::inference::types::ModelContent;
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Parser)]
@@ -138,7 +139,7 @@ async fn main() -> nekos::Result<()> {
         };
         let instructions =
             render_player_character(&base_instructions, &context.session.player_character);
-        let history = nekos::components::review::requests::committed_writer_history(
+        let history = nekos::components::writing::requests::committed_writer_history(
             &context.transcript,
             responses.clone(),
         );
@@ -161,7 +162,7 @@ async fn main() -> nekos::Result<()> {
             fixture.root_session_id,
             context.session.last_turn_id.as_deref().unwrap_or("initial")
         );
-        let input = nekos::components::review::requests::writer_draft_input(
+        let input = nekos::components::writing::requests::writer_draft_input(
             &context,
             &fixture.current_input,
             &world,
@@ -188,7 +189,7 @@ async fn main() -> nekos::Result<()> {
                 if record["ok"] != true {
                     continue;
                 }
-                let draft: nekos::domain::narrative::TurnDraft =
+                let draft: nekos::components::writing::TurnDraft =
                     serde_json::from_value(record["value"].clone())?;
                 let draft_input =
                     std::fs::read_to_string(dir.join(format!("input-{draft_variant}-{name}.txt")))?;
@@ -196,7 +197,7 @@ async fn main() -> nekos::Result<()> {
                 history.push(ModelContent::user_text(draft_input));
                 let response: ModelContent =
                     serde_json::from_value(record.get("context").cloned().ok_or_else(|| {
-                        DomainError::InvalidModelOutput(
+                        ComponentError::InvalidModelOutput(
                             "revision artifact must contain the original model context".into(),
                         )
                     })?)?;
@@ -224,7 +225,7 @@ async fn main() -> nekos::Result<()> {
                 match std::fs::read_to_string(&per_run) {
                     Ok(extra) => {
                         let run_world = format!("{world}\n\n{}", extra.trim_end());
-                        let run_input = nekos::components::review::requests::writer_draft_input(
+                        let run_input = nekos::components::writing::requests::writer_draft_input(
                             &context,
                             &fixture.current_input,
                             &run_world,
@@ -277,7 +278,7 @@ async fn main() -> nekos::Result<()> {
                     std::time::Duration::from_secs(300),
                     writer.write_context(&instructions,
 &logical,
-nekos::components::review::client::WriterOptions { suggested_options_enabled: options, thinking_enabled: thinking }),
+nekos::components::writing::client::WriterOptions { suggested_options_enabled: options, thinking_enabled: thinking }),
                 )
                 .await;
                 let record = match result {

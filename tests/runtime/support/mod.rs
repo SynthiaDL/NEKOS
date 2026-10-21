@@ -6,5 +6,6 @@ pub(super) use clients::{
     prompts_with_audit_count,
 };
 pub(super) use planning::{
-    CreativeClient, EndpointClient, endpoint_prompts, event_prompts, warmup_drama,
+    CreativeClient, EndpointClient, background_prompts, endpoint_prompts, event_prompts,
+    warmup_drama,
 };

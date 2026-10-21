@@ -32,8 +32,8 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("domain configuration validation failed: {0}")]
-    Domain(#[from] crate::domain::Error),
+    #[error("component configuration validation failed: {0}")]
+    Component(#[from] crate::components::error::Error),
     #[error("model client configuration failed: {0}")]
     Inference(#[from] crate::inference::Error),
 }

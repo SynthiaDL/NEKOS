@@ -1,8 +1,7 @@
-use nekos::{
-    components::planning::WorldPlanningSession,
-    contracts::persistence::Session,
-    domain::{turns::CommittedContext, world::WorldState},
-};
+use nekos::components::context::CommittedContext;
+use nekos::components::planning::WorldPlanningSession;
+use nekos::components::planning::world::WorldState;
+use nekos::contracts::persistence::Session;
 
 pub(super) fn planner() -> WorldPlanningSession {
     planner_with_drama(false)
@@ -14,7 +13,7 @@ pub(super) fn planner_with_drama(enabled: bool) -> WorldPlanningSession {
 
 pub(super) fn planner_with_history(
     enabled: bool,
-    transcript: Vec<nekos::domain::turns::TranscriptTurn>,
+    transcript: Vec<nekos::components::context::TranscriptTurn>,
 ) -> WorldPlanningSession {
     let mut p = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     crate::typestate::edit_drama(&mut p, |d| {
@@ -37,7 +36,8 @@ pub(super) fn planner_with_history(
     };
     WorldPlanningSession::new(
         WorldState::default(),
-        p.drama_designer.unwrap(),
+        p.planner.unwrap(),
+        enabled.then(|| p.drama_designer.unwrap()),
         context,
         String::new(),
         "seed".into(),
@@ -58,7 +58,8 @@ pub(super) fn edit_initial_state(
     });
     *planner = WorldPlanningSession::new(
         state,
-        prompts.drama_designer.unwrap(),
+        prompts.planner.unwrap(),
+        prompts.drama_designer.filter(|d| d.enabled),
         planner.context().clone(),
         String::new(),
         "seed".into(),

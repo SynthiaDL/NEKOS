@@ -23,7 +23,8 @@ async fn seeded_database(path: &Path, legacy: bool) -> String {
         "INSERT INTO activity_initial_states(session_id,state_json) VALUES(?1,?2)",
         params![
             session.id,
-            serde_json::to_string(&nekos::domain::world::WorldState::default()).unwrap()
+            serde_json::to_string(&nekos::components::planning::world::WorldState::default())
+                .unwrap()
         ],
     )
     .unwrap();

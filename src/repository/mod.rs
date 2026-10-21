@@ -3,7 +3,8 @@
 mod balance;
 mod sessions;
 mod turns;
-use crate::{contracts::persistence::Document, domain::world::WorldState};
+use crate::components::planning::world::WorldState;
+use crate::contracts::persistence::Document;
 pub const WORLD: &str = "nekos.world";
 pub const NARRATIVE: &str = "nekos.narrative";
 pub const WRITER_RESPONSE: &str = "nekos.response.writer";

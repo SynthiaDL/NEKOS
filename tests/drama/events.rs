@@ -1,7 +1,9 @@
 use super::support::{citation, event};
-use nekos::domain::drama::events::{
-    ActualEvent, CreativeState, EventStatus, EventUpdate, FactReview,
-};
+use nekos::components::planning::drama::events::ActualEvent;
+use nekos::components::planning::drama::events::CreativeState;
+use nekos::components::planning::drama::events::EventStatus;
+use nekos::components::planning::drama::events::EventUpdate;
+use nekos::components::planning::drama::events::FactReview;
 use strum::VariantArray;
 
 #[test]
@@ -143,11 +145,11 @@ fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
                 2,
             )
             .unwrap();
-        let mut world = nekos::domain::world::WorldState::default();
+        let mut world = nekos::components::planning::world::WorldState::default();
         world.drama.as_mut().unwrap().creative = state;
         let stored = serde_json::to_string(&world).unwrap();
         assert_eq!(
-            nekos::domain::world::WorldState::decode(&stored).unwrap(),
+            nekos::components::planning::world::WorldState::decode(&stored).unwrap(),
             world
         );
     }
@@ -274,21 +276,21 @@ fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
     citation(1).validate(&committed).unwrap();
     assert!(citation(2).validate(&committed).is_err());
     citation(1).validate(&committed).unwrap();
-    let mut topology = nekos::domain::drama::topology::State::default();
+    let mut topology = nekos::components::planning::drama::topology::State::default();
     topology
         .refresh(
-            &[nekos::domain::drama::topology::Turn {
+            &[nekos::components::planning::drama::topology::Turn {
                 turn: 1,
                 scenes: vec![],
-                structures: vec![nekos::domain::drama::topology::Structure {
-                    interaction: nekos::domain::drama::topology::StructureKind::Dyadic {
-                        duration: nekos::domain::drama::topology::ActivityDuration::Estimated(
-                            nekos::domain::drama::topology::Duration {
-                                estimate: nekos::domain::drama::topology::Estimate {
-                                    shortest: nekos::domain::drama::topology::Span::FewMinutes,
-                                    longest: nekos::domain::drama::topology::Span::QuarterHour,
+                structures: vec![nekos::components::planning::drama::topology::Structure {
+                    interaction: nekos::components::planning::drama::topology::StructureKind::Dyadic {
+                        duration: nekos::components::planning::drama::topology::ActivityDuration::Estimated(
+                            nekos::components::planning::drama::topology::Duration {
+                                estimate: nekos::components::planning::drama::topology::Estimate {
+                                    shortest: nekos::components::planning::drama::topology::Span::FewMinutes,
+                                    longest: nekos::components::planning::drama::topology::Span::QuarterHour,
                                 },
-                                basis: nekos::domain::drama::topology::DurationBasis::CommonSense,
+                                basis: nekos::components::planning::drama::topology::DurationBasis::CommonSense,
                             },
                         ),
                         since: None,

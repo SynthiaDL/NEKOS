@@ -14,7 +14,7 @@ pub fn history_context(history: &[ModelContent], input: &str) -> LogicalContext 
 /// Test-only explicit reuse of one double across the exercised functions.
 #[allow(dead_code)]
 pub fn fixture_runtime<
-    W: nekos::components::review::client::WriterClient,
+    W: nekos::components::writing::client::WriterClient,
     C: nekos::components::review::client::CorrectorClient,
 >(
     storage: nekos::storage::Storage,
@@ -126,7 +126,7 @@ pub trait PlanningFixture: Sized {
     }
 }
 impl<
-    W: nekos::components::review::client::WriterClient,
+    W: nekos::components::writing::client::WriterClient,
     C: nekos::components::review::client::CorrectorClient,
 > PlanningFixture for nekos::orchestrator::Orchestrator<W, C>
 {
@@ -144,9 +144,9 @@ impl<
 
 #[allow(dead_code)]
 pub fn fixture_balance_runtime<
-    W: nekos::components::review::client::WriterClient,
+    W: nekos::components::writing::client::WriterClient,
     C: nekos::components::review::client::CorrectorClient
-        + nekos::components::review::client::BalanceClient
+        + nekos::components::balance::client::BalanceClient
         + 'static,
 >(
     storage: nekos::storage::Storage,

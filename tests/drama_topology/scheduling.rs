@@ -1,10 +1,19 @@
 use super::support::{advance, fixture, history, structure};
-use nekos::domain::drama::{
-    ActiveFacet, ActivityCoupling, DramaConfig, DramaState, Impact,
-    events::Citation,
-    realization::{Scale, default_profiles},
-    topology::{ActivityScene, AdjustmentAction, DurationBasis, Key, Kind, RequiredActor, Span},
-};
+use nekos::components::planning::drama::ActiveFacet;
+use nekos::components::planning::drama::ActivityCoupling;
+use nekos::components::planning::drama::DramaConfig;
+use nekos::components::planning::drama::DramaState;
+use nekos::components::planning::drama::Impact;
+use nekos::components::planning::drama::events::Citation;
+use nekos::components::planning::drama::realization::Scale;
+use nekos::components::planning::drama::realization::default_profiles;
+use nekos::components::planning::drama::topology::ActivityScene;
+use nekos::components::planning::drama::topology::AdjustmentAction;
+use nekos::components::planning::drama::topology::DurationBasis;
+use nekos::components::planning::drama::topology::Key;
+use nekos::components::planning::drama::topology::Kind;
+use nekos::components::planning::drama::topology::RequiredActor;
+use nekos::components::planning::drama::topology::Span;
 
 #[test]
 fn forced_schedule_bypasses_persona_readiness_and_cooldown_and_draws_uniformly() {
@@ -148,7 +157,7 @@ fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_con
     assert_eq!(next.cooldown_remaining, 2);
     let mut accepted = retry;
     accepted.accept_opening(
-        Some(nekos::domain::drama::events::Opening {
+        Some(nekos::components::planning::drama::events::Opening {
             beginning: "start".into(),
             new_details: vec![],
             actors: vec!["a".into(), "b".into()],

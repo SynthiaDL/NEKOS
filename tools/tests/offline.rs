@@ -1,5 +1,5 @@
 //! Exercise export and decoding paths with missing provider binaries: these tests cannot call a model.
-use nekos::domain::world::WorldState;
+use nekos::components::planning::world::WorldState;
 use nekos_tools::designer::{DesignerPhase, designer_request, validate_designer_output};
 use serde_json::{Value, json};
 use std::{
@@ -107,7 +107,7 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
 }
 #[test]
 fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
-    let mut config = nekos::domain::drama::events::CreativePlanningConfig::default();
+    let mut config = nekos::components::planning::drama::events::CreativePlanningConfig::default();
     config.opening.candidate_count = 1;
     let request = designer_request(
         &config,
@@ -211,14 +211,12 @@ fn brief_dump_distinguishes_valid_empty_worlds_from_incompatible_snapshots() {
 
 #[test]
 fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
-    use nekos::{
-        contracts::persistence::{ArchivedTurn, Session},
-        domain::{
-            background::BackgroundUpdate,
-            turns::{CommittedContext, TranscriptTurn},
-        },
-        inference::types::ModelContent,
-    };
+    use nekos::components::context::CommittedContext;
+    use nekos::components::context::TranscriptTurn;
+    use nekos::components::planning::background::BackgroundUpdate;
+    use nekos::contracts::persistence::ArchivedTurn;
+    use nekos::contracts::persistence::Session;
+    use nekos::inference::types::ModelContent;
     let dir = tempfile::tempdir().unwrap();
     let context = CommittedContext {
         session: Session {

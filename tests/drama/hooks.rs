@@ -1,11 +1,16 @@
 use super::support::{catalog, citation, eligible, event};
-use nekos::domain::drama::{
-    DramaState, InterventionAssessment,
-    events::{
-        Citation, CreativeState, EventHooks, EventStatus, FactReview, Hook, HookCandidate,
-        HookProposals, HookReview, HookStatus,
-    },
-};
+use nekos::components::planning::drama::DramaState;
+use nekos::components::planning::drama::InterventionAssessment;
+use nekos::components::planning::drama::events::Citation;
+use nekos::components::planning::drama::events::CreativeState;
+use nekos::components::planning::drama::events::EventHooks;
+use nekos::components::planning::drama::events::EventStatus;
+use nekos::components::planning::drama::events::FactReview;
+use nekos::components::planning::drama::events::Hook;
+use nekos::components::planning::drama::events::HookCandidate;
+use nekos::components::planning::drama::events::HookProposals;
+use nekos::components::planning::drama::events::HookReview;
+use nekos::components::planning::drama::events::HookStatus;
 
 fn hook_candidates(existing: Option<Citation>) -> HookProposals {
     HookProposals {
@@ -118,9 +123,9 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     assert_eq!(s.ready_hook().unwrap().id, id);
     let mut recovered = ready;
     recovered.hooks[0].status = HookStatus::Recovered;
-    s.selected_payoff = Some(nekos::domain::drama::events::SelectedPayoff {
+    s.selected_payoff = Some(nekos::components::planning::drama::events::SelectedPayoff {
         hook_id: id,
-        opening: nekos::domain::drama::events::Opening {
+        opening: nekos::components::planning::drama::events::Opening {
             beginning: "payoff".into(),
             new_details: vec![],
             actors: vec!["a".into()],
@@ -188,10 +193,10 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         reason: "conditions met".into(),
     });
     {
-        nekos::domain::drama::validate::Assessment::new(&assessment)
+        nekos::components::planning::drama::validate::Assessment::new(&assessment)
             .check(
                 &state,
-                nekos::domain::drama::DramaAdvanceContext {
+                nekos::components::planning::drama::DramaAdvanceContext {
                     config: &(c).clone().check(&characters).unwrap(),
                     player: "嘉祥",
                     seed: "seed",
@@ -201,7 +206,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
                     window_turns: &[1],
                 },
             )
-            .and_then(nekos::domain::drama::validate::Assessment::advance)
+            .and_then(nekos::components::planning::drama::validate::Assessment::advance)
             .map(|next| state = next)
     }
     .unwrap();
@@ -214,10 +219,10 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     state.cooldown_remaining = 0;
     assessment.block_new_reason = Some("玩家明确拒绝新介入".into());
     {
-        nekos::domain::drama::validate::Assessment::new(&assessment)
+        nekos::components::planning::drama::validate::Assessment::new(&assessment)
             .check(
                 &state,
-                nekos::domain::drama::DramaAdvanceContext {
+                nekos::components::planning::drama::DramaAdvanceContext {
                     config: &(c).clone().check(&characters).unwrap(),
                     player: "嘉祥",
                     seed: "seed",
@@ -227,7 +232,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
                     window_turns: &[1, 2],
                 },
             )
-            .and_then(nekos::domain::drama::validate::Assessment::advance)
+            .and_then(nekos::components::planning::drama::validate::Assessment::advance)
             .map(|next| state = next)
     }
     .unwrap();

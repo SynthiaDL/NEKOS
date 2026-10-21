@@ -14,7 +14,7 @@ struct Args {
     model: Option<String>,
 }
 use futures::{StreamExt, stream};
-use nekos::domain::drama::events::Openings;
+use nekos::components::planning::drama::events::Openings;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 
@@ -144,7 +144,7 @@ async fn main() -> nekos::Result<()> {
 
 fn export_requests(
     cases: &[Case<nekos_tools::designer::PhaseChecked>],
-    config: &nekos::domain::drama::events::CreativePlanningConfig,
+    config: &nekos::components::planning::drama::events::CreativePlanningConfig,
     dir: &std::path::Path,
 ) -> nekos::Result<()> {
     for case in cases {

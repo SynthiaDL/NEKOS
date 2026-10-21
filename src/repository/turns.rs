@@ -1,14 +1,18 @@
-use super::{NARRATIVE, WORLD, WRITER_RESPONSE, world_document};
+use super::{NARRATIVE, WORLD, WRITER_RESPONSE};
+use crate::components::context::CommittedContext;
+use crate::components::context::TranscriptTurn;
+use crate::components::planning::world::WorldState;
+use crate::components::turns::CompletedTurn;
+use crate::components::turns::PendingTurn;
+use crate::components::writing::SuggestedOption;
+use crate::components::writing::TurnDraft;
+use crate::contracts::persistence::ArchivedTurn;
+use crate::contracts::persistence::Boundary;
+use crate::contracts::persistence::CommitBatch;
+use crate::contracts::persistence::Document;
+use crate::contracts::persistence::Session;
+use crate::inference::types::ModelContent;
 use crate::repository::{Error, Result};
-use crate::{
-    contracts::persistence::{ArchivedTurn, Boundary, CommitBatch, Document, Session},
-    domain::{
-        narrative::{SuggestedOption, TurnDraft},
-        turns::{CommittedContext, CompletedTurn, PendingTurn, TranscriptTurn},
-        world::WorldState,
-    },
-    inference::types::ModelContent,
-};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Serialize, Deserialize)]
@@ -22,15 +26,15 @@ impl super::Repository<'_> {
             .storage
             .document_at(&Boundary::from(session), WORLD)
             .await?
-            .ok_or(crate::domain::Error::IncompatibleWorldState)?;
+            .ok_or(crate::components::error::Error::IncompatibleWorldState)?;
         if document.version != 16 {
-            return Err(crate::domain::Error::IncompatibleWorldState.into());
+            return Err(crate::components::error::Error::IncompatibleWorldState.into());
         }
         WorldState::decode(&serde_json::to_string(
             &document
                 .into_data()
                 .payload
-                .ok_or(crate::domain::Error::IncompatibleWorldState)?,
+                .ok_or(crate::components::error::Error::IncompatibleWorldState)?,
         )?)
         .map_err(Into::into)
     }
@@ -43,7 +47,8 @@ impl super::Repository<'_> {
         pending: PendingTurn,
         mut documents: Vec<Document>,
     ) -> Result<CompletedTurn> {
-        documents.push(Document::encode(NARRATIVE, 1, &pending.result)?);
+        let (world_snapshot, end_time, result) = pending.content.into_parts();
+        documents.push(Document::encode(NARRATIVE, 1, &result)?);
         documents.push(Document::encode(
             WRITER_RESPONSE,
             1,
@@ -52,8 +57,8 @@ impl super::Repository<'_> {
                 message: pending.writer_response,
             },
         )?);
-        if let Some(world) = pending.world_snapshot {
-            documents.push(world_document(&world)?);
+        if let Some(world) = world_snapshot {
+            documents.push(world.into_document()?);
         }
         let receipt = self
             .storage
@@ -67,7 +72,7 @@ impl super::Repository<'_> {
                 request_id: pending.request_id,
                 turn_sequence: pending.turn_sequence,
                 user_input: pending.user_input,
-                end_time: pending.end_time,
+                end_time,
                 usage: pending.usage,
                 attempt_id: pending.attempt_id,
                 documents,
