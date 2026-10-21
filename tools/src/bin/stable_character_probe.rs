@@ -3,7 +3,7 @@
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::config::Error as ConfigError;
 use nekos::{
-    components::review::client::CorrectorClient,
+    components::review::{AuditId, client::CorrectorClient},
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
         narrative::TurnDraft,
@@ -28,6 +28,16 @@ struct Fixture {
     state: serde_json::Value,
     draft: TurnDraft,
 }
+
+fn selected_audit_id() -> nekos::Result<AuditId> {
+    std::env::var("PROBE_AUDIT")
+        .map_err(|error| {
+            nekos::Error::new(error).context("PROBE_AUDIT must select the audited function")
+        })?
+        .parse::<AuditId>()
+        .map_err(|error| nekos::Error::new(error).context("PROBE_AUDIT"))
+}
+
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
     let mut args = std::env::args().skip(1);
@@ -40,20 +50,22 @@ async fn main() -> nekos::Result<()> {
     let names: Vec<String> = args.collect();
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = &runtime.prompts;
+    let prompts = &runtime.review;
     let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
     // Select an audit explicitly; instruction and question variants are independent controls.
-    let audit_name =
-        std::env::var("PROBE_AUDIT").expect("PROBE_AUDIT must select the audited function");
+    let audit_id = selected_audit_id()?;
     let audit = prompts
-        .corrector
         .audits
         .iter()
-        .find(|a| a.name == audit_name)
-        .expect("production audit");
+        .find(|a| a.id == audit_id)
+        .ok_or_else(|| {
+            ConfigError::InvalidConfiguration(format!(
+                "PROBE_AUDIT selects unknown audit id {audit_id}"
+            ))
+        })?;
     let base_instructions = variant_instructions(&audit.instructions)?;
     let client_config =
-        runtime.clients().audits.get(&audit_name).ok_or_else(|| {
+        runtime.clients().audits.get(&audit_id).ok_or_else(|| {
             ConfigError::InvalidConfiguration("missing selected audit client".into())
         })?;
     let client = client_config.clone().prepare()?.build_review(&store)?;
@@ -83,7 +95,6 @@ async fn main() -> nekos::Result<()> {
         let state: nekos::domain::world::WorldState =
             nekos::domain::world::WorldState::decode(&fixture.state.to_string())?;
         let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
-        let variant_prompts = prompts.clone();
 
         let mut variant_audit = audit.clone();
         variant_audit.instructions.clone_from(&base_instructions);
@@ -95,7 +106,7 @@ async fn main() -> nekos::Result<()> {
             }
             let attempt = format!("stable-{variant}-{name}-{run}");
             let request = nekos::components::review::requests::audit_request(
-                &variant_prompts,
+                prompts,
                 &variant_audit,
                 nekos::components::review::requests::AuditInput {
                     context: &context,

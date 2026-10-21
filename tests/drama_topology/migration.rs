@@ -21,9 +21,34 @@ fn historical_quote_snapshots_load_but_serialize_as_matter() {
         .structures
         .remove(0);
     assert_eq!(record.matter, "递茶关照");
+    assert_eq!(record.estimate(), None);
+    assert!(matches!(
+        record.interaction,
+        nekos::domain::drama::topology::StructureKind::Dyadic {
+            duration: nekos::domain::drama::topology::ActivityDuration::Unknown,
+            ..
+        }
+    ));
+    // Stored historical unknown timing is readable, but current model recognition
+    // cannot introduce a new dyad without a complete estimate.
+    assert!(
+        nekos::domain::drama::topology::State::default()
+            .refresh(
+                &[nekos::domain::drama::topology::Turn {
+                    turn: 1,
+                    structures: vec![record.clone()],
+                    scenes: vec![]
+                }],
+                &[(1, "committed".into())],
+                &["a".into(), "b".into()]
+            )
+            .is_err()
+    );
     let saved = serde_json::to_value(record).unwrap();
     assert_eq!(saved["matter"], "递茶关照");
     assert!(saved.get("quote").is_none());
+    let reloaded: Structure = serde_json::from_value(saved).unwrap();
+    assert_eq!(reloaded.estimate(), None);
 }
 
 #[test]
@@ -81,7 +106,7 @@ fn single_bucket_snapshots_load_as_ranges() {
         })
     );
     assert_eq!(
-        record.since.as_ref().unwrap().estimate,
+        record.since().unwrap().estimate,
         Some(Estimate {
             shortest: Span::FewMinutes,
             longest: Span::FewMinutes
@@ -91,5 +116,96 @@ fn single_bucket_snapshots_load_as_ranges() {
     assert!(saved.get("duration").is_none());
     assert_eq!(saved["since"]["estimate"]["longest"], "few_minutes");
     let reloaded: Structure = serde_json::from_value(saved).unwrap();
-    assert_eq!(reloaded.since, record.since);
+    assert_eq!(reloaded.since(), record.since());
+}
+
+#[test]
+fn realization_wire_preserves_complete_relations_and_rejects_partial_ones() {
+    use nekos::domain::drama::realization::{Counterpart, Realization, Relationship};
+    for required in [false, true] {
+        for player_dependent in [false, true] {
+            let wire = serde_json::json!({"scale":"multi_beat", "required":required,
+                "relation":"interaction", "counterpart":"player", "player_dependent":player_dependent});
+            let decoded: Realization = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(decoded.required(), required);
+            assert_eq!(decoded.player_dependent(), player_dependent);
+            assert_eq!(serde_json::to_value(decoded).unwrap(), wire);
+        }
+    }
+    let solo = serde_json::json!({"scale":"single_beat", "required":false,
+        "relation":null, "counterpart":null, "player_dependent":false});
+    let decoded: Realization = serde_json::from_value(solo.clone()).unwrap();
+    assert_eq!(decoded.relationship, Relationship::Solo);
+    assert_eq!(serde_json::to_value(decoded).unwrap(), solo);
+    for (field, value) in [
+        ("required", serde_json::json!(true)),
+        ("player_dependent", serde_json::json!(true)),
+        ("counterpart", serde_json::json!("npc")),
+        ("relation", serde_json::json!("participation")),
+    ] {
+        let mut invalid = solo.clone();
+        invalid[field] = value;
+        assert!(serde_json::from_value::<Realization>(invalid).is_err());
+    }
+    let named = Realization {
+        scale: nekos::domain::drama::realization::Scale::SingleBeat,
+        relationship: Relationship::Required {
+            relation: nekos::domain::drama::realization::Relation::Interaction,
+            counterpart: Counterpart::Npc("npc".into()),
+        },
+    };
+    assert_eq!(named.counterpart().map(String::as_str), Some("npc"));
+}
+
+#[test]
+fn adjustment_wire_keeps_branch_payloads_and_rejects_partial_actions() {
+    use nekos::domain::drama::topology::Adjustment;
+    let base = serde_json::json!({"structure":{"kind":"dyadic","participants":["a","b"],"initiators":["a"]},
+        "actor":null,"action":null,"counterpart":null,"target_initiators":[],"reason":"test"});
+    for (action, actor, counterpart, initiators, matter) in [
+        (
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+            serde_json::json!([]),
+            None,
+        ),
+        (
+            serde_json::json!("omit"),
+            serde_json::json!("a"),
+            serde_json::Value::Null,
+            serde_json::json!([]),
+            None,
+        ),
+        (
+            serde_json::json!("rewire"),
+            serde_json::json!("a"),
+            serde_json::json!("c"),
+            serde_json::json!(["a"]),
+            None,
+        ),
+        (
+            serde_json::json!("pair"),
+            serde_json::json!("a"),
+            serde_json::json!("c"),
+            serde_json::json!([]),
+            Some("tea"),
+        ),
+    ] {
+        let mut wire = base.clone();
+        wire["action"] = action;
+        wire["actor"] = actor;
+        wire["counterpart"] = counterpart;
+        wire["target_initiators"] = initiators;
+        if let Some(matter) = matter {
+            wire["matter"] = serde_json::json!(matter);
+        }
+        let decoded: Adjustment = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), wire);
+    }
+    for action in ["omit", "rewire", "pair"] {
+        let mut wire = base.clone();
+        wire["action"] = serde_json::json!(action);
+        assert!(serde_json::from_value::<Adjustment>(wire).is_err());
+    }
 }

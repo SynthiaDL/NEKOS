@@ -1,8 +1,13 @@
-version = 3
+version = 4
 database = ".nekos/nekos.sqlite3"
-prompt_config = "prompts.toml"
+planning_config = "planning.toml"
+writing_config = "writing.toml"
+review_config = "review.toml"
 character_canon = ""
 player_character = "嘉祥"
+
+[workflow]
+max_revision_rounds = 3
 
 [logging]
 filter = "nekos=info"

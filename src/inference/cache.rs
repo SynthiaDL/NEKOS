@@ -3,7 +3,7 @@ pub use crate::contracts::backend::PrefixCache;
 use crate::inference::{Error, Result};
 use crate::{
     inference::{
-        Backend, ContextKind, LogicalContext,
+        Backend, ContextKind, Delivery, LogicalContext,
         types::{ModelContent, StructuredRequest, configuration_fingerprint},
     },
     storage::Storage,
@@ -16,14 +16,14 @@ pub(crate) async fn prepare(
     task: &StructuredRequest,
     context: &LogicalContext,
     messages: &[ModelContent],
-) -> Result<(Option<String>, Vec<ModelContent>)> {
+) -> Result<Delivery> {
     let (Some(cache), Some(store), Some(authority)) =
         (backend.explicit_cache(), store, &context.authority)
     else {
-        return Ok((None, messages.to_vec()));
+        return Ok(inline(messages));
     };
     if context.kind != ContextKind::History {
-        return Ok((None, messages.to_vec()));
+        return Ok(inline(messages));
     }
     let key = configuration_fingerprint(
         &json!({"format":"backend-prefix-v1","backend":backend.identity(),"session":authority.session_id,"lane":authority.lane,"revision":authority.context_revision,"instructions":task.instructions,"developer":task.developer_instructions,"fixed":context.fixed}),
@@ -61,7 +61,10 @@ pub(crate) async fn prepare(
                     cached_messages = saved.message_count,
                     "explicit prefix cache selected"
                 );
-                return Ok((Some(saved.name), tail.to_vec()));
+                return Ok(Delivery::Cached {
+                    name: saved.name,
+                    tail: tail.to_vec(),
+                });
             }
         }
     }
@@ -89,7 +92,10 @@ pub(crate) async fn prepare(
                 cached_messages = messages.len(),
                 "explicit prefix cache selected"
             );
-            Ok((Some(saved.name), vec![]))
+            Ok(Delivery::Cached {
+                name: saved.name,
+                tail: vec![],
+            })
         }
         Err(e)
             if matches!(
@@ -104,8 +110,14 @@ pub(crate) async fn prepare(
             ) =>
         {
             tracing::warn!(%e,"explicit cache unavailable; delivering complete logical history inline");
-            Ok((None, messages.to_vec()))
+            Ok(inline(messages))
         }
         Err(e) => Err(e),
+    }
+}
+
+fn inline(messages: &[ModelContent]) -> Delivery {
+    Delivery::Inline {
+        messages: messages.to_vec(),
     }
 }

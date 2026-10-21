@@ -12,7 +12,6 @@ pub const INPUT_MARKER: &str = "\n\nRuntime 声线识别数据：\n";
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    pub enabled: bool,
     #[serde(rename = "window")]
     pub speech_window: usize,
     pub rejection_step: f64,
@@ -20,7 +19,6 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            enabled: true,
             speech_window: 8,
             rejection_step: 0.25,
         }
@@ -43,11 +41,54 @@ impl Config {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "DetectionWire", into = "DetectionWire")]
+#[schemars(with = "DetectionWire")]
+pub enum Detection {
+    Absent,
+    Present { evidence: String },
+}
+impl Detection {
+    pub fn is_present(&self) -> bool {
+        matches!(self, Self::Present { .. })
+    }
+    pub fn evidence(&self) -> &str {
+        match self {
+            Self::Absent => "",
+            Self::Present { evidence } => evidence,
+        }
+    }
+}
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Detection {
-    pub technical: bool,
+#[schemars(rename = "Detection")]
+struct DetectionWire {
+    technical: bool,
     /// Exact quotation from the character's spoken words; empty when absent.
-    pub evidence: String,
+    evidence: String,
+}
+impl TryFrom<DetectionWire> for Detection {
+    type Error = &'static str;
+    fn try_from(wire: DetectionWire) -> std::result::Result<Self, Self::Error> {
+        match (wire.technical, wire.evidence) {
+            (true, evidence) if !evidence.trim().is_empty() => Ok(Self::Present { evidence }),
+            (false, evidence) if evidence.is_empty() => Ok(Self::Absent),
+            _ => Err("voice detection requires evidence exactly when technical is true"),
+        }
+    }
+}
+impl From<Detection> for DetectionWire {
+    fn from(value: Detection) -> Self {
+        match value {
+            Detection::Absent => Self {
+                technical: false,
+                evidence: String::new(),
+            },
+            Detection::Present { evidence } => Self {
+                technical: true,
+                evidence,
+            },
+        }
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -117,7 +158,7 @@ fn speech_blocks(narrative: &str) -> Vec<String> {
 
 impl Window {
     pub fn new(context: &CommittedContext, candidate: &str, config: &Config) -> Option<Self> {
-        if !config.enabled || context.session.player_character == "香草" {
+        if context.session.player_character == "香草" {
             return None;
         }
         let candidate = speech(candidate);
@@ -191,7 +232,7 @@ impl Window {
         let previous_occurrences = assessment
             .history
             .iter()
-            .filter(|d| d.detection.technical)
+            .filter(|d| d.detection.is_present())
             .count();
         #[allow(
             clippy::cast_precision_loss,
@@ -204,7 +245,7 @@ impl Window {
         Ok(Decision {
             actor: "香草",
             style: "technical",
-            requires_revision: disallowed && assessment.candidate.technical,
+            requires_revision: disallowed && assessment.candidate.is_present(),
             assessment,
             previous_occurrences,
             probability,
@@ -215,10 +256,9 @@ impl Window {
 }
 
 fn valid_detection(detection: &Detection, source: &str) -> bool {
-    if detection.technical {
-        !detection.evidence.trim().is_empty() && source.contains(&detection.evidence)
-    } else {
-        detection.evidence.is_empty()
+    match detection {
+        Detection::Absent => true,
+        Detection::Present { evidence } => !evidence.trim().is_empty() && source.contains(evidence),
     }
 }
 
@@ -228,7 +268,7 @@ impl Decision {
             "runtime 本轮拒绝香草的技术腔发言（近期 {} 次，概率 {:.0}%）。当前证据：{}。只将她的技术报告/参数公式/机器运行式说法改为共同指南规定的朴素、简短的日常表达，保留已有感受、愿望、请求、有效回应、事实、动作、互动对象和局部结果；不新增笑点或换成人物招牌行为。此限制持续到本轮终稿，不重新抽签，也不借当前返修添加新的技术腔。",
             self.previous_occurrences,
             self.probability * 100.0,
-            self.assessment.candidate.evidence
+            self.assessment.candidate.evidence()
         )
     }
 }
@@ -248,8 +288,7 @@ mod tests {
                 id: "session".into(),
                 player_character: "嘉祥".into(),
                 scene_id: None,
-                parent_session_id: None,
-                parent_session_last_turn_id: None,
+                fork_origin: None,
                 last_turn_id: None,
                 context_revision: 0,
             },
@@ -275,15 +314,15 @@ mod tests {
         }
     }
     fn detection(text: &str, technical: bool) -> Detection {
-        Detection {
-            technical,
-            evidence: if technical {
-                text.into()
-            } else {
-                String::new()
-            },
+        if technical {
+            Detection::Present {
+                evidence: text.into(),
+            }
+        } else {
+            Detection::Absent
         }
     }
+
     fn assessment(speech_window: &Window, count: usize, candidate: bool) -> Assessment {
         Assessment {
             history: speech_window
@@ -328,17 +367,6 @@ mod tests {
         );
         assert!(Window::new(&c, "香草：*点头*", &config).is_none());
         assert!(Window::new(&c, "巧克力：现在。", &config).is_none());
-        assert!(
-            Window::new(
-                &c,
-                "香草：现在。",
-                &Config {
-                    enabled: false,
-                    ..config.clone()
-                }
-            )
-            .is_none()
-        );
         let mut player = c;
         player.session.player_character = "香草".into();
         assert!(Window::new(&player, "香草：现在。", &config).is_none());
@@ -394,15 +422,37 @@ mod tests {
         duplicate.history[1] = duplicate.history[0].clone();
         assert!(speech_window.decide(duplicate, &config, "b").is_err());
         let mut fabricated = valid.clone();
-        fabricated.candidate.evidence = "旁白的分析".into();
+        fabricated.candidate = Detection::Present {
+            evidence: "旁白的分析".into(),
+        };
         assert!(speech_window.decide(fabricated, &config, "b").is_err());
         let mut wrong_turn = valid.clone();
         wrong_turn.history[0].turn = 100;
         assert!(speech_window.decide(wrong_turn, &config, "b").is_err());
-        let mut inconsistent = valid;
-        inconsistent.candidate.technical = false;
-        assert!(speech_window.decide(inconsistent, &config, "b").is_err());
+        for invalid in [
+            serde_json::json!({"technical": false, "evidence": "三。"}),
+            serde_json::json!({"technical": true, "evidence": ""}),
+        ] {
+            assert!(serde_json::from_value::<Detection>(invalid).is_err());
+        }
     }
+    #[test]
+    fn detection_wire_keeps_presence_and_evidence_together() {
+        for value in [
+            serde_json::json!({"technical": false, "evidence": ""}),
+            serde_json::json!({"technical": true, "evidence": "机能停止。"}),
+        ] {
+            let detection: Detection = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(detection).unwrap(), value);
+        }
+        assert!(
+            serde_json::from_value::<Detection>(
+                serde_json::json!({"technical": true, "evidence": "  "})
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn reports_entries_omitted_by_turn_sliding_window() {
         let config = Config::default();

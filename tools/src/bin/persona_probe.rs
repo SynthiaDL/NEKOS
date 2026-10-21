@@ -4,13 +4,13 @@ use nekos::config::Error as ConfigError;
 use nekos::domain::Error as DomainError;
 use nekos::{
     Result,
+    components::planning::config::PlanningConfig,
     components::planning::{PlanningTask, RecognitionResult, WorldPlanningSession},
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
         turns::{CommittedContext, TranscriptTurn},
         world::WorldState,
     },
-    prompt_config::BehaviorConfig,
 };
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -40,8 +40,13 @@ struct Turn {
 fn main() -> Result<()> {
     let args = Args::parse();
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(args.fixture)?)?;
-    let cfg = BehaviorConfig::load(&args.config)?;
-    let (p, bg, instructions) = prepare(fixture, cfg)?;
+    let planner = nekos::components::planning::config::file::load_planning_config(&args.config)?
+        .ok_or_else(|| {
+            ConfigError::InvalidConfiguration("planner configuration required".into())
+        })?;
+    let drama = nekos::components::planning::config::file::load_drama_config(&args.config)?
+        .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?;
+    let (p, bg, instructions) = prepare(fixture, planner, drama)?;
     let request = p
         .recognition_tasks(&instructions)?
         .into_iter()
@@ -87,19 +92,14 @@ use serde_json::Value;
 
 fn prepare(
     fixture: Fixture,
-    cfg: BehaviorConfig,
+    planner: PlanningConfig,
+    drama: nekos::domain::drama::DramaConfig<nekos::domain::drama::ConfigChecked>,
 ) -> Result<(
     WorldPlanningSession,
     nekos::domain::background::BackgroundUpdate,
-    nekos::prompt_config::PlanningInstructions,
+    nekos::components::planning::config::PlanningInstructions,
 )> {
-    let drama = cfg
-        .drama_designer
-        .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?;
-    let planner = cfg.planner.as_ref().ok_or_else(|| {
-        ConfigError::InvalidConfiguration("planner configuration required".into())
-    })?;
-    let chars = planner.characters.clone();
+    let chars = planner.characters;
     let time = "2026-01-01T15:00:00Z";
     let mut state = WorldState::default();
     state.background.foreground = fixture.foreground;
@@ -146,8 +146,7 @@ fn prepare(
                 id: "probe".into(),
                 player_character: "嘉祥".into(),
                 scene_id: None,
-                parent_session_id: None,
-                parent_session_last_turn_id: None,
+                fork_origin: None,
                 last_turn_id: None,
                 context_revision: 0,
             },
@@ -159,5 +158,5 @@ fn prepare(
         "（继续旁观，没有插话。）".into(),
         "probe".into(),
     )?;
-    Ok((p, bg, planner.instructions.clone()))
+    Ok((p, bg, planner.instructions))
 }

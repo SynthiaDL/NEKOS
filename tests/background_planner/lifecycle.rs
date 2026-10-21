@@ -1,9 +1,6 @@
 use super::support::planner_with_history;
 use nekos::components::planning::output::WorldPlanningUpdate;
-use nekos::{
-    components::planning::PlanningTask, domain::background::BackgroundUpdate,
-    prompt_config::BehaviorConfig,
-};
+use nekos::{components::planning::PlanningTask, domain::background::BackgroundUpdate};
 
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -40,7 +37,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     })
     .collect();
     let mut planner = planner_with_history(true, transcript);
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let actors = config.planner.as_ref().unwrap().characters.clone();
     let facet = config
         .drama_designer
@@ -66,10 +63,12 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
                     facet,
                     realization: Realization {
                         scale: Scale::MultiBeat,
-                        required: true,
-                        relation: Some(Relation::Participation),
-                        counterpart: Some("香草".into()),
-                        player_dependent: false,
+                        relationship: nekos::domain::drama::realization::Relationship::Required {
+                            relation: Relation::Participation,
+                            counterpart: nekos::domain::drama::realization::Counterpart::Npc(
+                                "香草".into(),
+                            ),
+                        },
                     },
                 }],
                 evidence: vec![],

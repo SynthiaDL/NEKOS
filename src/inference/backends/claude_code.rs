@@ -418,10 +418,10 @@ impl crate::inference::Backend for ClaudeTransport {
         context: &'a crate::inference::LogicalContext,
         handle: Option<&'a str>,
         events: &'a dyn crate::inference::SessionEvents,
-        _cache: Option<&'a str>,
-        messages: &'a [ModelContent],
+        delivery: &'a crate::inference::Delivery,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
+            let messages = delivery.inline_messages()?;
             let crate::inference::backends::cli::PreparedCall {
                 effort,
                 history,

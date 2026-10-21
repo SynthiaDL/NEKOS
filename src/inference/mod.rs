@@ -211,6 +211,28 @@ impl BackendResponse {
         self.output.with_context(self.response)
     }
 }
+/// Physical delivery of the selected logical history.
+#[derive(Debug, Clone)]
+pub enum Delivery {
+    Inline {
+        messages: Vec<ModelContent>,
+    },
+    Cached {
+        name: String,
+        tail: Vec<ModelContent>,
+    },
+}
+impl Delivery {
+    pub fn inline_messages(&self) -> Result<&[ModelContent]> {
+        match self {
+            Self::Inline { messages } => Ok(messages),
+            Self::Cached { .. } => Err(Error::InvalidModelOutput(
+                "backend does not support explicit cached delivery".into(),
+            )),
+        }
+    }
+}
+
 pub trait Backend: Send + Sync {
     fn name(&self) -> &'static str;
     fn model(&self) -> &str;
@@ -237,8 +259,7 @@ pub trait Backend: Send + Sync {
         context: &'a LogicalContext,
         handle: Option<&'a str>,
         events: &'a dyn SessionEvents,
-        cache: Option<&'a str>,
-        messages: &'a [ModelContent],
+        delivery: &'a Delivery,
     ) -> BackendFuture<'a, BackendResponse>;
     fn close<'a>(&'a self, _handle: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async { Ok(()) })
@@ -421,7 +442,7 @@ impl Runtime {
             armed: true,
         };
         tracing::info!(backend=self.backend.name(),model=self.backend.model(),lane=%record.authority.lane,session=%record.authority.session_id,logical_context=%context.fingerprint(),native_action=reason,"inference context prepared");
-        let (cache, delivered) = crate::inference::cache::prepare(
+        let delivery = crate::inference::cache::prepare(
             self.store.as_ref(),
             self.backend.as_ref(),
             request,
@@ -436,8 +457,7 @@ impl Runtime {
                 context,
                 record.handle.as_deref(),
                 &events,
-                cache.as_deref(),
-                &delivered,
+                &delivery,
             )
             .await;
         if reuse
@@ -462,14 +482,7 @@ impl Runtime {
             self.save(record.clone()).await?;
             result = self
                 .backend
-                .generate(
-                    request,
-                    context,
-                    None,
-                    &events,
-                    cache.as_deref(),
-                    &delivered,
-                )
+                .generate(request, context, None, &events, &delivery)
                 .await
                 .map(|mut out| {
                     out.output.metrics.request_attempts += 1;

@@ -9,14 +9,14 @@ use crate::domain::Error as DomainError;
 use crate::{
     Result,
     components::review::client::{WriterClient, WriterOutput},
+    components::review::config::WritingConfig,
     domain::narrative::TurnDraft,
     inference::types::ModelContent,
-    prompt_config::WriterPrompt,
     storage::Storage,
 };
 pub(crate) struct Writing<'a, W> {
     pub(crate) client: &'a W,
-    pub(crate) prompt: &'a WriterPrompt,
+    pub(crate) prompt: &'a WritingConfig,
     pub(crate) storage: &'a Storage,
 }
 pub(crate) struct WritingSession {
@@ -66,7 +66,7 @@ impl<W: WriterClient> Writing<'_, W> {
     ) -> Result<WriterOutput<TurnDraft>> {
         self.client
             .write_context(
-                &crate::prompt_config::render_player_character(
+                &crate::components::prompt::render_player_character(
                     &self.prompt.instructions,
                     &scope.context.session.player_character,
                 ),
@@ -150,7 +150,7 @@ impl<W: WriterClient> Writing<'_, W> {
         let output = self
             .client
             .write_context(
-                &crate::prompt_config::render_player_character(
+                &crate::components::prompt::render_player_character(
                     &self.prompt.instructions,
                     &scope.context.session.player_character,
                 ),

@@ -14,14 +14,69 @@ use serde_json::Value;
 use std::future::Future;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "SessionWire", into = "SessionWire")]
 pub struct Session {
     pub id: String,
     pub player_character: String,
     pub scene_id: Option<String>,
-    pub parent_session_id: Option<String>,
-    pub parent_session_last_turn_id: Option<String>,
+    pub fork_origin: Option<ForkOrigin>,
     pub last_turn_id: Option<String>,
     pub context_revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForkOrigin {
+    pub session_id: String,
+    pub head: Option<String>,
+}
+#[derive(Serialize, Deserialize)]
+struct SessionWire {
+    id: String,
+    player_character: String,
+    scene_id: Option<String>,
+    parent_session_id: Option<String>,
+    parent_session_last_turn_id: Option<String>,
+    last_turn_id: Option<String>,
+    context_revision: u64,
+}
+impl TryFrom<SessionWire> for Session {
+    type Error = DocumentError;
+    fn try_from(w: SessionWire) -> Result<Self> {
+        let fork_origin = match (w.parent_session_id, w.parent_session_last_turn_id) {
+            (Some(session_id), head) => Some(ForkOrigin { session_id, head }),
+            (None, None) => None,
+            (None, Some(_)) => {
+                return Err(DocumentError::InvalidStoredDocument(
+                    "fork head requires parent session".into(),
+                ));
+            }
+        };
+        Ok(Self {
+            id: w.id,
+            player_character: w.player_character,
+            scene_id: w.scene_id,
+            fork_origin,
+            last_turn_id: w.last_turn_id,
+            context_revision: w.context_revision,
+        })
+    }
+}
+impl From<Session> for SessionWire {
+    fn from(s: Session) -> Self {
+        let (parent_session_id, parent_session_last_turn_id) = match s.fork_origin {
+            Some(f) => (Some(f.session_id), f.head),
+            None => (None, None),
+        };
+        Self {
+            id: s.id,
+            player_character: s.player_character,
+            scene_id: s.scene_id,
+            parent_session_id,
+            parent_session_last_turn_id,
+            last_turn_id: s.last_turn_id,
+            context_revision: s.context_revision,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -42,13 +97,86 @@ pub struct ArchivedTurn {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "AttemptWire", into = "AttemptWire")]
 pub struct GenerationAttempt {
     pub id: String,
     pub session_id: String,
     pub request_id: String,
     pub parent_turn_id: Option<String>,
-    pub status: String,
-    pub error: Option<String>,
+    pub status: AttemptStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttemptStatus {
+    Running,
+    Completed,
+    Duplicate,
+    Failed { error: String },
+}
+impl AttemptStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Duplicate => "duplicate",
+            Self::Failed { .. } => "failed",
+        }
+    }
+    pub fn error(&self) -> Option<&str> {
+        match self {
+            Self::Failed { error } => Some(error),
+            _ => None,
+        }
+    }
+    pub fn decode(status: &str, error: Option<String>) -> Result<Self> {
+        match (status, error) {
+            ("running", None) => Ok(Self::Running),
+            ("completed", None) => Ok(Self::Completed),
+            ("duplicate", None) => Ok(Self::Duplicate),
+            ("failed", Some(error)) => Ok(Self::Failed { error }),
+            _ => Err(DocumentError::InvalidStoredDocument(format!(
+                "invalid generation attempt status/error combination: {status}"
+            ))),
+        }
+    }
+}
+impl std::fmt::Display for AttemptStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+#[derive(Serialize, Deserialize)]
+struct AttemptWire {
+    id: String,
+    session_id: String,
+    request_id: String,
+    parent_turn_id: Option<String>,
+    status: String,
+    error: Option<String>,
+}
+impl TryFrom<AttemptWire> for GenerationAttempt {
+    type Error = DocumentError;
+    fn try_from(w: AttemptWire) -> Result<Self> {
+        Ok(Self {
+            id: w.id,
+            session_id: w.session_id,
+            request_id: w.request_id,
+            parent_turn_id: w.parent_turn_id,
+            status: AttemptStatus::decode(&w.status, w.error)?,
+        })
+    }
+}
+impl From<GenerationAttempt> for AttemptWire {
+    fn from(a: GenerationAttempt) -> Self {
+        Self {
+            id: a.id,
+            session_id: a.session_id,
+            request_id: a.request_id,
+            parent_turn_id: a.parent_turn_id,
+            status: a.status.as_str().into(),
+            error: a.status.error().map(str::to_owned),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -204,4 +332,53 @@ pub struct SceneRecord {
     pub character_canon: String,
     pub current_time: String,
     pub context: String,
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn attempt_wire_rejects_inconsistent_status_and_preserves_valid_shape() {
+        let wire = json!({"id":"a","session_id":"s","request_id":"r","parent_turn_id":null,"status":"failed","error":"failure"});
+        let attempt: GenerationAttempt = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(
+            attempt.status,
+            AttemptStatus::Failed {
+                error: "failure".into()
+            }
+        );
+        assert_eq!(serde_json::to_value(attempt).unwrap(), wire);
+        for (status, error) in [
+            ("running", json!("failure")),
+            ("completed", json!("failure")),
+            ("duplicate", json!("failure")),
+            ("failed", json!(null)),
+            ("unknown", json!(null)),
+        ] {
+            let mut invalid = wire.clone();
+            invalid["status"] = json!(status);
+            invalid["error"] = error;
+            assert!(serde_json::from_value::<GenerationAttempt>(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn session_wire_supports_empty_fork_and_rejects_orphan_head() {
+        let wire = json!({"id":"s","player_character":"p","scene_id":null,"parent_session_id":"parent","parent_session_last_turn_id":null,"last_turn_id":null,"context_revision":0});
+        let session: Session = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(
+            session.fork_origin,
+            Some(ForkOrigin {
+                session_id: "parent".into(),
+                head: None
+            })
+        );
+        assert_eq!(serde_json::to_value(session).unwrap(), wire);
+        let mut invalid = wire;
+        invalid["parent_session_id"] = json!(null);
+        invalid["parent_session_last_turn_id"] = json!("turn");
+        assert!(serde_json::from_value::<Session>(invalid).is_err());
+    }
 }

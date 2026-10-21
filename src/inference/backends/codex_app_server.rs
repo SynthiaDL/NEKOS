@@ -677,10 +677,10 @@ impl crate::inference::Backend for CodexTransport {
         context: &'a crate::inference::LogicalContext,
         handle: Option<&'a str>,
         events: &'a dyn crate::inference::SessionEvents,
-        _cache: Option<&'a str>,
-        _messages: &'a [crate::inference::types::ModelContent],
+        delivery: &'a crate::inference::Delivery,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
+            delivery.inline_messages()?;
             if context.kind == crate::inference::ContextKind::History {
                 return Err(crate::inference::types::CallOptions::unsupported(
                     "codex-app-server",

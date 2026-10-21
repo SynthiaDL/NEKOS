@@ -779,10 +779,7 @@ mod tests {
             facet: c.facets[1].clone(),
             realization: crate::domain::drama::realization::Realization {
                 scale: crate::domain::drama::realization::Scale::SingleBeat,
-                required: false,
-                relation: None,
-                counterpart: None,
-                player_dependent: false,
+                relationship: crate::domain::drama::realization::Relationship::Solo,
             },
         };
         s.record_misses(&[selection], &a.eligibility, &c);
@@ -935,10 +932,7 @@ mod tests {
                     facet: config.facets[0].clone(),
                     realization: crate::domain::drama::realization::Realization {
                         scale: crate::domain::drama::realization::Scale::MultiBeat,
-                        required: false,
-                        relation: None,
-                        counterpart: None,
-                        player_dependent: false,
+                        relationship: crate::domain::drama::realization::Relationship::Solo,
                     },
                 }],
                 evidence: vec![],
@@ -1025,7 +1019,10 @@ mod tests {
         let (config, _, _) = intervention_fixture();
         let mut old = test_direction(&config, "a", "old");
         old.core.status = Status::Active;
-        old.core.selections[0].realization.counterpart = Some("b".into());
+        old.core.selections[0].realization.relationship = realization::Relationship::Optional {
+            relation: realization::Relation::Interaction,
+            counterpart: realization::Counterpart::Npc("b".into()),
+        };
         let mut new = test_direction(&config, "b", "new");
         new.core.created_turn = 2;
         let mut state = DramaState {
@@ -1041,12 +1038,12 @@ mod tests {
                     participants: vec!["a".into(), "b".into()],
                     initiators: vec!["a".into()],
                 },
-                actor: Some("b".into()),
-                action: Some(crate::domain::drama::topology::Action::Rewire),
-                counterpart: Some("c".into()),
-                target_initiators: vec!["b".into()],
+                action: crate::domain::drama::topology::AdjustmentAction::Rewire {
+                    actor: "b".into(),
+                    counterpart: "c".into(),
+                    target_initiators: vec!["b".into()],
+                },
                 reason: "change partner".into(),
-                matter: None,
             });
         let before = state.clone();
         let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
@@ -1213,7 +1210,10 @@ mod tests {
             .unwrap();
             for selected in &state.directions[0].core.selections {
                 assert_ne!(selected.actor, "a");
-                assert_ne!(selected.realization.counterpart.as_deref(), Some("a"));
+                assert_ne!(
+                    selected.realization.counterpart().map(String::as_str),
+                    Some("a")
+                );
             }
         }
         for e in &mut a.eligibility[1..] {
@@ -1231,8 +1231,10 @@ mod tests {
     fn assign_releases_members_and_their_dependents_without_claiming_completion() {
         let (c, a, _) = intervention_fixture();
         let mut needs_b = test_direction(&c, "a", "needs-b");
-        needs_b.core.selections[0].realization.required = true;
-        needs_b.core.selections[0].realization.counterpart = Some("b".into());
+        needs_b.core.selections[0].realization.relationship = realization::Relationship::Required {
+            relation: realization::Relation::Interaction,
+            counterpart: realization::Counterpart::Npc("b".into()),
+        };
         let mut state = DramaState {
             directions: vec![needs_b, test_direction(&c, "c", "keeps-c")],
             ..Default::default()

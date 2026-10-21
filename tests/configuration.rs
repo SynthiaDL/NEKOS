@@ -1,11 +1,9 @@
+mod common;
 use nekos::config::Error as ConfigError;
 use nekos::{
-    components::planning::{
-        PlanningTask,
-        designer::{DesignerPhase, designer_request},
-    },
+    components::planning::PlanningTask,
+    components::review::{AuditId, client::AuditTask, config::review::ReviewConfigFile},
     config::{BackendKind, RuntimeConfigFile},
-    prompt_config::BehaviorConfig,
 };
 use std::path::Path;
 use strum::VariantArray;
@@ -30,14 +28,174 @@ fn resolve_diagnostic(
 ) -> anyhow::Error {
     RuntimeConfigFile::parse(&toml::to_string(file).unwrap())
         .unwrap()
-        .resolve(
-            Path::new("chosen-runtime.toml"),
-            BehaviorConfig::load(Path::new("prompts.toml")).unwrap(),
-            environment,
-        )
+        .resolve(Path::new("chosen-runtime.toml"), environment)
         .err()
         .unwrap()
         .into()
+}
+
+#[test]
+fn backend_specific_provider_is_decoded_only_for_openrouter() {
+    use nekos::config::{BackendSettings, ClientConfig};
+    let source = |backend: &str, provider: &str| {
+        format!(
+            "backend = {backend:?}\nmodel = \"test-model\"\nreasoning_effort = \"none\"\nthinking = \"backend\"\nprovider = {provider:?}\nmax_output_tokens = 0\n"
+        )
+    };
+    for &kind in BackendKind::VARIANTS {
+        if kind == BackendKind::Openrouter {
+            continue;
+        }
+        let client: ClientConfig = toml::from_str(&source(kind.name(), "")).unwrap();
+        assert_eq!(client.backend.kind(), kind);
+        let error = toml::from_str::<ClientConfig>(&source(kind.name(), "route")).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("provider is only supported for OpenRouter")
+        );
+    }
+    let config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let mut backends = config.llm_backends.clone();
+    backends.openrouter = Some(nekos::config::OpenRouterConfig {
+        api_key: nekos::config::ApiCredential::from_environment(
+            BackendKind::Openrouter,
+            "TEST_KEY",
+            Some("test-key".into()),
+        ),
+        api_base: "https://openrouter.example/v1".into(),
+        max_attempts: 1,
+    });
+    let first: ClientConfig = toml::from_str(&source("openrouter", "first-provider")).unwrap();
+    let second: ClientConfig = toml::from_str(&source("openrouter", "second-provider")).unwrap();
+    let first = first.check(&backends).unwrap().prepare().unwrap();
+    let second = second.check(&backends).unwrap().prepare().unwrap();
+    assert!(
+        matches!(&first.backend, BackendSettings::Openrouter { provider, .. } if provider == "first-provider")
+    );
+    assert!(
+        matches!(&second.backend, BackendSettings::Openrouter { provider, .. } if provider == "second-provider")
+    );
+    assert_ne!(
+        first.build_structured(None).unwrap().cache_identity(),
+        second.build_structured(None).unwrap().cache_identity(),
+    );
+    for provider in ["", " \t "] {
+        let client: ClientConfig = toml::from_str(&source("openrouter", provider)).unwrap();
+        let error = client.check(&backends).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("OpenRouter provider must be set")
+        );
+    }
+}
+
+#[test]
+fn audit_ids_are_checked_at_both_configuration_boundaries() {
+    for invalid in ["", " \t "] {
+        let mut review: toml::Value = toml::from_str(include_str!("../review.toml")).unwrap();
+        review["audits"][0]["id"] = invalid.into();
+        let error = ReviewConfigFile::parse(&toml::to_string(&review).unwrap())
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("audit id must not be empty"));
+
+        let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+        let bindings = runtime["audits"].as_table_mut().unwrap();
+        let client = bindings.remove("continuity_reality").unwrap();
+        bindings.insert(invalid.into(), client);
+        let error = RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap())
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("audit id must not be empty"));
+    }
+}
+
+#[test]
+fn review_requires_v2_and_explicit_id_fields() {
+    let source = include_str!("../review.toml");
+    assert!(ReviewConfigFile::parse(&source.replacen("version = 2", "version = 1", 1)).is_err());
+    assert!(ReviewConfigFile::parse(&source.replace("id = ", "name = ")).is_err());
+    let mut review: toml::Value = toml::from_str(source).unwrap();
+    review["audits"][0].as_table_mut().unwrap().remove("id");
+    assert!(ReviewConfigFile::parse(&toml::to_string(&review).unwrap()).is_err());
+}
+
+#[test]
+fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
+    let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let general: Vec<_> = config
+        .review
+        .audits
+        .iter()
+        .filter(|audit| audit.task == AuditTask::General)
+        .take(2)
+        .map(|audit| audit.id.clone())
+        .collect();
+    assert_eq!(general.len(), 2);
+    config.audits.get_mut(&general[0]).unwrap().model = "first-model".into();
+    config.audits.get_mut(&general[1]).unwrap().model = "second-model".into();
+    let replacement = AuditId::new("arbitrary-instance-id").unwrap();
+    config
+        .review
+        .audits
+        .iter_mut()
+        .find(|audit| audit.id == general[0])
+        .unwrap()
+        .id = replacement.clone();
+    let client = config.audits.remove(&general[0]).unwrap();
+    config.audits.insert(replacement.clone(), client);
+    config.review.audits.reverse();
+
+    let checked = nekos::config::StartupConfig::new(config).check().unwrap();
+    assert_eq!(checked.clients().audits[&replacement].model, "first-model");
+    assert_eq!(checked.clients().audits[&general[1]].model, "second-model");
+    assert!(!checked.clients().audits.contains_key(&general[0]));
+}
+
+#[test]
+fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
+    let config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let id = config.review.audits[1].id.clone();
+    let mut duplicate = config.clone();
+    duplicate.review.audits[2].id = id.clone();
+    let error = nekos::config::StartupConfig::new(duplicate)
+        .check()
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("duplicate audit id {id}"))
+    );
+
+    let mut missing = config.clone();
+    missing.audits.remove(&id);
+    let error = nekos::config::StartupConfig::new(missing)
+        .check()
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("missing client for audits.{id}"))
+    );
+
+    let mut unknown = config;
+    unknown.audits.insert(
+        AuditId::new("unconfigured").unwrap(),
+        unknown.audits[&id].clone(),
+    );
+    let error = nekos::config::StartupConfig::new(unknown)
+        .check()
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("unknown audit client audits.unconfigured")
+    );
 }
 
 #[test]
@@ -83,11 +241,7 @@ fn unused_backend_defers_credential_failure_with_its_actual_environment_name() {
     file["llm_backends"]["gemini"] = settings;
     let config = RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
         .unwrap()
-        .resolve(
-            Path::new("chosen-runtime.toml"),
-            BehaviorConfig::load(Path::new("prompts.toml")).unwrap(),
-            |_| None,
-        )
+        .resolve(Path::new("chosen-runtime.toml"), |_| None)
         .unwrap();
     // Experiments can select a backend that no active production function uses.
     let error = anyhow::Error::new(
@@ -215,10 +369,9 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
 
 #[test]
 fn disabled_backends_skip_credentials_and_fail_when_selected() {
-    let prompts = BehaviorConfig::load(Path::new("prompts.toml")).unwrap();
     let mut config = RuntimeConfigFile::parse(include_str!("../runtime.toml"))
         .unwrap()
-        .resolve(Path::new("runtime.toml"), prompts, |name| {
+        .resolve(Path::new("runtime.toml"), |name| {
             panic!("unexpected credential read {name}")
         })
         .unwrap()
@@ -228,11 +381,13 @@ fn disabled_backends_skip_credentials_and_fail_when_selected() {
     config.llm_backends.antigravity = None;
     config.llm_backends.codex_app_server = None;
     for &backend in BackendKind::VARIANTS {
-        let mut client = config.draft.clone();
-        client.backend = backend;
-        client.reasoning_effort = "none".into();
-        client.openrouter_provider =
-            (backend == BackendKind::Openrouter).then(|| "test-provider".into());
+        let client: nekos::config::ClientConfig = serde_json::from_value(serde_json::json!({
+            "backend": backend.name(), "model": config.draft.model,
+            "reasoning_effort": "none", "thinking": "backend",
+            "provider": if backend == BackendKind::Openrouter { "test-provider" } else { "" },
+            "max_output_tokens": 0,
+        }))
+        .unwrap();
         assert!(
             matches!(client.check(&config.llm_backends), Err(ConfigError::InvalidConfiguration(message)) if message.contains(backend.name()) && message.contains("disabled"))
         );
@@ -252,14 +407,10 @@ fn http_backends_resolve_independent_connections_retries_and_credential_sources(
     let mut read = Vec::new();
     let config = RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
         .unwrap()
-        .resolve(
-            Path::new("runtime.toml"),
-            BehaviorConfig::load(Path::new("prompts.toml")).unwrap(),
-            |name| {
-                read.push(name.to_owned());
-                Some(format!("secret-{name}"))
-            },
-        )
+        .resolve(Path::new("runtime.toml"), |name| {
+            read.push(name.to_owned());
+            Some(format!("secret-{name}"))
+        })
         .unwrap();
     assert_eq!(
         read,
@@ -313,16 +464,15 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
         .insert("infrastructure".into(), backends);
     assert!(RuntimeConfigFile::parse(&toml::to_string(&old).unwrap()).is_err());
 
-    let prompts = BehaviorConfig::load(Path::new("prompts.toml")).unwrap();
     assert!(
-        RuntimeConfigFile::parse(&source.replacen("version = 3", "version = 2", 1))
+        RuntimeConfigFile::parse(&source.replacen("version = 4", "version = 3", 1))
             .unwrap()
-            .resolve(Path::new("runtime.toml"), prompts.clone(), |_| None)
+            .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
     );
     let config = RuntimeConfigFile::parse(source)
         .unwrap()
-        .resolve(Path::new("runtime.toml"), prompts, |_| None)
+        .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
     assert_eq!(config.logging.filter.to_string(), "nekos=info");
     assert_eq!(
@@ -341,24 +491,19 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
     assert!(RuntimeConfigFile::parse(&format!("{source}\n[writer]\nmodel='old-role'\n")).is_err());
     let c = RuntimeConfigFile::parse(source)
         .unwrap()
-        .resolve(
-            Path::new("runtime.toml"),
-            BehaviorConfig::load(Path::new("prompts.toml")).unwrap(),
-            |_| None,
-        )
+        .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
-    assert_eq!(c.draft.backend, nekos::config::BackendKind::Antigravity);
+    assert_eq!(
+        c.draft.backend.kind(),
+        nekos::config::BackendKind::Antigravity
+    );
     let mut gemini: toml::Value = toml::from_str(source).unwrap();
     gemini["llm_backends"]["gemini"] = enabled_gemini();
     gemini["draft"]["backend"] = toml::Value::String("gemini".into());
     gemini["draft"]["reasoning_effort"] = toml::Value::String("none".into());
     let failure = RuntimeConfigFile::parse(&toml::to_string(&gemini).unwrap())
         .unwrap()
-        .resolve(
-            Path::new("runtime.toml"),
-            BehaviorConfig::load(Path::new("prompts.toml")).unwrap(),
-            |_| None,
-        );
+        .resolve(Path::new("runtime.toml"), |_| None);
     let diagnostic = anyhow::Error::new(failure.err().unwrap());
     assert!(format!("{diagnostic:#}").contains("GEMINI_API_KEY"));
 }
@@ -370,18 +515,14 @@ fn function_models_are_independent_and_missing_bindings_never_inherit() {
     );
     let mut c = RuntimeConfigFile::parse(&source)
         .unwrap()
-        .resolve(
-            Path::new("runtime.toml"),
-            BehaviorConfig::load(Path::new("prompts.toml")).unwrap(),
-            |_| None,
-        )
+        .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap()
         .into_data();
     assert_eq!(c.planning[&PlanningTask::Metrics].model, "metrics-model");
     assert_eq!(c.planning[&PlanningTask::Persona].model, "gpt-6.1-sol");
     assert_eq!(c.planning[&PlanningTask::Events].model, "gpt-6.1-sol");
     for &task in PlanningTask::VARIANTS {
-        if c.prompts.planning_active(task) {
+        if c.planning_active(task) {
             let binding = c.planning.remove(&task).unwrap();
             let error = nekos::config::StartupConfig::new(c.clone())
                 .check()
@@ -401,14 +542,15 @@ fn function_prompts_are_loaded_without_heading_conventions() {
         "arbitrary headings and entirely independent instructions",
     )
     .unwrap();
-    let source = include_str!("../prompts.toml")
+    let source = include_str!("../planning.toml")
         .replace("prompts/planning/persona.md", file.to_str().unwrap());
-    let p = BehaviorConfig::load_from_str(&source, Path::new(".")).unwrap();
+    let p = crate::common::config_with_source("planning_config", &source, Path::new(".")).unwrap();
     let map = &p.planner.unwrap().instructions;
     assert!(map[&PlanningTask::Persona].contains("entirely independent"));
     assert!(!map[&PlanningTask::Metrics].contains("entirely independent"));
     assert!(
-        BehaviorConfig::load_from_str(
+        crate::common::config_with_source(
+            "planning_config",
             &source.replacen("history_window = 8\n", "", 1),
             Path::new(".")
         )
@@ -416,37 +558,19 @@ fn function_prompts_are_loaded_without_heading_conventions() {
     );
 }
 #[test]
-fn opening_count_does_not_change_setup_or_payoff_requests() {
-    let mut config = BehaviorConfig::load(Path::new("prompts.toml"))
-        .unwrap()
-        .drama_designer
-        .unwrap()
-        .into_data()
-        .event_designer;
-    config.opening.candidate_count = 1;
-    let input = serde_json::json!({"player_character":"嘉祥"});
-    for (phase, count) in [
-        (DesignerPhase::Opening, 1),
-        (DesignerPhase::Setups, 5),
-        (DesignerPhase::Payoff, 5),
-    ] {
-        let request = designer_request(phase, &config, "嘉祥", &input).unwrap();
-        let payload: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
-        assert_eq!(payload["candidate_count"], count);
-    }
-}
-#[test]
 fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
-    let source = include_str!("../prompts.toml");
+    let source = include_str!("../planning.toml");
     assert!(
-        BehaviorConfig::load_from_str(
-            &source.replacen("version = 17", "version = 16", 1),
+        crate::common::config_with_source(
+            "planning_config",
+            &source.replacen("version = 1", "version = 0", 1),
             Path::new(".")
         )
         .is_err()
     );
     assert!(
-        BehaviorConfig::load_from_str(
+        crate::common::config_with_source(
+            "planning_config",
             &source.replacen("sampling_seed = \"branch\"\n", "", 1),
             Path::new(".")
         )
@@ -456,15 +580,14 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
 
 #[test]
 fn disabled_balance_does_not_require_its_provider_credentials() {
-    let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
-    file["balance"]["backend"] = toml::Value::String("gemini".into());
-    let mut prompts = BehaviorConfig::load(Path::new("prompts.toml")).unwrap();
-    prompts.corrector.balance.policy = None;
-    let config = RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
-        .unwrap()
-        .resolve(Path::new("runtime.toml"), prompts, |_| None)
-        .unwrap();
-    assert_eq!(config.balance.backend, nekos::config::BackendKind::Gemini);
+    let mut data = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    data.balance.backend = nekos::config::BackendSettings::Gemini(nekos::config::HttpSettings {
+        thinking_enabled: None,
+        max_output_tokens: None,
+    });
+    data.review.balance.policy = None;
+    let config = nekos::config::StartupConfig::new(data).check().unwrap();
+    assert_eq!(config.balance.backend.kind(), BackendKind::Gemini);
 }
 
 #[tokio::test]
@@ -530,20 +653,91 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
 
 #[test]
 fn voice_configuration_is_independent_of_character_audit_presence() {
-    let mut p = BehaviorConfig::load(Path::new("prompts.toml")).unwrap();
-    for audit in &mut p.corrector.audits {
+    let mut p = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    for audit in &mut p.review.audits {
         if audit.task == nekos::components::review::client::AuditTask::Character {
             audit.task = nekos::components::review::client::AuditTask::General;
         }
     }
-    p.validate().unwrap();
-    let mut config = RuntimeConfigFile::parse(include_str!("../runtime.toml"))
-        .unwrap()
-        .resolve(Path::new("runtime.toml"), p, |_| None)
-        .unwrap()
-        .into_data();
+    let mut config = p;
     config.voice.model = "independent-voice-model".into();
     let config = nekos::config::StartupConfig::new(config).check().unwrap();
-    assert_eq!(config.audits["stable_character"].model, "gpt-6.1-sol");
+    assert_eq!(
+        config.audits[&nekos::components::review::AuditId::new("stable_character").unwrap()].model,
+        "gpt-6.1-sol"
+    );
     assert_eq!(config.voice.model, "independent-voice-model");
+}
+
+#[test]
+fn component_files_have_independent_schemas_and_external_sources() {
+    use nekos::components::{
+        planning::config::file::PlanningConfigFile,
+        review::config::{review::ReviewConfigFile, writing::WritingConfigFile},
+    };
+    let planning = include_str!("../planning.toml");
+    let writing = include_str!("../writing.toml");
+    let review = include_str!("../review.toml");
+    assert!(PlanningConfigFile::parse(writing).is_err());
+    assert!(WritingConfigFile::parse(review).is_err());
+    assert!(ReviewConfigFile::parse(planning).is_err());
+    let missing = writing.replace(
+        "prompts/nekopara-background-writer.md",
+        "missing-writer-file.md",
+    );
+    assert!(
+        WritingConfigFile::parse(&missing)
+            .unwrap()
+            .writer(Path::new("."))
+            .is_err()
+    );
+    assert!(
+        PlanningConfigFile::parse(planning)
+            .unwrap()
+            .planner(Path::new("."))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        !ReviewConfigFile::parse(review)
+            .unwrap()
+            .resolve(Path::new("."))
+            .unwrap()
+            .audits
+            .is_empty()
+    );
+}
+
+#[test]
+fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("draft.txt"), "draft instructions").unwrap();
+    std::fs::write(
+        directory.path().join("revision.txt"),
+        "revision instructions",
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("reminder.txt"), "draft reminder").unwrap();
+    let mut writing: toml::Value = toml::from_str(include_str!("../writing.toml")).unwrap();
+    writing["writer"]["instructions_files"] = toml::Value::Array(vec!["draft.txt".into()]);
+    writing["revision"]["instructions_files"] = toml::Value::Array(vec!["revision.txt".into()]);
+    writing["writer"]["turn_reminder_file"] = "reminder.txt".into();
+    writing["revision"]["turn_reminder_file"] = "none".into();
+    let path = directory.path().join("writing.toml");
+    std::fs::write(&path, toml::to_string(&writing).unwrap()).unwrap();
+    let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    runtime["writing_config"] = path.display().to_string().into();
+    runtime["workflow"]["max_revision_rounds"] = 5.into();
+    let config = RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap())
+        .unwrap()
+        .resolve(Path::new("runtime.toml"), |_| None)
+        .unwrap();
+    assert_eq!(config.writer.instructions, "draft instructions");
+    assert_eq!(config.revision_writer.instructions, "revision instructions");
+    assert_eq!(
+        config.writer.turn_reminder.as_deref(),
+        Some("draft reminder")
+    );
+    assert!(config.revision_writer.turn_reminder.is_none());
+    assert_eq!(config.workflow.max_revision_rounds, 5);
 }

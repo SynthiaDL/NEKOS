@@ -9,9 +9,15 @@ fn activity_estimates_are_kept_from_the_start_unless_a_duration_is_stated() {
     let range = |shortest, longest| Estimate { shortest, longest };
     let with = |shortest, longest, basis| {
         let mut s = structure(Kind::Dyadic, &["a", "b"], 1);
-        s.shortest = Some(shortest);
-        s.longest = Some(longest);
-        s.duration_basis = Some(basis);
+        s.interaction = nekos::domain::drama::topology::StructureKind::Dyadic {
+            duration: nekos::domain::drama::topology::ActivityDuration::Estimated(
+                nekos::domain::drama::topology::Duration {
+                    estimate: Estimate { shortest, longest },
+                    basis,
+                },
+            ),
+            since: None,
+        };
         s
     };
     let state = chain_from(
@@ -28,7 +34,12 @@ fn activity_estimates_are_kept_from_the_start_unless_a_duration_is_stated() {
         &names,
         &["2026-10-04T09:00:00Z", "2026-10-04T09:05:00Z"],
     );
-    let since = |turn: usize| state.turns[turn - 1].structures[0].since.clone().unwrap();
+    let since = |turn: usize| {
+        state.turns[turn - 1].structures[0]
+            .since()
+            .cloned()
+            .unwrap()
+    };
     let first = range(Span::FewMinutes, Span::QuarterHour);
     let stated = range(Span::HalfHour, Span::Hour);
     assert_eq!(since(2).estimate, Some(first));
@@ -39,21 +50,9 @@ fn activity_estimates_are_kept_from_the_start_unless_a_duration_is_stated() {
         assert_eq!(since(turn).at.as_deref(), Some("2026-10-04T09:00:00Z"));
     }
     // Dyads and groups must carry an ordered range; solo structures need none.
-    let mut missing = structure(Kind::Dyadic, &["a", "b"], 1);
-    missing.longest = None;
-    assert!(
-        State::default()
-            .refresh(
-                &[Turn {
-                    turn: 1,
-                    scenes: vec![],
-                    structures: vec![missing]
-                }],
-                &[(1, "committed".into())],
-                &["a".into(), "b".into()]
-            )
-            .is_err()
-    );
+    let mut missing = serde_json::to_value(structure(Kind::Dyadic, &["a", "b"], 1)).unwrap();
+    missing["longest"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<nekos::domain::drama::topology::Structure>(missing).is_err());
 }
 
 #[test]
@@ -136,7 +135,13 @@ fn scenes_continue_by_index_and_restart_when_the_occasion_changes() {
         .is_err()
     );
     let mut reversed = structure(Kind::Dyadic, &["a", "b"], 1);
-    reversed.shortest = Some(Span::Hours);
+    if let nekos::domain::drama::topology::StructureKind::Dyadic {
+        duration: nekos::domain::drama::topology::ActivityDuration::Estimated(duration),
+        ..
+    } = &mut reversed.interaction
+    {
+        duration.estimate.shortest = Span::Hours;
+    }
     assert!(
         State::default()
             .refresh(

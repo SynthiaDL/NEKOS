@@ -8,15 +8,15 @@ use crate::{
         prepared::{CallEvent, OutputOrigin, PlanningCallExecutor},
         recognition::Recognizing,
     },
+    components::prompt::render_player_character,
     domain::turns::CommittedContext,
     inference::types::{ModelMetrics, StructuredClient},
-    prompt_config::render_player_character,
     storage::Storage,
 };
 mod creative;
 
 pub(super) struct PlanningPrompts<'a> {
-    pub(super) planner: Option<&'a crate::prompt_config::PlannerPrompt>,
+    pub(super) planner: Option<&'a crate::components::planning::config::PlanningConfig>,
     pub(super) drama_designer:
         Option<&'a crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
 }
@@ -128,7 +128,7 @@ impl PlanningPipeline<'_> {
     async fn recognize_world(
         &self,
         planner: &WorldPlanningSession,
-        instructions: &crate::prompt_config::PlanningInstructions,
+        instructions: &crate::components::planning::config::PlanningInstructions,
         enabled: bool,
         context: &CommittedContext,
         trace: &mut AttemptTrace<'_>,

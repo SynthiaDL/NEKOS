@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     Result,
+    components::review::config::ReviewConfig,
     components::review::{
         client::{CorrectorClient, CorrectorOutput},
         inputs::{corrector_context_input, verification_input},
@@ -13,7 +14,6 @@ use crate::{
     },
     domain::narrative::TurnDraft,
     inference::types::{CallInput, InputPart},
-    prompt_config::ReviewConfig,
 };
 pub(crate) struct Verification<'a, C> {
     pub(crate) client: &'a C,
@@ -47,11 +47,11 @@ impl<C: CorrectorClient> Verification<'_, C> {
         checked_verification(
             self.client,
             &feedback.proposals,
-            &crate::prompt_config::render_player_character(
+            &crate::components::prompt::render_player_character(
                 &self.prompt.verification.instructions,
                 &scope.context.session.player_character,
             ),
-            &crate::prompt_config::render_player_character(
+            &crate::components::prompt::render_player_character(
                 &self.prompt.verification.question,
                 &scope.context.session.player_character,
             ),

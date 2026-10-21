@@ -20,8 +20,8 @@ impl DramaState {
         for d in &self.directions {
             for s in &d.core.selections {
                 occupied.insert(s.actor.clone(), d.core.id.clone());
-                if s.realization.required
-                    && let Some(partner) = s.realization.counterpart.as_ref()
+                if s.realization.required()
+                    && let Some(partner) = s.realization.counterpart()
                     && partner != player
                 {
                     occupied.insert(partner.clone(), d.core.id.clone());
@@ -51,8 +51,8 @@ impl DramaState {
                 if s.actor == actor {
                     role = Some("holder");
                     false
-                } else if s.realization.required
-                    && s.realization.counterpart.as_deref() == Some(actor)
+                } else if s.realization.required()
+                    && s.realization.counterpart().map(String::as_str) == Some(actor)
                 {
                     role.get_or_insert("required_counterpart");
                     false
@@ -110,8 +110,8 @@ impl DramaState {
         let mut members = Vec::new();
         for s in &direction.core.selections {
             members.push(s.actor.clone());
-            if s.realization.required
-                && let Some(partner) = &s.realization.counterpart
+            if s.realization.required()
+                && let Some(partner) = s.realization.counterpart()
                 && npcs.iter().any(|e| &e.actor == partner)
             {
                 members.push(partner.clone());
@@ -195,9 +195,14 @@ impl DramaState {
                 self.apply_allocation(pending.direction, &pending.eligibility, config, turn);
             } else if pending.direction.topology_allocation {
                 for adjustment in &mut self.topology.adjustments {
-                    if adjustment.action == Some(crate::domain::drama::topology::Action::Rewire) {
-                        adjustment.action = Some(crate::domain::drama::topology::Action::Omit);
-                        adjustment.counterpart = None;
+                    if let crate::domain::drama::topology::AdjustmentAction::Rewire {
+                        actor, ..
+                    } = &adjustment.action
+                    {
+                        adjustment.action =
+                            crate::domain::drama::topology::AdjustmentAction::Omit {
+                                actor: actor.clone(),
+                            };
                         adjustment.reason = "no eligible event opening; omit instead".into();
                     }
                 }
@@ -344,36 +349,40 @@ impl DramaState {
         &mut self,
         records: &[crate::domain::proposal_feedback::RejectionRecord],
     ) {
-        use crate::domain::proposal_feedback::{ProposalKind, RejectionScope};
+        use crate::domain::proposal_feedback::ProposalKind;
         for r in records {
             if let Some(old) = self.creative.proposal_rejections.iter_mut().find(|old| {
                 old.turn == r.turn
                     && old.rejection.proposal_ref == r.rejection.proposal_ref
-                    && old.rejection.scope == r.rejection.scope
+                    && old.rejection.scope.is_future() == r.rejection.scope.is_future()
                     && old.rejection.faulty_premise == r.rejection.faulty_premise
             }) {
                 *old = r.clone();
             } else {
                 self.creative.proposal_rejections.push(r.clone());
             }
-            match r.original.kind {
+            match r.original.kind() {
                 ProposalKind::Opening => {
-                    if r.rejection.scope == RejectionScope::FuturePlan {
-                        self.directions.retain(|d| d.core.id != r.original.owner_id);
+                    if r.rejection.scope.is_future() {
+                        self.directions
+                            .retain(|d| d.core.id != r.original.owner_id());
                     } else {
                         for d in &mut self.directions {
-                            if d.core.id == r.original.owner_id {
+                            if d.core.id == r.original.owner_id() {
                                 d.opening = None;
                             }
                         }
                     }
                 }
                 ProposalKind::Setup | ProposalKind::Payoff => {
-                    if self.creative.selected_payoff_hook_id.as_deref()
-                        == Some(&r.original.owner_id)
+                    if self
+                        .creative
+                        .selected_payoff
+                        .as_ref()
+                        .map(|p| p.hook_id.as_str())
+                        == Some(r.original.owner_id())
                     {
-                        self.creative.selected_payoff_hook_id = None;
-                        self.creative.payoff_opening = None;
+                        self.creative.selected_payoff = None;
                     }
                 }
             }

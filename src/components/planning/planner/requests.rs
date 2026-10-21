@@ -221,7 +221,7 @@ impl WorldPlanningSession {
     }
     pub(super) fn background_request(
         &self,
-        instructions: &crate::prompt_config::PlanningInstructions,
+        instructions: &crate::components::planning::config::PlanningInstructions,
     ) -> Result<StructuredRequest> {
         let state = self.state.drama.as_ref().filter(|_| self.config.enabled);
         let drama = BackgroundDrama {
@@ -490,7 +490,7 @@ impl WorldPlanningSession {
     /// Each schema and history selection belongs to its own function contract.
     pub fn recognition_tasks(
         &self,
-        instructions: &crate::prompt_config::PlanningInstructions,
+        instructions: &crate::components::planning::config::PlanningInstructions,
     ) -> Result<Vec<PlanningRequest>> {
         if !self.config.enabled {
             return Ok(Vec::new());

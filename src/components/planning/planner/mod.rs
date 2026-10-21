@@ -16,8 +16,8 @@ use crate::{
 };
 mod assembly;
 pub use assembly::{
-    Background, BackgroundChecked, Recognition, RecognitionChecked, UpdatePending, UpdateReady,
-    WorldUpdate,
+    Background, BackgroundChecked, Recognition, RecognitionChecked, RecognitionPending,
+    UpdatePending, UpdateReady, WorldUpdate,
 };
 pub(crate) mod requests;
 

@@ -13,8 +13,8 @@ fn profiles_require_actual_counterparts_and_never_summon_offscreen_family() {
     let pool = vec![eligible("香草", true), eligible("巧克力", true)];
     for seed in 0..100 {
         let s = sample(f, "香草", &pool, "嘉祥", &seed.to_string());
-        assert_eq!(s.counterpart.as_deref(), Some("巧克力"));
-        assert!(!s.player_dependent);
+        assert_eq!(s.counterpart().map(String::as_str), Some("巧克力"));
+        assert!(!s.player_dependent());
     }
 }
 
@@ -28,12 +28,12 @@ fn independent_personal_profiles_allow_solo_and_player_only_when_explicit() {
     }
     for n in 0..100 {
         let s = sample(&f, "红豆", &pool, "嘉祥", &n.to_string());
-        assert!(s.counterpart.is_none());
+        assert!(s.counterpart().is_none());
     }
     let f = c.facets.iter().find(|f| f.id == "azuki_3").unwrap();
     let s = sample(f, "红豆", &pool, "嘉祥", "one");
-    assert_eq!(s.counterpart.as_deref(), Some("嘉祥"));
-    assert!(s.player_dependent);
+    assert_eq!(s.counterpart().map(String::as_str), Some("嘉祥"));
+    assert!(s.player_dependent());
 }
 
 #[test]
@@ -62,19 +62,19 @@ fn scene_participant_adds_player_without_changing_profile_draws() {
         let before = sample(&npc_only, "香草", &pool, "嘉祥", &seed);
         let after = sample(f, "香草", &pool, "嘉祥", &seed);
         assert_eq!(before.scale, after.scale);
-        assert_eq!(before.required, after.required);
-        if before.relation.is_some() && after.relation.is_some() {
-            assert_eq!(before.relation, after.relation);
+        assert_eq!(before.required(), after.required());
+        if before.relation().is_some() && after.relation().is_some() {
+            assert_eq!(before.relation(), after.relation());
         }
         assert_eq!(
-            after.player_dependent,
-            after.counterpart.as_deref() == Some("嘉祥")
+            after.player_dependent(),
+            after.counterpart().map(String::as_str) == Some("嘉祥")
         );
-        match after.counterpart.as_deref() {
+        match after.counterpart().map(String::as_str) {
             Some("嘉祥") => saw_player = true,
             Some("巧克力" | "枫") => saw_npc = true,
             None => {
-                assert!(!after.required);
+                assert!(!after.required());
                 saw_solo = true;
             }
             other => panic!("unexpected counterpart: {other:?}"),
@@ -124,8 +124,8 @@ fn production_targets_preserve_specific_relationships_and_reach_characterization
         assert!(
             (0..256).any(|n| {
                 sample(f, &candidate.actor, &pool, "嘉祥", &n.to_string())
-                    .counterpart
-                    .as_deref()
+                    .counterpart()
+                    .map(String::as_str)
                     == Some(candidate.counterpart.as_str())
             }),
             "unreachable characterization: {}",
@@ -160,7 +160,7 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
         let mut counts = std::collections::BTreeMap::new();
         for seed in 0..4000 {
             let s = sample(&f, actor, &pool, "嘉祥", &seed.to_string());
-            let target = s.counterpart.unwrap();
+            let target = s.counterpart().cloned().unwrap();
             assert_ne!(target, actor);
             *counts.entry(target).or_insert(0) += 1;
         }
@@ -182,8 +182,8 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
     let mut sister = 0;
     for seed in 0..6000 {
         match sample(&f, "香草", &pool, "嘉祥", &seed.to_string())
-            .counterpart
-            .as_deref()
+            .counterpart()
+            .map(String::as_str)
         {
             None => solo += 1,
             Some("巧克力") => sister += 1,
@@ -203,7 +203,7 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
     let mut counts = std::collections::BTreeMap::new();
     for seed in 0..4000 {
         let s = sample(&f, "香草", &pool, "嘉祥", &seed.to_string());
-        *counts.entry(s.counterpart.unwrap()).or_insert(0) += 1;
+        *counts.entry(s.counterpart().cloned().unwrap()).or_insert(0) += 1;
     }
     assert_eq!(counts.len(), 4);
     assert!(counts.values().all(|count| (850..1150).contains(count)));
@@ -245,7 +245,7 @@ fn ordinary_counterparts_busy_elsewhere_are_drawn_less_often_and_idle_streams_ar
             sample(f, "巧克力", &pool, "嘉祥", &seed)
         );
         let s = sample_weighted(f, "巧克力", &pool, "嘉祥", &seed, &busy);
-        if let Some(name) = s.counterpart {
+        if let Some(name) = s.counterpart().cloned() {
             *counts.entry(name).or_default() += 1;
         }
     }

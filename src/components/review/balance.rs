@@ -136,7 +136,7 @@ impl BalanceRecognition<'_> {
         let output = self
             .corrector
             .recognize_balance(
-                &crate::prompt_config::render_player_character(
+                &crate::components::prompt::render_player_character(
                     r.instructions,
                     &r.context.session.player_character,
                 ),
@@ -148,7 +148,7 @@ impl BalanceRecognition<'_> {
                         r.attempt_id,
                         r.request_id,
                         LANE,
-                        crate::prompt_config::HistorySelection::Recent {
+                        crate::components::review::config::HistorySelection::Recent {
                             turns: r.window_turns,
                         },
                     )),

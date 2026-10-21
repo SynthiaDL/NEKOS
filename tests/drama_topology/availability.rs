@@ -4,7 +4,7 @@ use super::support::{
 use nekos::domain::drama::{
     DramaState, Eligibility,
     realization::{Scale, default_profiles},
-    topology::{Action, Kind, PendingRequest, Span},
+    topology::{AdjustmentAction, Kind, PendingRequest, Span},
 };
 use std::collections::BTreeMap;
 
@@ -16,7 +16,10 @@ fn leaving_follows_activity_time_not_turn_count() {
             .filter(|seed| {
                 let mut next = state.clone();
                 advance(&config, &assessment, &mut next, &actors, *seed);
-                next.topology.adjustments[0].action.is_some()
+                !matches!(
+                    next.topology.adjustments[0].action,
+                    AdjustmentAction::Unchanged
+                )
             })
             .count()
     };
@@ -60,7 +63,10 @@ fn an_unanswered_request_from_a_partner_keeps_her() {
     for seed in 0..100 {
         let mut next = state.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
-        assert_eq!(next.topology.adjustments[0].action, None);
+        assert_eq!(
+            next.topology.adjustments[0].action,
+            AdjustmentAction::Unchanged
+        );
     }
 }
 
@@ -79,8 +85,8 @@ fn npcs_with_the_player_can_be_sought_out_but_never_leave() {
         let mut next = initial.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
         for adjustment in &next.topology.adjustments {
-            assert_ne!(adjustment.actor.as_deref(), Some("a"));
-            sought |= adjustment.counterpart.as_deref() == Some("a");
+            assert_ne!(adjustment.actor().map(String::as_str), Some("a"));
+            sought |= adjustment.counterpart().map(String::as_str) == Some("a");
         }
     }
     assert!(sought);
@@ -113,9 +119,9 @@ fn partners_in_young_activities_are_drawn_less_often() {
         let mut next = initial.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
         let adjustment = &next.topology.adjustments[0];
-        if adjustment.action == Some(Action::Rewire) {
+        if matches!(adjustment.action, AdjustmentAction::Rewire { .. }) {
             *counts
-                .entry(adjustment.counterpart.clone().unwrap())
+                .entry(adjustment.counterpart().cloned().unwrap())
                 .or_default() += 1;
         }
     }
@@ -150,7 +156,7 @@ fn ordinary_draw_prefers_counterparts_who_are_free() {
         advance(&config, &assessment, &mut next, &actors, seed);
         for s in next.directions().flat_map(|d| &d.core.selections) {
             if s.actor == "a"
-                && let Some(name) = &s.realization.counterpart
+                && let Some(name) = s.realization.counterpart()
             {
                 *counts.entry(name.clone()).or_default() += 1;
             }
@@ -185,7 +191,7 @@ fn asleep_npcs_are_approached_at_the_floor_but_never_act_and_absent_ones_are_nev
         for s in next.directions().flat_map(|d| &d.core.selections) {
             assert_eq!(s.actor, "a");
             *counts
-                .entry(s.realization.counterpart.clone().unwrap())
+                .entry(s.realization.counterpart().cloned().unwrap())
                 .or_default() += 1;
         }
     }
@@ -297,7 +303,7 @@ fn a_scene_too_young_to_leave_keeps_counterparts_inside_it() {
                 *seen
                     .entry((
                         s.actor.clone(),
-                        s.realization.counterpart.clone(),
+                        s.realization.counterpart().cloned(),
                         s.stays_in.is_some(),
                     ))
                     .or_default() += 1;

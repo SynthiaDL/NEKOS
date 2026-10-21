@@ -1,5 +1,6 @@
 use crate::{
     Result,
+    components::review::config::HistorySelection,
     components::review::{
         client::WriterOutput,
         inputs::{context_cache_prefix, recent_transcript_input},
@@ -9,7 +10,6 @@ use crate::{
         Authority, ContextKind, LogicalContext,
         types::{CallInput, ModelContent},
     },
-    prompt_config::{BehaviorConfig, HistorySelection},
 };
 pub(crate) struct ReviewTurn<'a> {
     pub(crate) context: &'a CommittedContext,
@@ -82,7 +82,7 @@ impl<'a> ReviewTurn<'a> {
         request_id: &'a str,
         attempt_id: &'a str,
         root_session_id: &str,
-        prompts: &BehaviorConfig,
+        balance_history_window: usize,
     ) -> ReviewTurn<'a> {
         let sampling_key = format!(
             "{}:{}",
@@ -98,10 +98,7 @@ impl<'a> ReviewTurn<'a> {
             committed_history_len,
             sampling_key,
             corrector_cache_prefix: context_cache_prefix(context),
-            recent_history: recent_transcript_input(
-                context,
-                prompts.corrector.balance.history_window,
-            ),
+            recent_history: recent_transcript_input(context, balance_history_window),
         }
     }
 }

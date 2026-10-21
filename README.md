@@ -4,7 +4,7 @@
 
 ## 运行
 
-配置入口见 [runtime.toml](runtime.toml) 与 [prompts.toml](prompts.toml)。完成所选 CLI 后端的登录，或按 [.env.example](.env.example) 显式导出 HTTP 凭据；程序不自动读取 `.env`。
+配置入口为 [runtime.toml](runtime.toml)，分别引用规划、写作和审校的 [planning.toml](planning.toml)、[writing.toml](writing.toml)、[review.toml](review.toml)。完成所选 CLI 后端的登录，或按 [.env.example](.env.example) 显式导出 HTTP 凭据；程序不自动读取 `.env`。
 
 ```sh
 cargo run -- --help

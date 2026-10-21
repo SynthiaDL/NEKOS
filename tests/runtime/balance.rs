@@ -7,8 +7,8 @@ use nekos::{
         client::{AuditTask, CorrectorClient, CorrectorOutput},
         types::{AuditResult, VerificationResult},
     },
+    config::StartupData,
     inference::LogicalContext,
-    prompt_config::BehaviorConfig,
     repository::Repository,
 };
 use std::{
@@ -73,9 +73,9 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::config::catalogs::load_balance(
+    let mut balance = nekos::components::review::config::balance::load_balance(
         std::path::Path::new("."),
-        &nekos::config::catalogs::BalanceSettings {
+        &nekos::components::review::config::balance::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             min_window: 1,
             rejection_step: 1.0,
@@ -93,7 +93,7 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
         category.limit = 0;
     }
     let version = balance.recognition_fingerprint.clone();
-    config.corrector.balance.policy = Some(balance);
+    config.review.balance.policy = Some(balance);
     let writer = FakeWriter::new(vec![
         Ok(draft(
             1,
@@ -169,9 +169,9 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
         .await
         .unwrap();
     let mut config = prompts();
-    config.corrector.balance.policy = nekos::config::catalogs::load_balance(
+    config.review.balance.policy = nekos::components::review::config::balance::load_balance(
         std::path::Path::new("."),
-        &nekos::config::catalogs::BalanceSettings {
+        &nekos::components::review::config::balance::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             enabled: true,
             window: 8,
@@ -233,9 +233,9 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::config::catalogs::load_balance(
+    let mut balance = nekos::components::review::config::balance::load_balance(
         std::path::Path::new("."),
-        &nekos::config::catalogs::BalanceSettings {
+        &nekos::components::review::config::balance::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             min_window: 1,
             enabled: true,
@@ -248,7 +248,7 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
     .unwrap()
     .unwrap();
     balance.catalog.relations.truncate(1);
-    config.corrector.balance.policy = Some(balance);
+    config.review.balance.policy = Some(balance);
     let writer = FakeWriter::new(vec![
         Ok(draft(1, "香草：我想喝茶。\n巧克力：好呀。")),
         Ok(draft(1, "香草：我要冰淇淋。\n巧克力：我也要。")),
@@ -323,11 +323,11 @@ impl CorrectorClient for FailingBalanceAudits {
     }
 }
 
-fn balance_diagnostic_prompts() -> BehaviorConfig {
+fn balance_diagnostic_prompts() -> StartupData {
     let mut config = prompts();
-    config.corrector.balance.policy = nekos::config::catalogs::load_balance(
+    config.review.balance.policy = nekos::components::review::config::balance::load_balance(
         std::path::Path::new("."),
-        &nekos::config::catalogs::BalanceSettings {
+        &nekos::components::review::config::balance::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
             enabled: true,
             window: 8,
@@ -385,7 +385,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
         .find(|s| s.stage == "balance_recognition_history")
         .expect("successful sibling must be recorded");
     assert!(backfill.usage.input_tokens > 0);
-    assert_eq!(attempt.status, "failed");
+    assert_eq!(attempt.status.as_str(), "failed");
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
 }
 
@@ -416,7 +416,7 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
         .find(|s| s.stage == "balance_recognition")
         .expect("successful candidate recognition must be recorded");
     assert!(recognized.usage.input_tokens > 0);
-    assert_eq!(attempt.status, "failed");
+    assert_eq!(attempt.status.as_str(), "failed");
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 

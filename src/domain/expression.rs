@@ -18,15 +18,72 @@ pub struct Style {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct Catalog {
-    #[serde(default)]
+#[serde(try_from = "SharedCatalogFile")]
+pub struct SharedCatalog {
     characters: Vec<String>,
-    character: Option<String>,
+    fallback: Style,
+    styles: Vec<Style>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "CharacterCatalogFile")]
+pub struct CharacterCatalog {
+    character: String,
     fallback: Option<Style>,
     styles: Vec<Style>,
     /// Absent means all shared styles; an empty list means none.
     allowed_shared_styles: Option<Vec<String>>,
     base_voice: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SharedCatalogFile {
+    characters: Vec<String>,
+    fallback: Style,
+    styles: Vec<Style>,
+    #[serde(flatten)]
+    metadata: BTreeMap<String, serde_json::Value>,
+}
+impl TryFrom<SharedCatalogFile> for SharedCatalog {
+    type Error = &'static str;
+    fn try_from(file: SharedCatalogFile) -> std::result::Result<Self, Self::Error> {
+        if ["character", "allowed_shared_styles", "base_voice"]
+            .iter()
+            .any(|key| file.metadata.contains_key(*key))
+        {
+            return Err("shared catalog cannot contain character catalog fields");
+        }
+        Ok(Self {
+            characters: file.characters,
+            fallback: file.fallback,
+            styles: file.styles,
+        })
+    }
+}
+#[derive(Deserialize)]
+struct CharacterCatalogFile {
+    character: String,
+    fallback: Option<Style>,
+    styles: Vec<Style>,
+    allowed_shared_styles: Option<Vec<String>>,
+    base_voice: Option<String>,
+    #[serde(flatten)]
+    metadata: BTreeMap<String, serde_json::Value>,
+}
+impl TryFrom<CharacterCatalogFile> for CharacterCatalog {
+    type Error = &'static str;
+    fn try_from(file: CharacterCatalogFile) -> std::result::Result<Self, Self::Error> {
+        if file.metadata.contains_key("characters") {
+            return Err("character catalog cannot contain shared characters");
+        }
+        Ok(Self {
+            character: file.character,
+            fallback: file.fallback,
+            styles: file.styles,
+            allowed_shared_styles: file.allowed_shared_styles,
+            base_voice: file.base_voice,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -53,9 +110,9 @@ fn invalid(message: impl std::fmt::Display) -> Error {
     Error::InvalidConfiguration(format!("expression styles: {message}"))
 }
 
-fn validate_catalog(catalog: &Catalog) -> Result<()> {
+fn validate_catalog(fallback: Option<&Style>, styles: &[Style]) -> Result<()> {
     let mut ids = BTreeSet::new();
-    for style in catalog.fallback.iter().chain(&catalog.styles) {
+    for style in fallback.into_iter().chain(styles) {
         if style.id.trim().is_empty()
             || style.name.trim().is_empty()
             || style.instruction.trim().is_empty()
@@ -64,20 +121,16 @@ fn validate_catalog(catalog: &Catalog) -> Result<()> {
             return Err(invalid(format!("{}: empty or duplicate style", "catalog")));
         }
     }
-    if catalog.fallback.as_ref().is_some_and(|s| s.id != "natural")
-        || catalog.styles.iter().any(|s| s.id == "natural")
-    {
+    if fallback.is_some_and(|s| s.id != "natural") || styles.iter().any(|s| s.id == "natural") {
         return Err(invalid("natural must be the fallback, not a style"));
     }
     Ok(())
 }
 
 impl ExpressionConfig {
-    pub fn from_catalogs(shared: Catalog, characters: Vec<Catalog>) -> Result<Self> {
-        validate_catalog(&shared)?;
-        let natural = shared
-            .fallback
-            .ok_or_else(|| invalid("shared catalog requires natural fallback"))?;
+    pub fn from_catalogs(shared: SharedCatalog, characters: Vec<CharacterCatalog>) -> Result<Self> {
+        validate_catalog(Some(&shared.fallback), &shared.styles)?;
+        let natural = shared.fallback;
         let mut pools = BTreeMap::new();
         for actor in &shared.characters {
             if actor.trim().is_empty() || pools.contains_key(actor) {
@@ -94,13 +147,11 @@ impl ExpressionConfig {
         }
         let mut overridden = BTreeSet::new();
         for catalog in characters {
-            validate_catalog(&catalog)?;
-            let actor = catalog
-                .character
-                .filter(|a| !a.trim().is_empty())
-                .ok_or_else(|| {
-                    invalid(format!("{}: character is required", "character catalog"))
-                })?;
+            validate_catalog(catalog.fallback.as_ref(), &catalog.styles)?;
+            let actor = catalog.character;
+            if actor.trim().is_empty() {
+                return Err(invalid("character catalog requires a nonempty character"));
+            }
             if !overridden.insert(actor.clone()) {
                 return Err(invalid(format!("duplicate character catalog: {actor}")));
             }
@@ -188,7 +239,7 @@ mod tests {
     use std::path::Path;
 
     fn configured() -> ExpressionConfig {
-        crate::config::catalogs::load_expression(
+        crate::components::review::config::expression::load_expression(
             Path::new("prompts/nekomimi-expression-styles.json"),
             &["chocola", "vanilla", "azuki", "fraise"].map(|name| {
                 std::path::PathBuf::from(format!("prompts/{name}-expression-styles.json"))
@@ -278,6 +329,25 @@ mod tests {
     }
 
     #[test]
+    fn shared_and_character_catalogs_have_distinct_contracts() {
+        let shared = include_str!("../../prompts/nekomimi-expression-styles.json");
+        let character = include_str!("../../prompts/vanilla-expression-styles.json");
+        assert!(serde_json::from_str::<SharedCatalog>(shared).is_ok());
+        assert!(serde_json::from_str::<CharacterCatalog>(character).is_ok());
+        assert!(serde_json::from_str::<SharedCatalog>(character).is_err());
+        assert!(serde_json::from_str::<CharacterCatalog>(shared).is_err());
+        let mut missing_fallback: serde_json::Value = serde_json::from_str(shared).unwrap();
+        let mut mixed_shared = missing_fallback.clone();
+        mixed_shared["character"] = serde_json::json!("香草");
+        assert!(serde_json::from_value::<SharedCatalog>(mixed_shared).is_err());
+        let mut mixed_character: serde_json::Value = serde_json::from_str(character).unwrap();
+        mixed_character["characters"] = serde_json::json!(["香草"]);
+        assert!(serde_json::from_value::<CharacterCatalog>(mixed_character).is_err());
+        missing_fallback.as_object_mut().unwrap().remove("fallback");
+        assert!(serde_json::from_value::<SharedCatalog>(missing_fallback).is_err());
+    }
+
+    #[test]
     fn malformed_catalog_is_rejected_before_generation() {
         let directory = tempfile::tempdir().unwrap();
         let character = directory.path().join("character.json");
@@ -288,7 +358,7 @@ mod tests {
         ] {
             std::fs::write(&character, source).unwrap();
             assert!(
-                crate::config::catalogs::load_expression(
+                crate::components::review::config::expression::load_expression(
                     Path::new("prompts/nekomimi-expression-styles.json"),
                     std::slice::from_ref(&character)
                 )

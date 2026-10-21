@@ -38,40 +38,34 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    let config = nekos::prompt_config::BehaviorConfig::load(&args.config)?
-        .drama_designer
+    let config = nekos::components::planning::config::file::load_drama_config(&args.config)?
         .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?;
     let phase = match args.phase {
-        Phase::Opening => nekos::components::planning::designer::DesignerPhase::Opening,
-        Phase::Setups => nekos::components::planning::designer::DesignerPhase::Setups,
-        Phase::Payoff => nekos::components::planning::designer::DesignerPhase::Payoff,
+        Phase::Opening => nekos_tools::designer::DesignerPhase::Opening,
+        Phase::Setups => nekos_tools::designer::DesignerPhase::Setups,
+        Phase::Payoff => nekos_tools::designer::DesignerPhase::Payoff,
     };
-    let input: nekos::components::planning::designer::DesignerInput =
+    let input: nekos_tools::designer::DesignerInput =
         serde_json::from_str(&std::fs::read_to_string(args.input)?)?;
     let input = input.check(phase)?;
-    let request = nekos::components::planning::designer::designer_request(
-        phase,
-        &config.event_designer,
-        &input.player_character,
-        &input,
-    )?;
+    let request = nekos_tools::designer::designer_request(&config.event_designer, &input)?;
     let rendered: serde_json::Value = serde_json::from_str(&request.input.text())?;
     let mut artifact = serde_json::json!({"instructions":request.instructions,"input":rendered,"schema":request.schema,"called":false});
     if args.call {
         let runtime = nekos_tools::runtime_configuration()?;
         nekos_tools::init_logging(&runtime)?;
         let task = match phase {
-            nekos::components::planning::designer::DesignerPhase::Opening => {
+            nekos_tools::designer::DesignerPhase::Opening => {
                 nekos::components::planning::PlanningTask::Opening
             }
-            nekos::components::planning::designer::DesignerPhase::Setups => {
+            nekos_tools::designer::DesignerPhase::Setups => {
                 nekos::components::planning::PlanningTask::Setups
             }
-            nekos::components::planning::designer::DesignerPhase::Payoff => {
+            nekos_tools::designer::DesignerPhase::Payoff => {
                 nekos::components::planning::PlanningTask::Payoff
             }
         };
-        let mut client_config = runtime
+        let client_config = runtime
             .planning
             .get(&task)
             .ok_or_else(|| {
@@ -80,18 +74,21 @@ async fn main() -> Result<()> {
                 )
             })?
             .clone();
-        if let Some(backend) = args.backend {
-            client_config.backend = match backend {
-                Backend::Antigravity => nekos::config::BackendKind::Antigravity,
-                Backend::Gemini => nekos::config::BackendKind::Gemini,
-            };
-        }
-        if let Some(model) = args.model {
-            client_config.model = model;
-        }
-        if let Some(effort) = args.effort {
-            client_config.reasoning_effort = effort;
-        }
+        let backend = match args.backend {
+            Some(Backend::Antigravity) => nekos::config::BackendKind::Antigravity,
+            Some(Backend::Gemini) => nekos::config::BackendKind::Gemini,
+            None => client_config.backend.kind(),
+        };
+        let model = args.model.unwrap_or_else(|| client_config.model.clone());
+        let effort = args.effort.unwrap_or_else(|| {
+            client_config
+                .backend
+                .reasoning_effort()
+                .unwrap_or("none")
+                .to_owned()
+        });
+        let client_config =
+            nekos_tools::reconfigure_client(&client_config, backend, &model, &effort)?;
         let client = client_config
             .clone()
             .check(&runtime.llm_backends)?
@@ -104,15 +101,14 @@ async fn main() -> Result<()> {
         .await
         .map_err(|_| InferenceError::RequestTimeout("isolated drama probe".into()))??;
         let checked = request.check_output(result.value.clone())?;
-        artifact["validation"] =
-            match nekos::components::planning::designer::validate_designer_output(
-                &input,
-                phase.settings(&config.event_designer).candidate_count,
-                checked,
-            ) {
-                Ok(report) => serde_json::json!({"passed":true,"report":report}),
-                Err(error) => serde_json::json!({"passed":false,"error":error.to_string()}),
-            };
+        artifact["validation"] = match nekos_tools::designer::validate_designer_output(
+            &input,
+            phase.settings(&config.event_designer).candidate_count,
+            checked,
+        ) {
+            Ok(report) => serde_json::json!({"passed":true,"report":report}),
+            Err(error) => serde_json::json!({"passed":false,"error":error.to_string()}),
+        };
         artifact["called"] = true.into();
         artifact["value"] = result.value;
         artifact["usage"] = serde_json::to_value(result.usage)?;

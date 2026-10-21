@@ -33,7 +33,7 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
         audits: bindings
             .audits
             .iter()
-            .map(|(n, c)| Ok((n.clone(), review(c)?)))
+            .map(|(id, c)| Ok((id.clone(), review(c)?)))
             .collect::<Result<_>>()?,
         verification: review(&bindings.verification)?,
         revision_continuity: review(&bindings.revision_continuity)?,
@@ -56,6 +56,15 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
             .transpose()?,
         planning,
     };
-    let runtime = Orchestrator::new(storage, clients, config.prompts)?;
+    let runtime = Orchestrator::new(
+        storage,
+        clients,
+        config.workflow,
+        config.planner,
+        config.drama_designer,
+        config.writer,
+        config.revision_writer,
+        config.review,
+    )?;
     super::repl::run(&runtime, &config.character_canon, &config.player_character).await
 }

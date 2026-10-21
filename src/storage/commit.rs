@@ -14,7 +14,7 @@ impl Storage {
         let receipt = self.connection.call(move |db| {
             let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             if let Some(turn)=turn_by_request(&tx,&batch.expected.session_id,&batch.request_id)? {
-                tx.execute("UPDATE generation_attempts SET status='duplicate',linked_turn_id=?2,finished_at=unixepoch() WHERE id=?1",rusqlite::params![batch.attempt_id,turn.id])?;
+                tx.execute("UPDATE generation_attempts SET status='duplicate',error=NULL,linked_turn_id=?2,finished_at=unixepoch() WHERE id=?1",rusqlite::params![batch.attempt_id,turn.id])?;
                 tx.commit()?;
                 return Ok(Some(CommitReceipt{turn,inserted:false}));
             }
@@ -24,7 +24,7 @@ impl Storage {
             tx.execute("INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",rusqlite::params![turn.id,turn.session_id,turn.parent_turn_id,turn.request_id,turn.turn_sequence,turn.user_input,turn.end_time,usage])?;
             write_documents(&tx,&turn.id,false,&batch.documents)?;
             tx.execute("UPDATE session_last_turns SET last_turn_id=?2 WHERE session_id=?1",rusqlite::params![turn.session_id,turn.id])?;
-            tx.execute("UPDATE generation_attempts SET status='completed',linked_turn_id=?2,finished_at=unixepoch() WHERE id=?1",rusqlite::params![batch.attempt_id,turn.id])?;
+            tx.execute("UPDATE generation_attempts SET status='completed',error=NULL,linked_turn_id=?2,finished_at=unixepoch() WHERE id=?1",rusqlite::params![batch.attempt_id,turn.id])?;
             tx.commit()?;
             Ok(Some(CommitReceipt{turn,inserted:true}))
         }).await?;

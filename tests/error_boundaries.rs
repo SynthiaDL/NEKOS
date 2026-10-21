@@ -48,8 +48,8 @@ fn referenced_prompt_file_failure_preserves_both_paths_and_io_cause() {
     let error = anyhow::Error::new(RuntimeConfigFile::load(&path).err().unwrap());
     let rendered = format!("{error:#}");
     assert!(rendered.contains(&path.display().to_string()));
-    assert!(rendered.contains(&directory.path().join("prompts.toml").display().to_string()));
-    assert!(rendered.contains("prompt_config"));
+    assert!(rendered.contains(&directory.path().join("planning.toml").display().to_string()));
+    assert!(rendered.contains("planning_config"));
     assert!(error.root_cause().is::<std::io::Error>());
 }
 

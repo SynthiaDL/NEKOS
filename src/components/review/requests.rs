@@ -2,9 +2,11 @@
 use super::{auditing::CandidateReviewInputs, client::AuditTask, context::ReviewTurn};
 use crate::{
     Result,
+    components::review::config::AuditConfig,
+    components::review::config::ReviewConfig,
+    components::review::config::WritingConfig,
     domain::{narrative::TurnDraft, turns::CommittedContext},
     inference::LogicalContext,
-    prompt_config::{AuditPrompt, BehaviorConfig, WriterPrompt},
 };
 
 #[derive(Clone, Copy)]
@@ -23,8 +25,8 @@ pub struct AuditRequest {
     pub context: LogicalContext,
 }
 pub fn audit_request(
-    prompts: &BehaviorConfig,
-    audit: &AuditPrompt,
+    review: &ReviewConfig,
+    audit: &AuditConfig,
     input: AuditInput<'_>,
 ) -> AuditRequest {
     let scope = ReviewTurn::new(
@@ -33,14 +35,10 @@ pub fn audit_request(
         input.request_id,
         input.attempt_id,
         &input.context.session.id,
-        prompts,
+        review.balance.history_window,
     );
-    let candidate = CandidateReviewInputs::new(
-        &prompts.corrector,
-        &scope,
-        input.world_context_text,
-        input.draft,
-    );
+    let candidate =
+        CandidateReviewInputs::new(review, &scope, input.world_context_text, input.draft);
     candidate.request(&scope, input.world_context_text, input.draft, audit)
 }
 pub struct WriterInput {
@@ -51,7 +49,7 @@ pub fn writer_draft_input(
     context: &CommittedContext,
     user_input: &str,
     world: &str,
-    prompt: &WriterPrompt,
+    prompt: &WritingConfig,
     boundary: &str,
 ) -> Result<WriterInput> {
     let mut text = crate::components::review::inputs::render_writer_turn_input(context, user_input);
@@ -73,7 +71,7 @@ pub fn writer_draft_input(
         expression_draws,
     })
 }
-pub fn append_turn_reminder(input: &mut String, writer: &WriterPrompt) {
+pub fn append_turn_reminder(input: &mut String, writer: &WritingConfig) {
     if let Some(reminder) = &writer.turn_reminder {
         input.push_str("\n\n");
         input.push_str(reminder.trim_end());

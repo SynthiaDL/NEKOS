@@ -3,7 +3,7 @@ use nekos::domain::drama::{
     ActiveFacet, ActivityCoupling, DramaConfig, DramaState, Impact,
     events::Citation,
     realization::{Scale, default_profiles},
-    topology::{Action, ActivityScene, DurationBasis, Key, Kind, RequiredActor, Span},
+    topology::{ActivityScene, AdjustmentAction, DurationBasis, Key, Kind, RequiredActor, Span},
 };
 
 #[test]
@@ -15,28 +15,34 @@ fn forced_schedule_bypasses_persona_readiness_and_cooldown_and_draws_uniformly()
         let mut next = state.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
         let a = &next.topology.adjustments[0];
-        actors_drawn[usize::from(a.actor.as_deref() == Some("b"))] += 1;
-        match a.action.unwrap() {
-            Action::Omit => {
+        actors_drawn[usize::from(a.actor().map(String::as_str) == Some("b"))] += 1;
+        match &a.action {
+            AdjustmentAction::Omit { .. } => {
                 counts[0] += 1;
                 assert!(next.directions.is_empty());
             }
-            Action::Rewire => {
+            AdjustmentAction::Rewire {
+                target_initiators, ..
+            } => {
                 counts[1] += 1;
-                let mut participants =
-                    vec![a.actor.clone().unwrap(), a.counterpart.clone().unwrap()];
+                let mut participants = vec![
+                    a.actor().cloned().unwrap(),
+                    a.counterpart().cloned().unwrap(),
+                ];
                 participants.sort();
                 assert!(!state.topology.repeated().contains_key(&Key {
                     kind: Kind::Dyadic,
                     participants,
-                    initiators: a.target_initiators.clone(),
+                    initiators: target_initiators.clone(),
                 }));
-                assert_eq!(a.target_initiators, vec![a.actor.clone().unwrap()]);
+                assert_eq!(*target_initiators, vec![a.actor().cloned().unwrap()]);
                 assert!(next.directions[0].topology_allocation);
                 assert_eq!(next.cast_history.len(), 1);
                 assert_eq!(next.cooldown_remaining, 2);
             }
-            Action::Pair => unreachable!("no bystanders share a scene"),
+            AdjustmentAction::Unchanged | AdjustmentAction::Pair { .. } => {
+                unreachable!("no bystanders share a scene")
+            }
         }
         assert_eq!(next.pressure, 7.0);
     }
@@ -58,7 +64,10 @@ fn protected_and_required_actors_are_completely_exempt_and_illegal_rewire_omits(
     }];
     let mut next = state.clone();
     advance(&config, &assessment, &mut next, &actors, 1);
-    assert_eq!(next.topology.adjustments[0].action, None);
+    assert_eq!(
+        next.topology.adjustments[0].action,
+        AdjustmentAction::Unchanged
+    );
     assert_eq!(next.topology.omitted().len(), 0);
     assessment.required_actors.clear();
     assessment.eligibility[2].available = false;
@@ -67,8 +76,14 @@ fn protected_and_required_actors_are_completely_exempt_and_illegal_rewire_omits(
     for seed in 0..100 {
         let mut next = state.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
-        assert_eq!(next.topology.adjustments[0].actor.as_deref(), Some("b"));
-        assert_eq!(next.topology.adjustments[0].action, Some(Action::Omit));
+        assert_eq!(
+            next.topology.adjustments[0].actor().map(String::as_str),
+            Some("b")
+        );
+        assert!(matches!(
+            next.topology.adjustments[0].action,
+            AdjustmentAction::Omit { .. }
+        ));
     }
 }
 
@@ -95,7 +110,7 @@ fn overlapping_structures_share_one_action_and_omit_never_mutates_world_facts() 
             .topology
             .adjustments
             .iter()
-            .all(|a| a.action == Some(Action::Omit))
+            .all(|a| matches!(a.action, AdjustmentAction::Omit { .. }))
     );
     assert_eq!(state.topology.omitted().len(), 1);
     assert_eq!(state.creative, creative);
@@ -124,7 +139,10 @@ fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_con
     let retry = next.clone();
     assert!(next.cast_history.is_empty());
     next.accept_opening(None, &config, 3);
-    assert_eq!(next.topology.adjustments[0].action, Some(Action::Omit));
+    assert!(matches!(
+        next.topology.adjustments[0].action,
+        AdjustmentAction::Omit { .. }
+    ));
     assert!(next.cast_history.is_empty());
     assert_eq!(next.pressure, 7.0);
     assert_eq!(next.cooldown_remaining, 2);
@@ -162,8 +180,8 @@ fn reserved_partners_cannot_be_omitted_and_also_leave_their_repeated_solo_struct
         assert_eq!(state.topology.adjustments.len(), 3);
         let omitted = state.topology.omitted();
         for adjustment in &state.topology.adjustments {
-            assert!(adjustment.action.is_some());
-            if let Some(counterpart) = &adjustment.counterpart {
+            assert!(!matches!(adjustment.action, AdjustmentAction::Unchanged));
+            if let Some(counterpart) = adjustment.counterpart() {
                 assert!(!omitted.contains(counterpart));
             }
         }
@@ -185,10 +203,12 @@ fn rewire_can_reverse_roles_with_same_partner_when_no_new_partner_exists() {
         let mut next = state.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
         let adjustment = &next.topology.adjustments[0];
-        if adjustment.action == Some(Action::Rewire) {
-            assert_eq!(adjustment.actor.as_deref(), Some("b"));
-            assert_eq!(adjustment.counterpart.as_deref(), Some("a"));
-            assert_eq!(adjustment.target_initiators, vec!["b".to_string()]);
+        if matches!(adjustment.action, AdjustmentAction::Rewire { .. }) {
+            assert_eq!(adjustment.actor().map(String::as_str), Some("b"));
+            assert_eq!(adjustment.counterpart().map(String::as_str), Some("a"));
+            assert!(
+                matches!(&adjustment.action, AdjustmentAction::Rewire { target_initiators, .. } if target_initiators == &vec!["b".to_string()])
+            );
             found = true;
         }
     }
@@ -214,7 +234,7 @@ fn coupled_topology_rewire_cannot_escape_single_beat_subset() {
             .topology
             .adjustments
             .iter()
-            .any(|a| a.action == Some(Action::Rewire))
+            .any(|a| matches!(a.action, AdjustmentAction::Rewire { .. }))
         {
             saw_rewire = true;
             assert!(
@@ -237,7 +257,7 @@ fn coupled_topology_rewire_cannot_escape_single_beat_subset() {
             next.topology
                 .adjustments
                 .iter()
-                .all(|a| a.action != Some(Action::Rewire))
+                .all(|a| !matches!(a.action, AdjustmentAction::Rewire { .. }))
         );
     }
 }
@@ -270,7 +290,7 @@ fn lone_bystander_comments_are_paired_into_co_observation_by_probability() {
                 next.topology
                     .adjustments
                     .into_iter()
-                    .find(|a| a.action == Some(Action::Pair))
+                    .find(|a| matches!(a.action, AdjustmentAction::Pair { .. }))
             })
             .collect::<Vec<_>>()
     };
@@ -280,12 +300,14 @@ fn lone_bystander_comments_are_paired_into_co_observation_by_probability() {
     assert_eq!(all.len(), 400);
     for pair in &all {
         let mut two = vec![
-            pair.actor.clone().unwrap(),
-            pair.counterpart.clone().unwrap(),
+            pair.actor().cloned().unwrap(),
+            pair.counterpart().cloned().unwrap(),
         ];
         two.sort();
         assert_eq!(two, ["b", "c"]);
-        assert_eq!(pair.matter.as_deref(), Some("a 给主人喂松饼"));
+        assert!(
+            matches!(&pair.action, AdjustmentAction::Pair { matter, .. } if matter == "a 给主人喂松饼")
+        );
         assert!(pair.reason.contains("一伙"));
         assert!(state.directions.is_empty());
     }

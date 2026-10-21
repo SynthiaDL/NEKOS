@@ -1,6 +1,7 @@
 use super::backends::LlmBackendsFile;
-use super::{ApiCredential, ClientConfig, LoggingConfig, StartupConfig};
-use crate::components::planning::PlanningTask;
+use super::client::ClientFile;
+use super::{ApiCredential, LoggingConfig, StartupConfig};
+use crate::components::{planning::PlanningTask, review::AuditId};
 use crate::config::{Error, Result};
 use serde::Deserialize;
 use std::{
@@ -14,21 +15,24 @@ use std::{
 pub struct RuntimeConfigFile {
     version: u32,
     database: PathBuf,
-    prompt_config: PathBuf,
+    planning_config: PathBuf,
+    writing_config: PathBuf,
+    review_config: PathBuf,
+    workflow: crate::orchestrator::config::WorkflowConfig,
     character_canon: String,
     player_character: String,
     logging: LoggingConfigFile,
     llm_backends: LlmBackendsFile,
-    draft: ClientConfig,
-    revision: ClientConfig,
-    // Keep validation and client assembly iteration deterministic by audit name.
-    audits: BTreeMap<String, ClientConfig>,
-    verification: ClientConfig,
-    revision_continuity: ClientConfig,
-    balance: ClientConfig,
-    voice: ClientConfig,
+    draft: ClientFile,
+    revision: ClientFile,
+    // Keep validation and client assembly iteration deterministic by audit ID.
+    audits: BTreeMap<AuditId, ClientFile>,
+    verification: ClientFile,
+    revision_continuity: ClientFile,
+    balance: ClientFile,
+    voice: ClientFile,
     // Keep validation and client assembly iteration deterministic by task order.
-    planning: BTreeMap<PlanningTask, ClientConfig>,
+    planning: BTreeMap<PlanningTask, ClientFile>,
 }
 
 #[derive(Deserialize)]
@@ -50,34 +54,22 @@ impl RuntimeConfigFile {
                 })?,
             )
             .map_err(|error| error.at_file(path))?;
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
-        let prompt_path = base.join(&file.prompt_config);
-        let prompts =
-            crate::prompt_config::BehaviorConfig::load(&prompt_path).map_err(|error| {
-                error
-                    .at_file(&prompt_path)
-                    .at_field("prompt_config")
-                    .at_file(path)
-            })?;
-        file.resolve(path, prompts, |name| std::env::var(name).ok())
+        file.resolve(path, |name| std::env::var(name).ok())
     }
     pub fn resolve(
         self,
         path: &Path,
-        prompts: crate::prompt_config::BehaviorConfig,
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
-        self.resolve_inner(path, prompts, &mut environment)
+        self.resolve_inner(path, &mut environment)
             .map_err(|error| error.at_file(path))
     }
-
     fn resolve_inner(
         self,
         path: &Path,
-        prompts: crate::prompt_config::BehaviorConfig,
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
-        if self.version != 3 {
+        if self.version != 4 {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 self.version
@@ -103,22 +95,67 @@ impl RuntimeConfigFile {
                 environment(name),
             ))
         })?;
+        let planning_path = base.join(&self.planning_config);
+        let writing_path = base.join(&self.writing_config);
+        let review_path = base.join(&self.review_config);
+        let planning_error =
+            |error: Error| error.at_file(&planning_path).at_field("planning_config");
+        let writing_error = |error: Error| error.at_file(&writing_path).at_field("writing_config");
+        let review_error = |error: Error| error.at_file(&review_path).at_field("review_config");
+        let planning =
+            crate::components::planning::config::file::PlanningConfigFile::load(&planning_path)
+                .map_err(planning_error)?;
+        let writing =
+            crate::components::review::config::writing::WritingConfigFile::load(&writing_path)
+                .map_err(writing_error)?;
+        let review =
+            crate::components::review::config::review::ReviewConfigFile::load(&review_path)
+                .map_err(review_error)?;
+        let planning_base = planning_path.parent().unwrap_or_else(|| Path::new("."));
+        let writing_base = writing_path.parent().unwrap_or_else(|| Path::new("."));
+        let review_base = review_path.parent().unwrap_or_else(|| Path::new("."));
+        let planner = planning.planner(planning_base).map_err(planning_error)?;
+        let drama_designer = planning
+            .drama(planning_base, planner.as_ref())
+            .map_err(planning_error)?;
+        let resolve_client = |field: &str, client: ClientFile| {
+            client.resolve().map_err(|error| error.at_field(field))
+        };
         let config = super::StartupData {
-            prompts,
+            workflow: self.workflow,
+            writer: writing.writer(writing_base).map_err(writing_error)?,
+            revision_writer: writing.revision(writing_base).map_err(writing_error)?,
+            review: review.resolve(review_base).map_err(review_error)?,
+            planner,
+            drama_designer,
             database: base.join(self.database),
-            prompt_config_path: base.join(self.prompt_config),
             character_canon: self.character_canon,
             player_character: self.player_character,
             logging: LoggingConfig { filter },
             llm_backends,
-            draft: self.draft,
-            revision: self.revision,
-            audits: self.audits,
-            verification: self.verification,
-            revision_continuity: self.revision_continuity,
-            balance: self.balance,
-            voice: self.voice,
-            planning: self.planning,
+            draft: resolve_client("draft", self.draft)?,
+            revision: resolve_client("revision", self.revision)?,
+            audits: self
+                .audits
+                .into_iter()
+                .map(|(id, client)| {
+                    Ok((id.clone(), resolve_client(&format!("audits.{id}"), client)?))
+                })
+                .collect::<Result<_>>()?,
+            verification: resolve_client("verification", self.verification)?,
+            revision_continuity: resolve_client("revision_continuity", self.revision_continuity)?,
+            balance: resolve_client("balance", self.balance)?,
+            voice: resolve_client("voice", self.voice)?,
+            planning: self
+                .planning
+                .into_iter()
+                .map(|(task, client)| {
+                    Ok((
+                        task,
+                        resolve_client(&format!("planning.{}", task.configuration_key()), client)?,
+                    ))
+                })
+                .collect::<Result<_>>()?,
         };
         StartupConfig::new(config).check()
     }

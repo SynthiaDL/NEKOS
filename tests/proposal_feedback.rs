@@ -5,7 +5,6 @@ use nekos::domain::{
     world::WorldState,
 };
 use serde_json::json;
-use strum::VariantArray;
 
 fn fixture() -> DramaState {
     let mut s = DramaState::default();
@@ -38,13 +37,15 @@ fn fixture() -> DramaState {
         created_turn: 2,
         reason: "记录已见".into(),
     });
-    s.creative.selected_payoff_hook_id = Some("approval".into());
-    s.creative.payoff_opening = Some(Opening {
-        beginning: "红豆自己批准过，大家揭穿她嘴硬".into(),
-        new_details: vec![],
-        actors: vec!["红豆".into()],
-        selection_actors: vec!["红豆".into()],
-        unresolved: "红豆如何认错".into(),
+    s.creative.selected_payoff = Some(nekos::domain::drama::events::SelectedPayoff {
+        hook_id: "approval".into(),
+        opening: Opening {
+            beginning: "红豆自己批准过，大家揭穿她嘴硬".into(),
+            new_details: vec![],
+            actors: vec!["红豆".into()],
+            selection_actors: vec!["红豆".into()],
+            unresolved: "红豆如何认错".into(),
+        },
     });
     s
 }
@@ -54,8 +55,6 @@ fn rejection(scope: RejectionScope) -> ProposalRejection {
         scope,
         faulty_premise: "红豆批准配方就不能抱怨嘉祥当面认可私下批评".into(),
         basis: "批准记录与她的抱怨并不矛盾".into(),
-        future_impact: (scope == RejectionScope::FuturePlan)
-            .then(|| "揭穿嘴硬的未来方向也依赖同一错误推断".into()),
     }
 }
 #[test]
@@ -73,8 +72,8 @@ fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
     )
     .unwrap();
     apply(&mut s, &records);
-    assert!(s.creative.selected_payoff_hook_id.is_none());
-    assert!(s.creative.payoff_opening.is_none());
+    assert!(s.creative.selected_payoff.is_none());
+    assert!(s.creative.selected_payoff.is_none());
     assert_eq!(s.creative.ready_hook().unwrap().id, "approval");
     assert_eq!(s.creative.events, before.creative.events);
     assert_eq!(s.creative.hooks, before.creative.hooks);
@@ -89,7 +88,9 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     merge_rejections(
         &mut records,
         &catalog(&s, 3),
-        &[rejection(RejectionScope::FuturePlan)],
+        &[rejection(RejectionScope::FuturePlan {
+            impact: "future impact".into(),
+        })],
         "verification",
         3,
     )
@@ -137,8 +138,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
 fn setup_rejection_does_not_cancel_parent_event_and_is_hidden_from_writer() {
     let mut s = fixture();
     s.creative.hooks[0].status = HookStatus::Proposed;
-    s.creative.selected_payoff_hook_id = None;
-    s.creative.payoff_opening = None;
+    s.creative.selected_payoff = None;
     let mut r = rejection(RejectionScope::CurrentProposal);
     r.proposal_ref = "setup:approval:turn-2".into();
     let mut records = vec![];
@@ -164,8 +164,12 @@ fn reject_invalid_or_contradictory_feedback_and_merge_duplicate_audits() {
     let mut invalid = r.clone();
     invalid.proposal_ref = "payoff:missing".into();
     assert!(check_rejections(&[invalid], &proposals, true).is_err());
-    let mut invalid = rejection(RejectionScope::FuturePlan);
-    invalid.future_impact = None;
+    let mut invalid = rejection(RejectionScope::FuturePlan {
+        impact: "future impact".into(),
+    });
+    invalid.scope = RejectionScope::FuturePlan {
+        impact: String::new(),
+    };
     assert!(check_rejections(&[invalid], &proposals, true).is_err());
     let mut records = vec![];
     merge_rejections(&mut records, &proposals, std::slice::from_ref(&r), "a", 3).unwrap();
@@ -192,11 +196,20 @@ fn old_saved_states_and_old_corrector_payloads_default_to_no_rejections() {
 #[test]
 fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
     use nekos::domain::drama::{Direction, DirectionCore, Status};
-    for &scope in RejectionScope::VARIANTS {
+    for scope in [
+        RejectionScope::CurrentProposal,
+        RejectionScope::FuturePlan {
+            impact: "future impact".into(),
+        },
+    ] {
         let mut s = fixture();
         s.directions.push(Direction {
             topology_allocation: false,
-            opening: s.creative.payoff_opening.clone(),
+            opening: s
+                .creative
+                .selected_payoff
+                .as_ref()
+                .map(|p| p.opening.clone()),
             core: DirectionCore {
                 id: "recipe-direction".into(),
                 selections: vec![],
@@ -209,14 +222,14 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
         });
         s.creative.events[0].source_direction = Some("recipe-direction".into());
         let before = s.creative.events.clone();
-        let mut r = rejection(scope);
+        let mut r = rejection(scope.clone());
         r.proposal_ref = "opening:recipe-direction:turn-3".into();
         let mut records = vec![];
         merge_rejections(&mut records, &catalog(&s, 3), &[r], "audit", 3).unwrap();
         apply(&mut s, &records);
         assert_eq!(s.creative.events, before);
         assert!(s.directions.iter().all(|d| d.opening.is_none()));
-        assert_eq!(s.directions.is_empty(), scope == RejectionScope::FuturePlan);
+        assert_eq!(s.directions.is_empty(), scope.is_future());
     }
 }
 #[test]
@@ -233,13 +246,15 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
     )
     .unwrap();
     apply(&mut s, &records);
-    s.creative.selected_payoff_hook_id = Some("approval".into());
-    s.creative.payoff_opening = Some(Opening {
-        beginning: "看见自己的试吃记录，红豆想起当年的口味".into(),
-        new_details: vec![],
-        actors: vec!["红豆".into()],
-        selection_actors: vec!["红豆".into()],
-        unresolved: "现在想怎么改配方".into(),
+    s.creative.selected_payoff = Some(nekos::domain::drama::events::SelectedPayoff {
+        hook_id: "approval".into(),
+        opening: Opening {
+            beginning: "看见自己的试吃记录，红豆想起当年的口味".into(),
+            new_details: vec![],
+            actors: vec!["红豆".into()],
+            selection_actors: vec!["红豆".into()],
+            unresolved: "现在想怎么改配方".into(),
+        },
     });
     let next = catalog(&s, 4);
     assert_ne!(next[0].reference, original[0].reference);

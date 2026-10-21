@@ -64,10 +64,9 @@ impl GeminiClient {
         r: &StructuredRequest,
     ) -> Result<ModelOutput<Value>> {
         Ok(self
-            .complete_with_history(
+            .complete_with_delivery(
                 &crate::inference::types::Invocation::new(r.clone()).check()?,
-                &[],
-                None,
+                &crate::inference::Delivery::Inline { messages: vec![] },
             )
             .await?
             .into_completion())
@@ -76,11 +75,10 @@ impl GeminiClient {
         format!("models/{}", self.model)
     }
 
-    pub(crate) async fn complete_with_history(
+    async fn complete_with_delivery(
         &self,
         r: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
-        history: &[ModelContent],
-        cache_name: Option<&str>,
+        delivery: &crate::inference::Delivery,
     ) -> Result<NativeOutput<Value>> {
         if r.options.reasoning_effort.is_some() {
             return Err(crate::inference::types::CallOptions::unsupported(
@@ -102,7 +100,10 @@ impl GeminiClient {
         let thinking_enabled = r.options.thinking_enabled.unwrap_or(self.thinking_enabled);
         let mut schema = r.schema.clone();
         normalize_schema(&mut schema);
-        let mut contents = history.to_vec();
+        let mut contents = match delivery {
+            crate::inference::Delivery::Inline { messages } => messages.clone(),
+            crate::inference::Delivery::Cached { tail, .. } => tail.clone(),
+        };
         contents.push(ModelContent::user_text(r.input.text()));
         let mut body = json!({
             "contents": contents,
@@ -116,10 +117,11 @@ impl GeminiClient {
         }
         body["generationConfig"]["thinkingConfig"] =
             gemini_thinking_config(&self.model, thinking_enabled);
-        if let Some(cache_name) = cache_name {
-            body["cachedContent"] = json!(cache_name);
-        } else {
-            body["systemInstruction"] = json!({"parts": [{"text": system_instruction}]});
+        match delivery {
+            crate::inference::Delivery::Cached { name, .. } => body["cachedContent"] = json!(name),
+            crate::inference::Delivery::Inline { .. } => {
+                body["systemInstruction"] = json!({"parts": [{"text": system_instruction}]});
+            }
         }
         let url = format!("{}/models/{}:generateContent", self.api_base, self.model);
         let started_at = Instant::now();
@@ -638,16 +640,10 @@ async fn decode_openai_response<T: DeserializeOwned>(
     let mut text = None;
     for item in envelope.output {
         for content in item.content {
-            match content.kind.as_str() {
-                "output_text" => text = content.text,
-                "refusal" => {
-                    return Err(Error::Refusal(
-                        content
-                            .refusal
-                            .unwrap_or_else(|| "unspecified refusal".into()),
-                    ));
-                }
-                _ => {}
+            match content {
+                OpenAiResponseContent::OutputText { text: value } => text = Some(value),
+                OpenAiResponseContent::Refusal { refusal } => return Err(Error::Refusal(refusal)),
+                OpenAiResponseContent::Unknown => {}
             }
         }
     }
@@ -922,11 +918,14 @@ struct OpenAiResponseItem {
 }
 
 #[derive(Deserialize)]
-struct OpenAiResponseContent {
-    #[serde(rename = "type")]
-    kind: String,
-    text: Option<String>,
-    refusal: Option<String>,
+#[serde(tag = "type")]
+enum OpenAiResponseContent {
+    #[serde(rename = "output_text")]
+    OutputText { text: String },
+    #[serde(rename = "refusal")]
+    Refusal { refusal: String },
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Deserialize)]
@@ -1243,17 +1242,17 @@ impl crate::inference::Backend for GeminiClient {
         context: &'a crate::inference::LogicalContext,
         _handle: Option<&'a str>,
         _events: &'a dyn crate::inference::SessionEvents,
-        cache: Option<&'a str>,
-        messages: &'a [ModelContent],
+        delivery: &'a crate::inference::Delivery,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
             let r = request.clone().with_input(context.http_input());
-            let messages = if context.uses_native_messages() {
-                messages
+            let empty = crate::inference::Delivery::Inline { messages: vec![] };
+            let delivery = if context.uses_native_messages() {
+                delivery
             } else {
-                &[][..]
+                &empty
             };
-            let out = self.complete_with_history(&r, messages, cache).await?;
+            let out = self.complete_with_delivery(&r, delivery).await?;
             let response = out.context.clone();
             Ok(crate::inference::BackendResponse {
                 physical_input_tokens: None,
@@ -1283,10 +1282,10 @@ impl crate::inference::Backend for OpenAiClient {
         context: &'a crate::inference::LogicalContext,
         _handle: Option<&'a str>,
         _events: &'a dyn crate::inference::SessionEvents,
-        _cache: Option<&'a str>,
-        messages: &'a [ModelContent],
+        delivery: &'a crate::inference::Delivery,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
+            let messages = delivery.inline_messages()?;
             let mut r = request.clone().with_input(context.http_input());
             let messages = if context.uses_native_messages() {
                 messages
@@ -1344,8 +1343,7 @@ impl crate::inference::Backend for OpenRouterClient {
         context: &'a crate::inference::LogicalContext,
         handle: Option<&'a str>,
         events: &'a dyn crate::inference::SessionEvents,
-        cache: Option<&'a str>,
-        messages: &'a [ModelContent],
+        delivery: &'a crate::inference::Delivery,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         crate::inference::Backend::generate(
             &self.transport,
@@ -1353,14 +1351,41 @@ impl crate::inference::Backend for OpenRouterClient {
             context,
             handle,
             events,
-            cache,
-            messages,
+            delivery,
         )
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn responses_content_decodes_by_protocol_tag() {
+        use super::OpenAiResponseContent;
+        use serde_json::json;
+        assert!(
+            matches!(serde_json::from_value::<OpenAiResponseContent>(json!({"type":"output_text","text":"answer"})).unwrap(), OpenAiResponseContent::OutputText { text } if text == "answer")
+        );
+        assert!(matches!(
+            serde_json::from_value::<OpenAiResponseContent>(
+                json!({"type":"future_content","data":{}})
+            )
+            .unwrap(),
+            OpenAiResponseContent::Unknown
+        ));
+        assert!(
+            serde_json::from_value::<OpenAiResponseContent>(
+                json!({"type":"output_text","refusal":"wrong payload"})
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<OpenAiResponseContent>(
+                json!({"type":"refusal","text":"wrong payload"})
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn retry_policy_distinguishes_transient_api_failures_from_terminal_responses() {
         for (status, retry) in [

@@ -15,15 +15,15 @@ struct Args {
 }
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::{
+    components::prompt::render_player_character,
+    components::review::config::balance::BalanceSettings,
     components::review::{client::BalanceClient, inputs::context_cache_prefix},
-    config::catalogs::BalanceSettings,
     domain::balance::{Config, Request},
     domain::turns::CommittedContext,
     inference::{
         Authority, ContextKind, InputBinding, LogicalContext,
         types::{CallInput, InputPart, ModelContent},
     },
-    prompt_config::render_player_character,
 };
 
 const BATCH: usize = 40;
@@ -40,13 +40,13 @@ async fn main() -> nekos::Result<()> {
     let out = &args.output;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = &runtime.prompts;
-    let production = prompts.corrector.balance.policy.as_ref().ok_or_else(|| {
+    let prompts = &runtime.review;
+    let production = prompts.balance.policy.as_ref().ok_or_else(|| {
         ConfigError::InvalidConfiguration(
             "Balance probe requires its own enabled recognition configuration".into(),
         )
     })?;
-    let config = nekos::config::catalogs::load_balance(
+    let config = nekos::components::review::config::balance::load_balance(
         std::path::Path::new("."),
         &BalanceSettings {
             catalog_file: catalog.clone(),
@@ -71,7 +71,7 @@ async fn main() -> nekos::Result<()> {
         .clone()
         .prepare()?
         .build_balance(&store)?;
-    let instructions = render_player_character(&prompts.corrector.balance.instructions, &player);
+    let instructions = render_player_character(&prompts.balance.instructions, &player);
     let question = config.catalog.recognition_question();
     let prefix = context_cache_prefix(&context);
     let batches: Vec<Request> = request

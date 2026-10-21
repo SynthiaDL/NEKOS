@@ -37,11 +37,11 @@ async fn main() -> nekos::Result<()> {
     let dir = PathBuf::from(std::env::args().nth(1).expect("artifact directory"));
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = &runtime.prompts;
+    let prompts = &runtime.review;
     let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
-    let clients=runtime.clients().audits.iter().map(|(name,config)|{
-        if config.backend!=nekos::config::BackendKind::ClaudeCode {return Err(ConfigError::InvalidConfiguration("corrector_latency_probe requires explicit Claude Code settings for each audited function".into()).into());}
-        Ok((name.clone(),config.clone().prepare()?.build_review(&store)?))
+    let clients=runtime.clients().audits.iter().map(|(id,config)|{
+        if config.backend.kind()!=nekos::config::BackendKind::ClaudeCode {return Err(ConfigError::InvalidConfiguration("corrector_latency_probe requires explicit Claude Code settings for each audited function".into()).into());}
+        Ok((id.clone(),config.clone().prepare()?.build_review(&store)?))
     }).collect::<nekos::Result<std::collections::BTreeMap<_,_>>>()?;
     for round in 1..=3 {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
@@ -63,7 +63,7 @@ async fn main() -> nekos::Result<()> {
         };
         let (_, world) = nekos_tools::world_inputs(&context, &fixture.state, None)?;
         let mut requests = Vec::new();
-        for audit in &prompts.corrector.audits {
+        for audit in &prompts.audits {
             let attempt = format!("corrector-probe-{round}");
             let request = nekos::components::review::requests::audit_request(
                 prompts,
@@ -81,18 +81,18 @@ async fn main() -> nekos::Result<()> {
             let question = &request.question;
             let logical = &request.context;
             std::fs::write(
-                dir.join(format!("request-{round}-{}.json", audit.name)),
+                dir.join(format!("request-{round}-{}.json", audit.id)),
                 serde_json::to_string_pretty(
                     &serde_json::json!({"instructions":instructions,"question":question,"fixed":logical.fixed,"history":logical.history,"input":logical.input.text(),"authority":logical.authority,"fingerprint":logical.fingerprint()}),
                 )?,
             )?;
-            requests.push((audit.name.clone(), request));
+            requests.push((audit.id.clone(), request));
         }
         let wall = Instant::now();
         let mut pending: FuturesUnordered<_> = requests
             .into_iter()
-            .map(|(name, request)| {
-                let client = &clients[&name];
+            .map(|(id, request)| {
+                let client = &clients[&id];
                 async move {
                     let started = Instant::now();
                     let result = tokio::time::timeout(
@@ -105,29 +105,29 @@ async fn main() -> nekos::Result<()> {
                         ),
                     )
                     .await;
-                    (name, started.elapsed().as_millis(), result)
+                    (id, started.elapsed().as_millis(), result)
                 }
             })
             .collect();
         let mut outcomes = Vec::new();
-        while let Some((name, wall_ms, result)) = pending.next().await {
+        while let Some((id, wall_ms, result)) = pending.next().await {
             let record = match result {
                 Ok(Ok(output)) => {
-                    serde_json::json!({"name":name,"wall_ms":wall_ms,"value":output.value,"usage":output.usage,"duration_ms":output.metrics.duration_ms,"request_attempts":output.metrics.request_attempts,"retry_wait_ms":output.metrics.retry_wait_ms,"ok":true})
+                    serde_json::json!({"id":id,"wall_ms":wall_ms,"value":output.value,"usage":output.usage,"duration_ms":output.metrics.duration_ms,"request_attempts":output.metrics.request_attempts,"retry_wait_ms":output.metrics.retry_wait_ms,"ok":true})
                 }
                 Ok(Err(e)) => {
-                    serde_json::json!({"name":name,"wall_ms":wall_ms,"error":e.to_string(),"ok":false})
+                    serde_json::json!({"id":id,"wall_ms":wall_ms,"error":e.to_string(),"ok":false})
                 }
                 Err(e) => {
-                    serde_json::json!({"name":name,"wall_ms":wall_ms,"error":e.to_string(),"ok":false})
+                    serde_json::json!({"id":id,"wall_ms":wall_ms,"error":e.to_string(),"ok":false})
                 }
             };
             std::fs::write(
-                dir.join(format!("run-{round}-{name}.json")),
+                dir.join(format!("run-{round}-{id}.json")),
                 serde_json::to_string_pretty(&record)?,
             )?;
             println!(
-                "round={round} lane={name} wall_ms={wall_ms} ok={}",
+                "round={round} lane={id} wall_ms={wall_ms} ok={}",
                 record["ok"]
             );
             outcomes.push(record);

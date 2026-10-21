@@ -118,7 +118,16 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     assert_eq!(s.ready_hook().unwrap().id, id);
     let mut recovered = ready;
     recovered.hooks[0].status = HookStatus::Recovered;
-    s.selected_payoff_hook_id = Some(id);
+    s.selected_payoff = Some(nekos::domain::drama::events::SelectedPayoff {
+        hook_id: id,
+        opening: nekos::domain::drama::events::Opening {
+            beginning: "payoff".into(),
+            new_details: vec![],
+            actors: vec!["a".into()],
+            selection_actors: vec![],
+            unresolved: "next".into(),
+        },
+    });
     assert!(
         s.reconcile(
             &recovered,

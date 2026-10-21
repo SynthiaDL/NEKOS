@@ -5,16 +5,17 @@ use super::{
 };
 use crate::{
     Result,
+    components::prompt::render_player_character,
+    components::review::config::VoiceRecognitionConfig,
     domain::voice_monitor::{Assessment, Window},
     inference::{
         ContextKind, InputBinding, LogicalContext,
         types::{CallInput, ModelContent},
     },
-    prompt_config::{VoicePrompt, render_player_character},
 };
 pub(crate) struct VoiceRecognition<'a> {
     pub client: &'a dyn VoiceClient,
-    pub prompt: &'a VoicePrompt,
+    pub prompt: &'a VoiceRecognitionConfig,
 }
 impl VoiceRecognition<'_> {
     pub async fn recognize(

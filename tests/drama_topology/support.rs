@@ -7,16 +7,32 @@ use nekos::domain::drama::{
 use strum::VariantArray;
 
 pub(super) fn structure(kind: Kind, names: &[&str], _turn: usize) -> Structure {
-    let activity = matches!(kind, Kind::Dyadic | Kind::Group);
+    use nekos::domain::drama::topology::{Duration, Estimate, StructureKind};
+    let duration = Duration {
+        estimate: Estimate {
+            shortest: Span::FewMinutes,
+            longest: Span::QuarterHour,
+        },
+        basis: DurationBasis::CommonSense,
+    };
+    let interaction = match kind {
+        Kind::IndependentEnvironment => StructureKind::IndependentEnvironment,
+        Kind::Dyadic => StructureKind::Dyadic {
+            duration: nekos::domain::drama::topology::ActivityDuration::Estimated(duration),
+            since: None,
+        },
+        Kind::Group => StructureKind::Group {
+            duration: nekos::domain::drama::topology::ActivityDuration::Estimated(duration),
+            since: None,
+        },
+        Kind::ObserverComment => StructureKind::ObserverComment,
+        Kind::CoObserve => StructureKind::CoObserve,
+    };
     Structure {
-        kind,
+        interaction,
         participants: names.iter().map(|s| (*s).into()).collect(),
         initiators: vec![names.iter().min().unwrap().to_string()],
         matter: "committed".into(),
-        shortest: activity.then_some(Span::FewMinutes),
-        longest: activity.then_some(Span::QuarterHour),
-        duration_basis: activity.then_some(DurationBasis::CommonSense),
-        since: None,
     }
 }
 

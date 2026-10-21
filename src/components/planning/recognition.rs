@@ -102,7 +102,8 @@ impl CharacterizationTemplate {
                 selections.iter().any(|s| {
                     s.actor == c.actor
                         && s.facet.id == c.facet_id
-                        && s.realization.counterpart.as_deref() == Some(c.counterpart.as_str())
+                        && s.realization.counterpart().map(String::as_str)
+                            == Some(c.counterpart.as_str())
                 })
             })
             .collect();

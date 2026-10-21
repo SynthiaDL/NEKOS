@@ -277,13 +277,17 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         .drama
         .unwrap();
     assert!(state.cast_history.is_empty()); // Priority payoff is not a facet allocation.
-    assert_eq!(state.creative.selected_payoff_hook_id.as_ref(), Some(&id));
+    assert_eq!(
+        state.creative.selected_payoff.as_ref().map(|p| &p.hook_id),
+        Some(&id)
+    );
     assert_eq!(
         state
             .creative
-            .payoff_opening
+            .selected_payoff
             .as_ref()
             .unwrap()
+            .opening
             .selection_actors,
         vec!["巧克力"]
     );

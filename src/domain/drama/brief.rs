@@ -133,13 +133,11 @@ impl DramaState {
                 && self.topology.adjustments.iter().any(|a| {
                     matches!(
                         a.action,
-                        Some(
-                            crate::domain::drama::topology::Action::Omit
-                                | crate::domain::drama::topology::Action::Rewire
-                        )
-                    ) && a.actor.as_ref().is_some_and(|actor| {
+                        crate::domain::drama::topology::AdjustmentAction::Omit { .. }
+                            | crate::domain::drama::topology::AdjustmentAction::Rewire { .. }
+                    ) && a.actor().is_some_and(|actor| {
                         d.core.selections.iter().any(|s| {
-                            &s.actor == actor || s.realization.counterpart.as_ref() == Some(actor)
+                            &s.actor == actor || s.realization.counterpart() == Some(actor)
                         })
                     })
                 }))
@@ -160,8 +158,8 @@ impl DramaState {
             suspended_directions: self.directions().filter(|d| self.suspended(d, turn)).map(|d| SuspendedDirection { episode_id: &d.core.id, reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。" }).collect(),
             replaced_actors: self.replaced.iter().map(|r| ReplacedActor { actor: &r.actor, reason: "该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。" }).collect(),
             optional_setups: self.creative.hooks.iter().filter(|h| h.status == HookStatus::Proposed && h.created_turn == turn && !self.creative.hook_plan_blocked(&h.id)).collect(),
-            payoff: self.creative.selected_payoff_hook_id.as_ref().and_then(|id| self.creative.hooks.iter().find(|h| &h.id == id)),
-            payoff_opening: self.creative.payoff_opening.as_ref(), protected_actors: &self.protected_actors,
+            payoff: self.creative.selected_payoff.as_ref().and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id)),
+            payoff_opening: self.creative.selected_payoff.as_ref().map(|p| &p.opening), protected_actors: &self.protected_actors,
             topology_adjustments: &self.topology.adjustments, omitted_actors: self.topology.omitted(),
             activity_coupling: self.activity_coupling.as_ref(), proposal_rejections: crate::domain::proposal_feedback::feedback_input(&self.creative.proposal_rejections),
             contract: CONTRACT,

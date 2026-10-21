@@ -48,13 +48,105 @@ pub struct Profile {
     pub target: Target,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RealizationWire", into = "RealizationWire")]
+#[schemars(with = "RealizationWire")]
 pub struct Realization {
     pub scale: Scale,
-    pub required: bool,
-    pub relation: Option<Relation>,
-    pub counterpart: Option<String>,
-    pub player_dependent: bool,
+    pub relationship: Relationship,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Relationship {
+    Solo,
+    Optional {
+        relation: Relation,
+        counterpart: Counterpart,
+    },
+    Required {
+        relation: Relation,
+        counterpart: Counterpart,
+    },
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Counterpart {
+    Npc(String),
+    Player(String),
+}
+impl Counterpart {
+    fn name(&self) -> &String {
+        match self {
+            Self::Npc(name) | Self::Player(name) => name,
+        }
+    }
+}
+impl Realization {
+    pub fn required(&self) -> bool {
+        matches!(self.relationship, Relationship::Required { .. })
+    }
+    pub fn counterpart(&self) -> Option<&String> {
+        match &self.relationship {
+            Relationship::Solo => None,
+            Relationship::Optional { counterpart, .. }
+            | Relationship::Required { counterpart, .. } => Some(counterpart.name()),
+        }
+    }
+    pub fn relation(&self) -> Option<Relation> {
+        match self.relationship {
+            Relationship::Solo => None,
+            Relationship::Optional { relation, .. } | Relationship::Required { relation, .. } => {
+                Some(relation)
+            }
+        }
+    }
+    pub fn player_dependent(&self) -> bool {
+        matches!(
+            self.relationship,
+            Relationship::Optional {
+                counterpart: Counterpart::Player(_),
+                ..
+            } | Relationship::Required {
+                counterpart: Counterpart::Player(_),
+                ..
+            }
+        )
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "Realization")]
+struct RealizationWire {
+    scale: Scale,
+    required: bool,
+    relation: Option<Relation>,
+    counterpart: Option<String>,
+    player_dependent: bool,
+}
+impl TryFrom<RealizationWire> for Realization {
+    type Error = String;
+    fn try_from(w: RealizationWire) -> Result<Self, Self::Error> {
+        let relationship = match (w.relation, w.counterpart) {
+            (None, None) if !w.required && !w.player_dependent => Relationship::Solo,
+            (Some(relation), Some(name)) if !name.trim().is_empty() => {
+                let counterpart = if w.player_dependent { Counterpart::Player(name) } else { Counterpart::Npc(name) };
+                if w.required { Relationship::Required { relation, counterpart } } else { Relationship::Optional { relation, counterpart } }
+            }
+            _ => return Err("realization requires a complete counterpart relation; solo cannot require a counterpart or depend on the player".into()),
+        };
+        Ok(Self {
+            scale: w.scale,
+            relationship,
+        })
+    }
+}
+impl From<Realization> for RealizationWire {
+    fn from(r: Realization) -> Self {
+        Self {
+            scale: r.scale,
+            required: r.required(),
+            relation: r.relation(),
+            counterpart: r.counterpart().cloned(),
+            player_dependent: r.player_dependent(),
+        }
+    }
 }
 pub fn default_profiles() -> Vec<Profile> {
     Scale::VARIANTS
@@ -235,11 +327,29 @@ pub fn sample_weighted(
         ),
     );
     let counterpart = targets[index].clone();
+    let relationship = match counterpart {
+        None => Relationship::Solo,
+        Some(name) => {
+            let counterpart = if name == player {
+                Counterpart::Player(name)
+            } else {
+                Counterpart::Npc(name)
+            };
+            if p.required {
+                Relationship::Required {
+                    relation: p.relation,
+                    counterpart,
+                }
+            } else {
+                Relationship::Optional {
+                    relation: p.relation,
+                    counterpart,
+                }
+            }
+        }
+    };
     Realization {
         scale,
-        required: p.required,
-        relation: counterpart.as_ref().map(|_| p.relation),
-        player_dependent: counterpart.as_deref() == Some(player),
-        counterpart,
+        relationship,
     }
 }

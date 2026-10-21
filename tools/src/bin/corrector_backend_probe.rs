@@ -1,16 +1,18 @@
 //! Replay frozen long-context drafts through the full-context Corrector audits on one backend.
-//! Usage: `[NEKOS_PROMPT_CONFIG=path] corrector_backend_probe <dir> <deepseek|codex|claude> <model> <effort> <label> <parallel_sessions>`
+//! Usage: `NEKOS_REVIEW_CONFIG=path corrector_backend_probe <dir> <deepseek|codex|claude> <model> <effort> <label> <parallel_sessions>`
 //! Sessions run concurrently; attempts within a session run in order, lanes in parallel.
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::config::Error as ConfigError;
 use nekos::{
-    components::review::client::CorrectorClient,
+    components::review::client::{AuditFormat, CorrectorClient, ReviewAdapter},
+    components::review::config::ReviewConfig,
+    components::review::requests::AuditRequest,
     contracts::persistence::{ArchivedTurn, Session},
     domain::{
         narrative::TurnDraft,
         turns::{CommittedContext, TranscriptTurn},
     },
-    prompt_config::BehaviorConfig,
+    inference::types::StructuredClient,
 };
 use serde::Deserialize;
 use std::{
@@ -18,6 +20,44 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+
+enum ReplayClient {
+    Production(ReviewAdapter),
+    ClaimLedger(std::sync::Arc<dyn StructuredClient>),
+}
+impl ReplayClient {
+    async fn audit(
+        &self,
+        request: &AuditRequest,
+    ) -> nekos::Result<
+        nekos::components::review::client::CorrectorOutput<
+            nekos::components::review::types::AuditResult,
+        >,
+    > {
+        match self {
+            Self::Production(client) => {
+                client
+                    .audit_task(
+                        request.task,
+                        &request.instructions,
+                        &request.question,
+                        &request.context,
+                    )
+                    .await
+            }
+            Self::ClaimLedger(client) => {
+                nekos_tools::claim_ledger::audit(client.as_ref(), AuditFormat::Review, request)
+                    .await
+            }
+        }
+    }
+    fn runtime(&self) -> Option<&nekos::inference::Runtime> {
+        match self {
+            Self::Production(client) => client.runtime(),
+            Self::ClaimLedger(client) => client.runtime(),
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Turn {
@@ -43,9 +83,9 @@ struct Fixture {
     draft: TurnDraft,
 }
 
-async fn run_attempt<C: CorrectorClient>(
-    client: &C,
-    prompts: &BehaviorConfig,
+async fn run_attempt(
+    client: &ReplayClient,
+    prompts: &ReviewConfig,
     name: &str,
     fixture: Fixture,
     out: &Path,
@@ -70,10 +110,9 @@ async fn run_attempt<C: CorrectorClient>(
     let attempt_id = format!("probe-{}", fixture.attempt.id);
     let wall = Instant::now();
     let mut pending: FuturesUnordered<_> = prompts
-        .corrector
         .audits
         .iter()
-        .filter(|a| a.history == nekos::prompt_config::HistorySelection::Full)
+        .filter(|a| a.history == nekos::components::review::config::HistorySelection::Full)
         .map(|audit| {
             let request = nekos::components::review::requests::audit_request(
                 prompts,
@@ -91,15 +130,10 @@ async fn run_attempt<C: CorrectorClient>(
                 let started = Instant::now();
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(600),
-                    client.audit_task(
-                        request.task,
-                        &request.instructions,
-                        &request.question,
-                        &request.context,
-                    ),
+                    client.audit(&request),
                 )
                 .await;
-                Ok::<_, nekos::Error>((audit.name.clone(), started.elapsed().as_millis(), result))
+                Ok::<_, nekos::Error>((audit.id.clone(), started.elapsed().as_millis(), result))
             }
         })
         .collect();
@@ -131,9 +165,9 @@ async fn run_attempt<C: CorrectorClient>(
     Ok(())
 }
 
-async fn run_all<C: CorrectorClient>(
-    client: &C,
-    prompts: &BehaviorConfig,
+async fn run_all(
+    client: &ReplayClient,
+    prompts: &ReviewConfig,
     dir: &Path,
     out: &Path,
     parallel: usize,
@@ -179,43 +213,41 @@ async fn main() -> nekos::Result<()> {
         .expect("explicit parallel session count")
         .parse()
         .expect("parallel sessions");
-    // NEKOS_PROMPT_CONFIG lets a backend-specific prompt variant replay without editing prompts.toml.
-    let prompt_path = std::env::var_os("NEKOS_PROMPT_CONFIG")
-        .map_or_else(|| runtime.prompt_config_path.clone(), PathBuf::from);
-    let prompts = BehaviorConfig::load(&prompt_path)?;
+    // NEKOS_REVIEW_CONFIG lets a backend-specific prompt variant replay without editing review.toml.
+    let prompt_path = std::env::var_os("NEKOS_REVIEW_CONFIG")
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            ConfigError::InvalidConfiguration(
+                "NEKOS_REVIEW_CONFIG must name the review configuration for this experiment".into(),
+            )
+        })?;
+    let prompts = nekos::components::review::config::review::load_review_config(&prompt_path)?;
     let out = dir.join("runs").join(label);
     std::fs::create_dir_all(&out)?;
     let backend = match backend.as_str() {
-        "deepseek" => nekos::config::BackendKind::Deepseek,
-        "codex" => nekos::config::BackendKind::CodexAppServer,
-        "claude" => nekos::config::BackendKind::ClaudeCode,
+        "deepseek" => "deepseek",
+        "codex" => "codex-app-server",
+        "claude" => "claude-code",
         other => {
             return Err(
                 ConfigError::InvalidConfiguration(format!("unknown backend {other}")).into(),
             );
         }
     };
-    let config: nekos::config::ClientConfig = nekos::config::ClientSettings {
-        backend,
-        model: model.clone(),
-        reasoning_effort: effort.clone(),
-        thinking_enabled: None,
-        openrouter_provider: None,
-        max_output_tokens: None,
-    }
-    .into();
+    let config: nekos::config::ClientConfig = serde_json::from_value(serde_json::json!({
+        "backend": backend,
+        "model": model,
+        "reasoning_effort": effort,
+        "thinking": "backend",
+        "provider": "",
+        "max_output_tokens": 0,
+    }))?;
     let store = nekos::storage::Storage::open(out.join("probe.sqlite3")).await?;
-    let client = config
-        .clone()
-        .check(&runtime.llm_backends)?
-        .prepare()?
-        .build_review(&store)?;
-    let client = if backend == nekos::config::BackendKind::Deepseek
-        && std::env::var_os("NEKOS_CLAIM_LEDGER").is_some()
-    {
-        client.with_claim_ledger()
+    let config = config.check(&runtime.llm_backends)?.prepare()?;
+    let client = if backend == "deepseek" && std::env::var_os("NEKOS_CLAIM_LEDGER").is_some() {
+        ReplayClient::ClaimLedger(config.build_structured(Some(&store))?)
     } else {
-        client
+        ReplayClient::Production(config.build_review(&store)?)
     };
     run_all(&client, &prompts, &dir, &out, parallel).await
 }

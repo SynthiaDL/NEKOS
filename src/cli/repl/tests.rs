@@ -275,21 +275,22 @@ async fn offline_runtime(
 ) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient> {
     use std::{collections::BTreeMap, sync::Arc};
     let storage = nekos::storage::Storage::open(path).await.unwrap();
-    let mut prompts =
-        nekos::prompt_config::BehaviorConfig::load(Path::new("prompts.toml")).unwrap();
+    let mut prompts = nekos::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml"))
+        .map(nekos::config::StartupConfig::into_data)
+        .unwrap();
     prompts.planner = None;
     prompts.drama_designer = None;
-    prompts.corrector.balance.policy = None;
-    prompts.corrector.voice.monitoring = None;
+    prompts.review.balance.policy = None;
+    prompts.review.voice.monitoring = None;
     let client = Arc::new(OfflineClient);
     let clients = nekos::orchestrator::Clients {
         draft: client.clone(),
         revision: client.clone(),
         audits: prompts
-            .corrector
+            .review
             .audits
             .iter()
-            .map(|a| (a.name.clone(), client.clone()))
+            .map(|a| (a.id.clone(), client.clone()))
             .collect(),
         verification: client.clone(),
         revision_continuity: client,
@@ -297,7 +298,17 @@ async fn offline_runtime(
         balance: None,
         planning: BTreeMap::new(),
     };
-    nekos::orchestrator::Orchestrator::new(storage, clients, prompts).unwrap()
+    nekos::orchestrator::Orchestrator::new(
+        storage,
+        clients,
+        prompts.workflow,
+        prompts.planner,
+        prompts.drama_designer,
+        prompts.writer,
+        prompts.revision_writer,
+        prompts.review,
+    )
+    .unwrap()
 }
 
 #[tokio::test]

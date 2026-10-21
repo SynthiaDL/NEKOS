@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | 调用顺序、依赖、并发、业务重试次数、提交时机 | Workflow | 在组件或 backend 中隐藏整轮编排 |
 | 一项能力的输入、prompt、结果类型、语义校验、接受条件、局部协议纠错 | 业务部件及 domain | 在 workflow 中解析 prompt、拼业务结果或重写接受规则 |
-| provider 协议、原生消息、会话、缓存、通用调用选项 | Inference/backend | 按 Writer、审校名或领域结果增加分派 |
+| provider 协议、原生消息、会话、缓存、通用调用选项 | Inference/backend | 按 Writer、审校 ID或领域结果增加分派 |
 | 文档编码、世界版本及领域数据投影 | Repository/domain 加载边界 | 将领域解码、默认世界或业务迁移散入 SQL 存储 |
 | 原子提交、分支链、并发冲突、通用文档及数据库布局 | Storage/contracts | 为新业务结果增加专用 SQL 接口或领域依赖 |
 | 参数、客户端装配、命令解析及展示 | CLI | 让组件依赖命令行参数或终端输出 |

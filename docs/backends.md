@@ -4,7 +4,7 @@
 
 ## 统一契约
 
-部件向 `StructuredClient` 提交指令、输入、schema、选项及可选逻辑上下文，解释返回值。后端负责 provider 协议、usage、metrics、可选原生内容和会话能力，不根据 Writer 或审校名称分派业务 schema。
+部件向 `StructuredClient` 提交指令、输入、schema、选项及可选逻辑上下文，解释返回值。后端负责 provider 协议、usage、metrics、可选原生内容和会话能力，不根据 Writer 或审校 ID分派业务 schema。
 
 [通用 inference](../src/inference/mod.rs) 依 backend 策略管理物理会话与缓存，持久化配置身份及 clean、pending、in-flight、stale 等状态。固定逻辑历史/快照由部件选择，后端不能扩大其事实权限；原生会话物理上保留消息不意味着旧候选仍有效。
 
@@ -13,6 +13,10 @@
 lane 锁注册表仅保留弱引用；活跃调用和等待者共享同一把锁，后续查找清理已无持有者的键，避免已结束会话永久累积。
 
 有效调用选项在配置覆盖解析完成后，通过 `Invocation<Unchecked>::check()` 进入 `Invocation<OptionsChecked>`。Runtime、session 准备和 backend 传递同一检查状态；backend 仅另查自己的能力限制，不重复通用选项检查。直接 HTTP/Codex 调用也先经过此转换。业务原始 schema 检查产生 `SchemaValue<SchemaChecked>`，规划执行器保留它到类型解码；provider 规范化 schema 属于不同协议约束，不能代替原始 schema。详见 [状态传递](runtime-architecture.md#已验证状态的传递)。
+
+缓存准备以 `Delivery::Inline { messages }` 或 `Cached { name, tail }` 返回投递选择，并将同一个变体传到 `Backend::generate`。完整历史与未缓存尾部不能脱离缓存身份单独传递；Gemini 在最终 HTTP 编码时展开缓存名和 tail，其他后端明确拒绝 Cached。缓存前缀身份、到期与续租检查、创建失败后的完整历史投递仍由通用缓存层负责。
+
+OpenAI Responses 的内容项在协议边界按 `type` 解码为 output_text、refusal 或未知变体；已知变体缺少对应载荷明确失败，未知内容类型继续忽略。
 
 ## CLI 后端
 

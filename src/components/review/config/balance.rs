@@ -1,5 +1,5 @@
-//! File and path resolution for independently configured catalogs.
-use super::{Error, Result};
+//! Balance catalog file boundary.
+use crate::config::{Error, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Deserialize)]
@@ -26,10 +26,7 @@ pub fn load_balance(
         return Ok(None);
     }
     let path = base.join(&raw.catalog_file);
-    let text = std::fs::read_to_string(&path).map_err(|source| Error::ReadFile {
-        path: path.clone(),
-        source,
-    })?;
+    let text = crate::config::files::read(Path::new("."), &path)?;
     let catalog = serde_json::from_str(&text)
         .map_err(|error| Error::InvalidConfiguration(format!("{}: {error}", path.display())))?;
     Ok(Some(
@@ -45,32 +42,4 @@ pub fn load_balance(
         )
         .map_err(|error| Error::from(error).at_file(&path))?,
     ))
-}
-pub fn load_expression(
-    shared_path: &Path,
-    character_paths: &[PathBuf],
-) -> Result<crate::domain::expression::ExpressionConfig> {
-    fn read(path: &Path) -> Result<crate::domain::expression::Catalog> {
-        let text = std::fs::read_to_string(path).map_err(|source| Error::ReadFile {
-            path: path.into(),
-            source,
-        })?;
-        serde_json::from_str(&text)
-            .map_err(|error| Error::InvalidConfiguration(format!("{}: {error}", path.display())))
-    }
-    let shared = read(shared_path)?;
-    let characters = character_paths
-        .iter()
-        .map(|path| read(path))
-        .collect::<Result<Vec<_>>>()?;
-    crate::domain::expression::ExpressionConfig::from_catalogs(shared, characters).map_err(
-        |error| {
-            let paths = std::iter::once(shared_path)
-                .chain(character_paths.iter().map(PathBuf::as_path))
-                .map(|path| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            Error::from(error).at_field(format!("expression catalogs [{paths}]"))
-        },
-    )
 }

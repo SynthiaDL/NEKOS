@@ -78,7 +78,7 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     );
     assert!(storage.history(&session.id).await.unwrap().is_empty());
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
-    assert_eq!(attempt.status, "failed");
+    assert_eq!(attempt.status.as_str(), "failed");
     assert_eq!(
         storage
             .stages(&attempt.id)

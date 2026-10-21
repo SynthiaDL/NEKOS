@@ -3,7 +3,7 @@ use super::{
     DramaConfigData, DramaState, DramaTrace, Eligibility, Exclusion, Facet, InterventionAssessment,
     Result, Selection, Sha256, Status, pick,
 };
-use crate::domain::drama::topology::{Action, Adjustment, Key, Kind};
+use crate::domain::drama::topology::{Adjustment, AdjustmentAction, Key, Kind};
 
 impl DramaState {
     /// Minutes the activity started at `since` had run at the previous draw and now.
@@ -76,8 +76,8 @@ impl DramaState {
                     .current_activities()
                     .filter(|s| s.participants.iter().any(|p| p == actor))
                     .map(|s| {
-                        let estimate = s.since.as_ref().and_then(|x| x.estimate);
-                        let (t1, t2) = self.activity_minutes(s.since.as_ref(), current_time);
+                        let estimate = s.since().and_then(|x| x.estimate);
+                        let (t1, t2) = self.activity_minutes(s.since(), current_time);
                         (s, estimate, t1, t2)
                     })
                     .collect();
@@ -168,7 +168,7 @@ impl DramaState {
                 self.topology
                     .current_activities()
                     .filter(|s| s.participants.iter().any(|p| p == &e.actor))
-                    .map(|s| approach(s.since.as_ref()))
+                    .map(|s| approach(s.since()))
                     .chain(scene)
                     .min()
             } else {
@@ -224,13 +224,12 @@ impl DramaState {
             let label = serde_json::to_string(key)?;
             let already = self.topology.adjustments.iter().find_map(|adjustment| {
                 if adjustment
-                    .actor
-                    .as_ref()
+                    .actor()
                     .is_some_and(|actor| key.participants.contains(actor))
                 {
                     Some(adjustment.clone())
-                } else if adjustment.action == Some(Action::Rewire)
-                    && adjustment.counterpart.as_ref().is_some_and(|partner| {
+                } else if matches!(adjustment.action, AdjustmentAction::Rewire { .. })
+                    && adjustment.counterpart().is_some_and(|partner| {
                         partner != player
                             && !required.contains(partner)
                             && !with_player.contains(partner)
@@ -238,8 +237,12 @@ impl DramaState {
                     })
                 {
                     let mut mirror = adjustment.clone();
-                    mirror.actor.clone_from(&adjustment.counterpart);
-                    mirror.counterpart.clone_from(&adjustment.actor);
+                    if let AdjustmentAction::Rewire {
+                        actor, counterpart, ..
+                    } = &mut mirror.action
+                    {
+                        std::mem::swap(actor, counterpart);
+                    }
                     Some(mirror)
                 } else {
                     None
@@ -270,11 +273,7 @@ impl DramaState {
             if assessment.block_new_reason.is_some() || candidates.is_empty() {
                 self.topology.adjustments.push(Adjustment {
                     structure: key.clone(),
-                    actor: None,
-                    action: None,
-                    counterpart: None,
-                    target_initiators: vec![],
-                    matter: None,
+                    action: AdjustmentAction::Unchanged,
                     reason: if assessment.block_new_reason.is_some() {
                         "explicit player prohibition"
                     } else {
@@ -293,12 +292,10 @@ impl DramaState {
             let (action, _) = pick(seed, &format!("topology-action-{label}"), &[1, 1]);
             let mut adjustment = Adjustment {
                 structure: key.clone(),
-                actor: Some(actor.clone()),
-                action: Some(Action::Omit),
-                counterpart: None,
-                target_initiators: vec![],
+                action: AdjustmentAction::Omit {
+                    actor: actor.clone(),
+                },
                 reason: "equal-weight omit draw".into(),
-                matter: None,
             };
             if action == 1 && slots_available {
                 let scene = self
@@ -322,9 +319,11 @@ impl DramaState {
                     let (selection, counterpart) =
                         self.draw_rewire(ctx, &actor, &label, &eligibility, scene, &mut partners);
                     selections.push(selection);
-                    adjustment.action = Some(Action::Rewire);
-                    adjustment.counterpart = Some(counterpart.clone());
-                    adjustment.target_initiators = vec![actor.clone()];
+                    adjustment.action = AdjustmentAction::Rewire {
+                        actor: actor.clone(),
+                        counterpart: counterpart.clone(),
+                        target_initiators: vec![actor.clone()],
+                    };
                     adjustment.reason =
                         "equal-weight rewire draw; establish a different dyadic key with actor initiating".into();
                     reserved.insert(counterpart);
@@ -333,7 +332,7 @@ impl DramaState {
                 adjustment.reason = "direction capacity full; omit instead".into();
             }
             reserved.insert(actor.clone());
-            if adjustment.action == Some(Action::Omit) {
+            if matches!(adjustment.action, AdjustmentAction::Omit { .. }) {
                 eligibility
                     .iter_mut()
                     .find(|e| e.actor == actor)
@@ -391,8 +390,7 @@ impl DramaState {
             .topology
             .adjustments
             .iter()
-            .filter(|a| a.action.is_some())
-            .flat_map(|a| a.actor.iter().chain(&a.counterpart))
+            .flat_map(|a| a.actor().into_iter().chain(a.counterpart()))
             .cloned()
             .collect();
         let free = |actor: &String| {
@@ -405,13 +403,15 @@ impl DramaState {
         let engaged: BTreeSet<_> = last
             .structures
             .iter()
-            .filter(|s| s.kind != Kind::ObserverComment && s.kind != Kind::IndependentEnvironment)
+            .filter(|s| {
+                s.kind() != Kind::ObserverComment && s.kind() != Kind::IndependentEnvironment
+            })
             .flat_map(|s| s.participants.iter().cloned())
             .collect();
         let commenters: Vec<_> = last
             .structures
             .iter()
-            .filter(|s| s.kind == Kind::ObserverComment && free(&s.participants[0]))
+            .filter(|s| s.kind() == Kind::ObserverComment && free(&s.participants[0]))
             .collect();
         let runs = self.topology.runs();
         let mut pairs = Vec::new();
@@ -469,11 +469,7 @@ impl DramaState {
                 "如果{actor}和{counterpart}本轮开口，可以就“{matter}”互相接话，像一伙的那样一起起哄、吐槽或感叹。这段往返要让人听得出她们是一伙的；不是各自朝主线点评、提醒，也不打断主线；其他旁观者照常可以安静，不因此各自点评。"
             ),
             structure,
-            actor: Some(actor),
-            action: Some(Action::Pair),
-            counterpart: Some(counterpart),
-            target_initiators: vec![],
-            matter: Some(matter),
+            action: AdjustmentAction::Pair { actor, counterpart, matter },
         });
     }
 }

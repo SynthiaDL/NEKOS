@@ -4,22 +4,74 @@ use crate::domain::{Error, Result};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(
-    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
-)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RejectionScope {
     CurrentProposal,
-    FuturePlan,
+    FuturePlan { impact: String },
+}
+impl RejectionScope {
+    pub fn is_future(&self) -> bool {
+        matches!(self, Self::FuturePlan { .. })
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "ProposalRejectionWire", into = "ProposalRejectionWire")]
+#[schemars(with = "ProposalRejectionWire")]
 pub struct ProposalRejection {
     pub proposal_ref: String,
     pub scope: RejectionScope,
     pub faulty_premise: String,
     pub basis: String,
-    pub future_impact: Option<String>,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[schemars(rename = "RejectionScope")]
+enum ScopeWire {
+    CurrentProposal,
+    FuturePlan,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "ProposalRejection")]
+struct ProposalRejectionWire {
+    proposal_ref: String,
+    scope: ScopeWire,
+    faulty_premise: String,
+    basis: String,
+    future_impact: Option<String>,
+}
+impl TryFrom<ProposalRejectionWire> for ProposalRejection {
+    type Error = String;
+    fn try_from(w: ProposalRejectionWire) -> std::result::Result<Self, String> {
+        let scope = match (w.scope, w.future_impact) {
+            (ScopeWire::CurrentProposal, None) => RejectionScope::CurrentProposal,
+            (ScopeWire::FuturePlan, Some(impact)) if !impact.trim().is_empty() => {
+                RejectionScope::FuturePlan { impact }
+            }
+            _ => return Err("invalid proposal rejection scope/impact".into()),
+        };
+        Ok(Self {
+            proposal_ref: w.proposal_ref,
+            scope,
+            faulty_premise: w.faulty_premise,
+            basis: w.basis,
+        })
+    }
+}
+impl From<ProposalRejection> for ProposalRejectionWire {
+    fn from(r: ProposalRejection) -> Self {
+        let (scope, future_impact) = match r.scope {
+            RejectionScope::CurrentProposal => (ScopeWire::CurrentProposal, None),
+            RejectionScope::FuturePlan { impact } => (ScopeWire::FuturePlan, Some(impact)),
+        };
+        Self {
+            proposal_ref: r.proposal_ref,
+            scope,
+            future_impact,
+            faulty_premise: r.faulty_premise,
+            basis: r.basis,
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -28,18 +80,104 @@ pub enum ProposalKind {
     Setup,
     Payoff,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProposalContent {
+    Opening {
+        direction_id: String,
+        opening: crate::domain::drama::events::Opening,
+    },
+    Setup {
+        hook_id: String,
+        candidate: crate::domain::drama::events::HookCandidate,
+    },
+    Payoff {
+        hook_id: String,
+        opening: crate::domain::drama::events::Opening,
+    },
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "ProposalWire", into = "ProposalWire")]
+pub struct Proposal {
+    pub reference: String,
+    pub content: ProposalContent,
+}
+impl Proposal {
+    pub fn kind(&self) -> ProposalKind {
+        match self.content {
+            ProposalContent::Opening { .. } => ProposalKind::Opening,
+            ProposalContent::Setup { .. } => ProposalKind::Setup,
+            ProposalContent::Payoff { .. } => ProposalKind::Payoff,
+        }
+    }
+    pub fn owner_id(&self) -> &str {
+        match &self.content {
+            ProposalContent::Opening { direction_id, .. } => direction_id,
+            ProposalContent::Setup { hook_id, .. } | ProposalContent::Payoff { hook_id, .. } => {
+                hook_id
+            }
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProposalWire {
+    reference: String,
+    kind: ProposalKind,
+    owner_id: String,
+    content: ProposalContentWire,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum ProposalContentWire {
     Opening(crate::domain::drama::events::Opening),
     Setup(crate::domain::drama::events::HookCandidate),
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Proposal {
-    pub reference: String,
-    pub kind: ProposalKind,
-    pub owner_id: String,
-    pub content: ProposalContent,
+impl TryFrom<ProposalWire> for Proposal {
+    type Error = String;
+    fn try_from(w: ProposalWire) -> std::result::Result<Self, Self::Error> {
+        let content = match (w.kind, w.content) {
+            (ProposalKind::Opening, ProposalContentWire::Opening(opening)) => {
+                ProposalContent::Opening {
+                    direction_id: w.owner_id,
+                    opening,
+                }
+            }
+            (ProposalKind::Setup, ProposalContentWire::Setup(candidate)) => {
+                ProposalContent::Setup {
+                    hook_id: w.owner_id,
+                    candidate,
+                }
+            }
+            (ProposalKind::Payoff, ProposalContentWire::Opening(opening)) => {
+                ProposalContent::Payoff {
+                    hook_id: w.owner_id,
+                    opening,
+                }
+            }
+            _ => return Err("proposal kind does not match content".into()),
+        };
+        Ok(Self {
+            reference: w.reference,
+            content,
+        })
+    }
+}
+impl From<Proposal> for ProposalWire {
+    fn from(p: Proposal) -> Self {
+        let kind = p.kind();
+        let owner_id = p.owner_id().to_owned();
+        let content = match p.content {
+            ProposalContent::Opening { opening, .. } | ProposalContent::Payoff { opening, .. } => {
+                ProposalContentWire::Opening(opening)
+            }
+            ProposalContent::Setup { candidate, .. } => ProposalContentWire::Setup(candidate),
+        };
+        Self {
+            reference: p.reference,
+            kind,
+            owner_id,
+            content,
+        }
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RejectionRecord {
@@ -55,9 +193,10 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
         if let Some(opening) = d.projection().opening {
             out.push(Proposal {
                 reference: format!("opening:{}:turn-{turn}", d.core.id),
-                kind: ProposalKind::Opening,
-                owner_id: d.core.id.clone(),
-                content: ProposalContent::Opening(opening.clone()),
+                content: ProposalContent::Opening {
+                    direction_id: d.core.id.clone(),
+                    opening: opening.clone(),
+                },
             });
         }
     }
@@ -68,20 +207,20 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
         {
             out.push(Proposal {
                 reference: format!("setup:{}:turn-{turn}", h.id),
-                kind: ProposalKind::Setup,
-                owner_id: h.id.clone(),
-                content: ProposalContent::Setup(h.proposal.clone()),
+                content: ProposalContent::Setup {
+                    hook_id: h.id.clone(),
+                    candidate: h.proposal.clone(),
+                },
             });
         }
     }
-    if let Some(id) = &state.creative.selected_payoff_hook_id
-        && let Some(opening) = &state.creative.payoff_opening
-    {
+    if let Some(payoff) = &state.creative.selected_payoff {
         out.push(Proposal {
-            reference: format!("payoff:{id}:turn-{turn}"),
-            kind: ProposalKind::Payoff,
-            owner_id: id.clone(),
-            content: ProposalContent::Opening(opening.clone()),
+            reference: format!("payoff:{}:turn-{turn}", payoff.hook_id),
+            content: ProposalContent::Payoff {
+                hook_id: payoff.hook_id.clone(),
+                opening: payoff.opening.clone(),
+            },
         });
     }
     out
@@ -134,9 +273,7 @@ impl Rejections {
             if original.is_none()
                 || r.faulty_premise.trim().is_empty()
                 || r.basis.trim().is_empty()
-                || (r.scope == RejectionScope::FuturePlan
-                    && r.future_impact.as_ref().is_none_or(|s| s.trim().is_empty()))
-                || (r.scope == RejectionScope::CurrentProposal && r.future_impact.is_some())
+                || matches!(&r.scope, RejectionScope::FuturePlan { impact } if impact.trim().is_empty())
             {
                 return Err(Error::InvalidModelOutput(
                     "invalid proposal rejection reference, grounds or scope".into(),
@@ -182,10 +319,10 @@ impl Rejections<RejectionsChecked> {
 impl crate::domain::drama::events::CreativeState {
     pub fn hook_plan_blocked(&self, id: &str) -> bool {
         self.proposal_rejections.iter().any(|r| {
-            r.original.owner_id == id
-                && r.original.kind != ProposalKind::Opening
-                && (r.rejection.scope == RejectionScope::FuturePlan
-                    || (r.original.kind == ProposalKind::Setup
+            r.original.owner_id() == id
+                && r.original.kind() != ProposalKind::Opening
+                && (r.rejection.scope.is_future()
+                    || (r.original.kind() == ProposalKind::Setup
                         && self
                             .hooks
                             .iter()
@@ -275,7 +412,7 @@ pub struct ActiveProposalView<'a> {
     kind: ProposalKind,
     owner_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    content: Option<&'a ProposalContent>,
+    content: Option<ProposalContentWire>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rejected: Option<bool>,
 }
@@ -291,11 +428,42 @@ pub fn active_catalog<'a>(
                 .any(|r| r.rejection.proposal_ref == p.reference);
             ActiveProposalView {
                 reference: &p.reference,
-                kind: p.kind,
-                owner_id: &p.owner_id,
-                content: (!rejected).then_some(&p.content),
+                kind: p.kind(),
+                owner_id: p.owner_id(),
+                content: (!rejected).then(|| ProposalWire::from(p.clone()).content),
                 rejected: rejected.then_some(true),
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn scope_wire_rejects_missing_and_irrelevant_impact() {
+        let mut wire = json!({"proposal_ref":"p", "scope":"current_proposal", "faulty_premise":"premise", "basis":"evidence", "future_impact":null});
+        let current: ProposalRejection = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(current).unwrap(), wire);
+        wire["future_impact"] = json!("impact");
+        assert!(serde_json::from_value::<ProposalRejection>(wire.clone()).is_err());
+        wire["scope"] = json!("future_plan");
+        let future: ProposalRejection = serde_json::from_value(wire.clone()).unwrap();
+        assert!(future.scope.is_future());
+        assert_eq!(serde_json::to_value(future).unwrap(), wire);
+        wire["future_impact"] = json!(null);
+        assert!(serde_json::from_value::<ProposalRejection>(wire).is_err());
+    }
+
+    #[test]
+    fn proposal_wire_dispatches_content_by_kind() {
+        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"beginning":"begin","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next"}});
+        let opening: Proposal = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(opening.owner_id(), "d");
+        assert_eq!(serde_json::to_value(opening).unwrap(), wire);
+        wire["kind"] = json!("setup");
+        assert!(serde_json::from_value::<Proposal>(wire).is_err());
+    }
 }

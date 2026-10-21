@@ -20,7 +20,7 @@ pub fn fixture_runtime<
     storage: nekos::storage::Storage,
     writer: W,
     corrector: C,
-    prompts: nekos::prompt_config::BehaviorConfig,
+    prompts: nekos::config::StartupData,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C>> {
     let writer = std::sync::Arc::new(writer);
     let corrector = std::sync::Arc::new(corrector);
@@ -28,10 +28,10 @@ pub fn fixture_runtime<
         draft: writer.clone(),
         revision: writer,
         audits: prompts
-            .corrector
+            .review
             .audits
             .iter()
-            .map(|a| (a.name.clone(), corrector.clone()))
+            .map(|a| (a.id.clone(), corrector.clone()))
             .collect(),
         verification: corrector.clone(),
         revision_continuity: corrector.clone(),
@@ -39,7 +39,16 @@ pub fn fixture_runtime<
         balance: None,
         planning: std::collections::BTreeMap::new(),
     };
-    nekos::orchestrator::Orchestrator::new(storage, clients, prompts)
+    nekos::orchestrator::Orchestrator::new(
+        storage,
+        clients,
+        prompts.workflow,
+        prompts.planner,
+        prompts.drama_designer,
+        prompts.writer,
+        prompts.revision_writer,
+        prompts.review,
+    )
 }
 #[allow(dead_code)]
 pub trait PlanningFixture: Sized {
@@ -143,7 +152,7 @@ pub fn fixture_balance_runtime<
     storage: nekos::storage::Storage,
     writer: W,
     corrector: C,
-    prompts: nekos::prompt_config::BehaviorConfig,
+    prompts: nekos::config::StartupData,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C>> {
     let writer = std::sync::Arc::new(writer);
     let corrector = std::sync::Arc::new(corrector);
@@ -151,10 +160,10 @@ pub fn fixture_balance_runtime<
         draft: writer.clone(),
         revision: writer,
         audits: prompts
-            .corrector
+            .review
             .audits
             .iter()
-            .map(|a| (a.name.clone(), corrector.clone()))
+            .map(|a| (a.id.clone(), corrector.clone()))
             .collect(),
         verification: corrector.clone(),
         revision_continuity: corrector.clone(),
@@ -162,5 +171,35 @@ pub fn fixture_balance_runtime<
         balance: Some(corrector.clone()),
         planning: std::collections::BTreeMap::new(),
     };
-    nekos::orchestrator::Orchestrator::new(storage, clients, prompts)
+    nekos::orchestrator::Orchestrator::new(
+        storage,
+        clients,
+        prompts.workflow,
+        prompts.planner,
+        prompts.drama_designer,
+        prompts.writer,
+        prompts.revision_writer,
+        prompts.review,
+    )
+}
+
+/// Load the explicitly selected full startup configuration for offline fixtures.
+#[allow(dead_code)]
+pub fn load_config(path: &std::path::Path) -> nekos::config::Result<nekos::config::StartupData> {
+    nekos::config::RuntimeConfigFile::load(path).map(nekos::config::StartupConfig::into_data)
+}
+/// Select a temporary component file explicitly; other components keep their declared sources.
+#[allow(dead_code)]
+pub fn config_with_source(
+    field: &str,
+    source: &str,
+    base: &std::path::Path,
+) -> nekos::config::Result<nekos::config::StartupData> {
+    let file = tempfile::NamedTempFile::new_in(base).unwrap();
+    std::fs::write(file.path(), source).unwrap();
+    let mut runtime: toml::Value = toml::from_str(include_str!("../../runtime.toml")).unwrap();
+    runtime[field] = toml::Value::String(file.path().display().to_string());
+    nekos::config::RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap())?
+        .resolve(std::path::Path::new("runtime.toml"), |_| None)
+        .map(nekos::config::StartupConfig::into_data)
 }

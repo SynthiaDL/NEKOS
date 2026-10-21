@@ -1,4 +1,5 @@
 //! Public turn lifecycle and the single gameplay commit boundary.
+pub mod config;
 use crate::config::Error as ConfigError;
 use crate::domain::Error as DomainError;
 use crate::repository::Repository;
@@ -16,9 +17,12 @@ use crate::domain::time::advance_time;
 use crate::{
     Result,
     components::review::client::{CorrectorClient, WriterClient},
+    components::{
+        planning::config::PlanningConfig,
+        review::config::{ReviewConfig, WritingConfig},
+    },
     contracts::persistence::GenerationAttempt,
     domain::turns::{CommittedContext, CompletedTurn, PendingTurn},
-    prompt_config::BehaviorConfig,
     storage::Storage,
 };
 use std::{sync::Arc, time::Instant};
@@ -29,19 +33,28 @@ use crate::components::planning::PlannedWorld;
 pub struct Orchestrator<W, C> {
     clients: Clients<W, C>,
     storage: Storage,
-    prompts: BehaviorConfig,
+    workflow: config::WorkflowConfig,
+    planner: Option<PlanningConfig>,
+    writer: WritingConfig,
+    revision_writer: WritingConfig,
+    review: ReviewConfig,
     drama: Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
 }
 
 impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         storage: Storage,
         mut clients: Clients<W, C>,
-        mut prompts: BehaviorConfig,
+        workflow: config::WorkflowConfig,
+        planner: Option<PlanningConfig>,
+        drama: Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
+        writer: WritingConfig,
+        revision_writer: WritingConfig,
+        review: ReviewConfig,
     ) -> Result<Self> {
-        let drama = prompts.drama_designer.take();
         if let Some(config) = &drama {
-            let planner = prompts.planner.as_ref().ok_or_else(|| {
+            let planner = planner.as_ref().ok_or_else(|| {
                 ConfigError::InvalidConfiguration(
                     "drama configuration requires planner characters".into(),
                 )
@@ -55,22 +68,22 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
             }
         }
 
-        for audit in &prompts.corrector.audits {
-            if !clients.audits.contains_key(&audit.name) {
+        for audit in &review.audits {
+            if !clients.audits.contains_key(&audit.id) {
                 return Err(ConfigError::InvalidConfiguration(format!(
                     "missing client for audit {}",
-                    audit.name
+                    audit.id
                 ))
                 .into());
             }
         }
-        if prompts.corrector.balance.policy.is_some() && clients.balance.is_none() {
+        if review.balance.policy.is_some() && clients.balance.is_none() {
             return Err(ConfigError::InvalidConfiguration(
                 "enabled Balance requires its own client".into(),
             )
             .into());
         }
-        if prompts.corrector.voice.monitoring.is_some() && clients.voice.is_none() {
+        if review.voice.monitoring.is_some() && clients.voice.is_none() {
             return Err(ConfigError::InvalidConfiguration(
                 "enabled Voice requires its own client".into(),
             )
@@ -89,12 +102,16 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         Ok(Self {
             clients,
             storage,
-            prompts,
+            workflow,
+            planner,
+            writer,
+            revision_writer,
+            review,
             drama,
         })
     }
     pub fn planner_enabled(&self) -> bool {
-        self.prompts.planner.is_some()
+        self.planner.is_some()
     }
     #[must_use]
     pub fn with_planning_client(
@@ -175,8 +192,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 session_id: session_id.to_owned(),
                 request_id: request_id.clone(),
                 parent_turn_id: context.session.last_turn_id.clone(),
-                status: "running".into(),
-                error: None,
+                status: crate::contracts::persistence::AttemptStatus::Running,
             })
             .await?;
         tracing::info!(
@@ -231,7 +247,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let planning = PlanningPipeline {
             storage: &self.storage,
             prompts: PlanningPrompts {
-                planner: self.prompts.planner.as_ref(),
+                planner: self.planner.as_ref(),
                 drama_designer: self.drama.as_ref(),
             },
             clients: &self.clients.planning,
@@ -240,7 +256,10 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
         let review = ReviewPipeline {
             storage: &self.storage,
             clients: &self.clients,
-            prompts: &self.prompts,
+            workflow: &self.workflow,
+            writer: &self.writer,
+            revision_writer: &self.revision_writer,
+            review: &self.review,
         };
         let review::Reviewed {
             writer_model,
@@ -316,8 +335,7 @@ impl<W: WriterClient, C: CorrectorClient> Orchestrator<W, C> {
                 context_revision: context.session.context_revision,
             })
             .await?;
-        if let (Some(config), Some(labels)) =
-            (&self.prompts.corrector.balance.policy, balance_labels)
+        if let (Some(config), Some(labels)) = (&self.review.balance.policy, balance_labels)
             && completed.turn_id == pending_turn_id
             && let Err(error) = self
                 .repository()

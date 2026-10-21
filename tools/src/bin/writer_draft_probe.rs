@@ -9,6 +9,7 @@ use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::domain::Error as DomainError;
 use nekos::{
+    components::prompt::render_player_character,
     components::review::{
         client::WriterClient,
         inputs::{context_cache_prefix, writer_revision_input},
@@ -20,7 +21,6 @@ use nekos::{
         world::WorldState,
     },
     inference::{Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent},
-    prompt_config::render_player_character,
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -64,10 +64,10 @@ async fn main() -> nekos::Result<()> {
     let fixtures = args.fixtures;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = &runtime.prompts;
+    let prompts = &*runtime;
     let is_revision = dir.join(format!("variant-{variant}.revise.json")).exists();
     let writer_prompt = if is_revision {
-        &prompts.revision
+        &prompts.revision_writer
     } else {
         &prompts.writer
     };

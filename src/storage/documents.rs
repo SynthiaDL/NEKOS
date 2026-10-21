@@ -59,6 +59,11 @@ fn decode_document(kind: String, raw: Option<(u32, Option<String>)>) -> Result<O
     ))
 }
 
+enum DocumentLookup {
+    Invisible,
+    Visible(Option<(u32, Option<String>)>),
+}
+
 impl Storage {
     pub async fn boundary(&self, session_id: &str) -> Result<Boundary> {
         Ok(Boundary::from(&self.get_session(session_id).await?))
@@ -76,11 +81,11 @@ impl Storage {
                     SELECT id,parent_turn_id FROM turns WHERE id=?1
                     UNION ALL SELECT t.id,t.parent_turn_id FROM turns t JOIN chain c ON t.id=c.parent_turn_id
                 ) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?2)", rusqlite::params![head, at], |r|r.get(0))?;
-                if !visible { return Ok((false, None)); }
+                if !visible { return Ok(DocumentLookup::Invisible); }
             }
             if let Some(at)=&boundary.head {
                 let direct=db.query_row("SELECT version,payload_json FROM commit_documents WHERE turn_id=?1 AND kind=?2",rusqlite::params![at,kind_owned],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-                if direct.is_some() {return Ok((true,direct));}
+                if direct.is_some() {return Ok(DocumentLookup::Visible(direct));}
             }
             let saved = if let Some(at) = &boundary.head {
                 db.query_row("WITH RECURSIVE chain(id,parent_turn_id,depth) AS (
@@ -89,15 +94,15 @@ impl Storage {
                 ) SELECT d.version,d.payload_json FROM chain c JOIN commit_documents d ON d.turn_id=c.id
                   WHERE d.kind=?2 ORDER BY c.depth LIMIT 1", rusqlite::params![at, kind_owned], |r|Ok((r.get(0)?,r.get(1)?))).optional()?
             } else { None };
-            if saved.is_some() { return Ok((true,saved)); }
+            if saved.is_some() { return Ok(DocumentLookup::Visible(saved)); }
             let initial = db.query_row("SELECT version,payload_json FROM initial_documents WHERE session_id=?1 AND kind=?2",
                 rusqlite::params![boundary.session_id,kind_owned],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            Ok((true,initial))
+            Ok(DocumentLookup::Visible(initial))
         }).await?;
-        if !raw.0 {
-            return Err(Error::TurnNotFound(missing));
+        match raw {
+            DocumentLookup::Invisible => Err(Error::TurnNotFound(missing)),
+            DocumentLookup::Visible(raw) => decode_document(kind.to_owned(), raw),
         }
-        decode_document(kind.to_owned(), raw.1)
     }
     /// Exact commit lookup for component-selected history, without ancestor fallback.
     pub async fn documents_at_turns(

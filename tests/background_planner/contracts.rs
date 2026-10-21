@@ -1,12 +1,12 @@
 use super::support::{planner, planner_with_drama};
 use nekos::components::planning::output::WorldPlanningUpdate;
 use nekos::config::Error as ConfigError;
-use nekos::{domain::background::BackgroundUpdate, prompt_config::BehaviorConfig};
+use nekos::domain::background::BackgroundUpdate;
 
 #[test]
 fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
     let p = planner_with_drama(true);
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let tasks = p
         .recognition_tasks(&config.planner.as_ref().unwrap().instructions)
         .unwrap();
@@ -49,7 +49,7 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
 #[test]
 fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     let mut p = planner();
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let request = p
         .background_task(&config.planner.unwrap().instructions)
         .unwrap()
@@ -81,21 +81,24 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
 
 #[test]
 fn obsolete_configuration_versions_and_fields_are_rejected() {
-    let source = std::fs::read_to_string("prompts.toml").unwrap();
+    let source = std::fs::read_to_string("planning.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in 5..17 {
-        let path = dir.path().join("prompts.toml");
+    for version in [0, 2, 17] {
+        let path = dir.path().join("planning.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 17", &format!("version = {version}"), 1),
+            source.replacen("version = 1", &format!("version = {version}"), 1),
         )
         .unwrap();
+        let error = anyhow::Error::new(
+            nekos::components::planning::config::file::load_planning_config(&path).unwrap_err(),
+        );
         assert!(matches!(
-            BehaviorConfig::load(&path),
-            Err(ConfigError::InvalidConfiguration(_))
+            error.root_cause().downcast_ref::<ConfigError>(),
+            Some(ConfigError::InvalidConfiguration(_))
         ));
     }
-    let path = dir.path().join("prompts.toml");
+    let path = dir.path().join("planning.toml");
     std::fs::write(
         &path,
         source.replace(
@@ -104,13 +107,13 @@ fn obsolete_configuration_versions_and_fields_are_rejected() {
         ),
     )
     .unwrap();
-    assert!(BehaviorConfig::load(&path).is_err());
+    assert!(nekos::components::planning::config::file::PlanningConfigFile::load(&path).is_err());
 }
 
 #[test]
 fn parallel_schemas_omit_redundant_evidence_text() {
     let planner = planner_with_drama(true);
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let instructions = &config.planner.unwrap().instructions;
     let background = planner.background_task(instructions).unwrap().request;
     assert!(background.schema["properties"].get("drama").is_none());

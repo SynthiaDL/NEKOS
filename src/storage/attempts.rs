@@ -1,6 +1,6 @@
 //! Generation attempts and durable stage diagnostics.
 use super::Storage;
-use crate::contracts::persistence::{GenerationAttempt, GenerationStage};
+use crate::contracts::persistence::{AttemptStatus, GenerationAttempt, GenerationStage};
 use crate::storage::Result;
 use tokio_rusqlite::rusqlite;
 
@@ -17,8 +17,8 @@ impl Storage {
                         attempt.session_id,
                         attempt.request_id,
                         attempt.parent_turn_id,
-                        attempt.status,
-                        attempt.error
+                        attempt.status.as_str(),
+                        attempt.status.error()
                     ],
                 )?;
                 Ok(())
@@ -89,8 +89,14 @@ impl Storage {
                             session_id: row.get(1)?,
                             request_id: row.get(2)?,
                             parent_turn_id: row.get(3)?,
-                            status: row.get(4)?,
-                            error: row.get(5)?,
+                            status: AttemptStatus::decode(&row.get::<_, String>(4)?, row.get(5)?)
+                                .map_err(|e| {
+                                rusqlite::Error::FromSqlConversionFailure(
+                                    4,
+                                    rusqlite::types::Type::Text,
+                                    Box::new(e),
+                                )
+                            })?,
                         })
                     })?
                     .collect()
@@ -142,5 +148,38 @@ impl Storage {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stored_attempt_rejects_inconsistent_status_error() {
+        let storage = Storage::open(":memory:").await.unwrap();
+        let session = storage
+            .create_session_with_documents("time", "canon", "player", vec![])
+            .await
+            .unwrap();
+        storage
+            .start_attempt(GenerationAttempt {
+                id: "attempt".into(),
+                session_id: session.id.clone(),
+                request_id: "request".into(),
+                parent_turn_id: None,
+                status: AttemptStatus::Running,
+            })
+            .await
+            .unwrap();
+        storage
+            .connection
+            .call(|db| {
+                db.execute("UPDATE generation_attempts SET error='unexpected'", [])?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+        assert!(storage.attempts(&session.id).await.is_err());
     }
 }

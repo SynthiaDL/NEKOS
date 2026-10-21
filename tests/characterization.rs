@@ -1,3 +1,4 @@
+mod common;
 use nekos::{
     components::planning::WorldPlanningSession,
     contracts::persistence::Session,
@@ -10,11 +11,10 @@ use nekos::{
         turns::CommittedContext,
         world::WorldState,
     },
-    prompt_config::BehaviorConfig,
 };
 use serde_json::{Value, json};
 fn config() -> nekos::domain::drama::DramaConfig {
-    BehaviorConfig::load(std::path::Path::new("prompts.toml"))
+    crate::common::load_config(std::path::Path::new("runtime.toml"))
         .unwrap()
         .drama_designer
         .unwrap()
@@ -33,10 +33,13 @@ fn selection(actor: &str, facet: &str, partner: Option<&str>, scale: Scale) -> S
             .unwrap(),
         realization: Realization {
             scale,
-            required: true,
-            relation: Some(nekos::domain::drama::realization::Relation::Interaction),
-            counterpart: partner.map(str::to_owned),
-            player_dependent: false,
+            relationship: partner.map_or(
+                nekos::domain::drama::realization::Relationship::Solo,
+                |name| nekos::domain::drama::realization::Relationship::Required {
+                    relation: nekos::domain::drama::realization::Relation::Interaction,
+                    counterpart: nekos::domain::drama::realization::Counterpart::Npc(name.into()),
+                },
+            ),
         },
         characterization: None,
     }
@@ -45,7 +48,7 @@ fn planner(enabled: bool) -> WorldPlanningSession {
     planner_with_turns(enabled, 0)
 }
 fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
-    let mut cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let mut cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let mut drama: nekos::domain::drama::DramaConfig =
         cfg.drama_designer.take().unwrap().into_data().into();
     drama.characterizations.enabled = enabled;
@@ -65,8 +68,7 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
                 last_turn_id: None,
                 context_revision: 0,
                 scene_id: None,
-                parent_session_id: None,
-                parent_session_last_turn_id: None,
+                fork_origin: None,
             },
             current_time: "2026-01-01T00:00:00Z".into(),
             scene_context: "两人在客厅，桌上有点心。".into(),
@@ -140,10 +142,13 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
     let one = ss[0].characterization.clone();
     cs.assign(&mut ss, &verdicts, "same");
     assert_eq!(ss[0].characterization, one);
-    ss[0].realization.counterpart = Some("枫".into());
+    ss[0].realization.relationship = nekos::domain::drama::realization::Relationship::Required {
+        relation: nekos::domain::drama::realization::Relation::Interaction,
+        counterpart: nekos::domain::drama::realization::Counterpart::Npc("枫".into()),
+    };
     cs.assign(&mut ss, &verdicts, "same");
     assert!(ss[0].characterization.is_none());
-    ss[0].realization.counterpart = None;
+    ss[0].realization.relationship = nekos::domain::drama::realization::Relationship::Solo;
     cs.assign(&mut ss, &verdicts, "same");
     assert!(ss[0].characterization.is_none());
 }
@@ -179,7 +184,7 @@ fn applicable_subset_zero_weights_and_disabled_feature() {
 }
 #[test]
 fn characterization_task_alone_receives_candidates_and_validates_complete_verdicts() {
-    let cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let p = planner(true);
     let tasks = p
         .recognition_tasks(&cfg.planner.unwrap().instructions)
@@ -252,7 +257,7 @@ fn characterization_task_alone_receives_candidates_and_validates_complete_verdic
             );
         }
     }
-    let cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let task = planner(false)
         .recognition_tasks(&cfg.planner.unwrap().instructions)
         .unwrap()
@@ -317,7 +322,7 @@ fn old_selection_and_mixed_direction_lifetime() {
 }
 #[test]
 fn default_catalog_validates_and_rejects_unknown_facet_or_duplicate_id() {
-    let cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let chars = cfg.planner.unwrap().characters;
     let mut c: nekos::domain::drama::DramaConfig = cfg.drama_designer.unwrap().into_data().into();
     assert!(c.clone().check(&chars).is_ok());
@@ -378,7 +383,10 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     assert_eq!(d.core.selections[0].actor, "红豆");
     assert!(d.core.selections[0].characterization.is_some());
     assert_eq!(
-        d.core.selections[0].realization.counterpart.as_deref(),
+        d.core.selections[0]
+            .realization
+            .counterpart()
+            .map(String::as_str),
         Some("椰子")
     );
     let baseline = ordinary.clone();
@@ -415,14 +423,11 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
                 turn,
                 scenes: vec![],
                 structures: vec![nekos::domain::drama::topology::Structure {
-                    kind: nekos::domain::drama::topology::Kind::IndependentEnvironment,
+                    interaction:
+                        nekos::domain::drama::topology::StructureKind::IndependentEnvironment,
                     participants: vec!["红豆".into()],
                     initiators: vec!["红豆".into()],
                     matter: "红豆独自评论点心".into(),
-                    shortest: None,
-                    longest: None,
-                    duration_basis: None,
-                    since: None,
                 }],
             })
             .collect();
@@ -471,7 +476,7 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
         topology_allocation: false,
         opening: None,
     });
-    let cfg = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     p = WorldPlanningSession::new(
         world,
         cfg.drama_designer.clone().unwrap(),

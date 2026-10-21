@@ -1,9 +1,6 @@
 use super::support::{planner_with_drama, planner_with_history};
 use nekos::components::planning::{Background, Recognition};
-use nekos::{
-    components::planning::PlanningTask, domain::background::BackgroundUpdate,
-    prompt_config::BehaviorConfig,
-};
+use nekos::{components::planning::PlanningTask, domain::background::BackgroundUpdate};
 use strum::VariantArray;
 
 #[test]
@@ -41,7 +38,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             },
         );
     });
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let tasks = planner
         .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
@@ -90,7 +87,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             .topology
             .recognized_through_turn = 12;
     });
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let tasks = planner
         .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
@@ -109,7 +106,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
     super::support::edit_initial_state(&mut planner, |initial| {
         initial.observed_through_turn_id = Some("other-branch-turn".into());
     });
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     assert!(
         planner
             .recognition_tasks(&config.planner.unwrap().instructions)
@@ -120,7 +117,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
 #[test]
 fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
     let planner = planner_with_drama(true);
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let tasks = planner
         .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
@@ -229,7 +226,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
         }
     });
     let before = planner.state().clone();
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let tasks = planner
         .recognition_tasks(&config.planner.unwrap().instructions)
         .unwrap();
@@ -267,7 +264,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
 fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplicate_batches() {
     use nekos::components::planning::{PlanningTask, RecognitionResult};
     use serde_json::json;
-    let config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let characters = config.planner.unwrap().characters;
     let background = BackgroundUpdate {
         target_time: "2026-01-01T00:00:00Z".into(),
@@ -353,7 +350,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
 fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() {
     use nekos::components::planning::RecognitionResult;
     let fixture = planner_with_drama(true);
-    let mut config = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let mut config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let characters = config.planner.as_ref().unwrap().characters.clone();
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.characterizations.enabled = false;
@@ -428,7 +425,7 @@ fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
     let other = planner_with_drama(true);
     let background = BackgroundUpdate {
         target_time: "2026-01-01T00:00:00Z".into(),
-        foreground: BehaviorConfig::load(std::path::Path::new("prompts.toml"))
+        foreground: crate::common::load_config(std::path::Path::new("runtime.toml"))
             .unwrap()
             .planner
             .unwrap()
@@ -475,7 +472,7 @@ fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
         WorldUpdate::new(WorldPlanningUpdate {
             background: BackgroundUpdate {
                 target_time: "2026-01-01T00:00:00Z".into(),
-                foreground: BehaviorConfig::load(std::path::Path::new("prompts.toml"))
+                foreground: crate::common::load_config(std::path::Path::new("runtime.toml"))
                     .unwrap()
                     .planner
                     .unwrap()

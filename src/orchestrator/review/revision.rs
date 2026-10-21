@@ -14,7 +14,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         mut audit: Audited,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Reviewed> {
-        let max_revision_rounds = self.prompts.workflow.max_revision_rounds;
+        let max_revision_rounds = self.workflow.max_revision_rounds;
         let (final_result, response) = if let Some(requirements) = audit.report.repair.take() {
             if max_revision_rounds == 0 {
                 return Err(DomainError::InvalidModelOutput(

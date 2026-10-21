@@ -4,7 +4,7 @@ use nekos::domain::drama::{
 };
 
 pub(super) fn catalog() -> DramaConfig {
-    nekos::prompt_config::BehaviorConfig::load(std::path::Path::new("prompts.toml"))
+    crate::common::load_config(std::path::Path::new("runtime.toml"))
         .unwrap()
         .drama_designer
         .unwrap()

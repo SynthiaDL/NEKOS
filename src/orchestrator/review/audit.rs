@@ -26,18 +26,18 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Audited> {
         let candidate = CandidateReviewInputs::new(
-            &self.prompts.corrector,
+            self.review,
             scope,
             &feedback.review_world_input,
             &draft.output.value,
         );
         let recognizer = scope.recognizer(
-            self.prompts.corrector.balance.history_window,
-            &self.prompts.corrector.balance.instructions,
+            self.review.balance.history_window,
+            &self.review.balance.instructions,
         );
         let balance = self.balance();
         let recognition = async {
-            match &self.prompts.corrector.balance.policy {
+            match &self.review.balance.policy {
                 Some(config) if !candidate.recognition.is_empty() => balance
                     .as_ref()
                     .ok_or_else(|| {
@@ -61,7 +61,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 })?;
                 crate::components::review::voice::VoiceRecognition {
                     client,
-                    prompt: &self.prompts.corrector.voice.recognition,
+                    prompt: &self.review.voice.recognition,
                 }
                 .recognize(scope, &check.window)
                 .await
@@ -107,7 +107,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         let audits = audits?;
         let candidate_labels = recognition?.map_or_else(Vec::new, |r| r.candidate);
         let decisions = crate::components::review::auditing::ReviewAdjudicator {
-            prompt: &self.prompts.corrector,
+            prompt: self.review,
         }
         .decide(
             scope,
@@ -147,7 +147,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             candidate_labels: CandidateLabels::new(
                 &draft.output.value.narrative,
                 candidate_labels,
-                self.prompts.corrector.balance.policy.is_some(),
+                self.review.balance.policy.is_some(),
             ),
         })
     }
@@ -159,17 +159,15 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         candidate: &CandidateReviewInputs<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Vec<Assessment>> {
-        let requests = self
-            .prompts
-            .corrector
+        let requests = self.review
             .audits
             .iter()
             .enumerate()
             .map(|(index, prompt)| {
-                let client = &*self.clients.audits[&prompt.name];
+                let client = &*self.clients.audits[&prompt.id];
                 let auditing = self.auditing(client);
                 async move {
-                    tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.name, "corrector audit started");
+                    tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.id, "corrector audit started");
                     (
                         index,
                         prompt,
@@ -185,24 +183,24 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         while let Some((index, prompt, result)) = pending.next().await {
             let result = match result {
                 Ok(output) => {
-                    tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.name, duration_ms = output.metrics.duration_ms, requires_revision = output.value.requires_revision, "corrector audit completed");
+                    tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.id, duration_ms = output.metrics.duration_ms, requires_revision = output.value.requires_revision, "corrector audit completed");
                     trace
                         .record_model_stage(
-                            &format!("audit_{}", prompt.name),
-                            self.clients.audits[&prompt.name].backend_name(),
-                            self.clients.audits[&prompt.name].model_name(),
+                            &format!("audit_{}", prompt.id),
+                            self.clients.audits[&prompt.id].backend_name(),
+                            self.clients.audits[&prompt.id].model_name(),
                             &output,
                         )
                         .await?;
                     Ok(Assessment::from_output(prompt, &output.value))
                 }
                 Err(error) => {
-                    tracing::error!(attempt_id = scope.attempt_id, audit = %prompt.name, error = %format_args!("{error:#}"), "corrector audit failed");
+                    tracing::error!(attempt_id = scope.attempt_id, audit = %prompt.id, error = %format_args!("{error:#}"), "corrector audit failed");
                     trace
                         .record_stage(
-                            &format!("audit_{}_error", prompt.name),
-                            self.clients.audits[&prompt.name].backend_name(),
-                            self.clients.audits[&prompt.name].model_name(),
+                            &format!("audit_{}_error", prompt.id),
+                            self.clients.audits[&prompt.id].backend_name(),
+                            self.clients.audits[&prompt.id].model_name(),
                             &format!("{error:#}"),
                             ModelMetrics::default(),
                         )

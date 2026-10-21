@@ -1,17 +1,20 @@
 use nekos::inference::Error as InferenceError;
 use nekos::{
     Result,
+    components::review::config::AuditConfig,
+    components::review::config::ReviewConfig,
+    components::review::config::WritingConfig,
     components::review::{
         client::{AuditTask, CorrectorClient, CorrectorOutput, WriterClient, WriterOutput},
         types::{AuditResult, VerificationResult},
     },
+    config::StartupData,
     contracts::Usage,
     domain::{narrative::TurnDraft, scene::SceneFile},
     inference::{
         LogicalContext,
         types::{CacheFuture, CacheOutput, ExplicitCache, ModelContent, ModelMetrics, ModelOutput},
     },
-    prompt_config::{AuditPrompt, BehaviorConfig, ReviewConfig, WriterPrompt},
     storage::Storage,
 };
 use std::{
@@ -196,14 +199,14 @@ impl CorrectorClient for FakeCorrector {
     }
 }
 
-pub(crate) fn prompts() -> BehaviorConfig {
-    BehaviorConfig {
-        workflow: nekos::prompt_config::WorkflowConfig {
+pub(crate) fn prompts() -> StartupData {
+    StartupData {
+        workflow: nekos::orchestrator::config::WorkflowConfig {
             max_revision_rounds: 3,
         },
         drama_designer: None,
         planner: None,
-        writer: WriterPrompt {
+        writer: WritingConfig {
             instructions: "writer style".into(),
             expression_styles: None,
             suggested_options_enabled: false,
@@ -211,7 +214,7 @@ pub(crate) fn prompts() -> BehaviorConfig {
             revision_thought_signatures: true,
             turn_reminder: None,
         },
-        revision: WriterPrompt {
+        revision_writer: WritingConfig {
             instructions: "writer style".into(),
             expression_styles: None,
             suggested_options_enabled: false,
@@ -219,23 +222,23 @@ pub(crate) fn prompts() -> BehaviorConfig {
             revision_thought_signatures: true,
             turn_reminder: None,
         },
-        corrector: ReviewConfig {
-            voice: nekos::prompt_config::VoiceConfig {
-                recognition: nekos::prompt_config::VoicePrompt {
+        review: ReviewConfig {
+            voice: nekos::components::review::config::VoiceConfig {
+                recognition: nekos::components::review::config::VoiceRecognitionConfig {
                     instructions: "voice classifier".into(),
                     question: "classify speech".into(),
                 },
                 monitoring: None,
             },
-            balance: nekos::prompt_config::BalanceConfig {
+            balance: nekos::components::review::config::BalanceConfig {
                 instructions: "critic".into(),
                 history_window: 5,
                 policy: None,
             },
             audits: (0..4)
-                .map(|index| AuditPrompt {
+                .map(|index| AuditConfig {
                     instructions: "critic".into(),
-                    name: format!("audit_{index}"),
+                    id: nekos::components::review::AuditId::new(format!("audit_{index}")).unwrap(),
                     task: if index == 0 {
                         nekos::components::review::client::AuditTask::Continuity
                     } else {
@@ -243,34 +246,35 @@ pub(crate) fn prompts() -> BehaviorConfig {
                     },
                     question: format!("question {index}"),
                     history: if index == 0 {
-                        nekos::prompt_config::HistorySelection::Full
+                        nekos::components::review::config::HistorySelection::Full
                     } else {
-                        nekos::prompt_config::HistorySelection::Recent { turns: 5 }
+                        nekos::components::review::config::HistorySelection::Recent { turns: 5 }
                     },
                 })
                 .collect(),
-            verification: nekos::prompt_config::VerificationConfig {
+            verification: nekos::components::review::config::VerificationConfig {
                 question: "verify".into(),
                 instructions: "critic".into(),
-                history: nekos::prompt_config::HistorySelection::Full,
+                history: nekos::components::review::config::HistorySelection::Full,
             },
-            revision_continuity: AuditPrompt {
-                name: "revision_continuity".into(),
+            revision_continuity: AuditConfig {
+                id: nekos::components::review::AuditId::new("revision_continuity").unwrap(),
                 task: nekos::components::review::client::AuditTask::Continuity,
                 instructions: "critic".into(),
                 question: "question 0".into(),
-                history: nekos::prompt_config::HistorySelection::Full,
+                history: nekos::components::review::config::HistorySelection::Full,
             },
         },
+        ..crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap()
     }
 }
 
-pub(crate) fn prompts_with_audit_count(count: usize) -> BehaviorConfig {
+pub(crate) fn prompts_with_audit_count(count: usize) -> StartupData {
     let mut prompts = prompts();
-    prompts.corrector.audits = (0..count)
-        .map(|index| AuditPrompt {
+    prompts.review.audits = (0..count)
+        .map(|index| AuditConfig {
             instructions: "critic".into(),
-            name: format!("audit_{index}"),
+            id: nekos::components::review::AuditId::new(format!("audit_{index}")).unwrap(),
             task: if index == 0 {
                 nekos::components::review::client::AuditTask::Continuity
             } else {
@@ -278,9 +282,9 @@ pub(crate) fn prompts_with_audit_count(count: usize) -> BehaviorConfig {
             },
             question: format!("question {index}"),
             history: if index == 0 {
-                nekos::prompt_config::HistorySelection::Full
+                nekos::components::review::config::HistorySelection::Full
             } else {
-                nekos::prompt_config::HistorySelection::Recent { turns: 5 }
+                nekos::components::review::config::HistorySelection::Recent { turns: 5 }
             },
         })
         .collect();
@@ -417,7 +421,7 @@ impl ExplicitCache for FakeWriter {
 }
 
 pub(crate) fn expression_config() -> nekos::domain::expression::ExpressionConfig {
-    nekos::config::catalogs::load_expression(
+    nekos::components::review::config::expression::load_expression(
         std::path::Path::new("prompts/nekomimi-expression-styles.json"),
         &["chocola", "vanilla", "azuki", "fraise"]
             .map(|name| std::path::PathBuf::from(format!("prompts/{name}-expression-styles.json"))),

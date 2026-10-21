@@ -172,8 +172,8 @@ fn render_attempt_row(
         usage.reasoning_tokens,
         usage.total_tokens,
         attempt
-            .error
-            .as_deref()
+            .status
+            .error()
             .map_or(String::new(), |e| format!(" error={e}"))
     )?;
     Ok(())
@@ -397,7 +397,7 @@ fn render_attempt(
         attempt.request_id,
         attempt.parent_turn_id.as_deref().unwrap_or("-")
     )?;
-    if let Some(error) = &attempt.error {
+    if let Some(error) = attempt.status.error() {
         writeln!(out, "error: {error}")?;
     }
     let usage = stages.iter().map(|s| &s.usage).sum::<Usage>();

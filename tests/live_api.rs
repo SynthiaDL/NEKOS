@@ -5,11 +5,11 @@ use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
     components::review::client::{CorrectorClient, ReviewAdapter},
-    prompt_config::BehaviorConfig,
+    config::StartupData,
     storage::Storage,
 };
 
-fn live_corrector(_prompts: &BehaviorConfig) -> ReviewAdapter {
+fn live_corrector(_prompts: &StartupData) -> ReviewAdapter {
     nekos::inference::backends::http::OpenAiClient::new(
         required("OPENAI_API_KEY"),
         &env::var("NEKOS_OPENAI_API_BASE").unwrap_or_else(|_| "https://api.openai.com/v1".into()),
@@ -34,8 +34,8 @@ fn required(name: &str) -> String {
 #[ignore = "uses paid Gemini and OpenAI APIs"]
 async fn live_corrector_writer_turn() {
     dotenvy::dotenv().ok();
-    let mut prompts = BehaviorConfig::load(Path::new(
-        &env::var("NEKOS_PROMPT_CONFIG").unwrap_or_else(|_| "prompts.toml".into()),
+    let mut prompts = crate::common::load_config(Path::new(
+        &env::var("NEKOS_CONFIG").unwrap_or_else(|_| "runtime.toml".into()),
     ))
     .unwrap();
     // This existing eval is the director-free baseline.
@@ -117,8 +117,8 @@ async fn live_corrector_writer_turn() {
 #[ignore = "uses paid OpenAI API"]
 async fn live_corrector_reuses_cache_between_audit_and_verification() {
     dotenvy::dotenv().ok();
-    let prompts = BehaviorConfig::load(Path::new(
-        &env::var("NEKOS_PROMPT_CONFIG").unwrap_or_else(|_| "prompts.toml".into()),
+    let prompts = crate::common::load_config(Path::new(
+        &env::var("NEKOS_CONFIG").unwrap_or_else(|_| "runtime.toml".into()),
     ))
     .unwrap();
     let corrector = live_corrector(&prompts);

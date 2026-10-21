@@ -2,7 +2,6 @@ use nekos::{
     components::planning::WorldPlanningSession,
     contracts::persistence::Session,
     domain::{turns::CommittedContext, world::WorldState},
-    prompt_config::BehaviorConfig,
 };
 
 pub(super) fn planner() -> WorldPlanningSession {
@@ -17,7 +16,7 @@ pub(super) fn planner_with_history(
     enabled: bool,
     transcript: Vec<nekos::domain::turns::TranscriptTurn>,
 ) -> WorldPlanningSession {
-    let mut p = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let mut p = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     crate::typestate::edit_drama(&mut p, |d| {
         d.enabled = enabled;
         d.characterizations.enabled = false;
@@ -29,8 +28,7 @@ pub(super) fn planner_with_history(
             last_turn_id: None,
             context_revision: 0,
             scene_id: None,
-            parent_session_id: None,
-            parent_session_last_turn_id: None,
+            fork_origin: None,
         },
         current_time: "2026-01-01T00:00:00Z".into(),
         scene_context: String::new(),
@@ -53,7 +51,7 @@ pub(super) fn edit_initial_state(
 ) {
     let mut state = planner.state().clone();
     edit(&mut state);
-    let mut prompts = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let mut prompts = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     crate::typestate::edit_drama(&mut prompts, |config| {
         config.enabled = state.drama.is_some();
         config.characterizations.enabled = false;

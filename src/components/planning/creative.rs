@@ -6,6 +6,7 @@ use crate::storage::Error as StorageError;
 use crate::{
     Result,
     components::planning::WorldPlanningSession,
+    components::prompt::render_player_character,
     domain::{
         drama::{
             ConfigChecked, DramaConfig, DramaState,
@@ -14,54 +15,108 @@ use crate::{
         turns::CommittedContext,
     },
     inference::types::{CallOptions, StructuredRequest},
-    prompt_config::render_player_character,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 enum OpeningKind {
     Opening,
-    Payoff { hook_id: String },
+    Payoff,
 }
 impl OpeningKind {
-    fn phase(&self) -> &'static str {
+    fn phase(self) -> &'static str {
         match self {
             Self::Opening => "opening",
-            Self::Payoff { .. } => "payoff",
+            Self::Payoff => "payoff",
         }
     }
-    fn task(&self) -> PlanningTask {
+    fn task(self) -> PlanningTask {
         match self {
             Self::Opening => PlanningTask::Opening,
-            Self::Payoff { .. } => PlanningTask::Payoff,
+            Self::Payoff => PlanningTask::Payoff,
         }
     }
 }
 #[derive(Clone)]
-enum OpeningPayload {
-    Direction(crate::domain::drama::Direction),
-    Payoff(crate::domain::drama::events::Hook),
+pub(crate) enum OpeningPlan {
+    Opening {
+        direction: crate::domain::drama::Direction,
+        constraints: super::designer::OpeningConstraints,
+    },
+    Payoff {
+        hook: crate::domain::drama::events::Hook,
+        foreground: Vec<String>,
+    },
 }
-impl Serialize for OpeningPayload {
+impl OpeningPlan {
+    fn kind(&self) -> OpeningKind {
+        match self {
+            Self::Opening { .. } => OpeningKind::Opening,
+            Self::Payoff { .. } => OpeningKind::Payoff,
+        }
+    }
+    fn constraints(&self) -> super::designer::OpeningConstraints {
+        match self {
+            Self::Opening { constraints, .. } => constraints.clone(),
+            Self::Payoff { foreground, .. } => super::designer::OpeningConstraints {
+                foreground: foreground.clone(),
+                required: vec![],
+                counterparts: vec![],
+            },
+        }
+    }
+    fn foreground(&self) -> &[String] {
+        match self {
+            Self::Opening { constraints, .. } => &constraints.foreground,
+            Self::Payoff { foreground, .. } => foreground,
+        }
+    }
+}
+impl Serialize for OpeningPlan {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         match self {
-            Self::Direction(d) => d.projection().serialize(serializer),
-            Self::Payoff(h) => h.serialize(serializer),
+            Self::Opening { direction, .. } => direction.projection().serialize(serializer),
+            Self::Payoff { hook, .. } => hook.serialize(serializer),
         }
     }
 }
-#[derive(Clone)]
-pub(crate) struct OpeningPlan {
-    kind: OpeningKind,
-    payload: OpeningPayload,
-    foreground: Vec<String>,
-    required: Vec<String>,
-    counterparts: Vec<String>,
+#[derive(Clone, Copy)]
+enum CreativeRequest<'a> {
+    Setups(&'a [&'a crate::domain::drama::events::ActualEvent]),
+    Generate(&'a OpeningPlan),
+    Review(&'a SelectedOpening),
+    Revise {
+        selected: &'a SelectedOpening,
+        diagnosis: &'a OpeningReview,
+    },
+}
+#[derive(Serialize)]
+struct CreativeInput<'a, T> {
+    scene: &'a str,
+    canon: &'a str,
+    current_time: &'a Option<String>,
+    foreground: &'a [String],
+    visible_changes: &'a Option<Vec<crate::domain::background::Perceptible>>,
+    player_character: &'a str,
+    current_input: &'a str,
+    committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
+    recent_events: Vec<&'a crate::domain::drama::events::ActualEvent>,
+    proposal_rejections: Vec<crate::domain::proposal_feedback::FeedbackView<'a>>,
+    candidate_count: usize,
+    protected_actors: &'a BTreeSet<String>,
+    topology_adjustments: &'a [crate::domain::drama::topology::Adjustment],
+    omitted_actors: BTreeSet<String>,
+    phase: &'static str,
+    task: &'a T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected_opening: Option<&'a Opening>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diagnosis: Option<&'a OpeningReview>,
 }
 pub(crate) struct CreativePlanning<'a> {
     state: DramaState,
@@ -155,14 +210,9 @@ impl<'a> CreativePlanning<'a> {
             .flatten();
         let settled_foreground = foreground.clone();
         let opening = if let Some(hook) = ready {
-            Some(OpeningPlan {
-                kind: OpeningKind::Payoff {
-                    hook_id: hook.id.clone(),
-                },
-                payload: OpeningPayload::Payoff(hook.clone()),
+            Some(OpeningPlan::Payoff {
+                hook: hook.clone(),
                 foreground,
-                required: vec![],
-                counterparts: vec![],
             })
         } else if let Some(pending) = &state.pending_allocation {
             let selections: Vec<_> = pending
@@ -177,19 +227,20 @@ impl<'a> CreativePlanning<'a> {
             let required = selections.iter().map(|s| s.actor.clone()).collect();
             let counterparts = selections
                 .iter()
-                .filter(|s| s.realization.required)
-                .filter_map(|s| s.realization.counterpart.clone())
+                .filter(|s| s.realization.required())
+                .filter_map(|s| s.realization.counterpart().cloned())
                 .collect();
             let foreground = foreground
                 .into_iter()
                 .filter(|a| !state.protected_actors.contains(a))
                 .collect();
-            Some(OpeningPlan {
-                kind: OpeningKind::Opening,
-                payload: OpeningPayload::Direction(pending.direction.clone()),
-                foreground,
-                required,
-                counterparts,
+            Some(OpeningPlan::Opening {
+                direction: pending.direction.clone(),
+                constraints: super::designer::OpeningConstraints {
+                    foreground,
+                    required,
+                    counterparts,
+                },
             })
         } else {
             None
@@ -226,37 +277,40 @@ impl<'a> CreativePlanning<'a> {
     pub(crate) fn timeout_seconds(&self, task: PlanningTask) -> u64 {
         self.settings(task).timeout_seconds
     }
-    fn task<T: Serialize>(
-        &self,
-        kind: PlanningTask,
-        task_payload: &T,
-        foreground: &[String],
-        selected_opening: Option<&Opening>,
-        diagnosis: Option<&OpeningReview>,
-    ) -> Result<PlanningRequest> {
-        #[derive(Serialize)]
-        struct Input<'a, T> {
-            scene: &'a str,
-            canon: &'a str,
-            current_time: &'a Option<String>,
-            foreground: &'a [String],
-            visible_changes: &'a Option<Vec<crate::domain::background::Perceptible>>,
-            player_character: &'a str,
-            current_input: &'a str,
-            committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
-            recent_events: Vec<&'a crate::domain::drama::events::ActualEvent>,
-            proposal_rejections: Vec<crate::domain::proposal_feedback::FeedbackView<'a>>,
-            candidate_count: usize,
-            protected_actors: &'a BTreeSet<String>,
-            topology_adjustments: &'a [crate::domain::drama::topology::Adjustment],
-            omitted_actors: BTreeSet<String>,
-            phase: &'static str,
-            task: &'a T,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            selected_opening: Option<&'a Opening>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            diagnosis: Option<&'a OpeningReview>,
-        }
+    fn task(&self, request: CreativeRequest<'_>) -> Result<PlanningRequest> {
+        let (kind, task_payload, foreground, selected_opening, diagnosis) = match request {
+            CreativeRequest::Setups(events) => (
+                PlanningTask::Setups,
+                serde_json::to_value(events)?,
+                self.foreground.as_slice(),
+                None,
+                None,
+            ),
+            CreativeRequest::Generate(plan) => (
+                plan.kind().task(),
+                serde_json::to_value(plan)?,
+                plan.foreground(),
+                None,
+                None,
+            ),
+            CreativeRequest::Review(selected) => (
+                PlanningTask::OpeningReview,
+                serde_json::to_value(&selected.plan)?,
+                selected.plan.foreground(),
+                Some(&selected.opening),
+                None,
+            ),
+            CreativeRequest::Revise {
+                selected,
+                diagnosis,
+            } => (
+                PlanningTask::OpeningRevision,
+                serde_json::to_value(&selected.plan)?,
+                selected.plan.foreground(),
+                Some(&selected.opening),
+                Some(diagnosis),
+            ),
+        };
         let settings = self.settings(kind);
         let selected: Vec<_> = self
             .context
@@ -269,7 +323,7 @@ impl<'a> CreativePlanning<'a> {
                     .saturating_sub(settings.history_window),
             )
             .collect();
-        let payload = Input {
+        let payload = CreativeInput {
             scene: &self.context.scene_context,
             canon: &self.context.character_canon,
             current_time: &self.through_time,
@@ -292,7 +346,7 @@ impl<'a> CreativePlanning<'a> {
                 PlanningTask::OpeningRevision => "revision",
                 _ => "opening",
             },
-            task: task_payload,
+            task: &task_payload,
             selected_opening,
             diagnosis,
         };
@@ -330,8 +384,7 @@ impl<'a> CreativePlanning<'a> {
         if closed.is_empty() {
             return Ok(None);
         }
-        self.task(PlanningTask::Setups, &closed, &self.foreground, None, None)
-            .map(Some)
+        self.task(CreativeRequest::Setups(&closed)).map(Some)
     }
     pub(crate) fn prepare_setups(&self, raw: SchemaValue<SchemaChecked>) -> Result<PreparedSetups> {
         let value: HookProposals = raw.decode()?;
@@ -357,30 +410,26 @@ impl<'a> CreativePlanning<'a> {
         raw: SchemaValue<SchemaChecked>,
     ) -> Result<OpeningSelection> {
         let result: Openings = raw.decode()?;
-        let constraints = super::designer::OpeningConstraints {
-            foreground: plan.foreground.clone(),
-            required: plan.required.clone(),
-            counterparts: plan.counterparts.clone(),
-        };
-        let phase = match plan.kind {
+        let constraints = plan.constraints();
+        let phase = match plan.kind() {
             OpeningKind::Opening => super::designer::OpeningMode::Opening,
-            OpeningKind::Payoff { .. } => super::designer::OpeningMode::Payoff,
+            OpeningKind::Payoff => super::designer::OpeningMode::Payoff,
         };
         let indices = super::designer::valid_opening_indices(
             phase,
             &result,
             &constraints,
-            self.settings(plan.kind.task()).candidate_count,
+            self.settings(plan.kind().task()).candidate_count,
         )?;
         let valid: Vec<_> = indices
             .into_iter()
             .map(|i| (i, &result.candidates[i]))
             .collect();
-        let phase = plan.kind.phase();
+        let phase = plan.kind().phase();
         let (trace, outcome) = if valid.is_empty() {
             (
                 json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate; allocation not consumed"}),
-                OpeningOutcome::Empty(plan.kind.clone()),
+                OpeningOutcome::Empty(plan.kind()),
             )
         } else {
             let (index, point) =
@@ -403,12 +452,15 @@ impl<'a> CreativePlanning<'a> {
         if let Some(selection) = selection {
             self.state.creative.opening_trace = Some(selection.trace);
             match selection.outcome {
-                OpeningOutcome::Selected(selected) => match selected.plan.kind {
-                    OpeningKind::Payoff { hook_id } => {
-                        self.state.creative.selected_payoff_hook_id = Some(hook_id);
-                        self.state.creative.payoff_opening = Some(selected.opening);
+                OpeningOutcome::Selected(selected) => match selected.plan {
+                    OpeningPlan::Payoff { hook, .. } => {
+                        self.state.creative.selected_payoff =
+                            Some(crate::domain::drama::events::SelectedPayoff {
+                                hook_id: hook.id,
+                                opening: selected.opening,
+                            });
                     }
-                    OpeningKind::Opening => {
+                    OpeningPlan::Opening { .. } => {
                         self.state
                             .accept_opening(Some(selected.opening), self.config, self.turn);
                     }
@@ -416,7 +468,7 @@ impl<'a> CreativePlanning<'a> {
                 OpeningOutcome::Empty(OpeningKind::Opening) => {
                     self.state.accept_opening(None, self.config, self.turn);
                 }
-                OpeningOutcome::Empty(OpeningKind::Payoff { .. }) => {}
+                OpeningOutcome::Empty(OpeningKind::Payoff) => {}
             }
         }
         planner.apply_creative_state(self.state);
@@ -424,19 +476,11 @@ impl<'a> CreativePlanning<'a> {
 }
 impl OpeningPlan {
     pub(crate) fn task(&self, creative: &CreativePlanning<'_>) -> Result<PlanningRequest> {
-        creative.task(
-            self.kind.task(),
-            &self.payload,
-            &self.foreground,
-            None,
-            None,
-        )
+        creative.task(CreativeRequest::Generate(self))
     }
 }
 pub(crate) fn decode_opening_review(raw: SchemaValue<SchemaChecked>) -> Result<OpeningReview> {
-    let value: OpeningReview = raw.decode()?;
-    value.validate()?;
-    Ok(value)
+    Ok(raw.decode()?)
 }
 
 impl SelectedOpening {
@@ -445,36 +489,25 @@ impl SelectedOpening {
         creative: &CreativePlanning<'_>,
     ) -> Result<Option<PlanningRequest>> {
         if !creative.config.event_designer.opening_review_enabled
-            || !matches!(self.plan.kind, OpeningKind::Opening)
+            || !matches!(self.plan, OpeningPlan::Opening { .. })
         {
             return Ok(None);
         }
-        creative
-            .task(
-                PlanningTask::OpeningReview,
-                &self.plan.payload,
-                &self.plan.foreground,
-                Some(&self.opening),
-                None,
-            )
-            .map(Some)
+        creative.task(CreativeRequest::Review(self)).map(Some)
     }
     pub(crate) fn revision_task(
         &self,
         creative: &CreativePlanning<'_>,
         diagnosis: &OpeningReview,
     ) -> Result<Option<PlanningRequest>> {
-        if !diagnosis.requires_revision {
+        if !diagnosis.requires_revision() {
             return Ok(None);
         }
         creative
-            .task(
-                PlanningTask::OpeningRevision,
-                &self.plan.payload,
-                &self.plan.foreground,
-                Some(&self.opening),
-                Some(diagnosis),
-            )
+            .task(CreativeRequest::Revise {
+                selected: self,
+                diagnosis,
+            })
             .map(Some)
     }
     pub(crate) fn prepare_revision(
@@ -490,7 +523,7 @@ impl SelectedOpening {
         }
         let candidate = value.candidates.remove(0);
         let original = &self.opening;
-        let plan = &self.plan;
+        let plan = self.plan.constraints();
         let same_members = |a: &[String], b: &[String]| {
             a.iter().collect::<BTreeSet<_>>() == b.iter().collect::<BTreeSet<_>>()
         };
@@ -544,8 +577,7 @@ mod tests {
                 last_turn_id: None,
                 context_revision: 0,
                 scene_id: None,
-                parent_session_id: None,
-                parent_session_last_turn_id: None,
+                fork_origin: None,
             },
             transcript: vec![],
             current_time: "2026-10-01T12:00:00Z".into(),
@@ -556,9 +588,9 @@ mod tests {
 
     #[test]
     fn prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
-        let prompts =
-            crate::prompt_config::BehaviorConfig::load(std::path::Path::new("prompts.toml"))
-                .unwrap();
+        let prompts = crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml"))
+            .map(crate::config::StartupConfig::into_data)
+            .unwrap();
         let config = prompts.drama_designer.unwrap();
         let context = empty_context();
         let mut state = DramaState::default();
@@ -607,28 +639,25 @@ mod tests {
             unresolved: "continue".into(),
         };
         let mut selected = SelectedOpening {
-            plan: OpeningPlan {
-                kind: OpeningKind::Opening,
-                payload: OpeningPayload::Payoff(crate::domain::drama::events::Hook {
-                    id: "fixture".into(),
-                    event_id: "fixture".into(),
-                    proposal: crate::domain::drama::events::HookCandidate {
-                        detail: "detail".into(),
-                        existing_evidence: None,
-                        future_direction: "future".into(),
-                        earliest_time: None,
-                        required_conditions: vec![],
-                        invalidating_conditions: vec![],
+            plan: OpeningPlan::Opening {
+                direction: crate::domain::drama::Direction {
+                    topology_allocation: false,
+                    opening: None,
+                    core: crate::domain::drama::DirectionCore {
+                        id: "fixture".into(),
+                        selections: vec![],
+                        created_turn: 1,
+                        created_at: "2026-10-20T00:00:00Z".into(),
+                        status: crate::domain::drama::Status::Pending,
+                        evidence: vec![],
+                        reason: String::new(),
                     },
-                    status: crate::domain::drama::events::HookStatus::Ready,
-                    evidence: vec![],
-                    ready_since: None,
-                    created_turn: 1,
-                    reason: String::new(),
-                }),
-                foreground: vec!["a".into(), "b".into(), "c".into()],
-                required: vec!["a".into()],
-                counterparts: vec!["b".into()],
+                },
+                constraints: super::super::designer::OpeningConstraints {
+                    foreground: vec!["a".into(), "b".into()],
+                    required: vec!["a".into()],
+                    counterparts: vec!["b".into()],
+                },
             },
             opening: original.clone(),
         };
@@ -649,21 +678,9 @@ mod tests {
         assert_eq!(selected.opening.beginning, "revised");
         assert_eq!(selected.opening.actors, ["a", "b"]);
     }
-    #[test]
-    fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
-        use crate::domain::drama::events::{Hook, HookCandidate, HookStatus};
-        let prompts =
-            crate::prompt_config::BehaviorConfig::load(std::path::Path::new("prompts.toml"))
-                .unwrap();
-        let characters = prompts.planner.unwrap().characters;
-        let first = prompts.drama_designer.unwrap();
-        let mut second: DramaConfig = first.clone().into_data().into();
-        second.event_designer.payoff.instructions = "independent replacement prompt".into();
-        let second = second.check(&characters).unwrap();
-        let context = empty_context();
-        let mut world = crate::domain::world::WorldState::default();
-        world.background.foreground = vec!["巧克力".into()];
-        world.drama.as_mut().unwrap().creative.hooks.push(Hook {
+    fn ready_payoff_hook() -> crate::domain::drama::events::Hook {
+        use crate::domain::drama::events::{HookCandidate, HookStatus};
+        crate::domain::drama::events::Hook {
             id: "ready".into(),
             event_id: "event".into(),
             proposal: HookCandidate {
@@ -679,7 +696,28 @@ mod tests {
             ready_since: Some(1),
             created_turn: 1,
             reason: String::new(),
-        });
+        }
+    }
+    #[test]
+    fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
+        let prompts = crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml"))
+            .map(crate::config::StartupConfig::into_data)
+            .unwrap();
+        let characters = prompts.planner.unwrap().characters;
+        let first = prompts.drama_designer.unwrap();
+        let mut second: DramaConfig = first.clone().into_data().into();
+        second.event_designer.payoff.instructions = "independent replacement prompt".into();
+        let second = second.check(&characters).unwrap();
+        let context = empty_context();
+        let mut world = crate::domain::world::WorldState::default();
+        world.background.foreground = vec!["巧克力".into()];
+        world
+            .drama
+            .as_mut()
+            .unwrap()
+            .creative
+            .hooks
+            .push(ready_payoff_hook());
         let mut changed = world.clone();
         let state = changed.drama.as_mut().unwrap();
         state.last_trace = Some(json!({"diagnostic_only":"changed"}));
@@ -740,14 +778,19 @@ mod tests {
         a.finish(&mut left, Some(selected_a));
         b.finish(&mut right, Some(selected_b));
         assert_eq!(
-            left.state().drama.as_ref().unwrap().creative.payoff_opening,
+            left.state()
+                .drama
+                .as_ref()
+                .unwrap()
+                .creative
+                .selected_payoff,
             right
                 .state()
                 .drama
                 .as_ref()
                 .unwrap()
                 .creative
-                .payoff_opening
+                .selected_payoff
         );
     }
 }

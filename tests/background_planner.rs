@@ -1,6 +1,7 @@
 //! Background planning and structured recognition contracts.
 #[path = "background_planner/authority.rs"]
 mod authority;
+mod common;
 #[path = "background_planner/contracts.rs"]
 mod contracts;
 #[path = "background_planner/lifecycle.rs"]

@@ -48,13 +48,14 @@ fn supply_rejection(
     ProposalRejection {
         proposal_ref: reference,
         scope: if future {
-            RejectionScope::FuturePlan
+            RejectionScope::FuturePlan {
+                impact: "后续赶工计划也以未经嘉祥接受的供货义务为前提".into(),
+            }
         } else {
             RejectionScope::CurrentProposal
         },
         faulty_premise: "把供货单夹进书里等同于嘉祥默认接受".into(),
         basis: "嘉祥只说今天看看，不一定做，没有接受供货".into(),
-        future_impact: future.then(|| "后续赶工计划也以未经嘉祥接受的供货义务为前提".into()),
     }
 }
 
@@ -214,7 +215,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     assert_eq!(state.creative.proposal_rejections.len(), 1);
     assert!(state.creative.events.is_empty());
     assert!(state.directions.iter().all(|d| d.opening.is_none()));
-    let nekos::domain::proposal_feedback::ProposalContent::Opening(opening) =
+    let nekos::domain::proposal_feedback::ProposalContent::Opening { opening, .. } =
         &state.creative.proposal_rejections[0].original.content
     else {
         panic!("opening archive")

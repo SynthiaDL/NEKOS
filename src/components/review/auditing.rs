@@ -10,6 +10,9 @@ use crate::config::Error as ConfigError;
 use crate::domain::Error as DomainError;
 use crate::{
     Result,
+    components::prompt::render_player_character,
+    components::review::config::AuditConfig,
+    components::review::config::ReviewConfig,
     components::review::{
         client::{AuditTask, CorrectorClient, CorrectorOutput},
         inputs::{corrector_candidate_input, corrector_shared_input},
@@ -17,7 +20,6 @@ use crate::{
     },
     domain::narrative::TurnDraft,
     inference::types::{CallInput, InputPart},
-    prompt_config::{AuditPrompt, ReviewConfig, render_player_character},
 };
 
 pub(crate) enum Evidence {
@@ -31,7 +33,7 @@ pub(crate) struct Assessment {
 }
 impl Assessment {
     pub(crate) fn from_output(
-        prompt: &AuditPrompt,
+        prompt: &AuditConfig,
         value: &ReviewResult<AuditResult, FeedbackChecked>,
     ) -> Self {
         let evidence = match prompt.task {
@@ -42,7 +44,7 @@ impl Assessment {
             AuditTask::General => Evidence::General,
         };
         Self {
-            finding: Finding::from_audit(&prompt.name, value),
+            finding: Finding::from_audit(prompt.id.as_str(), value),
             evidence,
         }
     }
@@ -128,7 +130,7 @@ impl<C: CorrectorClient> AuditExecutor<'_, C> {
         scope: &ReviewTurn<'_>,
         feedback: &ReviewFeedback<'_>,
         draft: &TurnDraft,
-        prompt: &AuditPrompt,
+        prompt: &AuditConfig,
         candidate: &CandidateReviewInputs<'_>,
     ) -> Result<CorrectorOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
         let request = candidate.request(scope, &feedback.review_world_input, draft, prompt);
@@ -278,11 +280,12 @@ impl<'a> CandidateReviewInputs<'a> {
         scope: &ReviewTurn<'_>,
         authority: &str,
         draft: &TurnDraft,
-        prompt: &AuditPrompt,
+        prompt: &AuditConfig,
     ) -> super::requests::AuditRequest {
         let question =
             render_player_character(&prompt.question, &scope.context.session.player_character);
-        let shared = if prompt.history == crate::prompt_config::HistorySelection::Full {
+        let shared = if prompt.history == crate::components::review::config::HistorySelection::Full
+        {
             corrector_shared_input(
                 scope.context,
                 scope.committed_history_len,
@@ -300,7 +303,7 @@ impl<'a> CandidateReviewInputs<'a> {
             ),
             question,
             context: scope.snapshot(
-                &format!("audit:{}", prompt.name),
+                &format!("audit:{}", prompt.id),
                 prompt.history,
                 CallInput::Parts(vec![InputPart::cached(&shared)]),
             ),

@@ -127,7 +127,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
     assert!(storage.history(&session.id).await.unwrap().is_empty());
     let attempts = storage.attempts(&session.id).await.unwrap();
     assert_eq!(attempts.len(), 1);
-    assert_eq!(attempts[0].status, "failed");
+    assert_eq!(attempts[0].status.as_str(), "failed");
     assert!(!storage.stages(&attempts[0].id).await.unwrap().is_empty());
 }
 
@@ -164,7 +164,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     .unwrap();
     assert!(runtime.run_turn(&session.id, "hello", None).await.is_err());
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
-    assert_eq!(attempt.status, "failed");
+    assert_eq!(attempt.status.as_str(), "failed");
     let stages = storage.stages(&attempt.id).await.unwrap();
     assert_eq!(stages.len(), 5);
     assert_eq!(

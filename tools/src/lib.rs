@@ -1,4 +1,6 @@
 //! Explicit artifact adapters for the experiment executables.
+pub mod claim_ledger;
+pub mod designer;
 use nekos::config::Error as ConfigError;
 use nekos::{
     Result,
@@ -63,4 +65,68 @@ pub fn init_logging(config: &nekos::config::StartupConfig) -> Result<()> {
         .map_err(|e| {
             ConfigError::InvalidConfiguration(format!("logging initialization failed: {e}"))
         })?)
+}
+
+/// Apply explicit probe overrides through the production configuration boundary.
+/// Existing thinking and output limits remain subject to the selected backend's constraints.
+pub fn reconfigure_client(
+    config: &nekos::config::ClientConfig,
+    backend: nekos::config::BackendKind,
+    model: &str,
+    effort: &str,
+) -> Result<nekos::config::ClientConfig> {
+    let options = config.backend.call_options();
+    let provider = match &config.backend {
+        nekos::config::BackendSettings::Openrouter { provider, .. }
+            if backend == nekos::config::BackendKind::Openrouter =>
+        {
+            provider.as_str()
+        }
+        _ => "",
+    };
+    Ok(serde_json::from_value(serde_json::json!({
+        "backend": backend.name(),
+        "model": model,
+        "reasoning_effort": effort,
+        "thinking": match options.thinking_enabled { None => "backend", Some(true) => "enabled", Some(false) => "disabled" },
+        "provider": provider,
+        "max_output_tokens": options.max_output_tokens.unwrap_or(0),
+    }))?)
+}
+
+#[cfg(test)]
+mod client_override_tests {
+    use super::*;
+    use nekos::config::{BackendKind, ClientConfig};
+
+    fn http_client(thinking: &str, limit: u32) -> ClientConfig {
+        serde_json::from_value(serde_json::json!({
+            "backend": "gemini", "model": "fixture", "reasoning_effort": "none",
+            "thinking": thinking, "provider": "", "max_output_tokens": limit,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn backend_override_rejects_inherited_options_that_cli_cannot_express() {
+        for config in [http_client("disabled", 0), http_client("backend", 512)] {
+            assert!(
+                reconfigure_client(&config, BackendKind::Antigravity, "fixture", "none").is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn backend_override_preserves_supported_explicit_options() {
+        let source = http_client("enabled", 512);
+        let expected = source.backend.call_options();
+        let changed =
+            reconfigure_client(&source, BackendKind::Openai, "next-model", "high").unwrap();
+        assert_eq!(
+            serde_json::to_value(changed.backend.call_options()).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert_eq!(changed.backend.reasoning_effort(), Some("high"));
+        assert_eq!(changed.model, "next-model");
+    }
 }

@@ -2,6 +2,7 @@
 use super::{PlannedWorld, trace::AttemptTrace};
 use crate::{
     Result,
+    components::review::config::{ReviewConfig, WritingConfig},
     components::review::{
         auditing::{Assessment, AuditExecutor},
         balance::BalanceRecognition,
@@ -14,14 +15,16 @@ use crate::{
     },
     domain::turns::CommittedContext,
     inference::types::{ModelContent, ModelMetrics},
-    prompt_config::BehaviorConfig,
     storage::Storage,
 };
 
 pub(super) struct ReviewPipeline<'a, W, C> {
     pub(super) storage: &'a Storage,
     pub(super) clients: &'a super::Clients<W, C>,
-    pub(super) prompts: &'a BehaviorConfig,
+    pub(super) workflow: &'a super::config::WorkflowConfig,
+    pub(super) writer: &'a WritingConfig,
+    pub(super) revision_writer: &'a WritingConfig,
+    pub(super) review: &'a ReviewConfig,
 }
 mod audit;
 mod draft;
@@ -47,7 +50,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
             request_id,
             trace.attempt_id(),
             &root,
-            self.prompts,
+            self.review.balance.history_window,
         );
         let mut feedback = ReviewFeedback::new(
             plan.map(|p| &p.inputs),
@@ -100,14 +103,14 @@ impl<W, C> ReviewPipeline<'_, W, C> {
     fn writing(&self) -> Writing<'_, W> {
         Writing {
             client: &*self.clients.draft,
-            prompt: &self.prompts.writer,
+            prompt: self.writer,
             storage: self.storage,
         }
     }
     fn auditing<'a>(&'a self, client: &'a C) -> AuditExecutor<'a, C> {
         AuditExecutor {
             client,
-            prompt: &self.prompts.corrector,
+            prompt: self.review,
         }
     }
     fn balance(&self) -> Option<BalanceRecognition<'_>> {
@@ -122,14 +125,14 @@ impl<W, C> ReviewPipeline<'_, W, C> {
     fn revision_writing(&self) -> Writing<'_, W> {
         Writing {
             client: &*self.clients.revision,
-            prompt: &self.prompts.revision,
+            prompt: self.revision_writer,
             storage: self.storage,
         }
     }
     fn verification(&self) -> Verification<'_, C> {
         Verification {
             client: &*self.clients.verification,
-            prompt: &self.prompts.corrector,
+            prompt: self.review,
         }
     }
 }

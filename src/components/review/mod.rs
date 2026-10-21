@@ -1,7 +1,11 @@
 //! Review business inputs, model operations and acceptance rules.
 //! No workflow, attempt persistence or gameplay commit dependencies.
+mod audit_id;
+pub use audit_id::AuditId;
+
 pub(crate) mod auditing;
 pub(crate) mod balance;
+pub mod config;
 pub(crate) mod context;
 pub(crate) mod feedback;
 pub(crate) mod protocol;

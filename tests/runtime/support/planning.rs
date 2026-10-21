@@ -1,8 +1,7 @@
 use super::clients::{FakeCorrector, FakeWriter, output, prompts};
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::{
-    inference::types::ModelOutput, prompt_config::BehaviorConfig, repository::Repository,
-    storage::Storage,
+    config::StartupData, inference::types::ModelOutput, repository::Repository, storage::Storage,
 };
 use std::{
     future::Future,
@@ -118,9 +117,9 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
     }
 }
 
-pub(crate) fn endpoint_prompts() -> BehaviorConfig {
+pub(crate) fn endpoint_prompts() -> StartupData {
     let mut p = prompts();
-    let production = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     p.planner = production.planner;
     p.drama_designer = production.drama_designer;
     crate::typestate::edit_drama(&mut p, |drama| {
@@ -243,9 +242,9 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
     }
 }
 
-pub(crate) fn event_prompts() -> BehaviorConfig {
+pub(crate) fn event_prompts() -> StartupData {
     let mut p = endpoint_prompts();
-    let original = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let original = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     crate::typestate::edit_drama(&mut p, |drama| {
         drama.facets = original.drama_designer.unwrap().into_data().facets;
         for f in &mut drama.facets {

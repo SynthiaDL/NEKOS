@@ -353,15 +353,16 @@ impl CorrectorClient for TypedAuditCorrector {
 }
 
 #[tokio::test]
-async fn renamed_and_reordered_audits_keep_explicit_semantics_through_revision() {
+async fn changed_audit_ids_and_order_keep_explicit_semantics_through_revision() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
-    config.corrector.audits[0].name = "a display label unrelated to continuity".into();
-    config.corrector.audits.swap(0, 3);
+    config.review.audits[0].id =
+        nekos::components::review::AuditId::new("audit-instance-47").unwrap();
+    config.review.audits.swap(0, 3);
     let corrector = TypedAuditCorrector::default();
     let tasks = corrector.tasks.clone();
     let writer = FakeWriter::successful(2);
@@ -374,7 +375,7 @@ async fn renamed_and_reordered_audits_keep_explicit_semantics_through_revision()
     let tasks = tasks.lock().unwrap();
     assert!(tasks.iter().any(|(task, lane)| *task
         == nekos::components::review::client::AuditTask::Continuity
-        && lane == "audit:a display label unrelated to continuity"));
+        && lane == "audit:audit-instance-47"));
     assert!(tasks.iter().any(|(task, lane)| *task
         == nekos::components::review::client::AuditTask::Continuity
         && lane == "revision_continuity"));
@@ -453,16 +454,16 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             }));
         let continuity = Arc::new(FakeCorrector::passing(1));
         let mut p = prompts();
-        p.revision.instructions = "revision instructions only".into();
-        p.revision.revision_thought_signatures = preserve_signatures;
+        p.revision_writer.instructions = "revision instructions only".into();
+        p.revision_writer.revision_thought_signatures = preserve_signatures;
         let clients = nekos::orchestrator::Clients {
             draft: Arc::new(draft_writer),
             revision: Arc::new(revision_writer),
             audits: p
-                .corrector
+                .review
                 .audits
                 .iter()
-                .map(|a| (a.name.clone(), original.clone()))
+                .map(|a| (a.id.clone(), original.clone()))
                 .collect(),
             verification: verify.clone(),
             revision_continuity: continuity.clone(),
@@ -470,7 +471,17 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             voice: None,
             planning: std::collections::BTreeMap::new(),
         };
-        let runtime = nekos::orchestrator::Orchestrator::new(storage.clone(), clients, p).unwrap();
+        let runtime = nekos::orchestrator::Orchestrator::new(
+            storage.clone(),
+            clients,
+            p.workflow,
+            p.planner,
+            p.drama_designer,
+            p.writer,
+            p.revision_writer,
+            p.review,
+        )
+        .unwrap();
         let turn = runtime.run_turn(&session.id, "继续", None).await.unwrap();
         assert_eq!(
             *revision_instructions.lock().unwrap(),

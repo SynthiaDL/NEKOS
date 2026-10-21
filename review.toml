@@ -1,0 +1,78 @@
+version = 2
+
+
+[voice_monitor]
+enabled = true
+window = 8
+rejection_step = 0.25
+
+[balance]
+enabled = true
+window = 8
+min_window = 4
+total_window = 32
+rejection_step = 0.25
+horizon_turns = 12
+catalog_file = "prompts/balance.json"
+
+[balance_recognition]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/balance-instructions.md"]
+history_window = 5
+
+[verification]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/verification-instructions.md"]
+question_file = "prompts/review/verification-question.md"
+history_window = "full"
+
+[revision_continuity]
+id = "revision_continuity"
+task = "continuity"
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/revision-continuity-instructions.md"]
+question_file = "prompts/review/revision-continuity-question.md"
+history_window = "full"
+
+[[audits]]
+id = "continuity_reality"
+task = "continuity"
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/continuity_reality-instructions.md"]
+question_file = "prompts/review/continuity_reality-question.md"
+history_window = "full"
+
+[[audits]]
+id = "provenance_authority"
+task = "general"
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/provenance_authority-instructions.md"]
+question_file = "prompts/review/provenance_authority-question.md"
+history_window = "full"
+
+[[audits]]
+id = "stable_character"
+task = "character"
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/stable_character-instructions.md"]
+question_file = "prompts/review/stable_character-question.md"
+history_window = 5
+
+[[audits]]
+id = "response_selection_drift"
+task = "general"
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/response_selection_drift-instructions.md"]
+question_file = "prompts/review/response_selection_drift-question.md"
+history_window = 5
+
+[[audits]]
+id = "conditional_performance"
+task = "general"
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/conditional_performance-instructions.md"]
+question_file = "prompts/review/conditional_performance-question.md"
+history_window = 5
+
+[[audits]]
+id = "interaction_continuity"
+task = "general"
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/interaction_continuity-instructions.md"]
+question_file = "prompts/review/interaction_continuity-question.md"
+history_window = "full"
+
+[voice_recognition]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/voice-instructions.md"]
+question_file = "prompts/review/voice-question.md"

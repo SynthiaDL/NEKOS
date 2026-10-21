@@ -86,8 +86,8 @@ async fn main() -> nekos::Result<()> {
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(&args.fixture)?)?;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = runtime.prompts.clone();
-    let prompt = prompts.planner.unwrap();
+    let prompts = &*runtime;
+    let prompt = prompts.planner.clone().unwrap();
     if args.continuous && args.request_file.is_some() {
         return Err(ConfigError::InvalidConfiguration(
             "continuous replay cannot override a frozen request".into(),
@@ -95,7 +95,7 @@ async fn main() -> nekos::Result<()> {
         .into());
     }
     let state = fixture.state.clone();
-    let config = prompts.drama_designer.unwrap();
+    let config = prompts.drama_designer.clone().unwrap();
     let mut context = CommittedContext {
         session: fixture.session,
         current_time: fixture.current_time,
@@ -156,7 +156,7 @@ async fn main() -> nekos::Result<()> {
         "name":task.request.name,"instructions":task.request.instructions,"developer_instructions":task.request.developer_instructions,
         "input":serde_json::from_str::<serde_json::Value>(&task.request.input.text())?,"schema":task.request.schema}))?,
     )?;
-    let mut client_config = runtime
+    let client_config = runtime
         .planning
         .get(&args.component.task())
         .ok_or_else(|| {
@@ -165,7 +165,7 @@ async fn main() -> nekos::Result<()> {
             )
         })?
         .clone();
-    client_config.backend = match args.backend.as_str() {
+    let backend = match args.backend.as_str() {
         "codex" => nekos::config::BackendKind::CodexAppServer,
         "antigravity" => nekos::config::BackendKind::Antigravity,
         "claude-code" => nekos::config::BackendKind::ClaudeCode,
@@ -176,8 +176,8 @@ async fn main() -> nekos::Result<()> {
             .into());
         }
     };
-    client_config.model.clone_from(&args.model);
-    client_config.reasoning_effort.clone_from(&args.effort);
+    let client_config =
+        nekos_tools::reconfigure_client(&client_config, backend, &args.model, &args.effort)?;
     let probe_store = nekos::storage::Storage::open(args.output_dir.join("probe.sqlite3")).await?;
     let client = client_config
         .clone()

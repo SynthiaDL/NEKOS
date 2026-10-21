@@ -3,7 +3,7 @@ use super::{
     Storage,
     documents::{validate_documents, write_documents},
 };
-use crate::contracts::persistence::{Document, Scene, SceneRecord, Session};
+use crate::contracts::persistence::{Document, ForkOrigin, Scene, SceneRecord, Session};
 use crate::storage::{Error, Result};
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 use uuid::Uuid;
@@ -360,8 +360,24 @@ fn session_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
         id: row.get(0)?,
         player_character: row.get(1)?,
         scene_id: row.get(2)?,
-        parent_session_id: row.get(3)?,
-        parent_session_last_turn_id: row.get(4)?,
+        fork_origin: match (
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, Option<String>>(4)?,
+        ) {
+            (Some(session_id), head) => Some(ForkOrigin { session_id, head }),
+            (None, None) => None,
+            (None, Some(_)) => {
+                return Err(rusqlite::Error::FromSqlConversionFailure(
+                    4,
+                    rusqlite::types::Type::Text,
+                    Box::new(
+                        crate::contracts::persistence::DocumentError::InvalidStoredDocument(
+                            "fork head requires parent session".into(),
+                        ),
+                    ),
+                ));
+            }
+        },
         last_turn_id: row.get(5)?,
         context_revision: row.get::<_, u64>(6)?,
     })

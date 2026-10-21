@@ -16,6 +16,8 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 [repository/](../src/repository/) 将领域对象编码为存储文档，提供世界状态、正文、标签和场景操作。它依赖中立存储，不含 SQL 或 provider 协议；`Storage` 不附带业务便捷方法。`contracts/` 保存共享的持久化、usage 和中立后端会话/缓存记录；Storage 不依赖 inference。
 
+实验入口及其文件路径、artifact DTO、变体开关和输出报告位于 [`tools/`](../tools/README.md)。工具依赖生产能力；主项目不保存仅供工具使用的来源或实验状态。可复用的业务请求、schema、领域校验和中立传输继续由所属生产模块维护，工具通过这些入口调用。隔离 Designer 的请求封装在工具侧；生产创作管线自行选择历史和业务输入，两者共用候选接受规则。
+
 运行时装配指把用户配置转换成客户端和角色分配，再构造 `Orchestrator`。它是 CLI 的启动工作；每项功能的配置在 `runtime.toml` 明确声明，workflow 使用按功能建立的客户端绑定。
 
 ## 控制流归属
@@ -39,14 +41,18 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 影响行为的意义必须由类型或字段表达，字符串只承载内容、标识和展示名称。
 
 - `PlanningTask` 选择能力与结果契约，也用于查找其明确配置的客户端。lane 用于历史隔离及诊断，不能用来猜 schema 或任务种类。
-- `AuditTask` 在配置边界显式解码。审校名称只是唯一标签；continuity 的权威来自任务类型，不来自名称、列表位置或 prompt 内容。配置要求恰好一项 continuity。
+- `AuditId` 标识一个审校实例，review 的 `id` 和客户端表键在配置边界解析为该类型；同一 `AuditTask` 可有多个不同 ID 的实例。`AuditTask` 独立表达结果契约和业务语义；continuity 的权威来自任务类型，不来自 ID 文本、列表位置或 prompt 内容。配置要求恰好一项 continuity。
 - `RecognitionResult` 有独立 Persona、Interaction、Events、Metrics、Characterizations 和 Coupling 变体。组装拒绝重复及缺失的必要部件，在克隆状态上原子应用，不通过拼接 JSON 字段隐式继承默认值。
 - `PlanningRequest` 在渲染前声明所选已提交回合序号，再绑定到固定上下文的 turn ID。缺失或重复选择应报错，workflow 不扫描 prompt JSON 猜历史权限。
 - 领域判断保留结构化数据，调用边界再渲染。不要通过搜索修复说明、lane 名称或诊断 trace 恢复业务状态。JSON 适合协议、存储和诊断边界，内部决策优先使用类型。
 
+选择及其专属数据在内部由一个枚举变体持有，不再用标签与独立可选字段交叉表达。配置后端、拓扑调整、互动类型、对象关系、提案内容和创作计划各自拥有其变体；必须一起存在的 payoff ID 与 opening 合为 `Option<SelectedPayoff>`。`Option` 与 `Result` 也用于表达有无或成功失败，无需为独立选项强造互斥分支。各领域细节见 [Drama](drama-designer.md)，配置见 [配置设计](configuration.md)，存储与缓存分别见 [持久化](persistence.md) 和 [后端](backends.md)。
+
+外部协议的平铺 JSON 可以保留在所属边界的 wire DTO 中。解码检查相关字段组合，再构造内部变体；序列化从变体投影回有效 wire 形状。引用、文本、范围、快照身份和状态转换合法性仍由各接受边界验证。存档的已知旧形状只在存档加载边界规范化，不作为当前模型结果的兼容入口。
+
 当前需要遍历变体的无数据枚举通过 `strum::VariantArray` 派生完整列表：任务与后端配置校验、审校 schema 测试、状态统计、默认表现规模和时间跨度校验不另维护枚举清单。规划任务的 prompt 和输入窗口子集由 `PlanningTask` 上穷尽匹配的语义方法筛选；调用顺序和带期望结果的测试用例仍显式表达。`Span` 的声明顺序为从短到长，时间表按此顺序校验；默认分钟值按具体变体穷尽匹配，不通过列表位置绑定。
 
-模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
+运行态配置类型随规划、写作审校和 workflow 的职责归属各模块；`StartupData` 直接持有各项配置，各业务模块拥有自己的文件契约、prompt 来源和策略加载，`config/` 只提供通用文件读取、TOML 解码与启动装配。Orchestrator 直接持有各项业务配置，组件只接收自身所需的配置或参数。模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
 
 审查中发现字符串判断时，先查它是否在代替缺失契约。不要机械地把所有文字改成 enum；对真正影响行为的语义建立契约。测试应能独立改变标签、顺序和 lane 而不改变业务含义。
 
@@ -77,7 +83,7 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 状态标签表达检查种类，不能独自证明运行时上下文相同。规划证明还绑定不可变快照及具体背景的身份；接受世界、安装创作状态或角色化结果会更换边界身份，过期结果不能应用到新状态。审校证明绑定不可变 `ProposalCatalog` 的身份；合并时只比较身份，不重新检查引用。独立 domain assessment 则持有所检查的快照与借用上下文，推进时不能替换它们。方向 review 使用 `DirectionReview<ReviewPending> → DirectionReview<ReviewChecked>` 保留已计算证据，应用只在所属 aggregate 内执行。
 
-边界检查按契约区分：单项合法性、聚合完整性、存储并发边界以及 provider 协议不是同一项检查。准备缓存中的 JSON 从外部边界重新进入检查；同一次调用得到的检查状态在内部保留。CLI provider 规范化 schema 和业务原始 schema 可能不同，两者仍各自检查。typestate 不用于删除这些独立约束，也不持久化进存档。隔离 designer 工具通过 `DesignerInput<PhaseChecked>` 保留 phase 及 opening 约束，不在每次响应时重验输入。
+边界检查按契约区分：单项合法性、聚合完整性、存储并发边界以及 provider 协议不是同一项检查。准备缓存中的 JSON 从外部边界重新进入检查；同一次调用得到的检查状态在内部保留。CLI provider 规范化 schema 和业务原始 schema 可能不同，两者仍各自检查。typestate 不用于删除这些独立约束，也不持久化进存档。隔离工具的输入 DTO 和检查状态由 `tools` 持有，候选接受仍复用生产领域校验。
 
 验证包括跨规划快照、跨背景、过期世界更新和跨 proposal 目录的拒绝测试，以及编译失败示例，确保未检查输入不能直接应用或构造客户端、已检查配置不能原地修改或重复转换、序列化数据不能伪造检查状态。配置和存档版本、抽样输入、事务与重试预算保持不变。
 
@@ -97,7 +103,7 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 `ModelOutput` 区分值、usage、metrics 和附加上下文。原生模型响应通过可选 `ModelContent` 保留，供需要签名或原生消息历史的部件使用。没有原生内容的后端无需伪造。Writer 选择完整的已提交逻辑历史，`writer_context` 处理原生字段与跨 attempt 签名；通用 inference 管理物理会话。
 
-结构化输出解码消费已有 JSON，保留原 usage、metrics 和附加上下文，无需复制完整响应。文本输入可借用原字符串；拼接分段输入时才分配新字符串。Writer 的选项通过 `WriterOptions` 具名字段显式传递，各项选择独立。业务 adapter 不再构造 provider transport。Writer、Review、Voice、Balance 分别拥有请求构造和解码入口；统一配置工厂通过 InferenceClient 装配，各功能配置互不继承。Review 的 claim ledger 属于该 adapter 的显式实验选项。
+结构化输出解码消费已有 JSON，保留原 usage、metrics 和附加上下文，无需复制完整响应。文本输入可借用原字符串；拼接分段输入时才分配新字符串。Writer 的选项通过 `WriterOptions` 具名字段显式传递，各项选择独立。业务 adapter 不再构造 provider transport。Writer、Review、Voice、Balance 分别拥有请求构造和解码入口；统一配置工厂通过 InferenceClient 装配，各功能配置互不继承。Review adapter 只持有生产调用所需状态；claim ledger 的 schema 扩展和诊断位于 `tools`，复用生产审校格式的 schema 与结果解码。
 
 History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 backend 策略、配置指纹和状态决定。lane 标识作用域，不授予业务事实权威。会话失败、取消、提交通知及缓存规则见 [后端](backends.md)。
 
@@ -109,13 +115,13 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 新增能力本身不要求给每个 backend 加方法，或给 SQLite 增加领域字段。新增模型协议或改变事务语义才涉及这两层自己的扩展。共享抽象应从真实重复中提取；当前不引入预设 workflow 图或插件注册表。
 
-当前 runtime 配置为 v3、prompt 配置为 v17，世界版本仍为 v16。旧配置形状拒绝；已知 v16 存储形状的规范化集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
+当前 runtime 配置为 v4，规划、写作和审校配置分别为 v1，世界版本仍为 v16。旧配置形状拒绝；已知 v16 存储形状的规范化集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
 
 验证入口：[组件边界](../tests/component_boundaries.rs)、[通用结构化调用](../tests/structured_calls.rs)、[推理](../tests/inference.rs)、[运行时](../tests/runtime.rs)、[存储文档迁移](../tests/document_migration.rs)。离线测试验证接线与不变量，不证明模型输出的文学质量。
 
 ## 规划和审校的接受边界
 
-`WorldPlanningSession` 以只读 `state()` 暴露临时世界；创作部件通过明确的应用入口安装已准备的创作状态。背景和单项识别分别转换为 `Background<BackgroundChecked>` 与 `Recognition<RecognitionChecked>`，保留已检查的结果和派生状态。单项识别不推进方向、不执行选角。聚合消费这些状态，只检查缺失、重复、所属快照、背景身份及完整批次的指标就绪等条件，在克隆世界上完成一次推进，产生 `WorldUpdate<UpdateReady>`；`apply` 消费它并检查原规划边界仍有效，失败不改变原状态。外部完整 DTO `WorldPlanningUpdate` 从 `WorldUpdate::new(...).prepare(...)` 进入同一路径。关闭规划用 `Option<PlannedWorld>` 表示，已规划结果同时包含 snapshot 和 inputs。
+`WorldPlanningSession` 以只读 `state()` 暴露临时世界；创作部件通过明确的应用入口安装已准备的创作状态。背景和单项识别分别转换为 `Background<BackgroundChecked>` 与 `Recognition<RecognitionChecked>`。识别的待检查状态为 `RecognitionPending`；检查后仅在同一个 `CheckedRecognition` 变体中保存该任务的结果和对应派生状态，所属快照及背景身份独立保留。单项识别不推进方向、不执行选角。聚合消费这些状态，只检查缺失、重复、所属快照、背景身份及完整批次的指标就绪等条件，在克隆世界上完成一次推进，产生 `WorldUpdate<UpdateReady>`；`apply` 消费它并检查原规划边界仍有效，失败不改变原状态。外部完整 DTO `WorldPlanningUpdate` 从 `WorldUpdate::new(...).prepare(...)` 进入同一路径。关闭规划用 `Option<PlannedWorld>` 表示，已规划结果同时包含 snapshot 和 inputs。
 
 `PlanningCallExecutor` 的两阶段接口支持先并发调用、后依赖背景完成语义校验。识别和创作复用相同的 schema/语义校验、局部协议纠错和竞争结果保存路径；`PreparedOutput` 独立携带来源，重放以 `local/prepared_cache` 记录且不新增用量。整个创作能力调用的 deadline 由 workflow 包围，组件不隐藏截止时间策略。
 

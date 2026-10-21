@@ -1,6 +1,6 @@
 //! Opt-in experiment runner: explicit input artifacts, storage-free transports, no gameplay commit.
 use clap::{Parser, ValueEnum};
-use nekos::config::{BackendKind, ClientConfig};
+use nekos::config::ClientConfig;
 use nekos::{Result, inference::types::StructuredRequest};
 use std::path::PathBuf;
 #[derive(Clone, ValueEnum)]
@@ -54,30 +54,37 @@ async fn main() -> Result<()> {
         input: std::fs::read_to_string(args.input)?.into(),
         schema: serde_json::from_str(&std::fs::read_to_string(args.schema)?)?,
     };
-    let backend = match args.backend {
-        Backend::Openai => BackendKind::Openai,
-        Backend::Openrouter => BackendKind::Openrouter,
-        Backend::Gemini => BackendKind::Gemini,
-        Backend::Codex => BackendKind::CodexAppServer,
-        Backend::Antigravity => BackendKind::Antigravity,
-    };
-    let config: ClientConfig = nekos::config::ClientSettings {
-        backend,
-        model: args.model,
-        reasoning_effort: args.effort,
-        thinking_enabled: match args.thinking.as_str() {
-            "enabled" => Some(true),
-            "disabled" => Some(false),
-            _ => None,
-        },
-        openrouter_provider: args.provider,
-        max_output_tokens: if args.max_output_tokens == 0 {
-            None
-        } else {
-            Some(args.max_output_tokens)
-        },
+    if !matches!(args.backend, Backend::Openrouter) && args.provider.is_some() {
+        return Err(nekos::config::Error::InvalidConfiguration(
+            "provider is only supported for OpenRouter".into(),
+        )
+        .into());
     }
-    .into();
+    let backend = match args.backend {
+        Backend::Openai => "openai",
+        Backend::Openrouter => "openrouter",
+        Backend::Gemini => "gemini",
+        Backend::Codex => "codex-app-server",
+        Backend::Antigravity => "antigravity",
+    };
+    let provider = match args.provider {
+        Some(provider) => provider,
+        None if backend == "openrouter" => {
+            return Err(nekos::config::Error::InvalidConfiguration(
+                "OpenRouter provider must be set".into(),
+            )
+            .into());
+        }
+        None => String::new(),
+    };
+    let config: ClientConfig = serde_json::from_value(serde_json::json!({
+        "backend": backend,
+        "model": args.model,
+        "reasoning_effort": args.effort,
+        "thinking": args.thinking,
+        "provider": provider,
+        "max_output_tokens": args.max_output_tokens,
+    }))?;
     let client = config
         .clone()
         .check(&runtime.llm_backends)?

@@ -38,10 +38,10 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 .await?;
         }
         let recognizer = scope.recognizer(
-            self.prompts.corrector.balance.history_window,
-            &self.prompts.corrector.balance.instructions,
+            self.review.balance.history_window,
+            &self.review.balance.instructions,
         );
-        let balance = self.prompts.corrector.balance.policy.as_ref();
+        let balance = self.review.balance.policy.as_ref();
         let mut balance_history = match balance {
             Some(config) => Some(
                 balance_component

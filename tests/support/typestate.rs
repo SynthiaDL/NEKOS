@@ -1,13 +1,10 @@
 #![allow(dead_code)]
 use nekos::{
     components::planning::{WorldPlanningSession, output::WorldPlanningUpdate},
+    config::StartupData,
     domain::drama::{DramaConfig, DramaConfigData},
-    prompt_config::BehaviorConfig,
 };
-pub fn edit_drama<R>(
-    prompts: &mut BehaviorConfig,
-    edit: impl FnOnce(&mut DramaConfigData) -> R,
-) -> R {
+pub fn edit_drama<R>(prompts: &mut StartupData, edit: impl FnOnce(&mut DramaConfigData) -> R) -> R {
     let mut data = prompts.drama_designer.take().unwrap().into_data();
     let result = edit(&mut data);
     prompts.drama_designer = Some(

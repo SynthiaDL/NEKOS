@@ -19,17 +19,15 @@ use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 
 #[derive(Clone, Deserialize)]
-#[serde(bound(
-    deserialize = "nekos::components::planning::designer::DesignerInput<State>: Deserialize<'de>"
-))]
-struct Case<State = nekos::contracts::state::Unchecked> {
+#[serde(bound(deserialize = "nekos_tools::designer::DesignerInput<State>: Deserialize<'de>"))]
+struct Case<State = nekos_tools::designer::DesignerTask> {
     key: String,
-    input: nekos::components::planning::designer::DesignerInput<State>,
+    input: nekos_tools::designer::DesignerInput<State>,
 }
 
 fn load_cases(
     path: &std::path::Path,
-) -> nekos::Result<Vec<Case<nekos::components::planning::designer::PhaseChecked>>> {
+) -> nekos::Result<Vec<Case<nekos_tools::designer::PhaseChecked>>> {
     let cases: Vec<Case> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     cases
         .into_iter()
@@ -38,7 +36,7 @@ fn load_cases(
                 key: case.key,
                 input: case
                     .input
-                    .check(nekos::components::planning::designer::DesignerPhase::Opening)?,
+                    .check(nekos_tools::designer::DesignerPhase::Opening)?,
             })
         })
         .collect()
@@ -58,9 +56,10 @@ async fn main() -> nekos::Result<()> {
     let cases = load_cases(&dir.join("latency-cases.json"))?;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = runtime.prompts.clone();
+    let prompts = &*runtime;
     let config = prompts
         .drama_designer
+        .clone()
         .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?
         .into_data()
         .event_designer;
@@ -99,8 +98,8 @@ async fn main() -> nekos::Result<()> {
                 if path.exists() { continue; }
                 let mut run_config = config.clone();
                 run_config.opening.candidate_count = count;
-                let request = nekos::components::planning::designer::designer_request(
-                    nekos::components::planning::designer::DesignerPhase::Opening, &run_config, &case.input.player_character, &case.input)?;
+                let request = nekos_tools::designer::designer_request(
+                    &run_config, &case.input)?;
                 let started = Instant::now();
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(180), client.complete(&request),
@@ -144,7 +143,7 @@ async fn main() -> nekos::Result<()> {
 }
 
 fn export_requests(
-    cases: &[Case<nekos::components::planning::designer::PhaseChecked>],
+    cases: &[Case<nekos_tools::designer::PhaseChecked>],
     config: &nekos::domain::drama::events::CreativePlanningConfig,
     dir: &std::path::Path,
 ) -> nekos::Result<()> {
@@ -152,12 +151,7 @@ fn export_requests(
         for count in [1, 5] {
             let mut run_config = config.clone();
             run_config.opening.candidate_count = count;
-            let request = nekos::components::planning::designer::designer_request(
-                nekos::components::planning::designer::DesignerPhase::Opening,
-                &run_config,
-                &case.input.player_character,
-                &case.input,
-            )?;
+            let request = nekos_tools::designer::designer_request(&run_config, &case.input)?;
             std::fs::write(
                 dir.join(format!("request-{}-n{count}.json", case.key)),
                 serde_json::to_string_pretty(

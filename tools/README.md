@@ -25,8 +25,11 @@ credentials, binaries, retry and rotation settings come from the declared
 `llm_backends.<backend>` settings. Explicitly enable the backend selected for an
 experiment; selecting a disabled backend fails. Each HTTP backend has its own
 `max_attempts`. Logging uses `logging.filter`. Backend changes do not translate incompatible model options.
-Export-only Persona and Drama take an explicit `--config` prompt file; Writer and
-opening-pair exports use the runtime file and start no backend. The Claude latency
+Export-only Persona and Drama take an explicit `--config` planning file and load only
+planning/Drama settings through the planning component's own loaders. Corrector backend
+comparisons load only `ReviewConfig` from their selected review file. These loaders
+require only their owning component's complete file schema and do not parse other component files.
+Writer and opening-pair exports use the runtime file and start no backend. The Claude latency
 experiment requires Claude Code to be selected for each audited function.
 No executable automatically imports `.env`.
 
@@ -37,7 +40,7 @@ No executable automatically imports `.env`.
 | `structured_probe` | `--backend … --model … --effort … --thinking backend\|enabled\|disabled --max-output-tokens N --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; optional `--developer-instructions FILE`. |
 | `planner_latency_probe` | `--fixture FILE --output-dir DIR --component drama_events --backend codex --model … --effort … --repeats 3` | Current typed recognition tasks and semantic validation. `--request-file FILE` replays archived instructions/input/schema; `--continuous` appends controlled history. |
 | `persona_probe` | `--fixture FILE --output-dir DIR --config FILE [--result FILE]` | Export the current **Persona** task. Optional structured-probe result is validated offline. No model call. |
-| `drama_probe` | `--phase opening\|setups\|payoff --input FILE --output FILE --config FILE` | Export a creative request through the production builder. `--call` invokes a model and adds output validation. |
+| `drama_probe` | `--phase opening\|setups\|payoff --input FILE --output FILE --config FILE` | Export an isolated creative request using production prompts, schemas and candidate validation. `--call` invokes a model and adds output validation. |
 | `opening_latency_probe` | `DIR REPEATS CONCURRENCY [--model MODEL] [--export-only]` | Paired one/five-candidate experiment, alternating order. Export mode writes both requests without a call. |
 | `corrector_backend_probe` | `DIR deepseek\|codex\|claude MODEL EFFORT LABEL PARALLEL_SESSIONS` | Full-context audit lanes run concurrently; attempts within a session run in order. Results live under `DIR/runs/LABEL`. |
 | `corrector_latency_probe` | `DIR` | Three rounds of Claude full/sliding audits, native-session reuse, per-lane metrics; independent Voice recognition is outside this audit-only experiment. |
@@ -94,22 +97,27 @@ A/B controls change explicit inputs; they do not patch serialized world briefs.
 `root_session_id` pins expression draws to the same root boundary used by production,
 including when the frozen session is a fork.
 
-Corrector latency reads `fixture-draft.json`. Single-audit comparisons read
+Corrector latency reads `fixture-1.json` through `fixture-3.json`; its per-audit
+result records use `id` for the selected audit identity. Single-audit comparisons read
 `fixture-NAME.json`; both use the context fields above plus `state` and `draft`.
 Backend comparisons read `fixtures/*.json` with those fields plus
 `attempt:{id,linked_turn_id}`. All three use production world/rejection projections.
 
 For single-audit comparisons:
 
-- `PROBE_AUDIT`: required selected audit name.
+- `PROBE_AUDIT`: required audit ID, parsed as `AuditId` and matched against review configuration and runtime bindings.
 - `PROBE_VARIANT`: required output label.
 - `PROBE_INSTRUCTIONS`: file replacing the full Corrector instructions.
 - `PROBE_APPEND`: file appended to the selected audit question.
 - `PROBE_REPAIR_RULE`: file appended to the Corrector instructions, without a magic-text anchor.
 
-`NEKOS_PROMPT_CONFIG` selects a prompt config for backend comparisons. Other export tools
-use `prompts.toml` unless they expose `--config`; production replay tools use the
-prompt file selected by `NEKOS_CONFIG`. Provider binaries/models use the
+`NEKOS_REVIEW_CONFIG` is required for backend comparisons and selects the complete review file.
+The tool loads this path itself; startup data keeps no review source path.
+For DeepSeek comparisons, setting `NEKOS_CLAIM_LEDGER` enables the tool-owned claim
+ledger schema and logging. This experiment reuses production audit schema/decoding
+and configured inference options; the production review adapter has no experiment switch. Other export tools
+use `planning.toml` for Persona/Drama `--config`; production replay tools use the
+component files referenced by the runtime selected by `NEKOS_CONFIG`. Provider binaries/models use the
 existing `NEKOS_*` settings where supported by each entrypoint.
 
 ## Removed experiments
@@ -122,4 +130,8 @@ Their source and historical hypotheses remain in Git; there are no forwarding al
 The three offline CLI peers live in `tests/support/bin/`, registered by the root
 package for `CARGO_BIN_EXE_*`. They are test fixtures, not experiment tools.
 
-Designer probe 的输入在文件边界解码为 `DesignerInput`，阶段与 Opening/Setups/Payoff 任务类型须一致。语义校验直接使用该输入及明确候选数，不再从已渲染请求恢复约束；额外参考字段可以作为不透明 JSON 透传，但不能选择任务、候选数或接受条件。导出仍产生通用 JSON artifact；实际模型调用继续需要显式 opt-in。
+Designer probe 的输入在工具文件边界解码为 `tools::designer::DesignerInput`，阶段与 Opening/Setups/Payoff 任务类型须一致。语义校验直接使用该输入及明确候选数，不再从已渲染请求恢复约束；额外参考字段可以作为不透明 JSON 透传，但不能选择任务、候选数或接受条件。隔离请求封装与结果报告也属于 `tools::designer`，候选约束与接受规则调用生产 `components::planning::designer`，不参与生产输入选择。导出仍产生通用 JSON artifact；实际模型调用继续需要显式 opt-in。
+
+隔离 Designer 的输入在 `DesignerInput::check` 后按 Opening、Payoff 或 Setups 分别携带任务与接受参数，`designer_request` 只接收该已检查输入，避免独立传入互相矛盾的 phase 和 payload。模型请求及 fixture 文件格式保持有效现有形状。
+
+工具修改同一功能的 backend/model/effort 时，通过完整客户端配置边界重新解码和检查；显式保留该功能的 thinking 与输出上限，新 backend 不支持这些已配置值时失败，不静默删除选项或沿用另一功能的设置。

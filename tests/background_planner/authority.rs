@@ -20,8 +20,7 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
         })
         .collect();
     let mut planner = planner_with_history(true, transcript);
-    let config =
-        nekos::prompt_config::BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let request = planner
         .background_task(&config.planner.unwrap().instructions)
         .unwrap()
@@ -89,8 +88,7 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
             last_turn_id: Some("turn-3".into()),
             context_revision: 7,
             scene_id: None,
-            parent_session_id: None,
-            parent_session_last_turn_id: None,
+            fork_origin: None,
         },
         current_time: "2026-01-01T00:00:00Z".into(),
         scene_context: String::new(),

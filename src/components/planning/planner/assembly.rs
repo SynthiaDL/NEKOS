@@ -14,27 +14,34 @@ use crate::{
 use crate::contracts::state::Unchecked;
 use std::sync::Arc;
 
-pub struct Recognition<State = Unchecked> {
-    result: RecognitionResult,
+pub struct Recognition<State = RecognitionPending> {
     state: State,
+}
+pub struct RecognitionPending {
+    result: RecognitionResult,
 }
 pub struct RecognitionChecked {
     origin: Arc<()>,
     background: Arc<()>,
-    prepared: RecognitionPreparation,
+    prepared: CheckedRecognition,
 }
-enum RecognitionPreparation {
-    Plain,
+enum CheckedRecognition {
+    Metrics(MetricsResult),
+    Characterizations(CharacterizationsResult),
+    Coupling(crate::domain::drama::ActivityCoupling),
     Persona {
+        value: PersonaResult,
         protected: std::collections::BTreeSet<String>,
         appearances: Vec<crate::domain::drama::AppearanceBatch>,
         through: usize,
     },
     Interaction {
+        value: InteractionResult,
         topology: crate::domain::drama::topology::State,
         required: std::collections::BTreeSet<String>,
     },
     Events {
+        value: EventsResult,
         creative: Box<crate::domain::drama::events::CreativeState>,
         reviews: Vec<crate::domain::drama::DirectionReview<crate::domain::drama::ReviewChecked>>,
     },
@@ -42,8 +49,7 @@ enum RecognitionPreparation {
 impl Recognition {
     pub fn new(result: RecognitionResult) -> Self {
         Self {
-            result,
-            state: Unchecked,
+            state: RecognitionPending { result },
         }
     }
 }
@@ -112,20 +118,6 @@ struct Recognitions {
     coupling: Option<crate::domain::drama::ActivityCoupling>,
 }
 impl Recognitions {
-    fn insert(&mut self, result: RecognitionResult) -> Result<()> {
-        let duplicate = match result {
-            RecognitionResult::Persona(v) => self.persona.replace(v).is_some(),
-            RecognitionResult::Interaction(v) => self.interaction.replace(v).is_some(),
-            RecognitionResult::Events(v) => self.events.replace(v).is_some(),
-            RecognitionResult::Metrics(v) => self.metrics.replace(v).is_some(),
-            RecognitionResult::Characterizations(v) => self.characterizations.replace(v).is_some(),
-            RecognitionResult::Coupling(v) => self.coupling.replace(v).is_some(),
-        };
-        if duplicate {
-            return Err(invalid("duplicate recognition component"));
-        }
-        Ok(())
-    }
     fn output(
         self,
         background: crate::domain::background::BackgroundUpdate,
@@ -187,7 +179,7 @@ impl Recognitions {
 impl WorldPlanningSession {
     pub fn background_task(
         &self,
-        instructions: &crate::prompt_config::PlanningInstructions,
+        instructions: &crate::components::planning::config::PlanningInstructions,
     ) -> Result<PlanningRequest> {
         let request = self.background_request(instructions)?;
         Ok(PlanningRequest {
@@ -275,8 +267,7 @@ impl WorldPlanningSession {
                 "background belongs to a different planning boundary",
             ));
         }
-        let value = result.result;
-        let mut prepared = RecognitionPreparation::Plain;
+        let value = result.state.result;
         let state = self
             .state
             .drama
@@ -285,13 +276,17 @@ impl WorldPlanningSession {
         let committed = self.committed_evidence()?;
         let player = &self.context.session.player_character;
         let turn = self.context.transcript.len() + 1;
-        match &value {
-            RecognitionResult::Coupling(value) => value.validate()?,
+        let prepared = match value {
+            RecognitionResult::Coupling(value) => {
+                value.validate()?;
+                CheckedRecognition::Coupling(value)
+            }
             RecognitionResult::Characterizations(value) => {
                 self.config.characterizations.validate_verdicts(
                     &self.characterization_candidates(),
                     &value.characterizations,
                 )?;
+                CheckedRecognition::Characterizations(value)
             }
             RecognitionResult::Persona(value) => {
                 let protected = crate::domain::drama::validate::validate_persona(
@@ -312,11 +307,12 @@ impl WorldPlanningSession {
                 }
                 let mut next = state.clone();
                 next.refresh_appearances(&self.config, &value.appearances, &committed, player)?;
-                prepared = RecognitionPreparation::Persona {
+                CheckedRecognition::Persona {
+                    value,
                     protected,
                     appearances: next.appearances,
                     through: next.appearances_through_turn,
-                };
+                }
             }
             RecognitionResult::Interaction(value) => {
                 let mut topology = state.topology.clone();
@@ -331,7 +327,11 @@ impl WorldPlanningSession {
                 for request in &value.pending_requests {
                     request.validate(&self.characters, committed.last().map_or(0, |(n, _)| *n))?;
                 }
-                prepared = RecognitionPreparation::Interaction { topology, required };
+                CheckedRecognition::Interaction {
+                    value,
+                    topology,
+                    required,
+                }
             }
             RecognitionResult::Metrics(value) => {
                 let window = self.metric_window(self.config.intervention.window);
@@ -349,13 +349,11 @@ impl WorldPlanningSession {
                     })
                     .collect::<std::result::Result<Vec<_>, _>>()?;
                 value.metrics.validate(&self.config, player, &turns)?;
+                CheckedRecognition::Metrics(value)
             }
-            RecognitionResult::Events(value) => {
-                prepared = self.prepare_events(value, &background.value)?;
-            }
-        }
+            RecognitionResult::Events(value) => self.prepare_events(value, &background.value)?,
+        };
         Ok(Recognition {
-            result: value,
             state: RecognitionChecked {
                 origin: self.boundary.clone(),
                 background: background.state.identity.clone(),
@@ -365,9 +363,9 @@ impl WorldPlanningSession {
     }
     fn prepare_events(
         &self,
-        value: &EventsResult,
+        value: EventsResult,
         background: &crate::domain::background::BackgroundUpdate,
-    ) -> Result<RecognitionPreparation> {
+    ) -> Result<CheckedRecognition> {
         let state = self
             .state
             .drama
@@ -435,7 +433,8 @@ impl WorldPlanningSession {
             );
         }
         self.validate_event_sources(&creative, &value.facts)?;
-        Ok(RecognitionPreparation::Events {
+        Ok(CheckedRecognition::Events {
+            value,
             creative: Box::new(creative),
             reviews,
         })
@@ -466,15 +465,19 @@ impl WorldPlanningSession {
                     "recognition belongs to a different planning boundary or background",
                 ));
             }
-            batch.insert(result.result)?;
             let drama = next
                 .state
                 .drama
                 .as_mut()
                 .ok_or_else(|| invalid("missing drama state"))?;
-            match result.state.prepared {
-                RecognitionPreparation::Plain => {}
-                RecognitionPreparation::Persona {
+            let duplicate = match result.state.prepared {
+                CheckedRecognition::Metrics(value) => batch.metrics.replace(value).is_some(),
+                CheckedRecognition::Characterizations(value) => {
+                    batch.characterizations.replace(value).is_some()
+                }
+                CheckedRecognition::Coupling(value) => batch.coupling.replace(value).is_some(),
+                CheckedRecognition::Persona {
+                    value,
                     protected: actors,
                     appearances,
                     through,
@@ -482,21 +485,29 @@ impl WorldPlanningSession {
                     protected = actors;
                     drama.appearances = appearances;
                     drama.appearances_through_turn = through;
+                    batch.persona.replace(value).is_some()
                 }
-                RecognitionPreparation::Interaction {
+                CheckedRecognition::Interaction {
+                    value,
                     topology,
                     required: actors,
                 } => {
                     drama.topology = topology;
                     required = actors;
+                    batch.interaction.replace(value).is_some()
                 }
-                RecognitionPreparation::Events {
+                CheckedRecognition::Events {
+                    value,
                     creative,
                     reviews: changes,
                 } => {
                     drama.creative = *creative;
                     reviews = changes;
+                    batch.events.replace(value).is_some()
                 }
+            };
+            if duplicate {
+                return Err(invalid("duplicate recognition component"));
             }
         }
         let (output, coupling) = batch.output(background.value, self.config.enabled)?;

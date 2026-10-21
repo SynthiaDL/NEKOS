@@ -71,63 +71,59 @@ fn response(content: &str) -> Value {
 }
 
 #[tokio::test]
-async fn provider_assembly_preserves_explicit_claim_ledger() {
-    use nekos::components::review::client::{AuditTask, CorrectorClient, ReviewAdapter};
-    for openrouter in [false, true] {
-        let content = if openrouter {
-            r#"{"outcome":"pass","content":"ok","proposal_rejections":[],"claims":[]}"#
+async fn provider_assembly_uses_production_audit_contracts() {
+    use nekos::components::review::client::{
+        AuditFormat, AuditTask, CorrectorClient, ReviewAdapter,
+    };
+    for outcome in [false, true] {
+        let content = if outcome {
+            r#"{"outcome":"pass","content":"ok","proposal_rejections":[]}"#
         } else {
-            r#"{"requires_revision":false,"review":"ok","proposal_rejections":[],"claims":[]}"#
+            r#"{"requires_revision":false,"review":"ok","proposal_rejections":[]}"#
         };
-        let mut contracts = Vec::new();
-        for ledger_first in [false, true] {
-            let (url, captured) = mock_http(response(content));
-            let transport = nekos::inference::backends::http::OpenAiClient::new(
-                "key".into(),
-                &url,
-                "model".into(),
-                1,
-                "none".into(),
+        let (url, captured) = mock_http(response(content));
+        let transport = nekos::inference::backends::http::OpenAiClient::new(
+            "key".into(),
+            &url,
+            "model".into(),
+            1,
+            "none".into(),
+        )
+        .unwrap();
+        let transport = if outcome {
+            transport
+                .with_openrouter_provider("provider".into())
+                .unwrap()
+        } else {
+            transport.with_deepseek().unwrap()
+        };
+        let format = if outcome {
+            AuditFormat::Outcome
+        } else {
+            AuditFormat::Review
+        };
+        let client = ReviewAdapter::new(
+            nekos::inference::InferenceClient::new(std::sync::Arc::new(transport), None),
+            format,
+        );
+        let result = client
+            .audit_task(
+                AuditTask::General,
+                "audit",
+                "review",
+                &common::history_context(&[], "input"),
             )
+            .await
             .unwrap();
-            let transport = if openrouter {
-                transport
-                    .with_openrouter_provider("provider".into())
-                    .unwrap()
-            } else {
-                transport.with_deepseek().unwrap()
-            };
-            let format = if openrouter {
-                nekos::components::review::client::AuditFormat::Outcome
-            } else {
-                nekos::components::review::client::AuditFormat::Review
-            };
-            let mut client = ReviewAdapter::new(
-                nekos::inference::InferenceClient::new(std::sync::Arc::new(transport), None),
-                format,
-            );
-            if ledger_first {
-                client = client.with_claim_ledger();
-            }
-            if !ledger_first {
-                client = client.with_claim_ledger();
-            }
-            let result = client
-                .audit_task(
-                    AuditTask::General,
-                    "audit",
-                    "review",
-                    &common::history_context(&[], "input"),
-                )
-                .await
-                .unwrap();
-            assert!(!result.value.requires_revision);
-            let (_, body) = captured.join().unwrap();
-            let contract = body["messages"][0]["content"].as_str().unwrap().to_owned();
-            assert!(contract.contains("\"claims\""), "{contract}");
-            contracts.push(contract);
-        }
-        assert_eq!(contracts[0], contracts[1]);
+        assert!(!result.value.requires_revision);
+        let (_, body) = captured.join().unwrap();
+        let contract = body["messages"][0]["content"].as_str().unwrap();
+        assert!(!contract.contains("\"claims\""), "{contract}");
+        assert!(contract.contains(if outcome {
+            "outcome"
+        } else {
+            "requires_revision"
+        }));
     }
 }
 

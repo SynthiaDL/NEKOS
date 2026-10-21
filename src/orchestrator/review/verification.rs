@@ -55,10 +55,8 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
                 .await?;
         }
         let verification = verification?;
-        let continuity = Assessment::from_output(
-            &self.prompts.corrector.revision_continuity,
-            &continuity?.value,
-        );
+        let continuity =
+            Assessment::from_output(&self.review.revision_continuity, &continuity?.value);
         Ok((verification.value, continuity))
     }
 }

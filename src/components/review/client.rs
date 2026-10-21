@@ -101,20 +101,46 @@ struct ModelExecutor {
     call_options: CallOptions,
 }
 
-/// Per-turn structure: the audit must commit to literal readings of explicit claims before
-/// its verdict. Extra wire field; decoding still reads only the verdict and review.
-const CLAIM_LEDGER_DESCRIPTION: &str = "在给出结论前先填写。逐条列出候选中与本专项相关、由旁白或动作描写确立，或被场景实际当作事实继续使用的明确陈述：数量与计数、先后顺序、位置与起点、完成或到期状态、谁提出与谁答应、谁知道什么。每条给出候选原文短句（quote）；basis 给出与它相关的依据原文：历史或已结算状态中的对应内容（附轮次），以及候选本身中与它涉及同一对象、数量、人物或时间的其他陈述，没有则写“无”；literal 按字面判断该陈述与所有这些依据的关系：consistent 表示字面一致；conflict 表示与历史或候选内其他陈述字面矛盾；no_basis 表示候选必需的前提在历史中没有依据。basis 只摘原文，不写“可理解为”“未声称”之类的解释。没有相关陈述时返回空数组。";
 /// Business wire choice, independent of which provider executes the request.
 #[derive(Debug, Clone, Copy)]
 pub enum AuditFormat {
     Review,
     Outcome,
 }
+impl AuditFormat {
+    /// Build the business contract independently of the inference provider.
+    pub fn audit_schema(self, task: AuditTask) -> Result<Value> {
+        let mut schema = match self {
+            Self::Outcome => serde_json::to_value(schema_for!(CorrectorAuditWireResult))?,
+            Self::Review => {
+                serde_json::to_value(schema_for!(crate::components::review::wire::AuditWire))?
+            }
+        };
+        crate::components::review::wire::specialize_audit_task(&mut schema, task);
+        Ok(schema)
+    }
+    /// Interpret an audit payload after the request's schema has been checked.
+    pub fn decode_audit(self, value: Value) -> Result<AuditResult> {
+        Ok(match self {
+            Self::Outcome => {
+                let w: CorrectorAuditWireResult = serde_json::from_value(value)?;
+                AuditResult {
+                    proposal_rejections: w.proposal_rejections,
+                    requires_revision: w.outcome == CorrectorOutcome::Revise,
+                    review: w.content,
+                    elapsed_minutes: w.elapsed_minutes,
+                }
+            }
+            Self::Review => {
+                serde_json::from_value::<crate::components::review::wire::AuditWire>(value)?.into()
+            }
+        })
+    }
+}
 /// One role adapter can use any configured inference implementation.
 pub struct ReviewAdapter {
     core: ModelExecutor,
     audit_format: AuditFormat,
-    claim_ledger: bool,
 }
 impl ReviewAdapter {
     pub fn new(client: crate::inference::InferenceClient, audit_format: AuditFormat) -> Self {
@@ -124,13 +150,7 @@ impl ReviewAdapter {
                 call_options: CallOptions::default(),
             },
             audit_format,
-            claim_ledger: false,
         }
-    }
-    #[must_use]
-    pub fn with_claim_ledger(mut self) -> Self {
-        self.claim_ledger = true;
-        self
     }
     #[must_use]
     pub fn with_call_options(mut self, options: CallOptions) -> Self {
@@ -287,8 +307,7 @@ mod task_contract_tests {
             _: &'a LogicalContext,
             _: Option<&'a str>,
             _: &'a dyn SessionEvents,
-            _: Option<&'a str>,
-            _: &'a [ModelContent],
+            _delivery: &'a crate::inference::Delivery,
         ) -> BackendFuture<'a, BackendResponse> {
             Box::pin(async move {
                 self.schemas.lock().unwrap().push(request.schema.clone());
@@ -545,26 +564,7 @@ impl ReviewAdapter {
             .authority
             .as_ref()
             .map_or("audit:generic", |a| a.lane.as_str());
-        let mut schema = if matches!(self.audit_format, AuditFormat::Outcome) {
-            serde_json::to_value(schema_for!(CorrectorAuditWireResult))?
-        } else {
-            serde_json::to_value(schema_for!(crate::components::review::wire::AuditWire))?
-        };
-        crate::components::review::wire::specialize_audit_task(&mut schema, task_kind);
-        if self.claim_ledger {
-            schema["properties"]["claims"] = serde_json::json!({
-                "type": "array",
-                "description": CLAIM_LEDGER_DESCRIPTION,
-                "items": {"type": "object", "properties": {
-                    "quote": {"type": "string"},
-                    "basis": {"type": "string"},
-                    "literal": {"type": "string", "enum": ["consistent", "conflict", "no_basis"]}
-                }, "required": ["quote", "basis", "literal"]}
-            });
-            if let Some(required) = schema["required"].as_array_mut() {
-                required.insert(0, "claims".into());
-            }
-        }
+        let schema = self.audit_format.audit_schema(task_kind)?;
         let task = StructuredRequest {
             logical_context: None,
             name: lane.into(),
@@ -576,22 +576,7 @@ impl ReviewAdapter {
         };
         let out = self.core.runtime.execute(&task, context).await?;
         let out = task.decode::<Value, _>(out.output)?;
-        if self.claim_ledger {
-            tracing::info!(lane, claims = %out.value["claims"], "audit claim ledger");
-        }
-        out.try_map(|value| {
-            Ok(if matches!(self.audit_format, AuditFormat::Outcome) {
-                let w: CorrectorAuditWireResult = serde_json::from_value(value)?;
-                AuditResult {
-                    proposal_rejections: w.proposal_rejections,
-                    requires_revision: w.outcome == CorrectorOutcome::Revise,
-                    review: w.content,
-                    elapsed_minutes: w.elapsed_minutes,
-                }
-            } else {
-                serde_json::from_value::<crate::components::review::wire::AuditWire>(value)?.into()
-            })
-        })
+        out.try_map(|value| self.audit_format.decode_audit(value))
     }
 }
 

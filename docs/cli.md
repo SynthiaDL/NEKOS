@@ -6,7 +6,7 @@
 cargo run -- --config runtime.toml
 ```
 
-模型调用及基础设施设置在 [runtime.toml](../runtime.toml)，prompt 与领域策略在 [prompts.toml](../prompts.toml)。各功能独立配置，没有旧角色组、默认补齐或 Persona 继承。程序不自动读取 `.env`。字段语义、禁用条件及来源见 [配置设计](configuration.md)。
+模型调用及基础设施设置在 [runtime.toml](../runtime.toml)，prompt 与领域策略在 [planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)。各功能独立配置，没有旧角色组、默认补齐或 Persona 继承。程序不自动读取 `.env`。字段语义、禁用条件及来源见 [配置设计](configuration.md)。
 
 ## 交互代码边界
 

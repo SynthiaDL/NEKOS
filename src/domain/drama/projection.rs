@@ -15,8 +15,8 @@ pub struct CreativeView<'a> {
     #[serde(rename = "setup_attempted")]
     pub setup_attempted_event_ids: &'a [String],
     #[serde(rename = "selected_payoff")]
-    pub selected_payoff_hook_id: &'a Option<String>,
-    pub payoff_opening: &'a Option<events::Opening>,
+    pub selected_payoff_hook_id: Option<&'a String>,
+    pub payoff_opening: Option<&'a events::Opening>,
 }
 impl<'a> CreativeView<'a> {
     pub fn new(state: &'a DramaState, live_only: bool) -> Self {
@@ -41,8 +41,8 @@ impl<'a> CreativeView<'a> {
                 .map(|h| hook_projection(h, c.hook_plan_blocked(&h.id)))
                 .collect(),
             setup_attempted_event_ids: &c.setup_attempted_event_ids,
-            selected_payoff_hook_id: &c.selected_payoff_hook_id,
-            payoff_opening: &c.payoff_opening,
+            selected_payoff_hook_id: c.selected_payoff.as_ref().map(|p| &p.hook_id),
+            payoff_opening: c.selected_payoff.as_ref().map(|p| &p.opening),
         }
     }
 }

@@ -53,6 +53,9 @@ pub(super) fn normalize(mut world: Value) -> Value {
         }
     }
     if let Some(topology) = drama.get_mut("topology") {
+        for adjustment in items(topology.get_mut("adjustments")) {
+            normalize_adjustment(adjustment);
+        }
         for turn in items(topology.get_mut("turns")) {
             if let Some(row) = turn.as_object_mut() {
                 row.entry("scenes").or_insert_with(|| json!([]));
@@ -120,8 +123,40 @@ fn normalize_direction(direction: &mut Value) {
         }
     }
 }
+/// Before tagged actions, rejecting a rewire opening changed it to omit but left its
+/// original initiating actor list behind. Only that known stored shape is normalized.
+fn normalize_adjustment(adjustment: &mut Value) {
+    if adjustment.get("action").and_then(Value::as_str) == Some("omit")
+        && adjustment
+            .get("actor")
+            .and_then(Value::as_str)
+            .is_some_and(|a| !a.is_empty())
+        && adjustment.get("counterpart").is_some_and(Value::is_null)
+        && adjustment.get("matter").is_none_or(Value::is_null)
+        && adjustment
+            .get("target_initiators")
+            .and_then(Value::as_array)
+            .is_some_and(|names| {
+                names.len() == 1 && names[0].as_str().is_some_and(|name| !name.is_empty())
+            })
+    {
+        adjustment["target_initiators"] = json!([]);
+    }
+}
 fn normalize_structure(structure: &mut Value) {
     if let Some(row) = structure.as_object_mut() {
+        // Solo/bystander structures never used activity timing. Historical DTOs
+        // could nevertheless store it; discard only these inapplicable fields.
+        if matches!(
+            row.get("kind").and_then(Value::as_str),
+            Some("independent_environment" | "observer_comment" | "co_observe")
+        ) {
+            for field in ["shortest", "longest", "duration_basis"] {
+                row.insert(field.into(), Value::Null);
+            }
+            row.remove("duration");
+            row.remove("since");
+        }
         if let Some(quote) = row.remove("quote") {
             row.entry("matter").or_insert(quote);
         }
@@ -229,6 +264,68 @@ mod tests {
         assert!(!current.to_string().contains("old summary"));
         assert!(!current.to_string().contains("quote"));
         assert_eq!(WorldState::decode(&current.to_string()).unwrap(), decoded);
+    }
+
+    #[test]
+    fn rejected_rewire_omit_payload_is_normalized_only_for_stored_worlds() {
+        let adjustment = json!({"structure":{"kind":"dyadic","participants":["a","b"],"initiators":["a"]},
+            "actor":"a","action":"omit","counterpart":null,"target_initiators":["a"],
+            "reason":"no eligible event opening; omit instead"});
+        assert!(
+            serde_json::from_value::<crate::domain::drama::topology::Adjustment>(
+                adjustment.clone()
+            )
+            .is_err()
+        );
+        let mut world = serde_json::to_value(WorldState::default()).unwrap();
+        world["drama"]["topology"]["adjustments"] = json!([adjustment]);
+        let decoded = WorldState::decode(&world.to_string()).unwrap();
+        assert_eq!(
+            decoded.drama.as_ref().unwrap().topology.omitted(),
+            std::collections::BTreeSet::from(["a".into()])
+        );
+        let saved = serde_json::to_value(&decoded).unwrap();
+        assert_eq!(
+            saved["drama"]["topology"]["adjustments"][0]["target_initiators"],
+            json!([])
+        );
+        assert_eq!(WorldState::decode(&saved.to_string()).unwrap(), decoded);
+        // Mirrored rewires retained the original initiating actor, which can differ
+        // from the actor now being omitted.
+        world["drama"]["topology"]["adjustments"][0]["target_initiators"] = json!(["b"]);
+        assert!(WorldState::decode(&world.to_string()).is_ok());
+        world["drama"]["topology"]["adjustments"][0]["target_initiators"] = json!(["a", "b"]);
+        assert!(WorldState::decode(&world.to_string()).is_err());
+    }
+
+    #[test]
+    fn stored_solo_timing_is_discarded_without_accepting_it_from_models() {
+        let structure = json!({"kind":"observer_comment", "participants":["a"], "initiators":["a"],
+            "matter":"tea", "shortest":"few_minutes", "longest":"quarter_hour", "duration_basis":"common_sense",
+            "since":{"turn":1,"at":null,"estimate":null}});
+        assert!(
+            serde_json::from_value::<crate::domain::drama::topology::Structure>(structure.clone())
+                .is_err()
+        );
+        let mut since_only = structure.clone();
+        for field in ["shortest", "longest", "duration_basis"] {
+            since_only[field] = Value::Null;
+        }
+        assert!(
+            serde_json::from_value::<crate::domain::drama::topology::Structure>(since_only)
+                .is_err()
+        );
+        let mut world = serde_json::to_value(WorldState::default()).unwrap();
+        world["drama"]["topology"]["turns"] =
+            json!([{"turn":1,"structures":[structure],"scenes":[]}]);
+        let decoded = WorldState::decode(&world.to_string()).unwrap();
+        let structure = &decoded.drama.as_ref().unwrap().topology.turns[0].structures[0];
+        assert_eq!(structure.estimate(), None);
+        assert_eq!(structure.duration_basis(), None);
+        assert_eq!(structure.since(), None);
+        let saved = serde_json::to_value(&decoded).unwrap();
+        assert!(saved["drama"]["topology"]["turns"][0]["structures"][0]["shortest"].is_null());
+        assert_eq!(WorldState::decode(&saved.to_string()).unwrap(), decoded);
     }
 
     #[test]

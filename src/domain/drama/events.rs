@@ -222,24 +222,48 @@ pub struct OpeningReviewIssue {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "OpeningReviewWire", into = "OpeningReviewWire")]
+#[schemars(with = "OpeningReviewWire")]
 pub struct OpeningReview {
-    pub requires_revision: bool,
     pub issues: Vec<OpeningReviewIssue>,
 }
-
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "OpeningReview")]
+struct OpeningReviewWire {
+    requires_revision: bool,
+    issues: Vec<OpeningReviewIssue>,
+}
+impl TryFrom<OpeningReviewWire> for OpeningReview {
+    type Error = String;
+    fn try_from(w: OpeningReviewWire) -> std::result::Result<Self, String> {
+        if w.requires_revision == w.issues.is_empty() {
+            return Err("opening review verdict contradicts issues".into());
+        }
+        let review = Self { issues: w.issues };
+        review.validate().map_err(|e| e.to_string())?;
+        Ok(review)
+    }
+}
+impl From<OpeningReview> for OpeningReviewWire {
+    fn from(r: OpeningReview) -> Self {
+        Self {
+            requires_revision: r.requires_revision(),
+            issues: r.issues,
+        }
+    }
+}
 impl OpeningReview {
+    pub fn requires_revision(&self) -> bool {
+        !self.issues.is_empty()
+    }
     pub fn validate(&self) -> Result<()> {
-        if self.requires_revision == self.issues.is_empty()
-            || self.issues.iter().any(|i| {
-                i.actor.trim().is_empty()
-                    || i.issue.trim().is_empty()
-                    || i.required_change.trim().is_empty()
-            })
-        {
-            return Err(invalid(
-                "opening review needs substantive issues exactly when revision is required",
-            ));
+        if self.issues.iter().any(|i| {
+            i.actor.trim().is_empty()
+                || i.issue.trim().is_empty()
+                || i.required_change.trim().is_empty()
+        }) {
+            return Err(invalid("opening review needs substantive issues"));
         }
         Ok(())
     }
@@ -276,17 +300,65 @@ pub struct Hook {
     pub created_turn: usize,
     pub reason: String,
 }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SelectedPayoff {
+    pub hook_id: String,
+    pub opening: Opening,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(try_from = "CreativeStateWire", into = "CreativeStateWire")]
 pub struct CreativeState {
     pub proposal_rejections: Vec<crate::domain::proposal_feedback::RejectionRecord>,
     pub events: Vec<ActualEvent>,
     pub hooks: Vec<Hook>,
-    #[serde(rename = "setup_attempted")]
     pub setup_attempted_event_ids: Vec<String>,
-    #[serde(rename = "selected_payoff")]
-    pub selected_payoff_hook_id: Option<String>,
-    pub payoff_opening: Option<Opening>,
+    pub selected_payoff: Option<SelectedPayoff>,
     pub opening_trace: Option<serde_json::Value>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CreativeStateWire {
+    proposal_rejections: Vec<crate::domain::proposal_feedback::RejectionRecord>,
+    events: Vec<ActualEvent>,
+    hooks: Vec<Hook>,
+    #[serde(rename = "setup_attempted")]
+    setup_attempted_event_ids: Vec<String>,
+    selected_payoff: Option<String>,
+    payoff_opening: Option<Opening>,
+    opening_trace: Option<serde_json::Value>,
+}
+impl TryFrom<CreativeStateWire> for CreativeState {
+    type Error = String;
+    fn try_from(w: CreativeStateWire) -> std::result::Result<Self, String> {
+        let selected_payoff = match (w.selected_payoff, w.payoff_opening) {
+            (None, None) => None,
+            (Some(hook_id), Some(opening)) => Some(SelectedPayoff { hook_id, opening }),
+            _ => return Err("selected payoff requires both hook id and opening".into()),
+        };
+        Ok(Self {
+            proposal_rejections: w.proposal_rejections,
+            events: w.events,
+            hooks: w.hooks,
+            setup_attempted_event_ids: w.setup_attempted_event_ids,
+            selected_payoff,
+            opening_trace: w.opening_trace,
+        })
+    }
+}
+impl From<CreativeState> for CreativeStateWire {
+    fn from(c: CreativeState) -> Self {
+        let (selected_payoff, payoff_opening) = c
+            .selected_payoff
+            .map_or((None, None), |p| (Some(p.hook_id), Some(p.opening)));
+        Self {
+            proposal_rejections: c.proposal_rejections,
+            events: c.events,
+            hooks: c.hooks,
+            setup_attempted_event_ids: c.setup_attempted_event_ids,
+            selected_payoff,
+            payoff_opening,
+            opening_trace: c.opening_trace,
+        }
+    }
 }
 impl CreativeState {
     #[allow(clippy::too_many_lines)]
@@ -472,8 +544,7 @@ impl CreativeState {
         Ok(())
     }
     fn clear_turn_selection(&mut self) {
-        self.selected_payoff_hook_id = None;
-        self.payoff_opening = None;
+        self.selected_payoff = None;
     }
     pub fn ready_hook(&self) -> Option<&Hook> {
         self.hooks
@@ -648,5 +719,40 @@ mod direction_event_tests {
         assert!(validate_direction_events(&Status::Active, &[&event]).is_err());
         event.status = EventStatus::Completed;
         assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn opening_review_checks_wire_verdict_before_deriving_it_from_issues() {
+        let accepted = json!({"requires_revision":false,"issues":[]});
+        let review: OpeningReview = serde_json::from_value(accepted.clone()).unwrap();
+        assert!(!review.requires_revision());
+        assert_eq!(serde_json::to_value(review).unwrap(), accepted);
+        assert!(
+            serde_json::from_value::<OpeningReview>(json!({"requires_revision":true,"issues":[]}))
+                .is_err()
+        );
+        let revised = json!({"requires_revision":true,"issues":[{"actor":"a","issue":"contradiction","required_change":"repair"}]});
+        let review: OpeningReview = serde_json::from_value(revised.clone()).unwrap();
+        assert!(review.requires_revision());
+        assert_eq!(serde_json::to_value(review).unwrap(), revised);
+    }
+
+    #[test]
+    fn payoff_wire_preserves_pair_and_rejects_partial_selection() {
+        let mut wire = serde_json::to_value(CreativeState::default()).unwrap();
+        wire["selected_payoff"] = json!("hook");
+        assert!(serde_json::from_value::<CreativeState>(wire.clone()).is_err());
+        wire["payoff_opening"] = json!({"beginning":"begin","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next"});
+        let state: CreativeState = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(state.selected_payoff.as_ref().unwrap().hook_id, "hook");
+        assert_eq!(serde_json::to_value(state).unwrap(), wire);
+        wire["selected_payoff"] = json!(null);
+        assert!(serde_json::from_value::<CreativeState>(wire).is_err());
     }
 }

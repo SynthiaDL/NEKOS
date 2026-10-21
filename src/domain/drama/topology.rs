@@ -64,22 +64,121 @@ pub struct ActivityStart {
     pub estimate: Option<Estimate>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "StructureWire", into = "StructureWire")]
+#[schemars(with = "StructureWire")]
 pub struct Structure {
-    pub kind: Kind,
+    pub interaction: StructureKind,
     pub participants: Vec<String>,
     pub initiators: Vec<String>,
     pub matter: String,
-    /// Required for dyads and groups; ignored for solo structures.
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StructureKind {
+    IndependentEnvironment,
+    Dyadic {
+        duration: ActivityDuration,
+        since: Option<ActivityStart>,
+    },
+    Group {
+        duration: ActivityDuration,
+        since: Option<ActivityStart>,
+    },
+    ObserverComment,
+    CoObserve,
+}
+/// Historical stored activity records can lack a recognized duration. New model
+/// structures must carry an estimate; `Structure::validate` rejects `Unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivityDuration {
+    Unknown,
+    Estimated(Duration),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Duration {
+    pub estimate: Estimate,
+    pub basis: DurationBasis,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "Structure")]
+struct StructureWire {
+    kind: Kind,
+    participants: Vec<String>,
+    initiators: Vec<String>,
+    matter: String,
+    /// Required for dyads and groups; null for other structure kinds.
     #[serde(default)]
-    pub shortest: Option<Span>,
+    shortest: Option<Span>,
     #[serde(default)]
-    pub longest: Option<Span>,
+    longest: Option<Span>,
     #[serde(default)]
-    pub duration_basis: Option<DurationBasis>,
+    duration_basis: Option<DurationBasis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
-    pub since: Option<ActivityStart>,
+    since: Option<ActivityStart>,
+}
+impl TryFrom<StructureWire> for Structure {
+    type Error = String;
+    fn try_from(w: StructureWire) -> std::result::Result<Self, Self::Error> {
+        let interaction = match w.kind {
+            Kind::Dyadic | Kind::Group => {
+                let duration = match (w.shortest, w.longest, w.duration_basis) {
+                    (None, None, None) => ActivityDuration::Unknown,
+                    (Some(shortest), Some(longest), Some(basis)) if shortest <= longest => ActivityDuration::Estimated(Duration { estimate: Estimate { shortest, longest }, basis }),
+                    _ => return Err("dyad/group requires a complete ordered duration or an entirely unknown historical duration".into()),
+                };
+                if w.kind == Kind::Dyadic {
+                    StructureKind::Dyadic {
+                        duration,
+                        since: w.since,
+                    }
+                } else {
+                    StructureKind::Group {
+                        duration,
+                        since: w.since,
+                    }
+                }
+            }
+            kind => {
+                if w.shortest.is_some()
+                    || w.longest.is_some()
+                    || w.duration_basis.is_some()
+                    || w.since.is_some()
+                {
+                    return Err(
+                        "only dyad/group may carry duration fields or an activity start".into(),
+                    );
+                }
+                match kind {
+                    Kind::IndependentEnvironment => StructureKind::IndependentEnvironment,
+                    Kind::ObserverComment => StructureKind::ObserverComment,
+                    Kind::CoObserve => StructureKind::CoObserve,
+                    _ => unreachable!(),
+                }
+            }
+        };
+        Ok(Self {
+            interaction,
+            participants: w.participants,
+            initiators: w.initiators,
+            matter: w.matter,
+        })
+    }
+}
+impl From<Structure> for StructureWire {
+    fn from(s: Structure) -> Self {
+        let since = s.since().cloned();
+        Self {
+            kind: s.kind(),
+            shortest: s.estimate().map(|e| e.shortest),
+            longest: s.estimate().map(|e| e.longest),
+            duration_basis: s.duration_basis(),
+            participants: s.participants,
+            initiators: s.initiators,
+            matter: s.matter,
+            since,
+        }
+    }
 }
 /// A larger occasion several people are part of, such as breakfast, a nap or a queue; not a
 /// conversation or a gesture. It bounds when someone may plausibly walk away from it.
@@ -119,10 +218,52 @@ pub struct Key {
     pub initiators: Vec<String>,
 }
 impl Structure {
-    /// The recognized plausible length.
+    pub fn since(&self) -> Option<&ActivityStart> {
+        match &self.interaction {
+            StructureKind::Dyadic { since, .. } | StructureKind::Group { since, .. } => {
+                since.as_ref()
+            }
+            _ => None,
+        }
+    }
+    fn since_mut(&mut self) -> Option<&mut Option<ActivityStart>> {
+        match &mut self.interaction {
+            StructureKind::Dyadic { since, .. } | StructureKind::Group { since, .. } => Some(since),
+            _ => None,
+        }
+    }
+    pub fn kind(&self) -> Kind {
+        match self.interaction {
+            StructureKind::IndependentEnvironment => Kind::IndependentEnvironment,
+            StructureKind::Dyadic { .. } => Kind::Dyadic,
+            StructureKind::Group { .. } => Kind::Group,
+            StructureKind::ObserverComment => Kind::ObserverComment,
+            StructureKind::CoObserve => Kind::CoObserve,
+        }
+    }
     pub fn estimate(&self) -> Option<Estimate> {
-        match (self.shortest, self.longest) {
-            (Some(shortest), Some(longest)) => Some(Estimate { shortest, longest }),
+        match self.interaction {
+            StructureKind::Dyadic {
+                duration: ActivityDuration::Estimated(duration),
+                ..
+            }
+            | StructureKind::Group {
+                duration: ActivityDuration::Estimated(duration),
+                ..
+            } => Some(duration.estimate),
+            _ => None,
+        }
+    }
+    pub fn duration_basis(&self) -> Option<DurationBasis> {
+        match self.interaction {
+            StructureKind::Dyadic {
+                duration: ActivityDuration::Estimated(duration),
+                ..
+            }
+            | StructureKind::Group {
+                duration: ActivityDuration::Estimated(duration),
+                ..
+            } => Some(duration.basis),
             _ => None,
         }
     }
@@ -132,7 +273,7 @@ impl Structure {
         let mut initiators = self.initiators.clone();
         initiators.sort();
         Key {
-            kind: self.kind,
+            kind: self.kind(),
             participants,
             initiators,
         }
@@ -141,7 +282,7 @@ impl Structure {
         let names: BTreeSet<_> = self.participants.iter().collect();
         let count = names.len();
         let initiators: BTreeSet<_> = self.initiators.iter().collect();
-        let valid_count = match self.kind {
+        let valid_count = match self.kind() {
             Kind::IndependentEnvironment | Kind::ObserverComment => count == 1,
             Kind::Dyadic | Kind::CoObserve => count == 2,
             Kind::Group => count >= 3,
@@ -153,9 +294,8 @@ impl Structure {
             || initiators.len() != self.initiators.len()
             || !initiators.is_subset(&names)
             || self.matter.trim().is_empty()
-            || (matches!(self.kind, Kind::Dyadic | Kind::Group)
-                && (self.duration_basis.is_none()
-                    || !matches!((self.shortest, self.longest), (Some(a), Some(b)) if a <= b)))
+            || (matches!(self.kind(), Kind::Dyadic | Kind::Group) && self.estimate().is_none())
+            || self.estimate().is_some_and(|e| e.shortest > e.longest)
         {
             return Err(invalid(
                 "invalid structure participants, initiators, interaction matter or dyad/group shortest/longest",
@@ -194,25 +334,151 @@ impl PendingRequest {
         Ok(())
     }
 }
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Action {
-    Omit,
-    Rewire,
-    /// Invite two bystanders of one scene to co-observe `matter`; never required.
-    Pair,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdjustmentAction {
+    Unchanged,
+    Omit {
+        actor: String,
+    },
+    Rewire {
+        actor: String,
+        counterpart: String,
+        target_initiators: Vec<String>,
+    },
+    Pair {
+        actor: String,
+        counterpart: String,
+        matter: String,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "AdjustmentWire", into = "AdjustmentWire")]
 pub struct Adjustment {
     pub structure: Key,
-    pub actor: Option<String>,
-    pub action: Option<Action>,
-    pub counterpart: Option<String>,
-    pub target_initiators: Vec<String>,
+    pub action: AdjustmentAction,
     pub reason: String,
-    /// The object a `Pair` co-observes.
+}
+impl Adjustment {
+    pub fn actor(&self) -> Option<&String> {
+        match &self.action {
+            AdjustmentAction::Unchanged => None,
+            AdjustmentAction::Omit { actor }
+            | AdjustmentAction::Rewire { actor, .. }
+            | AdjustmentAction::Pair { actor, .. } => Some(actor),
+        }
+    }
+    pub fn counterpart(&self) -> Option<&String> {
+        match &self.action {
+            AdjustmentAction::Rewire { counterpart, .. }
+            | AdjustmentAction::Pair { counterpart, .. } => Some(counterpart),
+            _ => None,
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ActionWire {
+    Omit,
+    Rewire,
+    Pair,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AdjustmentWire {
+    structure: Key,
+    actor: Option<String>,
+    action: Option<ActionWire>,
+    counterpart: Option<String>,
+    target_initiators: Vec<String>,
+    reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub matter: Option<String>,
+    matter: Option<String>,
+}
+impl TryFrom<AdjustmentWire> for Adjustment {
+    type Error = String;
+    fn try_from(w: AdjustmentWire) -> std::result::Result<Self, Self::Error> {
+        let action = match (w.action, w.actor, w.counterpart, w.matter) {
+            (None, None, None, None) if w.target_initiators.is_empty() => {
+                AdjustmentAction::Unchanged
+            }
+            (Some(ActionWire::Omit), Some(actor), None, None)
+                if !actor.is_empty() && w.target_initiators.is_empty() =>
+            {
+                AdjustmentAction::Omit { actor }
+            }
+            (Some(ActionWire::Rewire), Some(actor), Some(counterpart), None)
+                if !actor.is_empty()
+                    && !counterpart.is_empty()
+                    && actor != counterpart
+                    && !w.target_initiators.is_empty() =>
+            {
+                AdjustmentAction::Rewire {
+                    actor,
+                    counterpart,
+                    target_initiators: w.target_initiators,
+                }
+            }
+            (Some(ActionWire::Pair), Some(actor), Some(counterpart), Some(matter))
+                if !actor.is_empty()
+                    && !counterpart.is_empty()
+                    && actor != counterpart
+                    && !matter.trim().is_empty()
+                    && w.target_initiators.is_empty() =>
+            {
+                AdjustmentAction::Pair {
+                    actor,
+                    counterpart,
+                    matter,
+                }
+            }
+            _ => return Err("invalid topology adjustment action and payload".into()),
+        };
+        Ok(Self {
+            structure: w.structure,
+            action,
+            reason: w.reason,
+        })
+    }
+}
+impl From<Adjustment> for AdjustmentWire {
+    fn from(a: Adjustment) -> Self {
+        let (action, actor, counterpart, target_initiators, matter) = match a.action {
+            AdjustmentAction::Unchanged => (None, None, None, vec![], None),
+            AdjustmentAction::Omit { actor } => {
+                (Some(ActionWire::Omit), Some(actor), None, vec![], None)
+            }
+            AdjustmentAction::Rewire {
+                actor,
+                counterpart,
+                target_initiators,
+            } => (
+                Some(ActionWire::Rewire),
+                Some(actor),
+                Some(counterpart),
+                target_initiators,
+                None,
+            ),
+            AdjustmentAction::Pair {
+                actor,
+                counterpart,
+                matter,
+            } => (
+                Some(ActionWire::Pair),
+                Some(actor),
+                Some(counterpart),
+                vec![],
+                Some(matter),
+            ),
+        };
+        Self {
+            structure: a.structure,
+            reason: a.reason,
+            action,
+            actor,
+            counterpart,
+            target_initiators,
+            matter,
+        }
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct State {
@@ -285,7 +551,7 @@ impl State {
         let pair = |s: &Structure| {
             let mut participants = s.participants.clone();
             participants.sort();
-            (s.kind, participants)
+            (s.kind(), participants)
         };
         let carry = |carried: Option<ActivityStart>,
                      turn: usize,
@@ -310,8 +576,8 @@ impl State {
             let current = &mut rest[0];
             let previous = earlier.last().filter(|p| p.turn + 1 == current.turn);
             for structure in &mut current.structures {
-                if structure.since.is_some()
-                    || !matches!(structure.kind, Kind::Dyadic | Kind::Group)
+                if structure.since().is_some()
+                    || !matches!(structure.kind(), Kind::Dyadic | Kind::Group)
                 {
                     continue;
                 }
@@ -319,13 +585,16 @@ impl State {
                     .into_iter()
                     .flat_map(|p| &p.structures)
                     .find(|p| pair(p) == pair(structure))
-                    .and_then(|p| p.since.clone());
-                structure.since = Some(carry(
+                    .and_then(|p| p.since().cloned());
+                let since = carry(
                     carried,
                     current.turn,
                     structure.estimate(),
-                    structure.duration_basis == Some(DurationBasis::Stated),
-                ));
+                    structure.duration_basis() == Some(DurationBasis::Stated),
+                );
+                if let Some(slot) = structure.since_mut() {
+                    *slot = Some(since);
+                }
             }
             for scene in &mut current.scenes {
                 if scene.since.is_some() {
@@ -358,7 +627,7 @@ impl State {
             .last()
             .into_iter()
             .flat_map(|t| &t.structures)
-            .filter(|s| matches!(s.kind, Kind::Dyadic | Kind::Group))
+            .filter(|s| matches!(s.kind(), Kind::Dyadic | Kind::Group))
     }
     pub fn repeated(&self) -> BTreeMap<Key, Structure> {
         if self.turns.len() < 2 {
@@ -383,7 +652,7 @@ impl State {
         let pair = |s: &Structure| {
             let mut participants = s.participants.clone();
             participants.sort();
-            (s.kind, participants)
+            (s.kind(), participants)
         };
         let Some(last) = self.turns.last() else {
             return BTreeMap::new();
@@ -409,8 +678,10 @@ impl State {
     pub fn omitted(&self) -> BTreeSet<String> {
         self.adjustments
             .iter()
-            .filter(|a| a.action == Some(Action::Omit))
-            .filter_map(|a| a.actor.clone())
+            .filter_map(|a| match &a.action {
+                AdjustmentAction::Omit { actor } => Some(actor.clone()),
+                _ => None,
+            })
             .collect()
     }
 }

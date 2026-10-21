@@ -7,7 +7,6 @@ use nekos::{
         types::{AuditResult, VerificationResult},
     },
     inference::{LogicalContext, types::ModelContent},
-    prompt_config::BehaviorConfig,
     repository::Repository,
 };
 use std::sync::{Arc, Mutex};
@@ -77,13 +76,13 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
         .await
         .unwrap();
     let mut config = prompts();
-    let production = BehaviorConfig::load(std::path::Path::new("prompts.toml")).unwrap();
+    let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     assert!(production.writer.expression_styles.is_none());
-    config.corrector = production.corrector;
-    config.corrector.balance.policy = None;
+    config.review = production.review;
+    config.review.balance.policy = None;
     // Force the second draw to reject without relying on a random session ID.
     config
-        .corrector
+        .review
         .voice
         .monitoring
         .as_mut()
@@ -122,10 +121,10 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
         draft: writer.clone(),
         revision: writer,
         audits: config
-            .corrector
+            .review
             .audits
             .iter()
-            .map(|p| (p.name.clone(), audit_client.clone()))
+            .map(|p| (p.id.clone(), audit_client.clone()))
             .collect(),
         verification: audit_client.clone(),
         revision_continuity: audit_client,
@@ -133,7 +132,17 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
         voice: Some(voice_client),
         planning: std::collections::BTreeMap::new(),
     };
-    let runtime = nekos::orchestrator::Orchestrator::new(storage.clone(), clients, config).unwrap();
+    let runtime = nekos::orchestrator::Orchestrator::new(
+        storage.clone(),
+        clients,
+        config.workflow,
+        config.planner,
+        config.drama_designer,
+        config.writer,
+        config.revision_writer,
+        config.review,
+    )
+    .unwrap();
     for i in 0..3 {
         runtime
             .run_turn(&session.id, "摸摸头", Some(&format!("voice-{i}")))
@@ -201,10 +210,10 @@ async fn missing_voice_client_is_rejected_before_generating_a_candidate() {
         .await
         .unwrap();
     let mut config = prompts();
-    config.corrector = BehaviorConfig::load(std::path::Path::new("prompts.toml"))
+    config.review = crate::common::load_config(std::path::Path::new("runtime.toml"))
         .unwrap()
-        .corrector;
-    config.corrector.balance.policy = None;
+        .review;
+    config.review.balance.policy = None;
     let error = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Ok(draft(1, "香草：机能停止。"))]),
@@ -242,13 +251,14 @@ impl nekos::components::review::client::VoiceClient for VoiceCorrector {
                 .map(|(prefix, data)| (prefix.to_owned(), data.to_owned()))
                 .expect("voice request");
             let value: serde_json::Value = serde_json::from_str(&data).unwrap();
-            let detect = |text: &str| Detection {
-                technical: text.contains("机能"),
-                evidence: if text.contains("机能") {
-                    text.into()
+            let detect = |text: &str| {
+                if text.contains("机能") {
+                    Detection::Present {
+                        evidence: text.into(),
+                    }
                 } else {
-                    String::new()
-                },
+                    Detection::Absent
+                }
             };
             std::future::ready(Ok(super::support::output(Assessment {
                 history: value["history"]

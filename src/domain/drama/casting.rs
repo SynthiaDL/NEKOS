@@ -237,10 +237,7 @@ pub(super) fn sample_cast(
             facet: facets[index].clone(),
             realization: crate::domain::drama::realization::Realization {
                 scale: crate::domain::drama::realization::Scale::SingleBeat,
-                required: false,
-                relation: None,
-                counterpart: None,
-                player_dependent: false,
+                relationship: crate::domain::drama::realization::Relationship::Solo,
             },
         });
     }
@@ -398,8 +395,7 @@ impl DramaState {
             if let Some(scene) = scene {
                 // A player target outside her scene would also mean leaving it.
                 if s.realization
-                    .counterpart
-                    .as_ref()
+                    .counterpart()
                     .is_some_and(|c| !scene.participants.contains(c))
                 {
                     kept_in_scene.push(s.actor.clone());

@@ -4,10 +4,7 @@ use super::support::{
 };
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::domain::Error as DomainError;
-use nekos::{
-    domain::drama::ExitKind, inference::types::ModelOutput, prompt_config::BehaviorConfig,
-    repository::Repository,
-};
+use nekos::{domain::drama::ExitKind, inference::types::ModelOutput, repository::Repository};
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
 
@@ -186,14 +183,10 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
             turn: usize::try_from(t.turn.turn_sequence).unwrap(),
             scenes: vec![],
             structures: vec![nekos::domain::drama::topology::Structure {
-                kind: nekos::domain::drama::topology::Kind::IndependentEnvironment,
+                interaction: nekos::domain::drama::topology::StructureKind::IndependentEnvironment,
                 participants: vec!["巧克力".into()],
                 initiators: vec!["巧克力".into()],
                 matter: t.narrative.clone(),
-                shortest: None,
-                longest: None,
-                duration_basis: None,
-                since: None,
             }],
         })
         .collect();
@@ -346,7 +339,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         creative: creator.clone(),
     };
     let mut config = endpoint_prompts();
-    let production = BehaviorConfig::load(std::path::Path::new("prompts.toml"))
+    let production = crate::common::load_config(std::path::Path::new("runtime.toml"))
         .unwrap()
         .drama_designer
         .unwrap()

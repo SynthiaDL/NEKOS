@@ -22,7 +22,7 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 ## 版本与迁移
 
-世界与配置仅支持 v16；v15 及更早世界会明确拒绝，不推断补全也不重写为新版本。已知 v16 旧形状的加载规范化集中在 [world/migrate.rs](../src/domain/world/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
+世界仅支持 v16；v15 及更早世界会明确拒绝，不推断补全也不重写为新版本。已知 v16 旧形状的加载规范化集中在 [world/migrate.rs](../src/domain/world/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
 
 SQLite 布局迁移是另一个边界，见 [storage/migrations.rs](../src/storage/migrations.rs)。迁移在启动时执行并记录具名 marker，失败事务回滚；普通读写不检查旧布局，也不向旧业务表镜像写入。
 
@@ -34,10 +34,16 @@ SQLite 布局迁移是另一个边界，见 [storage/migrations.rs](../src/stora
 
 验证入口：[document_migration](../tests/document_migration.rs)、[history_migration](../tests/history_migration.rs)、[runtime commit](../tests/runtime/commit.rs)、[runtime history](../tests/runtime/history.rs)。
 
-当前 v16 世界加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `domain/world/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup 的归档 JSON 形状保持不变，加载后使用明确的提案内容类型。
+当前 v16 世界加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `domain/world/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup/Payoff 的归档 JSON 形状保持不变，加载后提案变体同时持有对应内容及所有者，不能独立设置相互冲突的 kind 与内容。
 
 ## 内部命名与准备结果
 
 准备结果通过 `load_prepared_result` 读取，通过 `insert_prepared_result_if_absent` 写入；写入返回数据库中的胜出结果，保留并发插入的首个胜者及请求内容冲突检查。后端会话与前缀缓存记录定义在 `contracts::backend`，数据库仍保存相同记录。
 
-内部 Rust 名称保留世界 v16 的存档字段：`Direction.core` 序列化为 `episode`，`cast_history` 为 `history`，`appearances_through_turn` 为 `appearances_through`，topology 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`selected_payoff_hook_id` / `setup_attempted_event_ids` 保留 `selected_payoff` / `setup_attempted`。诊断的 `GenerationStage.backend` 保留序列化字段和 SQL 列 `provider`，不需要数据库或世界迁移。
+内部 Rust 名称保留世界 v16 的存档字段：`Direction.core` 序列化为 `episode`，`cast_history` 为 `history`，`appearances_through_turn` 为 `appearances_through`，topology 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`CreativeState.selected_payoff` 在内存中以一个 `SelectedPayoff` 同时保存 hook ID 与 opening，文件仍编码为 `selected_payoff` / `payoff_opening`；两者只出现一项时拒绝解码。`setup_attempted_event_ids` 保留 `setup_attempted`。诊断的 `GenerationStage.backend` 保留序列化字段和 SQL 列 `provider`，不需要数据库或世界迁移。
+
+生成尝试在内存中使用 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }}`，SQL 与 JSON 继续使用原 `status` / `error` 列或字段。未知状态、失败却没有错误、非失败却附带错误均在边界拒绝，完成或幂等重复提交会明确清空 SQL error。Session 的分支来源使用 `Option<ForkOrigin { session_id, head }>`；head 自身可为空以支持从首回合前分支，不能在没有父 session 时携带父回合。原 SQL 与 JSON 字段仍由存储边界映射。
+
+文档查找内部通过 `Invisible | Visible(Option<Row>)` 区分无权限边界与可见查询结果；对外仍分别返回 `TurnNotFound` 或文档有无。无记录、tombstone 与 JSON null 的继承含义保持独立。
+
+历史 v16 拓扑记录可以缺少整组时长字段，领域状态明确表示为 `ActivityDuration::Unknown`，重存保留未知而不补造估计；当前互动识别的接受校验拒绝这种状态。旧拓扑降级为 omit 后可能遗留单个 initiator，存档规范化只按明确的动作和载荷形状清除该不适用字段；当前调整解码拒绝带有额外动作参数的 omit，不读取诊断 reason 决定业务意义。

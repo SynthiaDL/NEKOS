@@ -281,16 +281,21 @@ fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
                 turn: 1,
                 scenes: vec![],
                 structures: vec![nekos::domain::drama::topology::Structure {
-                    kind: nekos::domain::drama::topology::Kind::Dyadic,
+                    interaction: nekos::domain::drama::topology::StructureKind::Dyadic {
+                        duration: nekos::domain::drama::topology::ActivityDuration::Estimated(
+                            nekos::domain::drama::topology::Duration {
+                                estimate: nekos::domain::drama::topology::Estimate {
+                                    shortest: nekos::domain::drama::topology::Span::FewMinutes,
+                                    longest: nekos::domain::drama::topology::Span::QuarterHour,
+                                },
+                                basis: nekos::domain::drama::topology::DurationBasis::CommonSense,
+                            },
+                        ),
+                        since: None,
+                    },
                     participants: vec!["a".into(), "b".into()],
                     initiators: vec!["a".into()],
                     matter: "line one\\nline two".into(),
-                    shortest: Some(nekos::domain::drama::topology::Span::FewMinutes),
-                    longest: Some(nekos::domain::drama::topology::Span::QuarterHour),
-                    duration_basis: Some(
-                        nekos::domain::drama::topology::DurationBasis::CommonSense,
-                    ),
-                    since: None,
                 }],
             }],
             &committed,

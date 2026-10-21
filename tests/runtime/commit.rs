@@ -42,7 +42,10 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
     assert_eq!(*creations.lock().unwrap(), 0);
     let attempts = storage.attempts(&session.id).await.unwrap();
     assert_eq!(
-        attempts.iter().filter(|a| a.status == "completed").count(),
+        attempts
+            .iter()
+            .filter(|a| a.status.as_str() == "completed")
+            .count(),
         2
     );
     let stages = storage.stages(&attempts[0].id).await.unwrap();
@@ -192,11 +195,15 @@ async fn concurrent_retries_share_result_and_close_both_attempts() {
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
     let attempts = storage.attempts(&session.id).await.unwrap();
     assert_eq!(attempts.len(), 2);
-    assert!(attempts.iter().all(|attempt| attempt.status != "running"));
+    assert!(
+        attempts
+            .iter()
+            .all(|attempt| attempt.status.as_str() != "running")
+    );
     assert_eq!(
         attempts
             .iter()
-            .filter(|attempt| attempt.status == "duplicate")
+            .filter(|attempt| attempt.status.as_str() == "duplicate")
             .count(),
         1
     );

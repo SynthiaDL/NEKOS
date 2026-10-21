@@ -93,7 +93,8 @@ impl Config {
                     c.weight > 0
                         && c.actor == s.actor
                         && c.facet_id == s.facet.id
-                        && s.realization.counterpart.as_deref() == Some(c.counterpart.as_str())
+                        && s.realization.counterpart().map(String::as_str)
+                            == Some(c.counterpart.as_str())
                         && verdicts.contains(&c.id)
                 })
                 .collect();
@@ -110,7 +111,7 @@ impl Config {
                 trace.push(DrawTrace {
                     actor: s.actor.clone(),
                     facet_id: s.facet.id.clone(),
-                    counterpart: s.realization.counterpart.clone(),
+                    counterpart: s.realization.counterpart().cloned(),
                     candidates: pool.iter().map(|c| c.id.clone()).collect(),
                     weights: Some(pool.iter().map(|c| c.weight).collect()),
                     roll: Some(roll),
@@ -125,7 +126,7 @@ impl Config {
                 trace.push(DrawTrace {
                     actor: s.actor.clone(),
                     facet_id: s.facet.id.clone(),
-                    counterpart: s.realization.counterpart.clone(),
+                    counterpart: s.realization.counterpart().cloned(),
                     candidates: vec![],
                     weights: None,
                     roll: None,

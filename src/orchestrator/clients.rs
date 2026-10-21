@@ -1,4 +1,5 @@
 //! Explicit per-function clients. Similar defaults never imply a runtime fallback.
+use crate::components::review::AuditId;
 use crate::{
     components::{
         planning::PlanningTask,
@@ -11,7 +12,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct Clients<W, C> {
     pub draft: Arc<W>,
     pub revision: Arc<W>,
-    pub audits: BTreeMap<String, Arc<C>>,
+    pub audits: BTreeMap<AuditId, Arc<C>>,
     pub verification: Arc<C>,
     pub revision_continuity: Arc<C>,
     pub balance: Option<Arc<dyn crate::components::review::client::BalanceClient>>,

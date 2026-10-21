@@ -9,7 +9,7 @@
 - participants 只包含该事项的实际参与者，可包含玩家。单方面请求的明确接收对象可以计入，但不得据此声称其已答应或回应。同桌、同时在场、睡眠、被提及或顺口评论不足以加入群体。
 - 旁人的评论、吐槽不把原双人关系扩大成 group，按 observer_comment 单独记录；两名旁观者就同一对象彼此接话时记一条 co_observe，不拆成两条 observer_comment；各自朝主线说话、彼此没有接话时仍分别记 observer_comment；评论若发展为独立的直接互动，则另记该事项。多个双人事项共享人物，也不因此合成群体。真正的共同事项不再机械拆成所有两人组合。
 - 例如：红豆给嘉祥递茶、椰子向嘉祥请求摸头、草莓旁观评论，分别记录红豆×嘉祥的 dyadic、椰子×嘉祥的 dyadic、草莓的 observer_comment；不能仅因四人都开口而记录四人 group。
-- shortest、longest 仅 dyadic 与 group 填写，单人结构为 null：这项互动作为一件事，按常识最短与最长的合理时长，各取 few_minutes（几分钟）、quarter_hour（十几分钟）、half_hour（半小时左右）、hour（一小时左右）、hours（数小时）之一，shortest 不晚于 longest。时长不确定的事给宽区间，例如靠着人打瞌睡可以几分钟也可以几十分钟，取 few_minutes 到 hour；一来一回的交谈通常 few_minutes 到 quarter_hour。duration_basis=stated 表示正文明说了整件事的时长或结束条件（“玩一局”“再睡两小时”）；某个步骤的时长（“等水烧开的这几分钟”）不算，按常识为 common_sense。只描述这类事情一般持续多久，不评价是否好看、是否应该继续。程序只采用一段互动首次出现时的估计，之后只有明说的时长会更新它。
+- shortest、longest、duration_basis 仅 dyadic 与 group 填写；independent_environment、observer_comment、co_observe 的这三个字段均为 null：这项互动作为一件事，按常识最短与最长的合理时长，各取 few_minutes（几分钟）、quarter_hour（十几分钟）、half_hour（半小时左右）、hour（一小时左右）、hours（数小时）之一，shortest 不晚于 longest。时长不确定的事给宽区间，例如靠着人打瞌睡可以几分钟也可以几十分钟，取 few_minutes 到 hour；一来一回的交谈通常 few_minutes 到 quarter_hour。duration_basis=stated 表示正文明说了整件事的时长或结束条件（“玩一局”“再睡两小时”）；某个步骤的时长（“等水烧开的这几分钟”）不算，按常识为 common_sense。只描述这类事情一般持续多久，不评价是否好看、是否应该继续。程序只采用一段互动首次出现时的估计，之后只有明说的时长会更新它。
 
 每个结构输出非空 initiators，列该事项的实际发起者，其余 participants 为回应者。保留环境刺激、移除其他参与者的言行：本次行为仍有独立触发的是发起，失去具体触发或指向的是回应。判断实际因果，不按发言顺序、强弱或人物可能自行做什么判断；拒绝、反驳也可以只是回应。单人结构的 initiators 就是本人。各自因环境行动且没有直接互动时分别记录 independent_environment；不要合成双人互动。多人可以共同发起；真正反向发起的新事项分别记录，不把普通往返都标为全员发起。
 

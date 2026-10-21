@@ -3,12 +3,15 @@ mod backends;
 mod client;
 mod credential;
 mod load;
-use crate::components::planning::PlanningTask;
+use crate::components::{planning::PlanningTask, review::AuditId};
 pub use backends::{
     AntigravityConfig, ClaudeCodeConfig, CodexAppServerConfig, DeepSeekConfig, GeminiConfig,
     LlmBackendsConfig, OpenAiConfig, OpenRouterConfig,
 };
-pub use client::{BackendKind, ClientChecked, ClientConfig, ClientReady, ClientSettings};
+pub use client::{
+    BackendKind, BackendSettings, CliSettings, CliThinking, ClientChecked, ClientConfig,
+    ClientReady, ClientSettings, HttpSettings,
+};
 pub use credential::{ApiCredential, MissingCredential};
 pub use load::RuntimeConfigFile;
 use std::{collections::BTreeMap, path::PathBuf};
@@ -23,20 +26,46 @@ pub struct LoggingConfig {
 #[derive(Clone)]
 pub struct StartupData {
     pub database: PathBuf,
-    pub prompt_config_path: PathBuf,
-    pub prompts: crate::prompt_config::BehaviorConfig,
+    pub workflow: crate::orchestrator::config::WorkflowConfig,
+    pub planner: Option<crate::components::planning::config::PlanningConfig>,
+    pub drama_designer:
+        Option<crate::domain::drama::DramaConfig<crate::domain::drama::ConfigChecked>>,
+    pub writer: crate::components::review::config::WritingConfig,
+    pub revision_writer: crate::components::review::config::WritingConfig,
+    pub review: crate::components::review::config::ReviewConfig,
     pub character_canon: String,
     pub player_character: String,
     pub logging: LoggingConfig,
     pub llm_backends: LlmBackendsConfig,
     pub draft: ClientConfig,
     pub revision: ClientConfig,
-    pub audits: BTreeMap<String, ClientConfig>,
+    pub audits: BTreeMap<AuditId, ClientConfig>,
     pub verification: ClientConfig,
     pub revision_continuity: ClientConfig,
     pub balance: ClientConfig,
     pub voice: ClientConfig,
     pub planning: BTreeMap<PlanningTask, ClientConfig>,
+}
+
+impl StartupData {
+    pub fn planning_active(&self, task: PlanningTask) -> bool {
+        crate::components::planning::config::planning_active(
+            self.planner.as_ref(),
+            self.drama_designer.as_ref(),
+            task,
+        )
+    }
+    fn validate_components(&self) -> Result<()> {
+        self.workflow.validate()?;
+        self.review.validate()?;
+        for writer in [&self.writer, &self.revision_writer] {
+            writer.validate()?;
+            if let (Some(styles), Some(planner)) = (&writer.expression_styles, &self.planner) {
+                styles.validate_actors(&planner.characters)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 use crate::contracts::state::Unchecked;
@@ -54,7 +83,7 @@ pub struct StartupReady {
 pub struct ClientBindings<State> {
     pub draft: ClientConfig<State>,
     pub revision: ClientConfig<State>,
-    pub audits: BTreeMap<String, ClientConfig<State>>,
+    pub audits: BTreeMap<AuditId, ClientConfig<State>>,
     pub verification: ClientConfig<State>,
     pub revision_continuity: ClientConfig<State>,
     pub balance: Option<ClientConfig<State>>,
@@ -80,7 +109,8 @@ impl StartupConfig<Unchecked> {
         }
     }
     pub fn check(self) -> Result<StartupConfig<StartupChecked>> {
-        let p = &self.data.prompts;
+        self.data.validate_components()?;
+        let p = &self.data;
         for &task in PlanningTask::VARIANTS {
             if p.planning_active(task) && !self.data.planning.contains_key(&task) {
                 return Err(Error::InvalidConfiguration(format!(
@@ -89,18 +119,18 @@ impl StartupConfig<Unchecked> {
                 )));
             }
         }
-        for a in &p.corrector.audits {
-            if !self.data.audits.contains_key(&a.name) {
+        for a in &p.review.audits {
+            if !self.data.audits.contains_key(&a.id) {
                 return Err(Error::InvalidConfiguration(format!(
                     "missing client for audits.{}",
-                    a.name
+                    a.id
                 )));
             }
         }
-        for name in self.data.audits.keys() {
-            if !p.corrector.audits.iter().any(|a| &a.name == name) {
+        for id in self.data.audits.keys() {
+            if !p.review.audits.iter().any(|a| &a.id == id) {
                 return Err(Error::InvalidConfiguration(format!(
-                    "unknown audit client audits.{name}"
+                    "unknown audit client audits.{id}"
                 )));
             }
         }
@@ -122,7 +152,7 @@ impl StartupConfig<Unchecked> {
                 .data
                 .audits
                 .iter()
-                .map(|(n, c)| Ok((n.clone(), check(format!("audits.{n}"), c)?)))
+                .map(|(id, c)| Ok((id.clone(), check(format!("audits.{id}"), c)?)))
                 .collect::<Result<_>>()?,
             draft: check("draft".into(), &self.data.draft)?,
             revision: check("revision".into(), &self.data.revision)?,
@@ -132,14 +162,14 @@ impl StartupConfig<Unchecked> {
                 &self.data.revision_continuity,
             )?,
             balance: p
-                .corrector
+                .review
                 .balance
                 .policy
                 .is_some()
                 .then(|| check("balance".into(), &self.data.balance))
                 .transpose()?,
             voice: p
-                .corrector
+                .review
                 .voice
                 .monitoring
                 .is_some()
@@ -172,10 +202,11 @@ impl StartupConfig<StartupChecked> {
             audits: c
                 .audits
                 .into_iter()
-                .map(|(n, c)| {
+                .map(|(id, c)| {
                     Ok((
-                        n.clone(),
-                        c.prepare().map_err(|e| e.at_field(format!("audits.{n}")))?,
+                        id.clone(),
+                        c.prepare()
+                            .map_err(|e| e.at_field(format!("audits.{id}")))?,
                     ))
                 })
                 .collect::<Result<_>>()?,
@@ -217,4 +248,4 @@ impl StartupConfig<StartupReady> {
 mod error;
 pub use error::{Error, Result};
 
-pub mod catalogs;
+pub mod files;

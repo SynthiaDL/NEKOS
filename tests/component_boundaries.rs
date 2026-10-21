@@ -46,8 +46,7 @@ impl Backend for ProbeBackend {
         _context: &'a LogicalContext,
         _handle: Option<&'a str>,
         _events: &'a dyn SessionEvents,
-        _cache: Option<&'a str>,
-        _messages: &'a [ModelContent],
+        _delivery: &'a nekos::inference::Delivery,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async {
             Ok(BackendResponse {
@@ -202,6 +201,13 @@ async fn documents_follow_pinned_history_and_forks_including_sparse_updates_and_
         .unwrap();
     let two = store.boundary(&session.id).await.unwrap();
     let fork = store.fork_before(&session.id, "two").await.unwrap();
+    assert_eq!(
+        fork.fork_origin,
+        Some(nekos::contracts::persistence::ForkOrigin {
+            session_id: session.id.clone(),
+            head: Some("one".into())
+        })
+    );
     let fork_boundary = store.boundary(&fork.id).await.unwrap();
     assert_eq!(
         read_mood(&store, &initial).await.as_deref(),
@@ -254,6 +260,13 @@ async fn documents_follow_pinned_history_and_forks_including_sparse_updates_and_
     );
     assert_eq!(read_mood(&store, &three).await.as_deref(), Some("angry"));
     let empty_fork = store.fork_before(&session.id, "one").await.unwrap();
+    assert_eq!(
+        empty_fork.fork_origin,
+        Some(nekos::contracts::persistence::ForkOrigin {
+            session_id: session.id.clone(),
+            head: None
+        })
+    );
     assert_eq!(
         read_mood(&store, &store.boundary(&empty_fork.id).await.unwrap())
             .await

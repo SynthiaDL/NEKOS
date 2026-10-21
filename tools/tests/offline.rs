@@ -1,8 +1,6 @@
 //! Exercise export and decoding paths with missing provider binaries: these tests cannot call a model.
-use nekos::{
-    components::planning::designer::{DesignerPhase, designer_request, validate_designer_output},
-    domain::world::WorldState,
-};
+use nekos::domain::world::WorldState;
+use nekos_tools::designer::{DesignerPhase, designer_request, validate_designer_output};
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -12,7 +10,7 @@ use std::{
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
 }
-fn opening_input() -> nekos::components::planning::designer::DesignerInput {
+fn opening_input() -> nekos_tools::designer::DesignerInput {
     serde_json::from_str(include_str!(
         "../../tests/fixtures/drama-opening-input.json"
     ))
@@ -31,20 +29,25 @@ fn command(binary: &str) -> Command {
     ));
     let source = include_str!("../../runtime.toml")
         .replace(
-            "prompt_config = \"prompts.toml\"",
+            "planning_config = \"planning.toml\"",
             &format!(
-                "prompt_config = {}",
-                serde_json::to_string(root().join("prompts.toml").to_str().unwrap()).unwrap()
+                "planning_config = {}",
+                serde_json::to_string(root().join("planning.toml").to_str().unwrap()).unwrap()
             ),
         )
-        .replace("bin = \"agy\"", "bin = \"/nonexistent/nekos-offline-agy\"")
         .replace(
-            "bin = \"codex\"",
-            "bin = \"/nonexistent/nekos-offline-codex\"",
+            "writing_config = \"writing.toml\"",
+            &format!(
+                "writing_config = {}",
+                serde_json::to_string(root().join("writing.toml").to_str().unwrap()).unwrap()
+            ),
         )
         .replace(
-            "bin = \"claude\"",
-            "bin = \"/nonexistent/nekos-offline-claude\"",
+            "review_config = \"review.toml\"",
+            &format!(
+                "review_config = {}",
+                serde_json::to_string(root().join("review.toml").to_str().unwrap()).unwrap()
+            ),
         );
     std::fs::write(&path, source).unwrap();
     command.env("NEKOS_CONFIG", path);
@@ -60,7 +63,7 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     std::fs::write(&input, serde_json::to_vec(&opening_input()).unwrap()).unwrap();
     let result = command(env!("CARGO_BIN_EXE_drama_probe"))
         .arg("--config")
-        .arg(root().join("prompts.toml"))
+        .arg(root().join("planning.toml"))
         .args(["--phase", "opening", "--input"])
         .arg(&input)
         .arg("--output")
@@ -106,8 +109,11 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
 fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     let mut config = nekos::domain::drama::events::CreativePlanningConfig::default();
     config.opening.candidate_count = 1;
-    let request =
-        designer_request(DesignerPhase::Opening, &config, "嘉祥", &opening_input()).unwrap();
+    let request = designer_request(
+        &config,
+        &opening_input().check(DesignerPhase::Opening).unwrap(),
+    )
+    .unwrap();
     let mut candidate = json!({"beginning":"巧克力邀请香草一起挖沙。","new_details":[],"actors":["巧克力","香草"],"selection_actors":["巧克力"],"unresolved":"香草是否一起挖沙"});
     assert_eq!(
         validate_designer_output(
@@ -157,7 +163,7 @@ fn persona_export_is_a_persona_contract() {
     .unwrap();
     let result = command(env!("CARGO_BIN_EXE_persona_probe"))
         .arg("--config")
-        .arg(root().join("prompts.toml"))
+        .arg(root().join("planning.toml"))
         .arg("--fixture")
         .arg(input)
         .arg("--output-dir")
@@ -219,8 +225,10 @@ fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
             id: "fork".into(),
             player_character: "嘉祥".into(),
             scene_id: None,
-            parent_session_id: Some("root".into()),
-            parent_session_last_turn_id: Some("turn-1".into()),
+            fork_origin: Some(nekos::contracts::persistence::ForkOrigin {
+                session_id: "root".into(),
+                head: Some("turn-1".into()),
+            }),
             last_turn_id: Some("turn-1".into()),
             context_revision: 1,
         },
@@ -285,4 +293,52 @@ fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
     assert!(raw.contains("巧克力：欢迎回来。"));
     assert!(!raw.contains("old-signature-secret"));
     assert!(!dir.path().join("probe.sqlite3").exists());
+}
+
+#[test]
+fn backend_comparison_requires_its_own_review_config_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = command(env!("CARGO_BIN_EXE_corrector_backend_probe"))
+        .env_remove("NEKOS_REVIEW_CONFIG")
+        .arg(dir.path())
+        .args(["deepseek", "model", "none", "missing-config", "1"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("NEKOS_REVIEW_CONFIG must name"), "{error}");
+    assert!(!dir.path().join("runs").exists());
+}
+
+#[test]
+fn opening_count_does_not_change_setup_or_payoff_requests() {
+    let mut config = nekos::config::RuntimeConfigFile::load(&root().join("runtime.toml"))
+        .unwrap()
+        .into_data()
+        .drama_designer
+        .unwrap()
+        .into_data()
+        .event_designer;
+    config.opening.candidate_count = 1;
+    for (phase, count) in [
+        (DesignerPhase::Opening, 1),
+        (DesignerPhase::Setups, 5),
+        (DesignerPhase::Payoff, 5),
+    ] {
+        let mut wire = serde_json::to_value(opening_input()).unwrap();
+        match phase {
+            DesignerPhase::Opening => {}
+            DesignerPhase::Setups => {
+                wire["task"] = json!([]);
+                wire["committed_turns"] = json!([]);
+            }
+            DesignerPhase::Payoff => {
+                wire["task"] = json!({"id":"hook","event_id":"event","proposal":{"detail":"detail","existing_evidence":null,"future_direction":"future","earliest_time":null,"required_conditions":[],"invalidating_conditions":[]},"status":"ready","evidence":[],"ready_since":1,"created_turn":1,"reason":"ready"});
+            }
+        }
+        let input: nekos_tools::designer::DesignerInput = serde_json::from_value(wire).unwrap();
+        let request = designer_request(&config, &input.check(phase).unwrap()).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
+        assert_eq!(payload["candidate_count"], count);
+    }
 }

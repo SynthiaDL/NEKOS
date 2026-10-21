@@ -43,10 +43,10 @@ impl Backend for Fake {
         c: &'a LogicalContext,
         h: Option<&'a str>,
         events: &'a dyn SessionEvents,
-        _cache: Option<&'a str>,
-        messages: &'a [ModelContent],
+        delivery: &'a nekos::inference::Delivery,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
+            let messages = delivery.inline_messages()?;
             let handle = h.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
             events.initialized(&handle).await?;
             self.calls.calls.lock().unwrap().push((
@@ -455,14 +455,17 @@ impl Backend for CacheBackend {
         c: &'a LogicalContext,
         _h: Option<&'a str>,
         _e: &'a dyn SessionEvents,
-        cache: Option<&'a str>,
-        messages: &'a [ModelContent],
+        delivery: &'a nekos::inference::Delivery,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
-            let mut delivered = cache
-                .map(|k| self.prefixes.lock().unwrap()[k].clone())
-                .unwrap_or_default();
-            delivered.extend_from_slice(messages);
+            let delivered = match delivery {
+                nekos::inference::Delivery::Inline { messages } => messages.clone(),
+                nekos::inference::Delivery::Cached { name, tail } => {
+                    let mut messages = self.prefixes.lock().unwrap()[name].clone();
+                    messages.extend_from_slice(tail);
+                    messages
+                }
+            };
             assert_eq!(
                 serde_json::to_value(&delivered)?,
                 serde_json::to_value(c.messages())?
