@@ -50,11 +50,11 @@ pub(crate) struct DrawCharacterizations {
     origin: std::sync::Arc<()>,
 }
 pub(crate) struct DrawVerdicts<State = crate::contracts::state::Unchecked> {
-    pub(super) value: CharacterizationsResult,
-    pub(super) state: State,
+    value: CharacterizationsResult,
+    state: State,
 }
 pub(crate) struct DrawChecked {
-    pub(super) origin: std::sync::Arc<()>,
+    origin: std::sync::Arc<()>,
 }
 impl DrawVerdicts {
     fn check(self, task: &DrawCharacterizations) -> Result<DrawVerdicts<DrawChecked>> {
@@ -76,6 +76,21 @@ impl DrawVerdicts {
                 origin: task.origin.clone(),
             },
         })
+    }
+}
+impl DrawVerdicts<DrawChecked> {
+    /// Consume the verdicts only at the draw boundary that checked their candidate IDs.
+    pub(super) fn into_values_for(
+        self,
+        boundary: &std::sync::Arc<()>,
+    ) -> Result<CharacterizationsResult> {
+        if !std::sync::Arc::ptr_eq(&self.state.origin, boundary) {
+            return Err(ComponentError::InvalidModelOutput(
+                "world planning: characterizations belong to a different planning boundary".into(),
+            )
+            .into());
+        }
+        Ok(self.value)
     }
 }
 impl CharacterizationTemplate {
@@ -139,5 +154,25 @@ impl DrawCharacterizations {
             .check(self)
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CharacterizationsResult, DrawChecked, DrawVerdicts};
+    use std::sync::Arc;
+
+    #[test]
+    fn checked_verdicts_are_consumed_only_by_their_draw_boundary() {
+        let origin = Arc::new(());
+        let checked = |origin| DrawVerdicts {
+            value: CharacterizationsResult {
+                characterizations: vec!["drawn-candidate".into()],
+            },
+            state: DrawChecked { origin },
+        };
+        let verdicts = checked(origin.clone()).into_values_for(&origin).unwrap();
+        assert_eq!(verdicts.characterizations, ["drawn-candidate"]);
+        assert!(checked(origin).into_values_for(&Arc::new(())).is_err());
     }
 }

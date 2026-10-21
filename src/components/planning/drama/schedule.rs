@@ -56,7 +56,7 @@ impl DramaState {
         seed: &str,
         current_time: &str,
     ) -> BTreeMap<String, DeparturePermission> {
-        let time = &config.config.intervention.activity_time;
+        let time = &config.intervention().activity_time;
         let held = |reason: String| DeparturePermission {
             turn_away: false,
             leave_scene: false,
@@ -155,7 +155,7 @@ impl DramaState {
         at: &str,
         approacher: &str,
     ) -> BTreeMap<String, u64> {
-        let time = &config.config.intervention.activity_time;
+        let time = &config.intervention().activity_time;
         let approach =
             |since: Option<&crate::components::planning::drama::topology::ActivityStart>| {
                 let (_, now) = self.activity_minutes(since, at);
@@ -214,8 +214,7 @@ impl DramaState {
             .filter(|k| k.participants.iter().any(|p| p == player))
             .flat_map(|k| k.participants.iter().filter(|p| *p != player).cloned())
             .collect();
-        let slots_available =
-            self.holders().len() < config.config.intervention.max_direction_actors;
+        let slots_available = self.holders().len() < config.intervention().max_direction_actors;
         let mut reserved = BTreeSet::new();
         let mut selections = Vec::new();
         let mut eligibility = assessment.eligibility.clone();
@@ -349,7 +348,7 @@ impl DramaState {
         }
         self.schedule_pair(config, player, seed, &required, &with_player, &reserved);
         if !selections.is_empty() {
-            trace.characterizations = Some(config.config.characterizations.assign(
+            trace.characterizations = Some(config.characterizations().assign(
                 &mut selections,
                 &assessment.characterizations,
                 seed,
@@ -385,7 +384,7 @@ impl DramaState {
         with_player: &BTreeSet<String>,
         reserved: &BTreeSet<String>,
     ) {
-        let permille = config.config.intervention.co_observe_permille;
+        let permille = config.intervention().co_observe_permille;
         let Some(last) = self.topology.turns.last() else {
             return;
         };

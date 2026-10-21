@@ -121,34 +121,31 @@ impl RuntimeConfigFile {
         let resolve_client = |field: &str, client: ClientFile| {
             client.resolve().map_err(|error| error.at_field(field))
         };
-        let config = StartupConfig {
-            state: crate::contracts::state::Unchecked,
-            workflow: self.workflow,
-            writer: writing.writer(writing_base).map_err(writing_error)?,
-            revision_writer: writing.revision(writing_base).map_err(writing_error)?,
-            review: review.resolve(review_base).map_err(review_error)?,
+        let config = StartupConfig::new(
+            base.join(self.database),
+            self.workflow,
             planner,
             drama_designer,
-            database: base.join(self.database),
-            character_canon: self.character_canon,
-            player_character: self.player_character,
-            logging: LoggingConfig { filter },
+            writing.writer(writing_base).map_err(writing_error)?,
+            writing.revision(writing_base).map_err(writing_error)?,
+            review.resolve(review_base).map_err(review_error)?,
+            self.character_canon,
+            self.player_character,
+            LoggingConfig { filter },
             llm_backends,
-            draft: resolve_client("draft", self.draft)?,
-            revision: resolve_client("revision", self.revision)?,
-            audits: self
-                .audits
+            resolve_client("draft", self.draft)?,
+            resolve_client("revision", self.revision)?,
+            self.audits
                 .into_iter()
                 .map(|(id, client)| {
                     Ok((id.clone(), resolve_client(&format!("audits.{id}"), client)?))
                 })
                 .collect::<Result<_>>()?,
-            verification: resolve_client("verification", self.verification)?,
-            revision_continuity: resolve_client("revision_continuity", self.revision_continuity)?,
-            balance: resolve_client("balance", self.balance)?,
-            voice: resolve_client("voice", self.voice)?,
-            planning: self
-                .planning
+            resolve_client("verification", self.verification)?,
+            resolve_client("revision_continuity", self.revision_continuity)?,
+            resolve_client("balance", self.balance)?,
+            resolve_client("voice", self.voice)?,
+            self.planning
                 .into_iter()
                 .map(|(task, client)| {
                     Ok((
@@ -157,7 +154,7 @@ impl RuntimeConfigFile {
                     ))
                 })
                 .collect::<Result<_>>()?,
-        };
+        );
         config.check()
     }
 }

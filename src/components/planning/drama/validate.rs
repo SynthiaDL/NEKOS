@@ -3,94 +3,15 @@ use super::{
     Result, advance::DramaAdvanceContext, invalid,
 };
 
-/// Assessment acceptance is a one-way transition; only checked values can advance drama.
-pub struct Assessment<'a, State = crate::contracts::state::Unchecked> {
-    pub(crate) assessment: &'a InterventionAssessment,
-    pub(crate) state: State,
-}
-pub struct AssessmentChecked<'a> {
-    pub(crate) context: DramaAdvanceContext<'a>,
-    pub(crate) snapshot: DramaState,
-    pub(crate) checks: AdvanceChecks,
-}
-pub(crate) struct AdvanceChecks {
-    pub(crate) protected_actors: BTreeSet<String>,
-    pub(crate) required_actors: BTreeSet<String>,
-    pub(crate) reviews: Vec<super::lifecycle::DirectionReview<super::lifecycle::ReviewChecked>>,
-}
-impl<'a> Assessment<'a> {
-    pub fn new(assessment: &'a InterventionAssessment) -> Self {
-        Self {
-            assessment,
-            state: crate::contracts::state::Unchecked,
-        }
-    }
-    pub fn check(
-        self,
-        state: &DramaState,
-        ctx: DramaAdvanceContext<'a>,
-    ) -> Result<Assessment<'a, AssessmentChecked<'a>>> {
-        let mut snapshot = state.clone();
-        snapshot.expire_single_beat(ctx.turn);
-        let state = &snapshot;
-        let a = self.assessment;
-        let protected_actors = validate_persona(ctx.config, &a.eligibility, ctx.player, ctx.turn)?;
-        let required_actors =
-            validate_required_actors(&a.required_actors, ctx.config.characters(), ctx.player)?;
-        if let Some(metrics) = &a.metrics {
-            metrics.validate(ctx.config, ctx.player, ctx.window_turns)?;
-        }
-        if a.reviews.len() != state.directions().count()
-            || state.directions().any(|d| {
-                a.reviews
-                    .iter()
-                    .filter(|r| r.episode_id == d.core.id)
-                    .count()
-                    != 1
-            })
-        {
-            return Err(invalid(
-                "reviews must cover every effective direction exactly once",
-            ));
-        }
-        if a.block_new_reason
-            .as_ref()
-            .is_some_and(|r| r.trim().is_empty())
-        {
-            return Err(invalid("empty block reason"));
-        }
-        let reviews = state
-            .directions()
-            .map(|d| {
-                let review = a
-                    .reviews
-                    .iter()
-                    .find(|r| r.episode_id == d.core.id)
-                    .expect("checked review coverage");
-                super::DirectionReview::new(review.clone()).check(&d.core, ctx.turn)
-            })
-            .collect::<Result<_>>()?;
-        Ok(Assessment {
-            assessment: a,
-            state: AssessmentChecked {
-                context: ctx,
-                snapshot,
-                checks: AdvanceChecks {
-                    protected_actors,
-                    required_actors,
-                    reviews,
-                },
-            },
-        })
-    }
-}
+pub use crate::components::planning::planner::{Assessment, AssessmentChecked};
+
 /// Aggregate conditions depend on the complete batch and are checked once at advancement.
 pub(super) fn check_boundary(
     state: &DramaState,
     a: &InterventionAssessment,
     ctx: &DramaAdvanceContext<'_>,
 ) -> Result<()> {
-    let v = &ctx.config.config.intervention;
+    let v = ctx.config.intervention();
     if !ctx.minutes.is_finite()
         || ctx.minutes < 0.0
         || !state.pressure.is_finite()
@@ -149,7 +70,7 @@ impl DramaState {
         player: &str,
     ) -> Result<()> {
         self.validate_appearances(config, batches, committed, player)?;
-        let d = &config.config.intervention.diversity;
+        let d = &config.intervention().diversity;
         self.appearances.extend_from_slice(batches);
         if let Some(b) = batches.last() {
             self.appearances_through_turn = b.turn;

@@ -170,22 +170,18 @@ impl DramaState {
             ..self
                 .cast_history
                 .len()
-                .saturating_sub(config.config.actor_history_window),
+                .saturating_sub(*config.actor_history_window()),
         );
         for s in selections {
             let history = self.facet_history.entry(s.actor.clone()).or_default();
             history.push(s.facet.id.clone());
-            history.drain(
-                ..history
-                    .len()
-                    .saturating_sub(config.config.facet_history_window),
-            );
+            history.drain(..history.len().saturating_sub(*config.facet_history_window()));
         }
         let topology_allocation = direction.topology_allocation;
         self.assign(direction, eligibility, turn);
         if !topology_allocation {
             self.pressure = 0.0;
-            self.cooldown_remaining = config.config.intervention.cooldown_turns;
+            self.cooldown_remaining = config.intervention().cooldown_turns;
         }
     }
 

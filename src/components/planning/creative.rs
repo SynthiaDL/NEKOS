@@ -157,6 +157,10 @@ impl OpeningSelection {
     }
 }
 impl<'a> CreativePlanning<'a> {
+    pub(super) fn into_state(self) -> DramaState {
+        self.state
+    }
+
     pub(crate) fn new(
         planner: &WorldPlanningSession,
         config: &'a DramaConfig<ConfigChecked>,
@@ -476,7 +480,7 @@ impl<'a> CreativePlanning<'a> {
                 OpeningOutcome::Empty(OpeningKind::Payoff) => {}
             }
         }
-        planner.apply_creative_state(self.state);
+        planner.apply_creative_state(self);
     }
 }
 impl OpeningPlan {

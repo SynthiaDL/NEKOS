@@ -1,0 +1,55 @@
+use super::time;
+use crate::components::writing::TurnDraft;
+
+/// Completed business content, checked before workflow chooses to commit it.
+#[derive(Debug, Clone)]
+pub struct PreparedTurn {
+    world_snapshot: Option<crate::components::planning::PlanningCommit>,
+    end_time: String,
+    result: TurnDraft,
+}
+impl PreparedTurn {
+    pub fn new(
+        context: &crate::components::context::CommittedContext,
+        result: TurnDraft,
+        plan: Option<crate::components::planning::PlannedWorld>,
+    ) -> crate::components::error::Result<Self> {
+        use crate::components::error::Error;
+        let world_snapshot = plan.map(crate::components::planning::PlannedWorld::into_commit);
+        let narrative_start = world_snapshot
+            .as_ref()
+            .and_then(crate::components::planning::PlanningCommit::settled_time)
+            .unwrap_or(&context.current_time);
+        if time::timestamp(narrative_start)? < time::timestamp(&context.current_time)? {
+            return Err(Error::InvalidModelOutput(
+                "narrative start precedes committed time; nothing committed".into(),
+            ));
+        }
+        let end_time = time::advance_time(narrative_start, result.elapsed_minutes)?;
+        if let Some(at) = world_snapshot
+            .as_ref()
+            .and_then(crate::components::planning::PlanningCommit::settled_time)
+            && time::timestamp(at)? > time::timestamp(&end_time)?
+        {
+            return Err(Error::InvalidModelOutput(
+                "audited turn time precedes world timeline; nothing committed".into(),
+            ));
+        }
+        Ok(Self {
+            world_snapshot,
+            end_time,
+            result,
+        })
+    }
+
+    /// The persistence adapter consumes already-checked component content.
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Option<crate::components::planning::PlanningCommit>,
+        String,
+        TurnDraft,
+    ) {
+        (self.world_snapshot, self.end_time, self.result)
+    }
+}

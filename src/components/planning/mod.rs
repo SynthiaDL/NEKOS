@@ -6,10 +6,11 @@ mod planner;
 pub(crate) mod prepared;
 pub(crate) mod recognition;
 mod tasks;
-pub use output::{PlanReview, PlannedWorld, ReviewView, WritingView};
+pub use output::{ReviewView, WritingView};
 pub use planner::{
-    Background, BackgroundChecked, Recognition, RecognitionChecked, RecognitionPending,
-    UpdatePending, UpdateReady, WorldPlanningSession, WorldUpdate,
+    Background, BackgroundChecked, PlanReview, PlannedWorld, PlanningCommit, Recognition,
+    RecognitionChecked, RecognitionPending, UpdatePending, UpdateReady, WorldPlanningSession,
+    WorldUpdate,
 };
 pub use tasks::{
     CharacterizationsResult, EventsResult, InteractionResult, MetricsResult, PersonaResult,
@@ -27,5 +28,3 @@ pub mod world;
 
 pub use drama::{ConfigChecked, DramaConfig};
 pub use proposals::RejectionRecord;
-
-pub use output::PlanningCommit;

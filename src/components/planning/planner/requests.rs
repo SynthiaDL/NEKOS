@@ -169,10 +169,10 @@ struct CouplingInput<'a> {
 }
 impl WorldPlanningSession {
     pub(super) fn metric_window(&self, limit: usize) -> Vec<CommittedTurn<'_>> {
-        self.context
+        self.context()
             .transcript
             .iter()
-            .skip(self.context.transcript.len().saturating_sub(limit))
+            .skip(self.context().transcript.len().saturating_sub(limit))
             .map(CommittedTurn::from)
             .collect()
     }
@@ -186,14 +186,14 @@ impl WorldPlanningSession {
         CommonInput {
             protocol: "background-v16",
             phase,
-            committed_time: &self.context.current_time,
-            scene: &self.context.scene_context,
-            session_canon: &self.context.character_canon,
-            player_character: &self.context.session.player_character,
-            characters: &self.characters,
-            current_input: include_input.then_some(self.input.as_str()),
+            committed_time: &self.context().current_time,
+            scene: &self.context().scene_context,
+            session_canon: &self.context().character_canon,
+            player_character: &self.context().session.player_character,
+            characters: self.characters(),
+            current_input: include_input.then_some(self.input()),
             committed_turns: self
-                .context
+                .context()
                 .transcript
                 .iter()
                 .filter(|t| turns.contains(&t.turn.turn_sequence))
@@ -221,7 +221,7 @@ impl WorldPlanningSession {
         &self,
         instructions: &crate::components::planning::config::PlanningInstructions,
     ) -> Result<StructuredRequest> {
-        let state = self.state.drama.as_ref().filter(|_| self.config.is_some());
+        let state = self.state().drama.as_ref().filter(|_| self.drama_enabled());
         let drama = BackgroundDrama {
             state: BackgroundState {
                 protected_actors: state.map(|s| &s.protected_actors),
@@ -244,8 +244,8 @@ impl WorldPlanningSession {
             .collect();
         let input = BackgroundInput {
             common: self.common("update", drama, &turns, true),
-            previously_settled_at: &self.state.through_time,
-            background: &self.state.background,
+            previously_settled_at: &self.state().through_time,
+            background: &self.state().background,
             contract: "Independent components run concurrently: background authors offscreen changes/jump endpoint, never a foreground ledger. Drama recognizes committed narrative and local creative lifecycle. No checkpoints, intermediate jump simulation or activity draws. Committed facts constrain invention but are not its only source.",
         };
         Self::request_for::<_, crate::components::planning::background::BackgroundUpdate>(
@@ -257,9 +257,10 @@ impl WorldPlanningSession {
         )
     }
     pub fn coupling_request(&self) -> Result<Option<StructuredRequest>> {
-        let Some(config) = &self.config else {
+        if !self.drama_enabled() {
             return Ok(None);
-        };
+        }
+        let config = self.drama_config()?;
         let gate = &config.intervention().activity_coupling;
         if !gate.enabled {
             return Ok(None);
@@ -269,11 +270,10 @@ impl WorldPlanningSession {
                 PlanningTask::Coupling,
                 &gate.instructions,
                 &CouplingInput {
-                    scene: &self.context.scene_context,
-                    player_character: &self.context.session.player_character,
-                    current_input: &self.input,
-                    committed_turns: self
-                        .metric_window(self.planning.input_windows[&PlanningTask::Coupling]),
+                    scene: &self.context().scene_context,
+                    player_character: &self.context().session.player_character,
+                    current_input: self.input(),
+                    committed_turns: self.metric_window(self.input_window(PlanningTask::Coupling)),
                 },
             )?;
         request.options.thinking_enabled = Some(true);
@@ -292,7 +292,7 @@ impl WorldPlanningSession {
         );
         let input = RecognitionInput {
             common: self.common(task.label(), drama, &turns, include_input),
-            foreground: &self.state.background.foreground,
+            foreground: &self.state().background.foreground,
         };
         Ok(PlanningRequest {
             task,
@@ -306,7 +306,7 @@ impl WorldPlanningSession {
         candidates: &[&Candidate],
     ) -> Result<PlanningRequest> {
         let state = self
-            .state
+            .state()
             .drama
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?;
@@ -317,7 +317,7 @@ impl WorldPlanningSession {
         self.recognition_request::<_, super::super::tasks::CharacterizationsResult>(
             PlanningTask::Characterizations,
             CharacterizationInput {
-                enabled: self.config.is_some(),
+                enabled: self.drama_enabled(),
                 metric_window: self
                     .recent_turns(PlanningTask::Characterizations)
                     .into_iter()
@@ -351,7 +351,7 @@ impl WorldPlanningSession {
             .into_iter()
             .collect();
         let appearances: Vec<_> = self
-            .context
+            .context()
             .transcript
             .iter()
             .filter(|t| t.turn.turn_sequence > state.appearances_through_turn as u64)
@@ -381,7 +381,7 @@ impl WorldPlanningSession {
         rules: &str,
     ) -> Result<PlanningRequest> {
         let topology: Vec<_> = self
-            .context
+            .context()
             .transcript
             .iter()
             .filter(|t| t.turn.turn_sequence > state.topology.recognized_through_turn as u64)
@@ -392,7 +392,7 @@ impl WorldPlanningSession {
             .into_iter()
             .collect();
         turns.extend(&topology);
-        if let Some(last) = self.context.transcript.last() {
+        if let Some(last) = self.context().transcript.last() {
             turns.insert(last.turn.turn_sequence);
         }
         self.recognition_request::<_, InteractionResult>(
@@ -433,9 +433,9 @@ impl WorldPlanningSession {
         state: &crate::components::planning::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
-        let event_start = match &self.state.observed_through_turn_id {
+        let event_start = match &self.state().observed_through_turn_id {
             Some(id) => {
-                self.context
+                self.context()
                     .transcript
                     .iter()
                     .position(|t| &t.turn.id == id)
@@ -444,7 +444,7 @@ impl WorldPlanningSession {
             }
             None => 0,
         };
-        let event_turns: Vec<_> = self.context.transcript[event_start..]
+        let event_turns: Vec<_> = self.context().transcript[event_start..]
             .iter()
             .map(|t| t.turn.turn_sequence)
             .collect();
@@ -498,11 +498,11 @@ impl WorldPlanningSession {
         &self,
         instructions: &crate::components::planning::config::PlanningInstructions,
     ) -> Result<Vec<PlanningRequest>> {
-        if self.config.is_none() {
+        if !self.drama_enabled() {
             return Ok(Vec::new());
         }
         let state = self
-            .state
+            .state()
             .drama
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?;
@@ -517,7 +517,7 @@ impl WorldPlanningSession {
             self.event_request(state, rules(PlanningTask::Events)?)?,
         ];
         if self
-            .context
+            .context()
             .transcript
             .len()
             .min(self.drama_config()?.intervention().window)

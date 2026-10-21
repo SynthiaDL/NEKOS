@@ -82,7 +82,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 ## 已验证状态的传递
 
-内部接受边界采用泛型 typestate：拥有契约的模块通过消费式方法把未检查状态转换为已检查或可应用状态。数据和状态字段保持私有；已检查状态只提供只读访问，不实现 `Deserialize` 或可变解引用。外部 wire/配置/存档 DTO 保持原形状，反序列化只能得到未检查输入。需要编辑时显式取得未检查输入或消费为 `Unchecked`，修改后重新进入检查边界；旧证明不会随输入传递。
+内部接受边界采用泛型 typestate：拥有契约的模块通过消费式方法把未检查状态转换为已检查或可应用状态。数据和状态字段在拥有检查与接受操作的模块内保持私有；启动配置、Drama 配置和完成回合分别放在私有子模块，使 loader、领域实现和时间工具等 sibling 模块不能通过结构体字面量或修改字段伪造状态。已检查状态只提供只读访问，不实现 `Deserialize` 或可变解引用。外部 wire/配置/存档 DTO 保持原形状，反序列化只能得到未检查输入。需要编辑时显式取得未检查输入或消费为 `Unchecked`，修改后重新进入检查边界；旧证明不会随输入传递。
 
 | 边界 | 状态转换与保留内容 |
 | --- | --- |
@@ -100,6 +100,8 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 独立请求和模型结果仍保留各自契约：`StructuredRequest` 负责检查前的调用构造，`Invocation<OptionsChecked>::request()` 才公开已检查请求的只读引用；`ReviewResult<T, FeedbackChecked>` 通过只读 `value()` 和消费式 `into_parts()` 提供结果与已解析反馈。它们不提供未检查状态的通用解引用。Drama 使用私有共享配置载荷；`SchemaValue`、`Rejections`、`DrawVerdicts`、`Assessment`、`Background` 继续保留所属 schema、目录、规划边界或快照。`Recognition`、`WorldUpdate` 和 `DirectionReview` 的不同状态持有不同数据，消费仍通过聚合、`apply` 或 `advance`，不增加绕过身份检查的通用拆解接口。
 
 状态标签表达检查种类，不能独自证明运行时上下文相同。规划证明还绑定不可变快照及具体背景的身份；接受世界、安装创作状态或角色化结果会更换边界身份，过期结果不能应用到新状态。审校证明绑定不可变 `ProposalCatalog` 的身份；合并时只比较身份，不重新检查引用。独立 Drama assessment 则持有所检查的快照与借用上下文，推进时不能替换它们。方向 review 使用 `DirectionReview<ReviewPending> → DirectionReview<ReviewChecked>` 保留已计算证据，应用只在所属 aggregate 内执行。
+
+`Assessment` 的证明与规划识别、聚合接受操作集中在私有 `planner::assembly` 所有者内；准备路径直接复用单项识别保存的证据，独立 assessment 调用仍通过 `new → check` 进入接受边界。两条路径都固定快照和推进上下文，领域推进只消费已检查对象。`DrawVerdicts` 的结果与边界身份在识别模块内私有保存，消费时在该模块检查规划边界，不能从 sibling 取出证明并替换结果。`PlannedWorld` 与反馈、审阅和提交操作也由聚合所有者持有，只有合法的规划完成操作能创建它；规划 session 的构造、状态更新与完成操作同置该所有者，请求渲染模块通过只读接口取数，不能先伪造 session 再完成。创作状态安装消费创作模块拥有的不透明对象，不接受裸 `DramaState`。不提供接受裸快照的包装工厂。`PreparedTurn` 的构造和正文时间校验位于私有 `turns::prepared` 模块。
 
 边界检查按契约区分：单项合法性、聚合完整性、存储并发边界以及 provider 协议不是同一项检查。准备缓存中的 JSON 从外部边界重新进入检查；同一次调用得到的检查状态在内部保留。CLI provider 规范化 schema 和业务原始 schema 可能不同，两者仍各自检查。typestate 不用于删除这些独立约束，也不持久化进存档。隔离工具的输入 DTO 和检查状态由 `tools` 持有，候选接受仍复用生产领域校验。
 

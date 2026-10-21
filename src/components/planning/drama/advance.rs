@@ -15,18 +15,20 @@ pub struct DramaAdvanceContext<'a> {
 impl super::validate::Assessment<'_, super::validate::AssessmentChecked<'_>> {
     /// Consume the checked snapshot; no caller can substitute a different state or context.
     pub fn advance(self) -> Result<DramaState> {
-        let super::validate::Assessment { assessment, state } = self;
-        let super::validate::AssessmentChecked {
-            context: ctx,
-            mut snapshot,
-            checks,
-        } = state;
+        let (assessment, ctx, mut snapshot, protected_actors, required_actors, reviews) =
+            self.into_advance_parts();
         crate::components::turns::time::timestamp(ctx.at)?;
         if ctx.turn == 0 {
             return Err(invalid("turn numbers start at one"));
         }
         super::validate::check_boundary(&snapshot, assessment, &ctx)?;
-        snapshot.advance_inner(&ctx, assessment, checks)?;
+        snapshot.advance_inner(
+            &ctx,
+            assessment,
+            protected_actors,
+            &required_actors,
+            reviews,
+        )?;
         Ok(snapshot)
     }
 }
@@ -35,7 +37,9 @@ impl DramaState {
         &mut self,
         ctx: &DramaAdvanceContext<'_>,
         a: &super::InterventionAssessment,
-        checks: super::validate::AdvanceChecks,
+        mut protected_actors: BTreeSet<String>,
+        required_actors: &BTreeSet<String>,
+        reviews: Vec<super::DirectionReview<super::ReviewChecked>>,
     ) -> Result<()> {
         let DramaAdvanceContext {
             config,
@@ -47,12 +51,7 @@ impl DramaState {
             window_turns,
             ..
         } = *ctx;
-        let super::validate::AdvanceChecks {
-            mut protected_actors,
-            required_actors,
-            reviews,
-        } = checks;
-        let v = &config.config.intervention;
+        let v = config.intervention();
         self.apply_reviews(reviews, turn);
         self.window_turns = window_turns.to_vec();
         self.metrics.clone_from(&a.metrics);
@@ -77,8 +76,8 @@ impl DramaState {
             }
         }
         self.protected_actors.clone_from(&protected_actors);
-        let increment = config.config.turn_pressure
-            + minutes.min(config.config.minute_cap) / config.config.minutes_per_pressure
+        let increment = *config.turn_pressure()
+            + minutes.min(*config.minute_cap()) / *config.minutes_per_pressure()
             + if persona_repeating {
                 v.persona_pressure
             } else {
@@ -88,7 +87,7 @@ impl DramaState {
         self.replaced.clear();
         let leave = self.draw_departure_permissions(config, a, &protected_actors, player, seed, at);
         trace.draw_departure_permissions = leave.clone();
-        self.schedule_topology(ctx, a, &required_actors, &leave, &mut trace)?;
+        self.schedule_topology(ctx, a, required_actors, &leave, &mut trace)?;
         trace
             .topology_adjustments
             .clone_from(&self.topology.adjustments);

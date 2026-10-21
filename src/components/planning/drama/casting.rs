@@ -15,7 +15,7 @@ impl DramaState {
     ) -> BTreeMap<String, Vec<Facet>> {
         let mut pool = eligible_pool(config, eligibility, player);
         if self.strongly_coupled() {
-            let allowed = &config.config.intervention.activity_coupling.verbal_facets;
+            let allowed = &config.intervention().activity_coupling.verbal_facets;
             for facets in pool.values_mut() {
                 facets.retain(|f| allowed.contains(&f.id));
                 for facet in facets.iter_mut() {
@@ -46,7 +46,7 @@ impl DramaState {
         config: &DramaConfig<ConfigChecked>,
         eligibility: &[Eligibility],
     ) -> BTreeMap<String, BTreeMap<String, u64>> {
-        let d = &config.config.intervention.diversity;
+        let d = &config.intervention().diversity;
         eligibility
             .iter()
             .map(|e| {
@@ -61,7 +61,7 @@ impl DramaState {
                             .into_iter()
                             .flatten()
                             .rev()
-                            .take(config.config.facet_history_window)
+                            .take(*config.facet_history_window())
                             .filter(|id| **id == f.id)
                             .count();
                         let misses = self
@@ -107,7 +107,7 @@ impl DramaState {
         for s in selections {
             let e = eligibility.iter().find(|e| e.actor == s.actor).unwrap();
             let h = self.missed_facets.entry(s.actor.clone()).or_default();
-            for f in config.config.facets.iter().filter(|f| {
+            for f in config.facets().iter().filter(|f| {
                 f.characters.contains(&s.actor)
                     && !e.exclusions.iter().any(|x| x.facet_id == f.id)
                     && !crate::components::planning::drama::realization::legal_profiles(
@@ -178,7 +178,7 @@ pub(super) fn sample_cast(
     let (size, size_roll) = pick(
         seed,
         "cast_size",
-        &config.config.cast_size_weights.map(u64::from),
+        &config.cast_size_weights().map(u64::from),
     );
     let size = (size + 1).min(pool.len());
     let mut selections = Vec::new();
@@ -192,7 +192,7 @@ pub(super) fn sample_cast(
                     history
                         .iter()
                         .rev()
-                        .take(config.config.actor_history_window)
+                        .take(*config.actor_history_window())
                         .filter(|h| h.contains(actor))
                         .count(),
                 ) * if repeating_actors.contains(actor) {
@@ -218,7 +218,7 @@ pub(super) fn sample_cast(
                         .into_iter()
                         .flatten()
                         .rev()
-                        .take(config.config.facet_history_window)
+                        .take(*config.facet_history_window())
                         .filter(|id| **id == f.id)
                         .count(),
                 )
@@ -286,7 +286,7 @@ impl DramaState {
             return Err(invalid("pressure overflow"));
         }
         trace.increment = increment;
-        let probability = (self.pressure / config.config.probability_divisor).min(1.0);
+        let probability = (self.pressure / *config.probability_divisor()).min(1.0);
         let mut rng = StdRng::from_seed(Sha256::digest(format!("{seed}\ntrigger")).into());
         let roll: f64 = rng.random();
         trace.probability = probability;
@@ -333,7 +333,7 @@ impl DramaState {
                     trace.skip = Some("no cast actor has a legal counterpart in her scene".into());
                     return Ok(());
                 }
-                trace.characterizations = Some(config.config.characterizations.assign(
+                trace.characterizations = Some(config.characterizations().assign(
                     &mut episode.selections,
                     &a.characterizations,
                     seed,
