@@ -10,7 +10,7 @@ pub use backends::{
 };
 pub use client::{
     BackendKind, BackendSettings, CliSettings, CliThinking, ClientChecked, ClientConfig,
-    ClientReady, ClientSettings, HttpSettings,
+    ClientReady, ClientValidatedState, HttpSettings,
 };
 pub use credential::{ApiCredential, MissingCredential};
 pub use load::RuntimeConfigFile;
@@ -23,35 +23,65 @@ pub struct LoggingConfig {
     pub filter: tracing_subscriber::EnvFilter,
 }
 
-#[derive(Clone)]
-pub struct StartupData {
-    pub database: PathBuf,
-    pub workflow: crate::orchestrator::config::WorkflowConfig,
-    pub planner: Option<crate::components::planning::config::PlanningConfig>,
-    pub drama_designer: Option<
+use crate::contracts::state::Unchecked;
+/// Startup settings become readable only after complete validation.
+///
+/// ```compile_fail
+/// use nekos::{config::StartupConfig, contracts::state::Unchecked};
+/// fn read_unchecked(config: &StartupConfig<Unchecked>) {
+///     let _ = config.workflow();
+/// }
+/// ```
+///
+/// Owned settings and client bindings can be split only after preparation.
+///
+/// ```compile_fail
+/// use nekos::config::StartupConfig;
+/// fn split_before_preparation(config: StartupConfig) {
+///     let _ = config.into_parts();
+/// }
+/// ```
+#[derive(accessory::Accessors)]
+#[access(get, bounds(State: StartupValidatedState))]
+pub struct StartupConfig<State = StartupChecked> {
+    database: PathBuf,
+    workflow: crate::orchestrator::config::WorkflowConfig,
+    planner: Option<crate::components::planning::config::PlanningConfig>,
+    drama_designer: Option<
         crate::components::planning::drama::DramaConfig<
             crate::components::planning::drama::ConfigChecked,
         >,
     >,
-    pub writer: crate::components::writing::config::WritingConfig,
-    pub revision_writer: crate::components::writing::config::WritingConfig,
-    pub review: crate::components::review::config::ReviewConfig,
-    pub character_canon: String,
-    pub player_character: String,
-    pub logging: LoggingConfig,
-    pub llm_backends: LlmBackendsConfig,
-    pub draft: ClientConfig,
-    pub revision: ClientConfig,
-    pub audits: BTreeMap<AuditId, ClientConfig>,
-    pub verification: ClientConfig,
-    pub revision_continuity: ClientConfig,
-    pub balance: ClientConfig,
-    pub voice: ClientConfig,
-    pub planning: BTreeMap<PlanningTask, ClientConfig>,
+    writer: crate::components::writing::config::WritingConfig,
+    revision_writer: crate::components::writing::config::WritingConfig,
+    review: crate::components::review::config::ReviewConfig,
+    character_canon: String,
+    player_character: String,
+    logging: LoggingConfig,
+    llm_backends: LlmBackendsConfig,
+    draft: ClientConfig,
+    revision: ClientConfig,
+    audits: BTreeMap<AuditId, ClientConfig>,
+    verification: ClientConfig,
+    revision_continuity: ClientConfig,
+    balance: ClientConfig,
+    voice: ClientConfig,
+    planning: BTreeMap<PlanningTask, ClientConfig>,
+    #[access(skip)]
+    state: State,
 }
+mod startup_state {
+    pub trait Sealed {}
+}
+/// Startup states whose component and client configuration has been checked.
+pub trait StartupValidatedState: startup_state::Sealed {}
+impl startup_state::Sealed for StartupChecked {}
+impl startup_state::Sealed for StartupReady {}
+impl StartupValidatedState for StartupChecked {}
+impl StartupValidatedState for StartupReady {}
 
-impl StartupData {
-    pub fn planning_active(&self, task: PlanningTask) -> bool {
+impl StartupConfig<Unchecked> {
+    fn planning_active(&self, task: PlanningTask) -> bool {
         crate::components::planning::config::planning_active(
             self.planner.as_ref(),
             self.drama_designer.as_ref(),
@@ -75,12 +105,6 @@ impl StartupData {
     }
 }
 
-use crate::contracts::state::Unchecked;
-/// Only checked startup configurations cross the loading boundary.
-pub struct StartupConfig<State = StartupChecked> {
-    data: StartupData,
-    state: State,
-}
 pub struct StartupChecked {
     clients: ClientBindings<ClientChecked>,
 }
@@ -97,29 +121,61 @@ pub struct ClientBindings<State> {
     pub voice: Option<ClientConfig<State>>,
     pub planning: BTreeMap<PlanningTask, ClientConfig<State>>,
 }
-impl<State> std::ops::Deref for StartupConfig<State> {
-    type Target = StartupData;
-    fn deref(&self) -> &StartupData {
-        &self.data
-    }
-}
-impl<State> StartupConfig<State> {
-    pub fn into_data(self) -> StartupData {
-        self.data
-    }
-}
 impl StartupConfig<Unchecked> {
-    pub fn new(data: StartupData) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        database: PathBuf,
+        workflow: crate::orchestrator::config::WorkflowConfig,
+        planner: Option<crate::components::planning::config::PlanningConfig>,
+        drama_designer: Option<
+            crate::components::planning::drama::DramaConfig<
+                crate::components::planning::drama::ConfigChecked,
+            >,
+        >,
+        writer: crate::components::writing::config::WritingConfig,
+        revision_writer: crate::components::writing::config::WritingConfig,
+        review: crate::components::review::config::ReviewConfig,
+        character_canon: String,
+        player_character: String,
+        logging: LoggingConfig,
+        llm_backends: LlmBackendsConfig,
+        draft: ClientConfig,
+        revision: ClientConfig,
+        audits: BTreeMap<AuditId, ClientConfig>,
+        verification: ClientConfig,
+        revision_continuity: ClientConfig,
+        balance: ClientConfig,
+        voice: ClientConfig,
+        planning: BTreeMap<PlanningTask, ClientConfig>,
+    ) -> Self {
         Self {
-            data,
+            database,
+            workflow,
+            planner,
+            drama_designer,
+            writer,
+            revision_writer,
+            review,
+            character_canon,
+            player_character,
+            logging,
+            llm_backends,
+            draft,
+            revision,
+            audits,
+            verification,
+            revision_continuity,
+            balance,
+            voice,
+            planning,
             state: Unchecked,
         }
     }
     pub fn check(self) -> Result<StartupConfig<StartupChecked>> {
-        self.data.validate_components()?;
-        let p = &self.data;
+        self.validate_components()?;
+        let p = &self;
         for &task in PlanningTask::VARIANTS {
-            if p.planning_active(task) && !self.data.planning.contains_key(&task) {
+            if p.planning_active(task) && !self.planning.contains_key(&task) {
                 return Err(Error::InvalidConfiguration(format!(
                     "missing explicit client for planning.{}",
                     task.configuration_key()
@@ -127,21 +183,21 @@ impl StartupConfig<Unchecked> {
             }
         }
         for a in &p.review.audits {
-            if !self.data.audits.contains_key(&a.id) {
+            if !self.audits.contains_key(&a.id) {
                 return Err(Error::InvalidConfiguration(format!(
                     "missing client for audits.{}",
                     a.id
                 )));
             }
         }
-        for id in self.data.audits.keys() {
+        for id in self.audits.keys() {
             if !p.review.audits.iter().any(|a| &a.id == id) {
                 return Err(Error::InvalidConfiguration(format!(
                     "unknown audit client audits.{id}"
                 )));
             }
         }
-        let backends = std::sync::Arc::new(self.data.llm_backends.clone());
+        let backends = std::sync::Arc::new(self.llm_backends.clone());
         let check = |field: String, c: &ClientConfig| {
             c.clone()
                 .check_with(backends.clone())
@@ -149,42 +205,56 @@ impl StartupConfig<Unchecked> {
         };
         let clients = ClientBindings {
             planning: self
-                .data
                 .planning
                 .iter()
                 .filter(|(t, _)| p.planning_active(**t))
                 .map(|(t, c)| Ok((*t, check(format!("planning.{}", t.configuration_key()), c)?)))
                 .collect::<Result<_>>()?,
             audits: self
-                .data
                 .audits
                 .iter()
                 .map(|(id, c)| Ok((id.clone(), check(format!("audits.{id}"), c)?)))
                 .collect::<Result<_>>()?,
-            draft: check("draft".into(), &self.data.draft)?,
-            revision: check("revision".into(), &self.data.revision)?,
-            verification: check("verification".into(), &self.data.verification)?,
-            revision_continuity: check(
-                "revision_continuity".into(),
-                &self.data.revision_continuity,
-            )?,
+            draft: check("draft".into(), &self.draft)?,
+            revision: check("revision".into(), &self.revision)?,
+            verification: check("verification".into(), &self.verification)?,
+            revision_continuity: check("revision_continuity".into(), &self.revision_continuity)?,
             balance: p
                 .review
                 .balance
                 .policy
                 .is_some()
-                .then(|| check("balance".into(), &self.data.balance))
+                .then(|| check("balance".into(), &self.balance))
                 .transpose()?,
             voice: p
                 .review
                 .voice
                 .monitoring
                 .is_some()
-                .then(|| check("voice".into(), &self.data.voice))
+                .then(|| check("voice".into(), &self.voice))
                 .transpose()?,
         };
         Ok(StartupConfig {
-            data: self.data,
+            database: self.database,
+            workflow: self.workflow,
+            planner: self.planner,
+            drama_designer: self.drama_designer,
+            writer: self.writer,
+            revision_writer: self.revision_writer,
+            review: self.review,
+            character_canon: self.character_canon,
+            player_character: self.player_character,
+            logging: self.logging,
+            llm_backends: self.llm_backends,
+            draft: self.draft,
+            revision: self.revision,
+            audits: self.audits,
+            verification: self.verification,
+            revision_continuity: self.revision_continuity,
+            balance: self.balance,
+            voice: self.voice,
+            planning: self.planning,
+
             state: StartupChecked { clients },
         })
     }
@@ -241,14 +311,61 @@ impl StartupConfig<StartupChecked> {
                 .map_err(|e| e.at_field("voice"))?,
         };
         Ok(StartupConfig {
-            data: self.data,
+            database: self.database,
+            workflow: self.workflow,
+            planner: self.planner,
+            drama_designer: self.drama_designer,
+            writer: self.writer,
+            revision_writer: self.revision_writer,
+            review: self.review,
+            character_canon: self.character_canon,
+            player_character: self.player_character,
+            logging: self.logging,
+            llm_backends: self.llm_backends,
+            draft: self.draft,
+            revision: self.revision,
+            audits: self.audits,
+            verification: self.verification,
+            revision_continuity: self.revision_continuity,
+            balance: self.balance,
+            voice: self.voice,
+            planning: self.planning,
+
             state: StartupReady { clients },
         })
     }
 }
+/// Owned settings required by the CLI after startup preparation.
+pub type StartupParts = (
+    PathBuf,
+    crate::orchestrator::config::WorkflowConfig,
+    Option<crate::components::planning::config::PlanningConfig>,
+    Option<
+        crate::components::planning::drama::DramaConfig<
+            crate::components::planning::drama::ConfigChecked,
+        >,
+    >,
+    crate::components::writing::config::WritingConfig,
+    crate::components::writing::config::WritingConfig,
+    crate::components::review::config::ReviewConfig,
+    String,
+    String,
+    ClientBindings<ClientReady>,
+);
 impl StartupConfig<StartupReady> {
-    pub fn into_parts(self) -> (StartupData, ClientBindings<ClientReady>) {
-        (self.data, self.state.clients)
+    pub fn into_parts(self) -> StartupParts {
+        (
+            self.database,
+            self.workflow,
+            self.planner,
+            self.drama_designer,
+            self.writer,
+            self.revision_writer,
+            self.review,
+            self.character_canon,
+            self.player_character,
+            self.state.clients,
+        )
     }
 }
 

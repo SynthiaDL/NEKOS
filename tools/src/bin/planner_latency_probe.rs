@@ -86,8 +86,8 @@ async fn main() -> nekos::Result<()> {
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(&args.fixture)?)?;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = &*runtime;
-    let prompt = prompts.planner.clone().unwrap();
+    let prompts = &runtime;
+    let prompt = prompts.planner().clone().unwrap();
     if args.continuous && args.request_file.is_some() {
         return Err(ConfigError::InvalidConfiguration(
             "continuous replay cannot override a frozen request".into(),
@@ -95,7 +95,7 @@ async fn main() -> nekos::Result<()> {
         .into());
     }
     let state = fixture.state.clone();
-    let config = prompts.drama_designer.clone();
+    let config = prompts.drama_designer().clone();
     let mut context = CommittedContext {
         session: fixture.session,
         current_time: fixture.current_time,
@@ -158,7 +158,7 @@ async fn main() -> nekos::Result<()> {
         "input":serde_json::from_str::<serde_json::Value>(&task.request.input.text())?,"schema":task.request.schema}))?,
     )?;
     let client_config = runtime
-        .planning
+        .planning()
         .get(&args.component.task())
         .ok_or_else(|| {
             ConfigError::InvalidConfiguration(
@@ -182,7 +182,7 @@ async fn main() -> nekos::Result<()> {
     let probe_store = nekos::storage::Storage::open(args.output_dir.join("probe.sqlite3")).await?;
     let client = client_config
         .clone()
-        .check(&runtime.llm_backends)?
+        .check(runtime.llm_backends())?
         .prepare()?
         .build_structured(Some(&probe_store))?;
     for index in 1..=args.repeats {

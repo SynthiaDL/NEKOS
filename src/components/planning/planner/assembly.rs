@@ -284,7 +284,7 @@ impl WorldPlanningSession {
                 CheckedRecognition::Coupling(value)
             }
             RecognitionResult::Characterizations(value) => {
-                self.drama_config()?.characterizations.validate_verdicts(
+                self.drama_config()?.characterizations().validate_verdicts(
                     &self.characterization_candidates(),
                     &value.characterizations,
                 )?;
@@ -354,8 +354,8 @@ impl WorldPlanningSession {
     }
     fn prepare_metrics(&self, value: MetricsResult, player: &str) -> Result<CheckedRecognition> {
         let config = self.drama_config()?;
-        let window = self.metric_window(config.intervention.window);
-        if window.len() < config.intervention.minimum_samples {
+        let window = self.metric_window(config.intervention().window);
+        if window.len() < config.intervention().minimum_samples {
             return Err(invalid("metrics returned before window ready"));
         }
         let turns = window

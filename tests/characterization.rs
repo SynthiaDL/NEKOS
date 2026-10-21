@@ -18,19 +18,18 @@ fn config() -> nekos::components::planning::drama::DramaConfig {
         .unwrap()
         .drama_designer
         .unwrap()
-        .into_data()
-        .into()
+        .into_unchecked()
 }
 fn selection(actor: &str, facet: &str, partner: Option<&str>, scale: Scale) -> Selection {
     Selection {
         stays_in: None,
         actor: actor.into(),
         facet: config()
-            .into_data()
-            .facets
-            .into_iter()
+            .facets()
+            .iter()
             .find(|f| f.id == facet)
-            .unwrap(),
+            .unwrap()
+            .clone(),
         realization: Realization {
             scale,
             relationship: partner.map_or(
@@ -53,8 +52,8 @@ fn planner(enabled: bool) -> WorldPlanningSession {
 fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
     let mut cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let mut drama: nekos::components::planning::drama::DramaConfig =
-        cfg.drama_designer.take().unwrap().into_data().into();
-    drama.characterizations.enabled = enabled;
+        cfg.drama_designer.take().unwrap().into_unchecked();
+    drama.characterizations_mut().enabled = enabled;
     let mut state = WorldState::default();
     state.background.foreground = vec!["红豆".into(), "椰子".into()];
     state.drama = Some(DramaState {
@@ -100,7 +99,7 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
 #[test]
 fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams() {
     let cfg = config();
-    let cs = &cfg.characterizations;
+    let cs = cfg.characterizations();
     assert_eq!(cs.candidates.len(), 52);
     let offered = cs.offered(&["红豆".into(), "椰子".into()], "嘉祥");
     let verdicts: Vec<_> = offered.iter().map(|c| c.id.clone()).collect();
@@ -162,7 +161,7 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
 }
 #[test]
 fn applicable_subset_zero_weights_and_disabled_feature() {
-    let mut cs = config().into_data().characterizations;
+    let mut cs = config().characterizations().clone();
     let fg = vec!["红豆".into(), "椰子".into()];
     let offered = cs.offered(&fg, "嘉祥");
     let vs: Vec<String> = vec![];
@@ -333,13 +332,13 @@ fn default_catalog_validates_and_rejects_unknown_facet_or_duplicate_id() {
     let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let chars = cfg.planner.unwrap().characters;
     let mut c: nekos::components::planning::drama::DramaConfig =
-        cfg.drama_designer.unwrap().into_data().into();
+        cfg.drama_designer.unwrap().into_unchecked();
     assert!(c.clone().check(&chars).is_ok());
-    c.characterizations.candidates[0].facet_id = "missing".into();
+    c.characterizations_mut().candidates[0].facet_id = "missing".into();
     assert!(c.clone().check(&chars).is_err());
     let mut c = config();
-    let duplicate = c.characterizations.candidates[0].clone();
-    c.characterizations.candidates.push(duplicate);
+    let duplicate = c.characterizations().candidates[0].clone();
+    c.characterizations_mut().candidates.push(duplicate);
     assert!(c.clone().check(&chars).is_err());
     let disabled = Config::default();
     assert!(!disabled.enabled);
@@ -348,9 +347,9 @@ fn default_catalog_validates_and_rejects_unknown_facet_or_duplicate_id() {
 #[allow(clippy::too_many_lines)]
 fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     let mut cfg = config();
-    cfg.intervention.activity_coupling.enabled = false;
-    cfg.facets.retain(|f| f.id == "azuki_1");
-    for f in &mut cfg.facets {
+    cfg.intervention_mut().activity_coupling.enabled = false;
+    cfg.facets_mut().retain(|f| f.id == "azuki_1");
+    for f in cfg.facets_mut() {
         f.profiles.retain(|p| {
             p.scale == Scale::SingleBeat
                 && p.required
@@ -363,13 +362,13 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
                 nekos::components::planning::drama::realization::Target::Specific("椰子".into());
         }
     }
-    cfg.characterizations
+    cfg.characterizations_mut()
         .candidates
         .retain(|c| c.actor == "红豆" && c.facet_id == "azuki_1");
-    cfg.probability_divisor = 0.00001;
-    cfg.cast_size_weights = [1, 0, 0];
+    *cfg.probability_divisor_mut() = 0.00001;
+    *cfg.cast_size_weights_mut() = [1, 0, 0];
     let chars = vec!["红豆".into(), "椰子".into()];
-    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"metrics":null,"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"topology_turns":[],"required_actors":[],"characterizations":cfg.characterizations.candidates.iter().map(|c|c.id.clone()).collect::<Vec<_>>()})).unwrap();
+    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"metrics":null,"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"topology_turns":[],"required_actors":[],"characterizations":cfg.characterizations().candidates.iter().map(|c|c.id.clone()).collect::<Vec<_>>()})).unwrap();
     let mut ordinary = DramaState::default();
     {
         nekos::components::planning::drama::validate::Assessment::new(&assessment)
@@ -402,7 +401,7 @@ fn ordinary_and_rewire_allocations_attach_only_selected_actors_meaning() {
     );
     let baseline = ordinary.clone();
     let mut off = cfg.clone();
-    off.characterizations.enabled = false;
+    off.characterizations_mut().enabled = false;
     let mut ordinary_off = DramaState::default();
     {
         nekos::components::planning::drama::validate::Assessment::new(&assessment)

@@ -50,7 +50,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         .drama_designer
         .as_ref()
         .unwrap()
-        .facets
+        .facets()
         .iter()
         .find(|f| f.id == "shared_play")
         .unwrap()

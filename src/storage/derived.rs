@@ -22,12 +22,7 @@ impl Storage {
             .map(|(key, (kind, version, raw))| {
                 Ok((
                     key,
-                    Document::new(crate::contracts::persistence::DocumentData {
-                        kind,
-                        version,
-                        payload: Some(serde_json::from_str(&raw)?),
-                    })
-                    .check()?,
+                    Document::new(kind, version, Some(serde_json::from_str(&raw)?)).check()?,
                 ))
             })
             .collect()
@@ -41,14 +36,14 @@ impl Storage {
         let mut rows = Vec::new();
         for (key, document) in documents {
             let payload = document
-                .payload
+                .payload()
                 .as_ref()
                 .map(serde_json::to_string)
                 .transpose()?;
             rows.push((
                 key.clone(),
-                document.kind.clone(),
-                document.version,
+                document.kind().clone(),
+                *document.version(),
                 payload,
             ));
         }

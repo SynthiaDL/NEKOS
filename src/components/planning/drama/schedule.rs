@@ -1,7 +1,7 @@
 use super::{
-    BTreeMap, BTreeSet, DeparturePermission, Digest, Direction, DirectionCore, DramaAdvanceContext,
-    DramaConfigData, DramaState, DramaTrace, Eligibility, Exclusion, Facet, InterventionAssessment,
-    Result, Selection, Sha256, Status, pick,
+    BTreeMap, BTreeSet, ConfigChecked, DeparturePermission, Digest, Direction, DirectionCore,
+    DramaAdvanceContext, DramaConfig, DramaState, DramaTrace, Eligibility, Exclusion, Facet,
+    InterventionAssessment, Result, Selection, Sha256, Status, pick,
 };
 use crate::components::planning::drama::topology::Adjustment;
 use crate::components::planning::drama::topology::AdjustmentAction;
@@ -49,14 +49,14 @@ impl DramaState {
     /// from a current partner holds her.
     pub(super) fn draw_departure_permissions(
         &self,
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         assessment: &InterventionAssessment,
         protected: &BTreeSet<String>,
         player: &str,
         seed: &str,
         current_time: &str,
     ) -> BTreeMap<String, DeparturePermission> {
-        let time = &config.intervention.activity_time;
+        let time = &config.config.intervention.activity_time;
         let held = |reason: String| DeparturePermission {
             turn_away: false,
             leave_scene: false,
@@ -150,12 +150,12 @@ impl DramaState {
     /// Free NPCs and the player are absent and keep full weight (1000).
     pub(super) fn partner_weights(
         &self,
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         eligibility: &[Eligibility],
         at: &str,
         approacher: &str,
     ) -> BTreeMap<String, u64> {
-        let time = &config.intervention.activity_time;
+        let time = &config.config.intervention.activity_time;
         let approach =
             |since: Option<&crate::components::planning::drama::topology::ActivityStart>| {
                 let (_, now) = self.activity_minutes(since, at);
@@ -214,7 +214,8 @@ impl DramaState {
             .filter(|k| k.participants.iter().any(|p| p == player))
             .flat_map(|k| k.participants.iter().filter(|p| *p != player).cloned())
             .collect();
-        let slots_available = self.holders().len() < config.intervention.max_direction_actors;
+        let slots_available =
+            self.holders().len() < config.config.intervention.max_direction_actors;
         let mut reserved = BTreeSet::new();
         let mut selections = Vec::new();
         let mut eligibility = assessment.eligibility.clone();
@@ -348,7 +349,7 @@ impl DramaState {
         }
         self.schedule_pair(config, player, seed, &required, &with_player, &reserved);
         if !selections.is_empty() {
-            trace.characterizations = Some(config.characterizations.assign(
+            trace.characterizations = Some(config.config.characterizations.assign(
                 &mut selections,
                 &assessment.characterizations,
                 seed,
@@ -377,14 +378,14 @@ impl DramaState {
     /// structures; never reserves a direction slot and never makes either of them speak.
     pub(super) fn schedule_pair(
         &mut self,
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         player: &str,
         seed: &str,
         required: &BTreeSet<String>,
         with_player: &BTreeSet<String>,
         reserved: &BTreeSet<String>,
     ) {
-        let permille = config.intervention.co_observe_permille;
+        let permille = config.config.intervention.co_observe_permille;
         let Some(last) = self.topology.turns.last() else {
             return;
         };
@@ -595,7 +596,7 @@ impl DramaState {
             &format!("{seed}\n{label}"),
         );
         let facet = config
-            .facets
+            .facets()
             .iter()
             .find(|f| f.id == constrained.id)
             .unwrap()

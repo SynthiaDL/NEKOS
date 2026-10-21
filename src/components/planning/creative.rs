@@ -166,7 +166,7 @@ impl<'a> CreativePlanning<'a> {
         attempt: &'a str,
         request_id: &'a str,
     ) -> Result<Option<Self>> {
-        if !config.enabled {
+        if !config.enabled() {
             return Ok(None);
         }
         let Some(state) = planner.state().drama.as_ref() else {
@@ -194,7 +194,11 @@ impl<'a> CreativePlanning<'a> {
         foreground.retain(|a| !state.topology.omitted().contains(a));
         foreground.push(context.session.player_character.clone());
         let seed = crate::components::planning::drama::projection::sampling_seed(
-            config.intervention.sampling_seed.as_deref().unwrap_or(root),
+            config
+                .intervention()
+                .sampling_seed
+                .as_deref()
+                .unwrap_or(root),
             context.session.last_turn_id.as_deref(),
             input,
         )?;
@@ -267,11 +271,11 @@ impl<'a> CreativePlanning<'a> {
         task: PlanningTask,
     ) -> &crate::components::planning::drama::events::CreativeTaskConfig {
         match task {
-            PlanningTask::Opening => &self.config.event_designer.opening,
-            PlanningTask::Setups => &self.config.event_designer.setups,
-            PlanningTask::Payoff => &self.config.event_designer.payoff,
-            PlanningTask::OpeningReview => &self.config.event_designer.review,
-            PlanningTask::OpeningRevision => &self.config.event_designer.revision,
+            PlanningTask::Opening => &self.config.event_designer().opening,
+            PlanningTask::Setups => &self.config.event_designer().setups,
+            PlanningTask::Payoff => &self.config.event_designer().payoff,
+            PlanningTask::OpeningReview => &self.config.event_designer().review,
+            PlanningTask::OpeningRevision => &self.config.event_designer().revision,
             _ => unreachable!("creative task"),
         }
     }
@@ -393,7 +397,7 @@ impl<'a> CreativePlanning<'a> {
         next.accept_hooks(
             &value,
             &self.committed,
-            self.config.event_designer.setups.candidate_count,
+            self.config.event_designer().setups.candidate_count,
             &self.seed,
             self.turn,
         )?;
@@ -489,7 +493,7 @@ impl SelectedOpening {
         &self,
         creative: &CreativePlanning<'_>,
     ) -> Result<Option<PlanningRequest>> {
-        if !creative.config.event_designer.opening_review_enabled
+        if !creative.config.event_designer().opening_review_enabled
             || !matches!(self.plan, OpeningPlan::Opening { .. })
         {
             return Ok(None);
@@ -589,10 +593,9 @@ mod tests {
 
     #[test]
     fn prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
-        let prompts = crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml"))
-            .map(crate::config::StartupConfig::into_data)
-            .unwrap();
-        let config = prompts.drama_designer.unwrap();
+        let prompts =
+            crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
+        let config = prompts.drama_designer().clone().unwrap();
         let context = empty_context();
         let mut state = DramaState::default();
         state.creative.events.push(ActualEvent {
@@ -702,14 +705,13 @@ mod tests {
     }
     #[test]
     fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
-        let prompts = crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml"))
-            .map(crate::config::StartupConfig::into_data)
-            .unwrap();
-        let planning = prompts.planner.unwrap();
+        let prompts =
+            crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
+        let planning = prompts.planner().as_ref().unwrap();
         let characters = planning.characters.clone();
-        let first = prompts.drama_designer.unwrap();
-        let mut second: DramaConfig = first.clone().into_data().into();
-        second.event_designer.payoff.instructions = "independent replacement prompt".into();
+        let first = prompts.drama_designer().clone().unwrap();
+        let mut second: DramaConfig = first.clone().into_unchecked();
+        second.event_designer_mut().payoff.instructions = "independent replacement prompt".into();
         let second = second.check(&characters).unwrap();
         let context = empty_context();
         let mut world = crate::components::planning::world::WorldState::default();
@@ -768,7 +770,7 @@ mod tests {
                 .text()
                 .contains("diagnostic_only")
         );
-        let candidates: Vec<_> = (0..first.event_designer.payoff.candidate_count)
+        let candidates: Vec<_> = (0..first.event_designer().payoff.candidate_count)
             .map(|n| Opening {
                 beginning: format!("candidate-{n}"),
                 new_details: vec![],

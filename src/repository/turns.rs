@@ -27,14 +27,12 @@ impl super::Repository<'_> {
             .document_at(&Boundary::from(session), WORLD)
             .await?
             .ok_or(crate::components::error::Error::IncompatibleWorldState)?;
-        if document.version != 16 {
+        let (_, version, payload) = document.into_parts();
+        if version != 16 {
             return Err(crate::components::error::Error::IncompatibleWorldState.into());
         }
         WorldState::decode(&serde_json::to_string(
-            &document
-                .into_data()
-                .payload
-                .ok_or(crate::components::error::Error::IncompatibleWorldState)?,
+            &payload.ok_or(crate::components::error::Error::IncompatibleWorldState)?,
         )?)
         .map_err(Into::into)
     }

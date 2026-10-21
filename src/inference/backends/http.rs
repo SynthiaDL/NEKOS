@@ -80,6 +80,7 @@ impl GeminiClient {
         r: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
         delivery: &crate::inference::Delivery,
     ) -> Result<NativeOutput<Value>> {
+        let r = r.request();
         if r.options.reasoning_effort.is_some() {
             return Err(crate::inference::types::CallOptions::unsupported(
                 "gemini",
@@ -338,6 +339,7 @@ impl OpenAiClient {
         history: &[ModelContent],
         strict_schema: bool,
     ) -> Result<(Value, String)> {
+        let request = request.request();
         if self.provider_mode.protocol() == OpenAiProtocol::ChatCompletions
             && request.options.cache_key.is_some()
         {
@@ -473,7 +475,7 @@ impl OpenAiClient {
         strict_schema: bool,
     ) -> Result<NativeOutput<Value>> {
         let (body, url) = self.encode_request(request, history, strict_schema)?;
-        let name = &request.name;
+        let name = &request.request().name;
         let started_at = Instant::now();
         let mut delay = Duration::from_millis(400);
         let mut retry_wait_ms = 0_u64;
@@ -1293,7 +1295,7 @@ impl crate::inference::Backend for OpenAiClient {
                 &[][..]
             };
             if self.backend_name() == "openai"
-                && r.options.cache_key.is_none()
+                && r.request().options.cache_key.is_none()
                 && let Some(a) = &context.authority
             {
                 r = r.with_cache_key(crate::inference::types::configuration_fingerprint(&json!(
@@ -1302,7 +1304,7 @@ impl crate::inference::Backend for OpenAiClient {
                         a.session_id,
                         a.lane,
                         a.context_revision,
-                        request.instructions,
+                        request.request().instructions,
                         context.fixed
                     ]
                 )));

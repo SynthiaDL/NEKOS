@@ -359,9 +359,9 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     let mut config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let characters = config.planner.as_ref().unwrap().characters.clone();
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.characterizations.enabled = false;
-        drama.enabled = true;
-        drama.turn_pressure = f64::MAX;
+        drama.characterizations_mut().enabled = false;
+        *drama.enabled_mut() = true;
+        *drama.turn_pressure_mut() = f64::MAX;
     });
     let mut world = fixture.state().clone();
     world.drama.as_mut().unwrap().pressure = f64::MAX;

@@ -205,24 +205,23 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
         },
         co_observe_permille: v.co_observe_permille,
     };
-    Ok(crate::components::planning::drama::DramaConfigData {
-        characterizations: crate::components::planning::characterization::Config {
+    Ok(crate::components::planning::drama::DramaConfig::new(
+        crate::components::planning::characterization::Config {
             enabled: d.characterizations_enabled,
             candidates: serde_json::from_str(&read(base, &d.characterization_catalog_file)?)?,
         },
-        event_designer: designer(base, &d.event_designer)?,
+        designer(base, &d.event_designer)?,
         intervention,
-        enabled: d.enabled,
-        facets: serde_json::from_str(&read(base, &d.catalog_file)?)?,
-        turn_pressure: d.turn_pressure,
-        minute_cap: d.minute_cap,
-        minutes_per_pressure: d.minutes_per_pressure,
-        probability_divisor: d.probability_divisor,
-        actor_history_window: d.actor_history_window,
-        facet_history_window: d.facet_history_window,
-        cast_size_weights: d.cast_size_weights,
-    }
-    .into())
+        d.enabled,
+        serde_json::from_str(&read(base, &d.catalog_file)?)?,
+        d.turn_pressure,
+        d.minute_cap,
+        d.minutes_per_pressure,
+        d.probability_divisor,
+        d.actor_history_window,
+        d.facet_history_window,
+        d.cast_size_weights,
+    ))
 }
 
 /// Load only the planning function's explicit settings and instruction sources.

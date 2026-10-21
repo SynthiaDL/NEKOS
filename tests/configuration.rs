@@ -47,7 +47,7 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
             continue;
         }
         let client: ClientConfig = toml::from_str(&source(kind.name(), "")).unwrap();
-        assert_eq!(client.backend.kind(), kind);
+        assert_eq!(client.into_parts().0.kind(), kind);
         let error = toml::from_str::<ClientConfig>(&source(kind.name(), "route")).unwrap_err();
         assert!(
             error
@@ -71,10 +71,10 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
     let first = first.check(&backends).unwrap().prepare().unwrap();
     let second = second.check(&backends).unwrap().prepare().unwrap();
     assert!(
-        matches!(&first.backend, BackendSettings::Openrouter { provider, .. } if provider == "first-provider")
+        matches!(first.backend(), BackendSettings::Openrouter { provider, .. } if provider == "first-provider")
     );
     assert!(
-        matches!(&second.backend, BackendSettings::Openrouter { provider, .. } if provider == "second-provider")
+        matches!(second.backend(), BackendSettings::Openrouter { provider, .. } if provider == "second-provider")
     );
     assert_ne!(
         first.build_structured(None).unwrap().cache_identity(),
@@ -134,8 +134,8 @@ fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
         .map(|audit| audit.id.clone())
         .collect();
     assert_eq!(general.len(), 2);
-    config.audits.get_mut(&general[0]).unwrap().model = "first-model".into();
-    config.audits.get_mut(&general[1]).unwrap().model = "second-model".into();
+    *config.audits.get_mut(&general[0]).unwrap().model_mut() = "first-model".into();
+    *config.audits.get_mut(&general[1]).unwrap().model_mut() = "second-model".into();
     let replacement = AuditId::new("arbitrary-instance-id").unwrap();
     config
         .review
@@ -148,9 +148,15 @@ fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
     config.audits.insert(replacement.clone(), client);
     config.review.audits.reverse();
 
-    let checked = nekos::config::StartupConfig::new(config).check().unwrap();
-    assert_eq!(checked.clients().audits[&replacement].model, "first-model");
-    assert_eq!(checked.clients().audits[&general[1]].model, "second-model");
+    let checked = config.into_unchecked().check().unwrap();
+    assert_eq!(
+        checked.clients().audits[&replacement].model(),
+        "first-model"
+    );
+    assert_eq!(
+        checked.clients().audits[&general[1]].model(),
+        "second-model"
+    );
     assert!(!checked.clients().audits.contains_key(&general[0]));
 }
 
@@ -160,10 +166,7 @@ fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
     let id = config.review.audits[1].id.clone();
     let mut duplicate = config.clone();
     duplicate.review.audits[2].id = id.clone();
-    let error = nekos::config::StartupConfig::new(duplicate)
-        .check()
-        .err()
-        .unwrap();
+    let error = duplicate.into_unchecked().check().err().unwrap();
     assert!(
         error
             .to_string()
@@ -172,10 +175,7 @@ fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
 
     let mut missing = config.clone();
     missing.audits.remove(&id);
-    let error = nekos::config::StartupConfig::new(missing)
-        .check()
-        .err()
-        .unwrap();
+    let error = missing.into_unchecked().check().err().unwrap();
     assert!(
         error
             .to_string()
@@ -187,10 +187,7 @@ fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
         AuditId::new("unconfigured").unwrap(),
         unknown.audits[&id].clone(),
     );
-    let error = nekos::config::StartupConfig::new(unknown)
-        .check()
-        .err()
-        .unwrap();
+    let error = unknown.into_unchecked().check().err().unwrap();
     assert!(
         error
             .to_string()
@@ -246,7 +243,7 @@ fn unused_backend_defers_credential_failure_with_its_actual_environment_name() {
     // Experiments can select a backend that no active production function uses.
     let error = anyhow::Error::new(
         config
-            .llm_backends
+            .llm_backends()
             .gemini
             .as_ref()
             .unwrap()
@@ -369,20 +366,21 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
 
 #[test]
 fn disabled_backends_skip_credentials_and_fail_when_selected() {
-    let mut config = RuntimeConfigFile::parse(include_str!("../runtime.toml"))
-        .unwrap()
-        .resolve(Path::new("runtime.toml"), |name| {
-            panic!("unexpected credential read {name}")
-        })
-        .unwrap()
-        .into_data();
+    let mut config: crate::common::StartupFixture =
+        RuntimeConfigFile::parse(include_str!("../runtime.toml"))
+            .unwrap()
+            .resolve(Path::new("runtime.toml"), |name| {
+                panic!("unexpected credential read {name}")
+            })
+            .unwrap()
+            .into();
     assert!(config.llm_backends.gemini.is_none());
     assert!(config.llm_backends.openai.is_none());
     config.llm_backends.antigravity = None;
     config.llm_backends.codex_app_server = None;
     for &backend in BackendKind::VARIANTS {
         let client: nekos::config::ClientConfig = serde_json::from_value(serde_json::json!({
-            "backend": backend.name(), "model": config.draft.model,
+            "backend": backend.name(), "model": config.draft.clone().into_parts().1,
             "reasoning_effort": "none", "thinking": "backend",
             "provider": if backend == BackendKind::Openrouter { "test-provider" } else { "" },
             "max_output_tokens": 0,
@@ -392,7 +390,7 @@ fn disabled_backends_skip_credentials_and_fail_when_selected() {
             matches!(client.check(&config.llm_backends), Err(ConfigError::InvalidConfiguration(message)) if message.contains(backend.name()) && message.contains("disabled"))
         );
     }
-    assert!(nekos::config::StartupConfig::new(config).check().is_err());
+    assert!(config.into_unchecked().check().is_err());
 }
 
 #[test]
@@ -421,7 +419,7 @@ fn http_backends_resolve_independent_connections_retries_and_credential_sources(
             "deepseek_KEY"
         ]
     );
-    let backends = &config.llm_backends;
+    let backends = config.llm_backends();
     assert_eq!(backends.gemini.as_ref().unwrap().max_attempts, 3);
     assert_eq!(backends.openai.as_ref().unwrap().max_attempts, 2);
     assert_eq!(backends.openrouter.as_ref().unwrap().max_attempts, 4);
@@ -474,9 +472,9 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
-    assert_eq!(config.logging.filter.to_string(), "nekos=info");
+    assert_eq!(config.logging().filter.to_string(), "nekos=info");
     assert_eq!(
-        config.llm_backends.codex_app_server.as_ref().unwrap().bin,
+        config.llm_backends().codex_app_server.as_ref().unwrap().bin,
         "codex"
     );
 }
@@ -494,7 +492,7 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
     assert_eq!(
-        c.draft.backend.kind(),
+        c.draft().clone().into_parts().0.kind(),
         nekos::config::BackendKind::Antigravity
     );
     let mut gemini: toml::Value = toml::from_str(source).unwrap();
@@ -513,21 +511,27 @@ fn function_models_are_independent_and_missing_bindings_never_inherit() {
         "[planning.metrics]\nbackend = \"codex-app-server\"\nmodel = \"gpt-6.1-sol\"",
         "[planning.metrics]\nbackend = \"codex-app-server\"\nmodel = \"metrics-model\"",
     );
-    let mut c = RuntimeConfigFile::parse(&source)
+    let mut c: crate::common::StartupFixture = RuntimeConfigFile::parse(&source)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap()
-        .into_data();
-    assert_eq!(c.planning[&PlanningTask::Metrics].model, "metrics-model");
-    assert_eq!(c.planning[&PlanningTask::Persona].model, "gpt-6.1-sol");
-    assert_eq!(c.planning[&PlanningTask::Events].model, "gpt-6.1-sol");
+        .into();
+    assert_eq!(
+        c.planning[&PlanningTask::Metrics].clone().into_parts().1,
+        "metrics-model"
+    );
+    assert_eq!(
+        c.planning[&PlanningTask::Persona].clone().into_parts().1,
+        "gpt-6.1-sol"
+    );
+    assert_eq!(
+        c.planning[&PlanningTask::Events].clone().into_parts().1,
+        "gpt-6.1-sol"
+    );
     for &task in PlanningTask::VARIANTS {
         if c.planning_active(task) {
             let binding = c.planning.remove(&task).unwrap();
-            let error = nekos::config::StartupConfig::new(c.clone())
-                .check()
-                .err()
-                .unwrap();
+            let error = c.clone().into_unchecked().check().err().unwrap();
             assert!(error.to_string().contains(task.configuration_key()));
             c.planning.insert(task, binding);
         }
@@ -581,13 +585,17 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
 #[test]
 fn disabled_balance_does_not_require_its_provider_credentials() {
     let mut data = crate::common::load_config(Path::new("runtime.toml")).unwrap();
-    data.balance.backend = nekos::config::BackendSettings::Gemini(nekos::config::HttpSettings {
-        thinking_enabled: None,
-        max_output_tokens: None,
-    });
+    *data.balance.backend_mut() =
+        nekos::config::BackendSettings::Gemini(nekos::config::HttpSettings {
+            thinking_enabled: None,
+            max_output_tokens: None,
+        });
     data.review.balance.policy = None;
-    let config = nekos::config::StartupConfig::new(data).check().unwrap();
-    assert_eq!(config.balance.backend.kind(), BackendKind::Gemini);
+    let config = data.into_unchecked().check().unwrap();
+    assert_eq!(
+        config.balance().clone().into_parts().0.kind(),
+        BackendKind::Gemini
+    );
 }
 
 #[tokio::test]
@@ -600,9 +608,10 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
         storage::Storage,
     };
     use serde_json::json;
-    let mut config = RuntimeConfigFile::load(Path::new("runtime.toml"))
-        .unwrap()
-        .into_data();
+    let mut config: crate::common::StartupFixture =
+        RuntimeConfigFile::load(Path::new("runtime.toml"))
+            .unwrap()
+            .into();
     config.llm_backends.codex_app_server.as_mut().unwrap().bin =
         env!("CARGO_BIN_EXE_fake_codex").into();
     let temp = tempfile::tempdir().unwrap();
@@ -660,13 +669,19 @@ fn voice_configuration_is_independent_of_character_audit_presence() {
         }
     }
     let mut config = p;
-    config.voice.model = "independent-voice-model".into();
-    let config = nekos::config::StartupConfig::new(config).check().unwrap();
+    *config.voice.model_mut() = "independent-voice-model".into();
+    let config = config.into_unchecked().check().unwrap();
     assert_eq!(
-        config.audits[&nekos::components::review::AuditId::new("stable_character").unwrap()].model,
+        config.audits()[&nekos::components::review::AuditId::new("stable_character").unwrap()]
+            .clone()
+            .into_parts()
+            .1,
         "gpt-6.1-sol"
     );
-    assert_eq!(config.voice.model, "independent-voice-model");
+    assert_eq!(
+        config.voice().clone().into_parts().1,
+        "independent-voice-model"
+    );
 }
 
 #[test]
@@ -731,14 +746,17 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
-    assert_eq!(config.writer.instructions, "draft instructions");
-    assert_eq!(config.revision_writer.instructions, "revision instructions");
+    assert_eq!(config.writer().instructions, "draft instructions");
     assert_eq!(
-        config.writer.turn_reminder.as_deref(),
+        config.revision_writer().instructions,
+        "revision instructions"
+    );
+    assert_eq!(
+        config.writer().turn_reminder.as_deref(),
         Some("draft reminder")
     );
-    assert!(config.revision_writer.turn_reminder.is_none());
-    assert_eq!(config.workflow.max_revision_rounds, 5);
+    assert!(config.revision_writer().turn_reminder.is_none());
+    assert_eq!(config.workflow().max_revision_rounds, 5);
 }
 
 #[test]
@@ -764,7 +782,6 @@ fn planning_windows_are_explicit_and_owned_by_planning() {
 
 #[test]
 fn startup_rejects_invalid_planning_and_drama_relationships() {
-    use nekos::config::StartupConfig;
     let base = crate::common::load_config(Path::new("runtime.toml")).unwrap();
     for (case, expected) in [
         (
@@ -780,10 +797,10 @@ fn startup_rejects_invalid_planning_and_drama_relationships() {
         let mut data = base.clone();
         match case {
             "disabled" => {
-                let mut drama = data.drama_designer.take().unwrap().into_data();
-                drama.enabled = false;
+                let mut drama = data.drama_designer.take().unwrap().into_unchecked();
+                *drama.enabled_mut() = false;
                 data.drama_designer = Some(
-                    nekos::components::planning::drama::DramaConfig::from(drama)
+                    drama
                         .check(&data.planner.as_ref().unwrap().characters)
                         .unwrap(),
                 );
@@ -794,7 +811,8 @@ fn startup_rejects_invalid_planning_and_drama_relationships() {
             }
             _ => unreachable!(),
         }
-        let error = StartupConfig::new(data)
+        let error = data
+            .into_unchecked()
             .check()
             .err()
             .expect("invalid component relationship must fail before runtime assembly");

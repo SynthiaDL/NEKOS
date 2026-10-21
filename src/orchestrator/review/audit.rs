@@ -188,7 +188,7 @@ impl<W: WriterClient, C: CorrectorClient> ReviewPipeline<'_, W, C> {
         while let Some((index, prompt, result)) = pending.next().await {
             let result = match result {
                 Ok(output) => {
-                    tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.id, duration_ms = output.metrics.duration_ms, requires_revision = output.value.requires_revision, "corrector audit completed");
+                    tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.id, duration_ms = output.metrics.duration_ms, requires_revision = output.value.value().requires_revision, "corrector audit completed");
                     trace
                         .record_model_stage(
                             &format!("audit_{}", prompt.id),

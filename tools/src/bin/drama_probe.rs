@@ -48,7 +48,7 @@ async fn main() -> Result<()> {
     let input: nekos_tools::designer::DesignerInput =
         serde_json::from_str(&std::fs::read_to_string(args.input)?)?;
     let input = input.check(phase)?;
-    let request = nekos_tools::designer::designer_request(&config.event_designer, &input)?;
+    let request = nekos_tools::designer::designer_request(config.event_designer(), &input)?;
     let rendered: serde_json::Value = serde_json::from_str(&request.input.text())?;
     let mut artifact = serde_json::json!({"instructions":request.instructions,"input":rendered,"schema":request.schema,"called":false});
     if args.call {
@@ -66,7 +66,7 @@ async fn main() -> Result<()> {
             }
         };
         let client_config = runtime
-            .planning
+            .planning()
             .get(&task)
             .ok_or_else(|| {
                 ConfigError::InvalidConfiguration(
@@ -74,28 +74,25 @@ async fn main() -> Result<()> {
                 )
             })?
             .clone();
+        let (settings, configured_model) = client_config.clone().into_parts();
         let backend = match args.backend {
             Some(Backend::Antigravity) => nekos::config::BackendKind::Antigravity,
             Some(Backend::Gemini) => nekos::config::BackendKind::Gemini,
-            None => client_config.backend.kind(),
+            None => settings.kind(),
         };
-        let model = args.model.unwrap_or_else(|| client_config.model.clone());
-        let effort = args.effort.unwrap_or_else(|| {
-            client_config
-                .backend
-                .reasoning_effort()
-                .unwrap_or("none")
-                .to_owned()
-        });
+        let model = args.model.unwrap_or(configured_model);
+        let effort = args
+            .effort
+            .unwrap_or_else(|| settings.reasoning_effort().unwrap_or("none").to_owned());
         let client_config =
             nekos_tools::reconfigure_client(&client_config, backend, &model, &effort)?;
         let client = client_config
             .clone()
-            .check(&runtime.llm_backends)?
+            .check(runtime.llm_backends())?
             .prepare()?
             .build_structured(None)?;
         let result = tokio::time::timeout(
-            std::time::Duration::from_secs(phase.settings(&config.event_designer).timeout_seconds),
+            std::time::Duration::from_secs(phase.settings(config.event_designer()).timeout_seconds),
             client.complete(&request),
         )
         .await
@@ -103,7 +100,7 @@ async fn main() -> Result<()> {
         let checked = request.check_output(result.value.clone())?;
         artifact["validation"] = match nekos_tools::designer::validate_designer_output(
             &input,
-            phase.settings(&config.event_designer).candidate_count,
+            phase.settings(config.event_designer()).candidate_count,
             checked,
         ) {
             Ok(report) => serde_json::json!({"passed":true,"report":report}),

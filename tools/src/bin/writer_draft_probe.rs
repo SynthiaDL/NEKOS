@@ -65,12 +65,12 @@ async fn main() -> nekos::Result<()> {
     let fixtures = args.fixtures;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = &*runtime;
+    let prompts = &runtime;
     let is_revision = dir.join(format!("variant-{variant}.revise.json")).exists();
     let writer_prompt = if is_revision {
-        &prompts.revision_writer
+        prompts.revision_writer()
     } else {
-        &prompts.writer
+        prompts.writer()
     };
     let writer_config = if is_revision {
         &runtime.clients().revision

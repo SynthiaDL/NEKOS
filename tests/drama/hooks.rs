@@ -158,9 +158,9 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
 #[test]
 fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_it() {
     let mut c = catalog();
-    c.turn_pressure = 12.0;
+    *c.turn_pressure_mut() = 12.0;
     let characters: Vec<_> = c
-        .facets
+        .facets()
         .iter()
         .flat_map(|f| f.characters.clone())
         .collect::<std::collections::BTreeSet<_>>()

@@ -11,7 +11,7 @@ use nekos::components::planning::drama::realization::sample_weighted;
 #[test]
 fn profiles_require_actual_counterparts_and_never_summon_offscreen_family() {
     let c = catalog();
-    let f = c.facets.iter().find(|f| f.id == "vanilla_3").unwrap();
+    let f = c.facets().iter().find(|f| f.id == "vanilla_3").unwrap();
     let pool = vec![eligible("香草", true), eligible("巧克力", false)];
     assert!(legal_profiles(f, "香草", &pool, "嘉祥").is_empty());
     let pool = vec![eligible("香草", true), eligible("巧克力", true)];
@@ -26,7 +26,12 @@ fn profiles_require_actual_counterparts_and_never_summon_offscreen_family() {
 fn independent_personal_profiles_allow_solo_and_player_only_when_explicit() {
     let c = catalog();
     let pool = vec![eligible("红豆", true)];
-    let mut f = c.facets.iter().find(|f| f.id == "azuki_2").unwrap().clone();
+    let mut f = c
+        .facets()
+        .iter()
+        .find(|f| f.id == "azuki_2")
+        .unwrap()
+        .clone();
     for p in &mut f.profiles {
         p.target = Target::SceneNpc;
     }
@@ -34,7 +39,7 @@ fn independent_personal_profiles_allow_solo_and_player_only_when_explicit() {
         let s = sample(&f, "红豆", &pool, "嘉祥", &n.to_string());
         assert!(s.counterpart().is_none());
     }
-    let f = c.facets.iter().find(|f| f.id == "azuki_3").unwrap();
+    let f = c.facets().iter().find(|f| f.id == "azuki_3").unwrap();
     let s = sample(f, "红豆", &pool, "嘉祥", "one");
     assert_eq!(s.counterpart().map(String::as_str), Some("嘉祥"));
     assert!(s.player_dependent());
@@ -44,7 +49,7 @@ fn independent_personal_profiles_allow_solo_and_player_only_when_explicit() {
 fn scene_participant_adds_player_without_changing_profile_draws() {
     let c = catalog();
     let f = c
-        .facets
+        .facets()
         .iter()
         .find(|f| f.id == "vanilla_preference")
         .unwrap();
@@ -103,7 +108,7 @@ fn production_targets_preserve_specific_relationships_and_reach_characterization
         ("vanilla_3", Target::Specific("巧克力".into())),
         ("cinnamon_4", Target::Specific("枫".into())),
     ] {
-        let f = c.facets.iter().find(|f| f.id == id).unwrap();
+        let f = c.facets().iter().find(|f| f.id == id).unwrap();
         assert!(f.profiles.iter().all(|p| p.target == target), "{id}");
     }
     let pool: Vec<_> = [
@@ -119,9 +124,9 @@ fn production_targets_preserve_specific_relationships_and_reach_characterization
     .into_iter()
     .map(|name| eligible(name, true))
     .collect();
-    for candidate in &c.characterizations.candidates {
+    for candidate in &c.characterizations().candidates {
         let f = c
-            .facets
+            .facets()
             .iter()
             .find(|f| f.id == candidate.facet_id)
             .unwrap();
@@ -141,7 +146,7 @@ fn production_targets_preserve_specific_relationships_and_reach_characterization
 #[test]
 fn sister_counterparts_get_half_of_interactions_in_both_directions() {
     let c = catalog();
-    let mut f = c.facets[0].clone();
+    let mut f = c.facets()[0].clone();
     f.impact = Impact::SingleOrMultiBeat;
     f.profiles = vec![Profile {
         scale: Scale::SingleBeat,
@@ -216,7 +221,7 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
 #[test]
 fn profile_scale_is_not_weighted_by_number_of_relation_options() {
     let c = catalog();
-    let f = c.facets.iter().find(|f| f.id == "chocola_1").unwrap();
+    let f = c.facets().iter().find(|f| f.id == "chocola_1").unwrap();
     let pool = vec![eligible("巧克力", true), eligible("香草", true)];
     let mut counts = [0; 2];
     for n in 0..3000 {
@@ -233,7 +238,7 @@ fn profile_scale_is_not_weighted_by_number_of_relation_options() {
 #[test]
 fn ordinary_counterparts_busy_elsewhere_are_drawn_less_often_and_idle_streams_are_unchanged() {
     let c = catalog();
-    let f = c.facets.iter().find(|f| f.id == "shared_play").unwrap();
+    let f = c.facets().iter().find(|f| f.id == "shared_play").unwrap();
     let pool = vec![
         eligible("巧克力", true),
         eligible("红豆", true),

@@ -26,7 +26,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 `planning` 下分别配置 `background`、`persona`、`interaction`、`events`、`metrics`、`characterizations`、`coupling`、`setups`、`opening`、`payoff`、`opening_review` 和 `opening_revision`。没有 Persona→Assessment→Planner 回退，也没有 Designer 或 Corrector 模型组的间接继承。修改一项绑定不会修改另一项。
 
-运行态 `ClientSettings` 只保存模型名与 `BackendSettings`。各后端变体拥有适用的选项：CLI 变体携带独立的 `CliSettings`，thinking 仅可为 `Backend` 或 `Enabled`，不携带输出上限；Gemini 变体携带 `HttpSettings` 而没有 reasoning effort；OpenAI、OpenRouter 和 DeepSeek 各自携带 effort 与 HTTP 选项，只有 OpenRouter 携带 provider。相同的设置类型用于复用实现，各功能仍保存各自的完整值。OpenRouter provider 必须非空白，通过 `check → prepare` 后用于请求构造。
+运行态 `ClientConfig<State>` 直接私有持有模型名与 `BackendSettings`，由显式参数构造 `Unchecked`，检查后的状态提供只读 getter。各后端变体拥有适用的选项：CLI 变体携带独立的 `CliSettings`，thinking 仅可为 `Backend` 或 `Enabled`，不携带输出上限；Gemini 变体携带 `HttpSettings` 而没有 reasoning effort；OpenAI、OpenRouter 和 DeepSeek 各自携带 effort 与 HTTP 选项，只有 OpenRouter 携带 provider。相同的设置类型用于复用实现，各功能仍保存各自的完整值。OpenRouter provider 必须非空白，通过 `check → prepare` 后用于请求构造。
 
 每项文件态模型配置明确写出 backend、model、reasoning_effort、thinking、provider 和 max_output_tokens。`thinking` 为 `enabled`、`disabled` 或 `backend`；后者表示该客户端不强制覆盖调用选项，由显式请求选项或后端协议处理。`provider = ""` 表示该功能没有 OpenRouter provider；选择 OpenRouter 时必须填写。其他 backend 的非空 `provider` 在配置解析边界拒绝，避免把不适用的字段带入运行态。`max_output_tokens = 0` 明确表示不发送输出上限选项。不支持的选项在文件配置转为运行态变体时报告错误，不换模型或降级。Runtime 文件 DTO 在 `resolve` 中逐功能转换，因此错误仍保留字段、文件和 inference 错误原因；独立客户端的反序列化也通过同一转换。
 
@@ -62,7 +62,7 @@ Voice 文件开关在加载边界转换为 `monitoring: Option<voice_monitor::Co
 
 ## 装配与持久状态
 
-加载返回 [StartupConfig<StartupChecked>](../src/config/mod.rs)，已检查功能绑定及各启用客户端的配置，并固定 backend 配置作用域。`prepare()` 消费该状态，构造并保留每个启用功能的 transport，返回 `StartupConfig<StartupReady>`；全部成功后 CLI 才创建或迁移数据库，再将已准备客户端装配为业务 adapter。装配不再次检查同一配置或丢弃并重建 transport，不依赖 Clap `Args`，也不再次读取全局环境。[客户端工厂](../src/config/client.rs)供 CLI 和工具复用；实验修改裸 `ClientSettings` 后需要重新 `check → prepare`。启用功能缺少客户端会明确失败。
+加载返回 [StartupConfig<StartupChecked>](../src/config/mod.rs)，已检查功能绑定及各启用客户端的配置，并固定 backend 配置作用域。`prepare()` 消费该状态，构造并保留每个启用功能的 transport，返回 `StartupConfig<StartupReady>`；全部成功后 CLI 才创建或迁移数据库，再将已准备客户端装配为业务 adapter。装配不再次检查同一配置或丢弃并重建 transport，不依赖 Clap `Args`，也不再次读取全局环境。[客户端工厂](../src/config/client.rs)供 CLI 和工具复用；实验修改客户端设置时，先通过 `into_unchecked()` 丢弃原检查状态，再修改并重新 `check → prepare`；未检查的客户端也可以消费式拆出显式输入并重新构造，不能直接创建 transport。启用功能缺少客户端会明确失败。
 
 [Clients](../src/orchestrator/clients.rs) 将具体功能绑定到客户端。Workflow 调度时直接选择该绑定，诊断记录实际使用的 backend/model。库调用方也须显式提供各项绑定；测试中复用同一个 double 属于 fixture 的明确安排，不是生产 fallback。
 
@@ -76,12 +76,12 @@ Draft 与 revision 可使用不同模型。跨模型时，仅以可见文本传�
 
 共享的 [`TurnContext` 和 `HistorySelection`](../src/components/context.rs) 只表达已提交上下文、调用身份和明确的历史选择，不保存某项能力的模型设置、输入窗口或抽签策略。各能力选择自身输入；单项 `audit_request` 只接收 `AuditConfig` 和具名 `AuditInput`，`Verification` 只持有 `VerificationConfig`。独立调用审校或写作无需准备 Voice/Balance 配置。
 
-[`StartupData`](../src/config/mod.rs) 直接持有各项配置，与启动及基础设施设置一起进入 `StartupConfig<Unchecked>::check()`，检查单项配置、表达目录与规划人物名册的跨配置约束以及功能客户端绑定。功能启用由规划模块的显式判定函数计算，启动配置仅提供调用入口。Orchestrator 直接接收并持有 workflow、规划、Drama、初稿、返修和审校配置。禁用 Drama 时加载结果为 `None`，不读取 Drama 的目录或指令资源；Background 使用规划自身的窗口和指令运行。
+[`StartupConfig<State>`](../src/config/mod.rs) 直接私有持有各项配置，构造 `Unchecked` 时逐项显式提供启动、业务与基础设施设置；`check()` 检查单项配置、表达目录与规划人物名册的跨配置约束以及功能客户端绑定。只有 `StartupChecked` 和 `StartupReady` 提供只读 getter，只有 `StartupReady::into_parts()` 能消费并拆出 CLI 所需字段及已准备的客户端。功能启用由规划模块的显式判定函数计算，启动配置仅提供调用入口。Orchestrator 直接接收并持有 workflow、规划、Drama、初稿、返修和审校配置。禁用 Drama 时加载结果为 `None`，不读取 Drama 的目录或指令资源；Background 使用规划自身的窗口和指令运行。
 
 [`config::load`](../src/config/load.rs) 只负责入口选择和启动装配；[`config::files`](../src/config/files.rs) 只提供通用文件读取和 TOML 解码。规划文件契约与加载位于 [`components::planning::config::file`](../src/components/planning/config/file.rs)，写作文件契约与加载位于 [`components::writing::config::file`](../src/components/writing/config/file.rs)，审校文件聚合加载位于 [`components::review::config::review`](../src/components/review/config/review.rs)，Voice 与 Balance 的 prompt 和策略加载分别位于各自的 `config` 模块。Balance 目录解码属于 [`balance::config`](../src/components/balance/config.rs)，表达目录解码属于 [`writing::config::expression`](../src/components/writing/config/expression.rs)。各模块声明自己的来源、窗口、开关和参数；所属组件接收解码数据并校验自己的领域规则。人物占位符替换及显式指令来源组合复用 [`components::prompt`](../src/components/prompt.rs)，没有自动追加的全局来源。
 
 `RuntimeConfigFile::resolve(path, environment)` 读取其明确引用的三份业务文件，调用各所有者的加载入口，再装配启动配置。成功配置只保留启动和执行需要的数据，不为工具保存业务文件来源路径。离线 Persona 和 Drama 的 `--config` 选择 planning 文件，Corrector 对比必须显式提供 `NEKOS_REVIEW_CONFIG` 选择 review 文件，工具自行加载，不从启动配置取回来源，其他生产重放通过 `NEKOS_CONFIG` 选择 runtime。各模块的文件 DTO 只位于加载边界，不作为业务执行时的全局配置包传递。
 
-启用的 Drama 配置在规划加载边界与人物名册一起转换为 `DramaConfig<ConfigChecked>`，orchestrator 接收该状态，只确认名册与其 planner 一致，不重新验证单项配置。通用状态转换与不可变性约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
+启用的 Drama 配置在规划加载边界与人物名册一起转换为 `DramaConfig<ConfigChecked>`，orchestrator 接收该状态，只确认名册与其 planner 一致，不重新验证单项配置。Drama 的共享配置保存在私有 `Arc` 载荷中，通过字段 getter 读取；编辑先消费为 `Unchecked`，字段修改使用 copy-on-write，不改变其他克隆持有的已检查配置，重新 `check()` 才能取得人物名册证明。通用状态转换与不可变性约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
 
 内部 Rust 名称改变不改变配置文件形状：例如 `suggested_options_enabled` 对应原 `options_enabled`，`cast_size_weights` 对应原 `cast_weights`，`BackendSettings::Openrouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`。配置版本为 runtime v4、planning v2、writing v1、review v2；完整示例继续是所有值的权威来源。零输出上限解析为 None，在所有 HTTP provider 请求中均不发送上限字段。

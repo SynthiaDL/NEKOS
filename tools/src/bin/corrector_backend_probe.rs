@@ -242,7 +242,7 @@ async fn main() -> nekos::Result<()> {
         "max_output_tokens": 0,
     }))?;
     let store = nekos::storage::Storage::open(out.join("probe.sqlite3")).await?;
-    let config = config.check(&runtime.llm_backends)?.prepare()?;
+    let config = config.check(runtime.llm_backends())?.prepare()?;
     let client = if backend == "deepseek" && std::env::var_os("NEKOS_CLAIM_LEDGER").is_some() {
         ReplayClient::ClaimLedger(config.build_structured(Some(&store))?)
     } else {

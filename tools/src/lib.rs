@@ -65,7 +65,7 @@ pub fn runtime_configuration() -> Result<nekos::config::StartupConfig> {
 
 pub fn init_logging(config: &nekos::config::StartupConfig) -> Result<()> {
     Ok(tracing_subscriber::fmt()
-        .with_env_filter(config.logging.filter.clone())
+        .with_env_filter(config.logging().filter.clone())
         .with_writer(std::io::stderr)
         .with_target(false)
         .try_init()
@@ -82,8 +82,9 @@ pub fn reconfigure_client(
     model: &str,
     effort: &str,
 ) -> Result<nekos::config::ClientConfig> {
-    let options = config.backend.call_options();
-    let provider = match &config.backend {
+    let (settings, _) = config.clone().into_parts();
+    let options = settings.call_options();
+    let provider = match &settings {
         nekos::config::BackendSettings::Openrouter { provider, .. }
             if backend == nekos::config::BackendKind::Openrouter =>
         {
@@ -126,14 +127,15 @@ mod client_override_tests {
     #[test]
     fn backend_override_preserves_supported_explicit_options() {
         let source = http_client("enabled", 512);
-        let expected = source.backend.call_options();
+        let expected = source.clone().into_parts().0.call_options();
         let changed =
             reconfigure_client(&source, BackendKind::Openai, "next-model", "high").unwrap();
+        let (backend, model) = changed.into_parts();
         assert_eq!(
-            serde_json::to_value(changed.backend.call_options()).unwrap(),
+            serde_json::to_value(backend.call_options()).unwrap(),
             serde_json::to_value(expected).unwrap()
         );
-        assert_eq!(changed.backend.reasoning_effort(), Some("high"));
-        assert_eq!(changed.model, "next-model");
+        assert_eq!(backend.reasoning_effort(), Some("high"));
+        assert_eq!(model, "next-model");
     }
 }

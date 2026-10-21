@@ -17,8 +17,8 @@ pub(super) fn planner_with_history(
 ) -> WorldPlanningSession {
     let mut p = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     crate::typestate::edit_drama(&mut p, |d| {
-        d.enabled = enabled;
-        d.characterizations.enabled = false;
+        *d.enabled_mut() = enabled;
+        d.characterizations_mut().enabled = false;
     });
     let context = CommittedContext {
         session: Session {
@@ -53,13 +53,13 @@ pub(super) fn edit_initial_state(
     edit(&mut state);
     let mut prompts = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     crate::typestate::edit_drama(&mut prompts, |config| {
-        config.enabled = state.drama.is_some();
-        config.characterizations.enabled = false;
+        *config.enabled_mut() = state.drama.is_some();
+        config.characterizations_mut().enabled = false;
     });
     *planner = WorldPlanningSession::new(
         state,
         prompts.planner.unwrap(),
-        prompts.drama_designer.filter(|d| d.enabled),
+        prompts.drama_designer.filter(|d| *d.enabled()),
         planner.context().clone(),
         String::new(),
         "seed".into(),

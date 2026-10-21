@@ -20,7 +20,7 @@ pub fn fixture_runtime<
     storage: nekos::storage::Storage,
     writer: W,
     corrector: C,
-    prompts: nekos::config::StartupData,
+    prompts: StartupFixture,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C>> {
     let writer = std::sync::Arc::new(writer);
     let corrector = std::sync::Arc::new(corrector);
@@ -152,7 +152,7 @@ pub fn fixture_balance_runtime<
     storage: nekos::storage::Storage,
     writer: W,
     corrector: C,
-    prompts: nekos::config::StartupData,
+    prompts: StartupFixture,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C>> {
     let writer = std::sync::Arc::new(writer);
     let corrector = std::sync::Arc::new(corrector);
@@ -185,8 +185,8 @@ pub fn fixture_balance_runtime<
 
 /// Load the explicitly selected full startup configuration for offline fixtures.
 #[allow(dead_code)]
-pub fn load_config(path: &std::path::Path) -> nekos::config::Result<nekos::config::StartupData> {
-    nekos::config::RuntimeConfigFile::load(path).map(nekos::config::StartupConfig::into_data)
+pub fn load_config(path: &std::path::Path) -> nekos::config::Result<StartupFixture> {
+    nekos::config::RuntimeConfigFile::load(path).map(StartupFixture::from)
 }
 /// Select a temporary component file explicitly; other components keep their declared sources.
 #[allow(dead_code)]
@@ -194,12 +194,103 @@ pub fn config_with_source(
     field: &str,
     source: &str,
     base: &std::path::Path,
-) -> nekos::config::Result<nekos::config::StartupData> {
+) -> nekos::config::Result<StartupFixture> {
     let file = tempfile::NamedTempFile::new_in(base).unwrap();
     std::fs::write(file.path(), source).unwrap();
     let mut runtime: toml::Value = toml::from_str(include_str!("../../runtime.toml")).unwrap();
     runtime[field] = toml::Value::String(file.path().display().to_string());
     nekos::config::RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap())?
         .resolve(std::path::Path::new("runtime.toml"), |_| None)
-        .map(nekos::config::StartupConfig::into_data)
+        .map(StartupFixture::from)
+}
+
+/// Mutable test inputs; production configuration exposes only checked accessors.
+#[allow(dead_code)]
+#[derive(Clone)]
+pub struct StartupFixture {
+    pub database: std::path::PathBuf,
+    pub workflow: nekos::orchestrator::config::WorkflowConfig,
+    pub planner: Option<nekos::components::planning::config::PlanningConfig>,
+    pub drama_designer: Option<
+        nekos::components::planning::drama::DramaConfig<
+            nekos::components::planning::drama::ConfigChecked,
+        >,
+    >,
+    pub writer: nekos::components::writing::config::WritingConfig,
+    pub revision_writer: nekos::components::writing::config::WritingConfig,
+    pub review: nekos::components::review::config::ReviewConfig,
+    pub character_canon: String,
+    pub player_character: String,
+    pub logging: nekos::config::LoggingConfig,
+    pub llm_backends: nekos::config::LlmBackendsConfig,
+    pub draft: nekos::config::ClientConfig,
+    pub revision: nekos::config::ClientConfig,
+    pub audits:
+        std::collections::BTreeMap<nekos::components::review::AuditId, nekos::config::ClientConfig>,
+    pub verification: nekos::config::ClientConfig,
+    pub revision_continuity: nekos::config::ClientConfig,
+    pub balance: nekos::config::ClientConfig,
+    pub voice: nekos::config::ClientConfig,
+    pub planning: std::collections::BTreeMap<PlanningTask, nekos::config::ClientConfig>,
+}
+#[allow(dead_code)]
+impl StartupFixture {
+    pub fn planning_active(&self, task: PlanningTask) -> bool {
+        nekos::components::planning::config::planning_active(
+            self.planner.as_ref(),
+            self.drama_designer.as_ref(),
+            task,
+        )
+    }
+    pub fn into_unchecked(
+        self,
+    ) -> nekos::config::StartupConfig<nekos::contracts::state::Unchecked> {
+        nekos::config::StartupConfig::new(
+            self.database,
+            self.workflow,
+            self.planner,
+            self.drama_designer,
+            self.writer,
+            self.revision_writer,
+            self.review,
+            self.character_canon,
+            self.player_character,
+            self.logging,
+            self.llm_backends,
+            self.draft,
+            self.revision,
+            self.audits,
+            self.verification,
+            self.revision_continuity,
+            self.balance,
+            self.voice,
+            self.planning,
+        )
+    }
+}
+
+impl From<nekos::config::StartupConfig> for StartupFixture {
+    fn from(config: nekos::config::StartupConfig) -> Self {
+        Self {
+            database: config.database().clone(),
+            workflow: config.workflow().clone(),
+            planner: config.planner().clone(),
+            drama_designer: config.drama_designer().clone(),
+            writer: config.writer().clone(),
+            revision_writer: config.revision_writer().clone(),
+            review: config.review().clone(),
+            character_canon: config.character_canon().clone(),
+            player_character: config.player_character().clone(),
+            logging: config.logging().clone(),
+            llm_backends: config.llm_backends().clone(),
+            draft: config.draft().clone(),
+            revision: config.revision().clone(),
+            audits: config.audits().clone(),
+            verification: config.verification().clone(),
+            revision_continuity: config.revision_continuity().clone(),
+            balance: config.balance().clone(),
+            voice: config.voice().clone(),
+            planning: config.planning().clone(),
+        }
+    }
 }

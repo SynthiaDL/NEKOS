@@ -180,9 +180,9 @@ async fn bundled_scenes_are_valid_unique_and_discoverable() {
     let mut ids = HashSet::new();
     for (path, scene) in scan.files {
         assert!(
-            ids.insert(scene.id.clone()),
+            ids.insert(scene.id().clone()),
             "duplicate scene id {}",
-            scene.id
+            scene.id()
         );
         assert_eq!(SceneFile::load(&path).unwrap(), scene);
     }
@@ -277,19 +277,16 @@ async fn offline_runtime(
 ) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient> {
     use std::{collections::BTreeMap, sync::Arc};
     let storage = nekos::storage::Storage::open(path).await.unwrap();
-    let mut prompts = nekos::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml"))
-        .map(nekos::config::StartupConfig::into_data)
-        .unwrap();
-    prompts.planner = None;
-    prompts.drama_designer = None;
-    prompts.review.balance.policy = None;
-    prompts.review.voice.monitoring = None;
+    let prompts =
+        nekos::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
+    let mut review = prompts.review().clone();
+    review.balance.policy = None;
+    review.voice.monitoring = None;
     let client = Arc::new(OfflineClient);
     let clients = nekos::orchestrator::Clients {
         draft: client.clone(),
         revision: client.clone(),
-        audits: prompts
-            .review
+        audits: review
             .audits
             .iter()
             .map(|a| (a.id.clone(), client.clone()))
@@ -303,12 +300,12 @@ async fn offline_runtime(
     nekos::orchestrator::Orchestrator::new(
         storage,
         clients,
-        prompts.workflow,
-        prompts.planner,
-        prompts.drama_designer,
-        prompts.writer,
-        prompts.revision_writer,
-        prompts.review,
+        prompts.workflow().clone(),
+        None,
+        None,
+        prompts.writer().clone(),
+        prompts.revision_writer().clone(),
+        review,
     )
     .unwrap()
 }

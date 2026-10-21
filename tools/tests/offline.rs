@@ -312,11 +312,11 @@ fn backend_comparison_requires_its_own_review_config_path() {
 fn opening_count_does_not_change_setup_or_payoff_requests() {
     let mut config = nekos::config::RuntimeConfigFile::load(&root().join("runtime.toml"))
         .unwrap()
-        .into_data()
-        .drama_designer
+        .drama_designer()
+        .as_ref()
         .unwrap()
-        .into_data()
-        .event_designer;
+        .event_designer()
+        .clone();
     config.opening.candidate_count = 1;
     for (phase, count) in [
         (DesignerPhase::Opening, 1),

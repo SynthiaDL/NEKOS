@@ -11,18 +11,16 @@ pub(crate) struct ReviewResult<T, State = Unchecked> {
 pub(crate) struct FeedbackChecked {
     rejections: Rejections<RejectionsChecked>,
 }
-impl<T, State> std::ops::Deref for ReviewResult<T, State> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        &self.value
-    }
-}
 impl<T: serde::Serialize, State> serde::Serialize for ReviewResult<T, State> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         self.value.serialize(s)
     }
 }
 impl<T> ReviewResult<T, FeedbackChecked> {
+    pub(crate) fn value(&self) -> &T {
+        &self.value
+    }
+
     pub(crate) fn into_parts(self) -> (T, Rejections<RejectionsChecked>) {
         (self.value, self.state.rejections)
     }

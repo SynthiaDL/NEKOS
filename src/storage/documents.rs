@@ -8,10 +8,10 @@ use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 pub(super) fn validate_documents(documents: &[Document]) -> Result<()> {
     let mut kinds = BTreeSet::new();
     for document in documents {
-        if !kinds.insert(&document.kind) {
+        if !kinds.insert(document.kind()) {
             return Err(Error::InvalidStoredDocument(format!(
                 "duplicate document kind {}",
-                document.kind
+                document.kind()
             )));
         }
     }
@@ -31,15 +31,15 @@ pub(super) fn write_documents(
     let mut statement = db.prepare(sql)?;
     for document in documents {
         let payload = document
-            .payload
+            .payload()
             .as_ref()
             .map(serde_json::to_string)
             .transpose()
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         statement.execute(rusqlite::params![
             owner,
-            document.kind,
-            document.version,
+            document.kind(),
+            document.version(),
             payload
         ])?;
     }
@@ -50,12 +50,7 @@ fn decode_document(kind: String, raw: Option<(u32, Option<String>)>) -> Result<O
         return Ok(None);
     };
     Ok(Some(
-        Document::new(crate::contracts::persistence::DocumentData {
-            kind,
-            version,
-            payload: Some(serde_json::from_str(&payload)?),
-        })
-        .check()?,
+        Document::new(kind, version, Some(serde_json::from_str(&payload)?)).check()?,
     ))
 }
 

@@ -10,7 +10,7 @@ pub(crate) async fn run() -> Result<()> {
     let config = RuntimeConfigFile::load(&args.config)
         .with_context(|| format!("loading runtime configuration {}", args.config.display()))?;
     tracing_subscriber::fmt()
-        .with_env_filter(config.logging.filter.clone())
+        .with_env_filter(config.logging().filter.clone())
         .with_target(false)
         .init();
     startup::run(config).await

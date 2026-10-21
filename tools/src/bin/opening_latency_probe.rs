@@ -56,13 +56,13 @@ async fn main() -> nekos::Result<()> {
     let cases = load_cases(&dir.join("latency-cases.json"))?;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = &*runtime;
+    let prompts = &runtime;
     let config = prompts
-        .drama_designer
+        .drama_designer()
         .clone()
         .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?
-        .into_data()
-        .event_designer;
+        .event_designer()
+        .clone();
     std::fs::write(
         dir.join("latency-instructions.txt"),
         &config.opening.instructions,
@@ -72,14 +72,14 @@ async fn main() -> nekos::Result<()> {
         return Ok(());
     }
     let mut client_config =
-        runtime.planning[&nekos::components::planning::PlanningTask::Opening].clone();
+        runtime.planning()[&nekos::components::planning::PlanningTask::Opening].clone();
     if let Some(model) = args.model {
-        client_config.model = model;
+        *client_config.model_mut() = model;
     }
-    let model = client_config.model.clone();
+    let model = client_config.clone().into_parts().1;
     let client = client_config
         .clone()
-        .check(&runtime.llm_backends)?
+        .check(runtime.llm_backends())?
         .prepare()?
         .build_structured(None)?;
     let mut jobs = Vec::new();

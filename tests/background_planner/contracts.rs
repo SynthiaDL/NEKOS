@@ -16,7 +16,7 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
         .unwrap();
     let input: serde_json::Value = serde_json::from_str(&persona.request.input.text()).unwrap();
     let catalog = input["drama"]["catalog"].as_array().unwrap();
-    let facets = &config.drama_designer.as_ref().unwrap().facets;
+    let facets = config.drama_designer.as_ref().unwrap().facets();
     assert_eq!(catalog.len(), facets.len());
     for (entry, facet) in catalog.iter().zip(facets) {
         assert_eq!(entry["id"], facet.id);

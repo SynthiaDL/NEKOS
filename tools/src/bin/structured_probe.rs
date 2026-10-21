@@ -87,7 +87,7 @@ async fn main() -> Result<()> {
     }))?;
     let client = config
         .clone()
-        .check(&runtime.llm_backends)?
+        .check(runtime.llm_backends())?
         .prepare()?
         .build_structured(None)?;
     let result = request.decode::<serde_json::Value, _>(client.complete(&request).await?)?;

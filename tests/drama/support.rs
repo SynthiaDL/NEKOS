@@ -9,8 +9,7 @@ pub(super) fn catalog() -> DramaConfig {
         .unwrap()
         .drama_designer
         .unwrap()
-        .into_data()
-        .into()
+        .into_unchecked()
 }
 
 pub(super) fn eligible(name: &str, available: bool) -> Eligibility {

@@ -317,9 +317,9 @@ fn render_scenes(
         writeln!(
             out,
             "  {}  {}  [{}]  {}",
-            scene.id,
-            scene.title,
-            if ids.contains(scene.id.as_str()) {
+            scene.id(),
+            scene.title(),
+            if ids.contains(scene.id().as_str()) {
                 "imported"
             } else {
                 "available"

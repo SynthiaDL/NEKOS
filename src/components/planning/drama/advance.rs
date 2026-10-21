@@ -52,7 +52,7 @@ impl DramaState {
             required_actors,
             reviews,
         } = checks;
-        let v = &config.intervention;
+        let v = &config.config.intervention;
         self.apply_reviews(reviews, turn);
         self.window_turns = window_turns.to_vec();
         self.metrics.clone_from(&a.metrics);
@@ -77,8 +77,8 @@ impl DramaState {
             }
         }
         self.protected_actors.clone_from(&protected_actors);
-        let increment = config.turn_pressure
-            + minutes.min(config.minute_cap) / config.minutes_per_pressure
+        let increment = config.config.turn_pressure
+            + minutes.min(config.config.minute_cap) / config.config.minutes_per_pressure
             + if persona_repeating {
                 v.persona_pressure
             } else {

@@ -99,7 +99,7 @@ fn npcs_with_the_player_can_be_sought_out_but_never_leave() {
 fn partners_in_young_activities_are_drawn_less_often() {
     let (mut config, mut assessment, mut initial, mut actors) = fixture(Kind::Dyadic, &["a", "b"]);
     actors.push("d".into());
-    config.facets[0].characters = actors.clone();
+    config.facets_mut()[0].characters = actors.clone();
     assessment.eligibility.push(Eligibility {
         actor: "d".into(),
         available: true,
@@ -137,7 +137,7 @@ fn partners_in_young_activities_are_drawn_less_often() {
 #[test]
 fn ordinary_draw_prefers_counterparts_who_are_free() {
     let (mut config, assessment, mut initial, actors) = fixture(Kind::Dyadic, &["a", "b"]);
-    config.facets[0].profiles = default_profiles()
+    config.facets_mut()[0].profiles = default_profiles()
         .into_iter()
         .filter(|p| p.scale == Scale::SingleBeat)
         .map(|mut p| {
@@ -172,7 +172,7 @@ fn ordinary_draw_prefers_counterparts_who_are_free() {
 #[test]
 fn asleep_npcs_are_approached_at_the_floor_but_never_act_and_absent_ones_are_never_drawn() {
     let (mut config, mut assessment, mut initial, actors) = fixture(Kind::Dyadic, &["a", "b"]);
-    config.facets[0].profiles = default_profiles()
+    config.facets_mut()[0].profiles = default_profiles()
         .into_iter()
         .filter(|p| p.scale == Scale::SingleBeat)
         .map(|mut p| {
@@ -205,7 +205,7 @@ fn asleep_npcs_are_approached_at_the_floor_but_never_act_and_absent_ones_are_nev
 #[test]
 fn npcs_not_ready_to_turn_from_their_activity_are_never_cast() {
     let (mut config, assessment, mut initial, actors) = fixture(Kind::Dyadic, &["a", "b"]);
-    config.facets[0].profiles = default_profiles()
+    config.facets_mut()[0].profiles = default_profiles()
         .into_iter()
         .filter(|p| p.scale == Scale::SingleBeat)
         .map(|mut p| {
@@ -213,7 +213,7 @@ fn npcs_not_ready_to_turn_from_their_activity_are_never_cast() {
             p
         })
         .collect();
-    config.cast_size_weights = [1, 0, 0];
+    *config.cast_size_weights_mut() = [1, 0, 0];
     // a and b just started playing; c holds a direction but is free of activities.
     initial.topology = chain_from(
         vec![vec![], vec![structure(Kind::Dyadic, &["a", "b"], 2)]],
@@ -276,7 +276,7 @@ fn npcs_with_the_player_stay_until_the_activity_outlasts_its_longest() {
 #[test]
 fn a_scene_too_young_to_leave_keeps_counterparts_inside_it() {
     let (mut config, assessment, mut initial, actors) = fixture(Kind::Dyadic, &["a", "b"]);
-    config.cast_size_weights = [1, 0, 0];
+    *config.cast_size_weights_mut() = [1, 0, 0];
     initial.pressure = 100.0;
     initial.cooldown_remaining = 0;
     let breakfast = |start: &str| {

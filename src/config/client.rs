@@ -109,17 +109,30 @@ impl BackendSettings {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq)]
-pub struct ClientSettings {
-    pub backend: BackendSettings,
-    pub model: String,
-}
 use crate::contracts::state::Unchecked;
-#[derive(Clone)]
+
+/// Client settings can be read after their backend configuration has been checked.
+/// ```compile_fail
+/// use nekos::config::ClientConfig;
+/// fn read(raw: ClientConfig) { raw.model(); }
+/// ```
+/// ```compile_fail
+/// use nekos::config::{ClientChecked, ClientConfig};
+/// fn edit(mut checked: ClientConfig<ClientChecked>) { checked.model_mut(); }
+/// ```
+#[derive(Clone, accessory::Accessors)]
+#[access(get, bounds(State: ClientValidatedState))]
 pub struct ClientConfig<State = Unchecked> {
-    settings: ClientSettings,
+    backend: BackendSettings,
+    model: String,
+    #[access(skip)]
     state: State,
 }
+mod sealed {
+    pub trait Validated {}
+}
+/// States whose client settings passed backend validation.
+pub trait ClientValidatedState: sealed::Validated {}
 #[derive(Clone)]
 pub struct ClientChecked {
     backends: Arc<LlmBackendsConfig>,
@@ -128,36 +141,43 @@ pub struct ClientChecked {
 pub struct ClientReady {
     backend: Arc<dyn Backend>,
 }
+impl sealed::Validated for ClientChecked {}
+impl sealed::Validated for ClientReady {}
+impl ClientValidatedState for ClientChecked {}
+impl ClientValidatedState for ClientReady {}
 impl<State> std::fmt::Debug for ClientConfig<State> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.settings.fmt(f)
+        f.debug_struct("ClientConfig")
+            .field("backend", &self.backend)
+            .field("model", &self.model)
+            // Validation and prepared transport state may retain credentials.
+            .finish_non_exhaustive()
     }
 }
-impl<State> std::ops::Deref for ClientConfig<State> {
-    type Target = ClientSettings;
-    fn deref(&self) -> &ClientSettings {
-        &self.settings
-    }
-}
-impl std::ops::DerefMut for ClientConfig<Unchecked> {
-    fn deref_mut(&mut self) -> &mut ClientSettings {
-        &mut self.settings
-    }
-}
-impl From<ClientSettings> for ClientConfig<Unchecked> {
-    fn from(settings: ClientSettings) -> Self {
-        Self {
-            settings,
-            state: Unchecked,
-        }
-    }
-}
-impl<State> ClientConfig<State> {
-    pub fn into_settings(self) -> ClientSettings {
-        self.settings
+impl<State: ClientValidatedState> ClientConfig<State> {
+    /// Discard validation before deliberately changing client settings.
+    pub fn into_unchecked(self) -> ClientConfig<Unchecked> {
+        ClientConfig::new(self.backend, self.model)
     }
 }
 impl ClientConfig<Unchecked> {
+    pub fn new(backend: BackendSettings, model: String) -> Self {
+        Self {
+            backend,
+            model,
+            state: Unchecked,
+        }
+    }
+    /// Recover unvalidated inputs for explicit inspection or reconstruction.
+    pub fn into_parts(self) -> (BackendSettings, String) {
+        (self.backend, self.model)
+    }
+    pub fn backend_mut(&mut self) -> &mut BackendSettings {
+        &mut self.backend
+    }
+    pub fn model_mut(&mut self) -> &mut String {
+        &mut self.model
+    }
     pub fn check(self, backends: &LlmBackendsConfig) -> Result<ClientConfig<ClientChecked>> {
         self.check_with(Arc::new(backends.clone()))
     }
@@ -167,7 +187,8 @@ impl ClientConfig<Unchecked> {
     ) -> Result<ClientConfig<ClientChecked>> {
         self.validate(&backends)?;
         Ok(ClientConfig {
-            settings: self.settings,
+            backend: self.backend,
+            model: self.model,
             state: ClientChecked { backends },
         })
     }
@@ -224,7 +245,8 @@ impl ClientConfig<ClientChecked> {
     pub fn prepare(self) -> Result<ClientConfig<ClientReady>> {
         let backend = self.build_backend()?;
         Ok(ClientConfig {
-            settings: self.settings,
+            backend: self.backend,
+            model: self.model,
             state: ClientReady { backend },
         })
     }
@@ -478,11 +500,7 @@ impl ClientFile {
                 options: http,
             },
         };
-        Ok(ClientSettings {
-            backend,
-            model: r.model,
-        }
-        .into())
+        Ok(ClientConfig::new(backend, r.model))
     }
 }
 impl<'de> serde::Deserialize<'de> for ClientConfig {

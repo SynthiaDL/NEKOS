@@ -445,7 +445,7 @@ impl Runtime {
         let delivery = crate::inference::cache::prepare(
             self.store.as_ref(),
             self.backend.as_ref(),
-            request,
+            request.request(),
             context,
             &messages,
         )
@@ -519,6 +519,7 @@ impl Runtime {
         request: &types::Invocation<types::OptionsChecked>,
         context: &LogicalContext,
     ) -> Result<PreparedSession> {
+        let request = request.request();
         let scope = context.authority.clone().unwrap_or_else(|| Authority {
             session_id: uuid::Uuid::now_v7().to_string(),
             lane: request.name.clone(),

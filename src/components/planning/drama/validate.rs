@@ -1,6 +1,6 @@
 use super::{
-    AppearanceBatch, BTreeSet, DramaConfigData, DramaState, InterventionAssessment, Result,
-    advance::DramaAdvanceContext, invalid,
+    AppearanceBatch, BTreeSet, ConfigChecked, DramaConfig, DramaState, InterventionAssessment,
+    Result, advance::DramaAdvanceContext, invalid,
 };
 
 /// Assessment acceptance is a one-way transition; only checked values can advance drama.
@@ -90,7 +90,7 @@ pub(super) fn check_boundary(
     a: &InterventionAssessment,
     ctx: &DramaAdvanceContext<'_>,
 ) -> Result<()> {
-    let v = &ctx.config.intervention;
+    let v = &ctx.config.config.intervention;
     if !ctx.minutes.is_finite()
         || ctx.minutes < 0.0
         || !state.pressure.is_finite()
@@ -108,7 +108,7 @@ pub(super) fn check_boundary(
 impl DramaState {
     pub fn validate_appearances(
         &self,
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         batches: &[AppearanceBatch],
         committed: &[(usize, String)],
         player: &str,
@@ -130,7 +130,7 @@ impl DramaState {
                 if item.actor == player
                     || !seen.insert((&item.actor, &item.facet_id))
                     || !config
-                        .facets
+                        .facets()
                         .iter()
                         .any(|f| f.id == item.facet_id && f.characters.contains(&item.actor))
                 {
@@ -143,13 +143,13 @@ impl DramaState {
     /// Only committed text is evidence; empty batches explicitly mean no recognizable facet.
     pub fn refresh_appearances(
         &mut self,
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         batches: &[AppearanceBatch],
         committed: &[(usize, String)],
         player: &str,
     ) -> Result<()> {
         self.validate_appearances(config, batches, committed, player)?;
-        let d = &config.intervention.diversity;
+        let d = &config.config.intervention.diversity;
         self.appearances.extend_from_slice(batches);
         if let Some(b) = batches.last() {
             self.appearances_through_turn = b.turn;
@@ -161,7 +161,7 @@ impl DramaState {
 }
 
 fn validate_eligibility(
-    config: &DramaConfigData,
+    config: &DramaConfig<ConfigChecked>,
     eligibility: &[super::Eligibility],
     characters: &[String],
     player: &str,
@@ -179,7 +179,7 @@ fn validate_eligibility(
             if x.reason.trim().is_empty()
                 || !excluded.insert(&x.facet_id)
                 || !config
-                    .facets
+                    .facets()
                     .iter()
                     .any(|f| f.id == x.facet_id && f.characters.contains(&e.actor))
             {
@@ -240,7 +240,7 @@ pub fn validate_persona(
         let mut active_ids = BTreeSet::new();
         for active in &e.active_facets {
             let facet = config
-                .facets
+                .facets()
                 .iter()
                 .find(|f| f.id == active.facet_id && f.characters.contains(&e.actor))
                 .ok_or_else(|| invalid("unknown active actor/facet pair"))?;

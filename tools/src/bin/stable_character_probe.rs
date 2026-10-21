@@ -49,7 +49,7 @@ async fn main() -> nekos::Result<()> {
     let names: Vec<String> = args.collect();
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = &runtime.review;
+    let prompts = runtime.review();
     let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
     // Select an audit explicitly; instruction and question variants are independent controls.
     let audit_id = selected_audit_id()?;

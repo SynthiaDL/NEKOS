@@ -107,7 +107,7 @@ impl WorldPlanningSession {
         let characters = planning.characters.clone();
         if config
             .as_ref()
-            .is_some_and(|c| !c.enabled || c.characters() != characters.as_slice())
+            .is_some_and(|c| !c.enabled() || c.characters() != characters.as_slice())
         {
             return Err(invalid(
                 "drama configuration must be enabled and checked against the planning roster",
@@ -203,7 +203,7 @@ impl WorldPlanningSession {
         {
             let assigned =
                 config
-                    .characterizations
+                    .characterizations()
                     .assign(&mut direction.core.selections, &verdicts, seed);
             traces.extend(assigned);
         }
@@ -231,7 +231,7 @@ impl WorldPlanningSession {
         let Some(config) = &self.config else {
             return vec![];
         };
-        config.characterizations.offered(
+        config.characterizations().offered(
             &self.state.background.foreground,
             &self.context.session.player_character,
         )
@@ -244,7 +244,7 @@ impl WorldPlanningSession {
         checks: crate::components::planning::drama::validate::AdvanceChecks,
     ) -> Result<()> {
         if let Some(c) = self.config.clone() {
-            let v = &c.intervention;
+            let v = c.intervention();
             let a = value
                 .drama
                 .as_ref()

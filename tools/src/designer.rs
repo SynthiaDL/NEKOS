@@ -60,7 +60,7 @@ pub fn designer_request(
     Ok(StructuredRequest {
         logical_context: None,
         name: format!("drama_{}", phase.label()),
-        instructions: render_player_character(&config.instructions, &payload.player_character),
+        instructions: render_player_character(&config.instructions, payload.player_character()),
         developer_instructions: String::new(),
         input: serde_json::to_string(&Envelope {
             payload,
@@ -77,25 +77,34 @@ pub fn designer_request(
 }
 /// Isolated tool input is decoded once, before requests are rendered. Additional reference
 /// fields are passed through opaquely; they never select a task or acceptance condition.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DesignerInputData {
-    pub player_character: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub foreground: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub committed_turns: Option<Vec<DesignerTurn>>,
-    #[serde(rename = "phase", skip_serializing)]
-    _phase: Option<String>,
-    #[serde(rename = "candidate_count", skip_serializing)]
-    _candidate_count: Option<usize>,
-    #[serde(flatten)]
-    reference: std::collections::BTreeMap<String, Value>,
-}
-#[derive(Debug, Clone)]
+/// Only phase-checked inputs expose their validated fields.
+///
+/// ```compile_fail
+/// use nekos_tools::designer::DesignerInput;
+/// let input: DesignerInput = serde_json::from_str("{}").unwrap();
+/// input.player_character();
+/// ```
+/// ```compile_fail
+/// use nekos_tools::designer::{DesignerInput, PhaseChecked};
+/// let input: DesignerInput<PhaseChecked> = serde_json::from_str("{}").unwrap();
+/// ```
+#[derive(Debug, Clone, accessory::Accessors)]
+#[access(get, bounds(State: CheckedDesignerState))]
 pub struct DesignerInput<State = DesignerTask> {
-    data: DesignerInputData,
+    player_character: String,
+    foreground: Option<Vec<String>>,
+    committed_turns: Option<Vec<DesignerTurn>>,
+    #[access(skip)]
+    reference: std::collections::BTreeMap<String, Value>,
+    #[access(skip)]
     state: State,
 }
+mod checked_state {
+    pub trait Sealed {}
+    impl Sealed for super::PhaseChecked {}
+}
+pub trait CheckedDesignerState: checked_state::Sealed {}
+impl CheckedDesignerState for PhaseChecked {}
 #[derive(Debug, Clone)]
 pub enum PhaseChecked {
     Opening {
@@ -128,12 +137,6 @@ impl DesignerPayload for PhaseChecked {
         })
     }
 }
-impl<State> std::ops::Deref for DesignerInput<State> {
-    type Target = DesignerInputData;
-    fn deref(&self) -> &DesignerInputData {
-        &self.data
-    }
-}
 impl<State: DesignerPayload> Serialize for DesignerInput<State> {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -141,12 +144,20 @@ impl<State: DesignerPayload> Serialize for DesignerInput<State> {
     ) -> std::result::Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Wire<'a> {
+            player_character: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            foreground: &'a Option<Vec<String>>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            committed_turns: &'a Option<Vec<DesignerTurn>>,
             #[serde(flatten)]
-            data: &'a DesignerInputData,
+            reference: &'a std::collections::BTreeMap<String, Value>,
             task: Value,
         }
         Wire {
-            data: &self.data,
+            player_character: &self.player_character,
+            foreground: &self.foreground,
+            committed_turns: &self.committed_turns,
+            reference: &self.reference,
             task: self.state.task_value().map_err(serde::ser::Error::custom)?,
         }
         .serialize(serializer)
@@ -156,14 +167,26 @@ impl<'de> Deserialize<'de> for DesignerInput {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
-        let mut value = Value::deserialize(deserializer)?;
-        let task = value
-            .as_object_mut()
-            .and_then(|o| o.remove("task"))
-            .ok_or_else(|| serde::de::Error::missing_field("task"))?;
+        #[derive(Deserialize)]
+        struct Wire {
+            player_character: String,
+            foreground: Option<Vec<String>>,
+            committed_turns: Option<Vec<DesignerTurn>>,
+            #[serde(rename = "phase")]
+            _phase: Option<String>,
+            #[serde(rename = "candidate_count")]
+            _candidate_count: Option<usize>,
+            task: DesignerTask,
+            #[serde(flatten)]
+            reference: std::collections::BTreeMap<String, Value>,
+        }
+        let w = Wire::deserialize(deserializer)?;
         Ok(Self {
-            data: serde_json::from_value(value).map_err(serde::de::Error::custom)?,
-            state: serde_json::from_value(task).map_err(serde::de::Error::custom)?,
+            player_character: w.player_character,
+            foreground: w.foreground,
+            committed_turns: w.committed_turns,
+            reference: w.reference,
+            state: w.task,
         })
     }
 }
@@ -243,7 +266,6 @@ impl DesignerInput {
             DesignerTask::Setups(events) => PhaseChecked::Setups {
                 events,
                 committed: self
-                    .data
                     .committed_turns
                     .as_ref()
                     .ok_or_else(|| {
@@ -255,7 +277,10 @@ impl DesignerInput {
             },
         };
         Ok(DesignerInput {
-            data: self.data,
+            player_character: self.player_character,
+            foreground: self.foreground,
+            committed_turns: self.committed_turns,
+            reference: self.reference,
             state,
         })
     }
@@ -333,5 +358,33 @@ pub fn validate_designer_output(
             )?;
             Ok(serde_json::json!({"setup_contract":true,"hooks":state.hooks}))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn checked_input_preserves_reference_fields_and_removes_envelope_metadata() {
+        let mut wire: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/drama-opening-input.json"
+        ))
+        .unwrap();
+        wire["phase"] = json!("opaque metadata");
+        wire["candidate_count"] = json!(99);
+        wire["extra_reference"] = json!({"facts": ["one"]});
+        let input: DesignerInput = serde_json::from_value(wire.clone()).unwrap();
+        let checked = input.check(DesignerPhase::Opening).unwrap();
+        let encoded = serde_json::to_value(&checked).unwrap();
+        assert_eq!(
+            encoded["player_character"],
+            json!(checked.player_character())
+        );
+        wire.as_object_mut().unwrap().remove("phase");
+        wire.as_object_mut().unwrap().remove("candidate_count");
+        assert_eq!(encoded, wire);
+        assert!(checked.opening_constraints().is_ok());
     }
 }

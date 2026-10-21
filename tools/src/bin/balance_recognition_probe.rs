@@ -43,7 +43,7 @@ async fn main() -> nekos::Result<()> {
     let out = &args.output;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let prompts = &runtime.review;
+    let prompts = runtime.review();
     let production = prompts.balance.policy.as_ref().ok_or_else(|| {
         ConfigError::InvalidConfiguration(
             "Balance probe requires its own enabled recognition configuration".into(),

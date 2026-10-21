@@ -26,14 +26,14 @@ pub fn planning_active(
     if task == PlanningTask::Background {
         return true;
     }
-    let Some(d) = drama.filter(|d| d.enabled) else {
+    let Some(d) = drama.filter(|d| *d.enabled()) else {
         return false;
     };
     match task {
-        PlanningTask::Characterizations => d.characterizations.enabled,
-        PlanningTask::Coupling => d.intervention.activity_coupling.enabled,
+        PlanningTask::Characterizations => d.characterizations().enabled,
+        PlanningTask::Coupling => d.intervention().activity_coupling.enabled,
         PlanningTask::OpeningReview | PlanningTask::OpeningRevision => {
-            d.event_designer.opening_review_enabled
+            d.event_designer().opening_review_enabled
         }
         _ => true,
     }
@@ -85,7 +85,7 @@ pub fn validate_planning_pair(
         planner.validate()?;
     }
     if let Some(drama) = drama {
-        if !drama.enabled {
+        if !drama.enabled() {
             return Err(Error::InvalidConfiguration(
                 "disabled drama must be represented by no drama configuration".into(),
             ));

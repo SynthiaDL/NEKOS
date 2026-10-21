@@ -314,28 +314,33 @@ pub struct Facet {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DramaConfigData {
+struct DramaConfigData {
     #[serde(
         default,
         skip_serializing_if = "crate::components::planning::characterization::Config::is_disabled"
     )]
-    pub characterizations: crate::components::planning::characterization::Config,
+    characterizations: crate::components::planning::characterization::Config,
     #[serde(default)]
-    pub event_designer: crate::components::planning::drama::events::CreativePlanningConfig,
+    event_designer: crate::components::planning::drama::events::CreativePlanningConfig,
     #[serde(default)]
-    pub intervention: InterventionConfig,
-    pub enabled: bool,
-    pub facets: Vec<Facet>,
-    pub turn_pressure: f64,
-    pub minute_cap: f64,
-    pub minutes_per_pressure: f64,
-    pub probability_divisor: f64,
-    pub actor_history_window: usize,
-    pub facet_history_window: usize,
-    pub cast_size_weights: [u32; 3],
+    intervention: InterventionConfig,
+    enabled: bool,
+    facets: Vec<Facet>,
+    turn_pressure: f64,
+    minute_cap: f64,
+    minutes_per_pressure: f64,
+    probability_divisor: f64,
+    actor_history_window: usize,
+    facet_history_window: usize,
+    cast_size_weights: [u32; 3],
 }
 
 /// Configuration transitions from editable input to an immutable roster-bound value.
+/// Checked snapshots share immutable storage; editing requires dropping the roster proof.
+/// ```compile_fail
+/// use nekos::components::planning::drama::{DramaConfig, ConfigChecked};
+/// fn edit(mut checked: DramaConfig<ConfigChecked>) { checked.intervention_mut(); }
+/// ```
 #[derive(Debug, Clone)]
 pub struct DramaConfig<State = crate::contracts::state::Unchecked> {
     config: std::sync::Arc<DramaConfigData>,
@@ -344,17 +349,6 @@ pub struct DramaConfig<State = crate::contracts::state::Unchecked> {
 #[derive(Debug, Clone)]
 pub struct ConfigChecked {
     characters: std::sync::Arc<[String]>,
-}
-impl<State> std::ops::Deref for DramaConfig<State> {
-    type Target = DramaConfigData;
-    fn deref(&self) -> &DramaConfigData {
-        &self.config
-    }
-}
-impl std::ops::DerefMut for DramaConfig {
-    fn deref_mut(&mut self) -> &mut DramaConfigData {
-        std::sync::Arc::make_mut(&mut self.config)
-    }
 }
 impl<State> Serialize for DramaConfig<State> {
     fn serialize<S: serde::Serializer>(
@@ -379,18 +373,171 @@ impl From<DramaConfigData> for DramaConfig {
         }
     }
 }
-impl<State> DramaConfig<State> {
-    /// Extract wire data. Any subsequent use as configuration requires validation again.
-    pub fn into_data(self) -> DramaConfigData {
-        std::sync::Arc::unwrap_or_clone(self.config)
-    }
-}
 impl DramaConfig<ConfigChecked> {
+    /// Discard the roster-bound proof before editing configuration.
+    pub fn into_unchecked(self) -> DramaConfig {
+        DramaConfig {
+            config: self.config,
+            state: crate::contracts::state::Unchecked,
+        }
+    }
+    pub fn characterizations(&self) -> &crate::components::planning::characterization::Config {
+        &self.config.characterizations
+    }
+    pub fn event_designer(
+        &self,
+    ) -> &crate::components::planning::drama::events::CreativePlanningConfig {
+        &self.config.event_designer
+    }
+    pub fn intervention(&self) -> &InterventionConfig {
+        &self.config.intervention
+    }
+    pub fn enabled(&self) -> &bool {
+        &self.config.enabled
+    }
+    pub fn facets(&self) -> &Vec<Facet> {
+        &self.config.facets
+    }
+    pub fn turn_pressure(&self) -> &f64 {
+        &self.config.turn_pressure
+    }
+    pub fn minute_cap(&self) -> &f64 {
+        &self.config.minute_cap
+    }
+    pub fn minutes_per_pressure(&self) -> &f64 {
+        &self.config.minutes_per_pressure
+    }
+    pub fn probability_divisor(&self) -> &f64 {
+        &self.config.probability_divisor
+    }
+    pub fn actor_history_window(&self) -> &usize {
+        &self.config.actor_history_window
+    }
+    pub fn facet_history_window(&self) -> &usize {
+        &self.config.facet_history_window
+    }
+    pub fn cast_size_weights(&self) -> &[u32; 3] {
+        &self.config.cast_size_weights
+    }
+
     pub fn characters(&self) -> &[String] {
         &self.state.characters
     }
 }
 impl DramaConfig {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "all independent configuration inputs are explicit"
+    )]
+    pub fn new(
+        characterizations: crate::components::planning::characterization::Config,
+        event_designer: crate::components::planning::drama::events::CreativePlanningConfig,
+        intervention: InterventionConfig,
+        enabled: bool,
+        facets: Vec<Facet>,
+        turn_pressure: f64,
+        minute_cap: f64,
+        minutes_per_pressure: f64,
+        probability_divisor: f64,
+        actor_history_window: usize,
+        facet_history_window: usize,
+        cast_size_weights: [u32; 3],
+    ) -> Self {
+        DramaConfigData {
+            characterizations,
+            event_designer,
+            intervention,
+            enabled,
+            facets,
+            turn_pressure,
+            minute_cap,
+            minutes_per_pressure,
+            probability_divisor,
+            actor_history_window,
+            facet_history_window,
+            cast_size_weights,
+        }
+        .into()
+    }
+    pub fn characterizations(&self) -> &crate::components::planning::characterization::Config {
+        &self.config.characterizations
+    }
+    pub fn characterizations_mut(
+        &mut self,
+    ) -> &mut crate::components::planning::characterization::Config {
+        &mut std::sync::Arc::make_mut(&mut self.config).characterizations
+    }
+    pub fn event_designer(
+        &self,
+    ) -> &crate::components::planning::drama::events::CreativePlanningConfig {
+        &self.config.event_designer
+    }
+    pub fn event_designer_mut(
+        &mut self,
+    ) -> &mut crate::components::planning::drama::events::CreativePlanningConfig {
+        &mut std::sync::Arc::make_mut(&mut self.config).event_designer
+    }
+    pub fn intervention(&self) -> &InterventionConfig {
+        &self.config.intervention
+    }
+    pub fn intervention_mut(&mut self) -> &mut InterventionConfig {
+        &mut std::sync::Arc::make_mut(&mut self.config).intervention
+    }
+    pub fn enabled(&self) -> &bool {
+        &self.config.enabled
+    }
+    pub fn enabled_mut(&mut self) -> &mut bool {
+        &mut std::sync::Arc::make_mut(&mut self.config).enabled
+    }
+    pub fn facets(&self) -> &Vec<Facet> {
+        &self.config.facets
+    }
+    pub fn facets_mut(&mut self) -> &mut Vec<Facet> {
+        &mut std::sync::Arc::make_mut(&mut self.config).facets
+    }
+    pub fn turn_pressure(&self) -> &f64 {
+        &self.config.turn_pressure
+    }
+    pub fn turn_pressure_mut(&mut self) -> &mut f64 {
+        &mut std::sync::Arc::make_mut(&mut self.config).turn_pressure
+    }
+    pub fn minute_cap(&self) -> &f64 {
+        &self.config.minute_cap
+    }
+    pub fn minute_cap_mut(&mut self) -> &mut f64 {
+        &mut std::sync::Arc::make_mut(&mut self.config).minute_cap
+    }
+    pub fn minutes_per_pressure(&self) -> &f64 {
+        &self.config.minutes_per_pressure
+    }
+    pub fn minutes_per_pressure_mut(&mut self) -> &mut f64 {
+        &mut std::sync::Arc::make_mut(&mut self.config).minutes_per_pressure
+    }
+    pub fn probability_divisor(&self) -> &f64 {
+        &self.config.probability_divisor
+    }
+    pub fn probability_divisor_mut(&mut self) -> &mut f64 {
+        &mut std::sync::Arc::make_mut(&mut self.config).probability_divisor
+    }
+    pub fn actor_history_window(&self) -> &usize {
+        &self.config.actor_history_window
+    }
+    pub fn actor_history_window_mut(&mut self) -> &mut usize {
+        &mut std::sync::Arc::make_mut(&mut self.config).actor_history_window
+    }
+    pub fn facet_history_window(&self) -> &usize {
+        &self.config.facet_history_window
+    }
+    pub fn facet_history_window_mut(&mut self) -> &mut usize {
+        &mut std::sync::Arc::make_mut(&mut self.config).facet_history_window
+    }
+    pub fn cast_size_weights(&self) -> &[u32; 3] {
+        &self.config.cast_size_weights
+    }
+    pub fn cast_size_weights_mut(&mut self) -> &mut [u32; 3] {
+        &mut std::sync::Arc::make_mut(&mut self.config).cast_size_weights
+    }
+
     pub fn check(self, characters: &[String]) -> Result<DramaConfig<ConfigChecked>> {
         if characters.is_empty()
             || characters.iter().any(|c| c.trim().is_empty())
@@ -641,33 +788,46 @@ mod tests {
             .flat_map(|f| f.characters.iter().cloned())
             .collect::<Vec<_>>();
         let (mut config, _, _) = fixture();
-        config.facets = facets;
-        config.validate(&actors).unwrap();
-        let absent = config.facets.iter().find(|f| f.boundary.is_none()).unwrap();
+        *config.facets_mut() = facets;
+        config.config.validate(&actors).unwrap();
+        let absent = config
+            .config
+            .facets
+            .iter()
+            .find(|f| f.boundary.is_none())
+            .unwrap();
         let serialized = serde_json::to_value(absent).unwrap();
         assert!(serialized.get("boundary").is_none());
         assert!(serialized.get("source").is_none());
-        assert!(config.facets.iter().any(|f| f.boundary.is_some()));
-        config.facets[0].boundary = Some("  ".into());
-        assert!(config.validate(&actors).is_err());
+        assert!(config.config.facets.iter().any(|f| f.boundary.is_some()));
+        config.facets_mut()[0].boundary = Some("  ".into());
+        assert!(config.config.validate(&actors).is_err());
     }
 
     use super::*;
 
     #[test]
     fn runtime_configuration_is_an_immutable_snapshot_with_stable_seed_serialization() {
-        let (mut raw, _, actors) = intervention_fixture();
+        let (raw, _, actors) = intervention_fixture();
         let expected = serde_json::to_value(&raw).unwrap();
-        let checked = raw.clone().check(&actors).unwrap();
-        raw.turn_pressure += 10.0;
+        let checked = raw.check(&actors).unwrap();
+        let clone = checked.clone();
+        assert!(std::sync::Arc::ptr_eq(&checked.config, &clone.config));
+        let mut edited = clone.into_unchecked();
+        assert!(std::sync::Arc::ptr_eq(&checked.config, &edited.config));
+        *edited.turn_pressure_mut() += 10.0;
+        assert!(!std::sync::Arc::ptr_eq(&checked.config, &edited.config));
         assert_eq!(serde_json::to_value(&checked).unwrap(), expected);
         assert_eq!(checked.characters(), actors);
-        assert!(raw.clone().check(&[]).is_err());
+        let rechecked = edited.clone().check(&actors).unwrap();
+        assert_eq!(*rechecked.turn_pressure(), *checked.turn_pressure() + 10.0);
+        assert_eq!(rechecked.characters(), checked.characters());
+        assert!(edited.clone().check(&[]).is_err());
         let mut duplicate = actors.clone();
         duplicate.push(actors[0].clone());
-        assert!(raw.clone().check(&duplicate).is_err());
-        raw.probability_divisor = 0.0;
-        assert!(raw.check(&actors).is_err());
+        assert!(edited.clone().check(&duplicate).is_err());
+        *edited.probability_divisor_mut() = 0.0;
+        assert!(edited.check(&actors).is_err());
     }
 
     #[test]
@@ -700,10 +860,13 @@ mod tests {
     #[test]
     fn v10_appearance_evidence_is_committed_atomic_and_idempotent() {
         let (mut c, _, _) = intervention_fixture();
-        c.intervention.diversity = DiversityConfig {
+        std::sync::Arc::make_mut(&mut c.config)
+            .intervention
+            .diversity = DiversityConfig {
             appearance_window: 1,
             ..Default::default()
         };
+        let c = c.check(&["a".into(), "b".into(), "c".into()]).unwrap();
         let mut s = DramaState::default();
         let committed = vec![(1, "first final".into()), (2, "second final".into())];
         let mut batches = vec![
@@ -744,7 +907,10 @@ mod tests {
     #[test]
     fn v10_missed_allocations_and_actual_performance_are_independent_weights() {
         let (mut c, a, _) = intervention_fixture();
-        c.intervention.diversity = DiversityConfig::default();
+        std::sync::Arc::make_mut(&mut c.config)
+            .intervention
+            .diversity = DiversityConfig::default();
+        let c = c.check(&["a".into(), "b".into(), "c".into()]).unwrap();
         let mut s = DramaState::default();
         s.missed_facets
             .entry("a".into())
@@ -766,7 +932,7 @@ mod tests {
             characterization: None,
             stays_in: None,
             actor: "a".into(),
-            facet: c.facets[1].clone(),
+            facet: c.config.facets[1].clone(),
             realization: crate::components::planning::drama::realization::Realization {
                 scale: crate::components::planning::drama::realization::Scale::SingleBeat,
                 relationship: crate::components::planning::drama::realization::Relationship::Solo,
@@ -780,9 +946,9 @@ mod tests {
 
     fn intervention_fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
         let (mut c, a, actors) = fixture();
-        c.intervention = InterventionConfig::default();
-        c.probability_divisor = 12.0;
-        c.turn_pressure = 1.0;
+        *c.intervention_mut() = InterventionConfig::default();
+        *c.probability_divisor_mut() = 12.0;
+        *c.turn_pressure_mut() = 1.0;
         (
             c,
             InterventionAssessment {
@@ -803,10 +969,16 @@ mod tests {
     #[test]
     fn strongly_coupled_draws_use_subset_single_beats_and_allow_empty_pool() {
         let (mut config, mut assessment, actors) = intervention_fixture();
-        config.turn_pressure = 100.0;
-        config.intervention.activity_coupling.enabled = true;
-        config.intervention.activity_coupling.verbal_facets = vec!["f0".into()];
-        config.facets[0].profiles =
+        *config.turn_pressure_mut() = 100.0;
+        std::sync::Arc::make_mut(&mut config.config)
+            .intervention
+            .activity_coupling
+            .enabled = true;
+        std::sync::Arc::make_mut(&mut config.config)
+            .intervention
+            .activity_coupling
+            .verbal_facets = vec!["f0".into()];
+        config.facets_mut()[0].profiles =
             crate::components::planning::drama::realization::default_profiles();
         assessment.metrics = Some(all_repeating());
         let gate = ActivityCoupling {
@@ -828,14 +1000,22 @@ mod tests {
                     && s.realization.scale
                         == crate::components::planning::drama::realization::Scale::SingleBeat)
         );
-        let weak = DramaState::default().draw_pool(&config, &assessment.eligibility, "player");
+        let weak = DramaState::default().draw_pool(
+            &config.clone().check(&actors).unwrap(),
+            &assessment.eligibility,
+            "player",
+        );
         assert!(weak.values().flatten().any(|f| f.id != "f0"));
         assert!(weak.values().flatten().any(|f| {
             f.profiles.iter().any(|p| {
                 p.scale == crate::components::planning::drama::realization::Scale::MultiBeat
             })
         }));
-        config.intervention.activity_coupling.verbal_facets.clear();
+        std::sync::Arc::make_mut(&mut config.config)
+            .intervention
+            .activity_coupling
+            .verbal_facets
+            .clear();
         let mut empty = DramaState {
             activity_coupling: Some(gate),
             ..Default::default()
@@ -921,7 +1101,7 @@ mod tests {
                     characterization: None,
                     stays_in: None,
                     actor: actor.into(),
-                    facet: config.facets[0].clone(),
+                    facet: config.config.facets[0].clone(),
                     realization: crate::components::planning::drama::realization::Realization {
                         scale: crate::components::planning::drama::realization::Scale::MultiBeat,
                         relationship:
@@ -1086,8 +1266,8 @@ mod tests {
     #[test]
     fn ordinary_cast_includes_changing_actors_and_doubles_repeating_weight() {
         let (mut c, mut a, actors) = intervention_fixture();
-        c.turn_pressure = 12.0;
-        c.cast_size_weights = [1, 0, 0];
+        *c.turn_pressure_mut() = 12.0;
+        *c.cast_size_weights_mut() = [1, 0, 0];
         a.metrics = Some(all_repeating());
         for m in &mut a.metrics.as_mut().unwrap().actors[1..] {
             m.persona_facets = Repetition::MostlyChanging;
@@ -1145,13 +1325,13 @@ mod tests {
         }
         let mut state = DramaState::default();
         // Keep the first roll below the trigger threshold so pressure remains visible.
-        c.probability_divisor = 1e12;
+        *c.probability_divisor_mut() = 1e12;
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert_eq!(state.pressure, c.turn_pressure);
+        assert_eq!(state.pressure, c.config.turn_pressure);
         assert!(state.last_trace.as_ref().unwrap().get("skip").is_none());
 
-        c.turn_pressure = 12.0;
-        c.probability_divisor = 12.0;
+        *c.turn_pressure_mut() = 12.0;
+        *c.probability_divisor_mut() = 12.0;
         let mut state = DramaState::default();
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
         assert!(!state.directions.is_empty());
@@ -1174,8 +1354,8 @@ mod tests {
     #[test]
     fn organic_protected_facet_blocks_cast_and_counterpart_until_released() {
         let (mut c, mut a, actors) = intervention_fixture();
-        c.turn_pressure = 12.0;
-        c.facets[0].planner_interruptible = false;
+        *c.turn_pressure_mut() = 12.0;
+        c.facets_mut()[0].planner_interruptible = false;
         a.metrics = Some(all_repeating());
         a.eligibility[0].active_facets.push(ActiveFacet {
             facet_id: "f0".into(),
@@ -1264,8 +1444,10 @@ mod tests {
     #[test]
     fn direction_capacity_blocks_allocation_and_local_members_do_not_extend_protection() {
         let (mut c, mut a, actors) = intervention_fixture();
-        c.turn_pressure = 12.0;
-        c.intervention.max_direction_actors = 2;
+        *c.turn_pressure_mut() = 12.0;
+        std::sync::Arc::make_mut(&mut c.config)
+            .intervention
+            .max_direction_actors = 2;
         let mut state = DramaState {
             directions: vec![
                 test_direction(&c, "a", "one"),
@@ -1282,11 +1464,11 @@ mod tests {
             "direction capacity full"
         );
         // A local protected member in a mixed direction loses its emphasis next beat.
-        c.facets[0].planner_interruptible = false;
+        c.facets_mut()[0].planner_interruptible = false;
         let mut mixed = test_direction(&c, "a", "mixed");
         mixed.core.selections[0].realization.scale =
             crate::components::planning::drama::realization::Scale::SingleBeat;
-        c.facets[0].planner_interruptible = true;
+        c.facets_mut()[0].planner_interruptible = true;
         mixed
             .core
             .selections
@@ -1352,28 +1534,29 @@ mod tests {
     #[test]
     fn hard_impact_rejects_local_profiles_and_cannot_be_bypassed_by_sampling() {
         let (mut c, a, actors) = intervention_fixture();
-        c.facets[0].impact = Impact::MultiBeatOnly;
-        assert!(c.validate(&actors).is_err());
+        c.facets_mut()[0].impact = Impact::MultiBeatOnly;
+        assert!(c.config.validate(&actors).is_err());
         assert!(
             crate::components::planning::drama::realization::legal_profiles(
-                &c.facets[0],
+                &c.config.facets[0],
                 "a",
                 &a.eligibility,
                 "player"
             )
             .is_empty()
         );
-        c.facets[0].profiles = crate::components::planning::drama::realization::default_profiles()
-            .into_iter()
-            .filter(|p| {
-                p.scale == crate::components::planning::drama::realization::Scale::MultiBeat
-            })
-            .collect();
-        c.validate(&actors).unwrap();
+        c.facets_mut()[0].profiles =
+            crate::components::planning::drama::realization::default_profiles()
+                .into_iter()
+                .filter(|p| {
+                    p.scale == crate::components::planning::drama::realization::Scale::MultiBeat
+                })
+                .collect();
+        c.config.validate(&actors).unwrap();
         for seed in 0..100 {
             assert_eq!(
                 crate::components::planning::drama::realization::sample(
-                    &c.facets[0],
+                    &c.config.facets[0],
                     "a",
                     &a.eligibility,
                     "player",
@@ -1527,8 +1710,8 @@ mod tests {
     #[test]
     fn cumulative_reviews_preserve_committed_realization_and_reject_duplicate_evidence() {
         let (mut config, mut assessment, actors) = intervention_fixture();
-        config.turn_pressure = 12.0;
-        config.cast_size_weights = [1, 0, 0];
+        *config.turn_pressure_mut() = 12.0;
+        *config.cast_size_weights_mut() = [1, 0, 0];
         let mut state = DramaState::default();
         state
             .directions

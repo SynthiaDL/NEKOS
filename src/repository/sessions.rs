@@ -40,14 +40,14 @@ impl super::Repository<'_> {
             .map_err(Into::into)
     }
     pub async fn import_scene(&self, scene: SceneFile) -> Result<Scene> {
-        let scene = scene.into_data();
+        let (_, id, title, character_canon, current_time, context) = scene.into_parts();
         self.storage
             .import_scene_record(crate::contracts::persistence::SceneRecord {
-                id: scene.id,
-                title: scene.title,
-                character_canon: scene.character_canon,
-                current_time: scene.current_time,
-                context: scene.context,
+                id,
+                title,
+                character_canon,
+                current_time,
+                context,
             })
             .await
             .map_err(Into::into)

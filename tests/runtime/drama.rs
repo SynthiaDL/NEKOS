@@ -26,7 +26,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     let mut config = endpoint_prompts();
     // This replay fixture needs a quiet next turn; production cooldown is now zero.
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.intervention.cooldown_turns = 2;
+        drama.intervention_mut().cooldown_turns = 2;
     });
     let failure = ComponentError::InvalidModelOutput("writer failed".into());
     let runtime = fixture_runtime(
@@ -346,18 +346,19 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         .unwrap()
         .drama_designer
         .unwrap()
-        .into_data();
+        .into_unchecked();
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.facets = production.facets;
+        *drama.facets_mut() = production.facets().clone();
     });
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.intervention.activity_coupling = production.intervention.activity_coupling;
+        drama.intervention_mut().activity_coupling =
+            production.intervention().activity_coupling.clone();
     });
     let allowed = config
         .drama_designer
         .as_ref()
         .unwrap()
-        .intervention
+        .intervention()
         .activity_coupling
         .verbal_facets
         .clone();
@@ -461,11 +462,12 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     let mut config = endpoint_prompts();
     let characters = config.planner.as_ref().unwrap().characters.clone();
     let total = crate::typestate::edit_drama(&mut config, |drama| {
-        drama.characterizations.enabled = true;
+        drama.characterizations_mut().enabled = true;
         // Require a named counterpart so every drawn selection has one candidate.
         // Optional solo realizations are covered in tests/characterization.rs.
-        drama.characterizations.candidates.clear();
-        for facet in &mut drama.facets {
+        drama.characterizations_mut().candidates.clear();
+        let mut candidates = Vec::new();
+        for facet in drama.facets_mut() {
             for profile in &mut facet.profiles {
                 profile.required = true;
             }
@@ -477,21 +479,20 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
                     if partner == actor {
                         continue;
                     }
-                    drama.characterizations.candidates.push(
-                        nekos::components::planning::characterization::Candidate {
-                            id: format!("{actor}:{}:{partner}", facet.id),
-                            actor: actor.clone(),
-                            facet_id: facet.id.clone(),
-                            counterpart: partner.clone(),
-                            characterization: "自然表达当前侧面".into(),
-                            prerequisite: "当事人在场".into(),
-                            weight: 1,
-                        },
-                    );
+                    candidates.push(nekos::components::planning::characterization::Candidate {
+                        id: format!("{actor}:{}:{partner}", facet.id),
+                        actor: actor.clone(),
+                        facet_id: facet.id.clone(),
+                        counterpart: partner.clone(),
+                        characterization: "自然表达当前侧面".into(),
+                        prerequisite: "当事人在场".into(),
+                        weight: 1,
+                    });
                 }
             }
         }
-        drama.characterizations.candidates.len()
+        drama.characterizations_mut().candidates = candidates;
+        drama.characterizations().candidates.len()
     });
     let planner = EndpointClient::default();
     let runtime = fixture_runtime(

@@ -1,8 +1,7 @@
 use super::clients::{FakeCorrector, FakeWriter, output, prompts};
+use crate::common::StartupFixture;
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::{
-    config::StartupData, inference::types::ModelOutput, repository::Repository, storage::Storage,
-};
+use nekos::{inference::types::ModelOutput, repository::Repository, storage::Storage};
 use std::{
     future::Future,
     sync::{Arc, Mutex},
@@ -129,7 +128,7 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
 }
 
 /// Background-only workflow configuration with no drama catalogs or policies loaded.
-pub(crate) fn background_prompts() -> StartupData {
+pub(crate) fn background_prompts() -> StartupFixture {
     let mut p = prompts();
     p.planner = nekos::components::planning::config::file::load_planning_config(
         std::path::Path::new("planning.toml"),
@@ -138,26 +137,26 @@ pub(crate) fn background_prompts() -> StartupData {
     p
 }
 
-pub(crate) fn endpoint_prompts() -> StartupData {
+pub(crate) fn endpoint_prompts() -> StartupFixture {
     let mut p = prompts();
     let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     p.planner = production.planner;
     p.drama_designer = production.drama_designer;
     crate::typestate::edit_drama(&mut p, |drama| {
-        drama.intervention.activity_coupling.enabled = false;
+        drama.intervention_mut().activity_coupling.enabled = false;
         // Existing fixtures exercise the pre-review pipeline; review regressions opt in below.
-        drama.event_designer.opening_review_enabled = false;
-        drama.turn_pressure = 12.0;
+        drama.event_designer_mut().opening_review_enabled = false;
+        *drama.turn_pressure_mut() = 12.0;
         // Most endpoint fixtures do not exercise characterization applicability.
-        drama.characterizations.enabled = false;
+        drama.characterizations_mut().enabled = false;
         // These endpoint-only regressions deliberately avoid the opt-in creative call.
-        for f in &mut drama.facets {
+        for f in drama.facets_mut() {
             f.impact = nekos::components::planning::drama::Impact::SingleOrMultiBeat;
             f.profiles.retain(|p| {
                 p.scale == nekos::components::planning::drama::realization::Scale::SingleBeat
             });
         }
-        drama.facets.retain(|f| !f.profiles.is_empty());
+        drama.facets_mut().retain(|f| !f.profiles.is_empty());
     });
     p
 }
@@ -169,9 +168,9 @@ pub(crate) async fn warmup_drama(
 ) -> nekos::contracts::persistence::Session {
     let mut warmup = endpoint_prompts();
     crate::typestate::edit_drama(&mut warmup, |config| {
-        config.turn_pressure = 0.0;
-        config.minute_cap = 0.0;
-        config.intervention.persona_pressure = 0.0;
+        *config.turn_pressure_mut() = 0.0;
+        *config.minute_cap_mut() = 0.0;
+        config.intervention_mut().persona_pressure = 0.0;
     });
     let runtime = fixture_runtime(
         storage.clone(),
@@ -264,12 +263,14 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
     }
 }
 
-pub(crate) fn event_prompts() -> StartupData {
+pub(crate) fn event_prompts() -> StartupFixture {
     let mut p = endpoint_prompts();
     let original = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     crate::typestate::edit_drama(&mut p, |drama| {
-        drama.facets = original.drama_designer.unwrap().into_data().facets;
-        for f in &mut drama.facets {
+        drama
+            .facets_mut()
+            .clone_from(original.drama_designer.unwrap().facets());
+        for f in drama.facets_mut() {
             f.profiles.retain(|p| {
                 p.scale == nekos::components::planning::drama::realization::Scale::MultiBeat
             });

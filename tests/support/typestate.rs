@@ -1,15 +1,13 @@
 #![allow(dead_code)]
+use crate::common::StartupFixture;
 use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::drama::DramaConfig;
-use nekos::components::planning::drama::DramaConfigData;
 use nekos::components::planning::output::WorldPlanningUpdate;
-use nekos::config::StartupData;
-pub fn edit_drama<R>(prompts: &mut StartupData, edit: impl FnOnce(&mut DramaConfigData) -> R) -> R {
-    let mut data = prompts.drama_designer.take().unwrap().into_data();
+pub fn edit_drama<R>(prompts: &mut StartupFixture, edit: impl FnOnce(&mut DramaConfig) -> R) -> R {
+    let mut data = prompts.drama_designer.take().unwrap().into_unchecked();
     let result = edit(&mut data);
     prompts.drama_designer = Some(
-        DramaConfig::from(data)
-            .check(&prompts.planner.as_ref().unwrap().characters)
+        data.check(&prompts.planner.as_ref().unwrap().characters)
             .unwrap(),
     );
     result

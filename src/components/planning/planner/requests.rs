@@ -260,7 +260,7 @@ impl WorldPlanningSession {
         let Some(config) = &self.config else {
             return Ok(None);
         };
-        let gate = &config.intervention.activity_coupling;
+        let gate = &config.intervention().activity_coupling;
         if !gate.enabled {
             return Ok(None);
         }
@@ -366,7 +366,7 @@ impl WorldPlanningSession {
                 appearance_turns: turn_refs(appearances),
                 catalog: self
                     .drama_config()?
-                    .facets
+                    .facets()
                     .iter()
                     .map(FacetBrief::from)
                     .collect(),
@@ -477,7 +477,7 @@ impl WorldPlanningSession {
             .into_iter()
             .collect();
         let window: Vec<_> = self
-            .metric_window(self.drama_config()?.intervention.window)
+            .metric_window(self.drama_config()?.intervention().window)
             .into_iter()
             .map(|t| t.turn)
             .collect();
@@ -520,12 +520,12 @@ impl WorldPlanningSession {
             .context
             .transcript
             .len()
-            .min(self.drama_config()?.intervention.window)
-            >= self.drama_config()?.intervention.minimum_samples
+            .min(self.drama_config()?.intervention().window)
+            >= self.drama_config()?.intervention().minimum_samples
         {
             requests.push(self.metric_request(rules(PlanningTask::Metrics)?)?);
         }
-        if self.drama_config()?.characterizations.enabled {
+        if self.drama_config()?.characterizations().enabled {
             requests.push(self.characterization_request(
                 rules(PlanningTask::Characterizations)?,
                 &self.characterization_candidates(),

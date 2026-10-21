@@ -7,15 +7,22 @@ use nekos::{
 };
 use std::sync::Arc;
 pub(super) async fn run(config: StartupConfig) -> Result<()> {
-    let (config, bindings) = config.prepare()?.into_parts();
-    if let Some(p) = config
-        .database
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-    {
+    let (
+        database,
+        workflow,
+        planner,
+        drama_designer,
+        writer_config,
+        revision_writer,
+        review_config,
+        character_canon,
+        player_character,
+        bindings,
+    ) = config.prepare()?.into_parts();
+    if let Some(p) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(p)?;
     }
-    let storage = Storage::open(&config.database).await?;
+    let storage = Storage::open(&database).await?;
     let planning = bindings
         .planning
         .iter()
@@ -59,12 +66,12 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
     let runtime = Orchestrator::new(
         storage,
         clients,
-        config.workflow,
-        config.planner,
-        config.drama_designer,
-        config.writer,
-        config.revision_writer,
-        config.review,
+        workflow,
+        planner,
+        drama_designer,
+        writer_config,
+        revision_writer,
+        review_config,
     )?;
-    super::repl::run(&runtime, &config.character_canon, &config.player_character).await
+    super::repl::run(&runtime, &character_canon, &player_character).await
 }

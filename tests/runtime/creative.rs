@@ -22,7 +22,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     let mut config = event_prompts();
     // This replay fixture needs a quiet next turn; production cooldown is now zero.
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.intervention.cooldown_turns = 2;
+        drama.intervention_mut().cooldown_turns = 2;
     });
     let initial = Repository::new(&storage)
         .world_state(&session)
@@ -155,7 +155,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         .unwrap();
     let mut p = event_prompts();
     crate::typestate::edit_drama(&mut p, |drama| {
-        drama.event_designer.opening.timeout_seconds = 1;
+        drama.event_designer_mut().opening.timeout_seconds = 1;
     });
     let runtime = fixture_runtime(
         storage.clone(),
@@ -196,10 +196,10 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     let creator = CreativeClient::default();
     let mut p = endpoint_prompts();
     crate::typestate::edit_drama(&mut p, |drama| {
-        drama.turn_pressure = 0.0;
+        *drama.turn_pressure_mut() = 0.0;
     });
     crate::typestate::edit_drama(&mut p, |drama| {
-        drama.minute_cap = 0.0;
+        *drama.minute_cap_mut() = 0.0;
     });
     let writer = FakeWriter::new(vec![
         Ok(draft(1, "巧克力：发现贝壳了，我想做挂件。")),
@@ -345,9 +345,9 @@ async fn designer_setups_and_opening_run_concurrently() {
     // Concurrency must not depend on drawing a player counterpart outside the current scene.
     let mut prompts = event_prompts();
     crate::typestate::edit_drama(&mut prompts, |config| {
-        config.facets.truncate(1);
-        config.facets[0].characters = vec!["巧克力".into()];
-        config.facets[0].profiles =
+        config.facets_mut().truncate(1);
+        config.facets_mut()[0].characters = vec!["巧克力".into()];
+        config.facets_mut()[0].profiles =
             vec![nekos::components::planning::drama::realization::Profile {
                 scale: nekos::components::planning::drama::realization::Scale::MultiBeat,
                 scale_weight: 1,
@@ -356,7 +356,7 @@ async fn designer_setups_and_opening_run_concurrently() {
                 relation: nekos::components::planning::drama::realization::Relation::Participation,
                 target: nekos::components::planning::drama::realization::Target::SceneNpc,
             }];
-        config.characterizations.candidates.clear();
+        config.characterizations_mut().candidates.clear();
     });
     let runtime = fixture_runtime(
         storage.clone(),

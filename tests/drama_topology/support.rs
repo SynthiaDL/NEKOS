@@ -80,13 +80,12 @@ pub(super) fn fixture(
     participants: &[&str],
 ) -> (DramaConfig, InterventionAssessment, DramaState, Vec<String>) {
     let actors = vec!["a".into(), "b".into(), "c".into()];
-    let config: DramaConfig = nekos::components::planning::drama::DramaConfigData {
-        characterizations: nekos::components::planning::characterization::Config::default(),
-        enabled: true,
-        event_designer: nekos::components::planning::drama::events::CreativePlanningConfig::default(
-        ),
-        intervention: InterventionConfig::default(),
-        facets: vec![Facet {
+    let config: DramaConfig = DramaConfig::new(
+        nekos::components::planning::characterization::Config::default(),
+        nekos::components::planning::drama::events::CreativePlanningConfig::default(),
+        InterventionConfig::default(),
+        true,
+        vec![Facet {
             id: "play".into(),
             characters: actors.clone(),
             description: "play".into(),
@@ -98,15 +97,14 @@ pub(super) fn fixture(
                 .filter(|p| p.scale == Scale::SingleBeat)
                 .collect(),
         }],
-        turn_pressure: 1.0,
-        minute_cap: 30.0,
-        minutes_per_pressure: 5.0,
-        probability_divisor: 12.0,
-        actor_history_window: 8,
-        facet_history_window: 8,
-        cast_size_weights: [1, 2, 1],
-    }
-    .into();
+        1.0,
+        30.0,
+        5.0,
+        12.0,
+        8,
+        8,
+        [1, 2, 1],
+    );
     let assessment = InterventionAssessment {
         characterizations: vec![],
         metrics: None,

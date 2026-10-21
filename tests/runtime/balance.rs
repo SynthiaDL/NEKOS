@@ -1,4 +1,5 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
+use crate::common::StartupFixture;
 use crate::common::{fixture_balance_runtime, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::{
@@ -7,7 +8,6 @@ use nekos::{
         client::{AuditTask, CorrectorClient, CorrectorOutput},
         types::{AuditResult, VerificationResult},
     },
-    config::StartupData,
     inference::LogicalContext,
     repository::Repository,
 };
@@ -323,7 +323,7 @@ impl CorrectorClient for FailingBalanceAudits {
     }
 }
 
-fn balance_diagnostic_prompts() -> StartupData {
+fn balance_diagnostic_prompts() -> StartupFixture {
     let mut config = prompts();
     config.review.balance.policy = nekos::components::balance::config::load_balance(
         std::path::Path::new("."),

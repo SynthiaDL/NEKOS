@@ -4,11 +4,11 @@
 
 ## 文档与原子提交
 
-存储接受 `Document<DocumentChecked>`，其不透明 envelope 已检查 kind 非空及显式 schema version 为正，不解释世界、Drama 或 Balance。编码或数据库读取将裸 `DocumentData` 转换为已检查状态一次；写入批次只额外检查 kind 重复及事务边界，不重复检查单个 envelope。Repository 定义 `nekos.world`、`nekos.narrative` 和 `nekos.response.writer` 等业务文档及其解码校验。新部件可增加文档，不要求存储理解其结果类型。
+存储接受 `Document<DocumentChecked>`，其不透明 envelope 已检查 kind 非空及显式 schema version 为正，不解释世界、Drama 或 Balance。编码或数据库读取将显式 envelope 字段装配为 `Document<Unchecked>`，再转换为已检查状态一次；写入批次只额外检查 kind 重复及事务边界，不重复检查单个 envelope。Repository 定义 `nekos.world`、`nekos.narrative` 和 `nekos.response.writer` 等业务文档及其解码校验。新部件可增加文档，不要求存储理解其结果类型。
 
 一个批次原子保存所有文档，检查预期 head 和 context revision，推进分支并完成 attempt。相同请求重复提交返回原收据，不能替换原文档。失败不保存半批世界状态。诊断、准备结果、物理会话状态和可重算派生缓存有各自用途，不等同于已提交剧情。
 
-场景文件在加载边界从 `SceneFile<Unchecked>` 转换为 `SceneFile<SceneChecked>`，检查版本、标识、时间与正文。Repository 导入消费已检查场景，不再次验证文件。状态标签不进入 JSON/TOML；需要修改时先提取裸数据，再重新检查。完整 typestate 约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
+场景文件在加载边界从 `SceneFile<Unchecked>` 转换为 `SceneFile<SceneChecked>`，检查版本、标识、时间与正文。Repository 导入消费已检查场景，不再次验证文件。文档和场景直接持有私有字段，检查后通过 getter 读取，通过 `into_parts()` 消费式拆解；从拆出的字段重新构造时仍只能得到未检查输入。状态标签不进入 JSON/TOML，外部文件及 tombstone 的编码语义保持原有契约。完整 typestate 约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
 
 ## 读取必须固定边界
 

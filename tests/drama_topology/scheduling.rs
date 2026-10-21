@@ -62,7 +62,7 @@ fn forced_schedule_bypasses_persona_readiness_and_cooldown_and_draws_uniformly()
 #[test]
 fn protected_and_required_actors_are_completely_exempt_and_illegal_rewire_omits() {
     let (mut config, mut assessment, state, actors) = fixture(Kind::Dyadic, &["a", "b"]);
-    config.facets[0].planner_interruptible = false;
+    config.facets_mut()[0].planner_interruptible = false;
     assessment.eligibility[0].active_facets = vec![ActiveFacet {
         facet_id: "play".into(),
         evidence: vec![Citation { turn: 2 }],
@@ -133,8 +133,8 @@ fn overlapping_structures_share_one_action_and_omit_never_mutates_world_facts() 
 #[test]
 fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_consuming() {
     let (mut config, assessment, state, actors) = fixture(Kind::IndependentEnvironment, &["a"]);
-    config.facets[0].impact = Impact::MultiBeatOnly;
-    config.facets[0].profiles = default_profiles()
+    config.facets_mut()[0].impact = Impact::MultiBeatOnly;
+    config.facets_mut()[0].profiles = default_profiles()
         .into_iter()
         .filter(|p| p.scale == Scale::MultiBeat)
         .collect();
@@ -147,7 +147,8 @@ fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_con
         .unwrap();
     let retry = next.clone();
     assert!(next.cast_history.is_empty());
-    next.accept_opening(None, &config, 3);
+    let checked = config.clone().check(&actors).unwrap();
+    next.accept_opening(None, &checked, 3);
     assert!(matches!(
         next.topology.adjustments[0].action,
         AdjustmentAction::Omit { .. }
@@ -164,7 +165,7 @@ fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_con
             selection_actors: vec!["a".into()],
             unresolved: "next step".into(),
         }),
-        &config,
+        &checked,
         3,
     );
     assert_eq!(accepted.cast_history.len(), 1);
@@ -227,9 +228,9 @@ fn rewire_can_reverse_roles_with_same_partner_when_no_new_partner_exists() {
 #[test]
 fn coupled_topology_rewire_cannot_escape_single_beat_subset() {
     let (mut config, assessment, mut state, actors) = fixture(Kind::Dyadic, &["a", "b"]);
-    config.intervention.activity_coupling.enabled = true;
-    config.intervention.activity_coupling.verbal_facets = vec!["play".into()];
-    config.facets[0].profiles = default_profiles();
+    config.intervention_mut().activity_coupling.enabled = true;
+    config.intervention_mut().activity_coupling.verbal_facets = vec!["play".into()];
+    config.facets_mut()[0].profiles = default_profiles();
     state.activity_coupling = Some(ActivityCoupling {
         current_step: "共同操作".into(),
         strong_coupling: true,
@@ -256,7 +257,11 @@ fn coupled_topology_rewire_cannot_escape_single_beat_subset() {
         }
     }
     assert!(saw_rewire);
-    config.intervention.activity_coupling.verbal_facets.clear();
+    config
+        .intervention_mut()
+        .activity_coupling
+        .verbal_facets
+        .clear();
     for seed in 0..30 {
         let mut next = state.clone();
         advance(&config, &assessment, &mut next, &actors, seed);
@@ -304,7 +309,7 @@ fn lone_bystander_comments_are_paired_into_co_observation_by_probability() {
             .collect::<Vec<_>>()
     };
     assert!(pairs(&config, &state).is_empty(), "disabled by default");
-    config.intervention.co_observe_permille = 1000;
+    config.intervention_mut().co_observe_permille = 1000;
     let all = pairs(&config, &state);
     assert_eq!(all.len(), 400);
     for pair in &all {
@@ -320,10 +325,10 @@ fn lone_bystander_comments_are_paired_into_co_observation_by_probability() {
         assert!(pair.reason.contains("一伙"));
         assert!(state.directions.is_empty());
     }
-    config.intervention.co_observe_permille = 500;
+    config.intervention_mut().co_observe_permille = 500;
     assert!((140..260).contains(&pairs(&config, &state).len()));
     // A bystander already co-observing with the same partner for two turns is not paired again.
-    config.intervention.co_observe_permille = 1000;
+    config.intervention_mut().co_observe_permille = 1000;
     let mut repeated = state.clone();
     for turn in &mut repeated.topology.turns {
         let mut co = structure(Kind::CoObserve, &["b", "c"], turn.turn);

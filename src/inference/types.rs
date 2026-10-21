@@ -154,6 +154,18 @@ pub struct StructuredRequest {
     pub options: CallOptions,
 }
 /// An immutable invocation after resolving and checking effective call options.
+///
+/// ```compile_fail
+/// use nekos::inference::types::Invocation;
+/// fn read_unchecked(invocation: Invocation) { invocation.request(); }
+/// ```
+///
+/// ```compile_fail
+/// use nekos::inference::types::{Invocation, OptionsChecked};
+/// fn edit_checked(invocation: Invocation<OptionsChecked>) {
+///     invocation.request().options.max_output_tokens = Some(1);
+/// }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Invocation<State = crate::contracts::state::Unchecked> {
     request: StructuredRequest,
@@ -161,12 +173,6 @@ pub struct Invocation<State = crate::contracts::state::Unchecked> {
 }
 #[derive(Debug, Clone)]
 pub struct OptionsChecked;
-impl<State> std::ops::Deref for Invocation<State> {
-    type Target = StructuredRequest;
-    fn deref(&self) -> &StructuredRequest {
-        &self.request
-    }
-}
 impl Invocation {
     pub fn new(request: StructuredRequest) -> Self {
         Self {
@@ -183,6 +189,10 @@ impl Invocation {
     }
 }
 impl Invocation<OptionsChecked> {
+    pub fn request(&self) -> &StructuredRequest {
+        &self.request
+    }
+
     pub(crate) fn with_input(mut self, input: CallInput) -> Self {
         self.request.input = input;
         self

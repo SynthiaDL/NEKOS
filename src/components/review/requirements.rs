@@ -33,8 +33,8 @@ impl Finding {
         Self {
             source: source.into(),
             scope: RequirementScope::Required,
-            requires_revision: audit.requires_revision,
-            review: audit.review.clone(),
+            requires_revision: audit.value().requires_revision,
+            review: audit.value().review.clone(),
             rejections: Some(audit.rejections().clone()),
         }
     }

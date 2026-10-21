@@ -306,6 +306,7 @@ mod task_contract_tests {
             _: &'a dyn SessionEvents,
             _delivery: &'a crate::inference::Delivery,
         ) -> BackendFuture<'a, BackendResponse> {
+            let request = request.request();
             Box::pin(async move {
                 self.schemas.lock().unwrap().push(request.schema.clone());
                 let props = &request.schema["properties"];

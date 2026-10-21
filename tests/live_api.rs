@@ -1,3 +1,4 @@
+use crate::common::StartupFixture;
 mod common;
 use crate::common::fixture_runtime;
 use nekos::repository::Repository;
@@ -5,11 +6,10 @@ use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
     components::review::client::{CorrectorClient, ReviewAdapter},
-    config::StartupData,
     storage::Storage,
 };
 
-fn live_corrector(_prompts: &StartupData) -> ReviewAdapter {
+fn live_corrector(_prompts: &StartupFixture) -> ReviewAdapter {
     nekos::inference::backends::http::OpenAiClient::new(
         required("OPENAI_API_KEY"),
         &env::var("NEKOS_OPENAI_API_BASE").unwrap_or_else(|_| "https://api.openai.com/v1".into()),

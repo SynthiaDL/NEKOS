@@ -256,6 +256,7 @@ pub(crate) fn prepare_call<'a>(
     profile: &CallProfile<'a>,
 ) -> Result<PreparedCall<'a>> {
     use crate::inference::ContextKind;
+    let request = request.request();
     validate_options(&request.options, profile.backend)?;
     let effort = request
         .options

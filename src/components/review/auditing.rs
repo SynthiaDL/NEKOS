@@ -29,7 +29,7 @@ impl Assessment {
     ) -> Self {
         let evidence = match prompt.task {
             AuditTask::Continuity => Evidence::Continuity {
-                elapsed_minutes: value.elapsed_minutes,
+                elapsed_minutes: value.value().elapsed_minutes,
             },
             AuditTask::Character => Evidence::Character,
             AuditTask::General => Evidence::General,

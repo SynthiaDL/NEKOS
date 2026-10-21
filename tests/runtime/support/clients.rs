@@ -1,3 +1,4 @@
+use crate::common::StartupFixture;
 use nekos::Result;
 use nekos::components::review::client::AuditTask;
 use nekos::components::review::client::CorrectorClient;
@@ -11,7 +12,6 @@ use nekos::components::writing::TurnDraft;
 use nekos::components::writing::client::WriterClient;
 use nekos::components::writing::client::WriterOutput;
 use nekos::components::writing::config::WritingConfig;
-use nekos::config::StartupData;
 use nekos::contracts::Usage;
 use nekos::inference::Error as InferenceError;
 use nekos::inference::LogicalContext;
@@ -204,8 +204,8 @@ impl CorrectorClient for FakeCorrector {
     }
 }
 
-pub(crate) fn prompts() -> StartupData {
-    StartupData {
+pub(crate) fn prompts() -> StartupFixture {
+    StartupFixture {
         workflow: nekos::orchestrator::config::WorkflowConfig {
             max_revision_rounds: 3,
         },
@@ -274,7 +274,7 @@ pub(crate) fn prompts() -> StartupData {
     }
 }
 
-pub(crate) fn prompts_with_audit_count(count: usize) -> StartupData {
+pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
     let mut prompts = prompts();
     prompts.review.audits = (0..count)
         .map(|index| AuditConfig {
@@ -340,14 +340,14 @@ pub(crate) async fn database() -> (tempfile::TempDir, Storage) {
 }
 
 pub(crate) fn bakery_scene() -> SceneFile {
-    SceneFile::new(nekos::components::scenes::SceneData {
-        version: 1,
-        id: "bakery-noon".into(),
-        title: "Bakery Noon".into(),
-        character_canon: "巧克力很活泼。".into(),
-        current_time: "2026-09-03T12:00:00+09:00".into(),
-        context: "### 时间：2026-09-03T12:00:00+09:00\n\n世界：嘉祥回到店里。".into(),
-    })
+    SceneFile::new(
+        1,
+        "bakery-noon".into(),
+        "Bakery Noon".into(),
+        "巧克力很活泼。".into(),
+        "2026-09-03T12:00:00+09:00".into(),
+        "### 时间：2026-09-03T12:00:00+09:00\n\n世界：嘉祥回到店里。".into(),
+    )
     .check()
     .unwrap()
 }

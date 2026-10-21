@@ -66,7 +66,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 当前需要遍历变体的无数据枚举通过 `strum::VariantArray` 派生完整列表：任务与后端配置校验、审校 schema 测试、状态统计、默认表现规模和时间跨度校验不另维护枚举清单。规划任务的 prompt 和输入窗口子集由 `PlanningTask` 上穷尽匹配的语义方法筛选；调用顺序和带期望结果的测试用例仍显式表达。`Span` 的声明顺序为从短到长，时间表按此顺序校验；默认分钟值按具体变体穷尽匹配，不通过列表位置绑定。
 
-运行态配置类型随 Planning、Writing、Review、Voice、Balance 和 workflow 的职责归属各模块；`StartupData` 直接持有各项配置，各业务模块拥有自己的文件契约、prompt 来源和策略加载，`config/` 只提供通用文件读取、TOML 解码与启动装配。Orchestrator 直接持有各项业务配置，组件只接收自身所需的配置或参数。模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
+运行态配置类型随 Planning、Writing、Review、Voice、Balance 和 workflow 的职责归属各模块；`StartupConfig<State>` 直接私有持有各项配置，各业务模块拥有自己的文件契约、prompt 来源和策略加载，`config/` 只提供通用文件读取、TOML 解码与启动装配。Orchestrator 直接持有各项业务配置，组件只接收自身所需的配置或参数。模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
 
 审查中发现字符串判断时，先查它是否在代替缺失契约。不要机械地把所有文字改成 enum；对真正影响行为的语义建立契约。测试应能独立改变标签、顺序和 lane 而不改变业务含义。
 
@@ -82,7 +82,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 ## 已验证状态的传递
 
-内部接受边界采用泛型 typestate：拥有契约的模块通过消费式方法把未检查状态转换为已检查或可应用状态。数据和状态字段保持私有；已检查状态只提供只读访问，不实现 `Deserialize` 或可变解引用。外部 wire/配置/存档 DTO 保持原形状，反序列化只能得到未检查输入。需要编辑时显式提取 DTO，修改后重新进入检查边界；旧证明不会随 DTO 传递。
+内部接受边界采用泛型 typestate：拥有契约的模块通过消费式方法把未检查状态转换为已检查或可应用状态。数据和状态字段保持私有；已检查状态只提供只读访问，不实现 `Deserialize` 或可变解引用。外部 wire/配置/存档 DTO 保持原形状，反序列化只能得到未检查输入。需要编辑时显式取得未检查输入或消费为 `Unchecked`，修改后重新进入检查边界；旧证明不会随输入传递。
 
 | 边界 | 状态转换与保留内容 |
 | --- | --- |
@@ -94,6 +94,10 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 | 配置装配 | `StartupConfig<Unchecked> → StartupConfig<StartupChecked> → StartupConfig<StartupReady>`；功能客户端同步经过 `ClientChecked` 和 `ClientReady` |
 | 通用调用与输出 | `Invocation<Unchecked> → Invocation<OptionsChecked>` 固定有效选项；`SchemaValue<Unchecked> → SchemaValue<SchemaChecked>` 保留所检查 schema，解码不重验 |
 | 持久化与场景 | `Document<Unchecked> → Document<DocumentChecked>`、`SceneFile<Unchecked> → SceneFile<SceneChecked>`，存储写入和 repository 导入只接收已检查值 |
+
+启动配置、客户端配置、场景、文档和隔离 Designer 输入直接持有私有字段，不再通过公开的数据包装和通用 `Deref` 暴露内部布局。需要批量 getter 的边界使用 `accessory::Accessors`，以所属模块的封闭状态约束限制访问；可配置参数仍由各功能独立持有，宏只复用访问代码。启动配置仅在 Ready 状态消费式拆解；文档和场景在各自 Checked 状态拆解供持久化使用。文件解码使用私有 wire 辅助类型，状态不进入外部格式。
+
+独立请求和模型结果仍保留各自契约：`StructuredRequest` 负责检查前的调用构造，`Invocation<OptionsChecked>::request()` 才公开已检查请求的只读引用；`ReviewResult<T, FeedbackChecked>` 通过只读 `value()` 和消费式 `into_parts()` 提供结果与已解析反馈。它们不提供未检查状态的通用解引用。Drama 使用私有共享配置载荷；`SchemaValue`、`Rejections`、`DrawVerdicts`、`Assessment`、`Background` 继续保留所属 schema、目录、规划边界或快照。`Recognition`、`WorldUpdate` 和 `DirectionReview` 的不同状态持有不同数据，消费仍通过聚合、`apply` 或 `advance`，不增加绕过身份检查的通用拆解接口。
 
 状态标签表达检查种类，不能独自证明运行时上下文相同。规划证明还绑定不可变快照及具体背景的身份；接受世界、安装创作状态或角色化结果会更换边界身份，过期结果不能应用到新状态。审校证明绑定不可变 `ProposalCatalog` 的身份；合并时只比较身份，不重新检查引用。独立 Drama assessment 则持有所检查的快照与借用上下文，推进时不能替换它们。方向 review 使用 `DirectionReview<ReviewPending> → DirectionReview<ReviewChecked>` 保留已计算证据，应用只在所属 aggregate 内执行。
 

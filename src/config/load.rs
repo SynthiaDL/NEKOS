@@ -121,7 +121,8 @@ impl RuntimeConfigFile {
         let resolve_client = |field: &str, client: ClientFile| {
             client.resolve().map_err(|error| error.at_field(field))
         };
-        let config = super::StartupData {
+        let config = StartupConfig {
+            state: crate::contracts::state::Unchecked,
             workflow: self.workflow,
             writer: writing.writer(writing_base).map_err(writing_error)?,
             revision_writer: writing.revision(writing_base).map_err(writing_error)?,
@@ -157,6 +158,6 @@ impl RuntimeConfigFile {
                 })
                 .collect::<Result<_>>()?,
         };
-        StartupConfig::new(config).check()
+        config.check()
     }
 }

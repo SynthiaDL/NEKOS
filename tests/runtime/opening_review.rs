@@ -138,7 +138,7 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
         };
         let mut config = event_prompts();
         crate::typestate::edit_drama(&mut config, |drama| {
-            drama.event_designer.opening_review_enabled = true;
+            drama.event_designer_mut().opening_review_enabled = true;
         });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
@@ -180,7 +180,7 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     let creator = OpeningReviser::default();
     let mut config = event_prompts();
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.event_designer.opening_review_enabled = true;
+        drama.event_designer_mut().opening_review_enabled = true;
     });
     let runtime = fixture_runtime(
         storage.clone(),
@@ -277,7 +277,7 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
         };
         let mut config = event_prompts();
         crate::typestate::edit_drama(&mut config, |drama| {
-            drama.event_designer.opening_review_enabled = true;
+            drama.event_designer_mut().opening_review_enabled = true;
         });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();

@@ -1,20 +1,21 @@
 use super::{
-    BTreeMap, BTreeSet, DeparturePermission, Digest, Direction, DirectionCore, DramaAdvanceContext,
-    DramaConfigData, DramaState, DramaTrace, Eligibility, Facet, InterventionAssessment, Result,
-    Rng, SeedableRng, Selection, Sha256, Status, StdRng, invalid, pick, repetition_weight,
+    BTreeMap, BTreeSet, ConfigChecked, DeparturePermission, Digest, Direction, DirectionCore,
+    DramaAdvanceContext, DramaConfig, DramaState, DramaTrace, Eligibility, Facet,
+    InterventionAssessment, Result, Rng, SeedableRng, Selection, Sha256, Status, StdRng, invalid,
+    pick, repetition_weight,
     trace::{CastDraw, CastingTrace},
 };
 
 impl DramaState {
     pub(super) fn draw_pool(
         &self,
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         eligibility: &[Eligibility],
         player: &str,
     ) -> BTreeMap<String, Vec<Facet>> {
         let mut pool = eligible_pool(config, eligibility, player);
         if self.strongly_coupled() {
-            let allowed = &config.intervention.activity_coupling.verbal_facets;
+            let allowed = &config.config.intervention.activity_coupling.verbal_facets;
             for facets in pool.values_mut() {
                 facets.retain(|f| allowed.contains(&f.id));
                 for facet in facets.iter_mut() {
@@ -42,15 +43,15 @@ impl DramaState {
 
     pub(super) fn diversity_weights(
         &self,
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         eligibility: &[Eligibility],
     ) -> BTreeMap<String, BTreeMap<String, u64>> {
-        let d = &config.intervention.diversity;
+        let d = &config.config.intervention.diversity;
         eligibility
             .iter()
             .map(|e| {
                 let weights = config
-                    .facets
+                    .facets()
                     .iter()
                     .filter(|f| f.characters.contains(&e.actor))
                     .map(|f| {
@@ -60,7 +61,7 @@ impl DramaState {
                             .into_iter()
                             .flatten()
                             .rev()
-                            .take(config.facet_history_window)
+                            .take(config.config.facet_history_window)
                             .filter(|id| **id == f.id)
                             .count();
                         let misses = self
@@ -101,12 +102,12 @@ impl DramaState {
         &mut self,
         selections: &[Selection],
         eligibility: &[Eligibility],
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
     ) {
         for s in selections {
             let e = eligibility.iter().find(|e| e.actor == s.actor).unwrap();
             let h = self.missed_facets.entry(s.actor.clone()).or_default();
-            for f in config.facets.iter().filter(|f| {
+            for f in config.config.facets.iter().filter(|f| {
                 f.characters.contains(&s.actor)
                     && !e.exclusions.iter().any(|x| x.facet_id == f.id)
                     && !crate::components::planning::drama::realization::legal_profiles(
@@ -129,7 +130,7 @@ impl DramaState {
 }
 
 pub(super) fn eligible_pool(
-    config: &DramaConfigData,
+    config: &DramaConfig<ConfigChecked>,
     eligibility: &[Eligibility],
     player: &str,
 ) -> BTreeMap<String, Vec<Facet>> {
@@ -137,7 +138,7 @@ pub(super) fn eligible_pool(
     for e in eligibility {
         let excluded: BTreeSet<_> = e.exclusions.iter().map(|x| &x.facet_id).collect();
         let facets: Vec<_> = config
-            .facets
+            .facets()
             .iter()
             .filter(|f| {
                 f.characters.contains(&e.actor)
@@ -161,7 +162,7 @@ pub(super) fn eligible_pool(
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn sample_cast(
-    config: &DramaConfigData,
+    config: &DramaConfig<ConfigChecked>,
     mut pool: BTreeMap<String, Vec<Facet>>,
     history: &[Vec<String>],
     facet_history: &BTreeMap<String, Vec<String>>,
@@ -174,7 +175,11 @@ pub(super) fn sample_cast(
     if pool.is_empty() {
         return None;
     }
-    let (size, size_roll) = pick(seed, "cast_size", &config.cast_size_weights.map(u64::from));
+    let (size, size_roll) = pick(
+        seed,
+        "cast_size",
+        &config.config.cast_size_weights.map(u64::from),
+    );
     let size = (size + 1).min(pool.len());
     let mut selections = Vec::new();
     let mut draws = Vec::new();
@@ -187,7 +192,7 @@ pub(super) fn sample_cast(
                     history
                         .iter()
                         .rev()
-                        .take(config.actor_history_window)
+                        .take(config.config.actor_history_window)
                         .filter(|h| h.contains(actor))
                         .count(),
                 ) * if repeating_actors.contains(actor) {
@@ -213,7 +218,7 @@ pub(super) fn sample_cast(
                         .into_iter()
                         .flatten()
                         .rev()
-                        .take(config.facet_history_window)
+                        .take(config.config.facet_history_window)
                         .filter(|id| **id == f.id)
                         .count(),
                 )
@@ -281,7 +286,7 @@ impl DramaState {
             return Err(invalid("pressure overflow"));
         }
         trace.increment = increment;
-        let probability = (self.pressure / config.probability_divisor).min(1.0);
+        let probability = (self.pressure / config.config.probability_divisor).min(1.0);
         let mut rng = StdRng::from_seed(Sha256::digest(format!("{seed}\ntrigger")).into());
         let roll: f64 = rng.random();
         trace.probability = probability;
@@ -328,7 +333,7 @@ impl DramaState {
                     trace.skip = Some("no cast actor has a legal counterpart in her scene".into());
                     return Ok(());
                 }
-                trace.characterizations = Some(config.characterizations.assign(
+                trace.characterizations = Some(config.config.characterizations.assign(
                     &mut episode.selections,
                     &a.characterizations,
                     seed,

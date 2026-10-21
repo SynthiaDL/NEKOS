@@ -1,6 +1,6 @@
 use super::{
-    BTreeMap, BTreeSet, Direction, DirectionCore, DramaConfigData, DramaState, Eligibility,
-    ExitKind, Replacement, Result, RetiredDirection, Review, Status, invalid,
+    BTreeMap, BTreeSet, ConfigChecked, Direction, DirectionCore, DramaConfig, DramaState,
+    Eligibility, ExitKind, Replacement, Result, RetiredDirection, Review, Status, invalid,
 };
 
 impl DramaState {
@@ -159,7 +159,7 @@ impl DramaState {
         &mut self,
         direction: Direction,
         eligibility: &[Eligibility],
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         turn: usize,
     ) {
         let selections = &direction.core.selections;
@@ -170,25 +170,29 @@ impl DramaState {
             ..self
                 .cast_history
                 .len()
-                .saturating_sub(config.actor_history_window),
+                .saturating_sub(config.config.actor_history_window),
         );
         for s in selections {
             let history = self.facet_history.entry(s.actor.clone()).or_default();
             history.push(s.facet.id.clone());
-            history.drain(..history.len().saturating_sub(config.facet_history_window));
+            history.drain(
+                ..history
+                    .len()
+                    .saturating_sub(config.config.facet_history_window),
+            );
         }
         let topology_allocation = direction.topology_allocation;
         self.assign(direction, eligibility, turn);
         if !topology_allocation {
             self.pressure = 0.0;
-            self.cooldown_remaining = config.intervention.cooldown_turns;
+            self.cooldown_remaining = config.config.intervention.cooldown_turns;
         }
     }
 
     pub fn accept_opening(
         &mut self,
         opening: Option<crate::components::planning::drama::events::Opening>,
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         turn: usize,
     ) {
         if let Some(mut pending) = self.pending_allocation.take() {
@@ -397,7 +401,7 @@ impl DramaState {
         &mut self,
         direction: Direction,
         eligibility: Vec<Eligibility>,
-        config: &DramaConfigData,
+        config: &DramaConfig<ConfigChecked>,
         turn: usize,
     ) {
         if direction.core.selections.iter().any(|s| {

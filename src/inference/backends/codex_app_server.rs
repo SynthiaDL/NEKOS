@@ -377,26 +377,26 @@ impl CodexTransport {
         request: &crate::inference::types::StructuredRequest,
     ) -> Result<ModelOutput<Value>> {
         let request = crate::inference::types::Invocation::new(request.clone()).check()?;
-        if request.options.max_output_tokens.is_some() {
+        if request.request().options.max_output_tokens.is_some() {
             return Err(crate::inference::types::CallOptions::unsupported(
                 "codex-app-server",
                 "max_output_tokens",
             ));
         }
-        if request.options.cache_key.is_some() {
+        if request.request().options.cache_key.is_some() {
             return Err(crate::inference::types::CallOptions::unsupported(
                 "codex-app-server",
                 "cache_key",
             ));
         }
-        if request.options.thinking_enabled == Some(false) {
+        if request.request().options.thinking_enabled == Some(false) {
             return Err(crate::inference::types::CallOptions::unsupported(
                 "codex-app-server",
                 "thinking_enabled=false",
             ));
         }
         bounded(
-            &format!("structured call {}", request.name),
+            &format!("structured call {}", request.request().name),
             CALL_TIMEOUT,
             self.complete_request_inner(&request),
         )
@@ -406,6 +406,7 @@ impl CodexTransport {
         &self,
         request: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
     ) -> Result<ModelOutput<Value>> {
+        let request = request.request();
         let instructions = &request.instructions;
         let input = request.input.text();
         let started = Instant::now();
@@ -679,6 +680,7 @@ impl crate::inference::Backend for CodexTransport {
         events: &'a dyn crate::inference::SessionEvents,
         delivery: &'a crate::inference::Delivery,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
+        let request = request.request();
         Box::pin(async move {
             delivery.inline_messages()?;
             if context.kind == crate::inference::ContextKind::History {

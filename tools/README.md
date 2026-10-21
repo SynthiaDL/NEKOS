@@ -135,3 +135,5 @@ Designer probe 的输入在工具文件边界解码为 `tools::designer::Designe
 隔离 Designer 的输入在 `DesignerInput::check` 后按 Opening、Payoff 或 Setups 分别携带任务与接受参数，`designer_request` 只接收该已检查输入，避免独立传入互相矛盾的 phase 和 payload。模型请求及 fixture 文件格式保持有效现有形状。
 
 工具修改同一功能的 backend/model/effort 时，通过完整客户端配置边界重新解码和检查；显式保留该功能的 thinking 与输出上限，新 backend 不支持这些已配置值时失败，不静默删除选项或沿用另一功能的设置。
+
+隔离 Designer 输入直接保留私有输入字段；反序列化只产生未检查的任务状态，`check(phase)` 后才提供输入 getter 和阶段约束。额外参考字段继续原样透传，外部 `phase`/`candidate_count` 元数据仍由显式实验参数决定；状态标签不写入 artifact。

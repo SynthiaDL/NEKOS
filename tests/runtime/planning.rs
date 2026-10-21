@@ -350,10 +350,10 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         .unwrap();
     let mut config = endpoint_prompts();
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.characterizations.enabled = true;
-        drama.turn_pressure = 0.0;
-        drama.minute_cap = 0.0;
-        drama.intervention.persona_pressure = 0.0;
+        drama.characterizations_mut().enabled = true;
+        *drama.turn_pressure_mut() = 0.0;
+        *drama.minute_cap_mut() = 0.0;
+        drama.intervention_mut().persona_pressure = 0.0;
     });
     // Background + interaction + events + appearance and repetition tasks.
     let barrier = Arc::new(Barrier::new(5));

@@ -210,63 +210,70 @@ impl From<&Session> for Boundary {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct DocumentData {
-    pub kind: String,
-    pub version: u32,
-    /// None is a tombstone; JSON null remains an ordinary payload.
-    pub payload: Option<Value>,
-}
-#[derive(Debug, Clone, PartialEq)]
+/// Checked documents expose payloads only after their kind and version are validated.
+///
+/// ```compile_fail
+/// use nekos::contracts::persistence::Document;
+/// let doc = Document::new(String::from("kind"), 1, None);
+/// doc.payload();
+/// ```
+#[derive(Debug, Clone, Serialize, PartialEq, accessory::Accessors)]
+#[access(get, bounds(State: CheckedDocumentState))]
 pub struct Document<State = DocumentChecked> {
-    data: DocumentData,
+    kind: String,
+    version: u32,
+    /// None is a tombstone; JSON null remains an ordinary payload.
+    payload: Option<Value>,
+    #[serde(skip)]
+    #[access(skip)]
     state: State,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentChecked;
-impl<State> std::ops::Deref for Document<State> {
-    type Target = DocumentData;
-    fn deref(&self) -> &DocumentData {
-        &self.data
-    }
+mod document_state {
+    pub trait Sealed {}
+    impl Sealed for super::DocumentChecked {}
 }
-impl<State> Serialize for Document<State> {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        self.data.serialize(s)
-    }
-}
+pub trait CheckedDocumentState: document_state::Sealed {}
+impl CheckedDocumentState for DocumentChecked {}
 impl<'de> Deserialize<'de> for Document<super::state::Unchecked> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        DocumentData::deserialize(d).map(Self::new)
+        #[derive(Deserialize)]
+        struct Wire {
+            kind: String,
+            version: u32,
+            payload: Option<Value>,
+        }
+        let w = Wire::deserialize(d)?;
+        Ok(Self::new(w.kind, w.version, w.payload))
     }
 }
 impl Document<super::state::Unchecked> {
-    pub fn new(data: DocumentData) -> Self {
+    pub fn new(kind: String, version: u32, payload: Option<Value>) -> Self {
         Self {
-            data,
+            kind,
+            version,
+            payload,
             state: super::state::Unchecked,
         }
     }
     pub fn check(self) -> Result<Document<DocumentChecked>> {
-        if self.data.kind.trim().is_empty() || self.data.version == 0 {
+        if self.kind.trim().is_empty() || self.version == 0 {
             return Err(DocumentError::InvalidStoredDocument(
                 "document kind and version must be nonempty".into(),
             ));
         }
         Ok(Document {
-            data: self.data,
+            kind: self.kind,
+            version: self.version,
+            payload: self.payload,
             state: DocumentChecked,
         })
     }
 }
 impl Document<DocumentChecked> {
     pub fn encode<T: Serialize>(kind: impl Into<String>, version: u32, value: &T) -> Result<Self> {
-        Document::new(DocumentData {
-            kind: kind.into(),
-            version,
-            payload: Some(serde_json::to_value(value)?),
-        })
-        .check()
+        Document::new(kind.into(), version, Some(serde_json::to_value(value)?)).check()
     }
     pub fn decode<T: serde::de::DeserializeOwned>(&self, version: u32) -> Result<T> {
         if self.version != version {
@@ -281,15 +288,10 @@ impl Document<DocumentChecked> {
         Ok(serde_json::from_value(value)?)
     }
     pub fn deleted(kind: impl Into<String>) -> Result<Self> {
-        Document::new(DocumentData {
-            kind: kind.into(),
-            version: 1,
-            payload: None,
-        })
-        .check()
+        Document::new(kind.into(), 1, None).check()
     }
-    pub fn into_data(self) -> DocumentData {
-        self.data
+    pub fn into_parts(self) -> (String, u32, Option<Value>) {
+        (self.kind, self.version, self.payload)
     }
 }
 
@@ -338,6 +340,31 @@ pub struct SceneRecord {
 mod choice_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn document_wire_check_and_consumption_preserve_payloads() {
+        use crate::contracts::state::Unchecked;
+        let wire = json!({"kind": "example", "version": 2, "payload": {"value": 7}});
+        let checked = serde_json::from_value::<Document<Unchecked>>(wire.clone())
+            .unwrap()
+            .check()
+            .unwrap();
+        assert_eq!(serde_json::to_value(&checked).unwrap(), wire);
+        assert_eq!(checked.decode::<Value>(2).unwrap(), json!({"value": 7}));
+        assert_eq!(
+            checked.into_parts(),
+            ("example".into(), 2, Some(json!({"value": 7})))
+        );
+        assert!(Document::new(String::new(), 1, None).check().is_err());
+        assert!(Document::new("example".into(), 0, None).check().is_err());
+        let null = Document::new("example".into(), 1, Some(Value::Null))
+            .check()
+            .unwrap();
+        assert_eq!(null.decode::<Value>(1).unwrap(), Value::Null);
+        let deleted = Document::deleted("example").unwrap();
+        assert!(deleted.payload().is_none());
+        assert!(deleted.decode::<Value>(1).is_err());
+    }
 
     #[test]
     fn attempt_wire_rejects_inconsistent_status_and_preserves_valid_shape() {
