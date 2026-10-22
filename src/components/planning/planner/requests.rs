@@ -280,10 +280,7 @@ impl WorldPlanningSession {
             options: CallOptions::default(),
         })
     }
-    pub(super) fn background_request(
-        &self,
-        instructions: &crate::components::planning::config::PlanningInstructions,
-    ) -> Result<StructuredRequest> {
+    pub(super) fn background_request(&self) -> Result<StructuredRequest> {
         let state = self.state().drama.as_ref().filter(|_| self.drama_enabled());
         let drama = BackgroundDrama {
             state: BackgroundState {
@@ -313,9 +310,7 @@ impl WorldPlanningSession {
         };
         Self::request_for::<_, crate::components::planning::background::BackgroundUpdate>(
             PlanningTask::Background,
-            instructions
-                .get(&PlanningTask::Background)
-                .ok_or_else(|| invalid("missing background instructions"))?,
+            &self.instructions[&PlanningTask::Background],
             &input,
         )
     }
@@ -593,10 +588,7 @@ impl WorldPlanningSession {
         )
     }
     /// Each schema and history selection belongs to its own function contract.
-    pub fn recognition_tasks(
-        &self,
-        instructions: &crate::components::planning::config::PlanningInstructions,
-    ) -> Result<Vec<PlanningRequest>> {
+    pub fn recognition_tasks(&self) -> Result<Vec<PlanningRequest>> {
         if !self.drama_enabled() {
             return Ok(Vec::new());
         }
@@ -605,15 +597,11 @@ impl WorldPlanningSession {
             .drama
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?;
-        let rules = |task| {
-            instructions
-                .get(&task)
-                .ok_or_else(|| invalid("missing function instructions"))
-        };
+        let rules = |task| &self.instructions[&task];
         let mut requests = vec![
-            self.persona_request(state, rules(PlanningTask::Persona)?)?,
-            self.interaction_request(state, rules(PlanningTask::Interaction)?)?,
-            self.event_request(state, rules(PlanningTask::Events)?)?,
+            self.persona_request(state, rules(PlanningTask::Persona))?,
+            self.interaction_request(state, rules(PlanningTask::Interaction))?,
+            self.event_request(state, rules(PlanningTask::Events))?,
         ];
         if self
             .context()
@@ -622,11 +610,11 @@ impl WorldPlanningSession {
             .min(self.drama_config()?.intervention().window)
             >= self.drama_config()?.intervention().minimum_samples
         {
-            requests.push(self.metric_request(rules(PlanningTask::Metrics)?)?);
+            requests.push(self.metric_request(rules(PlanningTask::Metrics))?);
         }
         if self.drama_config()?.characterizations().enabled {
             requests.push(self.characterization_request(
-                rules(PlanningTask::Characterizations)?,
+                rules(PlanningTask::Characterizations),
                 &self.characterization_candidates(),
             )?);
         }
@@ -640,15 +628,15 @@ fn turn_refs(turns: Vec<u64>) -> Vec<TurnRef> {
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
-    use crate::components::context::CommittedContext;
-    use crate::components::planning::world::WorldState;
+    use crate::components::context::StoryContext;
+    use crate::components::planning::state::PlanningState;
     use crate::contracts::persistence::{ArchivedTurn, Session};
 
     #[test]
     fn characterization_snapshot_renders_the_original_committed_inputs() {
         let config =
             crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
-        let context = CommittedContext {
+        let context = StoryContext {
             session: Session {
                 id: "snapshot-session".into(),
                 player_character: "嘉祥".into(),
@@ -672,12 +660,11 @@ mod snapshot_tests {
                 narrative: "committed narrative".into(),
             }],
         };
-        let mut world = WorldState::default();
+        let mut world = PlanningState::default();
         world.background.foreground = vec!["巧克力".into(), "香草".into()];
         let planner = WorldPlanningSession::new(
             world,
             config.planner().as_ref().unwrap(),
-            config.drama_designer().clone(),
             context,
             "uncommitted input".into(),
             "seed".into(),

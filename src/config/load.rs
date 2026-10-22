@@ -113,15 +113,18 @@ impl RuntimeConfigFile {
         let planning_base = planning_path.parent().unwrap_or_else(|| Path::new("."));
         let writing_base = writing_path.parent().unwrap_or_else(|| Path::new("."));
         let review_base = review_path.parent().unwrap_or_else(|| Path::new("."));
-        let (planner, drama_designer) = planning.resolve(planning_base).map_err(planning_error)?;
+        let planner = planning
+            .resolve_checked(planning_base)
+            .map_err(planning_error)?;
         let resolve_client = |field: &str, client: ClientFile| {
             client.resolve().map_err(|error| error.at_field(field))
         };
         let config = StartupConfig::new(
             base.join(self.database),
-            self.workflow,
+            self.workflow
+                .check()
+                .map_err(|error| error.at_field("workflow"))?,
             planner,
-            drama_designer,
             writing.writer(writing_base).map_err(writing_error)?,
             writing.revision(writing_base).map_err(writing_error)?,
             review.resolve(review_base).map_err(review_error)?,

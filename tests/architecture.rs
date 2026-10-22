@@ -78,9 +78,9 @@ fn workflow_and_consumers_use_planning_contracts_without_world_representation() 
     ] {
         for (path, source) in rust_sources(&root.join(directory)) {
             for internal in [
-                "planning::world",
+                "planning::state",
                 "planning::drama",
-                "WorldState",
+                "PlanningState",
                 "DramaState",
                 "InterventionAssessment",
                 ".through_time",

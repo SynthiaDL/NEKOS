@@ -7,12 +7,12 @@
 //! No gameplay database is opened; calls use the experiment's own backend-session database.
 use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::context::context_cache_prefix;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::background::BackgroundUpdate;
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use nekos::components::prompt::render_player_character;
 use nekos::components::writing::inputs::writer_revision_input;
 use nekos::contracts::persistence::ArchivedTurn;
@@ -71,11 +71,6 @@ async fn main() -> nekos::Result<()> {
     } else {
         prompts.writer()
     };
-    let writer_config = if is_revision {
-        runtime.revision()
-    } else {
-        runtime.draft()
-    };
     let base_instructions =
         match std::fs::read_to_string(dir.join(format!("variant-{variant}.instructions.txt"))) {
             Ok(value) => value,
@@ -89,7 +84,12 @@ async fn main() -> nekos::Result<()> {
     } else {
         let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
         Some(
-            nekos::config::prepare_client(writer_config.clone(), runtime.llm_backends())?
+            runtime
+                .prepare_selected_client(if is_revision {
+                    nekos::config::StartupClient::Revision
+                } else {
+                    nekos::config::StartupClient::Draft
+                })?
                 .build_structured(Some(&store))?,
         )
     };
@@ -122,11 +122,11 @@ async fn main() -> nekos::Result<()> {
         )?)?;
         let override_path = dir.join(format!("variant-{variant}.world.json"));
         let snapshot = if override_path.exists() {
-            WorldState::decode(&std::fs::read_to_string(override_path)?)?
+            PlanningState::decode(&std::fs::read_to_string(override_path)?)?
         } else {
-            WorldState::decode(&fixture.world.to_string())?
+            PlanningState::decode(&fixture.world.to_string())?
         };
-        let context = CommittedContext {
+        let context = StoryContext {
             session: fixture.session,
             transcript: fixture
                 .transcript
@@ -156,9 +156,10 @@ async fn main() -> nekos::Result<()> {
             world.push_str("\n\n");
             world.push_str(extra.trim_end());
         }
-        let mut writer_prompt = writer_prompt.clone();
+        let mut writer_prompt = writer_prompt.clone().into_unchecked();
         writer_prompt.suggested_options_enabled = options;
         writer_prompt.turn_reminder.clone_from(&turn_reminder);
+        let writer_prompt = writer_prompt.check()?;
         let boundary = format!(
             "{}:{}",
             fixture.root_session_id,

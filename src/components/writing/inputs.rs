@@ -1,8 +1,8 @@
 //! Writer draft and revision input rendering.
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 use crate::components::writing::TurnDraft;
 use std::fmt::Write as _;
-pub fn render_writer_turn_input(context: &CommittedContext, user_input: &str) -> String {
+pub fn render_writer_turn_input(context: &StoryContext, user_input: &str) -> String {
     format!(
         "## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## 任务\n\n依系统指令生成下一互动拍。",
         context.current_time, user_input
@@ -10,7 +10,7 @@ pub fn render_writer_turn_input(context: &CommittedContext, user_input: &str) ->
 }
 
 pub fn writer_revision_input(
-    context: &CommittedContext,
+    context: &StoryContext,
     user_input: &str,
     draft: &TurnDraft,
     instructions: &str,
@@ -61,8 +61,8 @@ mod tests {
     use crate::components::context::TranscriptTurn;
     use crate::contracts::persistence::ArchivedTurn;
     use crate::contracts::persistence::Session;
-    fn context() -> CommittedContext {
-        CommittedContext {
+    fn context() -> StoryContext {
+        StoryContext {
             session: Session {
                 id: "session".into(),
                 player_character: "嘉祥".into(),

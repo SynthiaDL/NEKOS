@@ -189,7 +189,10 @@ fn same_task_audits_keep_distinct_bindings_when_ids_and_order_change() {
     config.audits.insert(replacement.clone(), client);
     config.review.audits.reverse();
 
-    let checked = config.into_unchecked().check().unwrap();
+    let checked = config
+        .into_unchecked()
+        .and_then(nekos::config::StartupConfig::check)
+        .unwrap();
     assert_eq!(checked.audits()[&replacement].model(), "first-model");
     assert_eq!(checked.audits()[&general[1]].model(), "second-model");
     assert!(!checked.audits().contains_key(&general[0]));
@@ -201,7 +204,11 @@ fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
     let id = config.review.audits[1].id.clone();
     let mut duplicate = config.clone();
     duplicate.review.audits[2].id = id.clone();
-    let error = duplicate.into_unchecked().check().err().unwrap();
+    let error = duplicate
+        .into_unchecked()
+        .and_then(nekos::config::StartupConfig::check)
+        .err()
+        .unwrap();
     assert!(
         error
             .to_string()
@@ -210,7 +217,11 @@ fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
 
     let mut missing = config.clone();
     missing.audits.remove(&id);
-    let error = missing.into_unchecked().check().err().unwrap();
+    let error = missing
+        .into_unchecked()
+        .and_then(nekos::config::StartupConfig::check)
+        .err()
+        .unwrap();
     assert!(
         error
             .to_string()
@@ -222,7 +233,11 @@ fn audit_bindings_reject_duplicate_missing_and_unknown_ids() {
         AuditId::new("unconfigured").unwrap(),
         unknown.audits[&id].clone(),
     );
-    let error = unknown.into_unchecked().check().err().unwrap();
+    let error = unknown
+        .into_unchecked()
+        .and_then(nekos::config::StartupConfig::check)
+        .err()
+        .unwrap();
     assert!(
         error
             .to_string()
@@ -425,7 +440,12 @@ fn disabled_backends_skip_credentials_and_fail_when_selected() {
             matches!(prepare_client(client, &config.llm_backends), Err(ConfigError::InvalidConfiguration(message)) if message.contains(backend.name()) && message.contains("disabled"))
         );
     }
-    assert!(config.into_unchecked().check().is_err());
+    assert!(
+        config
+            .into_unchecked()
+            .and_then(nekos::config::StartupConfig::check)
+            .is_err()
+    );
 }
 
 #[test]
@@ -557,7 +577,12 @@ fn function_models_are_independent_and_missing_bindings_never_inherit() {
     for &task in PlanningTask::VARIANTS {
         if c.planning_enabled(task) {
             let binding = c.planning.remove(&task).unwrap();
-            let error = c.clone().into_unchecked().check().err().unwrap();
+            let error = c
+                .clone()
+                .into_unchecked()
+                .and_then(nekos::config::StartupConfig::check)
+                .err()
+                .unwrap();
             assert!(error.to_string().contains(task.configuration_key()));
             c.planning.insert(task, binding);
         }
@@ -617,7 +642,10 @@ fn disabled_balance_does_not_require_its_provider_credentials() {
             max_output_tokens: None,
         });
     data.review.balance.policy = None;
-    let config = data.into_unchecked().check().unwrap();
+    let config = data
+        .into_unchecked()
+        .and_then(nekos::config::StartupConfig::check)
+        .unwrap();
     assert_eq!(config.balance().backend().kind(), BackendKind::Gemini);
 }
 
@@ -634,7 +662,10 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
             client.model_mut().clear();
         }
     }
-    let checked = config.into_unchecked().check().unwrap();
+    let checked = config
+        .into_unchecked()
+        .and_then(nekos::config::StartupConfig::check)
+        .unwrap();
     let ready = checked.prepare().unwrap();
     assert!(ready.balance().model().is_empty());
     assert!(ready.voice().model().is_empty());
@@ -648,7 +679,7 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
             assert!(client.model().is_empty());
         }
     }
-    let (.., clients) = ready.into_parts();
+    let clients = ready.bindings();
     assert!(clients.balance.is_none());
     assert!(clients.voice.is_none());
     assert_eq!(
@@ -734,7 +765,10 @@ fn voice_configuration_is_independent_of_character_audit_presence() {
     }
     let mut config = p;
     *config.voice.model_mut() = "independent-voice-model".into();
-    let config = config.into_unchecked().check().unwrap();
+    let config = config
+        .into_unchecked()
+        .and_then(nekos::config::StartupConfig::check)
+        .unwrap();
     assert_eq!(
         config.audits()[&nekos::components::review::AuditId::new("stable_character").unwrap()]
             .model(),
@@ -872,7 +906,7 @@ fn startup_rejects_invalid_planning_and_drama_relationships() {
         }
         let error = data
             .into_unchecked()
-            .check()
+            .and_then(nekos::config::StartupConfig::check)
             .err()
             .expect("invalid component relationship must fail before runtime assembly");
         assert!(matches!(error, ConfigError::InvalidConfiguration(_)));

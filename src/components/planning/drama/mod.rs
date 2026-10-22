@@ -255,7 +255,7 @@ pub struct RetiredDirection {
     pub reason: String,
 }
 
-/// Independent dramatic lifecycle, persisted with committed world state.
+/// Independent dramatic lifecycle, persisted within committed planning state.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct DramaState {

@@ -70,14 +70,19 @@ async fn main() -> nekos::Result<()> {
         export_requests(&cases, config, &dir)?;
         return Ok(());
     }
-    let mut client_config =
-        runtime.planning()[&nekos::components::planning::PlanningTask::Opening].clone();
-    if let Some(model) = args.model {
-        *client_config.model_mut() = model;
-    }
-    let model = client_config.model().clone();
-    let client = nekos::config::prepare_client(client_config, runtime.llm_backends())?
-        .build_structured(None)?;
+    let task = nekos::components::planning::PlanningTask::Opening;
+    let prepared = if let Some(model) = args.model {
+        let mut config =
+            runtime.planning().get(&task).cloned().ok_or_else(|| {
+                ConfigError::InvalidConfiguration("missing opening client".into())
+            })?;
+        *config.model_mut() = model;
+        nekos::config::prepare_client(config, runtime.llm_backends())?
+    } else {
+        runtime.prepare_selected_client(nekos::config::StartupClient::Planning(task))?
+    };
+    let model = prepared.model().clone();
+    let client = prepared.build_structured(None)?;
     let mut jobs = Vec::new();
     for rep in 1..=repeats {
         for (index, case) in cases.iter().enumerate() {

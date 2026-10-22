@@ -5,7 +5,6 @@ pub mod contracts;
 pub mod error;
 pub mod inference;
 pub mod orchestrator;
-pub mod repository;
 pub mod storage;
 
 pub use error::{Error, Result};

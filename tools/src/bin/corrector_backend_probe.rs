@@ -2,7 +2,7 @@
 //! Usage: `NEKOS_REVIEW_CONFIG=path corrector_backend_probe <dir> <deepseek|codex|claude> <model> <effort> <label> <parallel_sessions>`
 //! Sessions run concurrently; attempts within a session run in order, lanes in parallel.
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::review::client::audit_task;
 use nekos::components::review::config::ReviewConfig;
@@ -83,7 +83,7 @@ async fn run_attempt(
     fixture: Fixture,
     out: &Path,
 ) -> nekos::Result<()> {
-    let context = CommittedContext {
+    let context = StoryContext {
         session: fixture.session,
         transcript: fixture
             .transcript
@@ -96,8 +96,8 @@ async fn run_attempt(
         current_time: fixture.current_time,
         scene_context: fixture.scene_context,
     };
-    let state: nekos::components::planning::world::WorldState =
-        nekos::components::planning::world::WorldState::decode(&fixture.state.to_string())?;
+    let state: nekos::components::planning::state::PlanningState =
+        nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
     let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
     let attempt_id = format!("probe-{}", fixture.attempt.id);
     let wall = Instant::now();

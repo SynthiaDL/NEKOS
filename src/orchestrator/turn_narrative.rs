@@ -2,35 +2,35 @@
 use super::{PlannedWorld, trace::AttemptTrace};
 use crate::Result;
 use crate::components::balance::BalanceRecognition;
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 use crate::components::context::TurnContext;
 use crate::components::review::auditing::Assessment;
 use crate::components::review::auditing::AuditExecutor;
-use crate::components::review::config::ReviewConfig;
+use crate::components::review::config::CheckedReviewConfig;
 use crate::components::review::feedback::ReviewFeedback;
 use crate::components::review::requirements::RevisionDecision;
 use crate::components::review::requirements::RevisionState;
 use crate::components::review::verification::Verification;
 use crate::components::writing::Writing;
 use crate::components::writing::client::WriterOutput;
-use crate::components::writing::config::WritingConfig;
+use crate::components::writing::config::CheckedWritingConfig;
 use crate::components::writing::{RevisionInput, WritingInput};
 use crate::inference::types::ModelContent;
 use crate::inference::types::ModelMetrics;
 use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
 
-/// Workflow identity and deterministic boundary for this review attempt.
-struct ReviewTurn<'a> {
-    context: &'a CommittedContext,
+/// Workflow identity and deterministic boundary for this turn narrative attempt.
+struct NarrativeTurn<'a> {
+    context: &'a StoryContext,
     input: &'a str,
     request_id: &'a str,
     attempt_id: &'a str,
     sampling_key: String,
 }
-impl<'a> ReviewTurn<'a> {
+impl<'a> NarrativeTurn<'a> {
     fn new(
-        context: &'a CommittedContext,
+        context: &'a StoryContext,
         input: &'a str,
         request_id: &'a str,
         attempt_id: &'a str,
@@ -60,13 +60,19 @@ impl<'a> ReviewTurn<'a> {
     }
 }
 
-pub(super) struct ReviewPipeline<'a, W, C, P> {
+pub(super) struct TurnNarrativePipeline<'a, W, C> {
     pub(super) storage: &'a Storage,
-    pub(super) clients: &'a super::Clients<W, C, P>,
-    pub(super) workflow: &'a super::config::WorkflowConfig,
-    pub(super) writer: &'a WritingConfig,
-    pub(super) revision_writer: &'a WritingConfig,
-    pub(super) review: &'a ReviewConfig,
+    pub(super) draft_client: &'a W,
+    pub(super) revision_client: &'a W,
+    pub(super) audit_clients: &'a std::collections::BTreeMap<crate::components::review::AuditId, C>,
+    pub(super) verification_client: &'a C,
+    pub(super) revision_continuity_client: &'a C,
+    pub(super) balance_client: Option<&'a dyn StructuredClient>,
+    pub(super) voice_client: Option<&'a dyn StructuredClient>,
+    pub(super) workflow: &'a super::config::CheckedWorkflowConfig,
+    pub(super) writer: &'a CheckedWritingConfig,
+    pub(super) revision_writer: &'a CheckedWritingConfig,
+    pub(super) review: &'a CheckedReviewConfig,
 }
 mod audit;
 mod draft;
@@ -76,17 +82,17 @@ use audit::Audited;
 use draft::Drafted;
 use verification::RevisionCheck;
 
-impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
-    pub(super) async fn generate_reviewed(
+impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
+    pub(super) async fn generate(
         &self,
-        context: &CommittedContext,
+        context: &StoryContext,
         input: &str,
         request_id: &str,
         plan: Option<PlannedWorld>,
         trace: &mut AttemptTrace<'_>,
-    ) -> Result<Reviewed> {
+    ) -> Result<TurnNarrative> {
         let root = self.storage.root_session_id(&context.session.id).await?;
-        let scope = ReviewTurn::new(context, input, request_id, trace.attempt_id(), &root);
+        let scope = NarrativeTurn::new(context, input, request_id, trace.attempt_id(), &root);
         let mut feedback = ReviewFeedback::new(plan, context.transcript.len() + 1)?;
         let draft = self.generate_draft(&scope, &feedback, trace).await?;
         let audit = self
@@ -97,8 +103,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
     }
 }
 
-/// Committed-turn result of the review pipeline.
-pub(super) struct Reviewed {
+/// Generated turn narrative and associated state, ready for the outer workflow to commit.
+pub(super) struct TurnNarrative {
     pub(super) plan: Option<PlannedWorld>,
     pub(super) writer_model: String,
     pub(super) proposal_rejections: Vec<crate::components::planning::RejectionRecord>,
@@ -131,10 +137,10 @@ fn log_writer_completion(
     );
 }
 
-impl<W, C, P> ReviewPipeline<'_, W, C, P> {
+impl<W, C> TurnNarrativePipeline<'_, W, C> {
     fn writing(&self) -> Writing<'_, W> {
         Writing {
-            client: &self.clients.draft,
+            client: self.draft_client,
             prompt: self.writer,
             storage: self.storage,
         }
@@ -146,24 +152,21 @@ impl<W, C, P> ReviewPipeline<'_, W, C, P> {
         AuditExecutor { client, prompt }
     }
     fn balance(&self) -> Option<BalanceRecognition<'_>> {
-        self.clients
-            .balance
-            .as_deref()
-            .map(|client| BalanceRecognition {
-                client,
-                storage: self.storage,
-            })
+        self.balance_client.map(|client| BalanceRecognition {
+            client,
+            storage: self.storage,
+        })
     }
     fn revision_writing(&self) -> Writing<'_, W> {
         Writing {
-            client: &self.clients.revision,
+            client: self.revision_client,
             prompt: self.revision_writer,
             storage: self.storage,
         }
     }
     fn verification(&self) -> Verification<'_, C> {
         Verification {
-            client: &self.clients.verification,
+            client: self.verification_client,
             prompt: &self.review.verification,
         }
     }

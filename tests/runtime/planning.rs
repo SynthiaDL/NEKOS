@@ -3,16 +3,18 @@ use super::support::{
     warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
+use nekos::components::context::persistence::load_context;
 use nekos::components::error::Error as ComponentError;
-use nekos::{inference::types::ModelOutput, repository::Repository};
+use nekos::components::planning::persistence::planning_state;
+use nekos::components::sessions::create_session;
+use nekos::inference::types::ModelOutput;
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn schema_errors_use_the_same_bounded_repair_path() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient {
@@ -27,7 +29,10 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
-    runtime.run_turn(&session.id, "", None).await.unwrap();
+    runtime
+        .run_turn(&session.id, "", &uuid::Uuid::now_v7().to_string())
+        .await
+        .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 8);
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
@@ -44,14 +49,10 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
 #[tokio::test]
 async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let before = Repository::new(&storage)
-        .world_state(&session)
-        .await
-        .unwrap();
+    let before = planning_state(&storage, &session).await.unwrap();
     let planner = EndpointClient {
         invalid: true,
         persistent_invalid: true,
@@ -67,12 +68,16 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
-    assert!(runtime.run_turn(&session.id, "", None).await.is_err());
+    assert!(
+        runtime
+            .run_turn(&session.id, "", &uuid::Uuid::now_v7().to_string())
+            .await
+            .is_err()
+    );
     assert_eq!(planner.calls.lock().unwrap().len(), 6);
     assert!(generated.lock().unwrap().is_empty());
     assert_eq!(
-        Repository::new(&storage)
-            .world_state(&storage.get_session(&session.id).await.unwrap())
+        planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
             .await
             .unwrap(),
         before
@@ -95,8 +100,7 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
 #[tokio::test]
 async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient {
@@ -114,7 +118,7 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
     .with_fixture_recognition(Arc::new(planner.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        runtime.run_turn(&session.id, "", Some("parallel")),
+        runtime.run_turn(&session.id, "", "parallel"),
     )
     .await
     .unwrap()
@@ -144,8 +148,7 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
 #[tokio::test]
 async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient {
@@ -163,7 +166,7 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
     .with_fixture_recognition(Arc::new(planner.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        runtime.run_turn(&session.id, "", Some("recognition-repair")),
+        runtime.run_turn(&session.id, "", "recognition-repair"),
     )
     .await
     .unwrap()
@@ -202,14 +205,10 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
 #[tokio::test]
 async fn failed_recognition_keeps_sibling_preparations_without_committing_world() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let before = Repository::new(&storage)
-        .world_state(&session)
-        .await
-        .unwrap();
+    let before = planning_state(&storage, &session).await.unwrap();
     let planner = EndpointClient {
         invalid_component: Some("drama_interaction"),
         persistent_invalid: true,
@@ -227,17 +226,11 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
     .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(
         runtime
-            .run_turn(&session.id, "", Some("bad-interaction"))
+            .run_turn(&session.id, "", "bad-interaction")
             .await
             .is_err()
     );
-    assert_eq!(
-        Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap(),
-        before
-    );
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
     assert!(received_inputs.lock().unwrap().is_empty());
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
@@ -255,7 +248,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
     .unwrap()
     .with_fixture_recognition(Arc::new(retry.clone()));
     runtime
-        .run_turn(&session.id, "", Some("retry-interaction"))
+        .run_turn(&session.id, "", "retry-interaction")
         .await
         .unwrap();
     let calls = retry.calls.lock().unwrap();
@@ -290,8 +283,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
         }
     }
     let (directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let client = Arc::new(UncachedEndpoint(EndpointClient::default()));
@@ -306,12 +298,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
     )
     .unwrap()
     .with_fixture_recognition(client.clone());
-    assert!(
-        runtime
-            .run_turn(&session.id, "", Some("failed"))
-            .await
-            .is_err()
-    );
+    assert!(runtime.run_turn(&session.id, "", "failed").await.is_err());
     let runtime = fixture_runtime(
         storage,
         FakeWriter::successful(1),
@@ -320,10 +307,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
     )
     .unwrap()
     .with_fixture_recognition(client.clone());
-    runtime
-        .run_turn(&session.id, "", Some("retry"))
-        .await
-        .unwrap();
+    runtime.run_turn(&session.id, "", "retry").await.unwrap();
     assert_eq!(client.0.calls.lock().unwrap().len(), 8);
     let db =
         tokio_rusqlite::rusqlite::Connection::open(directory.path().join("world.sqlite3")).unwrap();
@@ -339,15 +323,11 @@ async fn preparations_are_not_persisted_without_client_identity() {
 #[allow(clippy::too_many_lines)]
 async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = Repository::new(&storage)
-        .world_state(&session)
-        .await
-        .unwrap();
+    let before = planning_state(&storage, &session).await.unwrap();
     let mut config = endpoint_prompts();
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.characterizations_mut().enabled = true;
@@ -389,19 +369,13 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
     assert!(
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            runtime.run_turn(&session.id, "", Some("split-failure"))
+            runtime.run_turn(&session.id, "", "split-failure")
         )
         .await
         .unwrap()
         .is_err()
     );
-    assert_eq!(
-        Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap(),
-        before
-    );
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
     assert!(captured_inputs.lock().unwrap().is_empty());
     let calls: Vec<serde_json::Value> = persona
         .calls
@@ -463,7 +437,7 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
     }))
     .with_fixture_persona(Arc::new(retry.clone()));
     runtime
-        .run_turn(&session.id, "", Some("split-retry"))
+        .run_turn(&session.id, "", "split-retry")
         .await
         .unwrap();
     {
@@ -535,8 +509,7 @@ async fn checked_drama_configuration_cannot_be_rebound_to_another_roster() {
 #[tokio::test]
 async fn background_only_workflow_commits_without_drama_clients() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let background = EndpointClient::default();
@@ -553,7 +526,7 @@ async fn background_only_workflow_commits_without_drama_clients() {
     .unwrap()
     .with_fixture_background(Arc::new(background.clone()));
     let completed = runtime
-        .run_turn(&session.id, "跳时", Some("background-only"))
+        .run_turn(&session.id, "跳时", "background-only")
         .await
         .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
@@ -561,16 +534,10 @@ async fn background_only_workflow_commits_without_drama_clients() {
         current.last_turn_id.as_deref(),
         Some(completed.turn_id.as_str())
     );
-    let context = Repository::new(&storage)
-        .load_context(&current.id)
-        .await
-        .unwrap();
+    let context = load_context(&storage, &current.id).await.unwrap();
     assert_eq!(context.transcript.len(), 1);
     assert_eq!(context.transcript[0].turn.user_input, "跳时");
-    let world = Repository::new(&storage)
-        .world_state(&current)
-        .await
-        .unwrap();
+    let world = planning_state(&storage, &current).await.unwrap();
     assert!(world.drama.is_none());
     assert_eq!(writer.writes.lock().unwrap().len(), 1);
     let calls = background.calls.lock().unwrap();

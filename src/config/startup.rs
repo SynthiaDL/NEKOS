@@ -1,4 +1,6 @@
-use super::{ClientConfig, Error, LlmBackendsConfig, LoggingConfig, PreparedBinding, Result};
+use super::{
+    ClientConfig, Error, LlmBackendsConfig, LoggingConfig, PreparedBinding, PreparedClient, Result,
+};
 use crate::components::{planning::PlanningTask, review::AuditId};
 use std::{collections::BTreeMap, path::PathBuf};
 use strum::VariantArray;
@@ -29,11 +31,11 @@ use crate::contracts::state::Unchecked;
 /// }
 /// ```
 ///
-/// Owned settings and client bindings can be split only after preparation.
+/// Prepared settings and client bindings stay together until consumed by the runtime.
 ///
 /// ```compile_fail
-/// use nekos::config::StartupConfig;
-/// fn split_before_preparation(config: StartupConfig) {
+/// use nekos::config::{StartupConfig, StartupReady};
+/// fn split_prepared(config: StartupConfig<StartupReady>) {
 ///     let _ = config.into_parts();
 /// }
 /// ```
@@ -41,16 +43,11 @@ use crate::contracts::state::Unchecked;
 #[access(get, bounds(State: StartupValidatedState))]
 pub struct StartupConfig<State = StartupChecked> {
     database: PathBuf,
-    workflow: crate::orchestrator::config::WorkflowConfig,
-    planner: Option<crate::components::planning::config::PlanningConfig>,
-    drama_designer: Option<
-        crate::components::planning::drama::DramaConfig<
-            crate::components::planning::drama::ConfigChecked,
-        >,
-    >,
-    writer: crate::components::writing::config::WritingConfig,
-    revision_writer: crate::components::writing::config::WritingConfig,
-    review: crate::components::review::config::ReviewConfig,
+    workflow: crate::orchestrator::config::CheckedWorkflowConfig,
+    planner: Option<crate::components::planning::config::CheckedPlanningConfig>,
+    writer: crate::components::writing::config::CheckedWritingConfig,
+    revision_writer: crate::components::writing::config::CheckedWritingConfig,
+    review: crate::components::review::config::CheckedReviewConfig,
     player_character: String,
     logging: LoggingConfig,
     llm_backends: LlmBackendsConfig,
@@ -77,27 +74,39 @@ impl StartupValidatedState for StartupReady {}
 
 impl<State> StartupConfig<State> {
     fn planning_enabled(&self, task: PlanningTask) -> bool {
-        crate::components::planning::config::planning_enabled(
-            self.planner.as_ref(),
-            self.drama_designer.as_ref(),
-            task,
-        )
+        self.planner
+            .as_ref()
+            .is_some_and(|planner| planner.enabled(task))
     }
     fn validate_components(&self) -> Result<()> {
-        self.workflow.validate()?;
-        crate::components::planning::config::validate_planning_pair(
-            self.planner.as_ref(),
-            self.drama_designer.as_ref(),
-        )?;
-        self.review.validate()?;
         for writer in [&self.writer, &self.revision_writer] {
-            writer.validate()?;
             if let (Some(styles), Some(planner)) = (&writer.expression_styles, &self.planner) {
                 styles.validate_actors(&planner.characters)?;
             }
         }
         Ok(())
     }
+}
+impl<State: StartupValidatedState> StartupConfig<State> {
+    pub fn drama_designer(
+        &self,
+    ) -> Option<&crate::components::planning::DramaConfig<crate::components::planning::ConfigChecked>>
+    {
+        self.planner.as_ref().and_then(|planner| planner.drama())
+    }
+}
+
+/// Select one explicitly configured startup capability without detaching its validation proof.
+#[derive(Debug, Clone)]
+pub enum StartupClient {
+    Draft,
+    Revision,
+    Audit(AuditId),
+    Verification,
+    RevisionContinuity,
+    Balance,
+    Voice,
+    Planning(PlanningTask),
 }
 
 pub struct StartupChecked {
@@ -120,16 +129,11 @@ impl StartupConfig<Unchecked> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         database: PathBuf,
-        workflow: crate::orchestrator::config::WorkflowConfig,
-        planner: Option<crate::components::planning::config::PlanningConfig>,
-        drama_designer: Option<
-            crate::components::planning::drama::DramaConfig<
-                crate::components::planning::drama::ConfigChecked,
-            >,
-        >,
-        writer: crate::components::writing::config::WritingConfig,
-        revision_writer: crate::components::writing::config::WritingConfig,
-        review: crate::components::review::config::ReviewConfig,
+        workflow: crate::orchestrator::config::CheckedWorkflowConfig,
+        planner: Option<crate::components::planning::config::CheckedPlanningConfig>,
+        writer: crate::components::writing::config::CheckedWritingConfig,
+        revision_writer: crate::components::writing::config::CheckedWritingConfig,
+        review: crate::components::review::config::CheckedReviewConfig,
         player_character: String,
         logging: LoggingConfig,
         llm_backends: LlmBackendsConfig,
@@ -146,7 +150,6 @@ impl StartupConfig<Unchecked> {
             database,
             workflow,
             planner,
-            drama_designer,
             writer,
             revision_writer,
             review,
@@ -216,7 +219,6 @@ impl StartupConfig<Unchecked> {
             database: self.database,
             workflow: self.workflow,
             planner: self.planner,
-            drama_designer: self.drama_designer,
             writer: self.writer,
             revision_writer: self.revision_writer,
             review: self.review,
@@ -237,6 +239,44 @@ impl StartupConfig<Unchecked> {
     }
 }
 impl StartupConfig<StartupChecked> {
+    /// Prepare one enabled binding already checked with this immutable startup configuration.
+    pub fn prepare_selected_client(&self, selected: StartupClient) -> Result<PreparedClient> {
+        let (field, client) = match selected {
+            StartupClient::Draft => ("draft".into(), &self.draft),
+            StartupClient::Revision => ("revision".into(), &self.revision),
+            StartupClient::Verification => ("verification".into(), &self.verification),
+            StartupClient::RevisionContinuity => {
+                ("revision_continuity".into(), &self.revision_continuity)
+            }
+            StartupClient::Balance if self.review.balance.policy.is_some() => {
+                ("balance".into(), &self.balance)
+            }
+            StartupClient::Voice if self.review.voice.monitoring.is_some() => {
+                ("voice".into(), &self.voice)
+            }
+            StartupClient::Audit(id) => {
+                let field = format!("audits.{id}");
+                let client = self.audits.get(&id).ok_or_else(|| {
+                    Error::InvalidConfiguration(format!("unknown audit client {field}"))
+                })?;
+                (field, client)
+            }
+            StartupClient::Planning(task) if self.planning_enabled(task) => (
+                format!("planning.{}", task.configuration_key()),
+                &self.planning[&task],
+            ),
+            disabled => {
+                return Err(Error::InvalidConfiguration(format!(
+                    "selected startup client is disabled: {disabled:?}"
+                )));
+            }
+        };
+        client
+            .clone()
+            .prepare_validated(&self.llm_backends)
+            .map_err(|error| error.at_field(field))
+    }
+
     pub fn prepare(self) -> Result<StartupConfig<StartupReady>> {
         let prepare = |field: String, client: ClientConfig| {
             client
@@ -303,7 +343,6 @@ impl StartupConfig<StartupChecked> {
             database: self.database,
             workflow: self.workflow,
             planner: self.planner,
-            drama_designer: self.drama_designer,
             writer: self.writer,
             revision_writer: self.revision_writer,
             review: self.review,
@@ -323,29 +362,26 @@ impl StartupConfig<StartupChecked> {
         })
     }
 }
-/// Owned settings required by the CLI after startup preparation.
-pub type StartupParts = (
+/// Internal transfer of a complete prepared aggregate into the runtime.
+pub(crate) type StartupParts = (
     PathBuf,
-    crate::orchestrator::config::WorkflowConfig,
-    Option<crate::components::planning::config::PlanningConfig>,
-    Option<
-        crate::components::planning::drama::DramaConfig<
-            crate::components::planning::drama::ConfigChecked,
-        >,
-    >,
-    crate::components::writing::config::WritingConfig,
-    crate::components::writing::config::WritingConfig,
-    crate::components::review::config::ReviewConfig,
+    crate::orchestrator::config::CheckedWorkflowConfig,
+    Option<crate::components::planning::config::CheckedPlanningConfig>,
+    crate::components::writing::config::CheckedWritingConfig,
+    crate::components::writing::config::CheckedWritingConfig,
+    crate::components::review::config::CheckedReviewConfig,
     String,
     ClientBindings,
 );
 impl StartupConfig<StartupReady> {
-    pub fn into_parts(self) -> StartupParts {
+    pub fn bindings(&self) -> &ClientBindings {
+        &self.state.clients
+    }
+    pub(crate) fn into_parts(self) -> StartupParts {
         (
             self.database,
             self.workflow,
             self.planner,
-            self.drama_designer,
             self.writer,
             self.revision_writer,
             self.review,

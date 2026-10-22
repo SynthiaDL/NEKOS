@@ -1,12 +1,12 @@
 //! Schedule draft generation alongside committed-label backfill.
 use super::{
-    AttemptTrace, ModelMetrics, Result, ReviewFeedback, ReviewPipeline, ReviewTurn, WriterOutput,
-    log_writer_completion,
+    AttemptTrace, ModelMetrics, NarrativeTurn, Result, ReviewFeedback, TurnNarrativePipeline,
+    WriterOutput, log_writer_completion,
 };
 use crate::components::balance::History;
+use crate::components::balance::persistence as balance_storage;
 use crate::components::writing::TurnDraft;
 use crate::components::writing::WritingSession;
-use crate::config::Error as ConfigError;
 use crate::inference::types::ModelContent;
 use crate::inference::types::StructuredClient;
 pub(super) struct Drafted {
@@ -15,10 +15,10 @@ pub(super) struct Drafted {
     pub(super) session: WritingSession,
     pub(super) balance_history: Option<History>,
 }
-impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
+impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
     pub(super) async fn generate_draft(
         &self,
-        scope: &ReviewTurn<'_>,
+        scope: &NarrativeTurn<'_>,
         feedback: &ReviewFeedback,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Drafted> {
@@ -44,9 +44,7 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
         let mut balance_history = match balance {
             Some(config) => Some(
                 balance_component
-                    .ok_or_else(|| {
-                        ConfigError::InvalidConfiguration("missing Balance client".into())
-                    })?
+                    .expect("enabled Balance was bound at assembly")
                     .balance_history(scope.context, config)
                     .await?,
             ),
@@ -73,8 +71,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             trace
                 .record_model_stage(
                     "writer_draft",
-                    self.clients.draft.backend_name(),
-                    self.clients.draft.model_name(),
+                    self.draft_client.backend_name(),
+                    self.draft_client.model_name(),
                     output,
                 )
                 .await?;
@@ -83,14 +81,10 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             trace
                 .record_model_stage(
                     "balance_recognition_history",
-                    self.clients
-                        .balance
-                        .as_ref()
+                    self.balance_client
                         .expect("recognized Balance")
                         .backend_name(),
-                    self.clients
-                        .balance
-                        .as_ref()
+                    self.balance_client
                         .expect("recognized Balance")
                         .model_name(),
                     &recognized.diagnostics,
@@ -102,9 +96,12 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             (balance, balance_history.as_mut(), backfill?)
         {
             let labels = history.completed_labels(recognized.turns);
-            crate::repository::Repository::new(self.storage)
-                .save_balance_labels(&config.recognition_fingerprint, &labels)
-                .await?;
+            balance_storage::save_balance_labels(
+                self.storage,
+                config.recognition_fingerprint(),
+                &labels,
+            )
+            .await?;
             history.cached.extend(labels);
         }
         log_writer_completion("draft", scope.attempt_id, None, &written.output);

@@ -12,7 +12,7 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
             crate::inference::types::SchemaValue<crate::inference::types::SchemaChecked>,
         ) -> Result<T>,
     ) -> Result<T> {
-        let call = self.call(task)?;
+        let call = self.call(task);
         tokio::time::timeout(
             std::time::Duration::from_secs(timeout_seconds),
             call.execute(task, events, decode),
@@ -121,7 +121,7 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
             return Ok(());
         };
         let mut events = Vec::new();
-        let call = self.call(&task)?;
+        let call = self.call(&task);
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(creative.timeout_seconds(task.task)),
             async {

@@ -1,6 +1,7 @@
 use crate::common::StartupFixture;
+use nekos::components::sessions::create_session;
+use nekos::components::writing::persistence::writer_response;
 mod common;
-use nekos::repository::Repository;
 use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
@@ -59,8 +60,7 @@ async fn live_corrector_writer_turn() {
     let storage = Storage::open(directory.path().join("live-eval.sqlite3"))
         .await
         .unwrap();
-    let session = Repository::new(&storage)
-        .create_session("2026-09-06T09:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-06T09:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     // The eval explicitly selects the same model settings for each function.
@@ -82,12 +82,11 @@ async fn live_corrector_writer_turn() {
     let runtime = Orchestrator::new(
         storage.clone(),
         clients,
-        prompts.workflow,
-        prompts.planner,
-        prompts.drama_designer,
-        prompts.writer,
-        prompts.revision_writer,
-        prompts.review,
+        prompts.workflow.check().unwrap(),
+        None,
+        prompts.writer.check().unwrap(),
+        prompts.revision_writer.check().unwrap(),
+        prompts.review.check().unwrap(),
     )
     .unwrap();
     let input = env::var("NEKOS_EVAL_INPUT").unwrap_or_else(|_| {
@@ -96,15 +95,18 @@ async fn live_corrector_writer_turn() {
     });
 
     let turn = runtime
-        .run_turn(&session.id, &input, Some("live-eval-turn-1"))
+        .run_turn(&session.id, &input, "live-eval-turn-1")
         .await
         .unwrap();
     println!("{}\n\n[end_time={}]", turn.narrative, turn.end_time);
-    let first_response = Repository::new(&storage)
-        .writer_response(&turn.turn_id, writer_model.trim_start_matches("models/"))
-        .await
-        .unwrap()
-        .unwrap();
+    let first_response = writer_response(
+        &storage,
+        &turn.turn_id,
+        writer_model.trim_start_matches("models/"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let returned_signature = first_response
         .parts
         .iter()
@@ -113,7 +115,7 @@ async fn live_corrector_writer_turn() {
         .run_turn(
             &session.id,
             "嘉祥：那就按大家刚才说的继续吧。",
-            Some("live-eval-turn-2"),
+            "live-eval-turn-2",
         )
         .await
         .unwrap();

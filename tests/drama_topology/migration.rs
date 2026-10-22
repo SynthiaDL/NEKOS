@@ -10,10 +10,10 @@ fn historical_quote_snapshots_load_but_serialize_as_matter() {
     let old = serde_json::json!({"kind":"dyadic","participants":["a","b"],"initiators":["a"],"quote":"递茶关照"});
     assert!(serde_json::from_value::<Structure>(old.clone()).is_err());
     let mut world =
-        serde_json::to_value(nekos::components::planning::world::WorldState::default()).unwrap();
+        serde_json::to_value(nekos::components::planning::state::PlanningState::default()).unwrap();
     world["drama"]["topology"]["turns"] =
         serde_json::json!([{"turn":1,"structures":[old],"scenes":[]}]);
-    let record = nekos::components::planning::world::WorldState::decode(&world.to_string())
+    let record = nekos::components::planning::state::PlanningState::decode(&world.to_string())
         .unwrap()
         .drama
         .unwrap()
@@ -71,9 +71,9 @@ fn two_slot_snapshots_load_into_the_direction_list() {
     legacy.as_object_mut().unwrap().remove("directions");
     assert!(serde_json::from_value::<DramaState>(legacy.clone()).is_err());
     let mut world =
-        serde_json::to_value(nekos::components::planning::world::WorldState::default()).unwrap();
+        serde_json::to_value(nekos::components::planning::state::PlanningState::default()).unwrap();
     world["drama"] = legacy;
-    let loaded = nekos::components::planning::world::WorldState::decode(&world.to_string())
+    let loaded = nekos::components::planning::state::PlanningState::decode(&world.to_string())
         .unwrap()
         .drama
         .unwrap();
@@ -90,10 +90,10 @@ fn single_bucket_snapshots_load_as_ranges() {
         "since":{"turn":1,"at":null,"estimate":"few_minutes"}});
     assert!(serde_json::from_value::<Structure>(old.clone()).is_err());
     let mut world =
-        serde_json::to_value(nekos::components::planning::world::WorldState::default()).unwrap();
+        serde_json::to_value(nekos::components::planning::state::PlanningState::default()).unwrap();
     world["drama"]["topology"]["turns"] =
         serde_json::json!([{"turn":1,"structures":[old],"scenes":[]}]);
-    let record = nekos::components::planning::world::WorldState::decode(&world.to_string())
+    let record = nekos::components::planning::state::PlanningState::decode(&world.to_string())
         .unwrap()
         .drama
         .unwrap()

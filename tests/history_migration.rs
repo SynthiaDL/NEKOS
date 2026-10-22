@@ -1,4 +1,6 @@
-use nekos::{repository::Repository, storage::Storage};
+use nekos::components::context::persistence::load_context;
+use nekos::components::writing::persistence::writer_response;
+use nekos::storage::Storage;
 use std::path::Path;
 use tokio_rusqlite::rusqlite::{Connection, params};
 
@@ -17,7 +19,7 @@ fn seeded_database(path: &Path, legacy: bool) -> String {
     db.execute(
         "INSERT INTO activity_initial_states VALUES ('session', ?1)",
         [
-            serde_json::to_string(&nekos::components::planning::world::WorldState::default())
+            serde_json::to_string(&nekos::components::planning::state::PlanningState::default())
                 .unwrap(),
         ],
     )
@@ -87,8 +89,7 @@ async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
     nekos_storage_migrate::apply(&path).unwrap();
     let storage = Storage::open(&path).await.unwrap();
     assert_eq!(
-        Repository::new(&storage)
-            .load_context(&session_id)
+        load_context(&storage, &session_id)
             .await
             .unwrap()
             .transcript[0]
@@ -96,8 +97,7 @@ async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
         "巧克力：一。\n香草：二。\n"
     );
     assert!(
-        Repository::new(&storage)
-            .writer_response("turn", "model")
+        writer_response(&storage, "turn", "model")
             .await
             .unwrap()
             .is_none()

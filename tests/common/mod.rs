@@ -38,17 +38,16 @@ pub fn fixture_runtime<
         revision_continuity: corrector,
         voice: None,
         balance: None,
-        planning: std::collections::BTreeMap::new(),
+        planning: unused_planning_clients(),
     };
     nekos::orchestrator::Orchestrator::new(
         storage,
         clients,
-        prompts.workflow,
-        prompts.planner,
-        prompts.drama_designer,
-        prompts.writer,
-        prompts.revision_writer,
-        prompts.review,
+        prompts.workflow.check()?,
+        checked_planning(prompts.planner, prompts.drama_designer)?,
+        prompts.writer.check()?,
+        prompts.revision_writer.check()?,
+        prompts.review.check()?,
     )
 }
 #[allow(dead_code)]
@@ -164,17 +163,16 @@ pub fn fixture_balance_runtime<
         revision_continuity: corrector.clone(),
         voice: None,
         balance: Some(std::sync::Arc::new(corrector)),
-        planning: std::collections::BTreeMap::new(),
+        planning: unused_planning_clients(),
     };
     nekos::orchestrator::Orchestrator::new(
         storage,
         clients,
-        prompts.workflow,
-        prompts.planner,
-        prompts.drama_designer,
-        prompts.writer,
-        prompts.revision_writer,
-        prompts.review,
+        prompts.workflow.check()?,
+        checked_planning(prompts.planner, prompts.drama_designer)?,
+        prompts.writer.check()?,
+        prompts.revision_writer.check()?,
+        prompts.review.check()?,
     )
 }
 
@@ -238,15 +236,15 @@ impl StartupFixture {
     }
     pub fn into_unchecked(
         self,
-    ) -> nekos::config::StartupConfig<nekos::contracts::state::Unchecked> {
-        nekos::config::StartupConfig::new(
+    ) -> nekos::config::Result<nekos::config::StartupConfig<nekos::contracts::state::Unchecked>>
+    {
+        Ok(nekos::config::StartupConfig::new(
             self.database,
-            self.workflow,
-            self.planner,
-            self.drama_designer,
-            self.writer,
-            self.revision_writer,
-            self.review,
+            self.workflow.check()?,
+            checked_planning(self.planner, self.drama_designer)?,
+            self.writer.check()?,
+            self.revision_writer.check()?,
+            self.review.check()?,
             self.player_character,
             self.logging,
             self.llm_backends,
@@ -258,7 +256,7 @@ impl StartupFixture {
             self.balance,
             self.voice,
             self.planning,
-        )
+        ))
     }
 }
 
@@ -266,12 +264,15 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
     fn from(config: nekos::config::StartupConfig) -> Self {
         Self {
             database: config.database().clone(),
-            workflow: config.workflow().clone(),
-            planner: config.planner().clone(),
-            drama_designer: config.drama_designer().clone(),
-            writer: config.writer().clone(),
-            revision_writer: config.revision_writer().clone(),
-            review: config.review().clone(),
+            workflow: config.workflow().clone().into_unchecked(),
+            planner: config
+                .planner()
+                .clone()
+                .map(|checked| checked.into_unchecked().0),
+            drama_designer: config.drama_designer().cloned(),
+            writer: config.writer().clone().into_unchecked(),
+            revision_writer: config.revision_writer().clone().into_unchecked(),
+            review: config.review().clone().into_unchecked(),
             player_character: config.player_character().clone(),
             logging: config.logging().clone(),
             llm_backends: config.llm_backends().clone(),
@@ -285,4 +286,55 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
             planning: config.planning().clone(),
         }
     }
+}
+
+#[allow(dead_code)]
+pub fn checked_planning(
+    planner: Option<nekos::components::planning::config::PlanningConfig>,
+    drama: Option<
+        nekos::components::planning::DramaConfig<nekos::components::planning::ConfigChecked>,
+    >,
+) -> nekos::config::Result<Option<nekos::components::planning::config::CheckedPlanningConfig>> {
+    if let Some(planner) = planner {
+        nekos::components::planning::config::CheckedPlanningConfig::new(planner, drama).map(Some)
+    } else {
+        nekos::components::planning::config::validate_planning_pair(None, drama.as_ref())?;
+        Ok(None)
+    }
+}
+
+struct UnusedPlanningClient;
+impl nekos::inference::types::StructuredClient for UnusedPlanningClient {
+    fn model_name(&self) -> &'static str {
+        "unused-test-planning"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn complete(
+        &self,
+        request: nekos::inference::types::StructuredRequest,
+    ) -> nekos::inference::BackendFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>>
+    {
+        Box::pin(async move {
+            panic!(
+                "planning fixture must explicitly bind invoked task {}",
+                request.name
+            )
+        })
+    }
+}
+
+#[allow(dead_code)]
+fn unused_planning_clients() -> std::collections::BTreeMap<PlanningTask, TestPlanningClient> {
+    PlanningTask::VARIANTS
+        .iter()
+        .copied()
+        .map(|task| {
+            (
+                task,
+                TestPlanningClient(std::sync::Arc::new(UnusedPlanningClient)),
+            )
+        })
+        .collect()
 }

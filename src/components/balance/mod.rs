@@ -1,17 +1,17 @@
 //! Cached speech recognition with its own input and result contract.
+pub mod persistence;
 pub mod policy;
 
 use crate::Result;
 use crate::components::balance::policy::Config;
 use crate::components::balance::policy::Request;
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 use crate::inference::ContextKind;
 use crate::inference::LogicalContext;
 use crate::inference::types::CallInput;
 use crate::inference::types::InputPart;
 use crate::inference::types::ModelContent;
 use crate::inference::types::StructuredClient;
-use crate::repository::Repository;
 pub use policy::Label;
 use std::collections::BTreeMap;
 
@@ -54,7 +54,7 @@ impl History {
 
 /// Recognition context shared by backfill and candidate calls.
 pub(crate) struct BalanceRecognitionContext<'a> {
-    pub(crate) context: &'a CommittedContext,
+    pub(crate) context: &'a StoryContext,
     pub(crate) instructions: &'a str,
     pub(crate) request_id: &'a str,
     pub(crate) attempt_id: &'a str,
@@ -94,24 +94,24 @@ pub(crate) struct BalanceRecognitionResult {
 impl BalanceRecognition<'_> {
     pub(crate) async fn balance_history(
         &self,
-        context: &CommittedContext,
+        context: &StoryContext,
         config: &Config,
     ) -> Result<History> {
         let start = context
             .transcript
             .len()
-            .saturating_sub(config.horizon_turns);
+            .saturating_sub(config.horizon_turns());
         let horizon = &context.transcript[start..];
         let turn_ids: Vec<String> = horizon.iter().map(|t| t.turn.id.clone()).collect();
-        let cached = Repository::new(self.storage)
-            .balance_labels(&config.recognition_fingerprint, &turn_ids)
-            .await?;
+        let cached =
+            persistence::balance_labels(self.storage, config.recognition_fingerprint(), &turn_ids)
+                .await?;
         let mut missing = Request::default();
         let mut missing_turns = Vec::new();
         for turn in horizon.iter().filter(|t| !cached.contains_key(&t.turn.id)) {
             missing_turns.push(turn.turn.id.clone());
             for speech in config
-                .catalog
+                .catalog()
                 .speeches(&turn.narrative, &context.session.player_character)
             {
                 missing.items.push((Some(turn.turn.id.clone()), speech));
@@ -139,11 +139,11 @@ impl BalanceRecognition<'_> {
                 r.instructions,
                 &r.context.session.player_character,
             ),
-            &config.catalog.recognition_question(),
+            &config.catalog().recognition_question(),
             &r.logical_context(shared, request)?,
         )
         .await?;
-        let (turns, candidate) = request.labels(&output.value, &config.catalog)?;
+        let (turns, candidate) = request.labels(&output.value, config.catalog())?;
         Ok(BalanceRecognitionResult {
             diagnostics: output,
             turns,
@@ -206,7 +206,7 @@ impl Candidate {
             .as_ref()
             .map(|policy| {
                 policy
-                    .catalog
+                    .catalog()
                     .speeches(&draft.narrative, &scope.context.session.player_character)
             })
             .unwrap_or_default();
@@ -257,7 +257,7 @@ impl Candidate {
 mod tests {
     use super::*;
     use crate::components::writing::TurnDraft;
-    fn context() -> CommittedContext {
+    fn context() -> StoryContext {
         serde_json::from_value(serde_json::json!({
             "session":{"id":"session","player_character":"嘉祥","scene_id":null,"fork_origin":null,"last_turn_id":"turn2","context_revision":2},
             "current_time":"","scene_context":"",

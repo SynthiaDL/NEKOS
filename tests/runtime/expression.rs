@@ -1,13 +1,12 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, expression_config, prompts};
 use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
-use nekos::repository::Repository;
+use nekos::components::sessions::create_session;
 
 #[tokio::test]
 async fn expression_draw_reaches_writer_without_planner_and_replays_after_failure() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "桂")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "桂")
         .await
         .unwrap();
     let mut config = prompts();
@@ -21,13 +20,13 @@ async fn expression_draw_reaches_writer_without_planner_and_replays_after_failur
         fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config).unwrap();
     assert!(
         runtime
-            .run_turn(&session.id, "大家想吃什么？", Some("expression-failure"))
+            .run_turn(&session.id, "大家想吃什么？", "expression-failure")
             .await
             .is_err()
     );
     assert!(storage.history(&session.id).await.unwrap().is_empty());
     runtime
-        .run_turn(&session.id, "大家想吃什么？", Some("expression-retry"))
+        .run_turn(&session.id, "大家想吃什么？", "expression-retry")
         .await
         .unwrap();
     let stages = storage.attempts(&session.id).await.unwrap();

@@ -1,12 +1,12 @@
 use super::support::{FakeCorrector, FakeWriter, database, prompts};
 use crate::common::fixture_runtime;
-use nekos::repository::Repository;
+use nekos::components::sessions::create_session;
+use nekos::components::writing::persistence::writer_response;
 
 #[tokio::test]
 async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(2).inline();
@@ -21,11 +21,11 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
     .unwrap();
 
     runtime
-        .run_turn(&session.id, "第一轮", Some("inline-1"))
+        .run_turn(&session.id, "第一轮", "inline-1")
         .await
         .unwrap();
     runtime
-        .run_turn(&session.id, "第二轮", Some("inline-2"))
+        .run_turn(&session.id, "第二轮", "inline-2")
         .await
         .unwrap();
 
@@ -54,8 +54,7 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
 #[tokio::test]
 async fn committed_signature_is_stripped_from_storage_and_later_history() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(2);
@@ -69,16 +68,15 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
     .unwrap();
 
     let first = runtime
-        .run_turn(&session.id, "第一轮", Some("signature-off-1"))
+        .run_turn(&session.id, "第一轮", "signature-off-1")
         .await
         .unwrap();
     runtime
-        .run_turn(&session.id, "第二轮", Some("signature-off-2"))
+        .run_turn(&session.id, "第二轮", "signature-off-2")
         .await
         .unwrap();
 
-    let stored = Repository::new(&storage)
-        .writer_response(&first.turn_id, "fake-writer")
+    let stored = writer_response(&storage, &first.turn_id, "fake-writer")
         .await
         .unwrap()
         .unwrap();
@@ -91,8 +89,7 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
 #[tokio::test]
 async fn writer_component_context_is_independent_of_explicit_cache_capability() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(2).with_cache_failure("cache API unavailable");
@@ -107,11 +104,11 @@ async fn writer_component_context_is_independent_of_explicit_cache_capability() 
     .unwrap();
 
     let turn = runtime
-        .run_turn(&session.id, "嘉祥：继续。", Some("cache-fallback"))
+        .run_turn(&session.id, "嘉祥：继续。", "cache-fallback")
         .await
         .unwrap();
     runtime
-        .run_turn(&session.id, "嘉祥：再继续。", Some("cache-fallback-2"))
+        .run_turn(&session.id, "嘉祥：再继续。", "cache-fallback-2")
         .await
         .unwrap();
 

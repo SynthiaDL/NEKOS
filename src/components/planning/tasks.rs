@@ -1,6 +1,6 @@
 //! Task semantics are independent of diagnostic names and inference lanes.
 use crate::Result;
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 use crate::components::error::Error as ComponentError;
 use crate::inference::Authority;
 use crate::inference::LogicalContext;
@@ -34,12 +34,7 @@ pub struct PlanningRequest {
     pub committed_turns: Vec<u64>,
 }
 impl PlanningRequest {
-    pub fn bind(
-        &mut self,
-        context: &CommittedContext,
-        attempt: &str,
-        request_id: &str,
-    ) -> Result<()> {
+    pub fn bind(&mut self, context: &StoryContext, attempt: &str, request_id: &str) -> Result<()> {
         let selected: std::collections::BTreeSet<_> =
             self.committed_turns.iter().copied().collect();
         if selected.len() != self.committed_turns.len()

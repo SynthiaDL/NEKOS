@@ -40,10 +40,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             },
         );
     });
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    let tasks = planner
-        .recognition_tasks(&config.planner.unwrap().instructions)
-        .unwrap();
+    let tasks = planner.recognition_tasks().unwrap();
     for task in tasks {
         let text = task.request.input.text();
         let input: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -89,10 +86,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             .topology
             .recognized_through_turn = 12;
     });
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    let tasks = planner
-        .recognition_tasks(&config.planner.unwrap().instructions)
-        .unwrap();
+    let tasks = planner.recognition_tasks().unwrap();
     let events: serde_json::Value = serde_json::from_str(
         &tasks
             .iter()
@@ -108,21 +102,13 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
     super::support::edit_initial_state(&mut planner, |initial| {
         initial.observed_through_turn_id = Some("other-branch-turn".into());
     });
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    assert!(
-        planner
-            .recognition_tasks(&config.planner.unwrap().instructions)
-            .is_err()
-    );
+    assert!(planner.recognition_tasks().is_err());
 }
 
 #[test]
 fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
     let planner = planner_with_drama(true);
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    let tasks = planner
-        .recognition_tasks(&config.planner.unwrap().instructions)
-        .unwrap();
+    let tasks = planner.recognition_tasks().unwrap();
     assert_eq!(tasks.len(), 3);
     let expected = [
         (PlanningTask::Persona, vec!["appearances", "eligibility"]),
@@ -232,10 +218,7 @@ fn recognition_filters_archives_without_deleting_history_or_designer_context() {
         }
     });
     let before = planner.state().clone();
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    let tasks = planner
-        .recognition_tasks(&config.planner.unwrap().instructions)
-        .unwrap();
+    let tasks = planner.recognition_tasks().unwrap();
     let recognition = tasks
         .iter()
         .find(|t| t.task == PlanningTask::Events)
@@ -369,8 +352,11 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     // must still succeed, so cloning and running the complete transition cannot pass.
     let planner = nekos::components::planning::WorldPlanningSession::new(
         world,
-        config.planner.as_ref().unwrap(),
-        config.drama_designer,
+        &nekos::components::planning::config::CheckedPlanningConfig::new(
+            config.planner.as_ref().unwrap().clone(),
+            config.drama_designer,
+        )
+        .unwrap(),
         fixture.context().clone(),
         String::new(),
         "seed".into(),

@@ -1,7 +1,8 @@
 use super::clients::{FakeCorrector, FakeWriter, output, prompts};
 use crate::common::StartupFixture;
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::{inference::types::ModelOutput, repository::Repository, storage::Storage};
+use nekos::components::planning::persistence::planning_state;
+use nekos::{inference::types::ModelOutput, storage::Storage};
 use std::{
     future::Future,
     sync::{Arc, Mutex},
@@ -182,14 +183,13 @@ pub(crate) async fn warmup_drama(
     .with_fixture_recognition(Arc::new(EndpointClient::default()));
     for turn in 0..3 {
         runtime
-            .run_turn(&session.id, "", Some(&format!("warmup-{turn}")))
+            .run_turn(&session.id, "", &format!("warmup-{turn}"))
             .await
             .unwrap();
     }
     let current = storage.get_session(&session.id).await.unwrap();
     assert!(
-        Repository::new(storage)
-            .world_state(&current)
+        planning_state(storage, &current)
             .await
             .unwrap()
             .drama

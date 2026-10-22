@@ -18,6 +18,10 @@ Balance 是独立的识别能力，返回结构化识别结果；它不是审校
 
 Voice 的本轮抽签在返修时不重抽；抽签禁止某种风格但候选尚未出现该风格时，部件返回保留提示，约束修复其他问题时也不得引入该风格。Balance 的识别历史正文和 authority 使用同一个独立窗口；频率统计的 horizon 与台词窗口由自己的 policy 控制。候选标签绑定识别时的完整正文，正文改变后不会将旧标签保存成新正文的结果，历史无台词的回合仍可缓存空标签。
 
+Balance policy 由 `Config::from_catalog` 在构造边界验证，并从识别定义生成缓存指纹；构造后的窗口、目录与指纹仅可读取。修改策略需通过 `into_parts` 取出 `Settings` 与 `Catalog`，再重新构造，避免目录内容与缓存身份脱节。Review 接收该已验证 policy，不重复验证目录。
+
+当前识别指纹使用 `balance-v2`，包含类别 ID、定义及适用人物，以及关系 ID、发起人物、目标人物及定义。仅调整压制窗口、频率阈值或修复文字不改变识别身份。旧指纹对应的识别标签属于可丢弃的派生缓存：读取时不会作为当前配置的标签使用，需要时按新定义重新识别；无需迁移已提交正文或世界状态。
+
 Voice/Balance 的修订要求进入同一 review 流程，返修后的 verification 与 continuity 均通过才可提交。识别缓存是可重算数据，正文和世界状态仍按 [提交边界](persistence.md) 保存。
 
 验证入口包括 [Voice 组件](../src/components/voice/mod.rs)、[Balance 组件](../src/components/balance/mod.rs) 中的边界测试，以及 [runtime voice](../tests/runtime/voice.rs)、[runtime audits](../tests/runtime/audits.rs)、[组件边界](../tests/component_boundaries.rs)。自然度、功能转移及漏报/误报需按 [评估原则](authoring/evaluation.md) 检查；离线接线测试不代替质量评估。

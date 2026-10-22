@@ -1,5 +1,5 @@
 //! Exercise export and decoding paths with missing provider binaries: these tests cannot call a model.
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use nekos_tools::designer::{DesignerPhase, designer_request, validate_designer_output};
 use serde_json::{Value, json};
 use std::{
@@ -195,7 +195,7 @@ fn dump(row: &Value) -> std::process::Output {
 }
 #[test]
 fn brief_dump_distinguishes_valid_empty_worlds_from_incompatible_snapshots() {
-    let result = dump(&json!({"key":"empty","turn":1,"world":WorldState::default()}));
+    let result = dump(&json!({"key":"empty","turn":1,"world":PlanningState::default()}));
     assert!(
         result.status.success(),
         "{}",
@@ -211,14 +211,14 @@ fn brief_dump_distinguishes_valid_empty_worlds_from_incompatible_snapshots() {
 
 #[test]
 fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
-    use nekos::components::context::CommittedContext;
+    use nekos::components::context::StoryContext;
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::background::BackgroundUpdate;
     use nekos::contracts::persistence::ArchivedTurn;
     use nekos::contracts::persistence::Session;
     use nekos::inference::types::ModelContent;
     let dir = tempfile::tempdir().unwrap();
-    let context = CommittedContext {
+    let context = StoryContext {
         session: Session {
             id: "fork".into(),
             player_character: "嘉祥".into(),
@@ -248,7 +248,7 @@ fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
     let mut fixture = serde_json::to_value(context).unwrap();
     fixture["root_session_id"] = "root".into();
     fixture["current_input"] = "继续".into();
-    fixture["world"] = serde_json::to_value(WorldState::default()).unwrap();
+    fixture["world"] = serde_json::to_value(PlanningState::default()).unwrap();
     fixture["background"] = serde_json::to_value(BackgroundUpdate {
         target_time: "2026-10-04T10:00:00Z".into(),
         foreground: vec!["巧克力".into()],

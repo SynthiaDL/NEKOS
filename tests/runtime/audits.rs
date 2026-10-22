@@ -3,8 +3,9 @@ use super::support::{
 };
 use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
+use nekos::components::review::types::AuditResult;
+use nekos::components::sessions::create_session;
 use nekos::inference::Error as InferenceError;
-use nekos::{components::review::types::AuditResult, repository::Repository};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -13,8 +14,7 @@ use std::{
 #[tokio::test]
 async fn passing_continuity_audit_overrides_writer_elapsed_time() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -25,7 +25,10 @@ async fn passing_continuity_audit_overrides_writer_elapsed_time() {
     )
     .unwrap();
 
-    let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
+    let turn = runtime
+        .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
+        .await
+        .unwrap();
 
     assert_eq!(turn.end_time, "2026-09-03T12:01:00+09:00");
 }
@@ -33,8 +36,7 @@ async fn passing_continuity_audit_overrides_writer_elapsed_time() {
 #[tokio::test]
 async fn every_configured_audit_is_executed_and_recorded() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -55,7 +57,10 @@ async fn every_configured_audit_is_executed_and_recorded() {
     )
     .unwrap();
 
-    runtime.run_turn(&session.id, "hello", None).await.unwrap();
+    runtime
+        .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
+        .await
+        .unwrap();
 
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     let stages = storage.stages(&attempt.id).await.unwrap();
@@ -79,8 +84,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
 #[tokio::test]
 async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostics() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let corrector = FakeCorrector {
@@ -114,7 +118,12 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
         prompts(),
     )
     .unwrap();
-    assert!(runtime.run_turn(&session.id, "hello", None).await.is_err());
+    assert!(
+        runtime
+            .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
+            .await
+            .is_err()
+    );
     assert!(storage.history(&session.id).await.unwrap().is_empty());
     let attempts = storage.attempts(&session.id).await.unwrap();
     assert_eq!(attempts.len(), 1);
@@ -125,8 +134,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
 #[tokio::test]
 async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let pass = || {
@@ -153,7 +161,12 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
         prompts(),
     )
     .unwrap();
-    assert!(runtime.run_turn(&session.id, "hello", None).await.is_err());
+    assert!(
+        runtime
+            .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
+            .await
+            .is_err()
+    );
     let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
     assert_eq!(attempt.status.as_str(), "failed");
     let stages = storage.stages(&attempt.id).await.unwrap();
@@ -204,8 +217,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         }
     }
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let release = Arc::new(tokio::sync::Notify::new());
@@ -220,7 +232,11 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
     )
     .unwrap();
     let id = session.id.clone();
-    let task = tokio::spawn(async move { runtime.run_turn(&id, "hello", None).await });
+    let task = tokio::spawn(async move {
+        runtime
+            .run_turn(&id, "hello", &uuid::Uuid::now_v7().to_string())
+            .await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
         loop {
             if let Some(attempt) = storage.attempts(&session.id).await.unwrap().first() {

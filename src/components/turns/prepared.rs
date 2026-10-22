@@ -10,7 +10,7 @@ pub struct PreparedTurn {
 }
 impl PreparedTurn {
     pub fn new(
-        context: &crate::components::context::CommittedContext,
+        context: &crate::components::context::StoryContext,
         result: TurnDraft,
         plan: Option<crate::components::planning::PlannedWorld>,
     ) -> crate::components::error::Result<Self> {

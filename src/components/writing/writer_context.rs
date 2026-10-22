@@ -1,9 +1,8 @@
 //! Rebuild the component-selected committed Writer history.
 use crate::Result;
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 use crate::inference::types::ModelContent;
 use crate::inference::types::StructuredClient;
-use crate::repository::Repository;
 use crate::storage::Storage;
 pub(crate) struct WriterContext<'a, W> {
     pub(crate) storage: &'a Storage,
@@ -12,16 +11,16 @@ pub(crate) struct WriterContext<'a, W> {
 impl<W: StructuredClient> WriterContext<'_, W> {
     pub(crate) async fn load_committed_history(
         &self,
-        context: &CommittedContext,
+        context: &StoryContext,
         start_index: usize,
     ) -> Result<Vec<ModelContent>> {
         let selected = &context.transcript[start_index..];
-        let responses = Repository::new(self.storage)
-            .writer_responses(
-                selected.iter().map(|entry| entry.turn.id.clone()).collect(),
-                self.writer.model_name(),
-            )
-            .await?;
+        let responses = super::persistence::writer_responses(
+            self.storage,
+            selected.iter().map(|entry| entry.turn.id.clone()).collect(),
+            self.writer.model_name(),
+        )
+        .await?;
         Ok(committed_writer_history(selected, responses))
     }
 }

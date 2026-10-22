@@ -62,12 +62,16 @@ impl PlanningConfigFile {
         Self::parse(&source).map_err(|error| error.at_file(path))
     }
     pub fn planner(self, base: &Path) -> Result<Option<PlanningConfig>> {
-        planner(
+        let planning = planner(
             base,
             self.planner,
             self.drama_designer.enabled,
             self.drama_designer.characterizations_enabled,
-        )
+        )?;
+        if let Some(planning) = &planning {
+            planning.validate()?;
+        }
+        Ok(planning)
     }
     pub fn drama(
         self,
@@ -82,8 +86,34 @@ impl PlanningConfigFile {
     > {
         checked_drama(base, self.drama_designer, planner)
     }
+    /// Resolve the immutable execution configuration at the file boundary.
+    pub fn resolve_checked(self, base: &Path) -> Result<Option<super::CheckedPlanningConfig>> {
+        let (planner, drama) = self.resolve_unchecked(base)?;
+        planner
+            .map(|planner| super::CheckedPlanningConfig::new(planner, drama))
+            .transpose()
+    }
+
     /// Resolve both independently configured functions, consuming their file inputs once.
     pub fn resolve(
+        self,
+        base: &Path,
+    ) -> Result<(
+        Option<PlanningConfig>,
+        Option<
+            crate::components::planning::drama::DramaConfig<
+                crate::components::planning::drama::ConfigChecked,
+            >,
+        >,
+    )> {
+        let (planner, drama) = self.resolve_unchecked(base)?;
+        if let Some(planner) = &planner {
+            planner.validate()?;
+        }
+        Ok((planner, drama))
+    }
+
+    fn resolve_unchecked(
         self,
         base: &Path,
     ) -> Result<(
@@ -133,7 +163,6 @@ fn planner(
         characters: raw.characters,
         input_windows: raw.input_windows,
     };
-    config.validate()?;
     Ok(Some(config))
 }
 fn checked_drama(

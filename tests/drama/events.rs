@@ -145,11 +145,11 @@ fn activities_need_no_invented_pending_request_and_old_worlds_still_decode() {
                 2,
             )
             .unwrap();
-        let mut world = nekos::components::planning::world::WorldState::default();
+        let mut world = nekos::components::planning::state::PlanningState::default();
         world.drama.as_mut().unwrap().creative = state;
         let stored = serde_json::to_string(&world).unwrap();
         assert_eq!(
-            nekos::components::planning::world::WorldState::decode(&stored).unwrap(),
+            nekos::components::planning::state::PlanningState::decode(&stored).unwrap(),
             world
         );
     }

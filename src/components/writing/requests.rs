@@ -1,13 +1,13 @@
 //! Writer request construction for workflows and explicit component replay.
 use crate::Result;
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 use crate::components::writing::config::WritingConfig;
 pub struct WriterInput {
     pub text: String,
     pub expression_draws: Option<Vec<crate::components::writing::expression::Draw>>,
 }
 pub fn writer_draft_input(
-    context: &CommittedContext,
+    context: &StoryContext,
     user_input: &str,
     world: &str,
     prompt: &WritingConfig,

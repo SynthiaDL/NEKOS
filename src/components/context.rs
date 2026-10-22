@@ -1,4 +1,6 @@
-//! Shared committed context and invocation identity; capabilities choose their own inputs.
+//! Shared story context and invocation identity; capabilities choose their own inputs.
+pub mod persistence;
+
 use crate::contracts::persistence::{ArchivedTurn, Session};
 use crate::inference::Authority;
 use crate::inference::ContextKind;
@@ -9,14 +11,14 @@ use serde::Deserialize;
 use std::fmt::Write as _;
 #[derive(Clone, Copy)]
 pub struct TurnContext<'a> {
-    pub context: &'a CommittedContext,
+    pub context: &'a StoryContext,
     pub input: &'a str,
     pub request_id: &'a str,
     pub attempt_id: &'a str,
 }
 impl<'a> TurnContext<'a> {
     pub fn new(
-        context: &'a CommittedContext,
+        context: &'a StoryContext,
         input: &'a str,
         request_id: &'a str,
         attempt_id: &'a str,
@@ -74,7 +76,7 @@ impl HistorySelection {
     }
 }
 
-pub fn context_cache_prefix(context: &CommittedContext) -> String {
+pub fn context_cache_prefix(context: &StoryContext) -> String {
     let mut output = String::new();
     output.push_str("## 主控人物\n\n");
     output.push_str(&context.session.player_character);
@@ -83,14 +85,14 @@ pub fn context_cache_prefix(context: &CommittedContext) -> String {
     output
 }
 
-pub fn render_transcript_prefix(context: &CommittedContext, end_index_exclusive: usize) -> String {
+pub fn render_transcript_prefix(context: &StoryContext, end_index_exclusive: usize) -> String {
     let mut output = String::new();
     output.push_str("\n\n## 已提交对话记录\n");
     append_transcript(&mut output, &context.transcript[..end_index_exclusive]);
     output
 }
 
-pub fn recent_transcript_input(context: &CommittedContext, turns: usize) -> String {
+pub fn recent_transcript_input(context: &StoryContext, turns: usize) -> String {
     let start = context.transcript.len().saturating_sub(turns);
     let mut output = String::from("\n\n## 最近已提交对话记录\n");
     append_transcript(&mut output, &context.transcript[start..]);
@@ -120,7 +122,7 @@ fn or_none(value: &str) -> &str {
 }
 
 pub(crate) fn logical_authority(
-    context: &CommittedContext,
+    context: &StoryContext,
     attempt_id: &str,
     request_id: &str,
     lane: &str,
@@ -139,7 +141,7 @@ pub(crate) fn logical_authority(
     )
 }
 pub(crate) fn authority_for_turn_ids(
-    context: &CommittedContext,
+    context: &StoryContext,
     attempt_id: &str,
     request_id: &str,
     lane: &str,
@@ -157,7 +159,7 @@ pub(crate) fn authority_for_turn_ids(
 }
 
 impl HistorySelection {
-    pub fn render(self, context: &crate::components::context::CommittedContext) -> String {
+    pub fn render(self, context: &crate::components::context::StoryContext) -> String {
         match self {
             Self::Full => crate::components::context::render_transcript_prefix(
                 context,
@@ -176,15 +178,16 @@ pub struct TranscriptTurn {
     pub narrative: String,
 }
 
+/// Committed story history, scene background, time, and session metadata shared by components.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CommittedContext {
+pub struct StoryContext {
     pub session: Session,
     pub current_time: String,
     pub scene_context: String,
     pub transcript: Vec<TranscriptTurn>,
 }
 
-impl CommittedContext {
+impl StoryContext {
     pub fn require_player(&self) -> crate::components::error::Result<()> {
         if self.session.player_character.trim().is_empty() {
             return Err(crate::components::error::Error::MissingPlayerCharacter);

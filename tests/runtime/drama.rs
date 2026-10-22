@@ -3,25 +3,23 @@ use super::support::{
     warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
+use nekos::components::context::persistence::load_context;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::drama::ExitKind;
+use nekos::components::planning::persistence::planning_state;
+use nekos::components::sessions::{create_session, fork_before_validating_planning};
 use nekos::inference::types::ModelOutput;
-use nekos::repository::Repository;
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn endpoint_replay_commit_fork_and_incremental_markers() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let initial = Repository::new(&storage)
-        .world_state(&session)
-        .await
-        .unwrap();
+    let initial = planning_state(&storage, &session).await.unwrap();
     let planner = EndpointClient::default();
     let mut config = endpoint_prompts();
     // This replay fixture needs a quiet next turn; production cooldown is now zero.
@@ -37,19 +35,8 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
-    assert!(
-        runtime
-            .run_turn(&session.id, "", Some("failed"))
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap(),
-        initial
-    );
+    assert!(runtime.run_turn(&session.id, "", "failed").await.is_err());
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), initial);
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
     let runtime = fixture_runtime(
         storage.clone(),
@@ -59,22 +46,17 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
-    let first = runtime
-        .run_turn(&session.id, "", Some("first"))
-        .await
-        .unwrap();
+    let first = runtime.run_turn(&session.id, "", "first").await.unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
-    let state = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
     assert!(!state.drama.as_ref().unwrap().directions.is_empty());
     let second = runtime
-        .run_turn(&session.id, "继续", Some("second"))
+        .run_turn(&session.id, "继续", "second")
         .await
         .unwrap();
-    let next_state = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    let next_state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -95,14 +77,10 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
             .unwrap()
             .is_empty()
     );
-    let fork = Repository::new(&storage)
-        .fork_before_validating_world(&session.id, &second.turn_id)
+    let fork = fork_before_validating_planning(&storage, &session.id, &second.turn_id)
         .await
         .unwrap();
-    assert_eq!(
-        Repository::new(&storage).world_state(&fork).await.unwrap(),
-        state
-    );
+    assert_eq!(planning_state(&storage, &fork).await.unwrap(), state);
     let markers = storage
         .history_from_head(fork.last_turn_id.clone(), None)
         .await
@@ -115,8 +93,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
 #[allow(clippy::similar_names)]
 async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient {
@@ -133,7 +110,10 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
-    let turn = runtime.run_turn(&session.id, "跳时", None).await.unwrap();
+    let turn = runtime
+        .run_turn(&session.id, "跳时", &uuid::Uuid::now_v7().to_string())
+        .await
+        .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
     assert_eq!(
         nekos::components::turns::time::timestamp(&turn.end_time).unwrap(),
@@ -155,15 +135,11 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
 #[allow(clippy::too_many_lines)]
 async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary() {
     let (dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = Repository::new(&storage)
-        .world_state(&session)
-        .await
-        .unwrap();
+    let before = planning_state(&storage, &session).await.unwrap();
     let planner = EndpointClient {
         repeat_topology: true,
         ..Default::default()
@@ -171,8 +147,7 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     // Backfill identifies the existing committed comparison turns; no new facts are invented.
     // Warmup saved empty recognitions, so make a branch-compatible initial recognition fixture.
     let mut prepared = before.clone();
-    let committed = Repository::new(&storage)
-        .load_context(&session.id)
+    let committed = load_context(&storage, &session.id)
         .await
         .unwrap()
         .transcript;
@@ -195,7 +170,7 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     // Exercise real storage/prepare/replay, using the actual snapshot table at this boundary.
     let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
     db.execute(
-        "UPDATE commit_documents SET payload_json=?1 WHERE turn_id=?2 AND kind='nekos.world'",
+        "UPDATE commit_documents SET payload_json=?1 WHERE turn_id=?2 AND kind='nekos.planning'",
         tokio_rusqlite::rusqlite::params![
             serde_json::to_string(&prepared).unwrap(),
             session.last_turn_id
@@ -216,30 +191,23 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(
         runtime
-            .run_turn(&session.id, "", Some("topology-fail"))
+            .run_turn(&session.id, "", "topology-fail")
             .await
             .is_err()
     );
-    assert_eq!(
-        Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap(),
-        prepared
-    );
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), prepared);
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
     let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(2), config)
         .unwrap()
         .with_fixture_recognition(Arc::new(planner.clone()));
     let first = runtime
-        .run_turn(&session.id, "", Some("topology-retry"))
+        .run_turn(&session.id, "", "topology-retry")
         .await
         .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
     assert!(received_inputs.lock().unwrap()[0].contains("topology_adjustments"));
-    let boundary = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    let boundary = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
     assert_eq!(
@@ -251,17 +219,13 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
         1
     );
     let second = runtime
-        .run_turn(&session.id, "", Some("topology-next"))
+        .run_turn(&session.id, "", "topology-next")
         .await
         .unwrap();
-    let fork = Repository::new(&storage)
-        .fork_before_validating_world(&session.id, &second.turn_id)
+    let fork = fork_before_validating_planning(&storage, &session.id, &second.turn_id)
         .await
         .unwrap();
-    assert_eq!(
-        Repository::new(&storage).world_state(&fork).await.unwrap(),
-        boundary
-    );
+    assert_eq!(planning_state(&storage, &fork).await.unwrap(), boundary);
     assert_eq!(fork.last_turn_id.as_deref(), Some(first.turn_id.as_str()));
 }
 
@@ -310,8 +274,7 @@ impl nekos::inference::types::StructuredClient for CouplingClient {
 async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_turn() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -370,15 +333,14 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         .with_fixture_creative(Arc::new(client));
     let _first = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        runtime.run_turn(&session.id, "共同操作", Some("strong")),
+        runtime.run_turn(&session.id, "共同操作", "strong"),
     )
     .await
     .unwrap()
     .unwrap();
     assert!(creator.calls.lock().unwrap().is_empty()); // Includes deferred setups, not only opening.
     let current = storage.get_session(&session.id).await.unwrap();
-    let state = Repository::new(&storage)
-        .world_state(&current)
+    let state = planning_state(&storage, &current)
         .await
         .unwrap()
         .drama
@@ -421,15 +383,14 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         nekos::components::planning::drama::events::FactReview::default();
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        runtime.run_turn(&session.id, "共同操作结束", Some("weak")),
+        runtime.run_turn(&session.id, "共同操作结束", "weak"),
     )
     .await
     .unwrap()
     .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
     assert!(
-        !Repository::new(&storage)
-            .world_state(&current)
+        !planning_state(&storage, &current)
             .await
             .unwrap()
             .drama
@@ -450,15 +411,11 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
 #[allow(clippy::too_many_lines)]
 async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_failure() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = Repository::new(&storage)
-        .world_state(&session)
-        .await
-        .unwrap();
+    let before = planning_state(&storage, &session).await.unwrap();
     let mut config = endpoint_prompts();
     let characters = config.planner.as_ref().unwrap().characters.clone();
     let total = crate::typestate::edit_drama(&mut config, |drama| {
@@ -508,17 +465,11 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(
         runtime
-            .run_turn(&session.id, "", Some("characterization-fail"))
+            .run_turn(&session.id, "", "characterization-fail")
             .await
             .is_err()
     );
-    assert_eq!(
-        Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap(),
-        before
-    );
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
     let calls: Vec<serde_json::Value> = planner
         .calls
         .lock()
@@ -546,12 +497,11 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
     runtime
-        .run_turn(&session.id, "", Some("characterization-retry"))
+        .run_turn(&session.id, "", "characterization-retry")
         .await
         .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), calls_before);
-    let state = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama

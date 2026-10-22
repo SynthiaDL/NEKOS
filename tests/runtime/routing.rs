@@ -1,14 +1,13 @@
 use super::support::{EndpointClient, FakeCorrector, FakeWriter, database, endpoint_prompts};
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::repository::Repository;
+use nekos::components::sessions::create_session;
 use std::sync::Arc;
 use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn background_override_routes_repairs_independently_from_drama() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let background = EndpointClient {
@@ -26,7 +25,7 @@ async fn background_override_routes_repairs_independently_from_drama() {
     .with_fixture_recognition(Arc::new(recognition.clone()))
     .with_fixture_background(Arc::new(background.clone()));
     runtime
-        .run_turn(&session.id, "继续", Some("split-planner"))
+        .run_turn(&session.id, "继续", "split-planner")
         .await
         .unwrap();
     let background_calls = background.calls.lock().unwrap();
@@ -50,8 +49,7 @@ async fn background_override_routes_repairs_independently_from_drama() {
 #[tokio::test]
 async fn assessment_override_routes_persona_events_and_repairs_to_selected_model() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(4));
@@ -77,7 +75,7 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
     .with_fixture_assessment(Arc::new(assessment.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        runtime.run_turn(&session.id, "继续", Some("assessment-routing")),
+        runtime.run_turn(&session.id, "继续", "assessment-routing"),
     )
     .await
     .unwrap()
@@ -127,8 +125,7 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
 #[tokio::test]
 async fn persona_override_routes_only_persona_and_its_repairs() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(4));
@@ -160,7 +157,7 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
     .with_fixture_persona(Arc::new(persona.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        runtime.run_turn(&session.id, "继续", Some("persona-routing")),
+        runtime.run_turn(&session.id, "继续", "persona-routing"),
     )
     .await
     .unwrap()

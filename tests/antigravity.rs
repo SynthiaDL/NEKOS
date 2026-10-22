@@ -1,4 +1,4 @@
-use nekos::repository::Repository;
+use nekos::components::sessions::create_session;
 mod common;
 use nekos::components::review::client::AuditTask;
 use nekos::components::review::client::audit_task;
@@ -41,8 +41,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::Logica
 async fn fixture() -> (tempfile::TempDir, Storage, String) {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("db.sqlite")).await.unwrap();
-    let session = Repository::new(&storage)
-        .create_session("2026-01-01T00:00:00Z", "player")
+    let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
         .await
         .unwrap();
     (dir, storage, session.id)

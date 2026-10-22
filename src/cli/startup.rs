@@ -1,70 +1,17 @@
 //! Validate startup settings, open storage, build clients, and enter the REPL.
-use nekos::{
-    Result,
-    config::StartupConfig,
-    orchestrator::{Clients, Orchestrator},
-    storage::Storage,
-};
-use std::sync::Arc;
+use nekos::{Result, config::StartupConfig, orchestrator::Orchestrator, storage::Storage};
 pub(super) async fn run(config: StartupConfig) -> Result<()> {
-    let (
-        database,
-        workflow,
-        planner,
-        drama_designer,
-        writer_config,
-        revision_writer,
-        review_config,
-        player_character,
-        bindings,
-    ) = config.prepare()?.into_parts();
-    if let Some(p) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(p)?;
+    let prepared = config.prepare()?;
+    let database = prepared.database();
+    if let Some(parent) = database
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)?;
     }
-    let storage = Storage::open(&database).await?;
-    let planning = bindings
-        .planning
-        .into_iter()
-        .map(|(task, c)| Ok((task, c.build_structured(Some(&storage))?)))
-        .collect::<Result<_>>()?;
-    let clients = Clients {
-        draft: bindings.draft.build_structured(Some(&storage))?,
-        revision: bindings.revision.build_structured(Some(&storage))?,
-        audits: bindings
-            .audits
-            .into_iter()
-            .map(|(id, c)| Ok((id, c.build_structured(Some(&storage))?)))
-            .collect::<Result<_>>()?,
-        verification: bindings.verification.build_structured(Some(&storage))?,
-        revision_continuity: bindings
-            .revision_continuity
-            .build_structured(Some(&storage))?,
-        balance: bindings
-            .balance
-            .map(|c| {
-                c.build_structured(Some(&storage))
-                    .map(|v| Arc::new(v) as Arc<dyn nekos::inference::types::StructuredClient>)
-            })
-            .transpose()?,
-        voice: bindings
-            .voice
-            .map(|c| {
-                c.build_structured(Some(&storage))
-                    .map(|v| Arc::new(v) as Arc<dyn nekos::inference::types::StructuredClient>)
-            })
-            .transpose()?,
-        planning,
-    };
-    let runtime = Orchestrator::new(
-        storage,
-        clients,
-        workflow,
-        planner,
-        drama_designer,
-        writer_config,
-        revision_writer,
-        review_config,
-    )?;
+    let storage = Storage::open(database).await?;
+    let player_character = prepared.player_character().clone();
+    let runtime = Orchestrator::from_startup(storage, prepared)?;
     super::repl::run(&runtime, &player_character).await
 }
 

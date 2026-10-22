@@ -2,6 +2,7 @@
 pub mod config;
 pub(crate) mod creative;
 pub mod output;
+pub mod persistence;
 mod planner;
 pub(crate) mod prepared;
 pub(crate) mod recognition;
@@ -23,8 +24,8 @@ pub mod background;
 pub mod characterization;
 pub mod drama;
 pub mod proposals;
+pub mod state;
 mod task;
-pub mod world;
 
 pub use drama::{ConfigChecked, DramaConfig};
 pub use proposals::RejectionRecord;

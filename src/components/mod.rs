@@ -3,10 +3,12 @@
 pub mod balance;
 pub mod context;
 pub mod error;
+pub mod persistence;
 pub mod planning;
 pub mod prompt;
 pub mod review;
 pub mod scenes;
+pub mod sessions;
 pub mod turns;
 pub mod voice;
 pub mod writing;

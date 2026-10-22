@@ -1,25 +1,24 @@
 //! Schedule independent audits and candidate recognition, then collect diagnostics.
 use super::{
-    Assessment, AttemptTrace, Drafted, ModelMetrics, Result, ReviewFeedback, ReviewPipeline,
-    ReviewTurn,
+    Assessment, AttemptTrace, Drafted, ModelMetrics, NarrativeTurn, Result, ReviewFeedback,
+    TurnNarrativePipeline,
 };
 use crate::components::balance::CandidateLabels;
 use crate::components::review::auditing::ReviewReport;
-use crate::config::Error as ConfigError;
 use crate::inference::types::StructuredClient;
 use futures::{StreamExt, stream::FuturesUnordered};
 pub(super) struct Audited {
     pub(super) report: ReviewReport,
     pub(super) candidate_labels: CandidateLabels,
 }
-impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
+impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
     #[expect(
         clippy::too_many_lines,
         reason = "keep concurrent audit scheduling and result publication in one workflow"
     )]
     pub(super) async fn audit_draft(
         &self,
-        scope: &ReviewTurn<'_>,
+        scope: &NarrativeTurn<'_>,
         feedback: &mut ReviewFeedback,
         draft: &Drafted,
         trace: &mut AttemptTrace<'_>,
@@ -39,9 +38,9 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
         let recognition = async {
             match &self.review.balance.policy {
                 Some(config) if !candidate.recognition.is_empty() => {
-                    let balance = balance.as_ref().ok_or_else(|| {
-                        ConfigError::InvalidConfiguration("missing Balance client".into())
-                    })?;
+                    let balance = balance
+                        .as_ref()
+                        .expect("enabled Balance was bound at assembly");
                     let recognizer = crate::components::balance::BalanceRecognitionContext::new(
                         &turn,
                         &self.review.balance,
@@ -61,9 +60,9 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
         };
         let voice = async {
             if let Some(check) = &voice_check {
-                let client = self.clients.voice.as_deref().ok_or_else(|| {
-                    ConfigError::InvalidConfiguration("missing Voice client".into())
-                })?;
+                let client = self
+                    .voice_client
+                    .expect("enabled Voice was bound at assembly");
                 check.recognize(client, &turn).await.map(Some)
             } else {
                 Ok(None)
@@ -75,7 +74,7 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             voice
         );
         if let Ok(Some(output)) = &voice {
-            let client = self.clients.voice.as_ref().expect("recognized Voice");
+            let client = self.voice_client.expect("recognized Voice");
             trace
                 .record_model_stage(
                     "voice_recognition",
@@ -89,14 +88,10 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             trace
                 .record_model_stage(
                     "balance_recognition",
-                    self.clients
-                        .balance
-                        .as_ref()
+                    self.balance_client
                         .expect("recognized Balance")
                         .backend_name(),
-                    self.clients
-                        .balance
-                        .as_ref()
+                    self.balance_client
                         .expect("recognized Balance")
                         .model_name(),
                     &recognized.diagnostics,
@@ -149,7 +144,7 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
                 )
                 .await?;
         }
-        let report = ReviewReport::conclude(audits, decisions, feedback)?;
+        let report = ReviewReport::conclude(audits, self.review, decisions, feedback)?;
         Ok(Audited {
             report,
             candidate_labels: CandidateLabels::new(
@@ -161,7 +156,7 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
     }
     async fn run_audits(
         &self,
-        scope: &ReviewTurn<'_>,
+        scope: &NarrativeTurn<'_>,
         feedback: &ReviewFeedback,
         draft: &Drafted,
         trace: &mut AttemptTrace<'_>,
@@ -171,7 +166,7 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             .iter()
             .enumerate()
             .map(|(index, prompt)| {
-                let client = &self.clients.audits[&prompt.id];
+                let client = &self.audit_clients[&prompt.id];
                 let auditing = Self::auditing(client,prompt);
                 async move {
                     tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.id, "corrector audit started");
@@ -194,8 +189,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
                     trace
                         .record_model_stage(
                             &format!("audit_{}", prompt.id),
-                            self.clients.audits[&prompt.id].backend_name(),
-                            self.clients.audits[&prompt.id].model_name(),
+                            self.audit_clients[&prompt.id].backend_name(),
+                            self.audit_clients[&prompt.id].model_name(),
                             &output,
                         )
                         .await?;
@@ -206,8 +201,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
                     trace
                         .record_stage(
                             &format!("audit_{}_error", prompt.id),
-                            self.clients.audits[&prompt.id].backend_name(),
-                            self.clients.audits[&prompt.id].model_name(),
+                            self.audit_clients[&prompt.id].backend_name(),
+                            self.audit_clients[&prompt.id].model_name(),
                             format!("{error:#}"),
                             ModelMetrics::default(),
                         )

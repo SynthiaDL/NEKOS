@@ -3,7 +3,7 @@
 pub use rusqlite;
 
 /// SQLite layout version; independent of the schema versions of stored documents.
-pub const VERSION: i32 = 2;
+pub const VERSION: i32 = 3;
 pub const SQL: &str = include_str!("current.sql");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +24,10 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
     }
     if version == VERSION {
         return Ok(DatabaseState::Current);
+    }
+    if version == 2 {
+        validate(db)?;
+        return Ok(DatabaseState::Legacy);
     }
     if version == 1 {
         validate(db)?;

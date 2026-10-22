@@ -22,7 +22,7 @@ pub struct LoggingConfig {
 
 mod startup;
 pub use startup::{
-    ClientBindings, StartupChecked, StartupConfig, StartupParts, StartupReady,
+    ClientBindings, StartupChecked, StartupClient, StartupConfig, StartupReady,
     StartupValidatedState,
 };
 

@@ -115,16 +115,15 @@ impl<'a> AttemptTrace<'a> {
 #[cfg(test)]
 mod tests {
     use super::AttemptTrace;
+    use crate::components::sessions;
     use crate::{
         contracts::{Usage, persistence::GenerationAttempt},
         inference::types::{ModelMetrics, ModelOutput},
-        repository::Repository,
         storage::Storage,
     };
 
     async fn start_attempt(storage: &Storage, id: &str) {
-        let session = Repository::new(storage)
-            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+        let session = sessions::create_session(storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         storage

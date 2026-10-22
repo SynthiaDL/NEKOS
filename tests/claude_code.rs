@@ -1,7 +1,7 @@
+use nekos::components::sessions::create_session;
 use nekos::inference::Error as InferenceError;
 use nekos::{
     components::review::client::{AuditTask, audit_task},
-    repository::Repository,
     storage::Storage,
 };
 use serde_json::Value;
@@ -41,8 +41,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::Logica
 async fn fixture() -> (tempfile::TempDir, Storage, String) {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("db.sqlite")).await.unwrap();
-    let session = Repository::new(&storage)
-        .create_session("2026-01-01T00:00:00Z", "player")
+    let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
         .await
         .unwrap();
     (dir, storage, session.id)

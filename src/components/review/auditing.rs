@@ -1,7 +1,7 @@
 //! Typed audit evidence and aggregation of independent capability decisions.
 use super::{
     client::{AuditTask, CorrectorOutput},
-    config::AuditConfig,
+    config::{AuditConfig, CheckedReviewConfig},
     feedback::ReviewFeedback,
     protocol::{FeedbackChecked, ReviewResult, checked_audit},
     requests::{AuditInput, audit_request, continuity_request},
@@ -12,7 +12,6 @@ use crate::Result;
 use crate::components::context::TurnContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::TurnDraft;
-use crate::config::Error as ConfigError;
 use crate::inference::types::StructuredClient;
 pub(crate) enum Evidence {
     Continuity { elapsed_minutes: Option<u32> },
@@ -164,24 +163,12 @@ impl ReviewAdjudicator {
 impl ReviewReport {
     pub(crate) fn conclude(
         audits: Vec<Assessment>,
+        config: &CheckedReviewConfig,
         mut decisions: LocalDecisions,
         feedback: &mut ReviewFeedback,
     ) -> Result<ReviewReport> {
-        let mut continuity = audits
-            .iter()
-            .filter(|a| matches!(a.evidence, Evidence::Continuity { .. }));
-        let elapsed_minutes = continuity
-            .next()
-            .ok_or_else(|| {
-                ComponentError::InvalidModelOutput("missing continuity assessment".into())
-            })?
-            .elapsed_minutes()?;
-        if continuity.next().is_some() {
-            return Err(ConfigError::InvalidConfiguration(
-                "duplicate continuity assessment".into(),
-            )
-            .into());
-        }
+        // The workflow returns one assessment per checked task in configuration order.
+        let elapsed_minutes = audits[config.continuity_index()].elapsed_minutes()?;
         let mut findings = audits.into_iter().map(|a| a.finding).collect::<Vec<_>>();
         findings.append(&mut decisions.findings);
         merge_findings(&findings, feedback)?;

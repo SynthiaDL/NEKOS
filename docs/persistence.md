@@ -1,14 +1,36 @@
 # 持久化与分支边界
 
-[contracts/persistence.rs](../src/contracts/persistence.rs) 定义 `Boundary`、`Document`、`CommitBatch`、`CommitReceipt` 和 `CommitStore`。存储实现见 [storage/](../src/storage/)，领域编码见 [repository/](../src/repository/)。
+[contracts/persistence.rs](../src/contracts/persistence.rs) 定义 `Boundary`、`Document`、`CommitBatch`、`CommitReceipt` 和 `CommitStore`。存储实现见 [storage/](../src/storage/)，业务文档由所属组件编码，归属见下节。
+
+## 业务读写归属
+
+业务读写使用显式接收 `&Storage` 的自由函数，按数据与操作的拥有者组织：
+
+| 模块 | 职责 |
+| --- | --- |
+| [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v16 加载检查 |
+| [Writing persistence](../src/components/writing/persistence.rs) | 正文与 Writer 原生响应编解码、历史响应及选项读取 |
+| [Balance persistence](../src/components/balance/persistence.rs) | 标签缓存命名空间与编解码 |
+| [Scenes persistence](../src/components/scenes/persistence.rs) | 将已检查场景转换为存储记录并导入 |
+| [Sessions](../src/components/sessions.rs) | 使用 Planning 编码产物初始化会话、在分支前检查目标边界的世界 |
+| [Context persistence](../src/components/context/persistence.rs) | 组装剧情上下文 `StoryContext`（会话信息、正文历史、当前时间与场景前情），固定捕获的会话头读取 |
+| [Turns persistence](../src/components/turns/persistence.rs) | 组合各组件编码产物与提交身份、调用原子提交并重建回合结果 |
+
+已移除统一的 `Repository` 对象：它只持有存储引用，没有绑定会话、读取边界或额外状态，却集中拥有各组件的数据编码。仅改名或把方法集中改成自由函数仍不能明确职责；合并进 `Storage` 则会使通用数据库操作依赖业务类型。因此组件专属逻辑归属组件，跨组件组装分别归属 Sessions、Context 和 Turns；[共享持久化错误](../src/components/persistence.rs) 只保留错误分类与来源，不收纳业务操作。
+
+Workflow 仍拥有调用顺序与提交时机。SQL、事务、分支链、文档继承与 tombstone 留在 Storage；此次内部接口拆分不改变文档 kind、schema 版本、数据库布局、请求幂等、缓存身份及失败原子性。调用方包含 CLI、workflow、组件及测试，使用同一套自由函数，无旧对象适配入口。验证覆盖上下文加载、分支隔离、缺失或不兼容文档、提交冲突与幂等、Writer 历史及 Balance 缓存。
+
+## 请求身份
+
+`Orchestrator::run_turn` 要求调用方显式传入 `request_id: &str`，不自动生成请求身份。同一 session 内重试同一逻辑请求应复用 ID；已有完成结果时返回原结果，新请求应使用新 ID。ID 的幂等作用域是 `(session_id, request_id)`。CLI 在每次执行回合命令时生成新的 UUID；再次输入命令视为新请求。每次实际生成尝试的 `attempt_id` 仍由 workflow 单独生成，以区分同一请求的不同尝试。
 
 ## 文档与原子提交
 
-存储接受 `Document<DocumentChecked>`，其不透明 envelope 已检查 kind 非空及显式 schema version 为正，不解释世界、Drama 或 Balance。编码或数据库读取将显式 envelope 字段装配为 `Document<Unchecked>`，再转换为已检查状态一次；写入批次只额外检查 kind 重复及事务边界，不重复检查单个 envelope。Repository 定义 `nekos.world`、`nekos.narrative` 和 `nekos.response.writer` 等业务文档及其解码校验。新部件可增加文档，不要求存储理解其结果类型。
+存储接受 `Document<DocumentChecked>`，其不透明 envelope 已检查 kind 非空及显式 schema version 为正，不解释世界、Drama 或 Balance。编码或数据库读取将显式 envelope 字段装配为 `Document<Unchecked>`，再转换为已检查状态一次；写入批次只额外检查 kind 重复及事务边界，不重复检查单个 envelope。Planning 定义 `nekos.planning`，Writing 定义 `nekos.narrative` 和 `nekos.response.writer`，各自负责文档编解码及加载校验。新部件可增加文档，不要求存储理解其结果类型。
 
-一个批次原子保存所有文档，检查预期 head 和 context revision，推进分支并完成 attempt。相同请求重复提交返回原收据，不能替换原文档。失败不保存半批世界状态。诊断、准备结果、物理会话状态和可重算派生缓存有各自用途，不等同于已提交剧情。
+一个批次原子保存所有文档，检查预期 head 和 context revision，推进分支并完成 attempt。相同请求重复提交返回原收据，不能替换原文档。失败不保存半批规划状态。诊断、准备结果、物理会话状态和可重算派生缓存有各自用途，不等同于已提交剧情。
 
-场景文件在加载边界从 `SceneFile<Unchecked>` 转换为 `SceneFile<SceneChecked>`，检查版本、标识、时间与正文。Repository 导入消费已检查场景，不再次验证文件。文档和场景直接持有私有字段，检查后通过 getter 读取，通过 `into_parts()` 消费式拆解；从拆出的字段重新构造时仍只能得到未检查输入。状态标签不进入 JSON/TOML，外部文件及 tombstone 的编码语义保持原有契约。完整 typestate 约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
+场景文件在加载边界从 `SceneFile<Unchecked>` 转换为 `SceneFile<SceneChecked>`，检查版本、标识、时间与正文。Scenes 的导入函数消费已检查场景，不再次验证文件。文档和场景直接持有私有字段，检查后通过 getter 读取，通过 `into_parts()` 消费式拆解；从拆出的字段重新构造时仍只能得到未检查输入。状态标签不进入 JSON/TOML，外部文件及 tombstone 的编码语义保持原有契约。完整 typestate 约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
 
 ## 读取必须固定边界
 
@@ -22,13 +44,15 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 ## 版本与迁移
 
-世界仅支持 v16；v15 及更早世界会明确拒绝，不推断补全也不重写为新版本。已知 v16 旧形状的加载规范化集中在 [world/migrate.rs](../src/components/planning/world/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
+布局 v3 将 `initial_documents` 和 `commit_documents` 中的 `nekos.world` 标识统一改为 `nekos.planning`，涵盖所有分支、初始状态及 tombstone；payload、文档版本和提交关系保持不变。转换由离线迁移工具在最终事务中执行，runtime 只读写新标识，不做双名称回退。若同一边界同时存在新旧标识，唯一键冲突使事务回滚，不覆盖任一记录。v2 数据库只执行该标识转换；v1 及未标版本库先完成下述历史升级，再转换。迁移前自动备份，失败不发布 v3 标记；重复执行当前版本不再转换。
+
+规划状态仅支持 v16；v15 及更早世界会明确拒绝，不推断补全也不重写为新版本。已知 v16 旧形状的加载规范化集中在 [state/migrate.rs](../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
 
 SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/README.md) 的 `nekos-storage-migrate` 执行。运行时打开空库时直接建立当前布局；打开已有数据库时先检查布局，旧布局、未知布局和较新版本均明确拒绝，不在启动时迁移。旧库需停止所有访问它的 runtime，再显式运行工具。普通读写只使用当前布局，不向旧业务表镜像写入。
 
-[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 2，与世界文档 v16 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 3，与规划状态文档 v16 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
 
-布局 v2 已移除 `scenes.character_canon` 列和会话 `character_canon` 表。显式 v1 旧库由独立工具在最终事务中删除这两处数据、检查布局与外键后升级为 v2；不重跑未标版本旧库的历史导入。准备结果（`activity_planner_steps`）、backend 会话和前缀缓存随上下文变化清空，避免复用旧设定；不删除远端资源。场景其他字段、会话关联及文档保留，移除的文本可从迁移前完整备份中恢复。
+布局 v2 已移除 `scenes.character_canon` 列和会话 `character_canon` 表。显式 v1 旧库由独立工具在最终事务中删除这两处数据、再完成 v3 标识转换，检查布局与外键后升级为当前版本；不重跑未标版本旧库的历史导入。准备结果（`activity_planner_steps`）、backend 会话和前缀缓存随上下文变化清空，避免复用旧设定；不删除远端资源。场景其他字段、会话关联及文档保留，移除的文本可从迁移前完整备份中恢复。
 
 当前版本标记由新库初始化或工具成功迁移时写入。打开当前库时检查必要表及列是否可查询，不重新推断历史版本，也不重建或修复约束定义；外部手工修改 DDL 后保留版本标记不属于受保证的兼容范围。
 
@@ -44,13 +68,13 @@ SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/
 
 验证入口：[迁移工具](../storage-migrate/)、[document_migration](../tests/document_migration.rs)、[history_migration](../tests/history_migration.rs)、[runtime commit](../tests/runtime/commit.rs)、[runtime history](../tests/runtime/history.rs)。历史数据库 fixture 独立建立旧布局，先显式迁移，再由 runtime 验证文档、正文历史及分支可见性；不通过新库生成历史表来模拟旧库。
 
-当前 v16 世界加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `components/planning/world/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup/Payoff 的归档 JSON 形状保持不变，加载后提案变体同时持有对应内容及所有者，不能独立设置相互冲突的 kind 与内容。
+当前 v16 规划状态加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `components/planning/state/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup/Payoff 的归档 JSON 形状保持不变，加载后提案变体同时持有对应内容及所有者，不能独立设置相互冲突的 kind 与内容。
 
 ## 内部命名与准备结果
 
 准备结果通过 `load_prepared_result` 读取，通过 `insert_prepared_result_if_absent` 写入；写入返回数据库中的胜出结果，保留并发插入的首个胜者及请求内容冲突检查。后端会话与前缀缓存记录定义在 `contracts::backend`，数据库仍保存相同记录。
 
-内部 Rust 名称保留世界 v16 的存档字段：`Direction.core` 序列化为 `episode`，`cast_history` 为 `history`，`appearances_through_turn` 为 `appearances_through`，topology 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`CreativeState.selected_payoff` 在内存中以一个 `SelectedPayoff` 同时保存 hook ID 与 opening，文件仍编码为 `selected_payoff` / `payoff_opening`；两者只出现一项时拒绝解码。`setup_attempted_event_ids` 保留 `setup_attempted`。诊断的 `GenerationStage.backend` 保留序列化字段和 SQL 列 `provider`，不需要数据库或世界迁移。
+内部 Rust 名称保留规划状态 v16 的存档字段：`Direction.core` 序列化为 `episode`，`cast_history` 为 `history`，`appearances_through_turn` 为 `appearances_through`，topology 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`CreativeState.selected_payoff` 在内存中以一个 `SelectedPayoff` 同时保存 hook ID 与 opening，文件仍编码为 `selected_payoff` / `payoff_opening`；两者只出现一项时拒绝解码。`setup_attempted_event_ids` 保留 `setup_attempted`。诊断的 `GenerationStage.backend` 保留序列化字段和 SQL 列 `provider`，不需要数据库或世界迁移。
 
 生成尝试在内存中使用 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }}`，SQL 与 JSON 继续使用原 `status` / `error` 列或字段。未知状态、失败却没有错误、非失败却附带错误均在边界拒绝，完成或幂等重复提交会明确清空 SQL error。Session 的分支来源使用 `Option<ForkOrigin { session_id, head }>`；head 自身可为空以支持从首回合前分支，不能在没有父 session 时携带父回合。原 SQL 与 JSON 字段仍由存储边界映射。
 
@@ -58,4 +82,4 @@ SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/
 
 历史 v16 拓扑记录可以缺少整组时长字段，领域状态明确表示为 `ActivityDuration::Unknown`，重存保留未知而不补造估计；当前互动识别的接受校验拒绝这种状态。旧拓扑降级为 omit 后可能遗留单个 initiator，存档规范化只按明确的动作和载荷形状清除该不适用字段；当前调整解码拒绝带有额外动作参数的 omit，不读取诊断 reason 决定业务意义。
 
-回合提交接收 Turns 组件的 `PreparedTurn`，其中正文时间已按 Planning 提供的结算时间检查。规划快照保留在 `PlanningCommit` 内部，由其编码为原有世界文档；workflow 只组合准备结果与提交身份，仍由一次 repository 提交保证正文、世界及用量原子可见。
+回合提交接收 Turns 组件的 `PreparedTurn`，其中正文时间已按 Planning 提供的结算时间检查。规划快照保留在 `PlanningCommit` 内部，由其编码为规划状态文档；workflow 只组合准备结果与提交身份，调用 Turns 的持久化函数，由一次 `Storage::commit_batch` 保证正文、世界及用量原子可见。

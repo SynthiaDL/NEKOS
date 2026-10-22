@@ -1,5 +1,5 @@
 //! Audit, verification, Voice and Balance prompt sources and review policies.
-use super::{AuditConfig, ReviewConfig, VerificationConfig};
+use super::{AuditConfig, CheckedReviewConfig, ReviewConfig, VerificationConfig};
 use crate::components::{
     balance::config::RawBalanceRecognition,
     context::HistorySelection,
@@ -85,7 +85,7 @@ impl ReviewConfigFile {
         let source = read(Path::new("."), path).map_err(|error| error.at_file(path))?;
         Self::parse(&source).map_err(|error| error.at_file(path))
     }
-    pub fn resolve(self, base: &Path) -> Result<ReviewConfig> {
+    pub fn resolve(self, base: &Path) -> Result<CheckedReviewConfig> {
         let c = self;
         let config = ReviewConfig {
             voice: VoiceConfig {
@@ -105,11 +105,10 @@ impl ReviewConfigFile {
             },
             revision_continuity: audit(base, c.revision_continuity)?,
         };
-        config.validate()?;
-        Ok(config)
+        config.check()
     }
 }
-pub fn load_review_config(path: &Path) -> Result<ReviewConfig> {
+pub fn load_review_config(path: &Path) -> Result<CheckedReviewConfig> {
     ReviewConfigFile::load(path)?
         .resolve(path.parent().unwrap_or_else(|| Path::new(".")))
         .map_err(|error| error.at_file(path))

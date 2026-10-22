@@ -4,16 +4,16 @@ use super::support::{
 };
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
+use nekos::components::planning::persistence::planning_state;
+use nekos::components::sessions::{create_session, fork_before_validating_planning};
 use nekos::inference::Error as InferenceError;
-use nekos::repository::Repository;
 use std::sync::Arc;
 use tokio::sync::Barrier;
 
 #[tokio::test]
 async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -24,10 +24,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.intervention_mut().cooldown_turns = 2;
     });
-    let initial = Repository::new(&storage)
-        .world_state(&session)
-        .await
-        .unwrap();
+    let initial = planning_state(&storage, &session).await.unwrap();
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
@@ -40,19 +37,8 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()))
     .with_fixture_creative(Arc::new(creator.clone()));
-    assert!(
-        runtime
-            .run_turn(&session.id, "", Some("fail"))
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap(),
-        initial
-    );
+    assert!(runtime.run_turn(&session.id, "", "fail").await.is_err());
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), initial);
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
@@ -60,18 +46,11 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
         .unwrap()
         .with_fixture_recognition(Arc::new(planner.clone()))
         .with_fixture_creative(Arc::new(creator.clone()));
-    let first = runtime
-        .run_turn(&session.id, "", Some("retry"))
-        .await
-        .unwrap();
-    let second = runtime
-        .run_turn(&session.id, "继续", Some("next"))
-        .await
-        .unwrap();
+    let first = runtime.run_turn(&session.id, "", "retry").await.unwrap();
+    let second = runtime.run_turn(&session.id, "继续", "next").await.unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
     assert_eq!(planner.calls.lock().unwrap().len(), 10);
-    let state = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
     assert!(
@@ -87,26 +66,21 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     assert!(!writer_input.contains("persona_facets\":\"mostly_"));
     assert!(writer_input.contains("开端"));
     assert!(!writer_input.contains("相容细节4") || !writer_input.contains("相容细节3")); // Only selected candidate.
-    let fork = Repository::new(&storage)
-        .fork_before_validating_world(&session.id, &second.turn_id)
+    let fork = fork_before_validating_planning(&storage, &session.id, &second.turn_id)
         .await
         .unwrap();
     let mut boundary = storage.get_session(&session.id).await.unwrap();
     boundary.last_turn_id = Some(first.turn_id);
     assert_eq!(
-        Repository::new(&storage).world_state(&fork).await.unwrap(),
-        Repository::new(&storage)
-            .world_state(&boundary)
-            .await
-            .unwrap()
+        planning_state(&storage, &fork).await.unwrap(),
+        planning_state(&storage, &boundary).await.unwrap()
     );
 }
 
 #[tokio::test]
 async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -123,12 +97,8 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
     .with_fixture_creative(Arc::new(creator));
-    runtime
-        .run_turn(&session.id, "", Some("one"))
-        .await
-        .unwrap();
-    let state = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    runtime.run_turn(&session.id, "", "one").await.unwrap();
+    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -144,15 +114,11 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
 #[tokio::test]
 async fn creative_timeout_does_not_commit_world_or_consume_draws() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = Repository::new(&storage)
-        .world_state(&session)
-        .await
-        .unwrap();
+    let before = planning_state(&storage, &session).await.unwrap();
     let mut p = event_prompts();
     crate::typestate::edit_drama(&mut p, |drama| {
         drama.event_designer_mut().opening.timeout_seconds = 1;
@@ -170,16 +136,10 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         ..Default::default()
     }));
     assert!(matches!(
-        runtime.run_turn(&session.id, "", Some("timeout")).await,
+        runtime.run_turn(&session.id, "", "timeout").await,
         Err(ref error) if matches!(error.downcast_ref::<InferenceError>(), Some(InferenceError::RequestTimeout(_)))
     ));
-    assert_eq!(
-        Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap(),
-        before
-    );
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 3);
 }
 
@@ -188,8 +148,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
 async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_text() {
     use nekos::components::planning::drama::events::*;
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient::default();
@@ -213,10 +172,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         .unwrap()
         .with_fixture_recognition(Arc::new(planner.clone()))
         .with_fixture_creative(Arc::new(creator.clone()));
-    runtime
-        .run_turn(&session.id, "", Some("start"))
-        .await
-        .unwrap();
+    runtime.run_turn(&session.id, "", "start").await.unwrap();
     let cite = |turn| Citation { turn };
     let mut actual = ActualEvent {
         id: "shell-event".into(),
@@ -231,22 +187,15 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         evidence: vec![cite(1)],
     };
     planner.facts.lock().unwrap().events = vec![actual.clone()];
-    runtime
-        .run_turn(&session.id, "", Some("finish"))
-        .await
-        .unwrap();
+    runtime.run_turn(&session.id, "", "finish").await.unwrap();
     actual.status = EventStatus::Completed;
     actual.unresolved.clear();
     actual.changes.push("挂件做好".into());
     actual.evidence.push(cite(2));
     planner.facts.lock().unwrap().events.clear();
     planner.facts.lock().unwrap().event_updates = vec![actual.into()];
-    runtime
-        .run_turn(&session.id, "", Some("setup"))
-        .await
-        .unwrap();
-    let state = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    runtime.run_turn(&session.id, "", "setup").await.unwrap();
+    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -264,14 +213,10 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         evidence: vec![cite(3)],
         reason: "挂件已收好，可以展示".into(),
     }];
-    runtime
-        .run_turn(&session.id, "", Some("payoff"))
-        .await
-        .unwrap();
+    runtime.run_turn(&session.id, "", "payoff").await.unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 2);
     assert_eq!(creator.calls.lock().unwrap()[1]["phase"], "payoff");
-    let state = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -299,12 +244,8 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         evidence: vec![cite(3), cite(4)],
         reason: "已经实际展示".into(),
     }];
-    runtime
-        .run_turn(&session.id, "", Some("record"))
-        .await
-        .unwrap();
-    let state = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    runtime.run_turn(&session.id, "", "record").await.unwrap();
+    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -320,8 +261,7 @@ async fn designer_setups_and_opening_run_concurrently() {
     use nekos::components::planning::drama::events::Citation;
     use nekos::components::planning::drama::events::EventStatus;
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -369,7 +309,7 @@ async fn designer_setups_and_opening_run_concurrently() {
     .with_fixture_creative(Arc::new(creator.clone()));
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
-        runtime.run_turn(&session.id, "", Some("parallel-designer")),
+        runtime.run_turn(&session.id, "", "parallel-designer"),
     )
     .await
     .unwrap_or_else(|e| {

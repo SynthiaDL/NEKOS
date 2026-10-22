@@ -1,7 +1,8 @@
 use anyhow::Context as _;
+use nekos::components::context::persistence::load_context;
+use nekos::components::persistence::Error as PersistenceError;
 use nekos::config::Error as ConfigError;
 use nekos::inference::Error as InferenceError;
-use nekos::repository::Error as RepositoryError;
 use nekos::storage::Error as StorageError;
 use nekos::{config::RuntimeConfigFile, inference::types::CallOptions};
 
@@ -67,17 +68,15 @@ fn invalid_call_options_are_typed_before_diagnostic_aggregation() {
 }
 
 #[tokio::test]
-async fn repository_preserves_storage_classification_and_diagnostic_cause() {
+async fn persistence_preserves_storage_classification_and_diagnostic_cause() {
     let directory = tempfile::tempdir().unwrap();
     let store = nekos::storage::Storage::open(directory.path().join("state.sqlite3"))
         .await
         .unwrap();
-    let result = nekos::repository::Repository::new(&store)
-        .load_context("missing-session")
-        .await;
+    let result = load_context(&store, "missing-session").await;
     assert!(matches!(
         &result,
-        Err(RepositoryError::Storage(
+        Err(PersistenceError::Storage(
             StorageError::SessionNotFound(id)
         )) if id == "missing-session"
     ));

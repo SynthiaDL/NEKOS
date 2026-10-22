@@ -1,7 +1,7 @@
 //! Creative task construction, deterministic selection and tentative lifecycle changes.
 use super::tasks::{PlanningRequest, PlanningTask};
 use crate::Result;
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::planning::WorldPlanningSession;
 use crate::components::planning::drama::ConfigChecked;
@@ -119,7 +119,7 @@ struct CreativeInput<'a, T> {
 pub(crate) struct CreativePlanning<'a> {
     state: DramaState,
     config: &'a DramaConfig<ConfigChecked>,
-    context: &'a CommittedContext,
+    context: &'a StoryContext,
     seed: String,
     input: String,
     foreground: Vec<String>,
@@ -163,7 +163,7 @@ impl<'a> CreativePlanning<'a> {
     pub(crate) fn new(
         planner: &WorldPlanningSession,
         config: &'a DramaConfig<ConfigChecked>,
-        context: &'a CommittedContext,
+        context: &'a StoryContext,
         input: &str,
         root: &str,
         attempt: &'a str,
@@ -568,8 +568,8 @@ mod tests {
     use crate::components::planning::drama::events::EventStatus;
     use crate::contracts::persistence::Session;
 
-    fn empty_context() -> CommittedContext {
-        CommittedContext {
+    fn empty_context() -> StoryContext {
+        StoryContext {
             session: Session {
                 id: "session".into(),
                 player_character: "嘉祥".into(),
@@ -588,7 +588,7 @@ mod tests {
     fn prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
         let prompts =
             crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
-        let config = prompts.drama_designer().clone().unwrap();
+        let config = prompts.drama_designer().cloned().unwrap();
         let context = empty_context();
         let mut state = DramaState::default();
         state.creative.events.push(ActualEvent {
@@ -701,12 +701,12 @@ mod tests {
             crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
         let planning = prompts.planner().as_ref().unwrap();
         let characters = planning.characters.clone();
-        let first = prompts.drama_designer().clone().unwrap();
+        let first = prompts.drama_designer().cloned().unwrap();
         let mut second: DramaConfig = first.clone().into_unchecked();
         second.event_designer_mut().payoff.instructions = "independent replacement prompt".into();
         let second = second.check(&characters).unwrap();
         let context = empty_context();
-        let mut world = crate::components::planning::world::WorldState::default();
+        let mut world = crate::components::planning::state::PlanningState::default();
         world.background.foreground = vec!["巧克力".into()];
         world
             .drama
@@ -721,8 +721,11 @@ mod tests {
         state.creative.opening_trace = Some(json!({"diagnostic_only":"also changed"}));
         let mut left = WorldPlanningSession::new(
             world,
-            planning,
-            Some(first.clone()),
+            &crate::components::planning::config::CheckedPlanningConfig::new(
+                planning.planner().clone(),
+                Some(first.clone()),
+            )
+            .unwrap(),
             context.clone(),
             "continue".into(),
             "root".into(),
@@ -730,8 +733,11 @@ mod tests {
         .unwrap();
         let mut right = WorldPlanningSession::new(
             changed,
-            planning,
-            Some(second.clone()),
+            &crate::components::planning::config::CheckedPlanningConfig::new(
+                planning.planner().clone(),
+                Some(second.clone()),
+            )
+            .unwrap(),
             context.clone(),
             "continue".into(),
             "root".into(),

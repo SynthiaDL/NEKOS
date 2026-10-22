@@ -40,7 +40,7 @@ pub fn planning_enabled(
 }
 
 impl PlanningConfig {
-    pub fn validate(&self) -> crate::config::Result<()> {
+    fn validate(&self) -> crate::config::Result<()> {
         use strum::VariantArray;
         if self.characters.is_empty()
             || self.characters.iter().any(|c| c.trim().is_empty())
@@ -101,4 +101,121 @@ pub fn validate_planning_pair(
         }
     }
     Ok(())
+}
+
+/// Immutable planning settings whose static contracts have been checked together.
+///
+/// ```compile_fail
+/// use nekos::components::planning::config::CheckedPlanningConfig;
+/// fn change_checked(config: &mut CheckedPlanningConfig) {
+///     config.characters.clear();
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct CheckedPlanningConfig {
+    planning: PlanningConfig,
+    drama: Option<super::drama::DramaConfig<super::drama::ConfigChecked>>,
+}
+
+impl CheckedPlanningConfig {
+    pub fn new(
+        planning: PlanningConfig,
+        drama: Option<super::drama::DramaConfig<super::drama::ConfigChecked>>,
+    ) -> crate::config::Result<Self> {
+        use strum::VariantArray;
+        validate_planning_pair(Some(&planning), drama.as_ref())?;
+        for task in PlanningTask::VARIANTS.iter().copied().filter(|task| {
+            task.uses_planner_instructions()
+                && planning_enabled(Some(&planning), drama.as_ref(), *task)
+        }) {
+            if !planning.instructions.contains_key(&task) {
+                return Err(crate::config::Error::InvalidConfiguration(format!(
+                    "missing planner.instructions.{}",
+                    task.configuration_key()
+                )));
+            }
+        }
+        Ok(Self { planning, drama })
+    }
+
+    /// Return editable settings; callers must check them again before execution.
+    pub fn into_unchecked(
+        self,
+    ) -> (
+        PlanningConfig,
+        Option<super::drama::DramaConfig<super::drama::ConfigChecked>>,
+    ) {
+        (self.planning, self.drama)
+    }
+
+    pub fn planner(&self) -> &PlanningConfig {
+        &self.planning
+    }
+
+    pub fn drama(&self) -> Option<&super::drama::DramaConfig<super::drama::ConfigChecked>> {
+        self.drama.as_ref()
+    }
+
+    pub fn enabled(&self, task: PlanningTask) -> bool {
+        planning_enabled(Some(&self.planning), self.drama.as_ref(), task)
+    }
+}
+
+impl std::ops::Deref for CheckedPlanningConfig {
+    type Target = PlanningConfig;
+
+    fn deref(&self) -> &Self::Target {
+        &self.planning
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loaded() -> PlanningConfigFileFixture {
+        let (planning, drama) =
+            file::PlanningConfigFile::load(std::path::Path::new("planning.toml"))
+                .unwrap()
+                .resolve(std::path::Path::new("."))
+                .unwrap();
+        (planning.unwrap(), drama)
+    }
+
+    type PlanningConfigFileFixture = (
+        PlanningConfig,
+        Option<super::super::drama::DramaConfig<super::super::drama::ConfigChecked>>,
+    );
+
+    #[test]
+    fn checked_settings_require_every_enabled_instruction_at_the_boundary() {
+        for task in [
+            PlanningTask::Background,
+            PlanningTask::Persona,
+            PlanningTask::Metrics,
+        ] {
+            let (mut planning, drama) = loaded();
+            planning.instructions.remove(&task);
+            let error = CheckedPlanningConfig::new(planning, drama).unwrap_err();
+            assert!(error.to_string().contains(task.configuration_key()));
+        }
+    }
+
+    #[test]
+    fn checked_settings_reject_a_different_drama_roster() {
+        let (mut planning, drama) = loaded();
+        planning.characters.reverse();
+        assert!(CheckedPlanningConfig::new(planning, drama).is_err());
+    }
+
+    #[test]
+    fn disabled_drama_does_not_require_its_instructions() {
+        let (mut planning, _) = loaded();
+        planning
+            .instructions
+            .retain(|task, _| *task == PlanningTask::Background);
+        let checked = CheckedPlanningConfig::new(planning, None).unwrap();
+        assert!(checked.enabled(PlanningTask::Background));
+        assert!(!checked.enabled(PlanningTask::Persona));
+    }
 }

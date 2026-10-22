@@ -4,6 +4,8 @@ use super::support::{
 };
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
+use nekos::components::planning::persistence::planning_state;
+use nekos::components::sessions::create_session;
 use nekos::inference::types::{CacheFuture, StructuredClient, StructuredRequest};
 use nekos::{
     components::review::{
@@ -11,7 +13,6 @@ use nekos::{
         types::{AuditResult, VerificationResult},
     },
     inference::{LogicalContext, types::ModelOutput},
-    repository::Repository,
 };
 use std::{
     future::Future,
@@ -195,8 +196,7 @@ impl nekos::inference::types::StructuredClient for SupplyCreator {
 #[tokio::test]
 async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -218,7 +218,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
         .with_fixture_creative(Arc::new(creator.clone()));
     let result = runtime
-        .run_turn(&session.id, "今天先看看，不一定做。", Some("reject-supply"))
+        .run_turn(&session.id, "今天先看看，不一定做。", "reject-supply")
         .await
         .unwrap();
     assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
@@ -237,10 +237,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
             .all(|d| d["opening"].is_null())
     );
     let current = storage.get_session(&session.id).await.unwrap();
-    let world = Repository::new(&storage)
-        .world_state(&current)
-        .await
-        .unwrap();
+    let world = planning_state(&storage, &current).await.unwrap();
     let state = world.drama.as_ref().unwrap();
     assert_eq!(state.creative.proposal_rejections.len(), 1);
     assert!(state.creative.events.is_empty());
@@ -252,7 +249,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     };
     assert!(opening.beginning.contains("供货单"));
     let same = runtime
-        .run_turn(&session.id, "ignored", Some("reject-supply"))
+        .run_turn(&session.id, "ignored", "reject-supply")
         .await
         .unwrap();
     assert_eq!(same.turn_id, result.turn_id);
@@ -267,24 +264,20 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
     .with_fixture_creative(Arc::new(creator));
     let later = next
-        .run_turn(&session.id, "继续看看", Some("after-rejection"))
+        .run_turn(&session.id, "继续看看", "after-rejection")
         .await
         .unwrap();
     let fork = storage
         .fork_before(&session.id, &later.turn_id)
         .await
         .unwrap();
-    assert_eq!(
-        Repository::new(&storage).world_state(&fork).await.unwrap(),
-        world
-    );
+    assert_eq!(planning_state(&storage, &fork).await.unwrap(), world);
 }
 
 #[tokio::test]
 async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -303,11 +296,10 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
         .with_fixture_creative(Arc::new(creator.clone()));
     runtime
-        .run_turn(&session.id, "今天先看看，不一定做。", Some("verify-supply"))
+        .run_turn(&session.id, "今天先看看，不一定做。", "verify-supply")
         .await
         .unwrap();
-    let state = Repository::new(&storage)
-        .world_state(&storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -326,15 +318,11 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
 async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
     for protocol_failure in [false, true] {
         let (_dir, storage) = database().await;
-        let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
-        let before = Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap();
+        let before = planning_state(&storage, &session).await.unwrap();
         let creator = SupplyCreator::default();
         let corrector = ProposalCorrector {
             invalid_attempts: if protocol_failure { 9 } else { 0 },
@@ -350,13 +338,12 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             .with_fixture_creative(Arc::new(creator.clone()));
         assert!(
             runtime
-                .run_turn(&session.id, "今天先看看，不一定做。", Some("failed-supply"))
+                .run_turn(&session.id, "今天先看看，不一定做。", "failed-supply")
                 .await
                 .is_err()
         );
         assert_eq!(
-            Repository::new(&storage)
-                .world_state(&storage.get_session(&session.id).await.unwrap())
+            planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
                 .await
                 .unwrap(),
             before
@@ -377,7 +364,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
         .with_fixture_creative(Arc::new(creator.clone()));
         retry
-            .run_turn(&session.id, "今天先看看，不一定做。", Some("failed-supply"))
+            .run_turn(&session.id, "今天先看看，不一定做。", "failed-supply")
             .await
             .unwrap();
         assert_eq!(creator.0.calls.lock().unwrap().len(), 1);

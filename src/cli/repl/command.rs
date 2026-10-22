@@ -15,7 +15,7 @@ pub(super) enum Command {
     PlayerSet(String),
     Fork(String),
     DebugState,
-    DebugWorld,
+    DebugPlanning,
     DebugDrama(Option<String>),
     DebugContext,
     DebugHistory,
@@ -67,7 +67,7 @@ enum SceneCommand {
 #[derive(Subcommand)]
 enum DebugCommand {
     State,
-    World,
+    Planning,
     Drama {
         #[arg(value_name = "draw|history|json|id")]
         view: Option<String>,
@@ -109,7 +109,7 @@ impl Command {
             InputCommand::Fork { turn } => Self::Fork(turn),
             InputCommand::Debug(debug) => match debug {
                 DebugCommand::State => Self::DebugState,
-                DebugCommand::World => Self::DebugWorld,
+                DebugCommand::Planning => Self::DebugPlanning,
                 DebugCommand::Drama { view } => Self::DebugDrama(view),
                 DebugCommand::Context => Self::DebugContext,
                 DebugCommand::History => Self::DebugHistory,

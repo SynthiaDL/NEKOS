@@ -1,27 +1,21 @@
 //! Workflow owns the bounded revision policy, not the acceptance semantics.
 use super::{
-    AttemptTrace, Audited, Drafted, Result, ReviewFeedback, ReviewPipeline, ReviewTurn, Reviewed,
-    RevisionCheck, RevisionDecision, RevisionState, log_writer_completion,
+    AttemptTrace, Audited, Drafted, NarrativeTurn, Result, ReviewFeedback, RevisionCheck,
+    RevisionDecision, RevisionState, TurnNarrative, TurnNarrativePipeline, log_writer_completion,
 };
 use crate::components::error::Error as ComponentError;
 use crate::inference::types::StructuredClient;
-impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
+impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
     pub(super) async fn revise_and_verify(
         &self,
-        scope: &ReviewTurn<'_>,
+        scope: &NarrativeTurn<'_>,
         mut feedback: ReviewFeedback,
         mut draft: Drafted,
         mut audit: Audited,
         trace: &mut AttemptTrace<'_>,
-    ) -> Result<Reviewed> {
+    ) -> Result<TurnNarrative> {
         let max_revision_rounds = self.workflow.max_revision_rounds;
         let (final_result, response) = if let Some(requirements) = audit.report.repair.take() {
-            if max_revision_rounds == 0 {
-                return Err(ComponentError::InvalidModelOutput(
-                    "draft requires repair but revision budget is zero".into(),
-                )
-                .into());
-            }
             let mut state = RevisionState::new(requirements);
             let mut accepted = None;
             for round in 1..=max_revision_rounds {
@@ -44,8 +38,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
                 trace
                     .record_model_stage(
                         &diagnostic_name,
-                        self.clients.revision.backend_name(),
-                        self.clients.revision.model_name(),
+                        self.revision_client.backend_name(),
+                        self.revision_client.model_name(),
                         &written.output,
                     )
                     .await?;
@@ -97,7 +91,7 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
         let writer_model = draft.session.history_model;
         let balance_labels = audit.candidate_labels.for_draft(&final_result);
         let (plan, proposal_rejections) = feedback.into_parts();
-        Ok(Reviewed {
+        Ok(TurnNarrative {
             writer_model,
             draft: final_result,
             response,

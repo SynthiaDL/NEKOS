@@ -1,9 +1,11 @@
 use super::support::{FakeCorrector, FakeWriter, database, prompts};
 use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
-use nekos::repository::Error as RepositoryError;
+use nekos::components::persistence::Error as PersistenceError;
+use nekos::components::planning::persistence::planning_state;
+use nekos::components::sessions::create_session;
 use nekos::storage::Error as StorageError;
-use nekos::{repository::Repository, storage::Storage};
+use nekos::storage::Storage;
 
 #[tokio::test]
 async fn legacy_global_request_id_constraint_is_migrated() {
@@ -22,12 +24,10 @@ async fn legacy_global_request_id_constraint_is_migrated() {
     }
     nekos_storage_migrate::apply(&path).unwrap();
     let storage = Storage::open(&path).await.unwrap();
-    let first_session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let first_session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let second_session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let second_session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -38,11 +38,11 @@ async fn legacy_global_request_id_constraint_is_migrated() {
     )
     .unwrap();
     runtime
-        .run_turn(&first_session.id, "first", Some("shared-request"))
+        .run_turn(&first_session.id, "first", "shared-request")
         .await
         .unwrap();
     runtime
-        .run_turn(&second_session.id, "second", Some("shared-request"))
+        .run_turn(&second_session.id, "second", "shared-request")
         .await
         .unwrap();
     assert_eq!(storage.history(&first_session.id).await.unwrap().len(), 1);
@@ -92,51 +92,52 @@ async fn legacy_director_database_is_rejected_without_modification() {
 #[tokio::test]
 async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     let (dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
     let legacy = serde_json::json!({"version":1,"background":{"actors":{},"foreground":[]},"drama_v2":nekos::components::planning::drama::DramaState::default(),"drama":null,"activities":[],"draws":[],"events":[],"focus_history":[],"through_time":null,"observed_through_turn_id":null});
     db.execute(
-        "UPDATE initial_documents SET payload_json=?1 WHERE session_id=?2 AND kind='nekos.world'",
+        "UPDATE initial_documents SET payload_json=?1 WHERE session_id=?2 AND kind='nekos.planning'",
         tokio_rusqlite::rusqlite::params![legacy.to_string(), session.id],
     )
     .unwrap();
     assert!(matches!(
-        Repository::new(&storage).world_state(&session).await,
-        Err(RepositoryError::Component(
-            ComponentError::IncompatibleWorldState
+        planning_state(&storage, &session).await,
+        Err(PersistenceError::Component(
+            ComponentError::IncompatiblePlanningState
         ))
     ));
     let mut legacy = legacy;
     legacy["background"] = serde_json::Value::Null;
     db.execute(
-        "UPDATE initial_documents SET payload_json=?1 WHERE session_id=?2 AND kind='nekos.world'",
+        "UPDATE initial_documents SET payload_json=?1 WHERE session_id=?2 AND kind='nekos.planning'",
         tokio_rusqlite::rusqlite::params![legacy.to_string(), session.id],
     )
     .unwrap();
     assert!(matches!(
-        Repository::new(&storage).world_state(&session).await,
-        Err(RepositoryError::Component(
-            ComponentError::IncompatibleWorldState
+        planning_state(&storage, &session).await,
+        Err(PersistenceError::Component(
+            ComponentError::IncompatiblePlanningState
         ))
     ));
 }
 
 #[tokio::test]
 async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification() {
+    let version_two = format!("{}\nPRAGMA user_version=2;", nekos_storage_schema::SQL);
     for (name, schema) in [
         ("old", include_str!("../fixtures/storage_legacy.sql")),
         ("version-one", include_str!("../fixtures/storage_v1.sql")),
+        ("version-two", version_two.as_str()),
         ("unrecognized", "CREATE TABLE unrelated (value TEXT);"),
         (
             "malformed-current",
-            "PRAGMA user_version = 2; CREATE TABLE unrelated (value TEXT);",
+            "PRAGMA user_version = 3; CREATE TABLE unrelated (value TEXT);",
         ),
         (
             "newer",
-            "PRAGMA user_version = 3; CREATE TABLE future_layout (value TEXT);",
+            "PRAGMA user_version = 4; CREATE TABLE future_layout (value TEXT);",
         ),
     ] {
         let directory = tempfile::tempdir().unwrap();
@@ -150,7 +151,7 @@ async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification
             panic!("{name} database unexpectedly opened");
         };
         assert!(matches!(error, StorageError::IncompatibleDatabaseSchema(_)));
-        if name == "old" || name == "version-one" {
+        if matches!(name, "old" | "version-one" | "version-two") {
             assert!(error.to_string().contains("nekos-storage-migrate"));
         }
         assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");

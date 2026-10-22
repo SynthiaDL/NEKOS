@@ -6,7 +6,6 @@ mod command;
 mod drama_debug;
 mod execute;
 mod files;
-mod output;
 mod result;
 mod terminal;
 

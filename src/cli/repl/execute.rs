@@ -5,17 +5,21 @@ use super::{
     result::{Event, Execution, Failure},
 };
 use nekos::Result;
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
+use nekos::components::context::persistence as context_storage;
+use nekos::components::persistence::Error as PersistenceError;
+use nekos::components::planning::persistence as planning_storage;
 use nekos::components::scenes::SceneFile;
+use nekos::components::scenes::persistence as scene_storage;
+use nekos::components::sessions;
 use nekos::inference::types::StructuredClient;
 use nekos::orchestrator::Orchestrator;
-use nekos::repository::Error as RepositoryError;
 use nekos::storage::Error as StorageError;
 use std::path::Path;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-enum WorldView {
-    World,
+enum PlanningView {
+    Planning,
     Drama(Option<String>),
 }
 
@@ -54,12 +58,8 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         self.current_session_id()
             .ok_or_else(|| crate::cli::error::Error::NoCurrentSession.into())
     }
-    async fn context(&self) -> Result<CommittedContext> {
-        Ok(self
-            .runtime
-            .repository()
-            .load_context(self.session_id()?)
-            .await?)
+    async fn context(&self) -> Result<StoryContext> {
+        Ok(context_storage::load_context(self.runtime.storage(), self.session_id()?).await?)
     }
     pub async fn execute(&mut self, command: Command) -> Execution {
         let mut execution = Execution {
@@ -85,9 +85,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 return Ok(());
             }
             Command::SceneLoad(path) => Event::SceneLoaded(
-                self.runtime
-                    .repository()
-                    .import_scene(files::load_scene(path).await?)
+                scene_storage::import_scene(self.runtime.storage(), files::load_scene(path).await?)
                     .await?,
             ),
             Command::SceneList => self.list_scenes(events).await?,
@@ -121,20 +119,18 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                     scene: context.scene_context,
                 }
             }
-            Command::DebugWorld => self.world(WorldView::World).await?,
-            Command::DebugDrama(view) => self.world(WorldView::Drama(view)).await?,
+            Command::DebugPlanning => self.planning(PlanningView::Planning).await?,
+            Command::DebugDrama(view) => self.planning(PlanningView::Drama(view)).await?,
             Command::DebugHistory => Event::History(
-                self.runtime
-                    .repository()
-                    .transcript(self.session_id()?)
-                    .await?,
+                context_storage::transcript(self.runtime.storage(), self.session_id()?).await?,
             ),
             Command::DebugAttempts => self.attempts().await?,
             Command::DebugAttempt(selector) => self.attempt(selector).await?,
             Command::Turn(input) => {
                 // Resolve selection first: missing selection is a command error, not a generation failure.
                 let id = self.session_id()?;
-                match self.runtime.run_turn(id, &input, None).await {
+                let request_id = uuid::Uuid::now_v7().to_string();
+                match self.runtime.run_turn(id, &input, &request_id).await {
                     Ok(turn) => Event::Turn(turn),
                     Err(error) => {
                         execution.failure = Some(Failure::Turn(error));
@@ -154,10 +150,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
     async fn list_sessions(&self) -> Result<Event> {
         let mut sessions = Vec::new();
         for session in self.runtime.storage().list_sessions().await? {
-            let time = self
-                .runtime
-                .repository()
-                .load_context(&session.id)
+            let time = context_storage::load_context(self.runtime.storage(), &session.id)
                 .await?
                 .current_time;
             sessions.push((session, time));
@@ -167,17 +160,19 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
     async fn load_session(&mut self, id: String) -> Result<Event> {
         let session = self.runtime.storage().get_session(&id).await?;
         if self.runtime.planner_enabled() {
-            self.runtime.repository().world_state(&session).await?;
+            planning_storage::planning_state(self.runtime.storage(), &session).await?;
         }
         self.current_session_id = Some(session.id);
         Ok(Event::SessionLoaded(id))
     }
     async fn fork(&mut self, turn: String) -> Result<Event> {
         let session = if self.runtime.planner_enabled() {
-            self.runtime
-                .repository()
-                .fork_before_validating_world(self.session_id()?, &turn)
-                .await?
+            sessions::fork_before_validating_planning(
+                self.runtime.storage(),
+                self.session_id()?,
+                &turn,
+            )
+            .await?
         } else {
             self.runtime
                 .storage()
@@ -223,15 +218,16 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         })
     }
 
-    async fn world(&self, view: WorldView) -> Result<Event> {
+    async fn planning(&self, view: PlanningView) -> Result<Event> {
         let session = self
             .runtime
             .storage()
             .get_session(self.session_id()?)
             .await?;
-        let state = self.runtime.repository().world_state(&session).await?;
-        Ok(if let WorldView::Drama(view) = view {
-            let context = self.runtime.repository().load_context(&session.id).await?;
+        let state = planning_storage::planning_state(self.runtime.storage(), &session).await?;
+        Ok(if let PlanningView::Drama(view) = view {
+            let context =
+                context_storage::load_context(self.runtime.storage(), &session.id).await?;
             let turn = context
                 .transcript
                 .last()
@@ -249,7 +245,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 view,
             }
         } else {
-            Event::World(Box::new(state))
+            Event::Planning(Box::new(state))
         })
     }
     async fn create_session(&mut self, scene: Option<&str>, events: &mut Vec<Event>) -> Result<()> {
@@ -258,14 +254,15 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             return Ok(());
         }
         let (session, time) = if let Some(scene_id) = scene {
-            let session = match self
-                .runtime
-                .repository()
-                .create_session_from_scene(scene_id, self.player_character)
-                .await
+            let session = match sessions::create_session_from_scene(
+                self.runtime.storage(),
+                scene_id,
+                self.player_character,
+            )
+            .await
             {
                 Ok(session) => session,
-                Err(RepositoryError::Storage(StorageError::SceneNotFound(_))) => {
+                Err(PersistenceError::Storage(StorageError::SceneNotFound(_))) => {
                     let Some((path, scene)) = discover_scenes(Path::new("scenes"), events)
                         .await?
                         .into_iter()
@@ -274,22 +271,22 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                         events.push(Event::SceneMissing(scene_id.into()));
                         return Ok(());
                     };
-                    let imported = self.runtime.repository().import_scene(scene).await?;
+                    let imported =
+                        scene_storage::import_scene(self.runtime.storage(), scene).await?;
                     events.push(Event::SceneImported {
                         id: imported.id,
                         path,
                     });
-                    self.runtime
-                        .repository()
-                        .create_session_from_scene(scene_id, self.player_character)
-                        .await?
+                    sessions::create_session_from_scene(
+                        self.runtime.storage(),
+                        scene_id,
+                        self.player_character,
+                    )
+                    .await?
                 }
                 Err(error) => return Err(error.into()),
             };
-            let time = self
-                .runtime
-                .repository()
-                .load_context(&session.id)
+            let time = context_storage::load_context(self.runtime.storage(), &session.id)
                 .await?
                 .current_time;
             (session, time)
@@ -299,11 +296,9 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 .map_err(|error| {
                     nekos::components::error::Error::InvalidWorldTime(error.to_string())
                 })?;
-            let session = self
-                .runtime
-                .repository()
-                .create_session(&time, self.player_character)
-                .await?;
+            let session =
+                sessions::create_session(self.runtime.storage(), &time, self.player_character)
+                    .await?;
             (session, time)
         };
         self.current_session_id = Some(session.id.clone());
@@ -351,7 +346,7 @@ mod tests {
             files: scenes,
         });
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        crate::cli::repl::output::render(&execution, &mut out, &mut err).unwrap();
+        crate::cli::repl::terminal::render(&execution, &mut out, &mut err).unwrap();
         assert!(String::from_utf8(out).unwrap().contains(expected.id()));
         assert!(
             String::from_utf8(err)
@@ -360,7 +355,7 @@ mod tests {
         );
         execution.failure = Some(Failure::Command(anyhow::anyhow!("later failure")));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        crate::cli::repl::output::render(&execution, &mut out, &mut err).unwrap();
+        crate::cli::repl::terminal::render(&execution, &mut out, &mut err).unwrap();
         let errors = String::from_utf8(err).unwrap();
         assert!(errors.contains(broken.to_str().unwrap()));
         assert!(errors.contains("later failure"));

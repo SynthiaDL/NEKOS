@@ -25,9 +25,9 @@ cargo run -- --config runtime.toml
 REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 
 - [command.rs](../src/cli/repl/command.rs) 将冒号命令经 `shlex` 分词后交给 `clap` 解码，普通文本直接作为回合输入，不访问 runtime 或终端。解析错误和帮助由入口交给展示层输出，不进入执行器，也不结束交互循环。
-- [execute.rs](../src/cli/repl/execute.rs) 通过 `current_session_id` 字段保存当前选中的会话 ID，并由同名方法提供只读访问；执行命令及调用 workflow，通过 [result.rs](../src/cli/repl/result.rs) 返回结构化事件和失败。只有选择、新建或分支成功后才切换当前会话。
-- [output.rs](../src/cli/repl/output.rs) 将结果写入指定的输出和错误流，不访问 runtime；[terminal.rs](../src/cli/repl/terminal.rs) 管理 readline、输入历史、提示符和标准流。
-- [files.rs](../src/cli/repl/files.rs) 承担场景文件查找及导出文件写入；导出内容格式由展示层生成。[drama_debug.rs](../src/cli/repl/drama_debug.rs) 只格式化已提交的 Drama 数据。
+- [execute.rs](../src/cli/repl/execute.rs) 通过 `current_session_id` 字段保存当前选中的会话 ID，并由同名方法提供只读访问；执行命令，调用各组件的持久化自由函数及 workflow，通过 [result.rs](../src/cli/repl/result.rs) 返回结构化事件和失败。只有选择、新建或分支成功后才切换当前会话。
+- [terminal.rs](../src/cli/repl/terminal.rs) 管理 readline、输入历史、提示符和标准流，并将执行结果渲染为终端文字，不访问 runtime；格式化函数接收指定的输出和错误流，便于直接测试。
+- [files.rs](../src/cli/repl/files.rs) 承担场景文件查找、Markdown 导出格式化及导出文件写入。[drama_debug.rs](../src/cli/repl/drama_debug.rs) 只格式化已提交的 Drama 数据。
 
 新增命令时分别定义输入、执行结果与展示，不在执行函数内打印消息，也不把终端展示放入 workflow 或业务部件。一次命令在后续步骤失败前已完成的效果仍作为事件保留，例如场景已导入但新建会话失败。命令失败与生成失败显式区分，后者保留原有“未提交”的提示；两者都不会终止输入循环。输出流自身写入失败则向上传播，避免继续执行但丢失反馈。
 
@@ -42,7 +42,7 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 | `:fork <turn-id>` | 在指定回合之前建立分支（该回合不继承） |
 | `:continue` | 无新增玩家动作地继续生成一轮 |
 | `:export <path>` | 导出当前分支已提交正文 |
-| `:debug state/world/drama/context/history/attempts` | 检查状态、上下文及诊断 |
+| `:debug state/planning/drama/context/history/attempts` | 检查状态、上下文及诊断 |
 | `:debug drama [draw|history|json|<id>]`、`:debug attempt [id]` | 查看定向诊断 |
 | `:help`、`:help <command>`、`:<command> --help` | 查看自动生成的命令帮助 |
 | `:quit` | 退出 |

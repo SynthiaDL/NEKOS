@@ -1,6 +1,6 @@
 # SQLite 数据库迁移工具
 
-`nekos-storage-migrate` 是独立的 workspace 包，用于显式检查和升级已有 NEKOS SQLite 数据库。它不依赖业务 runtime，不读取 `runtime.toml` 或模型配置，也不调用模型。当前布局由 [storage-schema](../storage-schema/) 与 runtime 共同使用；数据库布局版本和世界存档版本各自独立，支持范围见 [持久化](../docs/persistence.md#版本与迁移)。
+`nekos-storage-migrate` 是独立的 workspace 包，用于显式检查和升级已有 NEKOS SQLite 数据库。它不依赖业务 runtime，不读取 `runtime.toml` 或模型配置，也不调用模型。当前布局由 [storage-schema](../storage-schema/) 与 runtime 共同使用；数据库布局版本和规划状态存档版本各自独立，支持范围见 [持久化](../docs/persistence.md#版本与迁移)。
 
 运行时直接初始化空库，对已有旧库报错并提示迁移命令。迁移前停止所有访问目标文件的 runtime 和其他写入程序；工具没有跨进程的停机保护，不能与 gameplay 写入并行运行。
 
@@ -30,7 +30,9 @@ cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db
 
 `apply` 只打开已有文件，不创建数据库。当前布局通过检查后直接跳过，不生成备份；受支持旧布局先使用 SQLite backup API 保存完整一致备份，文件位于原库旁，命名为 `<原文件名>.pre-migration-<unix_nanos>-<counter>.sqlite3`。备份包含 WAL 中已提交的数据，路径会写到标准错误流。空库、未知布局和不支持的布局明确拒绝。
 
-未标版本的旧库先按历史顺序执行布局及数据转换；显式版本 1 的旧库跳过这些历史导入阶段。随后在最终事务中删除 `scenes.character_canon` 列和会话 `character_canon` 表，包括其中的文本；其他场景字段、会话关联与文档保持不变。准备结果（`activity_planner_steps`）、backend 会话和前缀缓存随上下文变化清空，避免复用旧设定；不删除远端资源。删除的数据只保留在迁移前的完整备份中。历史具名 marker、已有迁移备份及其他历史业务表继续保留。转换完成并通过当前布局、外键检查后，在最终事务中设置 SQLite `user_version = 2`。世界 v16 旧形状的规范化仍发生在业务组件加载时；迁移 SQLite 不会使 v15 或更早世界、已移除 Director 存档变得受支持。
+未标版本的旧库先按历史顺序执行布局及数据转换；显式版本 1 的旧库跳过这些历史导入阶段。版本低于 2 时，随后在最终事务中删除 `scenes.character_canon` 列和会话 `character_canon` 表，包括其中的文本；其他场景字段、会话关联与文档保持不变。准备结果（`activity_planner_steps`）、backend 会话和前缀缓存随上下文变化清空，避免复用旧设定；不删除远端资源。删除的数据只保留在迁移前的完整备份中。历史具名 marker、已有迁移备份及其他历史业务表继续保留。转换完成并通过当前布局、外键检查后，在最终事务中设置 SQLite `user_version = 3`。规划状态 v16 旧形状的规范化仍发生在业务组件加载时；迁移 SQLite 不会使 v15 或更早世界、已移除 Director 存档变得受支持。
+
+布局 v2 升到 v3 时只将初始文档及所有提交文档的 `nekos.world` 改为 `nekos.planning`，保留 payload、版本、分支关系和 tombstone；v1 与未标版本库也在最终事务中执行这一步。新旧标识在同一边界冲突时明确失败并回滚，不覆盖已有文档。运行时不兼容读取旧标识，旧库需先运行上述 `apply`。
 
 迁移沿用各阶段的事务边界，整个命令不是单个事务。失败可能发生在前序阶段已提交之后，错误会给出完整备份路径。保留该备份和错误信息；排查后可再次 `check` 确认状态，或在所有连接停止后从备份恢复原库。恢复时应保存故障现场并正确处理原库的 `-wal`、`-shm` 文件，避免旧 sidecar 与恢复的主库混用。不要用迁移后的主文件覆盖这份升级前备份。
 

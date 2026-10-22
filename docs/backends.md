@@ -10,6 +10,8 @@
 
 配置、上下文或原生历史不兼容时重建。失败或取消不能继续复用半截输出。会话状态在运行时使用 `ConversationState` 枚举，在存储边界保留 `clean/pending/in_flight/stale` 编码，未知状态明确拒绝。只有明确确认会话不存在且尚未接受输入时才允许重建一次；模型接受输入后的不明确失败不自动重放。不同 lane 独立隔离，失败清理不能重启其他活跃 lane。
 
+整轮 attempt 由 `SessionReuseCleanupGuard` 保持取消兜底。Workflow 显式决定提交通知：本次提交成功传入 turn ID，失败或复用已有提交结果传入 `None`。消费 guard 的 `finish(...).await` 等待各 Runtime 收尾后解除兜底；通知失败只记录警告，未完成的 pending context 在下次调用重建。未调用 finish 或等待收尾期间被取消时，Drop 在运行时仍可用的情况下启动后台失效清理。
+
 lane 锁注册表仅保留弱引用；活跃调用和等待者共享同一把锁，后续查找清理已无持有者的键，避免已结束会话永久累积。
 
 有效调用选项在配置覆盖解析完成后，通过 `Invocation<Unchecked>::check()` 进入 `Invocation<OptionsChecked>`。Runtime、session 准备和 backend 传递同一检查状态；backend 仅另查自己的能力限制，不重复通用选项检查。直接 HTTP/Codex 调用也先经过此转换。业务原始 schema 检查产生 `SchemaValue<SchemaChecked>`，规划执行器保留它到类型解码；provider 规范化 schema 属于不同协议约束，不能代替原始 schema。详见 [状态传递](runtime-architecture.md#已验证状态的传递)。

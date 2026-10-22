@@ -1,5 +1,5 @@
 use super::support::planner_with_history;
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::planning::output::WorldPlanningUpdate;
 use nekos::contracts::persistence::Session;
 
@@ -22,11 +22,7 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
         })
         .collect();
     let mut planner = planner_with_history(true, transcript);
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    let request = planner
-        .background_task(&config.planner.unwrap().instructions)
-        .unwrap()
-        .request;
+    let request = planner.background_task().unwrap().request;
     let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
     let characters = input["characters"].as_array().unwrap();
     let mut result:WorldPlanningUpdate=serde_json::from_value(serde_json::json!({
@@ -83,7 +79,7 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
     use nekos::contracts::persistence::ArchivedTurn;
     use nekos::inference::types::CallOptions;
     use nekos::inference::types::StructuredRequest;
-    let context = CommittedContext {
+    let context = StoryContext {
         session: Session {
             id: "session".into(),
             player_character: "player".into(),

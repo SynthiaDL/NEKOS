@@ -1,24 +1,28 @@
 //! Public turn lifecycle and the single gameplay commit boundary.
+use crate::components::balance::persistence as balance_storage;
+use crate::components::context::persistence as context_storage;
+use crate::components::planning::persistence as planning_storage;
+use crate::components::turns::persistence as turn_storage;
+use crate::components::writing::persistence as writing_storage;
 pub mod config;
 use crate::config::Error as ConfigError;
-use crate::repository::Repository;
 use crate::storage::Error as StorageError;
 mod clients;
 mod planning;
 pub use clients::Clients;
-mod review;
 mod trace;
+mod turn_narrative;
 use planning::{PlanningPipeline, PlanningPrompts};
-use review::ReviewPipeline;
 use trace::AttemptTrace;
+use turn_narrative::TurnNarrativePipeline;
 
 use crate::Result;
-use crate::components::context::CommittedContext;
-use crate::components::planning::config::PlanningConfig;
-use crate::components::review::config::ReviewConfig;
+use crate::components::context::StoryContext;
+use crate::components::planning::config::CheckedPlanningConfig;
+use crate::components::review::config::CheckedReviewConfig;
 use crate::components::turns::CompletedTurn;
 use crate::components::turns::PendingTurn;
-use crate::components::writing::config::WritingConfig;
+use crate::components::writing::config::CheckedWritingConfig;
 use crate::contracts::persistence::GenerationAttempt;
 use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
@@ -30,14 +34,11 @@ use crate::components::planning::PlannedWorld;
 pub struct Orchestrator<W, C, P> {
     clients: Clients<W, C, P>,
     storage: Storage,
-    workflow: config::WorkflowConfig,
-    planner: Option<PlanningConfig>,
-    writer: WritingConfig,
-    revision_writer: WritingConfig,
-    review: ReviewConfig,
-    drama: Option<
-        crate::components::planning::DramaConfig<crate::components::planning::ConfigChecked>,
-    >,
+    workflow: config::CheckedWorkflowConfig,
+    planner: Option<CheckedPlanningConfig>,
+    writer: CheckedWritingConfig,
+    revision_writer: CheckedWritingConfig,
+    review: CheckedReviewConfig,
 }
 
 impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator<W, C, P> {
@@ -45,19 +46,37 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
     pub fn new(
         storage: Storage,
         clients: Clients<W, C, P>,
-        workflow: config::WorkflowConfig,
-        planner: Option<PlanningConfig>,
-        drama: Option<
-            crate::components::planning::DramaConfig<crate::components::planning::ConfigChecked>,
-        >,
-        writer: WritingConfig,
-        revision_writer: WritingConfig,
-        review: ReviewConfig,
+        workflow: config::CheckedWorkflowConfig,
+        planner: Option<CheckedPlanningConfig>,
+        writer: CheckedWritingConfig,
+        revision_writer: CheckedWritingConfig,
+        review: CheckedReviewConfig,
     ) -> Result<Self> {
-        crate::components::planning::config::validate_planning_pair(
-            planner.as_ref(),
-            drama.as_ref(),
-        )?;
+        use strum::VariantArray;
+        for writer in [&writer, &revision_writer] {
+            if let (Some(styles), Some(planner)) = (&writer.expression_styles, &planner) {
+                styles.validate_actors(&planner.characters)?;
+            }
+        }
+        if let Some(planner) = &planner {
+            for &task in crate::components::planning::PlanningTask::VARIANTS {
+                if planner.enabled(task) && !clients.planning.contains_key(&task) {
+                    return Err(ConfigError::InvalidConfiguration(format!(
+                        "missing client for planning.{}",
+                        task.configuration_key()
+                    ))
+                    .into());
+                }
+            }
+        }
+        for id in clients.audits.keys() {
+            if !review.audits.iter().any(|audit| &audit.id == id) {
+                return Err(ConfigError::InvalidConfiguration(format!(
+                    "unknown audit client audits.{id}"
+                ))
+                .into());
+            }
+        }
 
         for audit in &review.audits {
             if !clients.audits.contains_key(&audit.id) {
@@ -80,7 +99,29 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             )
             .into());
         }
-        Ok(Self {
+        Ok(Self::assembled(
+            storage,
+            clients,
+            workflow,
+            planner,
+            writer,
+            revision_writer,
+            review,
+        ))
+    }
+
+    // Only constructors that retain the complete configuration/binding proof enter here.
+    #[allow(clippy::too_many_arguments)]
+    fn assembled(
+        storage: Storage,
+        clients: Clients<W, C, P>,
+        workflow: config::CheckedWorkflowConfig,
+        planner: Option<CheckedPlanningConfig>,
+        writer: CheckedWritingConfig,
+        revision_writer: CheckedWritingConfig,
+        review: CheckedReviewConfig,
+    ) -> Self {
+        Self {
             clients,
             storage,
             workflow,
@@ -88,8 +129,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             writer,
             revision_writer,
             review,
-            drama,
-        })
+        }
     }
     pub fn planner_enabled(&self) -> bool {
         self.planner.is_some()
@@ -104,45 +144,29 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
         self
     }
 
+    /// Run a caller-identified request; reuse its ID within the session for retries.
     #[allow(clippy::too_many_lines)]
     pub async fn run_turn(
         &self,
         session_id: &str,
         input: &str,
-        request_id: Option<&str>,
+        request_id: &str,
     ) -> Result<CompletedTurn> {
         let input = self.resolve_option(session_id, input).await?;
-        let request_id = request_id.map_or_else(|| Uuid::now_v7().to_string(), str::to_owned);
-        if let Some(existing) = self
-            .repository()
-            .completed_by_request(session_id, &request_id)
-            .await?
+        if let Some(existing) =
+            turn_storage::completed_by_request(&self.storage, session_id, request_id).await?
         {
             return Ok(existing);
         }
-        let initial_context = self.repository().load_context(session_id).await?;
+        let initial_context = context_storage::load_context(&self.storage, session_id).await?;
         if self.planner_enabled() {
-            self.repository()
-                .world_state(&initial_context.session)
-                .await?;
-            if !self
-                .clients
-                .planning
-                .contains_key(&crate::components::planning::PlanningTask::Background)
-            {
-                return Err(ConfigError::InvalidConfiguration(
-                    "planner is enabled but no Background client is configured".into(),
-                )
-                .into());
-            }
+            planning_storage::planning_state(&self.storage, &initial_context.session).await?;
         }
-        let session_lease =
-            crate::inference::attempt_lease(&self.inference_runtimes(), session_id).await;
-        let session_guard = if let Some(guard) = session_lease {
-            if let Some(existing) = self
-                .repository()
-                .completed_by_request(session_id, &request_id)
-                .await?
+        let backend_session_reuse_lease =
+            crate::inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
+        let backend_session_reuse_lock = if let Some(guard) = backend_session_reuse_lease {
+            if let Some(existing) =
+                turn_storage::completed_by_request(&self.storage, session_id, request_id).await?
             {
                 return Ok(existing);
             }
@@ -154,8 +178,8 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
         } else {
             None
         };
-        let context = if session_guard.is_some() {
-            self.repository().load_context(session_id).await?
+        let context = if backend_session_reuse_lock.is_some() {
+            context_storage::load_context(&self.storage, session_id).await?
         } else {
             initial_context
         };
@@ -166,7 +190,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             .start_attempt(GenerationAttempt {
                 id: attempt_id.clone(),
                 session_id: session_id.to_owned(),
-                request_id: request_id.clone(),
+                request_id: request_id.to_owned(),
                 parent_turn_id: context.session.last_turn_id.clone(),
                 status: crate::contracts::persistence::AttemptStatus::Running,
             })
@@ -177,19 +201,22 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             turn_sequence = context.transcript.len() + 1,
             "turn started"
         );
-        let mut lifecycle = crate::inference::AttemptGuard::new(
+        let backend_session_cleanup = crate::inference::SessionReuseCleanupGuard::new(
             self.inference_runtimes().into_iter().cloned().collect(),
             attempt_id.clone(),
         );
-        // Keep world snapshots out of every caller's future.
-        let result = Box::pin(self.run_attempt(context, &input, &request_id, &attempt_id)).await;
+        // Heap-allocate the attempt future to limit caller future sizes.
+        let result = Box::pin(self.run_attempt(context, &input, request_id, &attempt_id)).await;
         match &result {
-            Ok(turn) => tracing::info!(
-                attempt_id = %attempt_id,
-                turn_id = %turn.turn_id,
-                elapsed_ms = started_at.elapsed().as_millis(),
-                "turn committed"
-            ),
+            Ok((turn, committed)) => {
+                backend_session_cleanup.finish(committed.as_deref()).await;
+                tracing::info!(
+                    attempt_id = %attempt_id,
+                    turn_id = %turn.turn_id,
+                    elapsed_ms = started_at.elapsed().as_millis(),
+                    "turn committed"
+                );
+            }
             Err(error) => {
                 tracing::warn!(
                     attempt_id = %attempt_id,
@@ -197,7 +224,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
                     error = %format_args!("{error:#}"),
                     "turn failed; gameplay state was not advanced"
                 );
-                self.notify_inference_attempt(&attempt_id, None).await;
+                backend_session_cleanup.finish(None).await;
                 if let Err(record_error) = self
                     .storage
                     .fail_attempt(&attempt_id, &format!("{error:#}"))
@@ -207,45 +234,49 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
                 }
             }
         }
-        lifecycle.disarm();
-        result
+        result.map(|(turn, _)| turn)
     }
 
     #[allow(clippy::too_many_lines)]
     async fn run_attempt(
         &self,
-        context: CommittedContext,
+        context: StoryContext,
         input: &str,
         request_id: &str,
         attempt_id: &str,
-    ) -> Result<CompletedTurn> {
+    ) -> Result<(CompletedTurn, Option<String>)> {
         let mut trace = AttemptTrace::new(&self.storage, attempt_id, request_id);
         let planning = PlanningPipeline {
             storage: &self.storage,
             prompts: PlanningPrompts {
                 planner: self.planner.as_ref(),
-                drama_designer: self.drama.as_ref(),
             },
             clients: &self.clients.planning,
         };
         let (context, plan) = Box::pin(planning.plan_world(context, input, &mut trace)).await?;
-        let review = ReviewPipeline {
+        let narrative = TurnNarrativePipeline {
             storage: &self.storage,
-            clients: &self.clients,
+            draft_client: &self.clients.draft,
+            revision_client: &self.clients.revision,
+            audit_clients: &self.clients.audits,
+            verification_client: &self.clients.verification,
+            revision_continuity_client: &self.clients.revision_continuity,
+            balance_client: self.clients.balance.as_deref(),
+            voice_client: self.clients.voice.as_deref(),
             workflow: &self.workflow,
             writer: &self.writer,
             revision_writer: &self.revision_writer,
             review: &self.review,
         };
-        let review::Reviewed {
+        let turn_narrative::TurnNarrative {
             plan,
             writer_model,
             draft: final_result,
             response: final_writer_response,
             balance_labels,
             proposal_rejections,
-        } = review
-            .generate_reviewed(&context, input, request_id, plan, &mut trace)
+        } = narrative
+            .generate(&context, input, request_id, plan, &mut trace)
             .await?;
         if !proposal_rejections.is_empty() {
             trace
@@ -265,9 +296,9 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             .last()
             .map_or(1, |entry| entry.turn.turn_sequence + 1);
         let prepared = crate::components::turns::PreparedTurn::new(&context, final_result, plan)?;
-        let completed = self
-            .repository()
-            .commit_turn(PendingTurn {
+        let completed = turn_storage::commit_turn(
+            &self.storage,
+            PendingTurn {
                 content: prepared,
                 turn_id: pending_turn_id.clone(),
                 request_id: request_id.to_owned(),
@@ -282,39 +313,27 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
                 // already receive the committed narrative and should reason afresh from it.
                 writer_response: final_writer_response.without_thought_signatures(),
                 context_revision: context.session.context_revision,
-            })
-            .await?;
+            },
+        )
+        .await?;
         if let (Some(config), Some(labels)) = (&self.review.balance.policy, balance_labels)
             && completed.turn_id == pending_turn_id
-            && let Err(error) = self
-                .repository()
-                .save_balance_labels(
-                    &config.recognition_fingerprint,
-                    &[(completed.turn_id.clone(), labels)].into_iter().collect(),
-                )
-                .await
+            && let Err(error) = balance_storage::save_balance_labels(
+                &self.storage,
+                config.recognition_fingerprint(),
+                &[(completed.turn_id.clone(), labels)].into_iter().collect(),
+            )
+            .await
         {
             // Only a cache: the next turn recognizes this turn again.
             tracing::warn!(error = %format_args!("{error:#}"), turn_id = %completed.turn_id, "balance labels not cached");
         }
-        self.notify_inference_attempt(
-            attempt_id,
-            (completed.turn_id == pending_turn_id).then_some(completed.turn_id.as_str()),
-        )
-        .await;
-        Ok(completed)
+        let committed = (completed.turn_id == pending_turn_id).then_some(pending_turn_id);
+        Ok((completed, committed))
     }
 
     fn inference_runtimes(&self) -> Vec<&crate::inference::Runtime> {
         self.clients.runtimes()
-    }
-
-    async fn notify_inference_attempt(&self, attempt: &str, committed: Option<&str>) {
-        for r in self.inference_runtimes() {
-            if let Err(e) = r.finish_attempt(attempt, committed).await {
-                tracing::warn!(error = %format_args!("{e:#}"),attempt,"backend lifecycle notification failed; next call rebuilds pending context");
-            }
-        }
     }
 
     async fn resolve_option(&self, session_id: &str, input: &str) -> Result<String> {
@@ -325,17 +344,73 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
         if number == 0 {
             return Ok(input.to_owned());
         }
-        let options = self.repository().last_options(session_id).await?;
+        let options = writing_storage::last_options(&self.storage, session_id).await?;
         Ok(options
             .get(number - 1)
             .map_or_else(|| input.to_owned(), |option| option.input.clone()))
     }
 
-    pub fn repository(&self) -> Repository<'_> {
-        Repository::new(&self.storage)
-    }
-
     pub fn storage(&self) -> &Storage {
         &self.storage
+    }
+}
+
+impl
+    Orchestrator<
+        crate::inference::types::ConfiguredClient<crate::inference::InferenceClient>,
+        crate::inference::types::ConfiguredClient<crate::inference::InferenceClient>,
+        crate::inference::types::ConfiguredClient<crate::inference::InferenceClient>,
+    >
+{
+    /// Consume a fully prepared startup aggregate without rechecking its static contracts.
+    pub fn from_startup(
+        storage: Storage,
+        config: crate::config::StartupConfig<crate::config::StartupReady>,
+    ) -> Result<Self> {
+        let (_, workflow, planner, writer, revision_writer, review, _, bindings) =
+            config.into_parts();
+        let clients = Clients {
+            draft: bindings.draft.build_structured(Some(&storage))?,
+            revision: bindings.revision.build_structured(Some(&storage))?,
+            audits: bindings
+                .audits
+                .into_iter()
+                .map(|(id, binding)| Ok((id, binding.build_structured(Some(&storage))?)))
+                .collect::<Result<_>>()?,
+            verification: bindings.verification.build_structured(Some(&storage))?,
+            revision_continuity: bindings
+                .revision_continuity
+                .build_structured(Some(&storage))?,
+            balance: bindings
+                .balance
+                .map(|binding| {
+                    binding.build_structured(Some(&storage)).map(|client| {
+                        std::sync::Arc::new(client) as std::sync::Arc<dyn StructuredClient>
+                    })
+                })
+                .transpose()?,
+            voice: bindings
+                .voice
+                .map(|binding| {
+                    binding.build_structured(Some(&storage)).map(|client| {
+                        std::sync::Arc::new(client) as std::sync::Arc<dyn StructuredClient>
+                    })
+                })
+                .transpose()?,
+            planning: bindings
+                .planning
+                .into_iter()
+                .map(|(task, binding)| Ok((task, binding.build_structured(Some(&storage))?)))
+                .collect::<Result<_>>()?,
+        };
+        Ok(Self::assembled(
+            storage,
+            clients,
+            workflow,
+            planner,
+            writer,
+            revision_writer,
+            review,
+        ))
     }
 }

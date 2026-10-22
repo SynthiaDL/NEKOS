@@ -237,8 +237,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     assert_eq!(state.creative.events.len(), 1);
     assert_eq!(state.creative.events[0].status, EventStatus::Active);
     assert!(state.creative.events[0].unresolved.is_empty());
-    let instructions = config.planner.unwrap().instructions;
-    let requests = next.recognition_tasks(&instructions).unwrap();
+    let requests = next.recognition_tasks().unwrap();
     let events_request = requests
         .iter()
         .find(|r| r.task == PlanningTask::Events)

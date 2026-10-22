@@ -2,11 +2,11 @@
 pub mod claim_ledger;
 pub mod designer;
 use nekos::Result;
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::output::WorldInputs;
 use nekos::components::planning::proposals::catalog;
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use nekos::components::review::inputs::proposal_feedback_input;
 use nekos::components::review::inputs::render_world_input as review_world_input;
 use nekos::components::writing::inputs::render_world_input as writer_world_input;
@@ -14,8 +14,8 @@ use nekos::config::Error as ConfigError;
 
 /// Use the production projections and rejection filtering at this frozen boundary.
 pub fn world_inputs(
-    context: &CommittedContext,
-    state: &WorldState,
+    context: &StoryContext,
+    state: &PlanningState,
     background: Option<&BackgroundUpdate>,
 ) -> Result<(String, String)> {
     let background = background.cloned().unwrap_or_else(|| BackgroundUpdate {

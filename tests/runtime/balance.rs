@@ -1,11 +1,13 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
 use crate::common::StartupFixture;
 use crate::common::{fixture_balance_runtime, fixture_runtime};
+use nekos::components::balance::persistence::balance_labels;
+use nekos::components::context::persistence::transcript;
 use nekos::components::error::Error as ComponentError;
+use nekos::components::sessions::create_session;
 use nekos::{
     inference::Result,
     inference::types::{ModelOutput, StructuredClient, StructuredRequest},
-    repository::Repository,
 };
 use std::sync::{Arc, Mutex};
 
@@ -69,12 +71,11 @@ impl StructuredClient for BalanceCorrector {
 #[tokio::test]
 async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::components::balance::config::load_balance(
+    let balance = nekos::components::balance::config::load_balance(
         std::path::Path::new("."),
         &nekos::components::balance::config::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
@@ -90,10 +91,13 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     .unwrap();
     // Relation recognition is independent of category suppression, which still revises
     // the third turn after an earlier dispatch.
-    for category in &mut balance.catalog.categories {
+    let (settings, mut catalog) = balance.into_parts();
+    for category in &mut catalog.categories {
         category.limit = 0;
     }
-    let version = balance.recognition_fingerprint.clone();
+    let balance =
+        nekos::components::balance::policy::Config::from_catalog(&settings, catalog).unwrap();
+    let version = balance.recognition_fingerprint().to_owned();
     config.review.balance.policy = Some(balance);
     let writer = FakeWriter::new(vec![
         Ok(draft(
@@ -113,16 +117,13 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
         fixture_balance_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
     for i in 0..3 {
         runtime
-            .run_turn(&session.id, "继续", Some(&format!("balance-{i}")))
+            .run_turn(&session.id, "继续", &format!("balance-{i}"))
             .await
             .unwrap();
     }
     let history = storage.history(&session.id).await.unwrap();
     let ids: Vec<String> = history.iter().map(|t| t.id.clone()).collect();
-    let cached = Repository::new(&storage)
-        .balance_labels(&version, &ids)
-        .await
-        .unwrap();
+    let cached = balance_labels(&storage, &version, &ids).await.unwrap();
     // Unrevised turns cache the recognized candidate; the revised third turn waits for backfill.
     assert_eq!(cached.len(), 2);
     assert_eq!(cached[&ids[0]][2].categories, vec!["dispatch"]);
@@ -153,10 +154,7 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     assert!(verifications[0].contains("runtime 本轮限制人物承担叙事调度"));
     assert!(verifications[0].contains("已授权的软调整（不作落实检查）"));
     assert!(verifications[0].contains("不得要求恢复原本被调整的表现"));
-    let narrative = Repository::new(&storage)
-        .transcript(&session.id)
-        .await
-        .unwrap()[2]
+    let narrative = transcript(&storage, &session.id).await.unwrap()[2]
         .narrative
         .clone();
     assert!(narrative.contains("我去开门"));
@@ -165,8 +163,7 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
 #[tokio::test]
 async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
@@ -192,11 +189,7 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
     let runtime =
         fixture_balance_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
     runtime
-        .run_turn(
-            &session.id,
-            "巧克力，你是不是又吃胖了？",
-            Some("expose-repair"),
-        )
+        .run_turn(&session.id, "巧克力，你是不是又吃胖了？", "expose-repair")
         .await
         .unwrap();
     {
@@ -218,10 +211,7 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
                 .any(|l| l.starts_with("audit:balance_gate"))
         );
     }
-    let transcript = Repository::new(&storage)
-        .transcript(&session.id)
-        .await
-        .unwrap();
+    let transcript = transcript(&storage, &session.id).await.unwrap();
     assert!(transcript[0].narrative.contains("主人别逗巧克力了"));
     assert!(!transcript[0].narrative.contains("昨天吃了两份蛋糕"));
 }
@@ -229,12 +219,11 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
 #[tokio::test]
 async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
-    let mut balance = nekos::components::balance::config::load_balance(
+    let balance = nekos::components::balance::config::load_balance(
         std::path::Path::new("."),
         &nekos::components::balance::config::BalanceSettings {
             catalog_file: "prompts/balance.json".into(),
@@ -248,8 +237,10 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
     )
     .unwrap()
     .unwrap();
-    balance.catalog.relations.truncate(1);
-    config.review.balance.policy = Some(balance);
+    let (settings, mut catalog) = balance.into_parts();
+    catalog.relations.truncate(1);
+    config.review.balance.policy =
+        Some(nekos::components::balance::policy::Config::from_catalog(&settings, catalog).unwrap());
     let writer = FakeWriter::new(vec![
         Ok(draft(1, "香草：我想喝茶。\n巧克力：好呀。")),
         Ok(draft(1, "香草：我要冰淇淋。\n巧克力：我也要。")),
@@ -261,7 +252,7 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
         fixture_balance_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
     for i in 0..3 {
         runtime
-            .run_turn(&session.id, "继续", Some(&format!("no-sign-{i}")))
+            .run_turn(&session.id, "继续", &format!("no-sign-{i}"))
             .await
             .unwrap();
     }
@@ -345,8 +336,7 @@ fn balance_diagnostic_prompts() -> StartupFixture {
 #[tokio::test]
 async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     fixture_runtime(
@@ -356,7 +346,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
         prompts(),
     )
     .unwrap()
-    .run_turn(&session.id, "hello", Some("seed"))
+    .run_turn(&session.id, "hello", "seed")
     .await
     .unwrap();
     let runtime = fixture_balance_runtime(
@@ -371,7 +361,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     .unwrap();
     assert!(
         runtime
-            .run_turn(&session.id, "continue", Some("failed-writer"))
+            .run_turn(&session.id, "continue", "failed-writer")
             .await
             .is_err()
     );
@@ -393,8 +383,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
 #[tokio::test]
 async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_balance_runtime(
@@ -406,7 +395,7 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     .unwrap();
     assert!(
         runtime
-            .run_turn(&session.id, "hello", Some("failed-audits"))
+            .run_turn(&session.id, "hello", "failed-audits")
             .await
             .is_err()
     );

@@ -1,8 +1,8 @@
 //! Replay frozen real drafts through six concurrent Claude audits; no gameplay writes.
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use nekos::components::review::client::audit_task;
 use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
@@ -23,7 +23,7 @@ struct Fixture {
     current_time: String,
     scene_context: String,
     current_input: String,
-    state: WorldState,
+    state: PlanningState,
     draft: TurnDraft,
 }
 #[tokio::main]
@@ -46,7 +46,8 @@ async fn main() -> nekos::Result<()> {
                     "corrector_latency_probe requires explicit Claude Code settings for each audited function".into(),
                 ).into());
             }
-            let client = nekos::config::prepare_client(config.clone(), runtime.llm_backends())?
+            let client = runtime
+                .prepare_selected_client(nekos::config::StartupClient::Audit(id.clone()))?
                 .build_structured(Some(&store))?;
             Ok((id.clone(), client))
         })
@@ -55,7 +56,7 @@ async fn main() -> nekos::Result<()> {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{round}.json")),
         )?)?;
-        let context = CommittedContext {
+        let context = StoryContext {
             session: fixture.session,
             transcript: fixture
                 .transcript

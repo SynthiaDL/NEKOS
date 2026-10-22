@@ -1,5 +1,5 @@
 mod common;
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::characterization::Chosen;
 use nekos::components::planning::characterization::Config;
@@ -10,7 +10,7 @@ use nekos::components::planning::drama::Selection;
 use nekos::components::planning::drama::Status;
 use nekos::components::planning::drama::realization::Realization;
 use nekos::components::planning::drama::realization::Scale;
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use nekos::contracts::persistence::Session;
 use serde_json::{Value, json};
 fn config() -> nekos::components::planning::drama::DramaConfig {
@@ -54,7 +54,7 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
     let mut drama: nekos::components::planning::drama::DramaConfig =
         cfg.drama_designer.take().unwrap().into_unchecked();
     drama.characterizations_mut().enabled = enabled;
-    let mut state = WorldState::default();
+    let mut state = PlanningState::default();
     state.background.foreground = vec!["红豆".into(), "椰子".into()];
     state.drama = Some(DramaState {
         appearances_through_turn: usize::try_from(turns).unwrap(),
@@ -63,9 +63,12 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
     let planning = cfg.planner.take().unwrap();
     WorldPlanningSession::new(
         state,
-        &planning,
-        Some((drama).check(&planning.characters).unwrap()),
-        CommittedContext {
+        &nekos::components::planning::config::CheckedPlanningConfig::new(
+            planning.clone(),
+            Some((drama).check(&planning.characters).unwrap()),
+        )
+        .unwrap(),
+        StoryContext {
             session: Session {
                 id: "test".into(),
                 player_character: "嘉祥".into(),
@@ -191,11 +194,8 @@ fn applicable_subset_zero_weights_and_disabled_feature() {
 }
 #[test]
 fn characterization_task_alone_receives_candidates_and_validates_complete_verdicts() {
-    let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let p = planner(true);
-    let tasks = p
-        .recognition_tasks(&cfg.planner.unwrap().instructions)
-        .unwrap();
+    let tasks = p.recognition_tasks().unwrap();
     for task in &tasks {
         let input: Value = serde_json::from_str(&task.request.input.text()).unwrap();
         assert_eq!(
@@ -264,9 +264,8 @@ fn characterization_task_alone_receives_candidates_and_validates_complete_verdic
             );
         }
     }
-    let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let task = planner(false)
-        .recognition_tasks(&cfg.planner.unwrap().instructions)
+        .recognition_tasks()
         .unwrap()
         .into_iter()
         .find(|task| task.task == nekos::components::planning::PlanningTask::Persona)
@@ -489,16 +488,17 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
     let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     p = WorldPlanningSession::new(
         world,
-        cfg.planner.as_ref().unwrap(),
-        cfg.drama_designer.clone(),
+        &nekos::components::planning::config::CheckedPlanningConfig::new(
+            cfg.planner.as_ref().unwrap().clone(),
+            cfg.drama_designer.clone(),
+        )
+        .unwrap(),
         p.context().clone(),
         String::new(),
         "seed".into(),
     )
     .unwrap();
-    let requests = p
-        .recognition_tasks(&cfg.planner.unwrap().instructions)
-        .unwrap();
+    let requests = p.recognition_tasks().unwrap();
     for request in requests {
         let input: Value = serde_json::from_str(&request.request.input.text()).unwrap();
         assert_eq!(
@@ -529,11 +529,10 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
 #[test]
 fn characterization_toggle_preserves_other_recognition_inputs_at_first_and_later_turns() {
     use nekos::components::planning::PlanningTask;
-    let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     for turns in [0, 4] {
         let inputs = |enabled| {
             planner_with_turns(enabled, turns)
-                .recognition_tasks(&cfg.planner.as_ref().unwrap().instructions)
+                .recognition_tasks()
                 .unwrap()
                 .into_iter()
                 .filter(|task| task.task != PlanningTask::Characterizations)

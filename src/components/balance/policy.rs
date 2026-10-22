@@ -27,16 +27,31 @@ pub struct Settings {
     pub horizon_turns: usize,
 }
 
+/// Balance policy validated and fingerprinted at construction.
+///
+/// ```compile_fail
+/// use nekos::components::balance::policy::Config;
+/// fn change_policy(config: &mut Config) {
+///     config.speaker_speech_window = 0;
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use nekos::components::balance::policy::Config;
+/// fn change_catalog(config: &mut Config) {
+///     config.catalog().relations.clear();
+/// }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Config {
-    pub speaker_speech_window: usize,
-    pub minimum_speech_samples: usize,
-    pub total_speech_window: usize,
-    pub rejection_step: f64,
-    pub horizon_turns: usize,
-    pub catalog: Catalog,
+    speaker_speech_window: usize,
+    minimum_speech_samples: usize,
+    total_speech_window: usize,
+    rejection_step: f64,
+    horizon_turns: usize,
+    catalog: Catalog,
     /// Identity of the recognition definitions; cached labels with a different fingerprint are ignored.
-    pub recognition_fingerprint: String,
+    recognition_fingerprint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,17 +98,51 @@ pub struct Relation {
 }
 
 impl Config {
+    pub fn speaker_speech_window(&self) -> usize {
+        self.speaker_speech_window
+    }
+    pub fn minimum_speech_samples(&self) -> usize {
+        self.minimum_speech_samples
+    }
+    pub fn total_speech_window(&self) -> usize {
+        self.total_speech_window
+    }
+    pub fn rejection_step(&self) -> f64 {
+        self.rejection_step
+    }
+    pub fn horizon_turns(&self) -> usize {
+        self.horizon_turns
+    }
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+    pub fn recognition_fingerprint(&self) -> &str {
+        &self.recognition_fingerprint
+    }
+    /// Return editable inputs; rebuilding validates them and derives a fresh cache identity.
+    pub fn into_parts(self) -> (Settings, Catalog) {
+        (
+            Settings {
+                speaker_speech_window: self.speaker_speech_window,
+                minimum_speech_samples: self.minimum_speech_samples,
+                total_speech_window: self.total_speech_window,
+                rejection_step: self.rejection_step,
+                horizon_turns: self.horizon_turns,
+            },
+            self.catalog,
+        )
+    }
     pub fn from_catalog(settings: &Settings, catalog: Catalog) -> Result<Self> {
         let raw = settings;
         let recognition_fingerprint = {
             let definitions = serde_json::json!({
                 "speakers": catalog.speakers, "aliases": catalog.aliases,
                 "recognition": catalog.recognition,
-                "categories": catalog.categories.iter().map(|c| (&c.id, &c.definition)).collect::<Vec<_>>(),
-                "relations": catalog.relations.iter().map(|r| (&r.id, &r.actor, &r.definition)).collect::<Vec<_>>(),
+                "categories": catalog.categories.iter().map(|c| (&c.id, &c.definition, &c.speakers)).collect::<Vec<_>>(),
+                "relations": catalog.relations.iter().map(|r| (&r.id, &r.actor, &r.target, &r.definition)).collect::<Vec<_>>(),
             });
             let digest = Sha256::digest(definitions.to_string());
-            format!("balance-v1:{}", hex(&digest[..8]))
+            format!("balance-v2:{}", hex(&digest[..8]))
         };
         let config = Self {
             speaker_speech_window: raw.speaker_speech_window,
@@ -108,7 +157,7 @@ impl Config {
         Ok(config)
     }
 
-    pub fn validate(&self) -> Result<()> {
+    fn validate(&self) -> Result<()> {
         let bad = |detail: &str| Err(Error::InvalidConfiguration(format!("balance: {detail}")));
         if self.speaker_speech_window == 0
             || self.speaker_speech_window > 100
@@ -396,6 +445,7 @@ fn count_f64(count: usize) -> f64 {
 }
 
 fn roll(boundary: &str, actor: &str, id: &str) -> f64 {
+    // This sampling domain is independent of recognition-cache schema versions.
     let seed: [u8; 32] = Sha256::digest(format!("balance-v1:{boundary}:{actor}:{id}")).into();
     StdRng::from_seed(seed).random::<f64>()
 }
@@ -553,14 +603,83 @@ mod tests {
     }
 
     #[test]
+    fn suppression_draws_preserve_established_sampling_sequence() {
+        // Golden bits measured from the baseline implementation before the cache-v2 change.
+        for (boundary, actor, id, expected_bits) in [
+            ("b", "红豆", "dispatch", 0x3fec_e8ef_50f4_07b7),
+            ("b", "香草", "vanilla_chocola_expose", 0x3fdd_5d59_5965_47a0),
+            ("session:turn:42", "枫", "appraisal", 0x3fde_e0d2_797e_89be),
+        ] {
+            assert_eq!(roll(boundary, actor, id).to_bits(), expected_bits);
+        }
+    }
+
+    #[test]
     fn production_catalog_loads_and_versions_definitions() {
         let c = config();
-        assert!(c.recognition_fingerprint.starts_with("balance-v1:"));
+        assert!(c.recognition_fingerprint.starts_with("balance-v2:"));
         assert!(
             c.catalog
                 .recognition_question()
                 .contains("vanilla_chocola_fond（香草 → 巧克力）")
         );
+    }
+
+    #[test]
+    fn rebuilding_unchanged_policy_preserves_identity_and_invalid_settings_fail() {
+        let original = config();
+        let fingerprint = original.recognition_fingerprint().to_owned();
+        let (mut settings, catalog) = original.into_parts();
+        let rebuilt = Config::from_catalog(&settings, catalog.clone()).unwrap();
+        assert_eq!(rebuilt.recognition_fingerprint(), fingerprint);
+        settings.speaker_speech_window = 0;
+        assert!(Config::from_catalog(&settings, catalog).is_err());
+    }
+
+    #[test]
+    fn relation_target_changes_recognition_cache_identity() {
+        let original = config();
+        let fingerprint = original.recognition_fingerprint().to_owned();
+        let (settings, mut catalog) = original.into_parts();
+        let relation = &mut catalog.relations[0];
+        relation.target = catalog
+            .speakers
+            .iter()
+            .find(|speaker| **speaker != relation.actor && **speaker != relation.target)
+            .unwrap()
+            .clone();
+        let rebuilt = Config::from_catalog(&settings, catalog).unwrap();
+        assert_ne!(rebuilt.recognition_fingerprint(), fingerprint);
+    }
+
+    #[test]
+    fn category_speaker_scope_changes_recognition_cache_identity() {
+        let original = config();
+        let fingerprint = original.recognition_fingerprint().to_owned();
+        let (settings, mut catalog) = original.into_parts();
+        let category = &mut catalog.categories[0];
+        if category.speakers.is_empty() {
+            category.speakers.push(catalog.speakers[0].clone());
+        } else {
+            category.speakers.clear();
+        }
+        let rebuilt = Config::from_catalog(&settings, catalog).unwrap();
+        assert_ne!(rebuilt.recognition_fingerprint(), fingerprint);
+    }
+
+    #[test]
+    fn suppression_policy_changes_preserve_recognition_cache_identity() {
+        let original = config();
+        let fingerprint = original.recognition_fingerprint().to_owned();
+        let (mut settings, mut catalog) = original.into_parts();
+        settings.rejection_step = 0.5;
+        let category = &mut catalog.categories[0];
+        category.limit += 1;
+        category.total_limit = Some(3);
+        category.always_requires_revision = !category.always_requires_revision;
+        category.repair.push_str(" changed repair");
+        let rebuilt = Config::from_catalog(&settings, catalog).unwrap();
+        assert_eq!(rebuilt.recognition_fingerprint(), fingerprint);
     }
 
     #[test]

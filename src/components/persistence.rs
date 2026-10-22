@@ -1,4 +1,4 @@
-//! Typed failures owned by this boundary.
+//! Shared failures for component-owned persistence operations.
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -6,11 +6,11 @@ pub enum Error {
     InvalidStoredDocument(String),
     #[error("stored component validation failed: {0}")]
     Component(#[from] crate::components::error::Error),
-    #[error("repository storage operation failed: {0}")]
+    #[error("persistence storage operation failed: {0}")]
     Storage(#[from] crate::storage::Error),
     #[error("stored document codec failed: {0}")]
     Document(#[from] crate::contracts::persistence::DocumentError),
-    #[error("repository JSON codec failed: {0}")]
+    #[error("persistence JSON codec failed: {0}")]
     Json(#[from] serde_json::Error),
 }
 

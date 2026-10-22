@@ -2,6 +2,8 @@ use super::support::{
     FakeCorrector, FakeWriter, database, draft, expression_config, output, prompts,
 };
 use crate::common::fixture_runtime;
+use nekos::components::sessions::create_session;
+use nekos::components::writing::persistence::writer_response;
 use nekos::inference::types::{CacheFuture, StructuredClient, StructuredRequest};
 use nekos::{
     components::review::{
@@ -9,7 +11,6 @@ use nekos::{
         types::{AuditResult, VerificationResult},
     },
     inference::LogicalContext,
-    repository::Repository,
 };
 use std::{
     collections::VecDeque,
@@ -21,8 +22,7 @@ use tokio::sync::Barrier;
 #[tokio::test]
 async fn revision_is_written_once_and_verified_before_commit() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::new(vec![
@@ -63,7 +63,10 @@ async fn revision_is_written_once_and_verified_before_commit() {
     let mut config = prompts();
     config.writer.expression_styles = Some(expression_config());
     let runtime = fixture_runtime(storage.clone(), writer, corrector, config).unwrap();
-    let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
+    let turn = runtime
+        .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
+        .await
+        .unwrap();
     assert_eq!(turn.narrative, "香草：修订稿。");
     assert_eq!(turn.end_time, "2026-09-03T12:07:00+09:00");
     {
@@ -88,8 +91,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
             "signature:香草：初稿。"
         );
     }
-    let stored = Repository::new(&storage)
-        .writer_response(&turn.turn_id, "fake-writer")
+    let stored = writer_response(&storage, &turn.turn_id, "fake-writer")
         .await
         .unwrap()
         .unwrap();
@@ -110,8 +112,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
 #[tokio::test]
 async fn failed_verification_gets_another_targeted_revision() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::new(vec![
@@ -166,7 +167,10 @@ async fn failed_verification_gets_another_targeted_revision() {
     };
     let runtime = fixture_runtime(storage.clone(), writer, corrector, prompts()).unwrap();
 
-    let turn = runtime.run_turn(&session.id, "hello", None).await.unwrap();
+    let turn = runtime
+        .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
+        .await
+        .unwrap();
 
     assert_eq!(turn.narrative, "香草：最终修订稿。");
     assert_eq!(turn.end_time, "2026-09-03T12:09:00+09:00");
@@ -295,8 +299,7 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
         (true, true, true),
     ] {
         let (_directory, storage) = database().await;
-        let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let runtime = fixture_runtime(
@@ -313,7 +316,7 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
         .unwrap();
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            runtime.run_turn(&session.id, "继续", Some("parallel-revision")),
+            runtime.run_turn(&session.id, "继续", "parallel-revision"),
         )
         .await
         .expect("both checks must start without waiting for their sibling");
@@ -408,8 +411,7 @@ impl StructuredClient for TypedAuditCorrector {
 #[tokio::test]
 async fn changed_audit_ids_and_order_keep_explicit_semantics_through_revision() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
@@ -421,7 +423,7 @@ async fn changed_audit_ids_and_order_keep_explicit_semantics_through_revision() 
     let writer = FakeWriter::successful(2);
     let runtime = fixture_runtime(storage.clone(), writer, corrector, config).unwrap();
     let turn = runtime
-        .run_turn(&session.id, "继续", Some("typed-review"))
+        .run_turn(&session.id, "继续", "typed-review")
         .await
         .unwrap();
     assert_eq!(turn.end_time, "2026-09-03T12:07:00+09:00");
@@ -478,8 +480,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
         ("same-model", "same-model", false),
     ] {
         let (_dir, storage) = database().await;
-        let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let draft_writer = FunctionWriter {
@@ -531,15 +532,17 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
         let runtime = nekos::orchestrator::Orchestrator::new(
             storage.clone(),
             clients,
-            p.workflow,
-            p.planner,
-            p.drama_designer,
-            p.writer,
-            p.revision_writer,
-            p.review,
+            p.workflow.check().unwrap(),
+            crate::common::checked_planning(p.planner, p.drama_designer).unwrap(),
+            p.writer.check().unwrap(),
+            p.revision_writer.check().unwrap(),
+            p.review.check().unwrap(),
         )
         .unwrap();
-        let turn = runtime.run_turn(&session.id, "继续", None).await.unwrap();
+        let turn = runtime
+            .run_turn(&session.id, "继续", &uuid::Uuid::now_v7().to_string())
+            .await
+            .unwrap();
         assert_eq!(
             *revision_instructions.lock().unwrap(),
             vec!["revision instructions only"]
@@ -550,15 +553,14 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
                 .flat_map(|m| &m.parts)
                 .all(|p| p.get("thoughtSignature").is_none())
         );
-        let repo = Repository::new(&storage);
         assert!(
-            repo.writer_response(&turn.turn_id, revision_model)
+            writer_response(&storage, &turn.turn_id, revision_model)
                 .await
                 .unwrap()
                 .is_some()
         );
         assert!(
-            repo.writer_response(&turn.turn_id, "unused-model")
+            writer_response(&storage, &turn.turn_id, "unused-model")
                 .await
                 .unwrap()
                 .is_none()

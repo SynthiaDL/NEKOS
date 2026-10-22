@@ -1,5 +1,5 @@
 //! Initial draft and revision prompt sources and writing policies.
-use super::WritingConfig;
+use super::{CheckedWritingConfig, WritingConfig};
 use crate::{
     components::prompt::instructions,
     config::{
@@ -76,15 +76,13 @@ impl WritingConfigFile {
         let source = read(Path::new("."), path).map_err(|error| error.at_file(path))?;
         Self::parse(&source).map_err(|error| error.at_file(path))
     }
-    pub fn writer(&self, base: &Path) -> Result<WritingConfig> {
+    pub fn writer(&self, base: &Path) -> Result<CheckedWritingConfig> {
         let config = writer(base, &self.writer)?;
-        config.validate()?;
-        Ok(config)
+        config.check()
     }
-    pub fn revision(&self, base: &Path) -> Result<WritingConfig> {
+    pub fn revision(&self, base: &Path) -> Result<CheckedWritingConfig> {
         let config = revision(base, &self.revision)?;
-        config.validate()?;
-        Ok(config)
+        config.check()
     }
 }
 

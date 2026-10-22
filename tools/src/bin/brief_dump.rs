@@ -1,5 +1,5 @@
 //! Print Writer directions from JSONL {key, turn, world} snapshots; invalid snapshots fail explicitly.
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use serde::Deserialize;
 use std::io::BufRead;
 
@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (index, line) in std::io::stdin().lock().lines().enumerate() {
         let row: Row =
             serde_json::from_str(&line?).map_err(|e| format!("input line {}: {e}", index + 1))?;
-        let world = WorldState::decode(&row.world.to_string())
+        let world = PlanningState::decode(&row.world.to_string())
             .map_err(|e| format!("input line {}: {e}", index + 1))?;
         let directions = match world.drama {
             Some(drama) => {

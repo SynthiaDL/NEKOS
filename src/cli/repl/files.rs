@@ -1,8 +1,9 @@
-//! Local scene discovery and export file effects.
+//! Local scene discovery, Markdown export formatting and file effects.
 use anyhow::Context as _;
 use nekos::Result;
+use nekos::components::context::TranscriptTurn;
+use nekos::components::context::persistence as context_storage;
 use nekos::components::scenes::SceneFile;
-use nekos::repository::Repository;
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -13,8 +14,8 @@ pub(super) async fn export_session(
     session_id: &str,
     path: &Path,
 ) -> Result<usize> {
-    let transcript = Repository::new(storage).transcript(session_id).await?;
-    let markdown = super::output::export_markdown(session_id, &transcript)?;
+    let transcript = context_storage::transcript(storage, session_id).await?;
+    let markdown = export_markdown(session_id, &transcript)?;
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut file = std::fs::OpenOptions::new()
@@ -28,6 +29,24 @@ pub(super) async fn export_session(
     })
     .await??;
     Ok(transcript.len())
+}
+
+fn export_markdown(session_id: &str, transcript: &[TranscriptTurn]) -> Result<Vec<u8>> {
+    let mut markdown = Vec::new();
+    writeln!(markdown, "# NEKOS session {session_id}\n")?;
+    writeln!(markdown, "Turns: {}\n", transcript.len())?;
+    for entry in transcript {
+        writeln!(markdown, "## Turn {}\n", entry.turn.turn_sequence)?;
+        writeln!(markdown, "Time: {}\n", entry.turn.end_time)?;
+        writeln!(markdown, "### Player input\n")?;
+        if entry.turn.user_input.is_empty() {
+            writeln!(markdown, "(continue)\n")?;
+        } else {
+            writeln!(markdown, "{}\n", entry.turn.user_input)?;
+        }
+        writeln!(markdown, "### Narrative\n\n{}\n", entry.narrative)?;
+    }
+    Ok(markdown)
 }
 
 pub(super) struct SceneWarning {

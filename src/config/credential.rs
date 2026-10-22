@@ -26,6 +26,11 @@ impl ApiCredential {
         }
     }
 
+    // Used only after binding validation against the same immutable backend settings.
+    pub(super) fn validated_value(&self) -> &str {
+        self.value.as_deref().expect("validated backend credential")
+    }
+
     pub fn value(&self) -> Result<&str> {
         self.value.as_deref().map_err(|missing| {
             Error::MissingCredential(missing.clone()).at_field(format!(

@@ -1,28 +1,18 @@
 use super::support::{FakeCorrector, FakeWriter, bakery_scene, database, prompts};
 use crate::common::fixture_runtime;
-use nekos::repository::Repository;
+use nekos::components::context::persistence::load_context;
+use nekos::components::scenes::persistence::import_scene;
+use nekos::components::sessions::{create_session, create_session_from_scene};
 
 #[tokio::test]
 async fn scene_supplies_context_and_time_without_synthetic_turn() {
     let (_directory, storage) = database().await;
-    Repository::new(&storage)
-        .import_scene(bakery_scene())
+    import_scene(&storage, bakery_scene()).await.unwrap();
+    assert!(import_scene(&storage, bakery_scene()).await.is_err());
+    let session = create_session_from_scene(&storage, "bakery-noon", "嘉祥")
         .await
         .unwrap();
-    assert!(
-        Repository::new(&storage)
-            .import_scene(bakery_scene())
-            .await
-            .is_err()
-    );
-    let session = Repository::new(&storage)
-        .create_session_from_scene("bakery-noon", "嘉祥")
-        .await
-        .unwrap();
-    let context = Repository::new(&storage)
-        .load_context(&session.id)
-        .await
-        .unwrap();
+    let context = load_context(&storage, &session.id).await.unwrap();
     assert_eq!(context.current_time, "2026-09-03T12:00:00+09:00");
     assert!(context.scene_context.contains("嘉祥回到店里"));
     assert!(context.transcript.is_empty());
@@ -31,8 +21,7 @@ async fn scene_supplies_context_and_time_without_synthetic_turn() {
 #[tokio::test]
 async fn empty_input_runs_the_normal_writer_corrector_pipeline() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(1);
@@ -45,7 +34,7 @@ async fn empty_input_runs_the_normal_writer_corrector_pipeline() {
     )
     .unwrap();
     runtime
-        .run_turn(&session.id, "", Some("continue-turn"))
+        .run_turn(&session.id, "", "continue-turn")
         .await
         .unwrap();
     assert_eq!(
@@ -59,13 +48,11 @@ async fn empty_input_runs_the_normal_writer_corrector_pipeline() {
 async fn session_requires_and_persists_player_character() {
     let (_directory, storage) = database().await;
     assert!(
-        Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "")
+        create_session(&storage, "2026-09-03T12:00:00+09:00", "")
             .await
             .is_err()
     );
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     assert_eq!(

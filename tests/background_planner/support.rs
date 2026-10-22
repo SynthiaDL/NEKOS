@@ -1,6 +1,6 @@
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::planning::WorldPlanningSession;
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use nekos::contracts::persistence::Session;
 
 pub(super) fn planner() -> WorldPlanningSession {
@@ -20,7 +20,7 @@ pub(super) fn planner_with_history(
         *d.enabled_mut() = enabled;
         d.characterizations_mut().enabled = false;
     });
-    let context = CommittedContext {
+    let context = StoryContext {
         session: Session {
             id: "session".into(),
             player_character: "嘉祥".into(),
@@ -34,9 +34,12 @@ pub(super) fn planner_with_history(
         transcript,
     };
     WorldPlanningSession::new(
-        WorldState::default(),
-        p.planner.as_ref().unwrap(),
-        enabled.then(|| p.drama_designer.unwrap()),
+        PlanningState::default(),
+        &nekos::components::planning::config::CheckedPlanningConfig::new(
+            p.planner.as_ref().unwrap().clone(),
+            enabled.then(|| p.drama_designer.unwrap()),
+        )
+        .unwrap(),
         context,
         String::new(),
         "seed".into(),
@@ -46,7 +49,7 @@ pub(super) fn planner_with_history(
 
 pub(super) fn edit_initial_state(
     planner: &mut WorldPlanningSession,
-    edit: impl FnOnce(&mut WorldState),
+    edit: impl FnOnce(&mut PlanningState),
 ) {
     let mut state = planner.state().clone();
     edit(&mut state);
@@ -57,8 +60,11 @@ pub(super) fn edit_initial_state(
     });
     *planner = WorldPlanningSession::new(
         state,
-        prompts.planner.as_ref().unwrap(),
-        prompts.drama_designer.filter(|d| *d.enabled()),
+        &nekos::components::planning::config::CheckedPlanningConfig::new(
+            prompts.planner.as_ref().unwrap().clone(),
+            prompts.drama_designer.filter(|d| *d.enabled()),
+        )
+        .unwrap(),
         planner.context().clone(),
         String::new(),
         "seed".into(),

@@ -11,7 +11,7 @@ use nekos::{
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 #[derive(Default)]
 struct Calls {
@@ -21,6 +21,8 @@ struct Calls {
     max_active: AtomicUsize,
     entered: tokio::sync::Notify,
     closed_event: tokio::sync::Notify,
+    block_next_close: AtomicBool,
+    close_started: tokio::sync::Notify,
 }
 struct Fake {
     kind: &'static str,
@@ -97,6 +99,10 @@ impl Backend for Fake {
     }
     fn close<'a>(&'a self, h: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async move {
+            if self.calls.block_next_close.swap(false, Ordering::SeqCst) {
+                self.calls.close_started.notify_one();
+                std::future::pending::<()>().await;
+            }
             self.calls.closed.lock().unwrap().push(h.into());
             self.calls.closed_event.notify_one();
             Ok(())
@@ -603,7 +609,10 @@ async fn attempt_cancellation_discards_completed_sibling_lanes() {
     rt.execute(request(), &context("one", "events", "a"))
         .await
         .unwrap();
-    drop(nekos::inference::AttemptGuard::new(vec![rt], "a".into()));
+    drop(nekos::inference::SessionReuseCleanupGuard::new(
+        vec![rt],
+        "a".into(),
+    ));
     tokio::time::timeout(std::time::Duration::from_secs(1), async {
         loop {
             if s.backend_conversations_for_session("one")
@@ -718,4 +727,85 @@ fn model_content_text_keeps_owned_string_allocation() {
     let pointer = text.as_ptr();
     let content = ModelContent::user_text(text);
     assert_eq!(content.parts[0]["text"].as_str().unwrap().as_ptr(), pointer);
+}
+
+#[tokio::test]
+async fn attempt_finish_commits_or_discards_sessions_before_returning() {
+    for committed in [Some("turn-one"), None] {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::open(dir.path().join("db")).await.unwrap();
+        let (runtime, calls) = runtime("codex-app-server", Some(storage.clone()));
+        runtime
+            .execute(request(), &context("one", "persona", "a"))
+            .await
+            .unwrap();
+        nekos::inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into())
+            .finish(committed)
+            .await;
+        let records = storage
+            .backend_conversations_for_session("one")
+            .await
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        let record = &records[0];
+        if let Some(turn) = committed {
+            assert_eq!(record.state, nekos::inference::ConversationState::Clean);
+            assert_eq!(record.authority.parent_turn_id.as_deref(), Some(turn));
+            assert_eq!(record.authority.attempt_id, None);
+            assert!(calls.closed.lock().unwrap().is_empty());
+        } else {
+            assert_eq!(record.state, nekos::inference::ConversationState::Stale);
+            assert_eq!(calls.closed.lock().unwrap().len(), 1);
+            // A disarmed guard must not schedule a second close after returning.
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(50), async {
+                    loop {
+                        if calls.closed.lock().unwrap().len() > 1 {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .is_err()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancelling_attempt_finish_keeps_cleanup_armed() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path().join("db")).await.unwrap();
+    let (runtime, calls) = runtime("codex-app-server", Some(storage.clone()));
+    runtime
+        .execute(request(), &context("one", "persona", "a"))
+        .await
+        .unwrap();
+    calls.block_next_close.store(true, Ordering::SeqCst);
+    let guard = nekos::inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into());
+    let task = tokio::spawn(guard.finish(None));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        calls.close_started.notified(),
+    )
+    .await
+    .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        loop {
+            let records = storage
+                .backend_conversations_for_session("one")
+                .await
+                .unwrap();
+            if records[0].state == nekos::inference::ConversationState::Stale {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(calls.closed.lock().unwrap().len(), 1);
 }

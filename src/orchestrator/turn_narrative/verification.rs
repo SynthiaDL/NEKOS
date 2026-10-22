@@ -1,6 +1,7 @@
 //! Schedule two independent checks over the same revision.
 use super::{
-    Assessment, AttemptTrace, Result, ReviewFeedback, ReviewPipeline, ReviewTurn, RevisionState,
+    Assessment, AttemptTrace, NarrativeTurn, Result, ReviewFeedback, RevisionState,
+    TurnNarrativePipeline,
 };
 use crate::inference::types::StructuredClient;
 pub(super) struct RevisionCheck<'a> {
@@ -9,10 +10,10 @@ pub(super) struct RevisionCheck<'a> {
     pub(super) state: &'a RevisionState,
     pub(super) round: usize,
 }
-impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
+impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
     pub(super) async fn verify_revision(
         &self,
-        scope: &ReviewTurn<'_>,
+        scope: &NarrativeTurn<'_>,
         feedback: &ReviewFeedback,
         check: RevisionCheck<'_>,
         trace: &mut AttemptTrace<'_>,
@@ -25,7 +26,7 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
     )> {
         let component = self.verification();
         let auditing = Self::auditing(
-            &self.clients.revision_continuity,
+            self.revision_continuity_client,
             &self.review.revision_continuity,
         );
         let turn = scope.turn();
@@ -42,8 +43,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             trace
                 .record_model_stage(
                     &stage,
-                    self.clients.verification.backend_name(),
-                    self.clients.verification.model_name(),
+                    self.verification_client.backend_name(),
+                    self.verification_client.model_name(),
                     output,
                 )
                 .await?;
@@ -52,8 +53,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             trace
                 .record_model_stage(
                     &format!("revision_continuity_{}", check.round),
-                    self.clients.revision_continuity.backend_name(),
-                    self.clients.revision_continuity.model_name(),
+                    self.revision_continuity_client.backend_name(),
+                    self.revision_continuity_client.model_name(),
                     output,
                 )
                 .await?;

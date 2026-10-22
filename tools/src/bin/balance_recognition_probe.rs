@@ -1,4 +1,4 @@
-//! Compare balance catalogs against a frozen `CommittedContext` JSON file. The gameplay database is never opened.
+//! Compare balance catalogs against a frozen `StoryContext` JSON file. The gameplay database is never opened.
 use clap::Parser;
 use nekos::config::Error as ConfigError;
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ use nekos::components::balance::client::recognize_balance;
 use nekos::components::balance::config::BalanceSettings;
 use nekos::components::balance::policy::Config;
 use nekos::components::balance::policy::Request;
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::context::context_cache_prefix;
 use nekos::components::prompt::render_player_character;
 use nekos::inference::Authority;
@@ -50,22 +50,23 @@ async fn main() -> nekos::Result<()> {
         &BalanceSettings {
             catalog_file: catalog.clone(),
             enabled: true,
-            window: production.speaker_speech_window,
-            min_window: production.minimum_speech_samples,
-            total_window: production.total_speech_window,
-            rejection_step: production.rejection_step,
-            horizon_turns: production.horizon_turns,
+            window: production.speaker_speech_window(),
+            min_window: production.minimum_speech_samples(),
+            total_window: production.total_speech_window(),
+            rejection_step: production.rejection_step(),
+            horizon_turns: production.horizon_turns(),
         },
     )?
     .unwrap();
-    let context: CommittedContext = serde_json::from_str(&std::fs::read_to_string(args.context)?)?;
+    let context: StoryContext = serde_json::from_str(&std::fs::read_to_string(args.context)?)?;
     let player = context.session.player_character.clone();
     let Corpus { request, sources } = speech_corpus(&context, &config, limit);
     let store = nekos::storage::Storage::open(out.with_extension("sqlite3")).await?;
-    let client = nekos::config::prepare_client(runtime.balance().clone(), runtime.llm_backends())?
+    let client = runtime
+        .prepare_selected_client(nekos::config::StartupClient::Balance)?
         .build_structured(Some(&store))?;
     let instructions = render_player_character(&prompts.balance.instructions, &player);
-    let question = config.catalog.recognition_question();
+    let question = config.catalog().recognition_question();
     let prefix = context_cache_prefix(&context);
     let batches: Vec<Request> = request
         .items
@@ -110,7 +111,7 @@ async fn main() -> nekos::Result<()> {
     let mut labels = vec![None; request.items.len()];
     while let Some((index, output)) = pending.next().await {
         let recognition = output?.value;
-        let (turns, _) = batches[index].labels(&recognition, &config.catalog)?;
+        let (turns, _) = batches[index].labels(&recognition, config.catalog())?;
         for (offset, (turn, speech)) in batches[index].items.iter().enumerate() {
             let label = turns[turn.as_ref().unwrap()]
                 .iter()
@@ -142,13 +143,13 @@ struct Corpus {
     request: Request,
     sources: Vec<SpeechSource>,
 }
-fn speech_corpus(context: &CommittedContext, config: &Config, limit: Option<usize>) -> Corpus {
+fn speech_corpus(context: &StoryContext, config: &Config, limit: Option<usize>) -> Corpus {
     let player = &context.session.player_character;
     let start = limit.map_or(0, |n| context.transcript.len().saturating_sub(n));
     let mut request = Request::default();
     let mut sources = Vec::new();
     for turn in &context.transcript[start..] {
-        for speech in config.catalog.speeches(&turn.narrative, player) {
+        for speech in config.catalog().speeches(&turn.narrative, player) {
             sources.push(SpeechSource {
                 turn: turn.turn.turn_sequence,
                 speaker: speech.speaker.clone(),

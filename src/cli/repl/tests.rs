@@ -2,9 +2,10 @@ use super::{
     command::Command,
     files::{export_session, scan_scenes},
 };
+use nekos::components::context::persistence as context_storage;
 use nekos::components::scenes::SceneFile;
+use nekos::components::sessions;
 use nekos::contracts::Usage;
-use nekos::repository::Repository;
 use std::{collections::HashSet, path::Path};
 
 #[test]
@@ -20,7 +21,7 @@ fn command_parser_distinguishes_commands_and_turns() {
         (":player", Command::PlayerShow),
         (":fork turn-1", Command::Fork("turn-1".into())),
         (":debug state", Command::DebugState),
-        (":debug world", Command::DebugWorld),
+        (":debug planning", Command::DebugPlanning),
         (":debug context", Command::DebugContext),
         (":debug history", Command::DebugHistory),
         (":debug attempts", Command::DebugAttempts),
@@ -111,7 +112,7 @@ fn invalid_commands_return_diagnostics_without_exiting() {
         let error = Command::parse(input).unwrap_err();
         assert!(error.use_stderr(), "{input}: {error}");
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        super::output::render_parse_feedback(&error, &mut out, &mut err).unwrap();
+        super::terminal::render_parse_feedback(&error, &mut out, &mut err).unwrap();
         assert!(out.is_empty());
         assert!(!err.is_empty(), "{input}");
         assert_eq!(String::from_utf8(err).unwrap(), error.to_string());
@@ -133,7 +134,7 @@ fn help_is_generated_from_commands_and_written_to_stdout() {
         let help = Command::parse(input).unwrap_err();
         assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        super::output::render_parse_feedback(&help, &mut out, &mut err).unwrap();
+        super::terminal::render_parse_feedback(&help, &mut out, &mut err).unwrap();
         assert!(err.is_empty());
         assert!(String::from_utf8(out).unwrap().contains(expected));
     }
@@ -148,12 +149,10 @@ async fn export_includes_branch_ancestors_and_preserves_existing_files() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("game.sqlite3");
     let storage = Storage::open(&database).await.unwrap();
-    let parent = Repository::new(&storage)
-        .create_session("2026-10-01T09:00:00Z", "嘉祥")
+    let parent = sessions::create_session(&storage, "2026-10-01T09:00:00Z", "嘉祥")
         .await
         .unwrap();
-    let branch = Repository::new(&storage)
-        .create_session("2026-10-01T09:00:00Z", "嘉祥")
+    let branch = sessions::create_session(&storage, "2026-10-01T09:00:00Z", "嘉祥")
         .await
         .unwrap();
     let db = Connection::open(&database).unwrap();
@@ -221,8 +220,7 @@ async fn export_includes_branch_ancestors_and_preserves_existing_files() {
     assert!(export_session(&storage, &branch.id, &output).await.is_err());
     assert_eq!(std::fs::read_to_string(&output).unwrap(), text);
 
-    let empty = Repository::new(&storage)
-        .create_session("2026-10-01T09:00:00Z", "嘉祥")
+    let empty = sessions::create_session(&storage, "2026-10-01T09:00:00Z", "嘉祥")
         .await
         .unwrap();
     let empty_output = directory.path().join("empty.md");
@@ -327,7 +325,7 @@ async fn offline_runtime(
     let storage = nekos::storage::Storage::open(path).await.unwrap();
     let prompts =
         nekos::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
-    let mut review = prompts.review().clone();
+    let mut review = prompts.review().clone().into_unchecked();
     review.balance.policy = None;
     review.voice.monitoring = None;
     let clients = nekos::orchestrator::Clients {
@@ -349,10 +347,9 @@ async fn offline_runtime(
         clients,
         prompts.workflow().clone(),
         None,
-        None,
         prompts.writer().clone(),
         prompts.revision_writer().clone(),
-        review,
+        review.check().unwrap(),
     )
     .unwrap()
 }
@@ -401,14 +398,14 @@ async fn executor_changes_selection_only_after_success_and_returns_data() {
 
 #[tokio::test]
 async fn executor_keeps_generation_failure_separate_from_command_failure() {
-    use super::{execute::Executor, output, result::Failure};
+    use super::{execute::Executor, result::Failure, terminal};
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
     let mut executor = Executor::new(&runtime, "嘉祥").await.unwrap();
     let missing = executor.execute(Command::Turn(String::new())).await;
     assert!(matches!(&missing.failure, Some(Failure::Command(_))));
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    output::render(&missing, &mut out, &mut err).unwrap();
+    terminal::render(&missing, &mut out, &mut err).unwrap();
     assert!(out.is_empty());
     assert!(
         String::from_utf8(err)
@@ -420,7 +417,7 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     let failed = executor.execute(Command::Turn(String::new())).await;
     assert!(matches!(&failed.failure, Some(Failure::Turn(_))));
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    output::render(&failed, &mut out, &mut err).unwrap();
+    terminal::render(&failed, &mut out, &mut err).unwrap();
     let error = String::from_utf8(err).unwrap();
     assert!(
         error.contains("turn failed (nothing committed):")
@@ -431,9 +428,7 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     assert!(out.is_empty());
     assert_eq!(executor.current_session_id(), Some(selected.as_str()));
     assert!(
-        runtime
-            .repository()
-            .transcript(&selected)
+        context_storage::transcript(runtime.storage(), &selected)
             .await
             .unwrap()
             .is_empty()
@@ -445,8 +440,8 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
 #[test]
 fn presentation_preserves_completed_effects_before_a_later_failure() {
     use super::{
-        output,
         result::{Event, Execution, Failure},
+        terminal,
     };
     let execution = Execution {
         events: vec![Event::SceneImported {
@@ -457,7 +452,7 @@ fn presentation_preserves_completed_effects_before_a_later_failure() {
         failure: Some(Failure::Command(anyhow::anyhow!("create failed"))),
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    output::render(&execution, &mut out, &mut err).unwrap();
+    terminal::render(&execution, &mut out, &mut err).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
         "Imported scene scene from scenes/example.toml\n"

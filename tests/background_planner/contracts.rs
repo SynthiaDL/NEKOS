@@ -7,9 +7,7 @@ use nekos::config::Error as ConfigError;
 fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
     let p = planner_with_drama(true);
     let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    let tasks = p
-        .recognition_tasks(&config.planner.as_ref().unwrap().instructions)
-        .unwrap();
+    let tasks = p.recognition_tasks().unwrap();
     let persona = tasks
         .iter()
         .find(|t| t.task == nekos::components::planning::PlanningTask::Persona)
@@ -38,22 +36,13 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
             assert!(!input.contains(field));
         }
     }
-    assert!(
-        planner()
-            .recognition_tasks(&config.planner.as_ref().unwrap().instructions)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(planner().recognition_tasks().unwrap().is_empty());
 }
 
 #[test]
 fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
     let mut p = planner();
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    let request = p
-        .background_task(&config.planner.unwrap().instructions)
-        .unwrap()
-        .request;
+    let request = p.background_task().unwrap().request;
     assert_eq!(request.schema["properties"].as_object().unwrap().len(), 4);
     assert!(request.schema["properties"].get("drama").is_none());
     let input: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
@@ -113,11 +102,9 @@ fn obsolete_configuration_versions_and_fields_are_rejected() {
 #[test]
 fn parallel_schemas_omit_redundant_evidence_text() {
     let planner = planner_with_drama(true);
-    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    let instructions = &config.planner.unwrap().instructions;
-    let background = planner.background_task(instructions).unwrap().request;
+    let background = planner.background_task().unwrap().request;
     assert!(background.schema["properties"].get("drama").is_none());
-    for task in planner.recognition_tasks(instructions).unwrap() {
+    for task in planner.recognition_tasks().unwrap() {
         if task.task == nekos::components::planning::PlanningTask::Events {
             let mut output = serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":null});
             jsonschema::validate(&task.request.schema, &output).unwrap();
@@ -185,20 +172,15 @@ fn background_only_configuration_never_loads_drama_resources() {
     let fixture = planner();
     let session = WorldPlanningSession::new(
         fixture.state().clone(),
-        &planning,
-        drama,
+        &nekos::components::planning::config::CheckedPlanningConfig::new(planning.clone(), drama)
+            .unwrap(),
         fixture.context().clone(),
         "continue".into(),
         "root".into(),
     )
     .unwrap();
-    assert!(session.background_task(&planning.instructions).is_ok());
-    assert!(
-        session
-            .recognition_tasks(&planning.instructions)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(session.background_task().is_ok());
+    assert!(session.recognition_tasks().unwrap().is_empty());
     assert!(session.coupling_task().unwrap().is_none());
 }
 
@@ -212,4 +194,34 @@ fn enabled_drama_requires_planner_before_reading_its_resources() {
     let error = file.drama(std::path::Path::new("."), None).unwrap_err();
     assert!(matches!(error, ConfigError::InvalidConfiguration(_)));
     assert!(error.to_string().contains("enabled drama requires planner"));
+}
+
+#[test]
+fn checked_planning_prompts_render_the_session_player_character() {
+    use nekos::components::planning::config::CheckedPlanningConfig;
+    use nekos::components::planning::{PlanningTask, WorldPlanningSession};
+
+    let mut config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let mut planning = config.planner.take().unwrap();
+    planning.instructions.insert(
+        PlanningTask::Background,
+        "Independent background instructions for {{PLAYER_CHARACTER}}".into(),
+    );
+    let settings = CheckedPlanningConfig::new(planning, None).unwrap();
+    let fixture = planner();
+    let session = WorldPlanningSession::new(
+        fixture.state().clone(),
+        &settings,
+        fixture.context().clone(),
+        "continue".into(),
+        "root".into(),
+    )
+    .unwrap();
+    assert_eq!(
+        session.background_task().unwrap().request.instructions,
+        format!(
+            "Independent background instructions for {}",
+            fixture.context().session.player_character
+        )
+    );
 }

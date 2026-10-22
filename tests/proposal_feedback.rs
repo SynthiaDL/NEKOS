@@ -1,12 +1,12 @@
 use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::drama::events::*;
 use nekos::components::planning::proposals::*;
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use serde_json::json;
 
 fn render_inputs(
     inputs: Option<&nekos::components::planning::output::WorldInputs>,
-    snapshot: Option<&WorldState>,
+    snapshot: Option<&PlanningState>,
     proposals: &[Proposal],
     records: &[RejectionRecord],
     turn: usize,
@@ -23,7 +23,7 @@ fn render_inputs(
     };
     let authority = nekos::components::review::inputs::render_world_input(
         inputs,
-        snapshot.map(WorldState::review_view).as_ref(),
+        snapshot.map(PlanningState::review_view).as_ref(),
     )?;
     Ok((writer + &metadata, authority + &metadata))
 }
@@ -121,7 +121,7 @@ fn rejecting_future_plan_stops_recovery_without_erasing_established_detail() {
     assert!(s.creative.ready_hook().is_none());
     assert_eq!(s.creative.hooks, before.creative.hooks);
     assert_eq!(s.creative.events, before.creative.events);
-    let world = WorldState {
+    let world = PlanningState {
         drama: Some(s),
         ..Default::default()
     };
@@ -201,12 +201,12 @@ fn reject_invalid_or_contradictory_feedback_and_merge_duplicate_audits() {
 }
 #[test]
 fn old_saved_states_and_old_corrector_payloads_default_to_no_rejections() {
-    let mut value = json!(WorldState::default());
+    let mut value = json!(PlanningState::default());
     value["drama"]["creative"]
         .as_object_mut()
         .unwrap()
         .remove("proposal_rejections");
-    let world = WorldState::decode(&value.to_string()).unwrap();
+    let world = PlanningState::decode(&value.to_string()).unwrap();
     assert!(world.drama.unwrap().creative.proposal_rejections.is_empty());
     let audit: nekos::components::review::types::AuditResult =
         serde_json::from_value(json!({"requires_revision":false,"review":"通过"})).unwrap();
@@ -282,7 +282,7 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
     });
     let next = catalog(&s, 4);
     assert_ne!(next[0].reference, original[0].reference);
-    let world = WorldState {
+    let world = PlanningState {
         drama: Some(s),
         ..Default::default()
     };
@@ -334,9 +334,9 @@ fn historical_feedback_sources_are_migrated_only_when_loading_worlds() {
         3,
     )
     .unwrap();
-    let world = WorldState {
+    let world = PlanningState {
         drama: Some(state),
-        ..WorldState::default()
+        ..PlanningState::default()
     };
     let mut raw = json!(world);
     let record = raw["drama"]["creative"]["proposal_rejections"][0]
@@ -344,8 +344,8 @@ fn historical_feedback_sources_are_migrated_only_when_loading_worlds() {
         .unwrap();
     record.remove("sources");
     record.insert("source".into(), json!("audit,verification"));
-    assert!(serde_json::from_value::<WorldState>(raw.clone()).is_err());
-    let loaded = WorldState::decode(&raw.to_string()).unwrap();
+    assert!(serde_json::from_value::<PlanningState>(raw.clone()).is_err());
+    let loaded = PlanningState::decode(&raw.to_string()).unwrap();
     assert_eq!(
         loaded.drama.unwrap().creative.proposal_rejections[0].sources,
         ["audit", "verification"]

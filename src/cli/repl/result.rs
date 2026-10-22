@@ -1,8 +1,8 @@
 //! Structured command outcomes, shared by execution and presentation.
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::planning::drama::DramaState;
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use nekos::components::scenes::SceneFile;
 use nekos::components::turns::CompletedTurn;
 use nekos::contracts::persistence::GenerationAttempt;
@@ -52,8 +52,8 @@ pub(super) enum Event {
         session: Session,
         turn: String,
     },
-    State(Box<CommittedContext>),
-    World(Box<WorldState>),
+    State(Box<StoryContext>),
+    Planning(Box<PlanningState>),
     Drama {
         state: Option<Box<DramaState>>,
         turn: usize,

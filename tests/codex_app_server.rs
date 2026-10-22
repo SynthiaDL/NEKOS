@@ -1,5 +1,5 @@
+use nekos::components::sessions::create_session;
 use nekos::components::voice::client::recognize_voice;
-use nekos::repository::Repository;
 use nekos::storage::Storage;
 
 #[cfg(unix)]
@@ -150,8 +150,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::Logica
 async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let temp = tempfile::tempdir().unwrap();
     let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
-    let session = Repository::new(&storage)
-        .create_session("2026-01-01T00:00:00Z", "player")
+    let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
         .await
         .unwrap();
     let client = nekos::inference::backends::codex_app_server::CodexTransport::new(
@@ -197,8 +196,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
 async fn player_changes_advance_context_revision() {
     let temp = tempfile::tempdir().unwrap();
     let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
-    let session = Repository::new(&storage)
-        .create_session("2026-01-01T00:00:00Z", "player")
+    let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
         .await
         .unwrap();
     assert_eq!(session.context_revision, 0);

@@ -3,8 +3,10 @@ use super::support::{
     warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
+use nekos::components::planning::persistence::planning_state;
+use nekos::components::sessions::create_session;
 use nekos::inference::Error as InferenceError;
-use nekos::{inference::types::ModelOutput, repository::Repository};
+use nekos::inference::types::ModelOutput;
 use std::{
     future::Future,
     sync::{Arc, Mutex},
@@ -118,8 +120,7 @@ impl nekos::inference::types::StructuredClient for OpeningReviser {
 async fn opening_review_passes_or_skips_empty_pool_without_revision() {
     for empty in [false, true] {
         let (_dir, storage) = database().await;
-        let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
@@ -147,10 +148,7 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
             .with_fixture_recognition(Arc::new(EndpointClient::default()))
             .with_fixture_assessment(Arc::new(reviewer.clone()))
             .with_fixture_creative(Arc::new(creator.clone()));
-        runtime
-            .run_turn(&session.id, "", Some("pass"))
-            .await
-            .unwrap();
+        runtime.run_turn(&session.id, "", "pass").await.unwrap();
         assert_eq!(reviewer.calls.lock().unwrap().len(), usize::from(!empty));
         assert!(creator.revisions.lock().unwrap().is_empty());
         if !empty {
@@ -162,15 +160,11 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
 #[tokio::test]
 async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     let (_dir, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = Repository::new(&storage)
-        .world_state(&session)
-        .await
-        .unwrap();
+    let before = planning_state(&storage, &session).await.unwrap();
     let reviewer = OpeningReviewer {
         planner: EndpointClient::default(),
         calls: Arc::default(),
@@ -195,19 +189,8 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
     .with_fixture_assessment(Arc::new(reviewer.clone()))
     .with_fixture_creative(Arc::new(creator.clone()));
-    assert!(
-        runtime
-            .run_turn(&session.id, "", Some("fail"))
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap(),
-        before
-    );
+    assert!(runtime.run_turn(&session.id, "", "fail").await.is_err());
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
     let writer = FakeWriter::successful(1);
     let inputs = writer.writes.clone();
     let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
@@ -215,10 +198,7 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
         .with_fixture_assessment(Arc::new(reviewer.clone()))
         .with_fixture_creative(Arc::new(creator.clone()));
-    runtime
-        .run_turn(&session.id, "", Some("retry"))
-        .await
-        .unwrap();
+    runtime.run_turn(&session.id, "", "retry").await.unwrap();
     assert_eq!(creator.creator.calls.lock().unwrap().len(), 1);
     assert_eq!(reviewer.calls.lock().unwrap().len(), 1);
     assert_eq!(creator.revisions.lock().unwrap().len(), 1);
@@ -256,15 +236,11 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
 async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_writer() {
     for fail_review in [false, true] {
         let (_dir, storage) = database().await;
-        let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
-        let before = Repository::new(&storage)
-            .world_state(&session)
-            .await
-            .unwrap();
+        let before = planning_state(&storage, &session).await.unwrap();
         let reviewer = OpeningReviewer {
             planner: EndpointClient::default(),
             calls: Arc::default(),
@@ -288,17 +264,11 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
             .with_fixture_creative(Arc::new(creator.clone()));
         assert!(
             runtime
-                .run_turn(&session.id, "", Some("fail-review"))
+                .run_turn(&session.id, "", "fail-review")
                 .await
                 .is_err()
         );
-        assert_eq!(
-            Repository::new(&storage)
-                .world_state(&session)
-                .await
-                .unwrap(),
-            before
-        );
+        assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
         assert!(inputs.lock().unwrap().is_empty());
         assert_eq!(
             creator.revisions.lock().unwrap().len(),

@@ -7,9 +7,9 @@ pub enum Error {
     #[error("invalid configuration: {0}")]
     InvalidConfiguration(String),
     #[error(
-        "session has no compatible v16 world state; create a new session with :new (old data is preserved)"
+        "session has no compatible v16 planning state; create a new session with :new (old data is preserved)"
     )]
-    IncompatibleWorldState,
+    IncompatiblePlanningState,
     #[error("invalid model output: {0}")]
     InvalidModelOutput(String),
     #[error("invalid scene: {0}")]

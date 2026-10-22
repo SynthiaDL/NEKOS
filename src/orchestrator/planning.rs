@@ -1,26 +1,22 @@
 //! Planning workflow: task dependencies, parallel execution, replay diagnostics and failure propagation.
 use super::{PlannedWorld, trace::AttemptTrace};
 use crate::Result;
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 use crate::components::planning::PlanningRequest;
 use crate::components::planning::PlanningTask;
 use crate::components::planning::WorldPlanningSession;
+use crate::components::planning::persistence as planning_storage;
 use crate::components::planning::prepared::CallEvent;
 use crate::components::planning::prepared::OutputOrigin;
 use crate::components::planning::prepared::PlanningCallExecutor;
 use crate::components::planning::recognition::Recognizing;
-use crate::components::prompt::render_player_character;
-use crate::config::Error as ConfigError;
 use crate::inference::types::ModelMetrics;
 use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
 mod creative;
 
 pub(super) struct PlanningPrompts<'a> {
-    pub(super) planner: Option<&'a crate::components::planning::config::PlanningConfig>,
-    pub(super) drama_designer: Option<
-        &'a crate::components::planning::DramaConfig<crate::components::planning::ConfigChecked>,
-    >,
+    pub(super) planner: Option<&'a crate::components::planning::config::CheckedPlanningConfig>,
 }
 pub(super) struct PlanningPipeline<'a, P> {
     pub(super) storage: &'a Storage,
@@ -36,50 +32,35 @@ struct RecognizedWorld {
     deferred: Option<crate::components::planning::recognition::CharacterizationTemplate>,
 }
 impl<P: StructuredClient> PlanningPipeline<'_, P> {
-    fn client(&self, task: &PlanningRequest) -> Result<&P> {
-        Ok(self.clients.get(&task.task).ok_or_else(|| {
-            ConfigError::InvalidConfiguration(format!("missing client for {:?}", task.task))
-        })?)
+    fn client(&self, task: &PlanningRequest) -> &P {
+        &self.clients[&task.task]
     }
 
-    fn call(&self, task: &PlanningRequest) -> Result<PlanningCallExecutor<'_, P>> {
-        Ok(PlanningCallExecutor {
-            client: self.client(task)?,
+    fn call(&self, task: &PlanningRequest) -> PlanningCallExecutor<'_, P> {
+        PlanningCallExecutor {
+            client: self.client(task),
             storage: self.storage,
-        })
+        }
     }
     pub(super) async fn plan_world(
         &self,
-        context: CommittedContext,
+        context: StoryContext,
         input: &str,
         trace: &mut AttemptTrace<'_>,
-    ) -> Result<(CommittedContext, Option<PlannedWorld>)> {
+    ) -> Result<(StoryContext, Option<PlannedWorld>)> {
         let Some(prompt) = self.prompts.planner else {
             return Ok((context, None));
         };
-        let config = self.prompts.drama_designer;
+        let config = prompt.drama();
         let root = self.storage.root_session_id(&context.session.id).await?;
-        let instructions = prompt
-            .instructions
-            .iter()
-            .map(|(task, text)| {
-                (
-                    *task,
-                    render_player_character(text, &context.session.player_character),
-                )
-            })
-            .collect();
         let seed_material = format!(
             "{}:{}",
             root,
             context.session.last_turn_id.as_deref().unwrap_or("initial")
         );
         let mut planner = WorldPlanningSession::new(
-            crate::repository::Repository::new(self.storage)
-                .world_state(&context.session)
-                .await?,
+            planning_storage::planning_state(self.storage, &context.session).await?,
             prompt,
-            config.cloned(),
             context,
             input.into(),
             seed_material,
@@ -91,13 +72,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             results,
             deferred,
         } = self
-            .recognize_world(
-                &planner,
-                &instructions,
-                config.is_some(),
-                planner.context(),
-                trace,
-            )
+            .recognize_world(&planner, planner.context(), trace)
             .await?;
         planner
             .prepare_recognitions(background, results)?
@@ -110,7 +85,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             drawn
                 .task
                 .bind(planner.context(), &attempt_id, &request_id)?;
-            let call = self.call(&drawn.task)?;
+            let call = self.call(&drawn.task);
             let raw = call.start(&drawn.task).await?;
             let mut events = Vec::new();
             let result = drawn.recognize(&call, raw, &mut events).await;
@@ -137,27 +112,20 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
     async fn recognize_world(
         &self,
         planner: &WorldPlanningSession,
-        instructions: &crate::components::planning::config::PlanningInstructions,
-        enabled: bool,
-        context: &CommittedContext,
+        context: &StoryContext,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<RecognizedWorld> {
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
-        let mut background_task = planner.background_task(instructions)?;
+        let mut background_task = planner.background_task()?;
         background_task.bind(context, &attempt_id, &request_id)?;
-        let mut tasks = if enabled {
-            planner.recognition_tasks(instructions)?
-        } else {
-            vec![]
-        };
+        let mut tasks = planner.recognition_tasks()?;
         let deferred = tasks
             .iter()
             .position(|task| task.task == PlanningTask::Characterizations)
             .map(|index| planner.characterization_template(tasks.remove(index)))
             .transpose()?;
         if let Some(task) = planner.coupling_task()? {
-            self.client(&task)?;
             tasks.push(task);
         }
         for task in &mut tasks {
@@ -165,7 +133,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         }
         let recognizing = Recognizing { planner };
         let background = async {
-            let call = self.call(&background_task)?;
+            let call = self.call(&background_task);
             let raw = call.start(&background_task).await?;
             let mut events = Vec::new();
             let result = recognizing
@@ -177,7 +145,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         let recognition = futures::future::join_all(
             tasks
                 .iter()
-                .map(|task| async { self.call(task)?.start(task).await }),
+                .map(|task| async { self.call(task).start(task).await }),
         );
         let (background, raw) = tokio::join!(background, recognition);
         let background = match background {
@@ -207,7 +175,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             let result = match raw {
                 Ok(raw) => {
                     recognizing
-                        .recognize(&self.call(&task)?, &task, raw, &background, &mut events)
+                        .recognize(&self.call(&task), &task, raw, &background, &mut events)
                         .await
                 }
                 Err(error) => Err(error),
@@ -237,7 +205,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         events: Vec<CallEvent>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<()> {
-        let client = self.client(task)?;
+        let client = self.client(task);
         for event in events {
             match event {
                 CallEvent::Output {

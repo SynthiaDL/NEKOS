@@ -1,6 +1,7 @@
 //! Writing owns prompts, history, output validation and native continuation.
 mod draft;
 pub mod expression;
+pub mod persistence;
 
 pub use draft::{SuggestedOption, TurnDraft};
 
@@ -20,7 +21,7 @@ use crate::Result;
 use crate::components::context::TurnContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::client::WriterOutput;
-use crate::components::writing::config::WritingConfig;
+use crate::components::writing::config::CheckedWritingConfig;
 use crate::inference::types::ModelContent;
 use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
@@ -38,7 +39,7 @@ pub(crate) struct RevisionInput<'a> {
 }
 pub(crate) struct Writing<'a, W> {
     pub(crate) client: &'a W,
-    pub(crate) prompt: &'a WritingConfig,
+    pub(crate) prompt: &'a CheckedWritingConfig,
     pub(crate) storage: &'a Storage,
 }
 pub(crate) struct WritingSession {

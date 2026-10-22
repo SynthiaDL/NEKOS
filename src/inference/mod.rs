@@ -807,12 +807,12 @@ impl Drop for CancelGuard {
 }
 
 /// Business attempt cancellation invalidates all physical lanes touched by that attempt.
-pub struct AttemptGuard {
+pub struct SessionReuseCleanupGuard {
     runtimes: Vec<Runtime>,
     attempt: String,
     armed: bool,
 }
-impl AttemptGuard {
+impl SessionReuseCleanupGuard {
     pub fn new(runtimes: Vec<Runtime>, attempt: String) -> Self {
         Self {
             runtimes,
@@ -820,11 +820,20 @@ impl AttemptGuard {
             armed: true,
         }
     }
-    pub fn disarm(&mut self) {
+    /// Finish backend lifecycle notifications before disabling cancellation cleanup.
+    /// Notification failures are logged; pending context rebuilds on the next call.
+    /// Cancellation while awaiting notifications keeps the drop fallback armed.
+    pub async fn finish(mut self, committed: Option<&str>) {
+        for runtime in &self.runtimes {
+            if let Err(error) = runtime.finish_attempt(&self.attempt, committed).await {
+                tracing::warn!(error = %format_args!("{error:#}"), attempt = %self.attempt,
+                    "backend lifecycle notification failed; next call rebuilds pending context");
+            }
+        }
         self.armed = false;
     }
 }
-impl Drop for AttemptGuard {
+impl Drop for SessionReuseCleanupGuard {
     fn drop(&mut self) {
         if !self.armed {
             return;
@@ -839,7 +848,7 @@ impl Drop for AttemptGuard {
 
 /// Hold reusable snapshot lanes behind one attempt boundary. Fresh-session backends do not
 /// acquire this lease; individual physical conversations still have their own scope lock.
-pub async fn attempt_lease(
+pub async fn lock_session_reuse(
     runtimes: &[&Runtime],
     session: &str,
 ) -> Option<tokio::sync::OwnedMutexGuard<()>> {

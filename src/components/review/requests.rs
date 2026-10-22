@@ -4,8 +4,8 @@ use super::{
     config::AuditConfig,
     inputs::{corrector_candidate_input, corrector_shared_input},
 };
-use crate::components::context::CommittedContext;
 use crate::components::context::HistorySelection;
+use crate::components::context::StoryContext;
 use crate::components::context::TurnContext;
 use crate::components::prompt::render_player_character;
 use crate::components::writing::TurnDraft;
@@ -14,7 +14,7 @@ use crate::inference::types::CallInput;
 use crate::inference::types::InputPart;
 #[derive(Clone, Copy)]
 pub struct AuditInput<'a> {
-    pub context: &'a CommittedContext,
+    pub context: &'a StoryContext,
     pub user_input: &'a str,
     pub draft: &'a TurnDraft,
     pub world_context_text: &'a str,
@@ -92,8 +92,8 @@ mod tests {
     use crate::components::review::AuditId;
     use crate::contracts::persistence::ArchivedTurn;
     use crate::contracts::persistence::Session;
-    fn context() -> CommittedContext {
-        CommittedContext {
+    fn context() -> StoryContext {
+        StoryContext {
             session: Session {
                 id: "session".into(),
                 player_character: "player".into(),

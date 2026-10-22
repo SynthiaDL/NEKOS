@@ -8,14 +8,10 @@ use crate::components::planning::proposals::feedback_input;
 use serde_json::json;
 use std::fmt::Write as _;
 
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 use crate::components::writing::TurnDraft;
 
-pub fn corrector_context_input(
-    context: &CommittedContext,
-    after: usize,
-    user_input: &str,
-) -> String {
+pub fn corrector_context_input(context: &StoryContext, after: usize, user_input: &str) -> String {
     let mut output = String::from("## 缓存锚点后的对话记录\n");
     append_transcript(&mut output, &context.transcript[after..]);
     let _ = write!(
@@ -27,7 +23,7 @@ pub fn corrector_context_input(
 }
 
 pub fn corrector_shared_input(
-    context: &CommittedContext,
+    context: &StoryContext,
     after: usize,
     user_input: &str,
     draft: &TurnDraft,
@@ -39,7 +35,7 @@ pub fn corrector_shared_input(
 }
 
 pub fn corrector_candidate_input(
-    context: &CommittedContext,
+    context: &StoryContext,
     user_input: &str,
     draft: &TurnDraft,
 ) -> String {
@@ -111,7 +107,7 @@ pub fn proposal_feedback_input(proposals: &[Proposal], records: &[RejectionRecor
 #[cfg(test)]
 mod tests {
     use super::{corrector_candidate_input, corrector_shared_input, verification_input};
-    use crate::components::context::CommittedContext;
+    use crate::components::context::StoryContext;
     use crate::components::context::TranscriptTurn;
     use crate::components::writing::TurnDraft;
     use crate::components::{
@@ -122,8 +118,8 @@ mod tests {
     use crate::contracts::persistence::ArchivedTurn;
     use crate::contracts::persistence::Session;
 
-    fn context() -> CommittedContext {
-        CommittedContext {
+    fn context() -> StoryContext {
+        StoryContext {
             session: Session {
                 id: "session".into(),
                 player_character: "嘉祥".into(),

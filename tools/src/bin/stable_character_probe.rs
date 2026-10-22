@@ -1,7 +1,7 @@
 //! Compare explicit prompt variants on frozen drafts using the production audit request builder.
 //! Full/sliding history and request rendering follow the selected audit configuration.
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::review::AuditId;
 use nekos::components::review::client::audit_task;
@@ -61,11 +61,8 @@ async fn main() -> nekos::Result<()> {
                 "PROBE_AUDIT selects unknown audit id {audit_id}"
             ))
         })?;
-    let client_config = runtime
-        .audits()
-        .get(&audit_id)
-        .ok_or_else(|| ConfigError::InvalidConfiguration("missing selected audit client".into()))?;
-    let client = nekos::config::prepare_client(client_config.clone(), runtime.llm_backends())?
+    let client = runtime
+        .prepare_selected_client(nekos::config::StartupClient::Audit(audit_id))?
         .build_structured(Some(&store))?;
     // Variant B: PROBE_APPEND names a file appended to the production question.
     let variant = std::env::var("PROBE_VARIANT").expect("PROBE_VARIANT must label the experiment");
@@ -75,7 +72,7 @@ async fn main() -> nekos::Result<()> {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{name}.json")),
         )?)?;
-        let context = CommittedContext {
+        let context = StoryContext {
             session: fixture.session,
             transcript: fixture
                 .transcript
@@ -88,8 +85,8 @@ async fn main() -> nekos::Result<()> {
             current_time: fixture.current_time,
             scene_context: fixture.scene_context,
         };
-        let state: nekos::components::planning::world::WorldState =
-            nekos::components::planning::world::WorldState::decode(&fixture.state.to_string())?;
+        let state: nekos::components::planning::state::PlanningState =
+            nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
         let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
 
         for run in 1..=repeat {

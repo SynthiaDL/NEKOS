@@ -1,11 +1,11 @@
 //! Replay a captured planner component without opening or modifying gameplay storage.
 use clap::{Parser, ValueEnum};
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::planning::PlanningTask;
 use nekos::components::planning::RecognitionResult;
 use nekos::components::planning::WorldPlanningSession;
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::state::PlanningState;
 use nekos::config::Error as ConfigError;
 use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
@@ -67,7 +67,7 @@ struct Turn {
 #[derive(Deserialize)]
 struct Fixture {
     session: Session,
-    state: WorldState,
+    state: PlanningState,
     transcript: Vec<Turn>,
     current_time: String,
     scene_context: String,
@@ -95,8 +95,7 @@ async fn main() -> nekos::Result<()> {
         .into());
     }
     let state = fixture.state;
-    let config = prompts.drama_designer();
-    let mut context = CommittedContext {
+    let mut context = StoryContext {
         session: fixture.session,
         current_time: fixture.current_time,
         scene_context: fixture.scene_context,
@@ -109,11 +108,10 @@ async fn main() -> nekos::Result<()> {
             })
             .collect(),
     };
-    let build_planner = |context: CommittedContext| {
+    let build_planner = |context: StoryContext| {
         WorldPlanningSession::new(
             state.clone(),
             prompt,
-            config.clone(),
             context,
             fixture.current_input.clone(),
             "latency-replay".into(),
@@ -121,7 +119,7 @@ async fn main() -> nekos::Result<()> {
     };
     let mut planner = build_planner(context.clone())?;
     let mut task = planner
-        .recognition_tasks(&prompt.instructions)?
+        .recognition_tasks()?
         .into_iter()
         .find(|r| r.task == args.component.task())
         .ok_or_else(|| {
@@ -206,7 +204,7 @@ async fn main() -> nekos::Result<()> {
             });
             planner = build_planner(context.clone())?;
             task = planner
-                .recognition_tasks(&prompt.instructions)?
+                .recognition_tasks()?
                 .into_iter()
                 .find(|r| r.task == args.component.task())
                 .unwrap();

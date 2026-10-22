@@ -1,11 +1,11 @@
 //! Native transport tests for the common session manager, independent of business role schemas.
+use nekos::components::context::persistence::load_context;
 use nekos::inference::Error as InferenceError;
 use nekos::{
     inference::{
         Authority, Backend, LogicalContext, Runtime,
         types::{CallOptions, ModelContent, StructuredRequest},
     },
-    repository::Repository,
     storage::Storage,
 };
 use serde_json::json;
@@ -244,20 +244,21 @@ async fn migration_invalidates_legacy_handles_once_without_changing_story() {
             INSERT INTO sessions(id, player_character, initial_time) VALUES ('session', 'player', '2026-01-01T00:00:00Z');
             INSERT INTO session_last_turns(session_id) VALUES ('session');
             INSERT INTO character_canon(session_id, natural_language_text) VALUES ('session', 'canon');").unwrap();
-        db.execute(
-            "INSERT INTO activity_initial_states VALUES ('session', ?1)",
-            [
-                serde_json::to_string(&nekos::components::planning::world::WorldState::default())
-                    .unwrap(),
-            ],
-        )
-        .unwrap();
+        db
+            .execute(
+                "INSERT INTO activity_initial_states VALUES ('session', ?1)",
+                [serde_json::to_string(
+                    &nekos::components::planning::state::PlanningState::default(),
+                )
+                .unwrap()],
+            )
+            .unwrap();
     }
     insert_old_thread(&path, session_id, "old-handle");
     nekos_storage_migrate::apply(&path).unwrap();
     let s = Storage::open(&path).await.unwrap();
     assert_eq!(active_old_threads(&path), 0);
-    let context = Repository::new(&s).load_context(session_id).await.unwrap();
+    let context = load_context(&s, session_id).await.unwrap();
     assert_eq!(context.current_time, "2026-01-01T00:00:00Z");
     assert_eq!(context.session.player_character, "player");
     assert!(s.history(session_id).await.unwrap().is_empty());

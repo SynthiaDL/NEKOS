@@ -140,7 +140,7 @@ fn migration_keeps_consistent_original_backup_and_is_idempotent() {
     assert_eq!(
         current
             .query_row::<i32, _, _>(
-                "SELECT version FROM initial_documents WHERE kind='nekos.world'",
+                "SELECT version FROM initial_documents WHERE kind='nekos.planning'",
                 [],
                 |row| row.get(0)
             )
@@ -356,4 +356,89 @@ fn version_one_failure_rolls_back_removed_fields_and_version() {
         1
     );
     assert_eq!(backup_paths(directory.path()).len(), 1);
+}
+
+fn seed_version_two(path: &Path) -> Connection {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(SQL).unwrap();
+    db.execute_batch(
+        "PRAGMA user_version=2;
+         INSERT INTO sessions(id,initial_time) VALUES('session','time');
+         INSERT INTO sessions(id,initial_time,parent_session_id) VALUES('fork','time','session');
+         INSERT INTO initial_documents VALUES('session','nekos.world',16,'{\"version\":16}');
+         INSERT INTO initial_documents VALUES('fork','nekos.world',16,NULL);
+         INSERT INTO turns(id,session_id,request_id,turn_sequence,user_input,end_time,usage_json)
+           VALUES('turn','session','request',1,'input','time','{}');
+         INSERT INTO commit_documents VALUES('turn','nekos.world',16,'{\"version\":16}');",
+    )
+    .unwrap();
+    db
+}
+
+#[test]
+fn version_two_renames_planning_documents_preserving_payloads_and_tombstones() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("v2.sqlite3");
+    drop(seed_version_two(&path));
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    apply(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+    let db = Connection::open(&path).unwrap();
+    for table in ["initial_documents", "commit_documents"] {
+        assert!(
+            !db.prepare(&format!("SELECT 1 FROM {table} WHERE kind='nekos.world'"))
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
+        assert_eq!(db.query_row::<String, _, _>(
+            &format!("SELECT payload_json FROM {table} WHERE kind='nekos.planning' AND payload_json IS NOT NULL AND version=16"),
+            [], |row| row.get(0)).unwrap(), "{\"version\":16}");
+    }
+    assert!(db.prepare("SELECT 1 FROM initial_documents WHERE session_id='fork' AND kind='nekos.planning' AND payload_json IS NULL")
+        .unwrap().exists([]).unwrap());
+    let backups = backup_paths(directory.path());
+    assert_eq!(backups.len(), 1);
+    let backup = Connection::open(&backups[0]).unwrap();
+    assert!(
+        backup
+            .prepare("SELECT 1 FROM initial_documents WHERE kind='nekos.world'")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(directory.path()).len(), 1);
+}
+
+#[test]
+fn planning_kind_collision_rolls_back_all_renames_and_version() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("collision.sqlite3");
+    let db = seed_version_two(&path);
+    db.execute_batch("INSERT INTO commit_documents VALUES('turn','nekos.planning',16,'{}');")
+        .unwrap();
+    drop(db);
+    assert!(apply(&path).is_err());
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |row| row.get(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.query_row::<i64, _, _>(
+            "SELECT count(*) FROM initial_documents WHERE kind='nekos.world'",
+            [],
+            |row| row.get(0)
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.query_row::<i64, _, _>("SELECT count(*) FROM commit_documents", [], |row| row
+            .get(0))
+            .unwrap(),
+        2
+    );
 }

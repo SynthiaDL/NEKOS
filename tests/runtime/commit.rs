@@ -1,6 +1,7 @@
 use super::support::{FakeCorrector, FakeWriter, database, prompts};
 use crate::common::fixture_runtime;
-use nekos::repository::Repository;
+use nekos::components::context::persistence::load_context;
+use nekos::components::sessions::create_session;
 use nekos::storage::Error as StorageError;
 use std::sync::Arc;
 use tokio::sync::Barrier;
@@ -8,8 +9,7 @@ use tokio::sync::Barrier;
 #[tokio::test]
 async fn successful_turn_atomically_commits_with_complete_logical_history() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(2);
@@ -24,17 +24,14 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
     .unwrap();
 
     let first = runtime
-        .run_turn(&session.id, "嘉祥：我回来了。", Some("request-1"))
+        .run_turn(&session.id, "嘉祥：我回来了。", "request-1")
         .await
         .unwrap();
     let second = runtime
-        .run_turn(&session.id, "嘉祥：下午好。", Some("request-2"))
+        .run_turn(&session.id, "嘉祥：下午好。", "request-2")
         .await
         .unwrap();
-    let context = Repository::new(&storage)
-        .load_context(&session.id)
-        .await
-        .unwrap();
+    let context = load_context(&storage, &session.id).await.unwrap();
 
     assert_eq!(first.end_time, "2026-09-03T12:01:00+09:00");
     assert_eq!(second.end_time, "2026-09-03T12:02:00+09:00");
@@ -68,8 +65,7 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
 #[tokio::test]
 async fn request_id_is_idempotent_and_committed_once() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -80,11 +76,11 @@ async fn request_id_is_idempotent_and_committed_once() {
     )
     .unwrap();
     let first = runtime
-        .run_turn(&session.id, "hello", Some("same-request"))
+        .run_turn(&session.id, "hello", "same-request")
         .await
         .unwrap();
     let second = runtime
-        .run_turn(&session.id, "ignored", Some("same-request"))
+        .run_turn(&session.id, "ignored", "same-request")
         .await
         .unwrap();
     assert_eq!(first, second);
@@ -94,12 +90,10 @@ async fn request_id_is_idempotent_and_committed_once() {
 #[tokio::test]
 async fn request_id_is_scoped_to_session() {
     let (_directory, storage) = database().await;
-    let first_session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let first_session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let second_session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let second_session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -111,11 +105,11 @@ async fn request_id_is_scoped_to_session() {
     .unwrap();
 
     let first = runtime
-        .run_turn(&first_session.id, "first", Some("shared-request"))
+        .run_turn(&first_session.id, "first", "shared-request")
         .await
         .unwrap();
     let second = runtime
-        .run_turn(&second_session.id, "second", Some("shared-request"))
+        .run_turn(&second_session.id, "second", "shared-request")
         .await
         .unwrap();
 
@@ -127,8 +121,7 @@ async fn request_id_is_scoped_to_session() {
 #[tokio::test]
 async fn concurrent_turns_from_same_parent_cannot_both_commit() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(2));
@@ -147,8 +140,8 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
     )
     .unwrap();
     let (left, right) = tokio::join!(
-        first.run_turn(&session.id, "left", Some("concurrent-left")),
-        second.run_turn(&session.id, "right", Some("concurrent-right"))
+        first.run_turn(&session.id, "left", "concurrent-left"),
+        second.run_turn(&session.id, "right", "concurrent-right")
     );
     assert_ne!(left.is_ok(), right.is_ok());
     let error = left.err().or_else(|| right.err()).unwrap();
@@ -164,8 +157,7 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
 #[tokio::test]
 async fn concurrent_retries_share_result_and_close_both_attempts() {
     let (_directory, storage) = database().await;
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(2));
@@ -185,8 +177,8 @@ async fn concurrent_retries_share_result_and_close_both_attempts() {
     .unwrap();
 
     let (left, right) = tokio::join!(
-        first.run_turn(&session.id, "same", Some("concurrent-retry")),
-        second.run_turn(&session.id, "same", Some("concurrent-retry"))
+        first.run_turn(&session.id, "same", "concurrent-retry"),
+        second.run_turn(&session.id, "same", "concurrent-retry")
     );
     let left = left.unwrap();
     let right = right.unwrap();

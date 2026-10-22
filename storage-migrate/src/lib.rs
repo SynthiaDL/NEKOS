@@ -51,14 +51,21 @@ pub fn apply(path: impl AsRef<Path>) -> Result<()> {
             migrations::migrate(&mut db).context("historical migration stage failed")?;
         }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute_batch(
-            "ALTER TABLE scenes DROP COLUMN character_canon;
+        if version < 2 {
+            tx.execute_batch(
+                "ALTER TABLE scenes DROP COLUMN character_canon;
              DROP TABLE character_canon;
              DELETE FROM activity_planner_steps;
              DELETE FROM backend_conversations;
              DELETE FROM backend_prefix_caches;",
+            )
+            .context("remove character canon from database layout")?;
+        }
+        tx.execute_batch(
+            "UPDATE initial_documents SET kind='nekos.planning' WHERE kind='nekos.world';
+             UPDATE commit_documents SET kind='nekos.planning' WHERE kind='nekos.world';",
         )
-        .context("remove character canon from database layout")?;
+        .context("rename planning-state documents")?;
         tx.execute_batch(SQL)?;
         validate(&tx).context("validate migrated database layout")?;
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {

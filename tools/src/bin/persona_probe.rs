@@ -1,19 +1,19 @@
 //! Export/review a production persona request against a small storage-free replay fixture.
 use clap::Parser;
 use nekos::Result;
-use nekos::components::context::CommittedContext;
+use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::PlanningTask;
 use nekos::components::planning::RecognitionResult;
 use nekos::components::planning::WorldPlanningSession;
-use nekos::components::planning::config::PlanningConfig;
-use nekos::components::planning::world::WorldState;
+use nekos::components::planning::config::CheckedPlanningConfig;
+use nekos::components::planning::state::PlanningState;
 use nekos::config::Error as ConfigError;
 use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[derive(Parser)]
 struct Args {
     #[arg(long)]
@@ -40,15 +40,24 @@ struct Turn {
 fn main() -> Result<()> {
     let args = Args::parse();
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(args.fixture)?)?;
-    let planner = nekos::components::planning::config::file::load_planning_config(&args.config)?
-        .ok_or_else(|| {
-            ConfigError::InvalidConfiguration("planner configuration required".into())
-        })?;
-    let drama = nekos::components::planning::config::file::load_drama_config(&args.config)?
-        .ok_or_else(|| ConfigError::InvalidConfiguration("drama configuration required".into()))?;
-    let (p, bg) = prepare(fixture, &planner, drama)?;
+    let planner =
+        nekos::components::planning::config::file::PlanningConfigFile::load(&args.config)?
+            .resolve_checked(args.config.parent().unwrap_or_else(|| Path::new(".")))
+            .map_err(|error| {
+                nekos::Error::new(error)
+                    .context(format!("planning configuration {}", args.config.display()))
+            })?
+            .ok_or_else(|| {
+                ConfigError::InvalidConfiguration("planner configuration required".into())
+            })?;
+    if planner.drama().is_none() {
+        return Err(
+            ConfigError::InvalidConfiguration("drama configuration required".into()).into(),
+        );
+    }
+    let (p, bg) = prepare(fixture, &planner)?;
     let request = p
-        .recognition_tasks(&planner.instructions)?
+        .recognition_tasks()?
         .into_iter()
         .find(|r| r.task == PlanningTask::Persona)
         .ok_or_else(|| ComponentError::InvalidModelOutput("persona task is unavailable".into()))?
@@ -92,17 +101,14 @@ use serde_json::Value;
 
 fn prepare(
     fixture: Fixture,
-    planner: &PlanningConfig,
-    drama: nekos::components::planning::drama::DramaConfig<
-        nekos::components::planning::drama::ConfigChecked,
-    >,
+    planner: &CheckedPlanningConfig,
 ) -> Result<(
     WorldPlanningSession,
     nekos::components::planning::background::BackgroundUpdate,
 )> {
     let chars = &planner.characters;
     let time = "2026-01-01T15:00:00Z";
-    let mut state = WorldState::default();
+    let mut state = PlanningState::default();
     state.background.foreground = fixture.foreground;
     for a in chars {
         if !state.background.foreground.contains(a) {
@@ -142,8 +148,7 @@ fn prepare(
     let p = WorldPlanningSession::new(
         state,
         planner,
-        Some(drama),
-        CommittedContext {
+        StoryContext {
             session: Session {
                 id: "probe".into(),
                 player_character: "嘉祥".into(),

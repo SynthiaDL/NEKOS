@@ -1,7 +1,11 @@
-use nekos::components::planning::world::WorldState;
+use nekos::components::balance::persistence::balance_labels;
+use nekos::components::context::persistence::load_context;
+use nekos::components::planning::persistence::planning_state;
+use nekos::components::planning::state::PlanningState;
+use nekos::components::sessions::fork_before_validating_planning;
+use nekos::components::writing::persistence::writer_response;
 use nekos::contracts::persistence::Boundary;
 use nekos::contracts::persistence::Document;
-use nekos::repository::Repository;
 use nekos::storage::Storage;
 use serde_json::json;
 use tokio_rusqlite::rusqlite::{Connection, params};
@@ -12,10 +16,10 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
     let path = dir.path().join("legacy.db");
     let db = legacy_database(&path);
     let session_id = "session";
-    let initial = serde_json::to_string(&WorldState::default()).unwrap();
-    let later = WorldState {
+    let initial = serde_json::to_string(&PlanningState::default()).unwrap();
+    let later = PlanningState {
         through_time: Some("2026-10-01T12:01:00Z".into()),
-        ..WorldState::default()
+        ..PlanningState::default()
     };
     let snapshot = serde_json::to_string(&later).unwrap();
     let native = json!({"role":"model","parts":[{"text":"native","thoughtSignature":"preserved"}]})
@@ -24,25 +28,13 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
     nekos_storage_migrate::apply(&path).unwrap();
     let storage = Storage::open(&path).await.unwrap();
     let current = storage.get_session(session_id).await.unwrap();
+    assert_eq!(planning_state(&storage, &current).await.unwrap(), later);
     assert_eq!(
-        Repository::new(&storage)
-            .world_state(&current)
-            .await
-            .unwrap(),
-        later
-    );
-    assert_eq!(
-        Repository::new(&storage)
-            .load_context(session_id)
-            .await
-            .unwrap()
-            .transcript[0]
-            .narrative,
+        load_context(&storage, session_id).await.unwrap().transcript[0].narrative,
         "正文"
     );
     assert_eq!(
-        Repository::new(&storage)
-            .writer_response("old", "model")
+        writer_response(&storage, "old", "model")
             .await
             .unwrap()
             .unwrap()
@@ -50,40 +42,32 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
         "preserved"
     );
     assert_eq!(
-        Repository::new(&storage)
-            .balance_labels("definitions", &["old".into()])
+        balance_labels(&storage, "definitions", &["old".into()])
             .await
             .unwrap()
             .len(),
         1
     );
     let document = storage
-        .document_at(&Boundary::from(&current), "nekos.world")
+        .document_at(&Boundary::from(&current), "nekos.planning")
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
         document,
-        Document::encode("nekos.world", 16, &later).unwrap()
+        Document::encode("nekos.planning", 16, &later).unwrap()
     );
-    let fork = Repository::new(&storage)
-        .fork_before_validating_world(session_id, "old")
+    let fork = fork_before_validating_planning(&storage, session_id, "old")
         .await
         .unwrap();
     assert_eq!(
-        Repository::new(&storage).world_state(&fork).await.unwrap(),
-        WorldState::default()
+        planning_state(&storage, &fork).await.unwrap(),
+        PlanningState::default()
     );
     drop(storage);
     nekos_storage_migrate::apply(&path).unwrap();
     let reopened = Storage::open(&path).await.unwrap();
-    assert_eq!(
-        Repository::new(&reopened)
-            .world_state(&current)
-            .await
-            .unwrap(),
-        later
-    );
+    assert_eq!(planning_state(&reopened, &current).await.unwrap(), later);
     assert_eq!(
         db.query_row::<String, _, _>("SELECT state_json FROM world_snapshots", [], |r| r.get(0))
             .unwrap(),
@@ -143,7 +127,7 @@ async fn failed_document_import_rolls_back_payloads_and_marker_then_can_be_retri
     let path = directory.path().join("failed-import.db");
     let db = legacy_database(&path);
     let session_id = "session";
-    let world = serde_json::to_string(&WorldState::default()).unwrap();
+    let world = serde_json::to_string(&PlanningState::default()).unwrap();
     let receipt = json!({"role":"model","parts":[{"text":"native"}]}).to_string();
     seed_legacy(&db, session_id, &world, &world, &receipt);
     db.execute_batch("CREATE TRIGGER reject_world_import BEFORE INSERT ON commit_documents WHEN NEW.kind='nekos.world' BEGIN SELECT RAISE(ABORT,'injected import failure'); END;").unwrap();
@@ -172,8 +156,7 @@ async fn failed_document_import_rolls_back_payloads_and_marker_then_can_be_retri
     nekos_storage_migrate::apply(&path).unwrap();
     let recovered = Storage::open(&path).await.unwrap();
     assert_eq!(
-        Repository::new(&recovered)
-            .load_context(session_id)
+        load_context(&recovered, session_id)
             .await
             .unwrap()
             .transcript[0]

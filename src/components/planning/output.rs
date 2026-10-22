@@ -78,7 +78,7 @@ pub struct ReviewView<'a> {
 impl WorldInputs {
     pub fn writing_view<'a>(
         &'a self,
-        snapshot: Option<&'a super::world::WorldState>,
+        snapshot: Option<&'a super::state::PlanningState>,
         turn: usize,
     ) -> WritingView<'a> {
         WritingView {
@@ -91,7 +91,7 @@ impl WorldInputs {
         }
     }
 }
-impl super::world::WorldState {
+impl super::state::PlanningState {
     pub fn review_view(&self) -> ReviewView<'_> {
         ReviewView {
             version: self.version,

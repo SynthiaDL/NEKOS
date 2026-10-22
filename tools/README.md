@@ -33,6 +33,12 @@ Writer and opening-pair exports use the runtime file and start no backend. The C
 experiment requires Claude Code to be selected for each audited function.
 No executable automatically imports `.env`.
 
+Replay tools prepare an unchanged enabled function directly from the checked startup
+configuration with `prepare_selected_client`; they reuse its validation proof and
+construct only the selected transport. Explicit backend/model/effort overrides use
+`prepare_client` to validate the edited binding before transport construction.
+Final request options remain subject to inference and backend call validation.
+
 ## Entrypoints
 
 | Binary | Arguments | Purpose |

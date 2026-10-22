@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::components::context::CommittedContext;
+use crate::components::context::StoryContext;
 
 pub const INPUT_MARKER: &str = "\n\nRuntime 声线识别数据：\n";
 
@@ -156,7 +156,7 @@ fn speech_blocks(narrative: &str) -> Vec<String> {
 }
 
 impl Window {
-    pub fn new(context: &CommittedContext, candidate: &str, config: &Config) -> Option<Self> {
+    pub fn new(context: &StoryContext, candidate: &str, config: &Config) -> Option<Self> {
         if context.session.player_character == "香草" {
             return None;
         }
@@ -280,8 +280,8 @@ mod tests {
     use crate::contracts::persistence::ArchivedTurn;
     use crate::contracts::persistence::Session;
 
-    fn context(rows: &[&str]) -> CommittedContext {
-        CommittedContext {
+    fn context(rows: &[&str]) -> StoryContext {
+        StoryContext {
             session: Session {
                 id: "session".into(),
                 player_character: "嘉祥".into(),

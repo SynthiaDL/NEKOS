@@ -229,8 +229,7 @@ impl ClientConfig {
         };
         Ok(match &self.backend {
             BackendSettings::ClaudeCode(options) => {
-                let config =
-                    require_backend(backends.claude_code.as_ref(), self.backend.kind().name())?;
+                let config = backends.claude_code.as_ref().expect("validated backend");
                 Arc::new(ClaudeTransport::new(
                     config.bin.clone(),
                     self.model.clone(),
@@ -239,8 +238,7 @@ impl ClientConfig {
                 )?)
             }
             BackendSettings::Antigravity(options) => {
-                let config =
-                    require_backend(backends.antigravity.as_ref(), self.backend.kind().name())?;
+                let config = backends.antigravity.as_ref().expect("validated backend");
                 Arc::new(AntigravityTransport::new(
                     config.bin.clone(),
                     self.model.clone(),
@@ -248,10 +246,10 @@ impl ClientConfig {
                 )?)
             }
             BackendSettings::CodexAppServer(options) => {
-                let config = require_backend(
-                    backends.codex_app_server.as_ref(),
-                    self.backend.kind().name(),
-                )?;
+                let config = backends
+                    .codex_app_server
+                    .as_ref()
+                    .expect("validated backend");
                 Arc::new(
                     CodexTransport::new(
                         config.bin.clone(),
@@ -262,9 +260,9 @@ impl ClientConfig {
                 )
             }
             BackendSettings::Gemini(_) => {
-                let config = require_backend(backends.gemini.as_ref(), self.backend.kind().name())?;
+                let config = backends.gemini.as_ref().expect("validated backend");
                 Arc::new(GeminiClient::new_with_network(
-                    config.api_key.value()?.to_owned(),
+                    config.api_key.validated_value().to_owned(),
                     &config.api_base,
                     &self.model,
                     config.max_attempts,
@@ -275,9 +273,9 @@ impl ClientConfig {
             BackendSettings::Openai {
                 reasoning_effort, ..
             } => {
-                let config = require_backend(backends.openai.as_ref(), self.backend.kind().name())?;
+                let config = backends.openai.as_ref().expect("validated backend");
                 Arc::new(OpenAiClient::new(
-                    config.api_key.value()?.to_owned(),
+                    config.api_key.validated_value().to_owned(),
                     &config.api_base,
                     self.model.clone(),
                     config.max_attempts,
@@ -287,11 +285,10 @@ impl ClientConfig {
             BackendSettings::Deepseek {
                 reasoning_effort, ..
             } => {
-                let config =
-                    require_backend(backends.deepseek.as_ref(), self.backend.kind().name())?;
+                let config = backends.deepseek.as_ref().expect("validated backend");
                 Arc::new(
                     OpenAiClient::new(
-                        config.api_key.value()?.to_owned(),
+                        config.api_key.validated_value().to_owned(),
                         &config.api_base,
                         self.model.clone(),
                         config.max_attempts,
@@ -305,11 +302,10 @@ impl ClientConfig {
                 reasoning_effort,
                 ..
             } => {
-                let config =
-                    require_backend(backends.openrouter.as_ref(), self.backend.kind().name())?;
+                let config = backends.openrouter.as_ref().expect("validated backend");
                 Arc::new(
                     OpenAiClient::new(
-                        config.api_key.value()?.to_owned(),
+                        config.api_key.validated_value().to_owned(),
                         &config.api_base,
                         self.model.clone(),
                         config.max_attempts,
