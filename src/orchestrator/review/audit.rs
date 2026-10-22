@@ -194,8 +194,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
                     trace
                         .record_model_stage(
                             &format!("audit_{}", prompt.id),
-                            self.clients.audits[&prompt.id].0.backend_name(),
-                            self.clients.audits[&prompt.id].0.model_name(),
+                            self.clients.audits[&prompt.id].backend_name(),
+                            self.clients.audits[&prompt.id].model_name(),
                             &output,
                         )
                         .await?;
@@ -206,8 +206,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
                     trace
                         .record_stage(
                             &format!("audit_{}_error", prompt.id),
-                            self.clients.audits[&prompt.id].0.backend_name(),
-                            self.clients.audits[&prompt.id].0.model_name(),
+                            self.clients.audits[&prompt.id].backend_name(),
+                            self.clients.audits[&prompt.id].model_name(),
                             format!("{error:#}"),
                             ModelMetrics::default(),
                         )

@@ -579,3 +579,100 @@ async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_com
     assert!(body.contains("CURRENT INPUT"));
     Ok(())
 }
+
+#[tokio::test]
+async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
+    use nekos::components::review::client::{AuditTask, audit_task, verify_context};
+    use nekos::inference::InferenceClient;
+    use std::sync::Arc;
+    for conclusion in [false, true] {
+        for task in [
+            AuditTask::General,
+            AuditTask::Character,
+            AuditTask::Continuity,
+        ] {
+            let mut payload =
+                json!({"requires_revision":conclusion,"review":"checked","proposal_rejections":[]});
+            if task == AuditTask::Continuity {
+                payload["elapsed_minutes"] = json!(0);
+            }
+            let (url, captured) = mock_http(
+                json!({"status":"completed","output":[{"content":[{"type":"output_text","text":payload.to_string()}]}],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}),
+            );
+            let client = InferenceClient::new(
+                Arc::new(OpenAiClient::new(
+                    "fake".into(),
+                    &url,
+                    "model".into(),
+                    1,
+                    "none".into(),
+                )?),
+                None,
+            );
+            let output = audit_task(
+                &client,
+                task,
+                "audit",
+                "check",
+                &common::history_context(&[], "candidate"),
+            )
+            .await?;
+            assert_eq!(output.value.requires_revision, conclusion);
+            assert_eq!(
+                output.value.elapsed_minutes,
+                (task == AuditTask::Continuity).then_some(0)
+            );
+            assert_eq!(output.usage.input_tokens, 10);
+            let request = captured.join().unwrap();
+            assert_eq!(request["text"]["format"]["strict"], true);
+            let schema = &request["text"]["format"]["schema"];
+            jsonschema::validate(schema, &payload).unwrap();
+            assert!(schema["properties"].get("outcome").is_none());
+            assert_eq!(
+                schema["properties"].get("elapsed_minutes").is_some(),
+                task == AuditTask::Continuity
+            );
+            if task == AuditTask::Continuity {
+                assert!(
+                    schema["required"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("elapsed_minutes"))
+                );
+                payload.as_object_mut().unwrap().remove("elapsed_minutes");
+                assert!(jsonschema::validate(schema, &payload).is_err());
+                payload["elapsed_minutes"] = Value::Null;
+                assert!(jsonschema::validate(schema, &payload).is_err());
+            }
+        }
+        let payload = json!({"passed":conclusion,"review":"verified","proposal_rejections":[]});
+        let (url, captured) = mock_http(
+            json!({"status":"completed","output":[{"content":[{"type":"output_text","text":payload.to_string()}]}]}),
+        );
+        let client = InferenceClient::new(
+            Arc::new(OpenAiClient::new(
+                "fake".into(),
+                &url,
+                "model".into(),
+                1,
+                "none".into(),
+            )?),
+            None,
+        );
+        let output = verify_context(
+            &client,
+            "verify",
+            "check",
+            &common::history_context(&[], "revision"),
+        )
+        .await?;
+        assert_eq!(output.value.passed, conclusion);
+        let request = captured.join().unwrap();
+        let schema = &request["text"]["format"]["schema"];
+        jsonschema::validate(schema, &payload).unwrap();
+        assert_eq!(schema["properties"]["passed"]["type"], "boolean");
+        assert!(schema["properties"].get("elapsed_minutes").is_none());
+        assert!(schema["properties"].get("outcome").is_none());
+    }
+    Ok(())
+}

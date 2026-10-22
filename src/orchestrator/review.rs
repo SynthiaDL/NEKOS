@@ -140,14 +140,10 @@ impl<W, C, P> ReviewPipeline<'_, W, C, P> {
         }
     }
     fn auditing<'a>(
-        binding: &'a (C, crate::components::review::client::AuditFormat),
+        client: &'a C,
         prompt: &'a crate::components::review::config::AuditConfig,
     ) -> AuditExecutor<'a, C> {
-        AuditExecutor {
-            client: &binding.0,
-            format: binding.1,
-            prompt,
-        }
+        AuditExecutor { client, prompt }
     }
     fn balance(&self) -> Option<BalanceRecognition<'_>> {
         self.clients
@@ -167,8 +163,7 @@ impl<W, C, P> ReviewPipeline<'_, W, C, P> {
     }
     fn verification(&self) -> Verification<'_, C> {
         Verification {
-            client: &self.clients.verification.0,
-            format: self.clients.verification.1,
+            client: &self.clients.verification,
             prompt: &self.review.verification,
         }
     }

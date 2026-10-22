@@ -7,7 +7,7 @@ use crate::{
         types::{CallOptions, ModelOutput, StructuredClient, StructuredRequest},
     },
 };
-use schemars::{JsonSchema, schema_for};
+use schemars::schema_for;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub type CorrectorOutput<T> = ModelOutput<T>;
@@ -19,71 +19,28 @@ pub enum AuditTask {
     Continuity,
     Character,
 }
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-struct CorrectorAuditWireResult {
-    #[serde(default)]
-    proposal_rejections: Vec<crate::components::planning::proposals::ProposalRejection>,
-    outcome: CorrectorOutcome,
-    content: String,
-    #[schemars(required)]
-    elapsed_minutes: Option<u32>,
+/// Build the task's business contract independently of the inference provider.
+pub fn audit_schema(task: AuditTask) -> Result<Value> {
+    use super::wire::{AuditWire, ContinuityAuditWire};
+    Ok(match task {
+        AuditTask::General | AuditTask::Character => serde_json::to_value(schema_for!(AuditWire))?,
+        AuditTask::Continuity => serde_json::to_value(schema_for!(ContinuityAuditWire))?,
+    })
 }
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-struct CorrectorVerificationWireResult {
-    #[serde(default)]
-    proposal_rejections: Vec<crate::components::planning::proposals::ProposalRejection>,
-    outcome: CorrectorOutcome,
-    content: String,
+/// Interpret an audit payload after the complete request schema has been checked.
+/// Wire DTOs accept metadata and tool extensions that their request schema permits.
+pub fn decode_audit(task: AuditTask, value: Value) -> Result<AuditResult> {
+    use super::wire::{AuditWire, ContinuityAuditWire};
+    Ok(match task {
+        AuditTask::General | AuditTask::Character => {
+            serde_json::from_value::<AuditWire>(value)?.into()
+        }
+        AuditTask::Continuity => serde_json::from_value::<ContinuityAuditWire>(value)?.into(),
+    })
 }
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum CorrectorOutcome {
-    Pass,
-    Revise,
-}
-
-/// Business wire choice, independent of which provider executes the request.
-#[derive(Debug, Clone, Copy)]
-pub enum AuditFormat {
-    Review,
-    Outcome,
-}
-impl AuditFormat {
-    /// Build the business contract independently of the inference provider.
-    pub fn audit_schema(self, task: AuditTask) -> Result<Value> {
-        let mut schema = match self {
-            Self::Outcome => serde_json::to_value(schema_for!(CorrectorAuditWireResult))?,
-            Self::Review => {
-                serde_json::to_value(schema_for!(crate::components::review::wire::AuditWire))?
-            }
-        };
-        crate::components::review::wire::specialize_audit_task(&mut schema, task);
-        Ok(schema)
-    }
-    /// Interpret an audit payload after the request's schema has been checked.
-    pub fn decode_audit(self, value: Value) -> Result<AuditResult> {
-        Ok(match self {
-            Self::Outcome => {
-                let w: CorrectorAuditWireResult = serde_json::from_value(value)?;
-                AuditResult {
-                    proposal_rejections: w.proposal_rejections,
-                    requires_revision: w.outcome == CorrectorOutcome::Revise,
-                    review: w.content,
-                    elapsed_minutes: w.elapsed_minutes,
-                }
-            }
-            Self::Review => {
-                serde_json::from_value::<crate::components::review::wire::AuditWire>(value)?.into()
-            }
-        })
-    }
-}
-/// Execute an explicit audit task using its configured wire format.
+/// Execute an explicit audit task using its provider-independent wire contract.
 pub async fn audit_task(
     client: &(impl StructuredClient + ?Sized),
-    format: AuditFormat,
     task_kind: AuditTask,
     instructions: &str,
     question: &str,
@@ -93,7 +50,7 @@ pub async fn audit_task(
         .authority
         .as_ref()
         .map_or("audit:generic", |a| a.lane.as_str());
-    let schema = format.audit_schema(task_kind)?;
+    let schema = audit_schema(task_kind)?;
     let task = StructuredRequest {
         logical_context: Some(context.clone()),
         name: lane.into(),
@@ -106,23 +63,16 @@ pub async fn audit_task(
     let out = crate::inference::types::execute_typed::<Value>(client, task)
         .await?
         .into_completion();
-    out.try_map(|value| format.decode_audit(value))
+    out.try_map(|value| decode_audit(task_kind, value))
 }
 /// Execute verification independently of audit configuration.
 pub async fn verify_context(
     client: &(impl StructuredClient + ?Sized),
-    format: AuditFormat,
     instructions: &str,
     question: &str,
     context: &LogicalContext,
 ) -> Result<CorrectorOutput<VerificationResult>> {
-    let schema = if matches!(format, AuditFormat::Outcome) {
-        serde_json::to_value(schema_for!(CorrectorVerificationWireResult))?
-    } else {
-        serde_json::to_value(schema_for!(
-            crate::components::review::wire::VerificationWire
-        ))?
-    };
+    let schema = serde_json::to_value(schema_for!(super::wire::VerificationWire))?;
     let task = StructuredRequest {
         logical_context: Some(context.clone()),
         name: "verification".into(),
@@ -135,50 +85,109 @@ pub async fn verify_context(
     let out = crate::inference::types::execute_typed::<Value>(client, task)
         .await?
         .into_completion();
-    out.try_map(|value| {
-        Ok(if matches!(format, AuditFormat::Outcome) {
-            let w: CorrectorVerificationWireResult = serde_json::from_value(value)?;
-            VerificationResult {
-                proposal_rejections: w.proposal_rejections,
-                passed: w.outcome == CorrectorOutcome::Pass,
-                review: w.content,
-            }
-        } else {
-            serde_json::from_value::<crate::components::review::wire::VerificationWire>(value)?
-                .into()
-        })
-    })
+    out.try_map(|value| Ok(serde_json::from_value::<super::wire::VerificationWire>(value)?.into()))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::CorrectorAuditWireResult;
+mod wire_contract_tests {
+    use super::{AuditTask, audit_schema, decode_audit};
     use crate::inference::backends::http::normalize_strict_schema_for_provider;
-    #[test]
-    fn corrector_wire_accepts_provider_metadata_but_requires_contract_fields() {
-        let output: CorrectorAuditWireResult = serde_json::from_str(
-            r#"{"outcome":"pass","content":"通过。","elapsed_minutes":12,"content_placeholder":"ignored"}"#,
-        )
-        .unwrap();
-        assert_eq!(output.content, "通过。");
-        assert!(
-            serde_json::from_str::<CorrectorAuditWireResult>(r#"{"answer":"通过。"}"#).is_err()
-        );
-    }
-    #[test]
-    fn corrector_strict_schema_closes_object_while_wire_accepts_metadata() {
-        let mut schema =
-            serde_json::to_value(schemars::schema_for!(CorrectorAuditWireResult)).unwrap();
-        normalize_strict_schema_for_provider(&mut schema);
+    use serde_json::{Value, json};
+    use strum::VariantArray;
 
-        assert_eq!(schema["additionalProperties"], false);
-        assert!(
-            schema["required"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|field| field == "elapsed_minutes")
-        );
+    #[test]
+    fn continuity_requires_non_null_nonnegative_integer_time() {
+        let schema = audit_schema(AuditTask::Continuity).unwrap();
+        let base = json!({"requires_revision":false,"review":"ok"});
+        assert!(jsonschema::validate(&schema, &base).is_err());
+        assert!(decode_audit(AuditTask::Continuity, base.clone()).is_err());
+        for invalid in [Value::Null, json!(-1), json!(1.5)] {
+            let mut payload = base.clone();
+            payload["elapsed_minutes"] = invalid;
+            assert!(
+                jsonschema::validate(&schema, &payload).is_err(),
+                "{payload}"
+            );
+            assert!(decode_audit(AuditTask::Continuity, payload).is_err());
+        }
+        // The generated uint32 format does not impose a JSON Schema maximum;
+        // the typed decoder enforces the Rust integer range at the wire boundary.
+        let mut overflow = base.clone();
+        overflow["elapsed_minutes"] = json!(4_294_967_296_u64);
+        assert!(decode_audit(AuditTask::Continuity, overflow).is_err());
+        for minutes in [0, 3, u32::MAX] {
+            let mut payload = base.clone();
+            payload["elapsed_minutes"] = json!(minutes);
+            jsonschema::validate(&schema, &payload).unwrap();
+            let result = decode_audit(AuditTask::Continuity, payload).unwrap();
+            assert_eq!(result.elapsed_minutes, Some(minutes));
+        }
+    }
+
+    #[test]
+    fn audit_schemas_expose_only_task_fields_on_all_providers() {
+        for &task in AuditTask::VARIANTS {
+            let schema = audit_schema(task).unwrap();
+            let props = schema["properties"].as_object().unwrap();
+            assert_eq!(
+                props.contains_key("elapsed_minutes"),
+                task == AuditTask::Continuity
+            );
+            for key in ["proposal_rejections", "requires_revision", "review"] {
+                assert!(props.contains_key(key));
+            }
+            assert_eq!(
+                props.len(),
+                if task == AuditTask::Continuity { 4 } else { 3 }
+            );
+            let mut strict = schema;
+            normalize_strict_schema_for_provider(&mut strict);
+            assert_eq!(strict["additionalProperties"], false);
+            let required = strict["required"].as_array().unwrap();
+            assert!(
+                strict["properties"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .all(|key| required.contains(&json!(key)))
+            );
+            if task != AuditTask::Continuity {
+                let result =
+                    decode_audit(task, json!({"requires_revision":false,"review":"ok"})).unwrap();
+                assert_eq!(result.elapsed_minutes, None);
+            }
+        }
+    }
+
+    #[test]
+    fn validated_tool_extensions_and_provider_metadata_decode_without_losing_feedback() {
+        let rejection = json!({"proposal_ref":"payoff:h:turn-3","scope":"current_proposal", "faulty_premise":"approval refutes complaint", "basis":"distinct claims", "future_impact":null});
+        for &task in AuditTask::VARIANTS {
+            let mut schema = audit_schema(task).unwrap();
+            schema["properties"]["claims"] = json!({"type":"array","items":{"type":"string"}});
+            let mut payload = json!({"requires_revision":true,"review":"repair","proposal_rejections":[rejection],"claims":["evidence"],"provider_metadata":"ignored"});
+            if task == AuditTask::Continuity {
+                payload["elapsed_minutes"] = json!(2);
+            }
+            jsonschema::validate(&schema, &payload).unwrap();
+            let result = decode_audit(task, payload).unwrap();
+            assert!(result.requires_revision);
+            assert_eq!(result.review, "repair");
+            assert_eq!(result.proposal_rejections.len(), 1);
+            assert_eq!(
+                result.elapsed_minutes,
+                (task == AuditTask::Continuity).then_some(2)
+            );
+        }
+    }
+
+    #[test]
+    fn unified_contract_rejects_outcome_payloads() {
+        for &task in AuditTask::VARIANTS {
+            let payload = json!({"outcome":"pass","content":"ok","elapsed_minutes":2});
+            assert!(jsonschema::validate(&audit_schema(task).unwrap(), &payload).is_err());
+            assert!(decode_audit(task, payload).is_err());
+        }
     }
 }
 
@@ -272,7 +281,6 @@ mod task_contract_tests {
         );
         let continuity = audit_task(
             &client,
-            AuditFormat::Review,
             AuditTask::Continuity,
             "instructions",
             "question",
@@ -284,7 +292,6 @@ mod task_contract_tests {
         context.authority.as_mut().unwrap().lane = "audit:continuity_reality".into();
         audit_task(
             &client,
-            AuditFormat::Review,
             AuditTask::Character,
             "instructions",
             "question",

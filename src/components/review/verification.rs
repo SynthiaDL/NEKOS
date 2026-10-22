@@ -4,7 +4,6 @@ use super::{
     feedback::ReviewFeedback, protocol::checked_verification, requirements::RevisionState,
 };
 use crate::Result;
-use crate::components::review::client::AuditFormat;
 use crate::components::review::client::CorrectorOutput;
 use crate::components::review::config::VerificationConfig;
 use crate::components::review::inputs::corrector_context_input;
@@ -16,7 +15,6 @@ use crate::inference::types::InputPart;
 use crate::inference::types::StructuredClient;
 pub(crate) struct Verification<'a, C> {
     pub(crate) client: &'a C,
-    pub(crate) format: AuditFormat,
     pub(crate) prompt: &'a VerificationConfig,
 }
 impl<C: StructuredClient> Verification<'_, C> {
@@ -46,7 +44,6 @@ impl<C: StructuredClient> Verification<'_, C> {
         );
         checked_verification(
             self.client,
-            self.format,
             feedback.proposals(),
             &crate::components::prompt::render_player_character(
                 &self.prompt.instructions,

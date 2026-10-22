@@ -1,6 +1,6 @@
 //! Typed audit evidence and aggregation of independent capability decisions.
 use super::{
-    client::{AuditFormat, AuditTask, CorrectorOutput},
+    client::{AuditTask, CorrectorOutput},
     config::AuditConfig,
     feedback::ReviewFeedback,
     protocol::{FeedbackChecked, ReviewResult, checked_audit},
@@ -55,7 +55,6 @@ impl Assessment {
 }
 pub(crate) struct AuditExecutor<'a, C> {
     pub(crate) client: &'a C,
-    pub(crate) format: AuditFormat,
     pub(crate) prompt: &'a AuditConfig,
 }
 pub(crate) struct LocalDecisions {
@@ -113,7 +112,6 @@ impl<C: StructuredClient> AuditExecutor<'_, C> {
         };
         checked_audit(
             self.client,
-            self.format,
             request.task,
             feedback.proposals(),
             &request.instructions,

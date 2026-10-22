@@ -1,5 +1,4 @@
 use super::backends::require_backend;
-use crate::components::review::client::AuditFormat;
 use crate::config::{LlmBackendsConfig, Result};
 use crate::inference::Backend;
 use crate::inference::InferenceClient;
@@ -336,25 +335,13 @@ impl PreparedClient {
     /// Keep settings in their owner while transferring the prepared transport.
     pub(super) fn into_binding(self) -> (ClientConfig, PreparedBinding) {
         let options = self.config.backend.call_options();
-        let format = if self.config.backend.kind() == BackendKind::Openai {
-            AuditFormat::Outcome
-        } else {
-            AuditFormat::Review
-        };
         (
             self.config,
             PreparedBinding {
                 transport: self.transport,
                 options,
-                format,
             },
         )
-    }
-    pub fn build_review(
-        self,
-        storage: &Storage,
-    ) -> Result<(ConfiguredClient<InferenceClient>, AuditFormat)> {
-        self.into_binding().1.build_review(storage)
     }
     pub fn build_structured(
         self,
@@ -368,16 +355,8 @@ impl PreparedClient {
 pub struct PreparedBinding {
     transport: Arc<dyn Backend>,
     options: CallOptions,
-    format: AuditFormat,
 }
 impl PreparedBinding {
-    pub fn build_review(
-        self,
-        storage: &Storage,
-    ) -> Result<(ConfiguredClient<InferenceClient>, AuditFormat)> {
-        let format = self.format;
-        Ok((self.build_structured(Some(storage))?, format))
-    }
     pub fn build_structured(
         self,
         storage: Option<&Storage>,

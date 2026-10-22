@@ -1,30 +1,20 @@
-//! Provider-facing audit contract adjustments.
-use serde_json::Value;
-
-pub fn specialize_audit_task(
-    schema: &mut Value,
-    task: crate::components::review::client::AuditTask,
-) {
-    use crate::components::review::client::AuditTask;
-    if task != AuditTask::Continuity {
-        if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-            props.remove("elapsed_minutes");
-        }
-        if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
-            required.retain(|value| value.as_str() != Some("elapsed_minutes"));
-        }
-    }
-}
-
-/// Shared process-backend wire shape; provider strictness is enforced on its schema.
+//! Provider-independent audit and verification wire contracts.
+/// Common audit response; provider strictness is enforced on its schema.
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct AuditWire {
     #[serde(default)]
     pub proposal_rejections: Vec<crate::components::planning::proposals::ProposalRejection>,
     pub requires_revision: bool,
     pub review: String,
+}
+/// Continuity audits must provide the narrative's elapsed time as a non-null integer.
+#[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub(crate) struct ContinuityAuditWire {
     #[serde(default)]
-    pub elapsed_minutes: Option<u32>,
+    pub proposal_rejections: Vec<crate::components::planning::proposals::ProposalRejection>,
+    pub requires_revision: bool,
+    pub review: String,
+    pub elapsed_minutes: u32,
 }
 #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct VerificationWire {
@@ -39,7 +29,17 @@ impl From<AuditWire> for crate::components::review::types::AuditResult {
             proposal_rejections: value.proposal_rejections,
             requires_revision: value.requires_revision,
             review: value.review,
-            elapsed_minutes: value.elapsed_minutes,
+            elapsed_minutes: None,
+        }
+    }
+}
+impl From<ContinuityAuditWire> for crate::components::review::types::AuditResult {
+    fn from(value: ContinuityAuditWire) -> Self {
+        Self {
+            proposal_rejections: value.proposal_rejections,
+            requires_revision: value.requires_revision,
+            review: value.review,
+            elapsed_minutes: Some(value.elapsed_minutes),
         }
     }
 }
@@ -49,51 +49,6 @@ impl From<VerificationWire> for crate::components::review::types::VerificationRe
             proposal_rejections: value.proposal_rejections,
             passed: value.passed,
             review: value.review,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::inference::backends::http::normalize_strict_schema_for_provider;
-    use strum::VariantArray;
-    #[test]
-    fn audit_lane_schemas_keep_only_meaningful_fields() {
-        use crate::components::review::client::AuditTask;
-        for &task in AuditTask::VARIANTS {
-            let mut schema = serde_json::to_value(schemars::schema_for!(
-                crate::components::review::wire::AuditWire
-            ))
-            .unwrap();
-            crate::components::review::wire::specialize_audit_task(&mut schema, task);
-            normalize_strict_schema_for_provider(&mut schema);
-            let props = schema["properties"].as_object().unwrap();
-            assert_eq!(
-                props.contains_key("elapsed_minutes"),
-                task == AuditTask::Continuity
-            );
-            assert!(!props.contains_key("voice_style"));
-            assert!(!props.contains_key("balance"));
-            assert!(props.contains_key("requires_revision") && props.contains_key("review"));
-            assert!(props.contains_key("proposal_rejections"));
-            let required = schema["required"].as_array().unwrap();
-            assert_eq!(required.len(), props.len());
-            assert!(
-                props
-                    .keys()
-                    .all(|key| required.contains(&serde_json::json!(key)))
-            );
-            assert_eq!(schema["additionalProperties"], false);
-            let mut payload = serde_json::json!({"requires_revision": false, "review": "pass"});
-            if task == AuditTask::Continuity {
-                payload["elapsed_minutes"] = 2.into();
-            }
-            let decoded: crate::components::review::wire::AuditWire =
-                serde_json::from_value(payload).unwrap();
-            assert_eq!(
-                decoded.elapsed_minutes,
-                (task == AuditTask::Continuity).then_some(2)
-            );
         }
     }
 }

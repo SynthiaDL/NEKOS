@@ -1,7 +1,7 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, prompts};
 use crate::common::fixture_runtime;
 use nekos::{
-    components::review::{client::AuditFormat, types::VerificationResult},
+    components::review::types::VerificationResult,
     inference::Result,
     inference::types::{ModelContent, ModelOutput, StructuredClient, StructuredRequest},
     repository::Repository,
@@ -114,10 +114,10 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
             .review
             .audits
             .iter()
-            .map(|p| (p.id.clone(), (audit_client.clone(), AuditFormat::Review)))
+            .map(|p| (p.id.clone(), audit_client.clone()))
             .collect(),
-        verification: (audit_client.clone(), AuditFormat::Review),
-        revision_continuity: (audit_client, AuditFormat::Review),
+        verification: audit_client.clone(),
+        revision_continuity: audit_client,
         balance: None,
         voice: Some(voice_client),
         planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),

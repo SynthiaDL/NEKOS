@@ -48,7 +48,7 @@ async fn main() -> nekos::Result<()> {
                 ).into());
             }
             let client = nekos::config::prepare_client(config.clone(), runtime.llm_backends())?
-                .build_review(&store)?;
+                .build_structured(Some(&store))?;
             Ok((id.clone(), client))
         })
         .collect::<nekos::Result<std::collections::BTreeMap<_, _>>>()?;
@@ -106,8 +106,7 @@ async fn main() -> nekos::Result<()> {
                     let result = tokio::time::timeout(
                         std::time::Duration::from_secs(180),
                         audit_task(
-                            &client.0,
-                            client.1,
+                            client,
                             request.task,
                             &request.instructions,
                             &request.question,
@@ -149,7 +148,7 @@ async fn main() -> nekos::Result<()> {
         )?;
         println!("round={round} all_audits_wall_ms={}", record["wall_ms"]);
         for client in clients.values() {
-            if let Some(runtime) = client.0.runtime() {
+            if let Some(runtime) = client.runtime() {
                 runtime
                     .finish_attempt(
                         &format!("corrector-probe-{round}"),

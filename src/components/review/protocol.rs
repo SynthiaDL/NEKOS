@@ -28,7 +28,7 @@ impl<T> ReviewResult<T, FeedbackChecked> {
 }
 use crate::{
     components::review::{
-        client::{AuditFormat, AuditTask, CorrectorOutput},
+        client::{AuditTask, CorrectorOutput},
         types::AuditResult,
     },
     inference::{
@@ -52,7 +52,6 @@ macro_rules! checked_feedback {
         }
         pub(crate) async fn $name<C: StructuredClient>(
             client: &C,
-            format: AuditFormat,
             $( $task: AuditTask, )?
             proposals: &ProposalCatalog,
             instructions: &str,
@@ -66,7 +65,7 @@ macro_rules! checked_feedback {
             let mut request_attempts = 0;
             let mut retry_wait_ms = 0;
             for round in 0..=2 {
-                let result = crate::components::review::client::$method(client, format, $( $task, )? instructions, question, &repair).await;
+                let result = crate::components::review::client::$method(client, $( $task, )? instructions, question, &repair).await;
                 let (error, rejected) = match result {
                     Ok(output) => {
                         usage += &output.usage;

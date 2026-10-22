@@ -260,24 +260,10 @@ async fn offline_runtime(
         audits: review
             .audits
             .iter()
-            .map(|a| {
-                (
-                    a.id.clone(),
-                    (
-                        OfflineClient,
-                        nekos::components::review::client::AuditFormat::Review,
-                    ),
-                )
-            })
+            .map(|a| (a.id.clone(), OfflineClient))
             .collect(),
-        verification: (
-            OfflineClient,
-            nekos::components::review::client::AuditFormat::Review,
-        ),
-        revision_continuity: (
-            OfflineClient,
-            nekos::components::review::client::AuditFormat::Review,
-        ),
+        verification: OfflineClient,
+        revision_continuity: OfflineClient,
         voice: None,
         balance: None,
         planning: BTreeMap::new(),

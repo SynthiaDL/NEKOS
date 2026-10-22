@@ -115,7 +115,7 @@ For single-audit comparisons:
 The tool loads this path itself; startup data keeps no review source path.
 For DeepSeek comparisons, setting `NEKOS_CLAIM_LEDGER` enables the tool-owned claim
 ledger schema and logging. This experiment reuses production audit schema/decoding
-and configured inference options; the production Review component has no experiment switch. Other export tools
+and configured inference options. All providers use the task-selected audit contract; continuity requires a non-null unsigned integer `elapsed_minutes`, while other audits omit that field. The extended schema validates `claims` before production wire decoding accepts the permitted extension. The production Review component has no experiment switch. Other export tools
 use `planning.toml` for Persona/Drama `--config`; production replay tools use the
 component files referenced by the runtime selected by `NEKOS_CONFIG`. Provider binaries/models use the
 existing `NEKOS_*` settings where supported by each entrypoint.

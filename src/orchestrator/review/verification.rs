@@ -42,8 +42,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             trace
                 .record_model_stage(
                     &stage,
-                    self.clients.verification.0.backend_name(),
-                    self.clients.verification.0.model_name(),
+                    self.clients.verification.backend_name(),
+                    self.clients.verification.model_name(),
                     output,
                 )
                 .await?;
@@ -52,8 +52,8 @@ impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
             trace
                 .record_model_stage(
                     &format!("revision_continuity_{}", check.round),
-                    self.clients.revision_continuity.0.backend_name(),
-                    self.clients.revision_continuity.0.model_name(),
+                    self.clients.revision_continuity.backend_name(),
+                    self.clients.revision_continuity.model_name(),
                     output,
                 )
                 .await?;

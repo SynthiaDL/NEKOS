@@ -1,9 +1,6 @@
 //! Local HTTP fixtures exercise experimental schemas without API calls.
 use nekos::{
-    components::review::{
-        client::{AuditFormat, AuditTask},
-        requests::AuditRequest,
-    },
+    components::review::{client::AuditTask, requests::AuditRequest},
     inference::{
         InferenceClient, LogicalContext,
         types::{CallOptions, ConfiguredClient},
@@ -78,17 +75,14 @@ fn response(content: &str) -> Value {
 
 #[tokio::test]
 async fn experimental_schema_keeps_task_contract_and_configured_options() {
-    for outcome in [false, true] {
+    for openrouter in [false, true] {
         for (task, valid_claims) in [
             (AuditTask::General, true),
             (AuditTask::Continuity, true),
             (AuditTask::Character, false),
         ] {
-            let mut value = if outcome {
-                json!({"outcome":"pass","content":"ok","proposal_rejections":[]})
-            } else {
-                json!({"requires_revision":false,"review":"ok","proposal_rejections":[]})
-            };
+            let mut value =
+                json!({"requires_revision":false,"review":"ok","proposal_rejections":[]});
             if task == AuditTask::Continuity {
                 value["elapsed_minutes"] = 7.into();
             }
@@ -106,7 +100,7 @@ async fn experimental_schema_keeps_task_contract_and_configured_options() {
                 "none".into(),
             )
             .unwrap();
-            let transport = if outcome {
+            let transport = if openrouter {
                 transport
                     .with_openrouter_provider("provider".into())
                     .unwrap()
@@ -126,16 +120,7 @@ async fn experimental_schema_keeps_task_contract_and_configured_options() {
                 question: "review".into(),
                 context: LogicalContext::snapshot("frozen input".into(), None),
             };
-            let result = nekos_tools::claim_ledger::audit(
-                &client,
-                if outcome {
-                    AuditFormat::Outcome
-                } else {
-                    AuditFormat::Review
-                },
-                &input,
-            )
-            .await;
+            let result = nekos_tools::claim_ledger::audit(&client, &input).await;
             assert_eq!(result.is_ok(), valid_claims);
             if let Ok(output) = result {
                 assert!(!output.value.requires_revision);

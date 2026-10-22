@@ -34,10 +34,12 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
         audits: bindings
             .audits
             .into_iter()
-            .map(|(id, c)| Ok((id, c.build_review(&storage)?)))
+            .map(|(id, c)| Ok((id, c.build_structured(Some(&storage))?)))
             .collect::<Result<_>>()?,
-        verification: bindings.verification.build_review(&storage)?,
-        revision_continuity: bindings.revision_continuity.build_review(&storage)?,
+        verification: bindings.verification.build_structured(Some(&storage))?,
+        revision_continuity: bindings
+            .revision_continuity
+            .build_structured(Some(&storage))?,
         balance: bindings
             .balance
             .map(|c| {

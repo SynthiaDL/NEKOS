@@ -1,7 +1,7 @@
 use nekos::repository::Repository;
 mod common;
 use nekos::components::review::client::AuditTask;
-use nekos::components::review::client::{AuditFormat, audit_task};
+use nekos::components::review::client::audit_task;
 use nekos::components::writing::client::write_context;
 use nekos::inference::types::ModelContent;
 use nekos::storage::Storage;
@@ -72,7 +72,6 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
         ]);
         audit_task(
             &c,
-            AuditFormat::Review,
             AuditTask::Character,
             "base instructions",
             include_str!("../prompts/review/voice-question.md"),

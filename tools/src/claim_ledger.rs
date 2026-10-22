@@ -2,7 +2,7 @@
 use nekos::{
     Result,
     components::review::{
-        client::{AuditFormat, CorrectorOutput},
+        client::{CorrectorOutput, audit_schema, decode_audit},
         requests::AuditRequest,
         types::AuditResult,
     },
@@ -16,10 +16,9 @@ const CLAIM_LEDGER_DESCRIPTION: &str = "在给出结论前先填写。逐条列�
 
 pub async fn audit(
     client: &(impl StructuredClient + ?Sized),
-    format: AuditFormat,
     input: &AuditRequest,
 ) -> Result<CorrectorOutput<AuditResult>> {
-    let mut schema = format.audit_schema(input.task)?;
+    let mut schema = audit_schema(input.task)?;
     schema["properties"]["claims"] = serde_json::json!({
         "type": "array",
         "description": CLAIM_LEDGER_DESCRIPTION,
@@ -51,5 +50,5 @@ pub async fn audit(
         .await?
         .into_completion();
     tracing::info!(lane, claims = %output.value["claims"], "audit claim ledger");
-    output.try_map(|value| format.decode_audit(value))
+    output.try_map(|value| decode_audit(input.task, value))
 }

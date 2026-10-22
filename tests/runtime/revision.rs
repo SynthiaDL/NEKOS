@@ -520,24 +520,10 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
                 .review
                 .audits
                 .iter()
-                .map(|a| {
-                    (
-                        a.id.clone(),
-                        (
-                            original.clone(),
-                            nekos::components::review::client::AuditFormat::Review,
-                        ),
-                    )
-                })
+                .map(|a| (a.id.clone(), original.clone()))
                 .collect(),
-            verification: (
-                verify.clone(),
-                nekos::components::review::client::AuditFormat::Review,
-            ),
-            revision_continuity: (
-                continuity.clone(),
-                nekos::components::review::client::AuditFormat::Review,
-            ),
+            verification: verify.clone(),
+            revision_continuity: continuity.clone(),
             balance: None,
             voice: None,
             planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),

@@ -2,7 +2,6 @@ mod planning_client;
 pub use planning_client::TestPlanningClient;
 
 use nekos::components::planning::PlanningTask;
-use nekos::components::review::client::AuditFormat;
 use nekos::inference::{ContextKind, LogicalContext, types::ModelContent};
 use strum::VariantArray;
 
@@ -33,10 +32,10 @@ pub fn fixture_runtime<
             .review
             .audits
             .iter()
-            .map(|a| (a.id.clone(), (corrector.clone(), AuditFormat::Review)))
+            .map(|a| (a.id.clone(), corrector.clone()))
             .collect(),
-        verification: (corrector.clone(), AuditFormat::Review),
-        revision_continuity: (corrector, AuditFormat::Review),
+        verification: corrector.clone(),
+        revision_continuity: corrector,
         voice: None,
         balance: None,
         planning: std::collections::BTreeMap::new(),
@@ -159,10 +158,10 @@ pub fn fixture_balance_runtime<
             .review
             .audits
             .iter()
-            .map(|a| (a.id.clone(), (corrector.clone(), AuditFormat::Review)))
+            .map(|a| (a.id.clone(), corrector.clone()))
             .collect(),
-        verification: (corrector.clone(), AuditFormat::Review),
-        revision_continuity: (corrector.clone(), AuditFormat::Review),
+        verification: corrector.clone(),
+        revision_continuity: corrector.clone(),
         voice: None,
         balance: Some(std::sync::Arc::new(corrector)),
         planning: std::collections::BTreeMap::new(),

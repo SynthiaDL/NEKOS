@@ -4,7 +4,6 @@
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::components::context::CommittedContext;
 use nekos::components::context::TranscriptTurn;
-use nekos::components::review::client::AuditFormat;
 use nekos::components::review::client::audit_task;
 use nekos::components::review::config::ReviewConfig;
 use nekos::components::review::requests::AuditRequest;
@@ -21,12 +20,7 @@ use std::{
 };
 
 enum ReplayClient {
-    Production(
-        (
-            nekos::inference::types::ConfiguredClient<nekos::inference::InferenceClient>,
-            AuditFormat,
-        ),
-    ),
+    Production(nekos::inference::types::ConfiguredClient<nekos::inference::InferenceClient>),
     ClaimLedger(nekos::inference::types::ConfiguredClient<nekos::inference::InferenceClient>),
 }
 impl ReplayClient {
@@ -39,10 +33,9 @@ impl ReplayClient {
         >,
     > {
         match self {
-            Self::Production((client, format)) => {
+            Self::Production(client) => {
                 audit_task(
                     client,
-                    *format,
                     request.task,
                     &request.instructions,
                     &request.question,
@@ -50,14 +43,12 @@ impl ReplayClient {
                 )
                 .await
             }
-            Self::ClaimLedger(client) => {
-                nekos_tools::claim_ledger::audit(client, AuditFormat::Review, request).await
-            }
+            Self::ClaimLedger(client) => nekos_tools::claim_ledger::audit(client, request).await,
         }
     }
     fn runtime(&self) -> Option<&nekos::inference::Runtime> {
         match self {
-            Self::Production((client, _)) | Self::ClaimLedger(client) => client.runtime(),
+            Self::Production(client) | Self::ClaimLedger(client) => client.runtime(),
         }
     }
 }
@@ -249,7 +240,7 @@ async fn main() -> nekos::Result<()> {
     let client = if backend == "deepseek" && std::env::var_os("NEKOS_CLAIM_LEDGER").is_some() {
         ReplayClient::ClaimLedger(config.build_structured(Some(&store))?)
     } else {
-        ReplayClient::Production(config.build_review(&store)?)
+        ReplayClient::Production(config.build_structured(Some(&store))?)
     };
     run_all(&client, &prompts, &dir, &out, parallel).await
 }

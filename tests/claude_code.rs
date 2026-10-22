@@ -1,6 +1,6 @@
 use nekos::inference::Error as InferenceError;
 use nekos::{
-    components::review::client::{AuditFormat, AuditTask, audit_task},
+    components::review::client::{AuditTask, audit_task},
     repository::Repository,
     storage::Storage,
 };
@@ -122,7 +122,6 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
         ]);
         audit_task(
             &c,
-            AuditFormat::Review,
             AuditTask::Character,
             "base instructions",
             include_str!("../prompts/review/voice-question.md"),

@@ -70,13 +70,9 @@ fn response(content: &str) -> Value {
 
 #[tokio::test]
 async fn provider_assembly_uses_production_audit_contracts() {
-    use nekos::components::review::client::{AuditFormat, AuditTask, audit_task};
-    for outcome in [false, true] {
-        let content = if outcome {
-            r#"{"outcome":"pass","content":"ok","proposal_rejections":[]}"#
-        } else {
-            r#"{"requires_revision":false,"review":"ok","proposal_rejections":[]}"#
-        };
+    use nekos::components::review::client::{AuditTask, audit_task};
+    for openrouter in [false, true] {
+        let content = r#"{"requires_revision":false,"review":"ok","proposal_rejections":[]}"#;
         let (url, captured) = mock_http(response(content));
         let transport = nekos::inference::backends::http::OpenAiClient::new(
             "key".into(),
@@ -86,22 +82,16 @@ async fn provider_assembly_uses_production_audit_contracts() {
             "none".into(),
         )
         .unwrap();
-        let transport = if outcome {
+        let transport = if openrouter {
             transport
                 .with_openrouter_provider("provider".into())
                 .unwrap()
         } else {
             transport.with_deepseek().unwrap()
         };
-        let format = if outcome {
-            AuditFormat::Outcome
-        } else {
-            AuditFormat::Review
-        };
         let client = nekos::inference::InferenceClient::new(std::sync::Arc::new(transport), None);
         let result = audit_task(
             &client,
-            format,
             AuditTask::General,
             "audit",
             "review",
@@ -113,11 +103,8 @@ async fn provider_assembly_uses_production_audit_contracts() {
         let (_, body) = captured.join().unwrap();
         let contract = body["messages"][0]["content"].as_str().unwrap();
         assert!(!contract.contains("\"claims\""), "{contract}");
-        assert!(contract.contains(if outcome {
-            "outcome"
-        } else {
-            "requires_revision"
-        }));
+        assert!(contract.contains("requires_revision"));
+        assert!(!contract.contains("\"outcome\""));
     }
 }
 
@@ -334,7 +321,6 @@ async fn deepseek_corrector_uses_system_roles_and_shared_audit_wire() {
     assert_eq!(client.backend_name(), "deepseek");
     let output = nekos::components::review::client::audit_task(
         &client,
-        nekos::components::review::client::AuditFormat::Review,
         nekos::components::review::client::AuditTask::General,
         "审校。",
         "只检查来源。",
