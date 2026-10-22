@@ -28,38 +28,18 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
 
     pub(super) async fn design_creative(
         &self,
-        planner: &mut WorldPlanningSession,
-        config: &crate::components::planning::DramaConfig<
-            crate::components::planning::ConfigChecked,
-        >,
-        input: &str,
+        planner: &mut WorldPlanningSession<'_>,
         root: &str,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<()> {
-        let context = planner.context();
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
-        let Some(mut creative) = CreativePlanning::new(
-            planner,
-            config,
-            context,
-            input,
-            root,
-            &attempt_id,
-            &request_id,
-        )?
+        let Some(mut creative) = CreativePlanning::new(planner, root, &attempt_id, &request_id)?
         else {
             return Ok(());
         };
         let setup_task = creative.setup_task()?;
-        let opening_task = creative
-            .opening_plan()
-            .cloned()
-            .map(|plan| {
-                let task = plan.task(&creative)?;
-                Ok::<_, crate::Error>((plan, task))
-            })
-            .transpose()?;
+        let opening_task = creative.opening_task()?;
         let mut setup_events = Vec::new();
         let mut opening_events = Vec::new();
         let setup = async {
@@ -78,12 +58,12 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
         };
         let opening = async {
             match &opening_task {
-                Some((plan, task)) => self
+                Some(task) => self
                     .execute_creative(
                         task,
                         creative.timeout_seconds(task.task),
                         &mut opening_events,
-                        |raw| creative.choose(plan, raw),
+                        |raw| creative.choose(raw),
                     )
                     .await
                     .map(Some),
@@ -94,11 +74,11 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
         if let Some(task) = &setup_task {
             self.record_events(task, setup_events, trace).await?;
         }
-        if let Some((_, task)) = &opening_task {
+        if let Some(task) = &opening_task {
             self.record_events(task, opening_events, trace).await?;
         }
         if let Some(setups) = setups? {
-            creative.accept_setups(setups);
+            creative.accept_setups(setups)?;
         }
         let mut selection = openings?;
         if let Some(selected) = selection
@@ -107,8 +87,8 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
         {
             self.review_opening(&creative, selected, trace).await?;
         }
-        let update = creative.finish(selection);
-        planner.apply_creative_state(update);
+        let update = creative.finish(selection)?;
+        planner.apply_creative_state(update)?;
         Ok(())
     }
     async fn review_opening(
@@ -144,7 +124,7 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
                 )
                 .await;
             self.record_events(&task, events, trace).await?;
-            selected.accept_revision(result?);
+            selected.accept_revision(result?)?;
         }
         Ok(())
     }

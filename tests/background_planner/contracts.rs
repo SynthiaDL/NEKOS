@@ -170,10 +170,12 @@ fn background_only_configuration_never_loads_drama_resources() {
     let planning = planning.unwrap();
     assert!(drama.is_none());
     let fixture = planner();
+    let checked_planning =
+        nekos::components::planning::config::CheckedPlanningConfig::new(planning.clone(), drama)
+            .unwrap();
     let session = WorldPlanningSession::new(
         fixture.state().clone(),
-        &nekos::components::planning::config::CheckedPlanningConfig::new(planning.clone(), drama)
-            .unwrap(),
+        &checked_planning,
         fixture.context().clone(),
         "continue".into(),
         "root".into(),

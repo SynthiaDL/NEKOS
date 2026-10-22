@@ -1,4 +1,5 @@
 //! Creative task construction, deterministic selection and tentative lifecycle changes.
+use super::identity::{CreativePreparationId, OpeningRevisionId, PlanningBoundaryId};
 use super::tasks::{PlanningRequest, PlanningTask};
 use crate::Result;
 use crate::components::context::StoryContext;
@@ -18,6 +19,16 @@ use crate::inference::types::{SchemaChecked, SchemaValue};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+
+fn same_origin<T: PartialEq>(actual: &T, expected: &T) -> Result<()> {
+    if actual != expected {
+        return Err(ComponentError::InvalidModelOutput(
+            "creative result belongs to a different or expired preparation".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy)]
 enum OpeningKind {
@@ -117,6 +128,9 @@ struct CreativeInput<'a, T> {
     diagnosis: Option<&'a OpeningReview>,
 }
 pub(crate) struct CreativePlanning<'a> {
+    origin: PlanningBoundaryId,
+    preparation: CreativePreparationId,
+    setups_applied: bool,
     state: DramaState,
     config: &'a DramaConfig<ConfigChecked>,
     context: &'a StoryContext,
@@ -131,17 +145,26 @@ pub(crate) struct CreativePlanning<'a> {
     opening: Option<OpeningPlan>,
 }
 /// A successfully prepared hook transition; application does not repeat validation or draws.
-pub(crate) struct PreparedSetups(crate::components::planning::drama::events::CreativeState);
+pub(crate) struct PreparedSetups {
+    origin: CreativePreparationId,
+    state: crate::components::planning::drama::events::CreativeState,
+}
 pub(crate) struct SelectedOpening {
+    origin: CreativePreparationId,
+    revision: OpeningRevisionId,
     plan: OpeningPlan,
     opening: Opening,
 }
-pub(crate) struct RevisedOpening(Opening);
+pub(crate) struct RevisedOpening {
+    origin: OpeningRevisionId,
+    opening: Opening,
+}
 enum OpeningOutcome {
-    Empty(OpeningKind),
+    Empty { kind: OpeningKind, owner_id: String },
     Selected(Box<SelectedOpening>),
 }
 pub(crate) struct OpeningSelection {
+    origin: CreativePreparationId,
     trace: Value,
     outcome: OpeningOutcome,
 }
@@ -149,35 +172,38 @@ impl OpeningSelection {
     pub(crate) fn selected_mut(&mut self) -> Option<&mut SelectedOpening> {
         match &mut self.outcome {
             OpeningOutcome::Selected(selected) => Some(selected),
-            OpeningOutcome::Empty(_) => None,
+            OpeningOutcome::Empty { .. } => None,
         }
     }
 }
-pub(crate) struct CreativeUpdate(DramaState);
+#[cfg_attr(test, derive(Clone))]
+pub(crate) struct CreativeUpdate {
+    origin: PlanningBoundaryId,
+    state: DramaState,
+}
 impl CreativeUpdate {
-    pub(super) fn into_state(self) -> DramaState {
-        self.0
+    pub(super) fn into_state(self, boundary: PlanningBoundaryId) -> Result<DramaState> {
+        same_origin(&self.origin, &boundary)?;
+        Ok(self.state)
     }
 }
 impl<'a> CreativePlanning<'a> {
     pub(crate) fn new(
-        planner: &WorldPlanningSession,
-        config: &'a DramaConfig<ConfigChecked>,
-        context: &'a StoryContext,
-        input: &str,
+        planner: &'a WorldPlanningSession<'a>,
         root: &str,
         attempt: &'a str,
         request_id: &'a str,
     ) -> Result<Option<Self>> {
-        if !config.enabled() {
+        let decision = planner.creative_decision();
+        if !decision.setups {
             return Ok(None);
         }
-        let Some(state) = planner.state().drama.as_ref() else {
-            return Ok(None);
-        };
-        if state.strongly_coupled() {
-            return Ok(None);
-        }
+        let config = planner.drama_config()?;
+        let context = planner.context();
+        let input = planner.input();
+        let state = planner.state().drama.as_ref().ok_or_else(|| {
+            ComponentError::InvalidModelOutput("creative decision requires a drama state".into())
+        })?;
         let turn = context.transcript.len() + 1;
         let mut foreground = planner.state().background.foreground.clone();
         foreground.retain(|a| !state.topology.omitted().contains(a));
@@ -191,23 +217,28 @@ impl<'a> CreativePlanning<'a> {
             context.session.last_turn_id.as_deref(),
             input,
         )?;
-        let topology_priority = state
-            .pending_allocation
-            .as_ref()
-            .is_some_and(|p| p.direction.topology_allocation)
-            || state
-                .directions()
-                .any(|d| d.topology_allocation && d.core.created_turn == turn);
-        let ready = (!planner.new_direction_blocked() && !topology_priority)
-            .then(|| state.creative.ready_hook())
-            .flatten();
         let settled_foreground = foreground.clone();
-        let opening = if let Some(hook) = ready {
+        let opening = if let Some(super::drama::CreativeTarget::Payoff(id)) = &decision.target {
+            let hook = state
+                .creative
+                .hooks
+                .iter()
+                .find(|h| &h.id == id)
+                .ok_or_else(|| {
+                    ComponentError::InvalidModelOutput("decided payoff is missing".into())
+                })?;
             Some(OpeningPlan::Payoff {
                 hook: hook.clone(),
                 foreground,
             })
-        } else if let Some(pending) = &state.pending_allocation {
+        } else if let Some(super::drama::CreativeTarget::Opening(id)) = &decision.target {
+            let pending = state
+                .pending_allocation
+                .as_ref()
+                .filter(|p| &p.direction.core.id == id)
+                .ok_or_else(|| {
+                    ComponentError::InvalidModelOutput("decided allocation is missing".into())
+                })?;
             let selections: Vec<_> = pending
                 .direction
                 .core
@@ -240,6 +271,9 @@ impl<'a> CreativePlanning<'a> {
             None
         };
         Ok(Some(Self {
+            origin: planner.boundary_id(),
+            preparation: CreativePreparationId::new(),
+            setups_applied: false,
             state: state.clone(),
             config,
             context,
@@ -402,19 +436,25 @@ impl<'a> CreativePlanning<'a> {
             &self.seed,
             self.turn,
         )?;
-        Ok(PreparedSetups(next))
+        Ok(PreparedSetups {
+            origin: self.preparation,
+            state: next,
+        })
     }
-    pub(crate) fn accept_setups(&mut self, prepared: PreparedSetups) {
-        self.state.creative = prepared.0;
+    pub(crate) fn accept_setups(&mut self, prepared: PreparedSetups) -> Result<()> {
+        same_origin(&prepared.origin, &self.preparation)?;
+        if self.setups_applied {
+            return Err(ComponentError::InvalidModelOutput("setups already applied".into()).into());
+        }
+        self.state.creative = prepared.state;
+        self.setups_applied = true;
+        Ok(())
     }
-    pub(crate) fn opening_plan(&self) -> Option<&OpeningPlan> {
-        self.opening.as_ref()
-    }
-    pub(crate) fn choose(
-        &self,
-        plan: &OpeningPlan,
-        raw: SchemaValue<SchemaChecked>,
-    ) -> Result<OpeningSelection> {
+    pub(crate) fn choose(&self, raw: SchemaValue<SchemaChecked>) -> Result<OpeningSelection> {
+        let plan = self
+            .opening
+            .as_ref()
+            .ok_or_else(|| ComponentError::InvalidModelOutput("no opening was decided".into()))?;
         let mut result: Openings = raw.decode()?;
         let constraints = plan.constraints();
         let phase = match plan.kind() {
@@ -432,7 +472,13 @@ impl<'a> CreativePlanning<'a> {
         let (trace, outcome) = if valid.is_empty() {
             (
                 json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate; allocation not consumed"}),
-                OpeningOutcome::Empty(plan.kind()),
+                OpeningOutcome::Empty {
+                    kind: plan.kind(),
+                    owner_id: match plan {
+                        OpeningPlan::Opening { direction, .. } => direction.core.id.clone(),
+                        OpeningPlan::Payoff { hook, .. } => hook.id.clone(),
+                    },
+                },
             )
         } else {
             let (index, point) =
@@ -440,15 +486,28 @@ impl<'a> CreativePlanning<'a> {
             (
                 json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":valid[index]}),
                 OpeningOutcome::Selected(Box::new(SelectedOpening {
+                    origin: self.preparation,
+                    revision: OpeningRevisionId::new(),
                     plan: plan.clone(),
                     opening: result.candidates.swap_remove(valid[index]),
                 })),
             )
         };
-        Ok(OpeningSelection { trace, outcome })
+        Ok(OpeningSelection {
+            origin: self.preparation,
+            trace,
+            outcome,
+        })
     }
-    pub(crate) fn finish(mut self, selection: Option<OpeningSelection>) -> CreativeUpdate {
+    pub(crate) fn finish(mut self, selection: Option<OpeningSelection>) -> Result<CreativeUpdate> {
+        if self.opening.is_some() != selection.is_some() {
+            return Err(ComponentError::InvalidModelOutput(
+                "creative selection does not match the decided task".into(),
+            )
+            .into());
+        }
         if let Some(selection) = selection {
+            same_origin(&selection.origin, &self.preparation)?;
             self.state.creative.opening_trace = Some(selection.trace);
             match selection.outcome {
                 OpeningOutcome::Selected(selected) => match selected.plan {
@@ -459,23 +518,40 @@ impl<'a> CreativePlanning<'a> {
                                 opening: selected.opening,
                             });
                     }
-                    OpeningPlan::Opening { .. } => {
-                        self.state
-                            .accept_opening(Some(selected.opening), self.config, self.turn);
+                    OpeningPlan::Opening { direction, .. } => {
+                        self.state.accept_opening(
+                            &direction.core.id,
+                            Some(selected.opening),
+                            self.config,
+                            self.turn,
+                        )?;
                     }
                 },
-                OpeningOutcome::Empty(OpeningKind::Opening) => {
-                    self.state.accept_opening(None, self.config, self.turn);
+                OpeningOutcome::Empty {
+                    kind: OpeningKind::Opening,
+                    owner_id,
+                } => {
+                    self.state
+                        .accept_opening(&owner_id, None, self.config, self.turn)?;
                 }
-                OpeningOutcome::Empty(OpeningKind::Payoff) => {}
+                OpeningOutcome::Empty {
+                    kind: OpeningKind::Payoff,
+                    ..
+                } => {}
             }
         }
-        CreativeUpdate(self.state)
+        Ok(CreativeUpdate {
+            origin: self.origin,
+            state: self.state,
+        })
     }
 }
-impl OpeningPlan {
-    pub(crate) fn task(&self, creative: &CreativePlanning<'_>) -> Result<PlanningRequest> {
-        creative.task(CreativeRequest::Generate(self))
+impl CreativePlanning<'_> {
+    pub(crate) fn opening_task(&self) -> Result<Option<PlanningRequest>> {
+        self.opening
+            .as_ref()
+            .map(|plan| self.task(CreativeRequest::Generate(plan)))
+            .transpose()
     }
 }
 pub(crate) fn decode_opening_review(raw: SchemaValue<SchemaChecked>) -> Result<OpeningReview> {
@@ -487,6 +563,7 @@ impl SelectedOpening {
         &self,
         creative: &CreativePlanning<'_>,
     ) -> Result<Option<PlanningRequest>> {
+        same_origin(&self.origin, &creative.preparation)?;
         if !creative.config.event_designer().opening_review_enabled
             || !matches!(self.plan, OpeningPlan::Opening { .. })
         {
@@ -499,6 +576,7 @@ impl SelectedOpening {
         creative: &CreativePlanning<'_>,
         diagnosis: &OpeningReview,
     ) -> Result<Option<PlanningRequest>> {
+        same_origin(&self.origin, &creative.preparation)?;
         if !diagnosis.requires_revision() {
             return Ok(None);
         }
@@ -539,10 +617,16 @@ impl SelectedOpening {
             )
             .into());
         }
-        Ok(RevisedOpening(candidate))
+        Ok(RevisedOpening {
+            origin: self.revision,
+            opening: candidate,
+        })
     }
-    pub(crate) fn accept_revision(&mut self, value: RevisedOpening) {
-        self.opening = value.0;
+    pub(crate) fn accept_revision(&mut self, value: RevisedOpening) -> Result<()> {
+        same_origin(&value.origin, &self.revision)?;
+        self.opening = value.opening;
+        self.revision = OpeningRevisionId::new();
+        Ok(())
     }
 }
 
@@ -604,6 +688,9 @@ mod tests {
             evidence: vec![Citation { turn: 1 }],
         });
         let mut creative = CreativePlanning {
+            origin: PlanningBoundaryId::new(),
+            preparation: CreativePreparationId::new(),
+            setups_applied: false,
             state,
             config: &config,
             context: &context,
@@ -619,7 +706,21 @@ mod tests {
         };
         let prepared = creative.prepare_setups(checked::<HookProposals>(json!({"events":[{"event_id":"event","candidates":[{"detail":"a note","existing_evidence":null,"future_direction":"read the note later","earliest_time":null,"required_conditions":[],"invalidating_conditions":[]}]}]}))).unwrap();
         assert!(creative.state.creative.hooks.is_empty());
-        creative.accept_setups(prepared);
+        let duplicate = PreparedSetups {
+            origin: prepared.origin,
+            state: prepared.state.clone(),
+        };
+        let foreign = PreparedSetups {
+            origin: CreativePreparationId::new(),
+            state: prepared.state.clone(),
+        };
+        let before = creative.state.clone();
+        assert!(creative.accept_setups(foreign).is_err());
+        assert_eq!(creative.state, before);
+        creative.accept_setups(prepared).unwrap();
+        let after = creative.state.clone();
+        assert!(creative.accept_setups(duplicate).is_err());
+        assert_eq!(creative.state, after);
         assert_eq!(creative.state.creative.setup_attempted_event_ids, ["event"]);
         assert_eq!(creative.state.creative.hooks.len(), 1);
         assert_eq!(creative.state.creative.hooks[0].proposal.detail, "a note");
@@ -635,6 +736,8 @@ mod tests {
             unresolved: "continue".into(),
         };
         let mut selected = SelectedOpening {
+            origin: CreativePreparationId::new(),
+            revision: OpeningRevisionId::new(),
             plan: OpeningPlan::Opening {
                 direction: crate::components::planning::drama::Direction {
                     topology_allocation: false,
@@ -670,7 +773,25 @@ mod tests {
         let prepared = selected
             .prepare_revision(checked::<Openings>(json!({"candidates":[revised]})))
             .unwrap();
-        selected.accept_revision(prepared);
+        let mut other = SelectedOpening {
+            origin: CreativePreparationId::new(),
+            revision: OpeningRevisionId::new(),
+            plan: selected.plan.clone(),
+            opening: selected.opening.clone(),
+        };
+        let foreign = selected
+            .prepare_revision(checked::<Openings>(json!({"candidates":[revised]})))
+            .unwrap();
+        let before = other.opening.clone();
+        assert!(other.accept_revision(foreign).is_err());
+        assert_eq!(other.opening, before);
+        let stale = selected
+            .prepare_revision(checked::<Openings>(json!({"candidates":[revised]})))
+            .unwrap();
+        selected.accept_revision(prepared).unwrap();
+        let after = selected.opening.clone();
+        assert!(selected.accept_revision(stale).is_err());
+        assert_eq!(selected.opening, after);
         assert_eq!(selected.opening.beginning, "revised");
         assert_eq!(selected.opening.actors, ["a", "b"]);
     }
@@ -694,6 +815,140 @@ mod tests {
             created_turn: 1,
             reason: String::new(),
         }
+    }
+    fn settle(planner: &mut WorldPlanningSession) {
+        use crate::components::planning::WorldUpdate;
+        use crate::components::planning::drama::{Eligibility, InterventionAssessment};
+        use crate::components::planning::output::WorldPlanningUpdate;
+        let foreground = planner.drama_config().unwrap().characters().to_vec();
+        let assessment = InterventionAssessment {
+            eligibility: foreground
+                .iter()
+                .map(|actor| Eligibility {
+                    actor: actor.clone(),
+                    available: false,
+                    present: false,
+                    exclusions: vec![],
+                    active_facets: vec![],
+                })
+                .collect(),
+            metrics: None,
+            reviews: vec![],
+            block_new_reason: None,
+            facts: crate::components::planning::drama::events::FactReview::default(),
+            topology_turns: vec![],
+            required_actors: vec![],
+            pending_requests: vec![],
+        };
+        let value = WorldPlanningUpdate {
+            background: crate::components::planning::background::BackgroundUpdate {
+                target_time: planner.context().current_time.clone(),
+                foreground,
+                visible: vec![],
+                updates: vec![],
+            },
+            drama: Some(assessment),
+            appearances: vec![],
+        };
+        WorldUpdate::new(value)
+            .prepare(planner)
+            .unwrap()
+            .apply(planner)
+            .unwrap();
+    }
+    fn settled_planner(payoff: bool) -> WorldPlanningSession<'static> {
+        static SETTINGS: std::sync::OnceLock<
+            crate::components::planning::config::CheckedPlanningConfig,
+        > = std::sync::OnceLock::new();
+        let settings = SETTINGS.get_or_init(|| {
+            let prompts =
+                crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml"))
+                    .unwrap();
+            crate::components::planning::config::CheckedPlanningConfig::new(
+                prompts.planner().as_ref().unwrap().planner().clone(),
+                prompts.drama_designer().cloned(),
+            )
+            .unwrap()
+        });
+        let mut world = crate::components::planning::state::PlanningState::default();
+        if payoff {
+            world
+                .drama
+                .as_mut()
+                .unwrap()
+                .creative
+                .hooks
+                .push(ready_payoff_hook());
+        }
+        let mut planner = WorldPlanningSession::new(
+            world,
+            settings,
+            empty_context(),
+            "continue".into(),
+            "root".into(),
+        )
+        .unwrap();
+        settle(&mut planner);
+        planner
+    }
+    #[test]
+    fn creative_updates_reject_other_sessions_stale_boundaries_and_reapplication_atomically() {
+        let mut owner = settled_planner(false);
+        let mut other = settled_planner(false);
+        let update = CreativePlanning::new(&owner, "root", "attempt", "request")
+            .unwrap()
+            .unwrap()
+            .finish(None)
+            .unwrap();
+        let before = other.state().clone();
+        assert!(other.apply_creative_state(update.clone()).is_err());
+        assert_eq!(other.state(), &before);
+        let stale = CreativePlanning::new(&owner, "root", "attempt", "request")
+            .unwrap()
+            .unwrap()
+            .finish(None)
+            .unwrap();
+        owner.apply_creative_state(update.clone()).unwrap();
+        let after = owner.state().clone();
+        assert!(owner.apply_creative_state(update).is_err());
+        assert_eq!(owner.state(), &after);
+        let after = owner.state().clone();
+        assert!(owner.apply_creative_state(stale).is_err());
+        assert_eq!(owner.state(), &after);
+        assert!(
+            CreativePlanning::new(&owner, "root", "attempt", "request")
+                .unwrap()
+                .is_none()
+        );
+    }
+    fn payoff_selection(creative: &CreativePlanning<'_>) -> OpeningSelection {
+        let candidates: Vec<_> = (0..creative.settings(PlanningTask::Payoff).candidate_count)
+            .map(|_| Opening {
+                beginning: "begin".into(),
+                new_details: vec![],
+                actors: vec!["巧克力".into()],
+                selection_actors: vec!["巧克力".into()],
+                unresolved: "continue".into(),
+            })
+            .collect();
+        creative
+            .choose(checked::<Openings>(json!({"candidates": candidates})))
+            .unwrap()
+    }
+    #[test]
+    fn selections_cannot_cross_preparations() {
+        let planner = settled_planner(true);
+        let a = CreativePlanning::new(&planner, "root", "attempt", "request")
+            .unwrap()
+            .unwrap();
+        let b = CreativePlanning::new(&planner, "root", "attempt", "request")
+            .unwrap()
+            .unwrap();
+        let mut left = payoff_selection(&a);
+        let selected = left.selected_mut().unwrap();
+        assert!(selected.review_task(&b).is_err());
+        assert!(b.finish(Some(left)).is_err());
+        assert!(a.finish(None).is_err());
     }
     #[test]
     fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
@@ -721,47 +976,42 @@ mod tests {
         state.creative.opening_trace = Some(json!({"diagnostic_only":"also changed"}));
         let mut left = WorldPlanningSession::new(
             world,
-            &crate::components::planning::config::CheckedPlanningConfig::new(
-                planning.planner().clone(),
-                Some(first.clone()),
-            )
-            .unwrap(),
+            planning,
             context.clone(),
             "continue".into(),
             "root".into(),
+        )
+        .unwrap();
+        let second_planning = crate::components::planning::config::CheckedPlanningConfig::new(
+            planning.planner().clone(),
+            Some(second.clone()),
         )
         .unwrap();
         let mut right = WorldPlanningSession::new(
             changed,
-            &crate::components::planning::config::CheckedPlanningConfig::new(
-                planning.planner().clone(),
-                Some(second.clone()),
-            )
-            .unwrap(),
+            &second_planning,
             context.clone(),
             "continue".into(),
             "root".into(),
         )
         .unwrap();
-        let a = CreativePlanning::new(
-            &left, &first, &context, "continue", "root", "attempt", "request",
-        )
-        .unwrap()
-        .unwrap();
-        let b = CreativePlanning::new(
-            &right, &second, &context, "continue", "root", "attempt", "request",
-        )
-        .unwrap()
-        .unwrap();
+        settle(&mut left);
+        settle(&mut right);
+        let a = CreativePlanning::new(&left, "root", "attempt", "request")
+            .unwrap()
+            .unwrap();
+        let b = CreativePlanning::new(&right, "root", "attempt", "request")
+            .unwrap()
+            .unwrap();
         assert_eq!(a.seed, b.seed);
-        let ap = a.opening_plan().unwrap();
-        let bp = b.opening_plan().unwrap();
+
         assert_ne!(
-            ap.task(&a).unwrap().request.instructions,
-            bp.task(&b).unwrap().request.instructions
+            a.opening_task().unwrap().unwrap().request.instructions,
+            b.opening_task().unwrap().unwrap().request.instructions
         );
         assert!(
-            !bp.task(&b)
+            !b.opening_task()
+                .unwrap()
                 .unwrap()
                 .request
                 .input
@@ -778,10 +1028,13 @@ mod tests {
             })
             .collect();
         let raw = json!({"candidates":candidates});
-        let selected_a = a.choose(ap, checked::<Openings>(raw.clone())).unwrap();
-        let selected_b = b.choose(bp, checked::<Openings>(raw)).unwrap();
-        left.apply_creative_state(a.finish(Some(selected_a)));
-        right.apply_creative_state(b.finish(Some(selected_b)));
+        let selected_a = a.choose(checked::<Openings>(raw.clone())).unwrap();
+        let selected_b = b.choose(checked::<Openings>(raw)).unwrap();
+        left.apply_creative_state(a.finish(Some(selected_a)).unwrap())
+            .unwrap();
+        right
+            .apply_creative_state(b.finish(Some(selected_b)).unwrap())
+            .unwrap();
         assert_eq!(
             left.state()
                 .drama

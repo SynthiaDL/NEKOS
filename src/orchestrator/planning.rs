@@ -92,9 +92,8 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             self.record_events(&drawn.task, events, trace).await?;
             planner.apply_draw_characterizations(result?)?;
         }
-        if let Some(config) = config {
-            self.design_creative(&mut planner, config, input, &root, trace)
-                .await?;
+        if config.is_some() {
+            self.design_creative(&mut planner, &root, trace).await?;
         }
         trace
             .record_stage(
@@ -111,7 +110,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
     }
     async fn recognize_world(
         &self,
-        planner: &WorldPlanningSession,
+        planner: &WorldPlanningSession<'_>,
         context: &StoryContext,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<RecognizedWorld> {
@@ -120,11 +119,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         let mut background_task = planner.background_task()?;
         background_task.bind(context, &attempt_id, &request_id)?;
         let mut tasks = planner.recognition_tasks()?;
-        let deferred = tasks
-            .iter()
-            .position(|task| task.task == PlanningTask::Characterizations)
-            .map(|index| planner.characterization_template(tasks.remove(index)))
-            .transpose()?;
+        let deferred = planner.characterization_template()?;
         if let Some(task) = planner.coupling_task()? {
             tasks.push(task);
         }

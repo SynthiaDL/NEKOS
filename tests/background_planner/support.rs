@@ -3,23 +3,40 @@ use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::state::PlanningState;
 use nekos::contracts::persistence::Session;
 
-pub(super) fn planner() -> WorldPlanningSession {
+fn settings(enabled: bool) -> &'static nekos::components::planning::config::CheckedPlanningConfig {
+    static ENABLED: std::sync::OnceLock<
+        nekos::components::planning::config::CheckedPlanningConfig,
+    > = std::sync::OnceLock::new();
+    static DISABLED: std::sync::OnceLock<
+        nekos::components::planning::config::CheckedPlanningConfig,
+    > = std::sync::OnceLock::new();
+    let owner = if enabled { &ENABLED } else { &DISABLED };
+    owner.get_or_init(|| {
+        let mut p = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+        crate::typestate::edit_drama(&mut p, |d| {
+            *d.enabled_mut() = enabled;
+            d.characterizations_mut().enabled = false;
+        });
+        nekos::components::planning::config::CheckedPlanningConfig::new(
+            p.planner.as_ref().unwrap().clone(),
+            enabled.then(|| p.drama_designer.unwrap()),
+        )
+        .unwrap()
+    })
+}
+
+pub(super) fn planner() -> WorldPlanningSession<'static> {
     planner_with_drama(false)
 }
 
-pub(super) fn planner_with_drama(enabled: bool) -> WorldPlanningSession {
+pub(super) fn planner_with_drama(enabled: bool) -> WorldPlanningSession<'static> {
     planner_with_history(enabled, vec![])
 }
 
 pub(super) fn planner_with_history(
     enabled: bool,
     transcript: Vec<nekos::components::context::TranscriptTurn>,
-) -> WorldPlanningSession {
-    let mut p = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    crate::typestate::edit_drama(&mut p, |d| {
-        *d.enabled_mut() = enabled;
-        d.characterizations_mut().enabled = false;
-    });
+) -> WorldPlanningSession<'static> {
     let context = StoryContext {
         session: Session {
             id: "session".into(),
@@ -35,11 +52,7 @@ pub(super) fn planner_with_history(
     };
     WorldPlanningSession::new(
         PlanningState::default(),
-        &nekos::components::planning::config::CheckedPlanningConfig::new(
-            p.planner.as_ref().unwrap().clone(),
-            enabled.then(|| p.drama_designer.unwrap()),
-        )
-        .unwrap(),
+        settings(enabled),
         context,
         String::new(),
         "seed".into(),
@@ -48,23 +61,15 @@ pub(super) fn planner_with_history(
 }
 
 pub(super) fn edit_initial_state(
-    planner: &mut WorldPlanningSession,
+    planner: &mut WorldPlanningSession<'static>,
     edit: impl FnOnce(&mut PlanningState),
 ) {
     let mut state = planner.state().clone();
     edit(&mut state);
-    let mut prompts = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    crate::typestate::edit_drama(&mut prompts, |config| {
-        *config.enabled_mut() = state.drama.is_some();
-        config.characterizations_mut().enabled = false;
-    });
+    let settings = settings(state.drama.is_some());
     *planner = WorldPlanningSession::new(
         state,
-        &nekos::components::planning::config::CheckedPlanningConfig::new(
-            prompts.planner.as_ref().unwrap().clone(),
-            prompts.drama_designer.filter(|d| *d.enabled()),
-        )
-        .unwrap(),
+        settings,
         planner.context().clone(),
         String::new(),
         "seed".into(),

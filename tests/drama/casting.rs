@@ -1,4 +1,9 @@
-use super::support::{catalog, eligible};
+use super::support::{catalog, eligible as facts};
+use nekos::components::planning::drama::Candidate;
+
+fn eligible(actor: &str, available: bool) -> Candidate {
+    Candidate::from_projection(&facts(actor, available))
+}
 use nekos::components::planning::drama::Impact;
 use nekos::components::planning::drama::realization::Profile;
 use nekos::components::planning::drama::realization::Relation;
@@ -205,10 +210,10 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
     // An unavailable sister gets no draw; remaining candidates stay uniform.
     f.profiles[0].required = true;
     let mut pool = pool;
-    pool.iter_mut()
-        .find(|e| e.actor == "巧克力")
-        .unwrap()
-        .available = false;
+    *pool
+        .iter_mut()
+        .find(|e| e.facts().actor == "巧克力")
+        .unwrap() = eligible("巧克力", false);
     let mut counts = std::collections::BTreeMap::new();
     for seed in 0..4000 {
         let s = sample(&f, "香草", &pool, "嘉祥", &seed.to_string());

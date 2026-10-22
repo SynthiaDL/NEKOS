@@ -118,16 +118,24 @@ async fn main() -> nekos::Result<()> {
         )
     };
     let mut planner = build_planner(context.clone())?;
-    let mut task = planner
-        .recognition_tasks()?
-        .into_iter()
-        .find(|r| r.task == args.component.task())
-        .ok_or_else(|| {
+    let component_task = |planner: &WorldPlanningSession| -> nekos::Result<_> {
+        let task = if matches!(args.component, Component::Characterizations) {
+            planner.characterization_task()?
+        } else {
+            planner
+                .recognition_tasks()?
+                .into_iter()
+                .find(|r| r.task == args.component.task())
+        };
+        task.ok_or_else(|| {
             ConfigError::InvalidConfiguration(format!(
                 "component {:?} is not applicable at this boundary",
                 args.component
             ))
-        })?;
+            .into()
+        })
+    };
+    let mut task = component_task(&planner)?;
     // Use the exact captured payload, not a newly reconstructed approximation.
     if let Some(input) = &fixture.request_input {
         task.request.input = serde_json::to_string(input)?.into();
@@ -203,11 +211,7 @@ async fn main() -> nekos::Result<()> {
                 narrative: narrative.into(),
             });
             planner = build_planner(context.clone())?;
-            task = planner
-                .recognition_tasks()?
-                .into_iter()
-                .find(|r| r.task == args.component.task())
-                .unwrap();
+            task = component_task(&planner)?;
         }
         let attempt = format!("probe-attempt-{index}");
         task.bind(&context, &attempt, &format!("probe-request-{index}"))?;
@@ -234,19 +238,36 @@ async fn main() -> nekos::Result<()> {
         let schema = task.request.check_output(result.value.clone());
         let schema_passed = schema.is_ok();
         let schema_error = schema.as_ref().err().map(ToString::to_string);
-        let semantic = schema
-            .map_err(nekos::Error::from)
-            .and_then(|checked| {
-                checked.decode_with(|value| RecognitionResult::decode(task.task, value))
-            })
-            .and_then(|value| {
-                planner.check_recognition(
-                    nekos::components::planning::Recognition::new(value),
-                    &planner.check_background(nekos::components::planning::Background::new(
-                        fixture.background.clone(),
-                    ))?,
-                )
-            });
+        let semantic = schema.map_err(nekos::Error::from).and_then(|checked| {
+            if matches!(args.component, Component::Characterizations) {
+                let result: nekos::components::planning::CharacterizationsResult =
+                    checked.decode()?;
+                let config = prompt.drama().ok_or_else(|| {
+                    ConfigError::InvalidConfiguration(
+                        "characterization probe requires drama".into(),
+                    )
+                })?;
+                let offered = config.characterizations().offered(
+                    &planner.state().background.foreground,
+                    &planner.context().session.player_character,
+                );
+                config
+                    .characterizations()
+                    .validate_verdicts(&offered, &result.characterizations)?;
+                Ok(())
+            } else {
+                let value =
+                    checked.decode_with(|value| RecognitionResult::decode(task.task, value))?;
+                planner
+                    .check_recognition(
+                        nekos::components::planning::Recognition::new(value),
+                        &planner.check_background(nekos::components::planning::Background::new(
+                            fixture.background.clone(),
+                        ))?,
+                    )
+                    .map(|_| ())
+            }
+        });
         let artifact = serde_json::json!({"run":index,"model":args.model,"effort":args.effort,"wall_ms":wall_ms,
             "duration_ms":result.metrics.duration_ms,"usage":result.usage,"input_bytes":task.request.input.text().len(),"continuous":args.continuous,"logical_context_fingerprint":task.request.logical_context.as_ref().unwrap().fingerprint(),
             "schema_passed":schema_passed,"semantic_passed":semantic.is_ok(),

@@ -1,4 +1,5 @@
 //! Model result interpretation and draw-scoped characterization applicability.
+use super::identity::PlanningBoundaryId;
 use super::{
     prepared::{CallEvent, PlanningCallExecutor, PreparedOutput},
     tasks::{CharacterizationsResult, PlanningRequest, RecognitionResult},
@@ -7,7 +8,7 @@ use crate::components::error::Error as ComponentError;
 use crate::{Result, components::planning::WorldPlanningSession};
 
 pub(crate) struct Recognizing<'a> {
-    pub(crate) planner: &'a WorldPlanningSession,
+    pub(crate) planner: &'a WorldPlanningSession<'a>,
 }
 impl Recognizing<'_> {
     pub(crate) async fn background<C: crate::inference::types::StructuredClient + ?Sized>(
@@ -40,21 +41,20 @@ impl Recognizing<'_> {
     }
 }
 pub(crate) struct CharacterizationTemplate {
-    task: PlanningRequest,
     offered: Vec<crate::components::planning::characterization::Candidate>,
     snapshot: super::planner::requests::CharacterizationSnapshot,
 }
 pub(crate) struct DrawCharacterizations {
     pub(crate) task: PlanningRequest,
     ids: Vec<String>,
-    origin: std::sync::Arc<()>,
+    origin: PlanningBoundaryId,
 }
 pub(crate) struct DrawVerdicts<State = crate::contracts::state::Unchecked> {
     value: CharacterizationsResult,
     state: State,
 }
 pub(crate) struct DrawChecked {
-    origin: std::sync::Arc<()>,
+    origin: PlanningBoundaryId,
 }
 impl DrawVerdicts {
     fn check(self, task: &DrawCharacterizations) -> Result<DrawVerdicts<DrawChecked>> {
@@ -73,7 +73,7 @@ impl DrawVerdicts {
         Ok(DrawVerdicts {
             value: self.value,
             state: DrawChecked {
-                origin: task.origin.clone(),
+                origin: task.origin,
             },
         })
     }
@@ -82,9 +82,9 @@ impl DrawVerdicts<DrawChecked> {
     /// Consume the verdicts only at the draw boundary that checked their candidate IDs.
     pub(super) fn into_values_for(
         self,
-        boundary: &std::sync::Arc<()>,
+        boundary: PlanningBoundaryId,
     ) -> Result<CharacterizationsResult> {
-        if !std::sync::Arc::ptr_eq(&self.state.origin, boundary) {
+        if self.state.origin != boundary {
             return Err(ComponentError::InvalidModelOutput(
                 "world planning: characterizations belong to a different planning boundary".into(),
             )
@@ -95,18 +95,13 @@ impl DrawVerdicts<DrawChecked> {
 }
 impl CharacterizationTemplate {
     pub(crate) fn new(
-        task: PlanningRequest,
         snapshot: super::planner::requests::CharacterizationSnapshot,
         offered: Vec<crate::components::planning::characterization::Candidate>,
     ) -> Self {
-        Self {
-            task,
-            offered,
-            snapshot,
-        }
+        Self { offered, snapshot }
     }
     pub(crate) fn narrow(
-        mut self,
+        self,
         planner: &WorldPlanningSession,
     ) -> Result<Option<DrawCharacterizations>> {
         let selections = planner.drawn_characterization_selections();
@@ -126,9 +121,8 @@ impl CharacterizationTemplate {
             return Ok(None);
         }
         let ids = selected.iter().map(|c| c.id.clone()).collect();
-        self.snapshot.request(&mut self.task.request, &selected)?;
         Ok(Some(DrawCharacterizations {
-            task: self.task,
+            task: self.snapshot.request(&selected)?,
             ids,
             origin: planner.boundary_id(),
         }))
@@ -154,20 +148,24 @@ impl DrawCharacterizations {
 
 #[cfg(test)]
 mod tests {
+    use super::PlanningBoundaryId;
     use super::{CharacterizationsResult, DrawChecked, DrawVerdicts};
-    use std::sync::Arc;
 
     #[test]
     fn checked_verdicts_are_consumed_only_by_their_draw_boundary() {
-        let origin = Arc::new(());
+        let origin = PlanningBoundaryId::new();
         let checked = |origin| DrawVerdicts {
             value: CharacterizationsResult {
                 characterizations: vec!["drawn-candidate".into()],
             },
             state: DrawChecked { origin },
         };
-        let verdicts = checked(origin.clone()).into_values_for(&origin).unwrap();
+        let verdicts = checked(origin).into_values_for(origin).unwrap();
         assert_eq!(verdicts.characterizations, ["drawn-candidate"]);
-        assert!(checked(origin).into_values_for(&Arc::new(())).is_err());
+        assert!(
+            checked(origin)
+                .into_values_for(PlanningBoundaryId::new())
+                .is_err()
+        );
     }
 }

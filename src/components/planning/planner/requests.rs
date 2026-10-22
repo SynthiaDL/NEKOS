@@ -168,6 +168,7 @@ struct CouplingInput<'a> {
 }
 /// The committed evidence and world projections needed after the draw, captured by value.
 pub(crate) struct CharacterizationSnapshot {
+    instructions: String,
     committed_time: String,
     scene: String,
     player_character: String,
@@ -185,11 +186,7 @@ struct CharacterizationTurn {
     narrative: String,
 }
 impl CharacterizationSnapshot {
-    pub(crate) fn request(
-        self,
-        request: &mut StructuredRequest,
-        candidates: &[&Candidate],
-    ) -> Result<()> {
+    pub(crate) fn request(self, candidates: &[&Candidate]) -> Result<PlanningRequest> {
         let input = RecognitionInput {
             common: CommonInput {
                 protocol: "background-v16",
@@ -227,11 +224,17 @@ impl CharacterizationSnapshot {
             },
             foreground: &self.foreground,
         };
-        request.input = serde_json::to_string(&input)?.into();
-        Ok(())
+        Ok(PlanningRequest {
+            task: PlanningTask::Characterizations,
+            committed_turns: self.metric_window.clone(),
+            request: WorldPlanningSession::request_for::<
+                _,
+                super::super::tasks::CharacterizationsResult,
+            >(PlanningTask::Characterizations, &self.instructions, &input)?,
+        })
     }
 }
-impl WorldPlanningSession {
+impl WorldPlanningSession<'_> {
     pub(super) fn metric_window(&self, limit: usize) -> Vec<CommittedTurn<'_>> {
         self.context()
             .transcript
@@ -367,6 +370,7 @@ impl WorldPlanningSession {
         let metric_window = self.recent_turns(PlanningTask::Characterizations);
         let context = self.context();
         Ok(CharacterizationSnapshot {
+            instructions: self.instructions[&PlanningTask::Characterizations].clone(),
             committed_time: context.current_time.clone(),
             scene: context.scene_context.clone(),
             player_character: context.session.player_character.clone(),
@@ -394,46 +398,14 @@ impl WorldPlanningSession {
                 .collect(),
         })
     }
-    pub(crate) fn characterization_request(
-        &self,
-        rules: &str,
-        candidates: &[&Candidate],
-    ) -> Result<PlanningRequest> {
-        let state = self
-            .state()
-            .drama
-            .as_ref()
-            .ok_or_else(|| invalid("missing drama state"))?;
-        let turns = self
-            .recent_turns(PlanningTask::Characterizations)
-            .into_iter()
-            .collect();
-        self.recognition_request::<_, super::super::tasks::CharacterizationsResult>(
-            PlanningTask::Characterizations,
-            CharacterizationInput {
-                enabled: self.drama_enabled(),
-                metric_window: self
-                    .recent_turns(PlanningTask::Characterizations)
-                    .into_iter()
-                    .map(|turn| TurnRef { turn })
-                    .collect(),
-                characterization_candidates: candidates
-                    .iter()
-                    .map(|c| CandidateView::from(*c))
-                    .collect(),
-                characterization_context: CharacterizationContext {
-                    directions: state.directions.iter().map(|d| d.projection()).collect(),
-                    events: state
-                        .creative
-                        .events
-                        .iter()
-                        .filter(|e| e.status.is_open())
-                        .collect(),
-                },
-            },
-            turns,
-            rules,
-        )
+    /// Render the offered pool for isolated probes. Runtime narrows a deferred template first.
+    pub fn characterization_task(&self) -> Result<Option<PlanningRequest>> {
+        if !self.drama_enabled() || !self.drama_config()?.characterizations().enabled {
+            return Ok(None);
+        }
+        self.characterization_snapshot()?
+            .request(&self.characterization_candidates())
+            .map(Some)
     }
     fn persona_request(
         &self,
@@ -612,12 +584,6 @@ impl WorldPlanningSession {
         {
             requests.push(self.metric_request(rules(PlanningTask::Metrics))?);
         }
-        if self.drama_config()?.characterizations().enabled {
-            requests.push(self.characterization_request(
-                rules(PlanningTask::Characterizations),
-                &self.characterization_candidates(),
-            )?);
-        }
         Ok(requests)
     }
 }
@@ -677,16 +643,20 @@ mod snapshot_tests {
             .cloned()
             .collect::<Vec<_>>();
         let selected = candidates.iter().collect::<Vec<_>>();
-        let mut expected = planner
-            .characterization_request("instructions", &selected)
-            .unwrap()
-            .request;
         let snapshot = planner.characterization_snapshot().unwrap();
-        let before: serde_json::Value = serde_json::from_str(&expected.input.text()).unwrap();
         drop(planner);
-        snapshot.request(&mut expected, &selected).unwrap();
-        let after: serde_json::Value = serde_json::from_str(&expected.input.text()).unwrap();
-        assert_eq!(before, after);
+        let request = snapshot.request(&selected).unwrap();
+        let after: serde_json::Value = serde_json::from_str(&request.request.input.text()).unwrap();
+        assert_eq!(request.committed_turns, [1]);
+        assert_eq!(after["committed_time"], "2026-10-20T12:00:00Z");
+        assert_eq!(after["foreground"], serde_json::json!(["巧克力", "香草"]));
+        assert_eq!(
+            after["drama"]["characterization_candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(
             after["committed_turns"][0]["narrative"],
             "committed narrative"

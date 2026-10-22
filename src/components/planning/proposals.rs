@@ -157,6 +157,22 @@ pub struct RejectionRecord {
     pub rejection: ProposalRejection,
     pub original: Proposal,
 }
+impl RejectionRecord {
+    pub(super) fn merge_into(self, records: &mut Vec<Self>) {
+        if let Some(old) = records
+            .iter_mut()
+            .find(|old| old.turn == self.turn && old.rejection == self.rejection)
+        {
+            for source in &self.sources {
+                if !old.sources.contains(source) {
+                    old.sources.push(source.clone());
+                }
+            }
+        } else {
+            records.push(self);
+        }
+    }
+}
 
 pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
     let mut out = Vec::new();
@@ -197,18 +213,24 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
     out
 }
 
-/// Immutable proposal identity for one review attempt.
-#[derive(Debug, Clone)]
-pub struct ProposalCatalog(std::sync::Arc<Vec<Proposal>>);
+/// Owned, immutable proposal catalog for one review attempt.
+#[derive(Debug)]
+pub struct ProposalCatalog {
+    identity: super::identity::ProposalCatalogId,
+    proposals: Vec<Proposal>,
+}
 impl ProposalCatalog {
     pub fn new(proposals: Vec<Proposal>) -> Self {
-        Self(std::sync::Arc::new(proposals))
+        Self {
+            identity: super::identity::ProposalCatalogId::new(),
+            proposals,
+        }
     }
 }
 impl std::ops::Deref for ProposalCatalog {
     type Target = [Proposal];
     fn deref(&self) -> &[Proposal] {
-        &self.0
+        &self.proposals
     }
 }
 #[derive(Debug, Clone)]
@@ -218,7 +240,7 @@ pub struct Rejections<State = crate::contracts::state::Unchecked> {
 }
 #[derive(Debug, Clone)]
 pub struct RejectionsChecked {
-    catalog: ProposalCatalog,
+    catalog: super::identity::ProposalCatalogId,
     originals: Vec<Proposal>,
 }
 impl Rejections {
@@ -255,7 +277,7 @@ impl Rejections {
         Ok(Rejections {
             values: self.values,
             state: RejectionsChecked {
-                catalog: catalog.clone(),
+                catalog: catalog.identity,
                 originals,
             },
         })
@@ -263,26 +285,18 @@ impl Rejections {
 }
 impl Rejections<RejectionsChecked> {
     pub fn belongs_to(&self, catalog: &ProposalCatalog) -> bool {
-        std::sync::Arc::ptr_eq(&self.state.catalog.0, &catalog.0)
+        self.state.catalog == catalog.identity
     }
     /// Aggregation consumes already resolved references; it does not repeat semantic checks.
     pub fn merge_into(&self, records: &mut Vec<RejectionRecord>, source: &str, turn: usize) {
         for (r, original) in self.values.iter().zip(&self.state.originals) {
-            if let Some(old) = records
-                .iter_mut()
-                .find(|old| old.turn == turn && old.rejection == *r)
-            {
-                if !old.sources.iter().any(|s| s == source) {
-                    old.sources.push(source.into());
-                }
-            } else {
-                records.push(RejectionRecord {
-                    turn,
-                    sources: vec![source.into()],
-                    rejection: r.clone(),
-                    original: original.clone(),
-                });
+            RejectionRecord {
+                turn,
+                sources: vec![source.into()],
+                rejection: r.clone(),
+                original: original.clone(),
             }
+            .merge_into(records);
         }
     }
 }

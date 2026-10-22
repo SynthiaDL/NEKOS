@@ -11,7 +11,7 @@ use nekos::{
     storage::Storage,
 };
 use serde_json::Value;
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 use strum::VariantArray;
 
 #[derive(Clone)]
@@ -52,13 +52,13 @@ fn clients(config: &StartupFixture) -> Bindings {
             .expression_frequency
             .policy
             .as_ref()
-            .map(|_| Arc::new(UncalledClient) as Arc<dyn StructuredClient>),
+            .map(|_| Box::new(UncalledClient) as Box<dyn StructuredClient>),
         expression_style: config
             .review
             .expression_style
             .monitoring
             .as_ref()
-            .map(|_| Arc::new(UncalledClient) as Arc<dyn StructuredClient>),
+            .map(|_| Box::new(UncalledClient) as Box<dyn StructuredClient>),
         planning: PlanningTask::VARIANTS
             .iter()
             .copied()

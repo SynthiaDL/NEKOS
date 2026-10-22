@@ -1,7 +1,9 @@
 //! Local dramatic casting and independent facet draws; models report facts, not plots.
 use crate::components::error::Error;
 use crate::components::error::Result;
+mod candidates;
 pub mod events;
+pub use candidates::Candidate;
 pub mod realization;
 pub mod time;
 pub mod topology;
@@ -192,8 +194,6 @@ pub struct AppearanceBatch {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct InterventionAssessment {
-    #[serde(default)]
-    pub characterizations: Vec<String>,
     pub metrics: Option<Metrics>,
     pub reviews: Vec<Review>,
     pub eligibility: Vec<Eligibility>,
@@ -288,6 +288,7 @@ pub struct DramaState {
 }
 
 mod advance;
+pub(crate) use advance::{CreativeTarget, RoundDecision};
 pub mod brief;
 mod casting;
 mod lifecycle;
@@ -362,17 +363,11 @@ pub struct Eligibility {
     pub exclusions: Vec<Exclusion>,
     /// Facets still driving the actor, not all facets ever observed.
     pub active_facets: Vec<ActiveFacet>,
-    /// Program-filled: in the final foreground, so others may approach her even when she
-    /// cannot act (asleep). Never requested from the model.
+    /// Legacy projection field for diagnostics and pending allocations. Final foreground
+    /// membership lives in Candidate during planning. Never requested from the model.
     #[serde(default)]
     #[schemars(skip)]
     pub present: bool,
-}
-impl Eligibility {
-    /// Others may draw her as a counterpart.
-    pub fn approachable(&self) -> bool {
-        self.available || self.present
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -511,20 +506,26 @@ mod tests {
             },
         ];
         assert!(
-            s.refresh_appearances(&c, &batches, &committed, "player")
+            s.prepare_appearances(&c, &batches, &committed, "player")
                 .is_err()
         );
         assert_eq!(s.appearances_through_turn, 0);
         assert!(s.appearances.is_empty());
         batches[1].facets[0].facet_id = "f1".into();
-        s.refresh_appearances(&c, &batches, &committed, "player")
+        let (appearances, through) = s
+            .prepare_appearances(&c, &batches, &committed, "player")
             .unwrap();
+        s.appearances = appearances;
+        s.appearances_through_turn = through;
         assert_eq!(s.appearances_through_turn, 2);
         assert_eq!(s.appearances.len(), 1);
-        s.refresh_appearances(&c, &[], &committed, "player")
+        let (unchanged, through) = s
+            .prepare_appearances(&c, &[], &committed, "player")
             .unwrap();
+        assert_eq!(unchanged, s.appearances);
+        assert_eq!(through, s.appearances_through_turn);
         assert!(
-            s.refresh_appearances(&c, &batches, &committed, "player")
+            s.prepare_appearances(&c, &batches, &committed, "player")
                 .is_err()
         );
     }
@@ -539,7 +540,16 @@ mod tests {
             .entry("a".into())
             .or_default()
             .insert("f0".into(), 4);
-        assert_eq!(s.diversity_weights(&c, &a.eligibility)["a"]["f0"], 2000);
+        assert_eq!(
+            s.diversity_weights(
+                &c,
+                &a.eligibility
+                    .iter()
+                    .map(Candidate::from_projection)
+                    .collect::<Vec<_>>()
+            )["a"]["f0"],
+            2000
+        );
         s.appearances.push(AppearanceBatch {
             turn: 1,
             facets: vec![Appearance {
@@ -547,10 +557,37 @@ mod tests {
                 facet_id: "f0".into(),
             }],
         });
-        assert_eq!(s.diversity_weights(&c, &a.eligibility)["a"]["f0"], 666);
-        assert_eq!(s.diversity_weights(&c, &a.eligibility)["a"]["f1"], 1000);
+        assert_eq!(
+            s.diversity_weights(
+                &c,
+                &a.eligibility
+                    .iter()
+                    .map(Candidate::from_projection)
+                    .collect::<Vec<_>>()
+            )["a"]["f0"],
+            666
+        );
+        assert_eq!(
+            s.diversity_weights(
+                &c,
+                &a.eligibility
+                    .iter()
+                    .map(Candidate::from_projection)
+                    .collect::<Vec<_>>()
+            )["a"]["f1"],
+            1000
+        );
         s.facet_history.insert("a".into(), vec!["f0".into()]);
-        assert_eq!(s.diversity_weights(&c, &a.eligibility)["a"]["f0"], 333);
+        assert_eq!(
+            s.diversity_weights(
+                &c,
+                &a.eligibility
+                    .iter()
+                    .map(Candidate::from_projection)
+                    .collect::<Vec<_>>()
+            )["a"]["f0"],
+            333
+        );
         let selection = Selection {
             characterization: None,
             stays_in: None,
@@ -561,7 +598,14 @@ mod tests {
                 relationship: crate::components::planning::drama::realization::Relationship::Solo,
             },
         };
-        s.record_misses(&[selection], &a.eligibility, &c);
+        s.record_misses(
+            &[selection],
+            &a.eligibility
+                .iter()
+                .map(Candidate::from_projection)
+                .collect::<Vec<_>>(),
+            &c,
+        );
         assert_eq!(s.missed_facets["a"]["f0"], 5);
         assert_eq!(s.missed_facets["a"]["f1"], 0);
         assert!(!s.missed_facets.contains_key("b"));
@@ -575,7 +619,6 @@ mod tests {
         (
             c,
             InterventionAssessment {
-                characterizations: vec![],
                 facts: crate::components::planning::drama::events::FactReview::default(),
                 topology_turns: vec![],
                 required_actors: vec![],
@@ -619,7 +662,11 @@ mod tests {
         );
         let weak = DramaState::default().draw_pool(
             &config.clone().check(&actors).unwrap(),
-            &assessment.eligibility,
+            &assessment
+                .eligibility
+                .iter()
+                .map(Candidate::from_projection)
+                .collect::<Vec<_>>(),
             "player",
         );
         assert!(weak.values().flatten().any(|f| f.id != "f0"));
@@ -672,25 +719,22 @@ mod tests {
         actors: &[String],
         turn: usize,
         minutes: f64,
-    ) -> Result<()> {
-        let window: Vec<_> = (turn.saturating_sub(8).max(1)..turn).collect();
+    ) -> crate::Result<()> {
         let config = c.clone().check(actors)?;
         {
-            crate::components::planning::drama::validate::Assessment::new(a)
-                .check(
-                    s,
-                    crate::components::planning::drama::DramaAdvanceContext {
-                        config: &config,
-                        player: "player",
-                        seed: &format!("seed-{turn}"),
-                        turn,
-                        at: "2026-09-06T08:00:00+09:00",
-                        minutes,
-                        window_turns: &window,
-                    },
-                )
-                .and_then(crate::components::planning::drama::validate::Assessment::advance)
-                .map(|next| *s = next)
+            crate::planning_test_support::advance(
+                s,
+                a,
+                crate::planning_test_support::Boundary {
+                    config: &config,
+                    player: "player",
+                    seed_material: &format!("seed-{turn}"),
+                    turn,
+                    at: "2026-09-06T08:00:00+09:00",
+                    minutes,
+                },
+            )
+            .map(|next| *s = next)
         }
     }
 
@@ -893,21 +937,19 @@ mod tests {
         for seed in 0..100 {
             let mut state = DramaState::default();
             {
-                crate::components::planning::drama::validate::Assessment::new(&a)
-                    .check(
-                        &state,
-                        crate::components::planning::drama::DramaAdvanceContext {
-                            config: &(c).clone().check(&actors).unwrap(),
-                            player: "player",
-                            seed: &seed.to_string(),
-                            turn: 4,
-                            at: "2026-09-06T08:00:00+09:00",
-                            minutes: 0.0,
-                            window_turns: &[1, 2, 3],
-                        },
-                    )
-                    .and_then(crate::components::planning::drama::validate::Assessment::advance)
-                    .map(|next| state = next)
+                crate::planning_test_support::advance(
+                    &state,
+                    &a,
+                    crate::planning_test_support::Boundary {
+                        config: &(c).clone().check(&actors).unwrap(),
+                        player: "player",
+                        seed_material: &seed.to_string(),
+                        turn: 4,
+                        at: "2026-09-06T08:00:00+09:00",
+                        minutes: 0.0,
+                    },
+                )
+                .map(|next| state = next)
             }
             .unwrap();
             drawn.insert(state.directions[0].core.selections[0].actor.clone());
@@ -981,21 +1023,19 @@ mod tests {
         for seed in 0..100 {
             let mut state = DramaState::default();
             {
-                crate::components::planning::drama::validate::Assessment::new(&a)
-                    .check(
-                        &state,
-                        crate::components::planning::drama::DramaAdvanceContext {
-                            config: &(c).clone().check(&actors).unwrap(),
-                            player: "player",
-                            seed: &seed.to_string(),
-                            turn: 4,
-                            at: "2026-09-06T08:00:00+09:00",
-                            minutes: 0.0,
-                            window_turns: &[1, 2, 3],
-                        },
-                    )
-                    .and_then(crate::components::planning::drama::validate::Assessment::advance)
-                    .map(|next| state = next)
+                crate::planning_test_support::advance(
+                    &state,
+                    &a,
+                    crate::planning_test_support::Boundary {
+                        config: &(c).clone().check(&actors).unwrap(),
+                        player: "player",
+                        seed_material: &seed.to_string(),
+                        turn: 4,
+                        at: "2026-09-06T08:00:00+09:00",
+                        minutes: 0.0,
+                    },
+                )
+                .map(|next| state = next)
             }
             .unwrap();
             for selected in &state.directions[0].core.selections {
@@ -1019,7 +1059,15 @@ mod tests {
 
     #[test]
     fn assign_releases_members_and_their_dependents_without_claiming_completion() {
-        let (c, a, _) = intervention_fixture();
+        let (c, a, actors) = intervention_fixture();
+        let checked = c.clone().check(&actors).unwrap();
+        let opening = |actor: &str| super::events::Opening {
+            beginning: "start".into(),
+            new_details: vec![],
+            actors: vec![actor.into()],
+            selection_actors: vec![actor.into()],
+            unresolved: "continue".into(),
+        };
         let mut needs_b = test_direction(&c, "a", "needs-b");
         needs_b.core.selections[0].realization.relationship = realization::Relationship::Required {
             relation: realization::Relation::Interaction,
@@ -1030,7 +1078,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(state.occupancy("player")["b"], "needs-b");
-        state.assign(test_direction(&c, "b", "takes-b"), &a.eligibility, 2);
+        state
+            .prepare_allocation(
+                test_direction(&c, "b", "takes-b"),
+                &a.eligibility
+                    .iter()
+                    .map(Candidate::from_projection)
+                    .collect::<Vec<_>>(),
+                &checked,
+                2,
+            )
+            .unwrap()
+            .install();
+        state
+            .accept_opening("takes-b", Some(opening("b")), &checked, 2)
+            .unwrap();
         let ids: Vec<_> = state
             .directions
             .iter()
@@ -1041,7 +1103,21 @@ mod tests {
         assert_eq!(state.ended[0].direction.core.status, Status::Pending);
         assert_eq!(state.replaced[0].actor, "b");
         assert_eq!(state.replaced[0].role, "required_counterpart");
-        state.assign(test_direction(&c, "c", "takes-c"), &a.eligibility, 3);
+        state
+            .prepare_allocation(
+                test_direction(&c, "c", "takes-c"),
+                &a.eligibility
+                    .iter()
+                    .map(Candidate::from_projection)
+                    .collect::<Vec<_>>(),
+                &checked,
+                3,
+            )
+            .unwrap()
+            .install();
+        state
+            .accept_opening("takes-c", Some(opening("c")), &checked, 3)
+            .unwrap();
         let ids: Vec<_> = state
             .directions
             .iter()
@@ -1111,6 +1187,18 @@ mod tests {
         assert!(state.directions.is_empty());
         assert_eq!(state.ended[0].exit, ExitKind::Superseded);
         state.directions.push(test_direction(&c, "b", "long"));
+        state.creative.events.push(events::ActualEvent {
+            id: "long-event".into(),
+            source_direction: Some("long".into()),
+            actors: vec!["b".into()],
+            cause: "committed request".into(),
+            matter: "waiting for the player".into(),
+            changes: vec![],
+            unresolved: vec!["player answer".into()],
+            player_dependency: Some("player answer".into()),
+            status: events::EventStatus::Waiting,
+            evidence: vec![events::Citation { turn: 1 }],
+        });
         review_intervention(&state, &mut a);
         a.reviews[0].status = Status::Waiting;
         a.reviews[0].evidence[0].realized = true;
@@ -1155,7 +1243,10 @@ mod tests {
             crate::components::planning::drama::realization::legal_profiles(
                 &c.facets()[0],
                 "a",
-                &a.eligibility,
+                &a.eligibility
+                    .iter()
+                    .map(Candidate::from_projection)
+                    .collect::<Vec<_>>(),
                 "player"
             )
             .is_empty()
@@ -1173,7 +1264,10 @@ mod tests {
                 crate::components::planning::drama::realization::sample(
                     &c.facets()[0],
                     "a",
-                    &a.eligibility,
+                    &a.eligibility
+                        .iter()
+                        .map(Candidate::from_projection)
+                        .collect::<Vec<_>>(),
                     "player",
                     &seed.to_string()
                 )
@@ -1213,7 +1307,6 @@ mod tests {
             [1, 2, 1],
         );
         let assessment = InterventionAssessment {
-            characterizations: vec![],
             facts: crate::components::planning::drama::events::FactReview::default(),
             topology_turns: vec![],
             required_actors: vec![],
@@ -1330,6 +1423,18 @@ mod tests {
         state
             .directions
             .push(test_direction(&config, "a", "cumulative"));
+        state.creative.events.push(events::ActualEvent {
+            id: "cumulative-event".into(),
+            source_direction: Some("cumulative".into()),
+            actors: vec!["a".into()],
+            cause: "committed action".into(),
+            matter: "ongoing interaction".into(),
+            changes: vec![],
+            unresolved: vec![],
+            player_dependency: None,
+            status: events::EventStatus::Active,
+            evidence: vec![events::Citation { turn: 1 }],
+        });
         review_intervention(&state, &mut assessment);
         let mut duplicate = assessment.clone();
         let evidence = duplicate.reviews[0].evidence[0].clone();

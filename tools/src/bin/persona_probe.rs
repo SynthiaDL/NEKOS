@@ -103,7 +103,7 @@ fn prepare(
     fixture: Fixture,
     planner: &CheckedPlanningConfig,
 ) -> Result<(
-    WorldPlanningSession,
+    WorldPlanningSession<'_>,
     nekos::components::planning::background::BackgroundUpdate,
 )> {
     let chars = &planner.characters;

@@ -13,12 +13,14 @@ use crate::components::planning::tasks::RecognitionResult;
 use crate::inference::types::StructuredRequest;
 mod assembly;
 pub use assembly::{
-    Assessment, AssessmentChecked, Background, BackgroundChecked, PlanReview, PlannedWorld,
-    PlanningCommit, Recognition, RecognitionChecked, RecognitionPending, UpdatePending,
-    UpdateReady, WorldPlanningSession, WorldUpdate,
+    Background, BackgroundChecked, PlanReview, PlannedWorld, PlanningCommit, Recognition,
+    RecognitionChecked, RecognitionPending, UpdatePending, UpdateReady, WorldPlanningSession,
+    WorldUpdate,
 };
 pub(crate) mod requests;
 
 fn invalid(message: &str) -> Error {
     ComponentError::InvalidModelOutput(format!("world planning: {message}")).into()
 }
+
+pub(in crate::components::planning) use assembly::PreparedAdvance;

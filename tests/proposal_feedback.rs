@@ -254,6 +254,13 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
         assert_eq!(s.creative.events, before);
         assert!(s.directions.iter().all(|d| d.opening.is_none()));
         assert_eq!(s.directions.is_empty(), scope.is_future());
+        if scope.is_future() {
+            assert_eq!(s.ended.len(), 1);
+            assert_eq!(s.ended[0].direction.core.id, "recipe-direction");
+            assert!(s.ended[0].direction.opening.is_none());
+            apply(&mut s, &records);
+            assert_eq!(s.ended.len(), 1);
+        }
     }
 }
 #[test]
@@ -294,7 +301,8 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
 
 #[test]
 fn feedback_preserves_distinct_grounds_and_literal_source_labels() {
-    let proposals = catalog(&fixture(), 3);
+    let mut state = fixture();
+    let proposals = catalog(&state, 3);
     let first = rejection(RejectionScope::CurrentProposal);
     let mut shorter = first.clone();
     shorter.basis = first.basis.chars().take(2).collect();
@@ -319,6 +327,30 @@ fn feedback_preserves_distinct_grounds_and_literal_source_labels() {
     assert_eq!(records.len(), 2);
     assert_eq!(records[0].sources, ["audit,a", "audit"]);
     assert_eq!(records[1].sources, ["audit"]);
+    apply(&mut state, &records);
+    apply(&mut state, &records);
+    assert_eq!(state.creative.proposal_rejections, records);
+}
+
+#[test]
+fn future_impacts_and_sources_survive_incremental_state_application() {
+    let mut state = fixture();
+    let proposals = catalog(&state, 3);
+    let first = rejection(RejectionScope::FuturePlan {
+        impact: "first consequence".into(),
+    });
+    let mut second = first.clone();
+    second.scope = RejectionScope::FuturePlan {
+        impact: "different consequence".into(),
+    };
+    for (value, source) in [(first.clone(), "a"), (second, "b"), (first, "c")] {
+        let mut records = vec![];
+        merge_rejections(&mut records, &proposals, &[value], source, 3).unwrap();
+        apply(&mut state, &records);
+    }
+    assert_eq!(state.creative.proposal_rejections.len(), 2);
+    assert_eq!(state.creative.proposal_rejections[0].sources, ["a", "c"]);
+    assert_eq!(state.creative.proposal_rejections[1].sources, ["b"]);
 }
 
 #[test]

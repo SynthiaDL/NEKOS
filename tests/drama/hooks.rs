@@ -86,6 +86,70 @@ fn hook_can_have_no_condition_checklist_and_be_invalidated_by_committed_change()
 }
 
 #[test]
+fn invalidation_requires_committed_evidence_and_failure_preserves_hook() {
+    let mut state = CreativeState {
+        events: vec![event(EventStatus::Completed)],
+        ..Default::default()
+    };
+    let committed = [(1, "ball shell"), (2, "opportunity ended")];
+    state
+        .accept_hooks(
+            &hook_candidates(Some(citation(1))),
+            &committed,
+            5,
+            "seed",
+            2,
+        )
+        .unwrap();
+    let before = state.clone();
+    let mut review = FactReview {
+        hooks: vec![HookReview {
+            id: state.hooks[0].id.clone(),
+            status: HookStatus::Invalidated,
+            evidence: vec![],
+            reason: "opportunity ended".into(),
+        }],
+        ..Default::default()
+    };
+    assert!(
+        state
+            .reconcile(
+                &review,
+                &committed,
+                &["a".into()],
+                "2026-10-05T10:00:00Z",
+                3
+            )
+            .is_err()
+    );
+    assert_eq!(state, before);
+    review.hooks[0].evidence = vec![citation(99)];
+    assert!(
+        state
+            .reconcile(
+                &review,
+                &committed,
+                &["a".into()],
+                "2026-10-05T10:00:00Z",
+                3
+            )
+            .is_err()
+    );
+    assert_eq!(state, before);
+    review.hooks[0].evidence = vec![citation(2)];
+    state
+        .reconcile(
+            &review,
+            &committed,
+            &["a".into()],
+            "2026-10-05T10:00:00Z",
+            3,
+        )
+        .unwrap();
+    assert_eq!(state.hooks[0].status, HookStatus::Invalidated);
+}
+
+#[test]
 fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
     let mut s = CreativeState {
         events: vec![event(EventStatus::Completed)],
@@ -164,7 +228,6 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         .into_iter()
         .collect();
     let mut assessment = InterventionAssessment {
-        characterizations: vec![],
         metrics: None,
         reviews: vec![],
         facts: FactReview::default(),
@@ -190,21 +253,19 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         reason: "conditions met".into(),
     });
     {
-        nekos::components::planning::drama::validate::Assessment::new(&assessment)
-            .check(
-                &state,
-                nekos::components::planning::drama::DramaAdvanceContext {
-                    config: &(c).clone().check(&characters).unwrap(),
-                    player: "嘉祥",
-                    seed: "seed",
-                    turn: 2,
-                    at: "2026-10-05T10:00:00Z",
-                    minutes: 5.0,
-                    window_turns: &[1],
-                },
-            )
-            .and_then(nekos::components::planning::drama::validate::Assessment::advance)
-            .map(|next| state = next)
+        crate::planning_test_support::advance(
+            &state,
+            &assessment,
+            crate::planning_test_support::Boundary {
+                config: &(c).clone().check(&characters).unwrap(),
+                player: "嘉祥",
+                seed_material: "seed",
+                turn: 2,
+                at: "2026-10-05T10:00:00Z",
+                minutes: 5.0,
+            },
+        )
+        .map(|next| state = next)
     }
     .unwrap();
     assert!(state.cast_history.is_empty());
@@ -216,21 +277,19 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     state.cooldown_remaining = 0;
     assessment.block_new_reason = Some("玩家明确拒绝新介入".into());
     {
-        nekos::components::planning::drama::validate::Assessment::new(&assessment)
-            .check(
-                &state,
-                nekos::components::planning::drama::DramaAdvanceContext {
-                    config: &(c).clone().check(&characters).unwrap(),
-                    player: "嘉祥",
-                    seed: "seed",
-                    turn: 3,
-                    at: "2026-10-05T10:00:00Z",
-                    minutes: 5.0,
-                    window_turns: &[1, 2],
-                },
-            )
-            .and_then(nekos::components::planning::drama::validate::Assessment::advance)
-            .map(|next| state = next)
+        crate::planning_test_support::advance(
+            &state,
+            &assessment,
+            crate::planning_test_support::Boundary {
+                config: &(c).clone().check(&characters).unwrap(),
+                player: "嘉祥",
+                seed_material: "seed",
+                turn: 3,
+                at: "2026-10-05T10:00:00Z",
+                minutes: 5.0,
+            },
+        )
+        .map(|next| state = next)
     }
     .unwrap();
     assert_eq!(state.creative.ready_hook().unwrap().id, "ready");

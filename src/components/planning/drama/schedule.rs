@@ -1,6 +1,6 @@
 use super::{
-    BTreeMap, BTreeSet, ConfigChecked, DeparturePermission, Digest, Direction, DirectionCore,
-    DramaAdvanceContext, DramaConfig, DramaState, DramaTrace, Eligibility, Exclusion, Facet,
+    BTreeMap, BTreeSet, Candidate, ConfigChecked, DeparturePermission, Digest, Direction,
+    DirectionCore, DramaAdvanceContext, DramaConfig, DramaState, Exclusion, Facet,
     InterventionAssessment, Result, Selection, Sha256, Status, pick,
 };
 use crate::components::planning::drama::topology::Adjustment;
@@ -49,24 +49,28 @@ impl DramaState {
     /// from a current partner holds her.
     pub(super) fn draw_departure_permissions(
         &self,
-        config: &DramaConfig<ConfigChecked>,
+        ctx: &DramaAdvanceContext<'_>,
         assessment: &InterventionAssessment,
+        candidates: &[Candidate],
         protected: &BTreeSet<String>,
-        player: &str,
-        seed: &str,
-        current_time: &str,
     ) -> BTreeMap<String, DeparturePermission> {
+        let DramaAdvanceContext {
+            config,
+            player,
+            seed,
+            at: current_time,
+            ..
+        } = *ctx;
         let time = &config.intervention().activity_time;
         let held = |reason: String| DeparturePermission {
             turn_away: false,
             leave_scene: false,
             reason,
         };
-        assessment
-            .eligibility
+        candidates
             .iter()
             .map(|e| {
-                let actor = &e.actor;
+                let actor = &e.facts().actor;
                 let roll = |label: &str, p: u32| {
                     pick(
                         seed,
@@ -86,7 +90,7 @@ impl DramaState {
                     })
                     .collect();
                 let partners = self.activity_partners(actor);
-                let verdict = if !e.available {
+                let verdict = if !e.can_initiate() {
                     held("cannot act on her own".into())
                 } else if protected.contains(actor) {
                     held("protected".into())
@@ -151,7 +155,7 @@ impl DramaState {
     pub(super) fn partner_weights(
         &self,
         config: &DramaConfig<ConfigChecked>,
-        eligibility: &[Eligibility],
+        eligibility: &[Candidate],
         at: &str,
         approacher: &str,
     ) -> BTreeMap<String, u64> {
@@ -164,15 +168,15 @@ impl DramaState {
         let approacher_scene = self.topology.scene_of(approacher);
         let mut busy = BTreeMap::new();
         for e in eligibility.iter().filter(|e| e.approachable()) {
-            let weight = if e.available {
+            let weight = if e.can_initiate() {
                 let scene = self
                     .topology
-                    .scene_of(&e.actor)
+                    .scene_of(&e.facts().actor)
                     .filter(|s| approacher_scene != Some(*s))
                     .map(|s| approach(s.since.as_ref()));
                 self.topology
                     .current_activities()
-                    .filter(|s| s.participants.iter().any(|p| p == &e.actor))
+                    .filter(|s| s.participants.iter().any(|p| p == &e.facts().actor))
                     .map(|s| approach(s.since()))
                     .chain(scene)
                     .min()
@@ -180,7 +184,7 @@ impl DramaState {
                 Some(time.approach_floor_permille())
             };
             if let Some(weight) = weight {
-                busy.insert(e.actor.clone(), u64::from(weight.max(1)));
+                busy.insert(e.facts().actor.clone(), u64::from(weight.max(1)));
             }
         }
         busy
@@ -191,9 +195,9 @@ impl DramaState {
         &mut self,
         ctx: &DramaAdvanceContext<'_>,
         assessment: &InterventionAssessment,
+        candidates: &[Candidate],
         required_actors: &BTreeSet<String>,
         leave: &BTreeMap<String, DeparturePermission>,
-        trace: &mut DramaTrace,
     ) -> Result<()> {
         let DramaAdvanceContext {
             config,
@@ -214,14 +218,13 @@ impl DramaState {
             .filter(|k| k.participants.iter().any(|p| p == player))
             .flat_map(|k| k.participants.iter().filter(|p| *p != player).cloned())
             .collect();
-        let slots_available = self.holders().len() < config.intervention().max_direction_actors;
+        let mut budget = self.allocation_budget(config);
         let mut reserved = BTreeSet::new();
         let mut selections = Vec::new();
-        let mut eligibility = assessment.eligibility.clone();
+        let mut eligibility = candidates.to_vec();
         for entry in &mut eligibility {
-            if self.protected_actors.contains(&entry.actor) {
-                entry.available = false;
-                entry.present = false;
+            if self.protected_actors.contains(&entry.facts().actor) {
+                entry.exclude();
             }
         }
         self.exclude_effective_facets(&mut eligibility, turn, "effective direction");
@@ -271,7 +274,7 @@ impl DramaState {
                         && leave.get(*actor).is_some_and(|l| l.turn_away)
                         && eligibility
                             .iter()
-                            .any(|e| &e.actor == *actor && e.available)
+                            .any(|e| &e.facts().actor == *actor && e.can_initiate())
                 })
                 .collect();
             if assessment.block_new_reason.is_some() || candidates.is_empty() {
@@ -301,7 +304,7 @@ impl DramaState {
                 },
                 reason: "equal-weight omit draw".into(),
             };
-            if action == 1 && slots_available {
+            if action == 1 && budget.remaining() > 0 {
                 let scene = self
                     .topology
                     .scene_of(&actor)
@@ -322,6 +325,7 @@ impl DramaState {
                 } else {
                     let (selection, counterpart) =
                         self.draw_rewire(ctx, &actor, &label, &eligibility, scene, &mut partners);
+                    budget.reserve()?;
                     selections.push(selection);
                     adjustment.action = AdjustmentAction::Rewire {
                         actor: actor.clone(),
@@ -339,19 +343,14 @@ impl DramaState {
             if matches!(adjustment.action, AdjustmentAction::Omit { .. }) {
                 eligibility
                     .iter_mut()
-                    .find(|e| e.actor == actor)
+                    .find(|e| e.facts().actor == actor)
                     .unwrap()
-                    .available = false;
+                    .restrict_initiation();
             }
             self.topology.adjustments.push(adjustment);
         }
         self.schedule_pair(config, player, seed, &required, &with_player, &reserved);
         if !selections.is_empty() {
-            trace.characterizations = Some(config.characterizations().assign(
-                &mut selections,
-                &assessment.characterizations,
-                seed,
-            ));
             let direction = Direction {
                 core: DirectionCore {
                     id: format!("topology-{:x}", Sha256::digest(seed)),
@@ -365,7 +364,8 @@ impl DramaState {
                 topology_allocation: true,
                 opening: None,
             };
-            self.stage_allocation(direction, eligibility, config, turn);
+            self.prepare_allocation(direction, &eligibility, config, turn)?
+                .install();
         }
         Ok(())
     }
@@ -481,7 +481,7 @@ impl DramaState {
 #[derive(Clone, Copy)]
 struct RewireContext<'a> {
     config: &'a super::DramaConfig<super::ConfigChecked>,
-    eligibility: &'a [Eligibility],
+    eligibility: &'a [Candidate],
     player: &'a str,
     actor: &'a String,
     scene: Option<&'a super::topology::ActivityScene>,
@@ -554,7 +554,7 @@ impl DramaState {
         ctx: &DramaAdvanceContext<'_>,
         actor: &String,
         label: &str,
-        eligibility: &[Eligibility],
+        eligibility: &[Candidate],
         scene: Option<&super::topology::ActivityScene>,
         partners: &mut BTreeMap<String, Vec<Facet>>,
     ) -> (Selection, String) {
@@ -610,11 +610,12 @@ impl DramaState {
     }
     pub(super) fn exclude_effective_facets(
         &self,
-        eligibility: &mut [Eligibility],
+        eligibility: &mut [Candidate],
         turn: usize,
         reason: &str,
     ) {
         for entry in eligibility {
+            let actor = entry.facts().actor.clone();
             for selection in self
                 .directions()
                 .flat_map(|d| {
@@ -623,14 +624,14 @@ impl DramaState {
                             || s.realization.scale == super::realization::Scale::MultiBeat
                     })
                 })
-                .filter(|s| s.actor == entry.actor)
+                .filter(|s| s.actor == actor)
             {
                 if !entry
-                    .exclusions
+                    .exclusions()
                     .iter()
                     .any(|e| e.facet_id == selection.facet.id)
                 {
-                    entry.exclusions.push(Exclusion {
+                    entry.exclude_facet(Exclusion {
                         facet_id: selection.facet.id.clone(),
                         reason: reason.into(),
                     });

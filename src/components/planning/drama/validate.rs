@@ -3,8 +3,6 @@ use super::{
     Result, advance::DramaAdvanceContext, invalid,
 };
 
-pub use crate::components::planning::planner::{Assessment, AssessmentChecked};
-
 /// Aggregate conditions depend on the complete batch and are checked once at advancement.
 pub(super) fn check_boundary(
     state: &DramaState,
@@ -59,26 +57,6 @@ impl DramaState {
                 }
             }
         }
-        Ok(())
-    }
-    /// Only committed text is evidence; empty batches explicitly mean no recognizable facet.
-    pub fn refresh_appearances(
-        &mut self,
-        config: &DramaConfig<ConfigChecked>,
-        batches: &[AppearanceBatch],
-        committed: &[(usize, &str)],
-        player: &str,
-    ) -> Result<()> {
-        self.validate_appearances(config, batches, committed, player)?;
-        self.appearances.extend_from_slice(batches);
-        if let Some(b) = batches.last() {
-            self.appearances_through_turn = b.turn;
-        }
-        let excess = self
-            .appearances
-            .len()
-            .saturating_sub(config.intervention().diversity.appearance_window);
-        self.appearances.drain(..excess);
         Ok(())
     }
     pub(crate) fn prepare_appearances(

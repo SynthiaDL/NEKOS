@@ -1,5 +1,5 @@
 //! Explicit realization profiles. Scale and counterpart relation are independent axes.
-use crate::components::planning::drama::Eligibility;
+use crate::components::planning::drama::Candidate;
 use crate::components::planning::drama::Facet;
 use crate::components::planning::drama::pick;
 use schemars::JsonSchema;
@@ -158,7 +158,7 @@ impl Profile {
     pub(crate) fn targets<'a>(
         &self,
         actor: &str,
-        eligible: &'a [Eligibility],
+        eligible: &'a [Candidate],
         player: &'a str,
     ) -> Vec<&'a str> {
         match &self.target {
@@ -166,8 +166,10 @@ impl Profile {
             Target::SceneParticipant => {
                 let mut targets: Vec<_> = eligible
                     .iter()
-                    .filter(|e| e.approachable() && e.actor != actor && e.actor != player)
-                    .map(|e| e.actor.as_str())
+                    .filter(|e| {
+                        e.approachable() && e.facts().actor != actor && e.facts().actor != player
+                    })
+                    .map(|e| e.facts().actor.as_str())
                     .collect();
                 if !player.is_empty() && player != actor {
                     targets.push(player);
@@ -176,13 +178,15 @@ impl Profile {
             }
             Target::SceneNpc => eligible
                 .iter()
-                .filter(|e| e.approachable() && e.actor != actor)
-                .map(|e| e.actor.as_str())
+                .filter(|e| e.approachable() && e.facts().actor != actor)
+                .map(|e| e.facts().actor.as_str())
                 .collect(),
             Target::Specific(name) => eligible
                 .iter()
-                .filter(|e| e.approachable() && &e.actor == name && e.actor != actor)
-                .map(|e| e.actor.as_str())
+                .filter(|e| {
+                    e.approachable() && &e.facts().actor == name && e.facts().actor != actor
+                })
+                .map(|e| e.facts().actor.as_str())
                 .collect(),
         }
     }
@@ -190,7 +194,7 @@ impl Profile {
 pub fn legal_profiles<'a>(
     f: &'a Facet,
     actor: &str,
-    eligible: &[Eligibility],
+    eligible: &[Candidate],
     player: &str,
 ) -> Vec<&'a Profile> {
     f.profiles
@@ -259,7 +263,7 @@ pub(crate) fn counterpart_weights(actor: &str, targets: &[Option<&str>]) -> Vec<
 pub fn sample(
     f: &Facet,
     actor: &str,
-    eligible: &[Eligibility],
+    eligible: &[Candidate],
     player: &str,
     seed: &str,
 ) -> Realization {
@@ -271,7 +275,7 @@ pub fn sample(
 pub fn sample_weighted(
     f: &Facet,
     actor: &str,
-    eligible: &[Eligibility],
+    eligible: &[Candidate],
     player: &str,
     seed: &str,
     busy: &BTreeMap<String, u64>,

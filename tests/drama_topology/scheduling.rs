@@ -16,6 +16,53 @@ use nekos::components::planning::drama::topology::RequiredActor;
 use nekos::components::planning::drama::topology::Span;
 
 #[test]
+fn topology_batch_respects_remaining_direction_capacity() {
+    let (mut config, mut assessment, _, _) = fixture(Kind::IndependentEnvironment, &["a"]);
+    let actors: Vec<String> = ["a", "b", "c", "d", "e", "f"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    config.facets_mut()[0].characters = actors.clone();
+    config.intervention_mut().max_direction_actors = 1;
+    assessment.eligibility = actors
+        .iter()
+        .map(|actor| {
+            let mut value = assessment.eligibility[0].clone();
+            value.actor.clone_from(actor);
+            value
+        })
+        .collect();
+    let structures: Vec<_> = actors
+        .iter()
+        .map(|actor| structure(Kind::IndependentEnvironment, &[actor], 1))
+        .collect();
+    let names: Vec<_> = actors
+        .iter()
+        .map(String::as_str)
+        .chain(std::iter::once("player"))
+        .collect();
+    let state = DramaState {
+        topology: super::support::chain(vec![structures.clone(), structures], &names),
+        cooldown_remaining: 2,
+        ..Default::default()
+    };
+    let mut saw_allocation = false;
+    for seed in 0..100 {
+        let mut next = state.clone();
+        advance(&config, &assessment, &mut next, &actors, seed);
+        let count: usize = next
+            .directions
+            .iter()
+            .chain(next.pending_allocation.iter().map(|p| &p.direction))
+            .map(|d| d.core.selections.len())
+            .sum();
+        assert!(count <= 1, "seed {seed}: allocated {count} actors");
+        saw_allocation |= count == 1;
+    }
+    assert!(saw_allocation);
+}
+
+#[test]
 fn forced_schedule_bypasses_persona_readiness_and_cooldown_and_draws_uniformly() {
     let (config, assessment, state, actors) = fixture(Kind::Dyadic, &["a", "b"]);
     let mut counts = [0; 2];
@@ -112,7 +159,17 @@ fn overlapping_structures_share_one_action_and_omit_never_mutates_world_facts() 
     assessment.eligibility[1].available = false;
     assessment.eligibility[2].available = false;
     let creative = state.creative.clone();
-    advance(&config, &assessment, &mut state, &actors, 10);
+    state = (0..100)
+        .find_map(|seed| {
+            let mut next = state.clone();
+            advance(&config, &assessment, &mut next, &actors, seed);
+            matches!(
+                next.topology.adjustments[0].action,
+                AdjustmentAction::Omit { .. }
+            )
+            .then_some(next)
+        })
+        .expect("at least one production draw exercises omission");
     assert_eq!(state.topology.adjustments.len(), 2);
     assert!(
         state
@@ -148,7 +205,21 @@ fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_con
     let retry = next.clone();
     assert!(next.cast_history.is_empty());
     let checked = config.clone().check(&actors).unwrap();
-    next.accept_opening(None, &checked, 3);
+    let pending_id = next
+        .pending_allocation
+        .as_ref()
+        .unwrap()
+        .direction
+        .core
+        .id
+        .clone();
+    let before = next.clone();
+    assert!(
+        next.accept_opening("another-direction", None, &checked, 3)
+            .is_err()
+    );
+    assert_eq!(next, before);
+    next.accept_opening(&pending_id, None, &checked, 3).unwrap();
     assert!(matches!(
         next.topology.adjustments[0].action,
         AdjustmentAction::Omit { .. }
@@ -157,17 +228,20 @@ fn multi_beat_rewire_waits_for_opening_and_failed_opening_falls_back_without_con
     assert_eq!(next.pressure, 7.0);
     assert_eq!(next.cooldown_remaining, 2);
     let mut accepted = retry;
-    accepted.accept_opening(
-        Some(nekos::components::planning::drama::events::Opening {
-            beginning: "start".into(),
-            new_details: vec![],
-            actors: vec!["a".into(), "b".into()],
-            selection_actors: vec!["a".into()],
-            unresolved: "next step".into(),
-        }),
-        &checked,
-        3,
-    );
+    accepted
+        .accept_opening(
+            &pending_id,
+            Some(nekos::components::planning::drama::events::Opening {
+                beginning: "start".into(),
+                new_details: vec![],
+                actors: vec!["a".into(), "b".into()],
+                selection_actors: vec!["a".into()],
+                unresolved: "next step".into(),
+            }),
+            &checked,
+            3,
+        )
+        .unwrap();
     assert_eq!(accepted.cast_history.len(), 1);
     assert!(accepted.directions[0].opening.is_some());
     assert_eq!(accepted.pressure, 7.0);

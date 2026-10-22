@@ -119,7 +119,6 @@ pub enum RecognitionResult {
     Interaction(InteractionResult),
     Events(EventsResult),
     Metrics(MetricsResult),
-    Characterizations(CharacterizationsResult),
     Coupling(crate::components::planning::drama::ActivityCoupling),
 }
 impl RecognitionResult {
@@ -129,9 +128,6 @@ impl RecognitionResult {
             PlanningTask::Interaction => Self::Interaction(serde_json::from_value(value)?),
             PlanningTask::Events => Self::Events(serde_json::from_value(value)?),
             PlanningTask::Metrics => Self::Metrics(serde_json::from_value(value)?),
-            PlanningTask::Characterizations => {
-                Self::Characterizations(serde_json::from_value(value)?)
-            }
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
             _ => {
                 return Err(ComponentError::InvalidModelOutput(

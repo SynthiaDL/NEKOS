@@ -8,6 +8,8 @@ mod availability;
 mod identity;
 #[path = "drama_topology/migration.rs"]
 mod migration;
+#[path = "support/planning.rs"]
+mod planning_test_support;
 #[path = "drama_topology/scheduling.rs"]
 mod scheduling;
 #[path = "drama_topology/support.rs"]

@@ -8,6 +8,8 @@ mod contracts;
 mod lifecycle;
 #[path = "background_planner/recognition.rs"]
 mod recognition;
+#[path = "background_planner/regressions.rs"]
+mod regressions;
 #[path = "background_planner/support.rs"]
 mod support;
 

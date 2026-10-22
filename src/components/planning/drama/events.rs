@@ -483,6 +483,9 @@ impl CreativeState {
             if r.reason.trim().is_empty() {
                 return Err(invalid("hook review needs qualification reason"));
             }
+            if r.status == HookStatus::Invalidated && r.evidence.is_empty() {
+                return Err(invalid("hook invalidation needs committed evidence"));
+            }
             for c in &r.evidence {
                 c.validate(committed)?;
             }

@@ -2,7 +2,7 @@
 use crate::components::planning::PlanningTask;
 use crate::components::review::AuditId;
 use crate::inference::types::StructuredClient;
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 pub struct Clients<W, C, P> {
     pub draft: W,
@@ -10,8 +10,8 @@ pub struct Clients<W, C, P> {
     pub audits: BTreeMap<AuditId, C>,
     pub verification: C,
     pub revision_continuity: C,
-    pub expression_frequency: Option<Arc<dyn StructuredClient>>,
-    pub expression_style: Option<Arc<dyn StructuredClient>>,
+    pub expression_frequency: Option<Box<dyn StructuredClient>>,
+    pub expression_style: Option<Box<dyn StructuredClient>>,
     pub planning: BTreeMap<PlanningTask, P>,
 }
 impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Clients<W, C, P> {

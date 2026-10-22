@@ -273,7 +273,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
     crate::typestate::accept_world(
         &mut expected,
         serde_json::from_value(json!({"background":background,"appearances":[],"drama":{
-            "metrics":null,"characterizations":[],"eligibility":persona["eligibility"],
+            "metrics":null,"eligibility":persona["eligibility"],
             "topology_turns":[],"required_actors":[],"pending_requests":[],
             "reviews":[],"facts":events["facts"],"block_new_reason":events["block_new_reason"]
         }}))
@@ -350,13 +350,14 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     world.drama.as_mut().unwrap().pressure = f64::MAX;
     // Advancing this boundary would overflow casting pressure. Single-result validation
     // must still succeed, so cloning and running the complete transition cannot pass.
+    let checked_planning = nekos::components::planning::config::CheckedPlanningConfig::new(
+        config.planner.as_ref().unwrap().clone(),
+        config.drama_designer,
+    )
+    .unwrap();
     let planner = nekos::components::planning::WorldPlanningSession::new(
         world,
-        &nekos::components::planning::config::CheckedPlanningConfig::new(
-            config.planner.as_ref().unwrap().clone(),
-            config.drama_designer,
-        )
-        .unwrap(),
+        &checked_planning,
         fixture.context().clone(),
         String::new(),
         "seed".into(),

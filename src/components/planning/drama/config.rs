@@ -27,19 +27,19 @@ struct DramaConfigData {
 }
 
 /// Configuration transitions from editable input to an immutable roster-bound value.
-/// Checked snapshots share immutable storage; editing requires dropping the roster proof.
+/// Each value owns its configuration; editing requires dropping the roster proof.
 /// ```compile_fail
 /// use nekos::components::planning::drama::{DramaConfig, ConfigChecked};
 /// fn edit(mut checked: DramaConfig<ConfigChecked>) { checked.intervention_mut(); }
 /// ```
 #[derive(Debug, Clone)]
 pub struct DramaConfig<State = crate::contracts::state::Unchecked> {
-    config: std::sync::Arc<DramaConfigData>,
+    config: DramaConfigData,
     state: State,
 }
 #[derive(Debug, Clone)]
 pub struct ConfigChecked {
-    characters: std::sync::Arc<[String]>,
+    characters: Box<[String]>,
 }
 impl<State> Serialize for DramaConfig<State> {
     fn serialize<S: serde::Serializer>(
@@ -59,7 +59,7 @@ impl<'de> Deserialize<'de> for DramaConfig {
 impl From<DramaConfigData> for DramaConfig {
     fn from(config: DramaConfigData) -> Self {
         Self {
-            config: std::sync::Arc::new(config),
+            config,
             state: crate::contracts::state::Unchecked,
         }
     }
@@ -156,7 +156,7 @@ impl DramaConfig {
     pub fn characterizations_mut(
         &mut self,
     ) -> &mut crate::components::planning::characterization::Config {
-        &mut std::sync::Arc::make_mut(&mut self.config).characterizations
+        &mut self.config.characterizations
     }
     pub fn event_designer(
         &self,
@@ -166,67 +166,67 @@ impl DramaConfig {
     pub fn event_designer_mut(
         &mut self,
     ) -> &mut crate::components::planning::drama::events::CreativePlanningConfig {
-        &mut std::sync::Arc::make_mut(&mut self.config).event_designer
+        &mut self.config.event_designer
     }
     pub fn intervention(&self) -> &InterventionConfig {
         &self.config.intervention
     }
     pub fn intervention_mut(&mut self) -> &mut InterventionConfig {
-        &mut std::sync::Arc::make_mut(&mut self.config).intervention
+        &mut self.config.intervention
     }
     pub fn enabled(&self) -> &bool {
         &self.config.enabled
     }
     pub fn enabled_mut(&mut self) -> &mut bool {
-        &mut std::sync::Arc::make_mut(&mut self.config).enabled
+        &mut self.config.enabled
     }
     pub fn facets(&self) -> &Vec<Facet> {
         &self.config.facets
     }
     pub fn facets_mut(&mut self) -> &mut Vec<Facet> {
-        &mut std::sync::Arc::make_mut(&mut self.config).facets
+        &mut self.config.facets
     }
     pub fn turn_pressure(&self) -> &f64 {
         &self.config.turn_pressure
     }
     pub fn turn_pressure_mut(&mut self) -> &mut f64 {
-        &mut std::sync::Arc::make_mut(&mut self.config).turn_pressure
+        &mut self.config.turn_pressure
     }
     pub fn minute_cap(&self) -> &f64 {
         &self.config.minute_cap
     }
     pub fn minute_cap_mut(&mut self) -> &mut f64 {
-        &mut std::sync::Arc::make_mut(&mut self.config).minute_cap
+        &mut self.config.minute_cap
     }
     pub fn minutes_per_pressure(&self) -> &f64 {
         &self.config.minutes_per_pressure
     }
     pub fn minutes_per_pressure_mut(&mut self) -> &mut f64 {
-        &mut std::sync::Arc::make_mut(&mut self.config).minutes_per_pressure
+        &mut self.config.minutes_per_pressure
     }
     pub fn probability_divisor(&self) -> &f64 {
         &self.config.probability_divisor
     }
     pub fn probability_divisor_mut(&mut self) -> &mut f64 {
-        &mut std::sync::Arc::make_mut(&mut self.config).probability_divisor
+        &mut self.config.probability_divisor
     }
     pub fn actor_history_window(&self) -> &usize {
         &self.config.actor_history_window
     }
     pub fn actor_history_window_mut(&mut self) -> &mut usize {
-        &mut std::sync::Arc::make_mut(&mut self.config).actor_history_window
+        &mut self.config.actor_history_window
     }
     pub fn facet_history_window(&self) -> &usize {
         &self.config.facet_history_window
     }
     pub fn facet_history_window_mut(&mut self) -> &mut usize {
-        &mut std::sync::Arc::make_mut(&mut self.config).facet_history_window
+        &mut self.config.facet_history_window
     }
     pub fn cast_size_weights(&self) -> &[u32; 3] {
         &self.config.cast_size_weights
     }
     pub fn cast_size_weights_mut(&mut self) -> &mut [u32; 3] {
-        &mut std::sync::Arc::make_mut(&mut self.config).cast_size_weights
+        &mut self.config.cast_size_weights
     }
 
     pub fn check(self, characters: &[String]) -> Result<DramaConfig<ConfigChecked>> {
@@ -367,11 +367,8 @@ mod tests {
         let expected = serde_json::to_value(&raw).unwrap();
         let checked = raw.check(&actors).unwrap();
         let clone = checked.clone();
-        assert!(std::sync::Arc::ptr_eq(&checked.config, &clone.config));
         let mut edited = clone.into_unchecked();
-        assert!(std::sync::Arc::ptr_eq(&checked.config, &edited.config));
         *edited.turn_pressure_mut() += 10.0;
-        assert!(!std::sync::Arc::ptr_eq(&checked.config, &edited.config));
         assert_eq!(serde_json::to_value(&checked).unwrap(), expected);
         assert_eq!(checked.characters(), actors);
         let rechecked = edited.clone().check(&actors).unwrap();

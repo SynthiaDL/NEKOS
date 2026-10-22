@@ -107,7 +107,7 @@ impl DramaState {
 
     /// Add a direction, first releasing everyone it occupies from older directions.
     /// `npcs` names every NPC; the player is never released.
-    pub(super) fn assign(&mut self, direction: Direction, npcs: &[Eligibility], turn: usize) {
+    fn assign(&mut self, direction: Direction, npcs: &[Eligibility], turn: usize) {
         let mut members = Vec::new();
         for s in &direction.core.selections {
             members.push(s.actor.clone());
@@ -155,7 +155,7 @@ impl DramaState {
         }
     }
 
-    pub(super) fn apply_allocation(
+    fn apply_allocation(
         &mut self,
         direction: Direction,
         eligibility: &[Eligibility],
@@ -163,7 +163,14 @@ impl DramaState {
         turn: usize,
     ) {
         let selections = &direction.core.selections;
-        self.record_misses(selections, eligibility, config);
+        self.record_misses(
+            selections,
+            &eligibility
+                .iter()
+                .map(super::Candidate::from_projection)
+                .collect::<Vec<_>>(),
+            config,
+        );
         self.cast_history
             .push(selections.iter().map(|s| s.actor.clone()).collect());
         self.cast_history.drain(
@@ -187,10 +194,18 @@ impl DramaState {
 
     pub fn accept_opening(
         &mut self,
+        direction_id: &str,
         opening: Option<crate::components::planning::drama::events::Opening>,
         config: &DramaConfig<ConfigChecked>,
         turn: usize,
-    ) {
+    ) -> Result<()> {
+        if self
+            .pending_allocation
+            .as_ref()
+            .is_none_or(|p| p.direction.core.id != direction_id)
+        {
+            return Err(invalid("opening must match its pending allocation"));
+        }
         if let Some(mut pending) = self.pending_allocation.take() {
             if let Some(opening) = opening {
                 pending.direction.opening = Some(opening);
@@ -216,6 +231,7 @@ impl DramaState {
             trace["pressure_after"] = self.pressure.into();
             trace["cooldown_after"] = self.cooldown_remaining.into();
         }
+        Ok(())
     }
 }
 
@@ -353,21 +369,24 @@ impl DramaState {
     ) {
         use crate::components::planning::proposals::ProposalKind;
         for r in records {
-            if let Some(old) = self.creative.proposal_rejections.iter_mut().find(|old| {
-                old.turn == r.turn
-                    && old.rejection.proposal_ref == r.rejection.proposal_ref
-                    && old.rejection.scope.is_future() == r.rejection.scope.is_future()
-                    && old.rejection.faulty_premise == r.rejection.faulty_premise
-            }) {
-                *old = r.clone();
-            } else {
-                self.creative.proposal_rejections.push(r.clone());
-            }
+            r.clone().merge_into(&mut self.creative.proposal_rejections);
             match r.original.kind() {
                 ProposalKind::Opening => {
                     if r.rejection.scope.is_future() {
-                        self.directions
-                            .retain(|d| d.core.id != r.original.owner_id());
+                        if let Some(index) = self
+                            .directions
+                            .iter()
+                            .position(|d| d.core.id == r.original.owner_id())
+                        {
+                            let mut direction = self.directions.remove(index);
+                            direction.opening = None;
+                            self.retire(
+                                direction,
+                                ExitKind::Superseded,
+                                r.turn,
+                                "future creative plan rejected; event source and evidence retained",
+                            );
+                        }
                     } else {
                         for d in &mut self.directions {
                             if d.core.id == r.original.owner_id() {
@@ -392,23 +411,92 @@ impl DramaState {
     }
 }
 
-impl DramaState {
-    pub(super) fn stage_allocation(
-        &mut self,
-        direction: Direction,
-        eligibility: Vec<Eligibility>,
-        config: &DramaConfig<ConfigChecked>,
-        turn: usize,
-    ) {
-        if direction.core.selections.iter().any(|s| {
-            s.realization.scale == crate::components::planning::drama::realization::Scale::MultiBeat
-        }) {
-            self.pending_allocation = Some(super::PendingAllocation {
+/// A budget counts initiating actors only; required counterparts reserve membership,
+/// never additional capacity. Existing over-capacity allocations are retained.
+pub(super) struct AllocationBudget {
+    remaining: usize,
+}
+impl AllocationBudget {
+    pub(super) fn remaining(&self) -> usize {
+        self.remaining
+    }
+    pub(super) fn reserve(&mut self) -> Result<()> {
+        if self.remaining == 0 {
+            return Err(invalid("direction capacity full"));
+        }
+        self.remaining -= 1;
+        Ok(())
+    }
+}
+/// The mutable borrow binds preparation to exactly the state it will install into.
+/// No caller can substitute a state or direction after preparation.
+pub(super) struct PreparedAllocation<'a> {
+    state: &'a mut DramaState,
+    direction: Direction,
+    eligibility: Vec<Eligibility>,
+    config: &'a DramaConfig<ConfigChecked>,
+    turn: usize,
+}
+impl PreparedAllocation<'_> {
+    pub(super) fn install(self) {
+        let Self {
+            state,
+            direction,
+            eligibility,
+            config,
+            turn,
+        } = self;
+        if direction
+            .core
+            .selections
+            .iter()
+            .any(|s| s.realization.scale == super::realization::Scale::MultiBeat)
+        {
+            state.pending_allocation = Some(super::PendingAllocation {
                 direction,
                 eligibility,
             });
         } else {
-            self.apply_allocation(direction, &eligibility, config, turn);
+            state.apply_allocation(direction, &eligibility, config, turn);
         }
+    }
+}
+impl DramaState {
+    pub(super) fn allocation_budget(
+        &self,
+        config: &DramaConfig<ConfigChecked>,
+    ) -> AllocationBudget {
+        AllocationBudget {
+            remaining: config
+                .intervention()
+                .max_direction_actors
+                .saturating_sub(self.holders().len()),
+        }
+    }
+    pub(super) fn prepare_allocation<'a>(
+        &'a mut self,
+        direction: Direction,
+        candidates: &[super::Candidate],
+        config: &'a DramaConfig<ConfigChecked>,
+        turn: usize,
+    ) -> Result<PreparedAllocation<'a>> {
+        let actors: BTreeSet<_> = direction.core.selections.iter().map(|s| &s.actor).collect();
+        if actors.is_empty()
+            || actors.len() != direction.core.selections.len()
+            || actors.len() > self.allocation_budget(config).remaining()
+            || self.pending_allocation.is_some()
+        {
+            return Err(invalid("invalid allocation or occupied pending allocation"));
+        }
+        Ok(PreparedAllocation {
+            state: self,
+            direction,
+            eligibility: candidates
+                .iter()
+                .map(super::Candidate::projection)
+                .collect(),
+            config,
+            turn,
+        })
     }
 }

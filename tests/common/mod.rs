@@ -162,7 +162,7 @@ pub fn fixture_expression_frequency_runtime<
         verification: corrector.clone(),
         revision_continuity: corrector.clone(),
         expression_style: None,
-        expression_frequency: Some(std::sync::Arc::new(corrector)),
+        expression_frequency: Some(Box::new(corrector)),
         planning: unused_planning_clients(),
     };
     nekos::orchestrator::Orchestrator::new(

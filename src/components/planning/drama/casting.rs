@@ -1,10 +1,9 @@
 use std::borrow::Cow;
 
 use super::{
-    BTreeMap, BTreeSet, ConfigChecked, DeparturePermission, Digest, Direction, DirectionCore,
-    DramaAdvanceContext, DramaConfig, DramaState, DramaTrace, Eligibility, Facet,
-    InterventionAssessment, Result, Rng, SeedableRng, Selection, Sha256, Status, StdRng, invalid,
-    pick, repetition_weight,
+    BTreeMap, BTreeSet, Candidate, ConfigChecked, DeparturePermission, Digest, Direction,
+    DirectionCore, DramaAdvanceContext, DramaConfig, DramaState, DramaTrace, Facet, Result, Rng,
+    SeedableRng, Selection, Sha256, Status, StdRng, invalid, pick, repetition_weight,
     trace::{CastDraw, CastingTrace},
 };
 
@@ -12,7 +11,7 @@ impl DramaState {
     pub(super) fn draw_pool(
         &self,
         config: &DramaConfig<ConfigChecked>,
-        eligibility: &[Eligibility],
+        eligibility: &[Candidate],
         player: &str,
     ) -> BTreeMap<String, Vec<Facet>> {
         let mut pool = eligible_pool(config, eligibility, player);
@@ -46,7 +45,7 @@ impl DramaState {
     pub(super) fn diversity_weights(
         &self,
         config: &DramaConfig<ConfigChecked>,
-        eligibility: &[Eligibility],
+        eligibility: &[Candidate],
     ) -> BTreeMap<String, BTreeMap<String, u64>> {
         let d = &config.intervention().diversity;
         eligibility
@@ -55,11 +54,11 @@ impl DramaState {
                 let weights = config
                     .facets()
                     .iter()
-                    .filter(|f| f.characters.contains(&e.actor))
+                    .filter(|f| f.characters.contains(&e.facts().actor))
                     .map(|f| {
                         let count = self
                             .facet_history
-                            .get(&e.actor)
+                            .get(&e.facts().actor)
                             .into_iter()
                             .flatten()
                             .rev()
@@ -68,7 +67,7 @@ impl DramaState {
                             .count();
                         let misses = self
                             .missed_facets
-                            .get(&e.actor)
+                            .get(&e.facts().actor)
                             .and_then(|h| h.get(&f.id))
                             .copied()
                             .unwrap_or(0);
@@ -80,7 +79,7 @@ impl DramaState {
                             .filter(|b| {
                                 b.facets
                                     .iter()
-                                    .any(|x| x.actor == e.actor && x.facet_id == f.id)
+                                    .any(|x| x.actor == e.facts().actor && x.facet_id == f.id)
                             })
                             .count() as u64;
                         let bonus = 1000
@@ -95,7 +94,7 @@ impl DramaState {
                         )
                     })
                     .collect();
-                (e.actor.clone(), weights)
+                (e.facts().actor.clone(), weights)
             })
             .collect()
     }
@@ -103,15 +102,18 @@ impl DramaState {
     pub(super) fn record_misses(
         &mut self,
         selections: &[Selection],
-        eligibility: &[Eligibility],
+        eligibility: &[Candidate],
         config: &DramaConfig<ConfigChecked>,
     ) {
         for s in selections {
-            let e = eligibility.iter().find(|e| e.actor == s.actor).unwrap();
+            let e = eligibility
+                .iter()
+                .find(|e| e.facts().actor == s.actor)
+                .unwrap();
             let h = self.missed_facets.entry(s.actor.clone()).or_default();
             for f in config.facets().iter().filter(|f| {
                 f.characters.contains(&s.actor)
-                    && !e.exclusions.iter().any(|x| x.facet_id == f.id)
+                    && !e.exclusions().iter().any(|x| x.facet_id == f.id)
                     && !crate::components::planning::drama::realization::legal_profiles(
                         f,
                         &s.actor,
@@ -133,24 +135,24 @@ impl DramaState {
 
 pub(super) fn eligible_pool(
     config: &DramaConfig<ConfigChecked>,
-    eligibility: &[Eligibility],
+    eligibility: &[Candidate],
     player: &str,
 ) -> BTreeMap<String, Vec<Facet>> {
     let mut pool = BTreeMap::new();
     for e in eligibility {
-        if !e.available {
+        if !e.can_initiate() {
             continue;
         }
-        let excluded: BTreeSet<_> = e.exclusions.iter().map(|x| &x.facet_id).collect();
+        let excluded: BTreeSet<_> = e.exclusions().iter().map(|x| &x.facet_id).collect();
         let facets: Vec<_> = config
             .facets()
             .iter()
             .filter(|f| {
-                f.characters.contains(&e.actor)
+                f.characters.contains(&e.facts().actor)
                     && !excluded.contains(&f.id)
                     && !crate::components::planning::drama::realization::legal_profiles(
                         f,
-                        &e.actor,
+                        &e.facts().actor,
                         eligibility,
                         player,
                     )
@@ -159,7 +161,7 @@ pub(super) fn eligible_pool(
             .cloned()
             .collect();
         if !facets.is_empty() {
-            pool.insert(e.actor.clone(), facets);
+            pool.insert(e.facts().actor.clone(), facets);
         }
     }
     pool
@@ -176,8 +178,9 @@ pub(super) fn sample_cast(
     seed: &str,
     turn: usize,
     at: &str,
+    remaining_slots: usize,
 ) -> Option<(DirectionCore, CastingTrace)> {
-    if pool.is_empty() {
+    if pool.is_empty() || remaining_slots == 0 {
         return None;
     }
     let (size, size_roll) = pick(
@@ -185,7 +188,7 @@ pub(super) fn sample_cast(
         "cast_size",
         &config.cast_size_weights().map(u64::from),
     );
-    let size = (size + 1).min(pool.len());
+    let size = (size + 1).min(pool.len()).min(remaining_slots);
     let mut selections = Vec::new();
     let mut draws = Vec::new();
     for slot in 0..size {
@@ -273,7 +276,7 @@ impl DramaState {
     pub(super) fn draw_ordinary(
         &mut self,
         ctx: &DramaAdvanceContext<'_>,
-        a: &InterventionAssessment,
+        candidates: &[Candidate],
         leave: &BTreeMap<String, DeparturePermission>,
         trace: &mut DramaTrace,
         increment: f64,
@@ -297,21 +300,20 @@ impl DramaState {
         trace.probability = probability;
         trace.roll = Some(roll);
         // Filter active actor/facet pairs without reweighting by other selected facets.
-        let mut eligibility = a.eligibility.clone();
+        let mut eligibility = candidates.to_vec();
         for e in &mut eligibility {
-            if trace.protected_actors.contains(&e.actor)
-                || self.topology.omitted().contains(&e.actor)
+            if trace.protected_actors.contains(&e.facts().actor)
+                || self.topology.omitted().contains(&e.facts().actor)
             {
-                e.available = false;
-                e.present = false;
+                e.exclude();
             }
             // Not ready to turn from what she is doing: others may still approach her.
-            if !leave.get(&e.actor).is_some_and(|l| l.turn_away) {
-                e.available = false;
+            if !leave.get(&e.facts().actor).is_some_and(|l| l.turn_away) {
+                e.restrict_initiation();
             }
         }
         self.exclude_effective_facets(&mut eligibility, turn, "already in an effective direction");
-        trace.filtered_eligibility = Some(eligibility.clone());
+        trace.filtered_eligibility = Some(eligibility.iter().map(Candidate::projection).collect());
         if roll < probability {
             let overrides = self.diversity_weights(config, &eligibility);
             trace.diversity_weights = Some(overrides);
@@ -326,6 +328,7 @@ impl DramaState {
                 seed,
                 turn,
                 at,
+                self.allocation_budget(config).remaining(),
             ) {
                 trace.casting = Some(casting);
                 trace.kept_in_scene = Some(self.realize_selections(
@@ -338,18 +341,14 @@ impl DramaState {
                     trace.skip = Some("no cast actor has a legal counterpart in her scene".into());
                     return Ok(());
                 }
-                trace.characterizations = Some(config.characterizations().assign(
-                    &mut episode.selections,
-                    &a.characterizations,
-                    seed,
-                ));
                 trace.realizations = Some(episode.selections.clone());
                 let direction = Direction {
                     core: episode,
                     topology_allocation: false,
                     opening: None,
                 };
-                self.stage_allocation(direction, eligibility, config, turn);
+                self.prepare_allocation(direction, &eligibility, config, turn)?
+                    .install();
             }
         }
         Ok(())
@@ -360,7 +359,7 @@ impl DramaState {
     fn realize_selections(
         &self,
         ctx: &DramaAdvanceContext<'_>,
-        eligibility: &[Eligibility],
+        eligibility: &[Candidate],
         leave: &BTreeMap<String, DeparturePermission>,
         selections: &mut Vec<Selection>,
     ) -> Vec<String> {
@@ -381,13 +380,12 @@ impl DramaState {
             let mut local = Cow::Borrowed(eligibility);
             if let Some(scene) = scene {
                 for (index, e) in eligibility.iter().enumerate() {
-                    if !scene.participants.contains(&e.actor)
-                        && e.actor != s.actor
-                        && (e.available || e.present)
+                    if !scene.participants.contains(&e.facts().actor)
+                        && e.facts().actor != s.actor
+                        && (e.can_initiate() || e.present())
                     {
                         let e = &mut local.to_mut()[index];
-                        e.available = false;
-                        e.present = false;
+                        e.exclude();
                     }
                 }
             }

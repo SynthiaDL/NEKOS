@@ -10,5 +10,7 @@ mod events;
 mod hooks;
 #[path = "drama/opening.rs"]
 mod opening;
+#[path = "support/planning.rs"]
+mod planning_test_support;
 #[path = "drama/support.rs"]
 mod support;

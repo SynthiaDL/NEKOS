@@ -104,7 +104,7 @@ async fn expression_style_monitor_revises_repetition_and_keeps_audit_configurati
         inner: corrector,
         stable_scopes: stable_scopes.clone(),
     };
-    let expression_style_client = Arc::new(ExpressionStyleCorrector {
+    let expression_style_client = Box::new(ExpressionStyleCorrector {
         model: "expression_style-recognition-model",
         inner: FakeCorrector::passing(0),
         stable_scopes: Arc::default(),

@@ -64,7 +64,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 - `PlanningTask` 选择能力与结果契约，也用于查找其明确配置的客户端。lane 用于历史隔离及诊断，不能用来猜 schema 或任务种类。
 - `AuditId` 标识一个审校实例，review 的 `id` 和客户端表键在配置边界解析为该类型；同一 `AuditTask` 可有多个不同 ID 的实例。`AuditTask` 独立表达结果契约和业务语义；continuity 的权威来自任务类型，不来自 ID 文本、列表位置或 prompt 内容。配置要求恰好一项 continuity。
-- `RecognitionResult` 有独立 Persona、Interaction、Events、Metrics、Characterizations 和 Coupling 变体。组装拒绝重复及缺失的必要部件，在克隆状态上原子应用，不通过拼接 JSON 字段隐式继承默认值。
+- `RecognitionResult` 有独立 Persona、Interaction、Events、Metrics 和 Coupling 变体；Characterizations 使用独立的选角后结果契约。组装拒绝重复及缺失的必要部件，在克隆状态上原子应用，不通过拼接 JSON 字段隐式继承默认值。
 - `PlanningRequest` 在渲染前声明所选已提交回合序号，再绑定到固定上下文的 turn ID。缺失或重复选择应报错，workflow 不扫描 prompt JSON 猜历史权限。
 - 领域判断保留结构化数据，调用边界再渲染。不要通过搜索修复说明、lane 名称或诊断 trace 恢复业务状态。JSON 适合协议、存储和诊断边界，内部决策优先使用类型。
 
@@ -78,7 +78,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 审查中发现字符串判断时，先查它是否在代替缺失契约。不要机械地把所有文字改成 enum；对真正影响行为的语义建立契约。测试应能独立改变标签、顺序和 lane 而不改变业务含义。
 
-请求构造与输出解码分别保持业务类型。[规划请求](../src/components/planning/planner/requests.rs) 由各功能直接选择输入、历史范围和对应结果 schema，不再从完整 background/drama 请求裁剪字段。输出 schema 保留原 wire 的存在性与可空性：例如事件 `block_new_reason` 必须出现，但没有禁止理由时显式返回 `null`；Metrics 只在就绪时调用，返回指标不能为 `null`。Characterization 收窄保留原提交边界的最小拥有型快照，包括所选历史、方向、开放事件、公共输入及候选，避免复制整份规划 session，再渲染最终候选；creative 同样保留类型化选角与 payload。模型输入中的世界、hook 和否决反馈通过显式投影排除诊断及被拒绝的旧创作文本，不递归扫描 JSON 字段形状来识别业务对象。
+请求构造与输出解码分别保持业务类型。[规划请求](../src/components/planning/planner/requests.rs) 由各功能直接选择输入、历史范围和对应结果 schema，不再从完整 background/drama 请求裁剪字段。输出 schema 保留原 wire 的存在性与可空性：例如事件 `block_new_reason` 必须出现，但没有禁止理由时显式返回 `null`；Metrics 只在就绪时调用，返回指标不能为 `null`。Characterization 在选角前只准备原提交边界的最小拥有型快照、独立指令及候选，包括所选历史、方向、开放事件和公共输入；候选收窄后才首次渲染请求，不预先构造完整请求再覆盖。隔离 probe 的完整 offered-pool 请求显式调用同一快照渲染器；creative 同样保留类型化选角与 payload。模型输入中的世界、hook 和否决反馈通过显式投影排除诊断及被拒绝的旧创作文本，不递归扫描 JSON 字段形状来识别业务对象。
 
 在协议、持久化和诊断边界，可以保留动态 JSON；进入业务判断前，应按所属契约解码为明确类型。`inference/` 使用 JSON 表示 schema 和 provider 原生消息，`storage/` 与持久化契约保存不透明的文档载荷；业务组件也可保留无效模型响应，用于局部协议纠错。这些用途不表示可以从 JSON 字段形状或渲染文本推断业务任务与控制流。
 
@@ -97,7 +97,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 | Drama 与 Planning 配置 | `DramaConfig<Unchecked> → DramaConfig<ConfigChecked>` 固定已检查名册；`CheckedPlanningConfig` 同时固定规划名册、窗口、指令及可选 Drama 的配对 |
 | Writing、Review 与 workflow 配置 | 各自原始配置消费为不可变 `Checked*Config`，Review 保留由显式任务确定的唯一 Continuity 绑定；执行时不重验静态配置 |
 | 规划识别 | `Background`、`Recognition` 的检查状态保留背景预览、appearance/topology/creative 更新、保护/必需角色集合和已规范化方向 review；聚合直接使用这些结果 |
-| 世界推进 | `WorldUpdate<UpdatePending> → WorldUpdate<UpdateReady> → apply`；组件内部的独立规则入口为 `Assessment<Unchecked> → Assessment<AssessmentChecked> → advance`，后者绑定快照和推进上下文 |
+| 世界推进 | `WorldUpdate<UpdatePending> → WorldUpdate<UpdateReady> → apply`；单项识别的已检查结果在聚合内构造私有 `PreparedAdvance`，绑定快照和推进上下文 |
 | 选角后角色化 | `DrawVerdicts<Unchecked> → DrawVerdicts<DrawChecked>`，保留实际候选检查和规划边界身份 |
 | 审校反馈 | `ReviewResult<T, Unchecked> → ReviewResult<T, FeedbackChecked>`，携带 `Rejections<RejectionsChecked>`；proposal 引用在目录边界解析一次，合并保留解析结果 |
 | 配置装配 | `StartupConfig<Unchecked> → StartupConfig<StartupChecked> → StartupConfig<StartupReady>`；完整不可变配置保存绑定证明，启动准备结果为不重复完整配置的 `PreparedBinding`；独立客户端的 `PreparedClient` 由 `prepare_client` 在同一操作内检查并准备 |
@@ -106,11 +106,11 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 启动配置、客户端设置与准备结果、场景、文档和隔离 Designer 输入直接持有私有字段，不再通过公开的数据包装和通用 `Deref` 暴露内部布局。`ClientConfig` 始终是未检查输入，允许读取和修改设置；读取不代表绑定有效。`PreparedClient` 不可原地修改、不实现 `Deserialize`，也不持有或借用整份后端配置；绑定检查归属及取舍见[配置装配](configuration.md#装配与持久状态)。需要批量 getter 的边界使用 `accessory::Accessors`，以所属模块的封闭状态约束限制访问；可配置参数仍由各功能独立持有，宏只复用访问代码。启动配置仅在 Ready 状态于库内部消费式拆解，`Orchestrator::from_startup` 接收完整聚合以保留绑定证明；自定义客户端经 `Orchestrator::new` 一次验证完整绑定；文档和场景在各自 Checked 状态拆解供持久化使用。文件解码使用私有 wire 辅助类型，状态不进入外部格式。
 
-独立请求和模型结果仍保留各自契约：`StructuredRequest` 负责检查前的调用构造，`Invocation<OptionsChecked>::request()` 才公开已检查请求的只读引用；`ReviewResult<T, FeedbackChecked>` 通过只读 `value()` 和消费式 `into_parts()` 提供结果与已解析反馈。它们不提供未检查状态的通用解引用。Drama 使用私有共享配置载荷；`SchemaValue`、`Rejections`、`DrawVerdicts`、`Assessment`、`Background` 继续保留所属 schema、目录、规划边界或快照。`Recognition`、`WorldUpdate` 和 `DirectionReview` 的不同状态持有不同数据，消费仍通过聚合、`apply` 或 `advance`，不增加绕过身份检查的通用拆解接口。
+独立请求和模型结果仍保留各自契约：`StructuredRequest` 负责检查前的调用构造，`Invocation<OptionsChecked>::request()` 才公开已检查请求的只读引用；`ReviewResult<T, FeedbackChecked>` 通过只读 `value()` 和消费式 `into_parts()` 提供结果与已解析反馈。它们不提供未检查状态的通用解引用。Drama 直接拥有私有配置数据和已验证名册，只提供不可变借用；`SchemaValue`、`Rejections`、`DrawVerdicts`、`PreparedAdvance`、`Background` 继续保留所属 schema、目录、规划边界或快照。`Recognition`、`WorldUpdate` 和 `DirectionReview` 的不同状态持有不同数据，消费仍通过聚合、`apply` 或 `advance`，不增加绕过身份检查的通用拆解接口。
 
-状态标签表达检查种类，不能独自证明运行时上下文相同。规划证明还绑定不可变快照及具体背景的身份；接受世界、安装创作状态或角色化结果会更换边界身份，过期结果不能应用到新状态。审校证明绑定不可变 `ProposalCatalog` 的身份；合并时只比较身份，不重新检查引用。独立 Drama assessment 则持有所检查的快照与借用上下文，推进时不能替换它们。方向 review 使用 `DirectionReview<ReviewPending> → DirectionReview<ReviewChecked>` 保留已计算证据，应用只在所属 aggregate 内执行。
+状态标签表达检查种类，不能独自证明运行时上下文相同。规划证明还绑定不可变快照及具体背景的身份；接受世界、安装创作状态或角色化结果会更换边界身份，过期结果不能应用到新状态。`PlanReview` 按值持有不可克隆的 `ProposalCatalog`，目录直接拥有提案列表，只向消费者提供不可变借用。审校证明保存目录身份及已解析提案，不延长目录生命周期；合并时只比较身份，不重新检查引用。内部 `PreparedAdvance` 持有单项接受结果组装的快照与借用上下文，推进时不能替换它们。方向 review 使用 `DirectionReview<ReviewPending> → DirectionReview<ReviewChecked>` 保留已计算证据，应用只在所属 aggregate 内执行。
 
-`Assessment` 的证明与规划识别、聚合接受操作集中在私有 `planner::assembly` 所有者内；准备路径直接复用单项识别保存的证据，独立 assessment 调用仍通过 `new → check` 进入接受边界。两条路径都固定快照和推进上下文，领域推进只消费已检查对象。`DrawVerdicts` 的结果与边界身份在识别模块内私有保存，消费时在该模块检查规划边界，不能从 sibling 取出证明并替换结果。`PlannedWorld` 与反馈、审阅和提交操作也由聚合所有者持有，只有合法的规划完成操作能创建它；规划 session 的构造、状态更新与完成操作同置该所有者，请求渲染模块通过只读接口取数，不能先伪造 session 再完成。创作状态安装消费创作模块拥有的不透明对象，不接受裸 `DramaState`。不提供接受裸快照的包装工厂。`PreparedTurn` 的构造和正文时间校验位于私有 `turns::prepared` 模块。
+规划识别、聚合接受和 `PreparedAdvance` 的构造集中在私有 `planner::assembly` 所有者内；准备路径直接复用单项识别保存的证据，领域推进只消费该对象。生产、外部聚合输入与算法测试均经过单项识别接受入口，不另维护独立 assessment 校验路径；测试只准备显式上下文和输入，不复制业务检查。`DrawVerdicts` 的结果与边界身份在识别模块内私有保存，消费时在该模块检查规划边界，不能从 sibling 取出证明并替换结果。`PlannedWorld` 与反馈、审阅和提交操作也由聚合所有者持有，只有合法的规划完成操作能创建它；规划 session 的构造、状态更新与完成操作同置该所有者，请求渲染模块通过只读接口取数，不能先伪造 session 再完成。创作状态安装消费创作模块拥有的不透明对象，不接受裸 `DramaState`。不提供接受裸快照的包装工厂。`PreparedTurn` 的构造和正文时间校验位于私有 `turns::prepared` 模块。
 
 边界检查按契约区分：单项合法性、聚合完整性、存储并发边界以及 provider 协议不是同一项检查。准备缓存中的 JSON 从外部边界重新进入检查；同一次调用得到的检查状态在内部保留。CLI provider 规范化 schema 和业务原始 schema 可能不同，两者仍各自检查。typestate 不用于删除这些独立约束，也不持久化进存档。隔离工具的输入 DTO 和检查状态由 `tools` 持有，候选接受仍复用生产领域校验。
 
@@ -154,7 +154,7 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 ## 规划和审校的接受边界
 
-`WorldPlanningSession` 构造时借用 `CheckedPlanningConfig`，拥有执行所需的名册、窗口、按会话渲染的指令以及可选的已检查 `DramaConfig`；这些静态条件已在配置边界检查。Background 的请求和窗口无需 Drama 配置，禁用 Drama 在已检查聚合中表示为 `None`。已提交上下文按值移入 session，规划结束后随计划归还给 workflow，供审校继续借用，避免为规划复制完整历史和指令配置。它以只读 `state()` 暴露临时规划状态；创作部件消费准备过程，产出不借用上下文的封闭 `CreativeUpdate`，再通过明确的应用入口安装创作状态。背景和单项识别分别转换为 `Background<BackgroundChecked>` 与 `Recognition<RecognitionChecked>`。识别的待检查状态为 `RecognitionPending`；检查后仅在同一个 `CheckedRecognition` 变体中保存该任务的结果和对应派生状态，所属快照及背景身份独立保留。单项识别不推进方向、不执行选角。聚合消费这些状态，只检查缺失、重复、所属快照、背景身份及完整批次的指标就绪等条件，在临时规划状态上完成一次推进，产生只拥有待应用世界、识别输出、抽样 seed 和原边界身份的 `WorldUpdate<UpdateReady>`，不复制整份 session 的历史与配置；`apply` 消费它并检查原规划边界仍有效，失败不改变原状态。外部完整 DTO `WorldPlanningUpdate` 从 `WorldUpdate::new(...).prepare(...)` 进入同一路径。关闭规划用 `Option<PlannedWorld>` 表示；已规划产物封装私有 snapshot 和 inputs。`PlanReview` 提供提案目录、反馈操作及 `WritingView` / `ReviewView`，消费者不访问规划状态。`PreparedTurn` 通过 `PlanningCommit` 的公开时间契约检查正文计时，Turns 的持久化函数消费准备好的内容与 Planning 的文档编码产物；workflow 不拆解快照。
+`WorldPlanningSession` 在生命周期内不可变借用 `CheckedPlanningConfig` 中可选的已检查 `DramaConfig`，拥有执行所需的名册、窗口和按会话渲染的指令；这些静态条件已在配置边界检查。Background 的请求和窗口无需 Drama 配置，禁用 Drama 在已检查聚合中表示为 `None`。已提交上下文按值移入 session，规划结束后随计划归还给 workflow，供审校继续借用，避免为规划复制完整历史和指令配置。它以只读 `state()` 暴露临时规划状态；创作部件消费准备过程，产出不借用上下文的封闭 `CreativeUpdate`，再通过明确的应用入口安装创作状态。背景和单项识别分别转换为 `Background<BackgroundChecked>` 与 `Recognition<RecognitionChecked>`。识别的待检查状态为 `RecognitionPending`；检查后仅在同一个 `CheckedRecognition` 变体中保存该任务的结果和对应派生状态，所属快照及背景身份独立保留。单项识别不推进方向、不执行选角。聚合消费这些状态，只检查缺失、重复、所属快照、背景身份及完整批次的指标就绪等条件，在临时规划状态上完成一次推进，产生只拥有待应用世界、识别输出、抽样 seed、本轮决定和原边界身份的 `WorldUpdate<UpdateReady>`，不复制整份 session 的历史与配置；`apply` 消费它并检查原规划边界仍有效，失败不改变原状态。外部完整 DTO `WorldPlanningUpdate` 从 `WorldUpdate::new(...).prepare(...)` 进入同一路径。关闭规划用 `Option<PlannedWorld>` 表示；已规划产物封装私有 snapshot 和 inputs。`PlanReview` 提供提案目录、反馈操作及 `WritingView` / `ReviewView`，消费者不访问规划状态。`PreparedTurn` 通过 `PlanningCommit` 的公开时间契约检查正文计时，Turns 的持久化函数消费准备好的内容与 Planning 的文档编码产物；workflow 不拆解快照。
 
 `PlanningCallExecutor` 的两阶段接口支持先并发调用、后依赖背景完成语义校验。识别和创作复用相同的 schema/语义校验、局部协议纠错和竞争结果保存路径；`PreparedOutput` 独立携带来源，重放以 `local/prepared_cache` 记录且不新增用量。整个创作能力调用的 deadline 由 workflow 包围，组件不隐藏截止时间策略。
 
@@ -166,6 +166,22 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 业务验证只在调用期间借用已提交正文，不在识别与创作准备对象中重复持有完整正文。审校结果在记录诊断后按值转为 Finding；返修判定在拒绝时归还同一候选，固定原稿始终留给 verification。ExpressionFrequency 回填先补齐无发言回合，借用标签写入缓存后再将标签移入窗口；候选台词只由识别请求持有，频率判定局部借用。只有实际需要识别时才渲染 ExpressionFrequency 的共享候选与历史上下文；禁用状态不为候选标签保留正文。Writer 解码消费已有正文和选项字符串，仅在需要修正转义换行时重建文本。
 
-Drama 的 appearances 先验证完整输入，再只复制窗口保留的数据；不可用角色在 facet 候选构造前排除，场景没有施加实际限制时借用原 eligibility。以上准备仍保持输入顺序、抽样种子与失败不改状态的边界。诊断序列化产生的拥有型字符串直接移入存储记录，协议纠错序列化借用被拒绝的 JSON；需要独立拥有的状态快照、schema 证明和诊断结果仍由原所有者保存。
+Drama 的 appearances 统一由 `prepare_appearances` 先验证完整输入，再只复制窗口保留的数据；不可用角色在 facet 候选构造前排除，场景没有施加实际限制时借用原 eligibility。以上准备仍保持输入顺序、抽样种子与失败不改状态的边界。诊断序列化产生的拥有型字符串直接移入存储记录，协议纠错序列化借用被拒绝的 JSON；需要独立拥有的状态快照、schema 证明和诊断结果仍由原所有者保存。
 
 协议与持久化类型的手写序列化直接借用字段，避免 `serde(into)` 在序列化时隐式克隆聚合；反序列化继续通过所属 wire 转换校验。文档和后端的只读 JSON 解码直接借用 `Value`，返回值仍要求完全拥有。所有这些所有权调整保持 wire 字段、空值/省略、确定性抽签和提交失败语义；schema 证明、独立诊断内容及后台清理所需的共享句柄仍由各自所有者保留。
+
+## Planning 内部职责
+
+Planning 聚合持有完整临时状态，领域模块提供明确结果，不另建通用规则引擎。各模型任务继续独立拥有配置、prompt 与客户端绑定。业务优先级和生命周期的唯一说明见 [Drama 规划](drama-designer.md)，修改流程见 [开发规则](development.md#planning-的后续演进)。
+
+| 部分 | 规则负责人 | 传递的结果 |
+| --- | --- | --- |
+| 识别接受 | 所属任务检查合法性、证据、来源；聚合检查完整性及方向与实际事件的一致性 | 已检查事实及更新 |
+| 本轮决策 | `drama/advance` 负责推进顺序与创作优先级；候选视图承载限制，算法负责抽样，`drama/lifecycle` 负责分配约束 | `RoundDecision`：setups 许可和 Opening/Payoff 目标身份 |
+| 创作 | `creative` 根据决定生成、筛选、审校和修订 | 绑定 session 当前边界及创作准备身份的结果 |
+| 状态应用 | `drama/lifecycle` 安装分配、更新生命周期、维护占用、历史与否决来源 | 完整临时计划 |
+| Workflow | 调用顺序、并发、截止时间、诊断记录与最终提交 | 可提交终稿和计划 |
+
+分配准备通过独占借用绑定目标状态，字段私有，安装消费准备结果；创作使用完整临时快照，`CreativeUpdate` 应用先检查来源边界，成功后更换边界身份。跨 session、过期或重复应用失败且状态不变。准备身份不进入模型请求、缓存或存档。角色化在选角后更新同一计划，创作此后才读取被决定选中的方向，避免复制尚未角色化的方向。
+
+Planning 的边界、背景接受、创作准备、修订版本和提案目录使用各自的命名 ID 类型。进程内 `AtomicU64` 只负责生成唯一编号，复制 ID 保留身份、接受状态变化时分配新 ID；计数器采用 Relaxed 顺序，不承担状态同步。编号不进入请求、缓存和存档，计数空间耗尽时明确失败，不回绕复用。业务数据的共享所有权仍由其自身契约决定。

@@ -123,7 +123,6 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
             },
         ],
         drama: Some(InterventionAssessment {
-            characterizations: vec![],
             metrics: None,
             reviews: vec![Review {
                 episode_id: "game-direction".into(),

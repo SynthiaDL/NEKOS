@@ -1,6 +1,7 @@
 //! Tentative planning capabilities. Workflows own scheduling and diagnostic persistence.
 pub mod config;
 pub(crate) mod creative;
+mod identity;
 pub mod output;
 pub mod persistence;
 mod planner;

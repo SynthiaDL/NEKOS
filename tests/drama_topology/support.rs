@@ -106,7 +106,6 @@ pub(super) fn fixture(
         [1, 2, 1],
     );
     let assessment = InterventionAssessment {
-        characterizations: vec![],
         metrics: None,
         reviews: vec![],
         block_new_reason: None,
@@ -145,21 +144,19 @@ pub(super) fn advance(
     seed: usize,
 ) {
     {
-        nekos::components::planning::drama::validate::Assessment::new(assessment)
-            .check(
-                state,
-                nekos::components::planning::drama::DramaAdvanceContext {
-                    config: &(config).clone().check(actors).unwrap(),
-                    player: "player",
-                    seed: &seed.to_string(),
-                    turn: 3,
-                    at: DRAW_AT,
-                    minutes: 0.0,
-                    window_turns: &[1, 2],
-                },
-            )
-            .and_then(nekos::components::planning::drama::validate::Assessment::advance)
-            .map(|next| *state = next)
+        crate::planning_test_support::advance(
+            state,
+            assessment,
+            crate::planning_test_support::Boundary {
+                config: &(config).clone().check(actors).unwrap(),
+                player: "player",
+                seed_material: &seed.to_string(),
+                turn: 3,
+                at: DRAW_AT,
+                minutes: 0.0,
+            },
+        )
+        .map(|next| *state = next)
     }
     .unwrap();
 }

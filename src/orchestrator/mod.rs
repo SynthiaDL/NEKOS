@@ -386,17 +386,17 @@ impl
             expression_frequency: bindings
                 .expression_frequency
                 .map(|binding| {
-                    binding.build_structured(Some(&storage)).map(|client| {
-                        std::sync::Arc::new(client) as std::sync::Arc<dyn StructuredClient>
-                    })
+                    binding
+                        .build_structured(Some(&storage))
+                        .map(|client| Box::new(client) as Box<dyn StructuredClient>)
                 })
                 .transpose()?,
             expression_style: bindings
                 .expression_style
                 .map(|binding| {
-                    binding.build_structured(Some(&storage)).map(|client| {
-                        std::sync::Arc::new(client) as std::sync::Arc<dyn StructuredClient>
-                    })
+                    binding
+                        .build_structured(Some(&storage))
+                        .map(|client| Box::new(client) as Box<dyn StructuredClient>)
                 })
                 .transpose()?,
             planning: bindings
