@@ -24,8 +24,8 @@ cargo run -- --config runtime.toml
 
 REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 
-- [command.rs](../src/cli/repl/command.rs) 将输入解码为命令，不访问 runtime 或终端。
-- [execute.rs](../src/cli/repl/execute.rs) 持有当前会话，执行命令及调用 workflow，通过 [result.rs](../src/cli/repl/result.rs) 返回结构化事件和失败。只有选择、新建或分支成功后才切换当前会话。
+- [command.rs](../src/cli/repl/command.rs) 将冒号命令经 `shlex` 分词后交给 `clap` 解码，普通文本直接作为回合输入，不访问 runtime 或终端。解析错误和帮助由入口交给展示层输出，不进入执行器，也不结束交互循环。
+- [execute.rs](../src/cli/repl/execute.rs) 通过 `current_session_id` 字段保存当前选中的会话 ID，并由同名方法提供只读访问；执行命令及调用 workflow，通过 [result.rs](../src/cli/repl/result.rs) 返回结构化事件和失败。只有选择、新建或分支成功后才切换当前会话。
 - [output.rs](../src/cli/repl/output.rs) 将结果写入指定的输出和错误流，不访问 runtime；[terminal.rs](../src/cli/repl/terminal.rs) 管理 readline、输入历史、提示符和标准流。
 - [files.rs](../src/cli/repl/files.rs) 承担场景文件查找及导出文件写入；导出内容格式由展示层生成。[drama_debug.rs](../src/cli/repl/drama_debug.rs) 只格式化已提交的 Drama 数据。
 
@@ -44,9 +44,12 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 | `:export <path>` | 导出当前分支已提交正文 |
 | `:debug state/world/drama/context/history/attempts` | 检查状态、上下文及诊断 |
 | `:debug drama [draw|history|json|<id>]`、`:debug attempt [id]` | 查看定向诊断 |
+| `:help`、`:help <command>`、`:<command> --help` | 查看自动生成的命令帮助 |
 | `:quit` | 退出 |
 
-普通文本是本轮玩家输入。空白行忽略；`:continue` 将空输入送入同一规划、生成、审校和提交管线，不代表玩家采取动作、同意建议或默认继续先前计划。重复调用的幂等由请求身份控制，新的继续命令是新的请求。
+冒号命令使用 shell 风格的参数分词：空格分隔参数，单引号、双引号和反斜杠用于引用或转义；带空格的参数必须引用或转义，例如 `:export "my session.md"`、`:player '山田 太郎'`。不执行变量、通配符、命令替换或 shell 命令。路径中的反斜杠可用单引号保留，例如 `:export 'C:\notes\session.md'`；以 `-` 开头的参数用 `--` 分隔，例如 `:export -- -notes.md`。未闭合引号、缺失必填参数、多余参数及未知命令会报错；帮助写入标准输出，解析错误写入标准错误。
+
+普通文本是本轮玩家输入，不做命令分词。空白行忽略；`:continue` 将空输入送入同一规划、生成、审校和提交管线，不代表玩家采取动作、同意建议或默认继续先前计划。重复调用的幂等由请求身份控制，新的继续命令是新的请求。
 
 `:scene list` 扫描 `scenes/` 中的 TOML 文件；`:new <scene-id>` 在已导入场景中找不到 ID 时执行相同扫描。扫描按路径排序并检查所有候选文件，即使已找到目标场景也继续检查。单个文件读取或解析失败、单个目录项读取失败时，向错误流报告路径及原因并继续；有效场景仍可列出、导入及新建会话。无法打开场景目录则作为命令失败报告。显式 `:scene load <path>` 的加载错误直接使该命令失败。
 
@@ -56,6 +59,6 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 
 `:export session.md` 将当前 session 的提交历史保存为 UTF-8 Markdown，按 parent 链包含 fork 前共同历史，排除其他分支。内容为回合序号、世界终点时间、玩家输入和最终正文；空输入显示 `(continue)`，不包含 draft、审校、选项和模型日志。空会话导出零回合标题。
 
-相对路径基于工作目录，允许空格而不加外层引号。父目录须已存在，文件已存在则失败，不覆盖。导出仅访问已存储数据，不调用模型。
+相对路径基于工作目录；包含空格时需加引号或转义，例如 `:export "exports/my session.md"`。父目录须已存在，文件已存在则失败，不覆盖。导出仅访问已存储数据，不调用模型。
 
 配置或持久化语义变化必须同时检查本页；分支和世界版本限制见 [持久化](persistence.md)，模型调用行为见 [后端](backends.md)。

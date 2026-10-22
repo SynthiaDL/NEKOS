@@ -5,19 +5,22 @@ use rustyline::{DefaultEditor, error::ReadlineError};
 use std::io::{self, IsTerminal, Write};
 
 pub(super) struct Terminal {
-    editor: Option<DefaultEditor>,
+    interactive_editor: Option<DefaultEditor>,
 }
 impl Terminal {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            editor: io::stdin()
+            interactive_editor: io::stdin()
                 .is_terminal()
                 .then(DefaultEditor::new)
                 .transpose()?,
         })
     }
-    pub fn banner(current: Option<&str>) -> Result<()> {
-        output::banner(&mut io::stdout().lock(), current)
+    pub fn banner(current_session_id: Option<&str>) -> Result<()> {
+        output::banner(&mut io::stdout().lock(), current_session_id)
+    }
+    pub fn render_parse_feedback(feedback: &clap::Error) -> Result<()> {
+        output::render_parse_feedback(feedback, &mut io::stdout().lock(), &mut io::stderr().lock())
     }
     pub fn render(execution: &Execution) -> Result<()> {
         output::render(
@@ -26,10 +29,13 @@ impl Terminal {
             &mut io::stderr().lock(),
         )
     }
-    pub fn read_line(&mut self, current: Option<&str>) -> Result<Option<String>> {
-        let prompt = format!("{}> ", current.map_or("no-session", output::short_id));
-        if let Some(editor) = &mut self.editor {
-            return match editor.readline(&prompt) {
+    pub fn read_line(&mut self, current_session_id: Option<&str>) -> Result<Option<String>> {
+        let prompt = format!(
+            "{}> ",
+            current_session_id.map_or("no-session", output::short_id)
+        );
+        if let Some(interactive_editor) = &mut self.interactive_editor {
+            return match interactive_editor.readline(&prompt) {
                 Ok(line) => Ok(Some(line)),
                 Err(ReadlineError::Interrupted) => Ok(Some(String::new())),
                 Err(ReadlineError::Eof) => Ok(None),
@@ -46,9 +52,9 @@ impl Terminal {
             Ok(Some(line))
         }
     }
-    pub fn remember(&mut self, input: &str) -> Result<()> {
-        if let Some(editor) = &mut self.editor {
-            editor.add_history_entry(input)?;
+    pub fn record_input(&mut self, input: &str) -> Result<()> {
+        if let Some(interactive_editor) = &mut self.interactive_editor {
+            interactive_editor.add_history_entry(input)?;
         }
         Ok(())
     }

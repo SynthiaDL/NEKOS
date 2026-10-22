@@ -24,7 +24,7 @@ const RECENT_ATTEMPTS: usize = 10;
 pub(super) struct Executor<'a, W, C, P> {
     runtime: &'a Orchestrator<W, C, P>,
     player_character: &'a str,
-    current: Option<String>,
+    current_session_id: Option<String>,
 }
 
 impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::StructuredClient>
@@ -34,7 +34,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         runtime: &'a Orchestrator<W, C, P>,
         player_character: &'a str,
     ) -> Result<Self> {
-        let current = runtime
+        let current_session_id = runtime
             .storage()
             .list_sessions()
             .await?
@@ -44,14 +44,14 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         Ok(Self {
             runtime,
             player_character,
-            current,
+            current_session_id,
         })
     }
-    pub fn current(&self) -> Option<&str> {
-        self.current.as_deref()
+    pub fn current_session_id(&self) -> Option<&str> {
+        self.current_session_id.as_deref()
     }
     fn session_id(&self) -> Result<&str> {
-        self.current()
+        self.current_session_id()
             .ok_or_else(|| crate::cli::error::Error::NoCurrentSession.into())
     }
     async fn context(&self) -> Result<CommittedContext> {
@@ -80,9 +80,6 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         let events = &mut execution.events;
         let event = match command {
             Command::Quit => unreachable!("quit is handled before applying commands"),
-            Command::Invalid(input) => {
-                return Err(crate::cli::error::Error::InvalidCommand(input).into());
-            }
             Command::New(scene) => {
                 self.create_session(scene.as_deref(), events).await?;
                 return Ok(());
@@ -172,7 +169,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         if self.runtime.planner_enabled() {
             self.runtime.repository().world_state(&session).await?;
         }
-        self.current = Some(session.id);
+        self.current_session_id = Some(session.id);
         Ok(Event::SessionLoaded(id))
     }
     async fn fork(&mut self, turn: String) -> Result<Event> {
@@ -187,7 +184,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 .fork_before(self.session_id()?, &turn)
                 .await?
         };
-        self.current = Some(session.id.clone());
+        self.current_session_id = Some(session.id.clone());
         Ok(Event::Forked { session, turn })
     }
     async fn attempts(&self) -> Result<Event> {
@@ -309,7 +306,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 .await?;
             (session, time)
         };
-        self.current = Some(session.id.clone());
+        self.current_session_id = Some(session.id.clone());
         events.push(Event::SessionCreated {
             session,
             scene: scene.map(str::to_owned),

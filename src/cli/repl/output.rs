@@ -10,16 +10,29 @@ use nekos::contracts::persistence::GenerationAttempt;
 use nekos::contracts::persistence::GenerationStage;
 use std::{collections::HashSet, io::Write};
 
-pub(super) fn banner(out: &mut impl Write, current: Option<&str>) -> Result<()> {
+pub(super) fn banner(out: &mut impl Write, current_session_id: Option<&str>) -> Result<()> {
     writeln!(out, "NEKOS persistent RP runtime")?;
-    match current {
+    match current_session_id {
         Some(id) => writeln!(out, "Loaded latest session {id}")?,
         None => writeln!(out, "No sessions yet. Use :new to create one.")?,
     }
     writeln!(
         out,
-        "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :export <path>, :player [character], :fork <turn>, :debug drama [draw|history|json|<id>], :debug world, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :quit"
+        "Use :help for commands, or :<command> --help for details."
     )?;
+    Ok(())
+}
+
+pub(super) fn render_parse_feedback(
+    feedback: &clap::Error,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<()> {
+    if feedback.use_stderr() {
+        write!(err, "{feedback}")?;
+    } else {
+        write!(out, "{feedback}")?;
+    }
     Ok(())
 }
 
@@ -42,10 +55,6 @@ pub(super) fn render(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "keep exhaustive presentation of the event enum in one dispatcher"
-)]
 fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Result<()> {
     match event {
         Event::SessionCreated {

@@ -9,62 +9,135 @@ use std::{collections::HashSet, path::Path};
 
 #[test]
 fn command_parser_distinguishes_commands_and_turns() {
-    assert_eq!(Command::parse(":quit"), Command::Quit);
-    assert_eq!(Command::parse(":continue"), Command::Turn(String::new()));
-    assert_eq!(
-        Command::parse(":continue extra"),
-        Command::Invalid(":continue extra".into())
-    );
-    assert_eq!(
-        Command::parse("嘉祥：*沉默*"),
-        Command::Turn("嘉祥：*沉默*".into())
-    );
-    assert_eq!(Command::parse(":new"), Command::New(None));
-    for input in [":canon", ":canon facts", ":canon load file.txt"] {
-        assert_eq!(Command::parse(input), Command::Invalid(input.into()));
+    for (input, expected) in [
+        (":quit", Command::Quit),
+        (":continue", Command::Turn(String::new())),
+        (":new", Command::New(None)),
+        (":new bakery", Command::New(Some("bakery".into()))),
+        (":scene list", Command::SceneList),
+        (":load", Command::SessionList),
+        (":load abc", Command::SessionLoad("abc".into())),
+        (":player", Command::PlayerShow),
+        (":fork turn-1", Command::Fork("turn-1".into())),
+        (":debug state", Command::DebugState),
+        (":debug world", Command::DebugWorld),
+        (":debug context", Command::DebugContext),
+        (":debug history", Command::DebugHistory),
+        (":debug attempts", Command::DebugAttempts),
+        (":debug attempt", Command::DebugAttempt(None)),
+        (
+            ":debug attempt latest",
+            Command::DebugAttempt(Some("latest".into())),
+        ),
+        (":debug drama   ", Command::DebugDrama(None)),
+    ] {
+        assert_eq!(Command::parse(input).unwrap(), expected, "{input}");
     }
-    assert_eq!(
-        Command::parse(":new bakery"),
-        Command::New(Some("bakery".into()))
-    );
-    assert_eq!(
-        Command::parse(":debug attempt latest"),
-        Command::DebugAttempt(Some("latest".into()))
-    );
-    assert_eq!(
-        Command::parse("嘉祥：你好。"),
-        Command::Turn("嘉祥：你好。".into())
-    );
-    assert_eq!(
-        Command::parse(":unknown"),
-        Command::Invalid(":unknown".into())
-    );
-}
-
-#[test]
-fn drama_commands_parse_views_and_leave_invalid_arguments_for_usage_feedback() {
-    assert_eq!(Command::parse(":debug drama"), Command::DebugDrama(None));
-    for value in ["draw", "history", "json", "d23", "draw extra", ""] {
+    for input in [
+        "嘉祥：*沉默*",
+        "嘉祥：你好。",
+        r"unclosed ' quote ",
+        "  ordinary text  ",
+    ] {
+        assert_eq!(Command::parse(input).unwrap(), Command::Turn(input.into()));
+    }
+    for value in ["draw", "history", "json", "d23"] {
         assert_eq!(
-            Command::parse(&format!(":debug drama {value}")),
+            Command::parse(&format!(":debug drama {value}")).unwrap(),
             Command::DebugDrama(Some(value.into()))
         );
     }
+}
+
+#[test]
+fn command_arguments_use_shell_quoting_and_escaping() {
+    for input in [
+        r#":export "exports/my session.md""#,
+        ":export 'exports/my session.md'",
+        r":export exports/my\ session.md",
+    ] {
+        assert_eq!(
+            Command::parse(input).unwrap(),
+            Command::Export("exports/my session.md".into())
+        );
+    }
     assert_eq!(
-        Command::parse(":debug dramas"),
-        Command::Invalid(":debug dramas".into())
+        Command::parse(":player '山田 太郎'").unwrap(),
+        Command::PlayerSet("山田 太郎".into())
+    );
+    assert_eq!(
+        Command::parse(":scene load 'my scene.toml'").unwrap(),
+        Command::SceneLoad("my scene.toml".into())
+    );
+    assert_eq!(
+        Command::parse(":export -- -notes.md").unwrap(),
+        Command::Export("-notes.md".into())
+    );
+    assert_eq!(
+        Command::parse(r":export 'C:\notes\session.md'").unwrap(),
+        Command::Export(r"C:\notes\session.md".into())
+    );
+    assert_eq!(
+        Command::parse(":export '$HOME/*.md'").unwrap(),
+        Command::Export("$HOME/*.md".into())
     );
 }
 
 #[test]
-fn export_command_accepts_spaces_and_requires_a_path() {
-    assert_eq!(
-        Command::parse(":export exports/my session.md"),
-        Command::Export("exports/my session.md".into())
-    );
-    for input in [":export", ":export   "] {
-        assert_eq!(Command::parse(input), Command::Invalid(input.into()));
+fn invalid_commands_return_diagnostics_without_exiting() {
+    for input in [
+        ":",
+        ":unknown",
+        ":canon facts",
+        ":continue extra",
+        ":quit extra",
+        ":scene",
+        ":scene load",
+        ":scene list extra",
+        ":export",
+        ":export   ",
+        ":export my session.md",
+        ":player 山田 太郎",
+        ":fork",
+        ":debug",
+        ":debug dramas",
+        ":debug drama draw extra",
+        ":load a b",
+        ":new a b",
+        ":export 'unfinished",
+        ":player \\",
+        ":export --unknown",
+    ] {
+        let error = Command::parse(input).unwrap_err();
+        assert!(error.use_stderr(), "{input}: {error}");
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        super::output::render_parse_feedback(&error, &mut out, &mut err).unwrap();
+        assert!(out.is_empty());
+        assert!(!err.is_empty(), "{input}");
+        assert_eq!(String::from_utf8(err).unwrap(), error.to_string());
     }
+    assert_eq!(Command::parse(":quit").unwrap(), Command::Quit);
+}
+
+#[test]
+fn help_is_generated_from_commands_and_written_to_stdout() {
+    for (input, expected) in [
+        (":help", "export"),
+        (":--help", "continue"),
+        (":help export", "<PATH>"),
+        (":export --help", "<PATH>"),
+        (":scene --help", "load"),
+        (":debug --help", "attempts"),
+        (":debug drama --help", "draw|history|json|id"),
+    ] {
+        let help = Command::parse(input).unwrap_err();
+        assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        super::output::render_parse_feedback(&help, &mut out, &mut err).unwrap();
+        assert!(err.is_empty());
+        assert!(String::from_utf8(out).unwrap().contains(expected));
+    }
+    assert_eq!(Command::parse(":quit").unwrap(), Command::Quit);
 }
 
 #[tokio::test]
@@ -293,7 +366,7 @@ async fn executor_changes_selection_only_after_success_and_returns_data() {
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
     let mut executor = Executor::new(&runtime, "嘉祥").await.unwrap();
-    assert_eq!(executor.current(), None);
+    assert_eq!(executor.current_session_id(), None);
     let missing = executor.execute(Command::DebugContext).await;
     assert!(matches!(missing.failure, Some(Failure::Command(_))));
     let created = executor.execute(Command::New(None)).await;
@@ -302,12 +375,12 @@ async fn executor_changes_selection_only_after_success_and_returns_data() {
         panic!("expected session data")
     };
     let selected = session.id.clone();
-    assert_eq!(executor.current(), Some(selected.as_str()));
+    assert_eq!(executor.current_session_id(), Some(selected.as_str()));
     let failed = executor
         .execute(Command::SessionLoad("missing-session".into()))
         .await;
     assert!(matches!(failed.failure, Some(Failure::Command(_))));
-    assert_eq!(executor.current(), Some(selected.as_str()));
+    assert_eq!(executor.current_session_id(), Some(selected.as_str()));
     assert!(
         executor
             .execute(Command::PlayerSet("香草".into()))
@@ -323,7 +396,7 @@ async fn executor_changes_selection_only_after_success_and_returns_data() {
     let quit = executor.execute(Command::Quit).await;
     assert!(quit.quit);
     assert!(quit.events.is_empty() && quit.failure.is_none());
-    assert_eq!(executor.current(), Some(selected.as_str()));
+    assert_eq!(executor.current_session_id(), Some(selected.as_str()));
 }
 
 #[tokio::test]
@@ -343,7 +416,7 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
             .contains("Please correct the input")
     );
     assert!(executor.execute(Command::New(None)).await.failure.is_none());
-    let selected = executor.current().unwrap().to_owned();
+    let selected = executor.current_session_id().unwrap().to_owned();
     let failed = executor.execute(Command::Turn(String::new())).await;
     assert!(matches!(&failed.failure, Some(Failure::Turn(_))));
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -356,7 +429,7 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     );
     assert!(!error.contains("Please correct"));
     assert!(out.is_empty());
-    assert_eq!(executor.current(), Some(selected.as_str()));
+    assert_eq!(executor.current_session_id(), Some(selected.as_str()));
     assert!(
         runtime
             .repository()

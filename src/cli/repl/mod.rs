@@ -20,14 +20,21 @@ pub async fn run<
 ) -> Result<()> {
     let mut executor = execute::Executor::new(runtime, player_character).await?;
     let mut terminal = terminal::Terminal::new()?;
-    terminal::Terminal::banner(executor.current())?;
-    while let Some(line) = terminal.read_line(executor.current())? {
+    terminal::Terminal::banner(executor.current_session_id())?;
+    while let Some(line) = terminal.read_line(executor.current_session_id())? {
         let input = line.trim();
         if input.is_empty() {
             continue;
         }
-        terminal.remember(input)?;
-        let execution = executor.execute(command::Command::parse(input)).await;
+        terminal.record_input(input)?;
+        let command = match command::Command::parse(input) {
+            Ok(command) => command,
+            Err(feedback) => {
+                terminal::Terminal::render_parse_feedback(&feedback)?;
+                continue;
+            }
+        };
+        let execution = executor.execute(command).await;
         terminal::Terminal::render(&execution)?;
         if execution.quit {
             break;
