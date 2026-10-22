@@ -60,7 +60,6 @@ pub(super) enum Event {
         view: Option<String>,
     },
     Context {
-        canon: String,
         scene: String,
     },
     History(Vec<TranscriptTurn>),
@@ -74,8 +73,5 @@ pub(super) enum Event {
         attempt: GenerationAttempt,
         stages: Vec<GenerationStage>,
     },
-    Canon(String),
-    CanonLoaded(PathBuf),
-    CanonSet,
     Turn(CompletedTurn),
 }

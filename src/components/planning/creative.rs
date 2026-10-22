@@ -97,7 +97,6 @@ enum CreativeRequest<'a> {
 #[derive(Serialize)]
 struct CreativeInput<'a, T> {
     scene: &'a str,
-    canon: &'a str,
     current_time: &'a Option<String>,
     foreground: &'a [String],
     visible_changes: &'a Option<Vec<crate::components::planning::background::Perceptible>>,
@@ -319,7 +318,6 @@ impl<'a> CreativePlanning<'a> {
             .collect();
         let payload = CreativeInput {
             scene: &self.context.scene_context,
-            canon: &self.context.character_canon,
             current_time: &self.through_time,
             foreground,
             visible_changes: &self.visible_changes,
@@ -583,7 +581,6 @@ mod tests {
             transcript: vec![],
             current_time: "2026-10-01T12:00:00Z".into(),
             scene_context: String::new(),
-            character_canon: String::new(),
         }
     }
 

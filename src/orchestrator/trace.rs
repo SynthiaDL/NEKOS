@@ -124,7 +124,7 @@ mod tests {
 
     async fn start_attempt(storage: &Storage, id: &str) {
         let session = Repository::new(storage)
-            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         storage

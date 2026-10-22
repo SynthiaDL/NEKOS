@@ -339,7 +339,6 @@ pub trait CommitStore: Send + Sync {
 pub struct SceneRecord {
     pub id: String,
     pub title: String,
-    pub character_canon: String,
     pub current_time: String,
     pub context: String,
 }

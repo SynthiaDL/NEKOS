@@ -232,7 +232,6 @@ fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
         },
         current_time: "2026-10-04T10:00:00Z".into(),
         scene_context: "两人在店里".into(),
-        character_canon: String::new(),
         transcript: vec![TranscriptTurn {
             turn: ArchivedTurn {
                 id: "turn-1".into(),

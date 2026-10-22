@@ -63,7 +63,7 @@ impl StructuredClient for VoiceCorrector {
 async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
@@ -196,7 +196,7 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
 async fn missing_voice_client_is_rejected_before_generating_a_candidate() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();

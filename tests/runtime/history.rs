@@ -6,7 +6,7 @@ use nekos::repository::Repository;
 async fn fork_excludes_target_turn_and_inherits_boundary() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -36,14 +36,13 @@ async fn fork_excludes_target_turn_and_inherits_boundary() {
     assert_eq!(fork.last_turn_id.as_deref(), Some(first.turn_id.as_str()));
     assert_eq!(context.transcript.len(), 1);
     assert_eq!(context.current_time, first.end_time);
-    assert_eq!(context.character_canon, "canon");
 }
 
 #[tokio::test]
 async fn fork_rebuilds_complete_writer_history_without_component_cache_selection() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::new(vec![
@@ -97,7 +96,7 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
 async fn history_search_is_confined_to_turn_chain() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(

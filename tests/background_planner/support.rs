@@ -31,7 +31,6 @@ pub(super) fn planner_with_history(
         },
         current_time: "2026-01-01T00:00:00Z".into(),
         scene_context: String::new(),
-        character_canon: String::new(),
         transcript,
     };
     WorldPlanningSession::new(

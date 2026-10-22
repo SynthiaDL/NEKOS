@@ -14,7 +14,7 @@ use tokio::sync::Barrier;
 async fn endpoint_replay_commit_fork_and_incremental_markers() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -116,7 +116,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
 async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient {
@@ -156,7 +156,7 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
 async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary() {
     let (dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -311,7 +311,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     use std::sync::atomic::{AtomicBool, Ordering};
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -451,7 +451,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
 async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_failure() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;

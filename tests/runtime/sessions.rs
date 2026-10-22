@@ -3,7 +3,7 @@ use crate::common::fixture_runtime;
 use nekos::repository::Repository;
 
 #[tokio::test]
-async fn scene_supplies_context_canon_and_time_without_synthetic_turn() {
+async fn scene_supplies_context_and_time_without_synthetic_turn() {
     let (_directory, storage) = database().await;
     Repository::new(&storage)
         .import_scene(bakery_scene())
@@ -25,7 +25,6 @@ async fn scene_supplies_context_canon_and_time_without_synthetic_turn() {
         .unwrap();
     assert_eq!(context.current_time, "2026-09-03T12:00:00+09:00");
     assert!(context.scene_context.contains("嘉祥回到店里"));
-    assert_eq!(context.character_canon, "巧克力很活泼。");
     assert!(context.transcript.is_empty());
 }
 
@@ -33,7 +32,7 @@ async fn scene_supplies_context_canon_and_time_without_synthetic_turn() {
 async fn empty_input_runs_the_normal_writer_corrector_pipeline() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(1);
@@ -61,12 +60,12 @@ async fn session_requires_and_persists_player_character() {
     let (_directory, storage) = database().await;
     assert!(
         Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "", "")
+            .create_session("2026-09-03T12:00:00+09:00", "")
             .await
             .is_err()
     );
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     assert_eq!(

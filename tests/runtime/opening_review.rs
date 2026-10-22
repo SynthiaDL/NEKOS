@@ -119,7 +119,7 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
     for empty in [false, true] {
         let (_dir, storage) = database().await;
         let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
@@ -163,7 +163,7 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
 async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -257,7 +257,7 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
     for fail_review in [false, true] {
         let (_dir, storage) = database().await;
         let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;

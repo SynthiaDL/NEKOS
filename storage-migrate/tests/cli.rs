@@ -224,3 +224,136 @@ fn rejected_wal_database_does_not_checkpoint_on_close() {
     assert_eq!(std::fs::read(&wal).unwrap(), wal_before);
     assert!(backup_paths(directory.path()).is_empty());
 }
+
+fn seed_version_one(path: &Path) -> Connection {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v1.sql"))
+        .unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+        INSERT INTO scenes(id,title,character_canon,in_world_time,context,created_at)
+            VALUES('scene','title','scene canon','time','context',42);
+        INSERT INTO sessions(id,initial_time,scene_id) VALUES('session','time','scene');
+        INSERT INTO character_canon(session_id,natural_language_text) VALUES('session','session canon');
+        INSERT INTO session_last_turns(session_id) VALUES('session');
+        INSERT INTO initial_documents VALUES('session','test.document',1,'{\"keep\":true}');
+        INSERT INTO activity_planner_steps VALUES('prepared',0,'old request','old result');
+        INSERT INTO backend_prefix_caches VALUES('prefix','old prefix');
+        INSERT INTO backend_conversations(scope_key,backend,model,session_id,lane,state,record_json)
+            VALUES('conversation','backend','model','session','lane','ready','old conversation');",
+    )
+    .unwrap();
+    db
+}
+
+#[test]
+fn version_one_removes_canon_preserves_other_data_and_original_backup() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("v1.sqlite3");
+    drop(seed_version_one(&path));
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    apply(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+    let db = Connection::open(&path).unwrap();
+    assert!(db.prepare("SELECT character_canon FROM scenes").is_err());
+    assert!(db.prepare("SELECT * FROM character_canon").is_err());
+    assert_eq!(
+        db.query_row::<String, _, _>(
+            "SELECT s.context FROM scenes s JOIN sessions x ON x.scene_id=s.id",
+            [],
+            |row| row.get(0)
+        )
+        .unwrap(),
+        "context"
+    );
+    assert_eq!(
+        db.query_row::<String, _, _>("SELECT payload_json FROM initial_documents", [], |row| row
+            .get(0))
+            .unwrap(),
+        "{\"keep\":true}"
+    );
+    assert!(
+        !db.prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    for table in [
+        "activity_planner_steps",
+        "backend_conversations",
+        "backend_prefix_caches",
+    ] {
+        assert_eq!(
+            db.query_row::<i64, _, _>(&format!("SELECT count(*) FROM {table}"), [], |row| row
+                .get(0))
+                .unwrap(),
+            0
+        );
+    }
+    // Versioned upgrades never rerun the historical unversioned import stages.
+    assert!(db.prepare("SELECT * FROM schema_migrations").is_err());
+    assert!(db.prepare("SELECT * FROM narrative_outputs").is_err());
+    let backups = backup_paths(directory.path());
+    assert_eq!(backups.len(), 1);
+    let backup = Connection::open(&backups[0]).unwrap();
+    assert_eq!(check(&backups[0]).unwrap(), DatabaseState::Legacy);
+    assert_eq!(
+        backup
+            .query_row::<String, _, _>("SELECT character_canon FROM scenes", [], |row| row.get(0))
+            .unwrap(),
+        "scene canon"
+    );
+    assert_eq!(
+        backup
+            .query_row::<String, _, _>(
+                "SELECT natural_language_text FROM character_canon",
+                [],
+                |row| row.get(0)
+            )
+            .unwrap(),
+        "session canon"
+    );
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(directory.path()).len(), 1);
+}
+
+#[test]
+fn version_one_failure_rolls_back_removed_fields_and_version() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("v1-failure.sqlite3");
+    let db = seed_version_one(&path);
+    db.execute_batch("PRAGMA foreign_keys=OFF; UPDATE sessions SET scene_id='missing';")
+        .unwrap();
+    drop(db);
+    let error = apply(&path).unwrap_err();
+    assert!(format!("{error:#}").contains("invalid foreign key references"));
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |row| row.get(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row::<String, _, _>("SELECT character_canon FROM scenes", [], |row| row.get(0))
+            .unwrap(),
+        "scene canon"
+    );
+    assert_eq!(
+        db.query_row::<String, _, _>(
+            "SELECT natural_language_text FROM character_canon",
+            [],
+            |row| row.get(0)
+        )
+        .unwrap(),
+        "session canon"
+    );
+    assert_eq!(
+        db.query_row::<i64, _, _>("SELECT count(*) FROM activity_planner_steps", [], |row| row
+            .get(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(backup_paths(directory.path()).len(), 1);
+}

@@ -257,14 +257,9 @@ async fn migration_invalidates_legacy_handles_once_without_changing_story() {
     nekos_storage_migrate::apply(&path).unwrap();
     let s = Storage::open(&path).await.unwrap();
     assert_eq!(active_old_threads(&path), 0);
-    assert_eq!(
-        Repository::new(&s)
-            .load_context(session_id)
-            .await
-            .unwrap()
-            .character_canon,
-        "canon"
-    );
+    let context = Repository::new(&s).load_context(session_id).await.unwrap();
+    assert_eq!(context.current_time, "2026-01-01T00:00:00Z");
+    assert_eq!(context.session.player_character, "player");
     assert!(s.history(session_id).await.unwrap().is_empty());
     {
         let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();

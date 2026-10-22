@@ -1359,7 +1359,6 @@ mod tests {
             current_time: NOW.into(),
             scene_context: String::new(),
             transcript: vec![],
-            character_canon: String::new(),
         };
         let draft = TurnDraft {
             elapsed_minutes: 2,

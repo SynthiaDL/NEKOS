@@ -40,7 +40,6 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 | `:load`、`:load <session-id>` | 列出或加载会话 |
 | `:player`、`:player <name>` | 查看或设置玩家人物 |
 | `:fork <turn-id>` | 在指定回合之前建立分支（该回合不继承） |
-| `:canon`、`:canon <text>`、`:canon load <path>` | 查看、替换或加载补充事实 |
 | `:continue` | 无新增玩家动作地继续生成一轮 |
 | `:export <path>` | 导出当前分支已提交正文 |
 | `:debug state/world/drama/context/history/attempts` | 检查状态、上下文及诊断 |

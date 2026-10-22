@@ -85,7 +85,6 @@ mod tests {
                 },
                 narrative: "巧克力：主人，欢迎回来！".into(),
             }],
-            character_canon: "人物设定".into(),
         }
     }
 

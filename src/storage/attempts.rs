@@ -159,7 +159,7 @@ mod tests {
     async fn stored_attempt_rejects_inconsistent_status_error() {
         let storage = Storage::open(":memory:").await.unwrap();
         let session = storage
-            .create_session_with_documents("time", "canon", "player", vec![])
+            .create_session_with_documents("time", "player", vec![])
             .await
             .unwrap();
         storage

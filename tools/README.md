@@ -77,7 +77,7 @@ reads `DIR/latency-cases.json`: `[{key,input:<opening payload>}]`. Candidate cou
 a configuration value; the tool never edits production prompt sentences.
 
 Writer fixtures are `fixture-NAME.json`, with `root_session_id`, `session`, `transcript`, `current_time`,
-`scene_context`, `character_canon`, `current_input`, `world` and `background`.
+`scene_context`, `current_input`, `world` and `background`.
 `writer-history.json` maps committed turn IDs to native `ModelContent` responses.
 Supported `variant-VARIANT` files:
 

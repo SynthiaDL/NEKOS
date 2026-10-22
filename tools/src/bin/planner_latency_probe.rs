@@ -71,7 +71,6 @@ struct Fixture {
     transcript: Vec<Turn>,
     current_time: String,
     scene_context: String,
-    character_canon: String,
     current_input: String,
     #[serde(default)]
     request_input: Option<serde_json::Value>,
@@ -101,7 +100,6 @@ async fn main() -> nekos::Result<()> {
         session: fixture.session,
         current_time: fixture.current_time,
         scene_context: fixture.scene_context,
-        character_canon: fixture.character_canon,
         transcript: fixture
             .transcript
             .into_iter()

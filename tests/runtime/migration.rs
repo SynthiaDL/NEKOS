@@ -23,11 +23,11 @@ async fn legacy_global_request_id_constraint_is_migrated() {
     nekos_storage_migrate::apply(&path).unwrap();
     let storage = Storage::open(&path).await.unwrap();
     let first_session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let second_session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -57,16 +57,17 @@ async fn new_database_uses_current_layout_without_historical_tables() {
     let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
     let found: i64 = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('director_decisions', 'turn_facet_observations', 'turn_intent_events', 'turn_action_candidates', 'activity_initial_states', 'world_snapshots', 'corrector_threads', 'narrative_outputs', 'writer_caches', 'writer_responses', 'balance_labels', 'schema_migrations', 'narrative_migration_backups', 'writer_response_migration_backups'))",
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('character_canon', 'director_decisions', 'turn_facet_observations', 'turn_intent_events', 'turn_action_candidates', 'activity_initial_states', 'world_snapshots', 'corrector_threads', 'narrative_outputs', 'writer_caches', 'writer_responses', 'balance_labels', 'schema_migrations', 'narrative_migration_backups', 'writer_response_migration_backups'))",
             [],
             |row| row.get(0),
         )
         .unwrap();
     assert_eq!(found, 0);
+    assert!(db.prepare("SELECT character_canon FROM scenes").is_err());
     assert_eq!(
-        db.query_row::<u32, _, _>("PRAGMA user_version", [], |row| row.get(0))
+        db.query_row::<i32, _, _>("PRAGMA user_version", [], |row| row.get(0))
             .unwrap(),
-        1
+        nekos_storage_schema::VERSION
     );
 }
 
@@ -92,7 +93,7 @@ async fn legacy_director_database_is_rejected_without_modification() {
 async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     let (dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
@@ -127,14 +128,15 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
 async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification() {
     for (name, schema) in [
         ("old", include_str!("../fixtures/storage_legacy.sql")),
+        ("version-one", include_str!("../fixtures/storage_v1.sql")),
         ("unrecognized", "CREATE TABLE unrelated (value TEXT);"),
         (
             "malformed-current",
-            "PRAGMA user_version = 1; CREATE TABLE unrelated (value TEXT);",
+            "PRAGMA user_version = 2; CREATE TABLE unrelated (value TEXT);",
         ),
         (
             "newer",
-            "PRAGMA user_version = 2; CREATE TABLE future_layout (value TEXT);",
+            "PRAGMA user_version = 3; CREATE TABLE future_layout (value TEXT);",
         ),
     ] {
         let directory = tempfile::tempdir().unwrap();
@@ -148,7 +150,7 @@ async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification
             panic!("{name} database unexpectedly opened");
         };
         assert!(matches!(error, StorageError::IncompatibleDatabaseSchema(_)));
-        if name == "old" {
+        if name == "old" || name == "version-one" {
             assert!(error.to_string().contains("nekos-storage-migrate"));
         }
         assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");

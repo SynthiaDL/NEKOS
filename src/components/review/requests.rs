@@ -104,7 +104,6 @@ mod tests {
             },
             current_time: "2026-10-20T00:00:00Z".into(),
             scene_context: "scene".into(),
-            character_canon: "canon".into(),
             transcript: (1..=2)
                 .map(|n| TranscriptTurn {
                     turn: ArchivedTurn {

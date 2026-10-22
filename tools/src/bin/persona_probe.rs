@@ -155,7 +155,6 @@ fn prepare(
             current_time: time.into(),
             scene_context: fixture.scene,
             transcript,
-            character_canon: String::new(),
         },
         "（继续旁观，没有插话。）".into(),
         "probe".into(),

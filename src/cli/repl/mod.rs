@@ -16,10 +16,9 @@ pub async fn run<
     P: nekos::inference::types::StructuredClient,
 >(
     runtime: &Orchestrator<W, C, P>,
-    initial_canon: &str,
     player_character: &str,
 ) -> Result<()> {
-    let mut executor = execute::Executor::new(runtime, initial_canon, player_character).await?;
+    let mut executor = execute::Executor::new(runtime, player_character).await?;
     let mut terminal = terminal::Terminal::new()?;
     terminal::Terminal::banner(executor.current())?;
     while let Some(line) = terminal.read_line(executor.current())? {

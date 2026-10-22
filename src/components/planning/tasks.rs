@@ -79,7 +79,6 @@ impl PlanningRequest {
                 "characters",
                 "player_character",
                 "scene",
-                "session_canon",
                 "drama.catalog",
                 "drama.characterization_candidates",
             ],

@@ -22,7 +22,6 @@ struct Fixture {
     transcript: Vec<Turn>,
     current_time: String,
     scene_context: String,
-    character_canon: String,
     current_input: String,
     state: serde_json::Value,
     draft: TurnDraft,
@@ -88,7 +87,6 @@ async fn main() -> nekos::Result<()> {
                 .collect(),
             current_time: fixture.current_time,
             scene_context: fixture.scene_context,
-            character_canon: fixture.character_canon,
         };
         let state: nekos::components::planning::world::WorldState =
             nekos::components::planning::world::WorldState::decode(&fixture.state.to_string())?;

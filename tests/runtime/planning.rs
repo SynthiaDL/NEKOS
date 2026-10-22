@@ -12,7 +12,7 @@ use tokio::sync::Barrier;
 async fn schema_errors_use_the_same_bounded_repair_path() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient {
@@ -45,7 +45,7 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
 async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let before = Repository::new(&storage)
@@ -96,7 +96,7 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
 async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient {
@@ -145,7 +145,7 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
 async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient {
@@ -203,7 +203,7 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
 async fn failed_recognition_keeps_sibling_preparations_without_committing_world() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let before = Repository::new(&storage)
@@ -291,7 +291,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
     }
     let (directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let client = Arc::new(UncachedEndpoint(EndpointClient::default()));
@@ -340,7 +340,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
 async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -536,7 +536,7 @@ async fn checked_drama_configuration_cannot_be_rebound_to_another_roster() {
 async fn background_only_workflow_commits_without_drama_clients() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "海滩", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let background = EndpointClient::default();

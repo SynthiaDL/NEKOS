@@ -9,7 +9,6 @@ CREATE TABLE IF NOT EXISTS activity_planner_steps (
 CREATE TABLE IF NOT EXISTS scenes (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL CHECK (length(trim(title)) > 0),
-    character_canon TEXT NOT NULL,
     in_world_time TEXT NOT NULL,
     context TEXT NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -43,12 +42,6 @@ CREATE TABLE IF NOT EXISTS turns (
 CREATE TABLE IF NOT EXISTS session_last_turns (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id),
     last_turn_id TEXT REFERENCES turns(id)
-);
-
-CREATE TABLE IF NOT EXISTS character_canon (
-    session_id TEXT PRIMARY KEY REFERENCES sessions(id),
-    natural_language_text TEXT NOT NULL,
-    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
 CREATE TABLE IF NOT EXISTS generation_attempts (

@@ -292,7 +292,6 @@ mod tests {
             },
             current_time: String::new(),
             scene_context: String::new(),
-            character_canon: String::new(),
             transcript: rows
                 .iter()
                 .enumerate()

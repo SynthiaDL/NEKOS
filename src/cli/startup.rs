@@ -15,7 +15,6 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
         writer_config,
         revision_writer,
         review_config,
-        character_canon,
         player_character,
         bindings,
     ) = config.prepare()?.into_parts();
@@ -66,7 +65,7 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
         revision_writer,
         review_config,
     )?;
-    super::repl::run(&runtime, &character_canon, &player_character).await
+    super::repl::run(&runtime, &player_character).await
 }
 
 #[cfg(test)]

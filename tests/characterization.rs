@@ -76,7 +76,6 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession {
             },
             current_time: "2026-01-01T00:00:00Z".into(),
             scene_context: "两人在客厅，桌上有点心。".into(),
-            character_canon: String::new(),
             transcript: (1..=turns)
                 .map(|n| nekos::components::context::TranscriptTurn {
                     turn: nekos::contracts::persistence::ArchivedTurn {

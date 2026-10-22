@@ -196,7 +196,7 @@ impl nekos::inference::types::StructuredClient for SupplyCreator {
 async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -284,7 +284,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
 async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -327,7 +327,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
     for protocol_failure in [false, true] {
         let (_dir, storage) = database().await;
         let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;

@@ -151,7 +151,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
     let temp = tempfile::tempdir().unwrap();
     let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
     let session = Repository::new(&storage)
-        .create_session("2026-01-01T00:00:00Z", "", "player")
+        .create_session("2026-01-01T00:00:00Z", "player")
         .await
         .unwrap();
     let client = nekos::inference::backends::codex_app_server::CodexTransport::new(
@@ -194,16 +194,16 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
 }
 
 #[tokio::test]
-async fn player_and_canon_changes_advance_context_revision() {
+async fn player_changes_advance_context_revision() {
     let temp = tempfile::tempdir().unwrap();
     let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
     let session = Repository::new(&storage)
-        .create_session("2026-01-01T00:00:00Z", "canon", "player")
+        .create_session("2026-01-01T00:00:00Z", "player")
         .await
         .unwrap();
     assert_eq!(session.context_revision, 0);
     storage
-        .set_character_canon(&session.id, "new canon")
+        .set_player_character(&session.id, "new player")
         .await
         .unwrap();
     assert_eq!(
@@ -224,18 +224,6 @@ async fn player_and_canon_changes_advance_context_revision() {
             .await
             .unwrap()
             .context_revision,
-        2
-    );
-    storage
-        .set_player_character(&session.id, "new player")
-        .await
-        .unwrap();
-    assert_eq!(
-        storage
-            .get_session(&session.id)
-            .await
-            .unwrap()
-            .context_revision,
-        2
+        1
     );
 }

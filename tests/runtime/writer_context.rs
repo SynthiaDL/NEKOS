@@ -6,7 +6,7 @@ use nekos::repository::Repository;
 async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(2).inline();
@@ -55,7 +55,7 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
 async fn committed_signature_is_stripped_from_storage_and_later_history() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(2);
@@ -92,7 +92,7 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
 async fn writer_component_context_is_independent_of_explicit_cache_capability() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(2).with_cache_failure("cache API unavailable");

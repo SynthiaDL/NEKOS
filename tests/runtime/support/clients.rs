@@ -366,7 +366,6 @@ pub(crate) fn bakery_scene() -> SceneFile {
         1,
         "bakery-noon".into(),
         "Bakery Noon".into(),
-        "巧克力很活泼。".into(),
         "2026-09-03T12:00:00+09:00".into(),
         "### 时间：2026-09-03T12:00:00+09:00\n\n世界：嘉祥回到店里。".into(),
     )

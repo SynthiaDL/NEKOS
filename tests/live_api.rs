@@ -60,7 +60,7 @@ async fn live_corrector_writer_turn() {
         .await
         .unwrap();
     let session = Repository::new(&storage)
-        .create_session("2026-09-06T09:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-06T09:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     // The eval explicitly selects the same model settings for each function.

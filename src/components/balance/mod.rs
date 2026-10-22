@@ -260,7 +260,7 @@ mod tests {
     fn context() -> CommittedContext {
         serde_json::from_value(serde_json::json!({
             "session":{"id":"session","player_character":"嘉祥","scene_id":null,"fork_origin":null,"last_turn_id":"turn2","context_revision":2},
-            "current_time":"","scene_context":"","character_canon":"",
+            "current_time":"","scene_context":"",
             "transcript":[
                 {"turn":{"id":"turn1","session_id":"session","parent_turn_id":null,"request_id":"old1","turn_sequence":1,"user_input":"before","end_time":""},"narrative":"old speech"},
                 {"turn":{"id":"turn2","session_id":"session","parent_turn_id":"turn1","request_id":"old2","turn_sequence":2,"user_input":"recent","end_time":""},"narrative":"latest speech"}

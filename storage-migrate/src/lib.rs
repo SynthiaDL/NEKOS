@@ -30,14 +30,15 @@ pub fn check(path: impl AsRef<Path>) -> Result<DatabaseState> {
 /// stages may already be committed; the reported backup contains the original database.
 pub fn apply(path: impl AsRef<Path>) -> Result<()> {
     let path = path.as_ref();
-    match check(path)? {
+    let state = check(path)?;
+    match state {
         DatabaseState::Current => return Ok(()),
         DatabaseState::Legacy => {}
         state => bail!("database cannot be migrated: {state:?}"),
     }
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .with_context(|| format!("open existing database {} for migration", path.display()))?;
-    if inspect(&db).context("recheck database layout before migration")? != DatabaseState::Legacy {
+    if inspect(&db).context("recheck database layout before migration")? != state {
         bail!(
             "database layout changed after inspection; stop concurrent processes before migrating"
         );
@@ -45,8 +46,19 @@ pub fn apply(path: impl AsRef<Path>) -> Result<()> {
     let backup = backup_database(&db, path)?;
     eprintln!("Database backup: {}", backup.display());
     let result = (|| -> Result<()> {
-        migrations::migrate(&mut db).context("historical migration stage failed")?;
+        let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version == 0 {
+            migrations::migrate(&mut db).context("historical migration stage failed")?;
+        }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "ALTER TABLE scenes DROP COLUMN character_canon;
+             DROP TABLE character_canon;
+             DELETE FROM activity_planner_steps;
+             DELETE FROM backend_conversations;
+             DELETE FROM backend_prefix_caches;",
+        )
+        .context("remove character canon from database layout")?;
         tx.execute_batch(SQL)?;
         validate(&tx).context("validate migrated database layout")?;
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {

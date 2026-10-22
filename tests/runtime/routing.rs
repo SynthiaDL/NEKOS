@@ -8,7 +8,7 @@ use tokio::sync::Barrier;
 async fn background_override_routes_repairs_independently_from_drama() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "海滩", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let background = EndpointClient {
@@ -51,7 +51,7 @@ async fn background_override_routes_repairs_independently_from_drama() {
 async fn assessment_override_routes_persona_events_and_repairs_to_selected_model() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(4));
@@ -128,7 +128,7 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
 async fn persona_override_routes_only_persona_and_its_repairs() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(4));

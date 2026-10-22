@@ -13,7 +13,7 @@ use tokio::sync::Barrier;
 async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "海滩", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -106,7 +106,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
 async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -145,7 +145,7 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
 async fn creative_timeout_does_not_commit_world_or_consume_draws() {
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
@@ -189,7 +189,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     use nekos::components::planning::drama::events::*;
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let planner = EndpointClient::default();
@@ -321,7 +321,7 @@ async fn designer_setups_and_opening_run_concurrently() {
     use nekos::components::planning::drama::events::EventStatus;
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;

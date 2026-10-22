@@ -70,7 +70,7 @@ impl StructuredClient for BalanceCorrector {
 async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
@@ -166,7 +166,7 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
 async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
@@ -230,7 +230,7 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
 async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
@@ -346,7 +346,7 @@ fn balance_diagnostic_prompts() -> StartupFixture {
 async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     fixture_runtime(
@@ -394,7 +394,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
 async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_balance_runtime(

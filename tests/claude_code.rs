@@ -42,7 +42,7 @@ async fn fixture() -> (tempfile::TempDir, Storage, String) {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("db.sqlite")).await.unwrap();
     let session = Repository::new(&storage)
-        .create_session("2026-01-01T00:00:00Z", "", "player")
+        .create_session("2026-01-01T00:00:00Z", "player")
         .await
         .unwrap();
     (dir, storage, session.id)

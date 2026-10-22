@@ -26,7 +26,9 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/README.md) 的 `nekos-storage-migrate` 执行。运行时打开空库时直接建立当前布局；打开已有数据库时先检查布局，旧布局、未知布局和较新版本均明确拒绝，不在启动时迁移。旧库需停止所有访问它的 runtime，再显式运行工具。普通读写只使用当前布局，不向旧业务表镜像写入。
 
-[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 1，与世界文档 v16 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 2，与世界文档 v16 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+
+布局 v2 已移除 `scenes.character_canon` 列和会话 `character_canon` 表。显式 v1 旧库由独立工具在最终事务中删除这两处数据、检查布局与外键后升级为 v2；不重跑未标版本旧库的历史导入。准备结果（`activity_planner_steps`）、backend 会话和前缀缓存随上下文变化清空，避免复用旧设定；不删除远端资源。场景其他字段、会话关联及文档保留，移除的文本可从迁移前完整备份中恢复。
 
 当前版本标记由新库初始化或工具成功迁移时写入。打开当前库时检查必要表及列是否可查询，不重新推断历史版本，也不重建或修复约束定义；外部手工修改 DDL 后保留版本标记不属于受保证的兼容范围。
 

@@ -30,7 +30,6 @@ pub struct SceneFile<State = SceneChecked> {
     version: u32,
     id: String,
     title: String,
-    character_canon: String,
     current_time: String,
     context: String,
     #[serde(skip)]
@@ -53,8 +52,6 @@ impl<'de> Deserialize<'de> for SceneFile<Unchecked> {
             version: u32,
             id: String,
             title: String,
-            #[serde(default)]
-            character_canon: String,
             current_time: String,
             context: String,
         }
@@ -63,7 +60,6 @@ impl<'de> Deserialize<'de> for SceneFile<Unchecked> {
             w.version,
             w.id,
             w.title,
-            w.character_canon,
             w.current_time,
             w.context,
         ))
@@ -74,7 +70,6 @@ impl SceneFile<Unchecked> {
         version: u32,
         id: String,
         title: String,
-        character_canon: String,
         current_time: String,
         context: String,
     ) -> Self {
@@ -82,7 +77,6 @@ impl SceneFile<Unchecked> {
             version,
             id,
             title,
-            character_canon,
             current_time,
             context,
             state: Unchecked,
@@ -94,7 +88,6 @@ impl SceneFile<Unchecked> {
             version: self.version,
             id: self.id,
             title: self.title,
-            character_canon: self.character_canon,
             current_time: self.current_time,
             context: self.context,
             state: SceneChecked,
@@ -129,12 +122,11 @@ impl SceneFile<SceneChecked> {
         let scene: SceneFile<Unchecked> = toml::from_str(&source)?;
         scene.check()
     }
-    pub fn into_parts(self) -> (u32, String, String, String, String, String) {
+    pub fn into_parts(self) -> (u32, String, String, String, String) {
         (
             self.version,
             self.id,
             self.title,
-            self.character_canon,
             self.current_time,
             self.context,
         )
@@ -153,7 +145,6 @@ mod tests {
             version: 1,
             id: "bakery".into(),
             title: "Bakery".into(),
-            character_canon: String::new(),
             current_time: "2026-09-03T12:00:00+09:00".into(),
             context: "### 时间：2026-09-03T12:00:00+09:00\n\n世界：店内很安静。".into(),
         };
@@ -169,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn scene_wire_preserves_default_canon_and_rejects_unknown_fields() {
+    fn scene_wire_roundtrips_and_rejects_removed_and_unknown_fields() {
         let wire = serde_json::json!({
             "version": 1, "id": "scene", "title": "Scene",
             "current_time": "2026-10-01T12:00:00Z", "context": "room"
@@ -178,11 +169,11 @@ mod tests {
             .unwrap()
             .check()
             .unwrap();
-        assert!(checked.character_canon().is_empty());
-        let mut expected = wire.clone();
-        expected["character_canon"] = serde_json::json!("");
-        assert_eq!(serde_json::to_value(&checked).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&checked).unwrap(), wire);
         assert_eq!(checked.into_parts().1, "scene");
+        let mut removed = wire.clone();
+        removed["character_canon"] = serde_json::json!("old facts");
+        assert!(serde_json::from_value::<SceneFile<Unchecked>>(removed).is_err());
         let mut unknown = wire;
         unknown["unexpected"] = serde_json::json!(true);
         assert!(serde_json::from_value::<SceneFile<Unchecked>>(unknown).is_err());

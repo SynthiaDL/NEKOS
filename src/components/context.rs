@@ -78,8 +78,6 @@ pub fn context_cache_prefix(context: &CommittedContext) -> String {
     let mut output = String::new();
     output.push_str("## 主控人物\n\n");
     output.push_str(&context.session.player_character);
-    output.push_str("\n\n## Session 追加设定（可选）\n\n");
-    output.push_str(or_none(&context.character_canon));
     output.push_str("\n\n## 场景前情\n\n");
     output.push_str(or_none(&context.scene_context));
     output
@@ -184,7 +182,6 @@ pub struct CommittedContext {
     pub current_time: String,
     pub scene_context: String,
     pub transcript: Vec<TranscriptTurn>,
-    pub character_canon: String,
 }
 
 impl CommittedContext {

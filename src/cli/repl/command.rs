@@ -20,9 +20,6 @@ pub(super) enum Command {
     DebugHistory,
     DebugAttempts,
     DebugAttempt(Option<String>),
-    CanonShow,
-    CanonLoad(PathBuf),
-    CanonSet(String),
     Turn(String),
     Invalid(String),
 }
@@ -43,7 +40,6 @@ impl Command {
             ":debug history" => Self::DebugHistory,
             ":debug attempts" => Self::DebugAttempts,
             ":debug attempt" => Self::DebugAttempt(None),
-            ":canon" => Self::CanonShow,
             _ => Self::parse_with_argument(input),
         }
     }
@@ -69,10 +65,6 @@ impl Command {
             Self::DebugDrama(Some(value.trim().to_owned()))
         } else if let Some(value) = input.strip_prefix(":debug attempt ") {
             Self::DebugAttempt(Some(value.trim().to_owned()))
-        } else if let Some(value) = input.strip_prefix(":canon load ") {
-            Self::CanonLoad(PathBuf::from(value.trim()))
-        } else if let Some(value) = input.strip_prefix(":canon ") {
-            Self::CanonSet(value.trim().to_owned())
         } else if input.starts_with(':') {
             Self::Invalid(input.to_owned())
         } else {

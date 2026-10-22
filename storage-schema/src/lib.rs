@@ -3,7 +3,7 @@
 pub use rusqlite;
 
 /// SQLite layout version; independent of the schema versions of stored documents.
-pub const VERSION: i32 = 1;
+pub const VERSION: i32 = 2;
 pub const SQL: &str = include_str!("current.sql");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +24,14 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
     }
     if version == VERSION {
         return Ok(DatabaseState::Current);
+    }
+    if version == 1 {
+        validate(db)?;
+        db.prepare("SELECT character_canon FROM scenes LIMIT 0")?;
+        db.prepare(
+            "SELECT session_id, natural_language_text, updated_at FROM character_canon LIMIT 0",
+        )?;
+        return Ok(DatabaseState::Legacy);
     }
     if version != 0 {
         return Ok(DatabaseState::UnsupportedVersion(version));
@@ -54,11 +62,10 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
 pub fn validate(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     for query in [
         "SELECT run_key, step_index, request_json, output_json FROM activity_planner_steps LIMIT 0",
-        "SELECT id, title, character_canon, in_world_time, context, created_at FROM scenes LIMIT 0",
+        "SELECT id, title, in_world_time, context, created_at FROM scenes LIMIT 0",
         "SELECT id, player_character, initial_time, scene_id, parent_session_id, parent_session_last_turn_id, context_revision, created_at FROM sessions LIMIT 0",
         "SELECT id, session_id, parent_turn_id, request_id, turn_sequence, user_input, end_time, usage_json, created_at FROM turns LIMIT 0",
         "SELECT session_id, last_turn_id FROM session_last_turns LIMIT 0",
-        "SELECT session_id, natural_language_text, updated_at FROM character_canon LIMIT 0",
         "SELECT id, session_id, request_id, parent_turn_id, status, error, linked_turn_id, created_at, finished_at FROM generation_attempts LIMIT 0",
         "SELECT attempt_id, stage_index, stage, provider, model, output, usage_json, duration_ms, request_attempts, retry_wait_ms, created_at FROM generation_stages LIMIT 0",
         "SELECT scope_key, backend, model, session_id, lane, state, attempt_id, record_json, updated_at FROM backend_conversations LIMIT 0",

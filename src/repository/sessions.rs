@@ -8,13 +8,11 @@ impl super::Repository<'_> {
     pub async fn create_session(
         &self,
         initial_time: &str,
-        canon: &str,
         player_character: &str,
     ) -> Result<Session> {
         self.storage
             .create_session_with_documents(
                 initial_time,
-                canon,
                 player_character,
                 vec![world_document(
                     &crate::components::planning::world::WorldState::default(),
@@ -40,12 +38,11 @@ impl super::Repository<'_> {
             .map_err(Into::into)
     }
     pub async fn import_scene(&self, scene: SceneFile) -> Result<Scene> {
-        let (_, id, title, character_canon, current_time, context) = scene.into_parts();
+        let (_, id, title, current_time, context) = scene.into_parts();
         self.storage
             .import_scene_record(crate::contracts::persistence::SceneRecord {
                 id,
                 title,
-                character_canon,
                 current_time,
                 context,
             })

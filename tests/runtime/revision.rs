@@ -22,7 +22,7 @@ use tokio::sync::Barrier;
 async fn revision_is_written_once_and_verified_before_commit() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::new(vec![
@@ -111,7 +111,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
 async fn failed_verification_gets_another_targeted_revision() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::new(vec![
@@ -296,7 +296,7 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
     ] {
         let (_directory, storage) = database().await;
         let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let runtime = fixture_runtime(
@@ -409,7 +409,7 @@ impl StructuredClient for TypedAuditCorrector {
 async fn changed_audit_ids_and_order_keep_explicit_semantics_through_revision() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
@@ -479,7 +479,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
     ] {
         let (_dir, storage) = database().await;
         let session = Repository::new(&storage)
-            .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+            .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let draft_writer = FunctionWriter {

@@ -4,7 +4,6 @@ use super::{
     files,
     result::{Event, Execution, Failure},
 };
-use anyhow::Context as _;
 use nekos::Result;
 use nekos::components::context::CommittedContext;
 use nekos::components::scenes::SceneFile;
@@ -24,7 +23,6 @@ const RECENT_ATTEMPTS: usize = 10;
 
 pub(super) struct Executor<'a, W, C, P> {
     runtime: &'a Orchestrator<W, C, P>,
-    initial_canon: &'a str,
     player_character: &'a str,
     current: Option<String>,
 }
@@ -34,7 +32,6 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
 {
     pub async fn new(
         runtime: &'a Orchestrator<W, C, P>,
-        initial_canon: &'a str,
         player_character: &'a str,
     ) -> Result<Self> {
         let current = runtime
@@ -46,7 +43,6 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             .map(|s| s.id);
         Ok(Self {
             runtime,
-            initial_canon,
             player_character,
             current,
         })
@@ -125,7 +121,6 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             Command::DebugContext => {
                 let context = self.context().await?;
                 Event::Context {
-                    canon: context.character_canon,
                     scene: context.scene_context,
                 }
             }
@@ -139,25 +134,6 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             ),
             Command::DebugAttempts => self.attempts().await?,
             Command::DebugAttempt(selector) => self.attempt(selector).await?,
-            Command::CanonShow => Event::Canon(self.context().await?.character_canon),
-            Command::CanonLoad(path) => {
-                let read_path = path.clone();
-                let canon = tokio::task::spawn_blocking(move || std::fs::read_to_string(read_path))
-                    .await?
-                    .with_context(|| format!("loading canon {}", path.display()))?;
-                self.runtime
-                    .storage()
-                    .set_character_canon(self.session_id()?, &canon)
-                    .await?;
-                Event::CanonLoaded(path)
-            }
-            Command::CanonSet(canon) => {
-                self.runtime
-                    .storage()
-                    .set_character_canon(self.session_id()?, &canon)
-                    .await?;
-                Event::CanonSet
-            }
             Command::Turn(input) => {
                 // Resolve selection first: missing selection is a command error, not a generation failure.
                 let id = self.session_id()?;
@@ -329,7 +305,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             let session = self
                 .runtime
                 .repository()
-                .create_session(&time, self.initial_canon, self.player_character)
+                .create_session(&time, self.player_character)
                 .await?;
             (session, time)
         };

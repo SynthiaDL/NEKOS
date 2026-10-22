@@ -7,7 +7,7 @@ use tokio_rusqlite::rusqlite;
 async fn stage_integers_reject_negative_and_overflowing_values() {
     let storage = Storage::open(":memory:").await.unwrap();
     let session = storage
-        .create_session_with_documents("2026-01-01T00:00:00Z", "canon", "player", vec![])
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
         .await
         .unwrap();
     storage
@@ -77,7 +77,7 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
 async fn session_revision_and_history_reject_negative_values() {
     let storage = Storage::open(":memory:").await.unwrap();
     let session = storage
-        .create_session_with_documents("2026-01-01T00:00:00Z", "canon", "player", vec![])
+        .create_session_with_documents("2026-01-01T00:00:00Z", "player", vec![])
         .await
         .unwrap();
     let id = session.id.clone();

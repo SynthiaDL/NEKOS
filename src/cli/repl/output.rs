@@ -18,7 +18,7 @@ pub(super) fn banner(out: &mut impl Write, current: Option<&str>) -> Result<()> 
     }
     writeln!(
         out,
-        "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :export <path>, :player [character], :fork <turn>, :debug drama [draw|history|json|<id>], :debug world, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :canon [text], :canon load <path>, :quit"
+        "Commands: :continue (advance without new player input), :scene load <path>, :scene list, :new [scene], :load <session>, :export <path>, :player [character], :fork <turn>, :debug drama [draw|history|json|<id>], :debug world, :debug state, :debug context, :debug history, :debug attempts, :debug attempt [latest|id], :quit"
     )?;
     Ok(())
 }
@@ -115,9 +115,8 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
             "{}",
             super::drama_debug::format(state.as_deref(), *turn, view.as_deref())?
         )?,
-        Event::Context { canon, scene } => {
-            writeln!(out, "[character canon]\n{}", empty_label(canon))?;
-            writeln!(out, "\n[scene context]\n{}", empty_label(scene))?;
+        Event::Context { scene } => {
+            writeln!(out, "[scene context]\n{}", empty_label(scene))?;
         }
         Event::History(entries) => render_history(out, entries)?,
         Event::Attempts { total, rows } => {
@@ -141,11 +140,6 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
             "command failed: attempt prefix {selector:?} is ambiguous"
         )?,
         Event::Attempt { attempt, stages } => render_attempt(out, attempt, stages)?,
-        Event::Canon(canon) => writeln!(out, "{}", empty_label(canon))?,
-        Event::CanonLoaded(path) => {
-            writeln!(out, "Character canon loaded from {}.", path.display())?;
-        }
-        Event::CanonSet => writeln!(out, "Character canon updated.")?,
         Event::Turn(turn) => render_turn(out, turn)?,
     }
     Ok(())
@@ -371,8 +365,7 @@ fn render_state(
     )?;
     writeln!(
         out,
-        "context: canon={} chars, scene={} chars, transcript={} chars",
-        context.character_canon.chars().count(),
+        "context: scene={} chars, transcript={} chars",
         context.scene_context.chars().count(),
         context
             .transcript

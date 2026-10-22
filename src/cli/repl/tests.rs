@@ -20,6 +20,9 @@ fn command_parser_distinguishes_commands_and_turns() {
         Command::Turn("嘉祥：*沉默*".into())
     );
     assert_eq!(Command::parse(":new"), Command::New(None));
+    for input in [":canon", ":canon facts", ":canon load file.txt"] {
+        assert_eq!(Command::parse(input), Command::Invalid(input.into()));
+    }
     assert_eq!(
         Command::parse(":new bakery"),
         Command::New(Some("bakery".into()))
@@ -73,11 +76,11 @@ async fn export_includes_branch_ancestors_and_preserves_existing_files() {
     let database = directory.path().join("game.sqlite3");
     let storage = Storage::open(&database).await.unwrap();
     let parent = Repository::new(&storage)
-        .create_session("2026-10-01T09:00:00Z", "canon", "嘉祥")
+        .create_session("2026-10-01T09:00:00Z", "嘉祥")
         .await
         .unwrap();
     let branch = Repository::new(&storage)
-        .create_session("2026-10-01T09:00:00Z", "canon", "嘉祥")
+        .create_session("2026-10-01T09:00:00Z", "嘉祥")
         .await
         .unwrap();
     let db = Connection::open(&database).unwrap();
@@ -146,7 +149,7 @@ async fn export_includes_branch_ancestors_and_preserves_existing_files() {
     assert_eq!(std::fs::read_to_string(&output).unwrap(), text);
 
     let empty = Repository::new(&storage)
-        .create_session("2026-10-01T09:00:00Z", "canon", "嘉祥")
+        .create_session("2026-10-01T09:00:00Z", "嘉祥")
         .await
         .unwrap();
     let empty_output = directory.path().join("empty.md");
@@ -289,9 +292,9 @@ async fn executor_changes_selection_only_after_success_and_returns_data() {
     };
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "facts", "嘉祥").await.unwrap();
+    let mut executor = Executor::new(&runtime, "嘉祥").await.unwrap();
     assert_eq!(executor.current(), None);
-    let missing = executor.execute(Command::CanonShow).await;
+    let missing = executor.execute(Command::DebugContext).await;
     assert!(matches!(missing.failure, Some(Failure::Command(_))));
     let created = executor.execute(Command::New(None)).await;
     assert!(created.failure.is_none());
@@ -312,18 +315,10 @@ async fn executor_changes_selection_only_after_success_and_returns_data() {
             .failure
             .is_none()
     );
-    assert!(
-        executor
-            .execute(Command::CanonSet("new facts".into()))
-            .await
-            .failure
-            .is_none()
-    );
     let state = executor.execute(Command::DebugState).await;
     let [Event::State(context)] = state.events.as_slice() else {
         panic!("expected structured state")
     };
-    assert_eq!(context.character_canon, "new facts");
     assert_eq!(context.session.player_character, "香草");
     let quit = executor.execute(Command::Quit).await;
     assert!(quit.quit);
@@ -336,7 +331,7 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     use super::{execute::Executor, output, result::Failure};
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "facts", "嘉祥").await.unwrap();
+    let mut executor = Executor::new(&runtime, "嘉祥").await.unwrap();
     let missing = executor.execute(Command::Turn(String::new())).await;
     assert!(matches!(&missing.failure, Some(Failure::Command(_))));
     let (mut out, mut err) = (Vec::new(), Vec::new());

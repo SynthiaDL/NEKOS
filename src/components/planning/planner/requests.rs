@@ -39,7 +39,6 @@ struct CommonInput<'a, D> {
     phase: &'a str,
     committed_time: &'a str,
     scene: &'a str,
-    session_canon: &'a str,
     player_character: &'a str,
     characters: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,7 +170,6 @@ struct CouplingInput<'a> {
 pub(crate) struct CharacterizationSnapshot {
     committed_time: String,
     scene: String,
-    session_canon: String,
     player_character: String,
     characters: Vec<String>,
     committed_turns: Vec<CharacterizationTurn>,
@@ -198,7 +196,6 @@ impl CharacterizationSnapshot {
                 phase: PlanningTask::Characterizations.label(),
                 committed_time: &self.committed_time,
                 scene: &self.scene,
-                session_canon: &self.session_canon,
                 player_character: &self.player_character,
                 characters: &self.characters,
                 current_input: None,
@@ -255,7 +252,6 @@ impl WorldPlanningSession {
             phase,
             committed_time: &self.context().current_time,
             scene: &self.context().scene_context,
-            session_canon: &self.context().character_canon,
             player_character: &self.context().session.player_character,
             characters: self.characters(),
             current_input: include_input.then_some(self.input()),
@@ -378,7 +374,6 @@ impl WorldPlanningSession {
         Ok(CharacterizationSnapshot {
             committed_time: context.current_time.clone(),
             scene: context.scene_context.clone(),
-            session_canon: context.character_canon.clone(),
             player_character: context.session.player_character.clone(),
             characters: self.characters().to_vec(),
             committed_turns: context
@@ -664,7 +659,6 @@ mod snapshot_tests {
             },
             current_time: "2026-10-20T12:00:00Z".into(),
             scene_context: "committed scene".into(),
-            character_canon: "committed canon".into(),
             transcript: vec![TranscriptTurn {
                 turn: ArchivedTurn {
                     id: "turn-1".into(),

@@ -140,7 +140,6 @@ impl super::Repository<'_> {
             None => String::new(),
         };
         Ok(CommittedContext {
-            character_canon: self.storage.character_canon(session_id).await?,
             session,
             current_time,
             scene_context,

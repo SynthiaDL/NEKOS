@@ -7,7 +7,7 @@ use nekos::repository::Repository;
 async fn expression_draw_reaches_writer_without_planner_and_replays_after_failure() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "桂")
+        .create_session("2026-09-03T12:00:00+09:00", "桂")
         .await
         .unwrap();
     let mut config = prompts();

@@ -12,7 +12,6 @@ impl Storage {
     pub async fn create_session_with_documents(
         &self,
         initial_time: &str,
-        canon: &str,
         player_character: &str,
         initial_documents: Vec<Document>,
     ) -> Result<Session> {
@@ -23,9 +22,9 @@ impl Storage {
             id,
             player_character.trim().to_owned(),
             initial_time.to_owned(),
-            canon.to_owned(),
         );
-        let id = self.connection
+        let id = self
+            .connection
             .call(move |db| {
                 let tx = db.transaction()?;
                 tx.execute(
@@ -36,10 +35,6 @@ impl Storage {
                     "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, NULL)",
                     [&values.0],
                 )?;
-                tx.execute(
-                    "INSERT INTO character_canon(session_id, natural_language_text) VALUES (?1, ?2)",
-                    rusqlite::params![values.0, values.3],
-                )?;
                 write_documents(&tx, &values.0, true, &initial_documents)?;
                 tx.commit()?;
                 Ok(values.0)
@@ -49,14 +44,19 @@ impl Storage {
     }
 
     pub async fn import_scene_record(&self, scene: SceneRecord) -> Result<Scene> {
-        Ok(self.connection
+        Ok(self
+            .connection
             .call(move |db| {
                 db.execute(
-                    "INSERT INTO scenes(id, title, character_canon, in_world_time, context) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    rusqlite::params![scene.id, scene.title, scene.character_canon, scene.current_time, scene.context],
+                    "INSERT INTO scenes(id, title, in_world_time, context) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![scene.id, scene.title, scene.current_time, scene.context],
                 )?;
-                Ok(Scene { id: scene.id, title: scene.title })
-            }).await?)
+                Ok(Scene {
+                    id: scene.id,
+                    title: scene.title,
+                })
+            })
+            .await?)
     }
 
     pub async fn list_scenes(&self) -> Result<Vec<Scene>> {
@@ -93,12 +93,12 @@ impl Storage {
                 let tx = db.transaction()?;
                 let scene = tx
                     .query_row(
-                        "SELECT in_world_time, character_canon FROM scenes WHERE id = ?1",
+                        "SELECT in_world_time FROM scenes WHERE id = ?1",
                         [&values.1],
-                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                        |row| row.get::<_, String>(0),
                     )
                     .optional()?;
-                let Some((current_time, canon)) = scene else {
+                let Some(current_time) = scene else {
                     return Ok(None);
                 };
                 tx.execute(
@@ -109,10 +109,6 @@ impl Storage {
                 tx.execute(
                     "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, NULL)",
                     [&values.0],
-                )?;
-                tx.execute(
-                    "INSERT INTO character_canon(session_id, natural_language_text) VALUES (?1, ?2)",
-                    rusqlite::params![values.0, canon],
                 )?;
                 write_documents(&tx, &values.0, true, &initial_documents)?;
                 tx.commit()?;
@@ -191,7 +187,6 @@ impl Storage {
             Some(turn) => (turn.end_time, Some(turn.id)),
             None => (self.session_initial_time(session_id).await?, None),
         };
-        let canon = self.character_canon(session_id).await?;
         let id = Uuid::now_v7().to_string();
         let values = (
             id,
@@ -200,7 +195,6 @@ impl Storage {
             source.scene_id,
             session_id.to_owned(),
             head,
-            canon,
         );
         let id = self.connection
             .call(move |db| {
@@ -215,10 +209,6 @@ impl Storage {
                     "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, ?2)",
                     rusqlite::params![values.0, values.5],
                 )?;
-                tx.execute(
-                    "INSERT INTO character_canon(session_id, natural_language_text) VALUES (?1, ?2)",
-                    rusqlite::params![values.0, values.6],
-                )?;
                 // For an empty fork inherit the source's initial state, never its future.
                 tx.execute("INSERT INTO initial_documents(session_id,kind,version,payload_json)
                     SELECT ?1,kind,version,payload_json FROM initial_documents WHERE session_id=?2",
@@ -228,38 +218,6 @@ impl Storage {
             })
             .await?;
         self.get_session(&id).await
-    }
-
-    pub async fn set_character_canon(&self, session_id: &str, canon: &str) -> Result<()> {
-        self.get_session(session_id).await?;
-        let values = (session_id.to_owned(), canon.to_owned());
-        self.connection
-            .call(move |db| {
-                let tx = db.transaction()?;
-                let current: String = tx.query_row(
-                    "SELECT natural_language_text FROM character_canon WHERE session_id = ?1",
-                    [&values.0],
-                    |row| row.get(0),
-                )?;
-                tx.execute(
-                    "INSERT INTO character_canon(session_id, natural_language_text, updated_at)
-                     VALUES (?1, ?2, unixepoch())
-                     ON CONFLICT(session_id) DO UPDATE SET
-                       natural_language_text = excluded.natural_language_text,
-                       updated_at = excluded.updated_at",
-                    rusqlite::params![values.0, values.1],
-                )?;
-                if current != values.1 {
-                    tx.execute(
-                        "UPDATE sessions SET context_revision = context_revision + 1 WHERE id = ?1",
-                        [&values.0],
-                    )?;
-                }
-                tx.commit()?;
-                Ok(())
-            })
-            .await?;
-        Ok(())
     }
 
     pub async fn set_player_character(
@@ -283,20 +241,6 @@ impl Storage {
             })
             .await?;
         Ok(())
-    }
-
-    pub(crate) async fn character_canon(&self, session_id: &str) -> Result<String> {
-        let session_id = session_id.to_owned();
-        Ok(self
-            .connection
-            .call(move |db| {
-                db.query_row(
-                    "SELECT natural_language_text FROM character_canon WHERE session_id = ?1",
-                    [session_id],
-                    |row| row.get(0),
-                )
-            })
-            .await?)
     }
 
     pub(crate) async fn scene_context(&self, scene_id: &str) -> Result<String> {

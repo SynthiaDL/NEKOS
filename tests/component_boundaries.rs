@@ -143,7 +143,7 @@ async fn arbitrary_component_schema_and_receipt_use_the_same_inference_and_commi
     let dir = tempfile::tempdir().unwrap();
     let store = Storage::open(dir.path().join("store.db")).await.unwrap();
     let session = store
-        .create_session_with_documents("2026-10-01T12:00:00Z", "", "player", vec![])
+        .create_session_with_documents("2026-10-01T12:00:00Z", "player", vec![])
         .await
         .unwrap();
     let boundary = store.boundary(&session.id).await.unwrap();
@@ -183,7 +183,7 @@ async fn documents_follow_pinned_history_and_forks_including_sparse_updates_and_
     let dir = tempfile::tempdir().unwrap();
     let store = Storage::open(dir.path().join("store.db")).await.unwrap();
     let session = store
-        .create_session_with_documents("2026-10-01T12:00:00Z", "", "player", vec![mood("initial")])
+        .create_session_with_documents("2026-10-01T12:00:00Z", "player", vec![mood("initial")])
         .await
         .unwrap();
     let initial = store.boundary(&session.id).await.unwrap();
@@ -277,7 +277,7 @@ async fn commit_conflicts_and_partial_write_failures_leave_all_component_documen
     let path = dir.path().join("store.db");
     let store = Storage::open(&path).await.unwrap();
     let session = store
-        .create_session_with_documents("2026-10-01T12:00:00Z", "", "player", vec![])
+        .create_session_with_documents("2026-10-01T12:00:00Z", "player", vec![])
         .await
         .unwrap();
     let initial = store.boundary(&session.id).await.unwrap();
@@ -314,7 +314,7 @@ async fn commit_conflicts_and_partial_write_failures_leave_all_component_documen
     assert_eq!(read_mood(&store, &boundary).await.as_deref(), Some("calm"));
     // A same-head context edit also invalidates an old expected boundary.
     store
-        .set_character_canon(&session.id, "new canon")
+        .set_player_character(&session.id, "new player")
         .await
         .unwrap();
     assert!(matches!(
@@ -436,7 +436,7 @@ async fn exact_document_reads_cross_batch_limits_without_reading_other_component
     let path = directory.path().join("batch.db");
     let store = Storage::open(&path).await.unwrap();
     let session = store
-        .create_session_with_documents("2026-10-01T12:00:00Z", "", "player", vec![])
+        .create_session_with_documents("2026-10-01T12:00:00Z", "player", vec![])
         .await
         .unwrap();
     let mut db = tokio_rusqlite::rusqlite::Connection::open(path).unwrap();

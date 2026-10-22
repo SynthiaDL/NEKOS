@@ -1,6 +1,6 @@
 # 人物指南、事实与来源
 
-当前固定人物指南由 Writer 与 Corrector 共享，正文维护在 [nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)。会话 `:canon` 用于补充该会话事实。本文维护编写原则，不复制完整人物 prompt。
+当前固定人物指南由 Writer 与 Corrector 共享，正文维护在 [nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)。场景事实通过 scene 的 `context` 提供。本文维护编写原则，不复制完整人物 prompt。
 
 ## 层次
 
@@ -9,7 +9,6 @@
 | 世界与人物事实 | 什么成立：身份、经历、关系、能力、已知信息 |
 | 人物演出指南 | 在什么条件下，这个人通常如何行动和说话 |
 | Scene 与已提交状态 | 此刻何处、谁在场、什么已发生、哪些活动仍持续 |
-| 会话补充事实 | 本 session 额外成立什么 |
 
 这是作者的语义分类，不要求给每一层另造运行时加载器。当前没有独立 World Facts 加载层；共同事实按现有指南和 Scene 表达。
 

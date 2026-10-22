@@ -9,7 +9,7 @@ use tokio::sync::Barrier;
 async fn successful_turn_atomically_commits_with_complete_logical_history() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let writer = FakeWriter::successful(2);
@@ -69,7 +69,7 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
 async fn request_id_is_idempotent_and_committed_once() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -95,11 +95,11 @@ async fn request_id_is_idempotent_and_committed_once() {
 async fn request_id_is_scoped_to_session() {
     let (_directory, storage) = database().await;
     let first_session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let second_session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -128,7 +128,7 @@ async fn request_id_is_scoped_to_session() {
 async fn concurrent_turns_from_same_parent_cannot_both_commit() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(2));
@@ -165,7 +165,7 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
 async fn concurrent_retries_share_result_and_close_both_attempts() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let ready = Arc::new(Barrier::new(2));

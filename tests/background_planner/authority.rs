@@ -94,7 +94,6 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
         },
         current_time: "2026-01-01T00:00:00Z".into(),
         scene_context: String::new(),
-        character_canon: String::new(),
         transcript: (1..=3)
             .map(|turn| TranscriptTurn {
                 turn: ArchivedTurn {

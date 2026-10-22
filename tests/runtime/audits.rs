@@ -14,7 +14,7 @@ use std::{
 async fn passing_continuity_audit_overrides_writer_elapsed_time() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -34,7 +34,7 @@ async fn passing_continuity_audit_overrides_writer_elapsed_time() {
 async fn every_configured_audit_is_executed_and_recorded() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let runtime = fixture_runtime(
@@ -80,7 +80,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
 async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostics() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let corrector = FakeCorrector {
@@ -126,7 +126,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
 async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
     let (_directory, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let pass = || {
@@ -205,7 +205,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
     }
     let (_dir, storage) = database().await;
     let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
+        .create_session("2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let release = Arc::new(tokio::sync::Notify::new());

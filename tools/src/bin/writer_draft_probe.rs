@@ -47,7 +47,6 @@ struct Fixture {
     transcript: Vec<Turn>,
     current_time: String,
     scene_context: String,
-    character_canon: String,
     current_input: String,
     world: serde_json::Value,
     background: BackgroundUpdate,
@@ -139,7 +138,6 @@ async fn main() -> nekos::Result<()> {
                 .collect(),
             current_time: fixture.current_time,
             scene_context: fixture.scene_context,
-            character_canon: fixture.character_canon,
         };
         let instructions =
             render_player_character(&base_instructions, &context.session.player_character);
