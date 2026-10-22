@@ -24,15 +24,23 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 世界仅支持 v16；v15 及更早世界会明确拒绝，不推断补全也不重写为新版本。已知 v16 旧形状的加载规范化集中在 [world/migrate.rs](../src/components/planning/world/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
 
-SQLite 布局迁移是另一个边界，见 [storage/migrations.rs](../src/storage/migrations.rs)。迁移在启动时执行并记录具名 marker，失败事务回滚；普通读写不检查旧布局，也不向旧业务表镜像写入。
+SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/README.md) 的 `nekos-storage-migrate` 执行。运行时打开空库时直接建立当前布局；打开已有数据库时先检查布局，旧布局、未知布局和较新版本均明确拒绝，不在启动时迁移。旧库需停止所有访问它的 runtime，再显式运行工具。普通读写只使用当前布局，不向旧业务表镜像写入。
+
+[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 1，与世界文档 v16 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+
+当前版本标记由新库初始化或工具成功迁移时写入。打开当前库时检查必要表及列是否可查询，不重新推断历史版本，也不重建或修复约束定义；外部手工修改 DDL 后保留版本标记不属于受保证的兼容范围。
+
+工具的 `check --database FILE` 只读检查已有库，不创建缺失文件；`apply --database FILE` 只处理已有且受支持的旧库，在修改前建立相邻的一致完整数据库备份，完成当前布局与外键检查后写入当前布局版本。当前库无需重复迁移；未知或较新布局明确拒绝。工具不读取模型配置，也不调用模型。
+
+历史转换保留原有顺序与各阶段的事务边界，具名 marker 避免重复执行。迁移整体不保证单个事务原子性；失败时可能已有前序阶段完成，应保留错误和完整备份，再检查数据库状态或从备份恢复。已知历史转换包括：
 
 - `component-documents-v1` 将已有数据导入 `initial_documents`、`commit_documents`，保留其版本。旧业务表仍是历史数据；导入不代表旧世界版本变为受支持。
 - `canonical-scene-layout-v1` 备份并重建场景布局，检查外键并原子记录 marker。日常导入只有当前布局一种写法。
-- `narrative-newlines-and-history-v1` 转换旧正文中的字面换行转义，备份受影响原文及原生 Writer 响应，并使相关历史/缓存失效。合法字面反斜杠也可能受影响，因此备份是恢复依据；marker 防止再次启动重复转换。不会在远端删除 provider 会话或缓存。
+- `narrative-newlines-and-history-v1` 转换旧正文中的字面换行转义，备份受影响原文及原生 Writer 响应，并使相关历史/缓存失效。合法字面反斜杠也可能受影响，因此备份是恢复依据；marker 防止再次运行迁移时重复转换。不会在远端删除 provider 会话或缓存。
 
 原生响应与终稿不一致时不能恢复进活跃 Writer 历史；缺失原生响应时可以由已提交正文构建历史。若需恢复旧文本，应先停止 runtime 并备份数据库，再在事务中恢复选定 narrative 文档、使相应原生响应及派生/会话缓存失效，保留迁移 marker。具体表结构和迁移行为以源码与迁移测试为准。
 
-验证入口：[document_migration](../tests/document_migration.rs)、[history_migration](../tests/history_migration.rs)、[runtime commit](../tests/runtime/commit.rs)、[runtime history](../tests/runtime/history.rs)。
+验证入口：[迁移工具](../storage-migrate/)、[document_migration](../tests/document_migration.rs)、[history_migration](../tests/history_migration.rs)、[runtime commit](../tests/runtime/commit.rs)、[runtime history](../tests/runtime/history.rs)。历史数据库 fixture 独立建立旧布局，先显式迁移，再由 runtime 验证文档、正文历史及分支可见性；不通过新库生成历史表来模拟旧库。
 
 当前 v16 世界加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `components/planning/world/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup/Payoff 的归档 JSON 形状保持不变，加载后提案变体同时持有对应内容及所有者，不能独立设置相互冲突的 kind 与内容。
 

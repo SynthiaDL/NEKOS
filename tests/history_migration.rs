@@ -6,37 +6,34 @@ const MIGRATION: &str = "narrative-newlines-and-history-v1";
 const ORIGINAL: &str = "巧克力：一。\\r\\n香草：二。\\n";
 const NATIVE: &str = r#"{"role":"model","parts":[{"text":"old native output"}]}"#;
 
-async fn seeded_database(path: &Path, legacy: bool) -> String {
-    let storage = Storage::open(path).await.unwrap();
-    let session = Repository::new(&storage)
-        .create_session("2026-09-03T12:00:00+09:00", "canon", "嘉祥")
-        .await
-        .unwrap();
-    drop(storage);
+fn seeded_database(path: &Path, legacy: bool) -> String {
     let db = Connection::open(path).unwrap();
+    db.execute_batch(include_str!("fixtures/storage_legacy.sql"))
+        .unwrap();
+    db.execute_batch("INSERT INTO schema_migrations(name) VALUES ('inference-separation-v1'), ('canonical-scene-layout-v1');
+        INSERT INTO sessions(id, player_character, initial_time) VALUES ('session', '嘉祥', '2026-09-03T12:00:00+09:00');
+        INSERT INTO session_last_turns(session_id) VALUES ('session');
+        INSERT INTO character_canon(session_id, natural_language_text) VALUES ('session', 'canon');").unwrap();
     db.execute(
-        "DELETE FROM schema_migrations WHERE name='component-documents-v1'",
-        [],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO activity_initial_states(session_id,state_json) VALUES(?1,?2)",
-        params![
-            session.id,
+        "INSERT INTO activity_initial_states VALUES ('session', ?1)",
+        [
             serde_json::to_string(&nekos::components::planning::world::WorldState::default())
-                .unwrap()
+                .unwrap(),
         ],
     )
     .unwrap();
-    if legacy {
-        db.execute("DELETE FROM schema_migrations WHERE name=?1", [MIGRATION])
-            .unwrap();
+    if !legacy {
+        db.execute(
+            "INSERT INTO schema_migrations(name) VALUES (?1)",
+            [MIGRATION],
+        )
+        .unwrap();
     }
     db.execute("INSERT INTO turns(id, session_id, request_id, turn_sequence, user_input, end_time, usage_json)
-        VALUES ('turn', ?1, 'request', 1, 'input', '2026-09-03T12:01:00+09:00', '{}')", [&session.id]).unwrap();
+        VALUES ('turn', ?1, 'request', 1, 'input', '2026-09-03T12:01:00+09:00', '{}')", ["session"]).unwrap();
     db.execute(
         "UPDATE session_last_turns SET last_turn_id='turn' WHERE session_id=?1",
-        [&session.id],
+        ["session"],
     )
     .unwrap();
     db.execute(
@@ -49,9 +46,9 @@ async fn seeded_database(path: &Path, legacy: bool) -> String {
         [NATIVE],
     )
     .unwrap();
-    db.execute("INSERT INTO world_snapshots SELECT 'turn', state_json FROM activity_initial_states WHERE session_id=?1", [&session.id]).unwrap();
+    db.execute("INSERT INTO world_snapshots SELECT 'turn', state_json FROM activity_initial_states WHERE session_id=?1", ["session"]).unwrap();
     db.execute("INSERT INTO writer_caches(session_id, model, fingerprint, anchor_turn_id, cache_name, expires_at, cached_tokens)
-        VALUES (?1, 'model', 'fingerprint', 'turn', 'cache', '2099-01-01T00:00:00Z', 1)", [&session.id]).unwrap();
+        VALUES (?1, 'model', 'fingerprint', 'turn', 'cache', '2099-01-01T00:00:00Z', 1)", ["session"]).unwrap();
     db.execute(
         "INSERT INTO activity_planner_steps VALUES ('key', 0, '{}', '{}')",
         [],
@@ -60,10 +57,10 @@ async fn seeded_database(path: &Path, legacy: bool) -> String {
     db.execute(
         "INSERT INTO corrector_threads(session_id, lane, thread_id, fingerprint, full_context)
         VALUES (?1, 'audit', 'thread', 'fingerprint', 1)",
-        [&session.id],
+        ["session"],
     )
     .unwrap();
-    session.id
+    "session".into()
 }
 
 fn scalar(db: &Connection, sql: &str) -> i64 {
@@ -82,11 +79,12 @@ fn narrative(db: &Connection) -> String {
 async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("legacy.sqlite3");
-    let session_id = seeded_database(&path, true).await;
+    let session_id = seeded_database(&path, true);
     let db = Connection::open(&path).unwrap();
     let snapshot: String = db
         .query_row("SELECT state_json FROM world_snapshots", [], |r| r.get(0))
         .unwrap();
+    nekos_storage_migrate::apply(&path).unwrap();
     let storage = Storage::open(&path).await.unwrap();
     assert_eq!(
         Repository::new(&storage)
@@ -150,6 +148,7 @@ async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
     db.execute("UPDATE corrector_threads SET active=1", [])
         .unwrap();
     drop(storage);
+    nekos_storage_migrate::apply(&path).unwrap();
     let _storage = Storage::open(&path).await.unwrap();
     assert_eq!(narrative(&db), ORIGINAL);
     assert_eq!(scalar(&db, "SELECT count(*) FROM writer_responses"), 1);
@@ -168,10 +167,11 @@ async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
 }
 
 #[tokio::test]
-async fn fresh_database_never_runs_the_legacy_conversion() {
+async fn previously_marked_history_is_not_converted_again() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("fresh.sqlite3");
-    seeded_database(&path, false).await;
+    seeded_database(&path, false);
+    nekos_storage_migrate::apply(&path).unwrap();
     let _storage = Storage::open(&path).await.unwrap();
     let db = Connection::open(&path).unwrap();
     assert_eq!(narrative(&db), ORIGINAL);
@@ -192,14 +192,14 @@ async fn fresh_database_never_runs_the_legacy_conversion() {
 async fn migration_failure_rolls_back_data_backups_invalidation_and_marker() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("failure.sqlite3");
-    seeded_database(&path, true).await;
+    seeded_database(&path, true);
     let db = Connection::open(&path).unwrap();
     db.execute_batch(
         "CREATE TRIGGER fail_invalidation BEFORE DELETE ON writer_caches
         BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END;",
     )
     .unwrap();
-    assert!(Storage::open(&path).await.is_err());
+    assert!(nekos_storage_migrate::apply(&path).is_err());
     assert_eq!(narrative(&db), ORIGINAL);
     for table in [
         "writer_responses",
@@ -216,6 +216,7 @@ async fn migration_failure_rolls_back_data_backups_invalidation_and_marker() {
         assert_eq!(scalar(&db, &format!("SELECT count(*) FROM {table}")), 0);
     }
     db.execute_batch("DROP TRIGGER fail_invalidation;").unwrap();
+    nekos_storage_migrate::apply(&path).unwrap();
     let _storage = Storage::open(&path).await.unwrap();
     assert_eq!(narrative(&db), "巧克力：一。\n香草：二。\n");
     assert_eq!(

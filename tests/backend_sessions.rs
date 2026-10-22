@@ -235,32 +235,37 @@ async fn claude_physical_input_is_separate_from_billing_and_used_for_rotation() 
 async fn migration_invalidates_legacy_handles_once_without_changing_story() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Storage::open(&path).await.unwrap();
-    let session = Repository::new(&s)
-        .create_session("2026-01-01T00:00:00Z", "canon", "player")
-        .await
-        .unwrap();
-    insert_old_thread(&path, &session.id, "old-handle");
-    drop(s);
+    let session_id = "session";
     {
         let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("fixtures/storage_legacy.sql"))
+            .unwrap();
+        db.execute_batch("INSERT INTO schema_migrations(name) VALUES ('narrative-newlines-and-history-v1'), ('canonical-scene-layout-v1');
+            INSERT INTO sessions(id, player_character, initial_time) VALUES ('session', 'player', '2026-01-01T00:00:00Z');
+            INSERT INTO session_last_turns(session_id) VALUES ('session');
+            INSERT INTO character_canon(session_id, natural_language_text) VALUES ('session', 'canon');").unwrap();
         db.execute(
-            "DELETE FROM schema_migrations WHERE name='inference-separation-v1'",
-            [],
+            "INSERT INTO activity_initial_states VALUES ('session', ?1)",
+            [
+                serde_json::to_string(&nekos::components::planning::world::WorldState::default())
+                    .unwrap(),
+            ],
         )
         .unwrap();
     }
+    insert_old_thread(&path, session_id, "old-handle");
+    nekos_storage_migrate::apply(&path).unwrap();
     let s = Storage::open(&path).await.unwrap();
     assert_eq!(active_old_threads(&path), 0);
     assert_eq!(
         Repository::new(&s)
-            .load_context(&session.id)
+            .load_context(session_id)
             .await
             .unwrap()
             .character_canon,
         "canon"
     );
-    assert!(s.history(&session.id).await.unwrap().is_empty());
+    assert!(s.history(session_id).await.unwrap().is_empty());
     {
         let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
         assert_eq!(
@@ -270,8 +275,9 @@ async fn migration_invalidates_legacy_handles_once_without_changing_story() {
             "old-handle"
         );
     }
-    insert_old_thread(&path, &session.id, "diagnostic-new");
+    insert_old_thread(&path, session_id, "diagnostic-new");
     drop(s);
+    nekos_storage_migrate::apply(&path).unwrap();
     let _s = Storage::open(&path).await.unwrap();
     assert_eq!(active_old_threads(&path), 1);
 }

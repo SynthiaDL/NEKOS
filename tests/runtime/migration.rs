@@ -11,23 +11,16 @@ async fn legacy_global_request_id_constraint_is_migrated() {
     let path = directory.path().join("world.sqlite3");
     {
         let database = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
-        database
-            .execute_batch(
-                "CREATE TABLE turns (
-                    id TEXT PRIMARY KEY,
-                    session_id TEXT NOT NULL REFERENCES sessions(id),
-                    parent_turn_id TEXT REFERENCES turns(id),
-                    request_id TEXT NOT NULL UNIQUE,
-                    turn_sequence INTEGER NOT NULL CHECK (turn_sequence > 0),
-                    user_input TEXT NOT NULL,
-                    end_time TEXT NOT NULL,
-                    usage_json TEXT NOT NULL,
-                    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                    UNIQUE(session_id, turn_sequence)
-                );",
+        let schema = include_str!("../fixtures/storage_legacy.sql")
+            .replacen(
+                "request_id TEXT NOT NULL,",
+                "request_id TEXT NOT NULL UNIQUE,",
+                1,
             )
-            .unwrap();
+            .replace("UNIQUE(session_id, request_id),", "");
+        database.execute_batch(&schema).unwrap();
     }
+    nekos_storage_migrate::apply(&path).unwrap();
     let storage = Storage::open(&path).await.unwrap();
     let first_session = Repository::new(&storage)
         .create_session("2026-09-03T12:00:00+09:00", "", "嘉祥")
@@ -57,19 +50,24 @@ async fn legacy_global_request_id_constraint_is_migrated() {
 }
 
 #[tokio::test]
-async fn new_database_omits_removed_director_tables() {
+async fn new_database_uses_current_layout_without_historical_tables() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("new.sqlite3");
     let _storage = Storage::open(&path).await.unwrap();
     let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
     let found: i64 = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('director_decisions', 'turn_facet_observations', 'turn_intent_events', 'turn_action_candidates'))",
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('director_decisions', 'turn_facet_observations', 'turn_intent_events', 'turn_action_candidates', 'activity_initial_states', 'world_snapshots', 'corrector_threads', 'narrative_outputs', 'writer_caches', 'writer_responses', 'balance_labels', 'schema_migrations', 'narrative_migration_backups', 'writer_response_migration_backups'))",
             [],
             |row| row.get(0),
         )
         .unwrap();
     assert_eq!(found, 0);
+    assert_eq!(
+        db.query_row::<u32, _, _>("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -86,7 +84,7 @@ async fn legacy_director_database_is_rejected_without_modification() {
         panic!("legacy database unexpectedly opened");
     };
     assert!(matches!(error, StorageError::IncompatibleDatabaseSchema(_)));
-    assert!(error.to_string().contains("use --database with a new path"));
+    assert!(error.to_string().contains("use a new database path"));
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
@@ -123,4 +121,63 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
             ComponentError::IncompatibleWorldState
         ))
     ));
+}
+
+#[tokio::test]
+async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification() {
+    for (name, schema) in [
+        ("old", include_str!("../fixtures/storage_legacy.sql")),
+        ("unrecognized", "CREATE TABLE unrelated (value TEXT);"),
+        (
+            "malformed-current",
+            "PRAGMA user_version = 1; CREATE TABLE unrelated (value TEXT);",
+        ),
+        (
+            "newer",
+            "PRAGMA user_version = 2; CREATE TABLE future_layout (value TEXT);",
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(format!("{name}.sqlite3"));
+        {
+            let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
+            db.execute_batch(schema).unwrap();
+        }
+        let before = std::fs::read(&path).unwrap();
+        let Err(error) = Storage::open(&path).await else {
+            panic!("{name} database unexpectedly opened");
+        };
+        assert!(matches!(error, StorageError::IncompatibleDatabaseSchema(_)));
+        if name == "old" {
+            assert!(error.to_string().contains("nekos-storage-migrate"));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn runtime_rejects_legacy_wal_database_without_checkpointing_it() {
+    use tokio_rusqlite::rusqlite::{Connection, config::DbConfig};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("legacy.sqlite3");
+    let wal_path = directory.path().join("legacy.sqlite3-wal");
+    {
+        let db = Connection::open(&path).unwrap();
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+            .unwrap();
+        db.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+        db.execute_batch(include_str!("../fixtures/storage_legacy.sql"))
+            .unwrap();
+    }
+    let before = std::fs::read(&path).unwrap();
+    let wal_before = std::fs::read(&wal_path).unwrap();
+    assert!(!wal_before.is_empty());
+    let Err(error) = Storage::open(&path).await else {
+        panic!("legacy WAL database unexpectedly opened");
+    };
+    assert!(matches!(error, StorageError::IncompatibleDatabaseSchema(_)));
+    assert!(error.to_string().contains("nekos-storage-migrate"));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(std::fs::read(&wal_path).unwrap(), wal_before);
 }

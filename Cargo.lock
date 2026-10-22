@@ -1225,6 +1225,8 @@ dependencies = [
  "dotenvy",
  "futures",
  "jsonschema",
+ "nekos-storage-migrate",
+ "nekos-storage-schema",
  "rand 0.9.5",
  "reqwest",
  "rustyline",
@@ -1243,6 +1245,24 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "nekos-storage-migrate"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "nekos-storage-schema",
+ "rusqlite",
+ "tempfile",
+]
+
+[[package]]
+name = "nekos-storage-schema"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
 ]
 
 [[package]]

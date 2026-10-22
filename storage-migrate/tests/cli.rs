@@ -1,0 +1,226 @@
+use std::path::Path;
+use std::process::Command;
+
+use nekos_storage_migrate::{DatabaseState, apply, check};
+use nekos_storage_schema::{SQL, VERSION, rusqlite::Connection};
+
+fn backup_paths(directory: &Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            let name = path.to_string_lossy();
+            name.contains(".pre-migration-") && name.ends_with(".sqlite3")
+        })
+        .collect()
+}
+
+#[test]
+fn missing_database_is_never_created() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("missing.sqlite3");
+    assert!(check(&path).is_err());
+    assert!(apply(&path).is_err());
+    let output = Command::new(env!("CARGO_BIN_EXE_nekos-storage-migrate"))
+        .args(["check", "--database"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!path.exists());
+    assert!(backup_paths(directory.path()).is_empty());
+}
+
+#[test]
+fn rejected_databases_and_readonly_check_leave_bytes_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    for (name, sql, expected) in [
+        ("empty", "", DatabaseState::Empty),
+        (
+            "unknown",
+            "CREATE TABLE unrelated(value TEXT)",
+            DatabaseState::Unrecognized,
+        ),
+        (
+            "fragment",
+            "CREATE TABLE turns(id TEXT, session_id TEXT, request_id TEXT, turn_sequence INTEGER, user_input TEXT, end_time TEXT, usage_json TEXT)",
+            DatabaseState::Unrecognized,
+        ),
+        (
+            "newer",
+            "PRAGMA user_version=100",
+            DatabaseState::UnsupportedVersion(100),
+        ),
+        (
+            "director",
+            "CREATE TABLE director_decisions(id TEXT)",
+            DatabaseState::RemovedDirector,
+        ),
+    ] {
+        let path = directory.path().join(name);
+        Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(check(&path).unwrap(), expected);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(apply(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+    assert!(backup_paths(directory.path()).is_empty());
+}
+
+#[test]
+fn current_database_apply_is_a_readonly_noop() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("current.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(SQL).unwrap();
+    db.pragma_update(None, "user_version", VERSION).unwrap();
+    drop(db);
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+    apply(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(backup_paths(directory.path()).is_empty());
+}
+
+#[test]
+fn migration_keeps_consistent_original_backup_and_is_idempotent() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("legacy.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.pragma_update(None, "journal_mode", "WAL").unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_legacy.sql"))
+        .unwrap();
+    db.execute(
+        "INSERT INTO sessions(id,initial_time) VALUES('session','time')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO activity_initial_states VALUES('session','{\"version\":15}')",
+        [],
+    )
+    .unwrap();
+    // Keep a connection open so committed data remains in the WAL during backup.
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    apply(&path).unwrap();
+    drop(db);
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+    let backups = backup_paths(directory.path());
+    assert_eq!(backups.len(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&backups[0]).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let backup = Connection::open(&backups[0]).unwrap();
+    assert_eq!(
+        backup
+            .query_row::<i32, _, _>("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        backup
+            .query_row::<String, _, _>("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap(),
+        "ok"
+    );
+    assert_eq!(
+        backup
+            .query_row::<i64, _, _>("SELECT count(*) FROM initial_documents", [], |row| row
+                .get(0))
+            .unwrap(),
+        0
+    );
+    let current = Connection::open(&path).unwrap();
+    assert_eq!(
+        current
+            .query_row::<i32, _, _>(
+                "SELECT version FROM initial_documents WHERE kind='nekos.world'",
+                [],
+                |row| row.get(0)
+            )
+            .unwrap(),
+        15
+    );
+    drop(current);
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(directory.path()).len(), 1);
+}
+
+#[test]
+fn failed_stage_keeps_backup_and_never_advances_layout_version() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("failure.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_legacy.sql"))
+        .unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_migration BEFORE INSERT ON schema_migrations
+        WHEN NEW.name='component-documents-v1' BEGIN SELECT RAISE(ABORT,'injected failure'); END;",
+    )
+    .unwrap();
+    drop(db);
+    let error = apply(&path).unwrap_err();
+    let backups = backup_paths(directory.path());
+    assert_eq!(backups.len(), 1);
+    assert!(error.to_string().contains(backups[0].to_str().unwrap()));
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row::<i32, _, _>("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row::<i64, _, _>(
+            "SELECT count(*) FROM schema_migrations WHERE name='component-documents-v1'",
+            [],
+            |row| row.get(0)
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn version_marker_without_current_schema_is_rejected_without_repair() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("malformed.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.pragma_update(None, "user_version", VERSION).unwrap();
+    drop(db);
+    let before = std::fs::read(&path).unwrap();
+    assert!(check(&path).is_err());
+    assert!(apply(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(backup_paths(directory.path()).is_empty());
+}
+
+#[test]
+fn rejected_wal_database_does_not_checkpoint_on_close() {
+    use nekos_storage_schema::rusqlite::config::DbConfig;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("unsupported.sqlite3");
+    let wal = directory.path().join("unsupported.sqlite3-wal");
+    let db = Connection::open(&path).unwrap();
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .unwrap();
+    db.pragma_update(None, "journal_mode", "WAL").unwrap();
+    db.execute_batch("CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES('committed WAL'); PRAGMA user_version=100;").unwrap();
+    drop(db);
+    let main_before = std::fs::read(&path).unwrap();
+    let wal_before = std::fs::read(&wal).unwrap();
+    assert!(!wal_before.is_empty());
+    assert_eq!(
+        check(&path).unwrap(),
+        DatabaseState::UnsupportedVersion(100)
+    );
+    assert!(apply(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), main_before);
+    assert_eq!(std::fs::read(&wal).unwrap(), wal_before);
+    assert!(backup_paths(directory.path()).is_empty());
+}

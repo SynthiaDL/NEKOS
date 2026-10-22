@@ -1,0 +1,20 @@
+[package]
+name = "nekos-storage-migrate"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "Offline SQLite layout migrations for NEKOS"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.5", features = ["derive"] }
+nekos-storage-schema = { path = "../storage-schema" }
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 //! Persistence facade sharing one SQLite connection across all operations.
 
-use migrations::table_exists;
+use nekos_storage_schema::{DatabaseState, SQL, VERSION};
 use std::path::Path;
 use tokio_rusqlite::Connection;
 
@@ -11,7 +11,6 @@ mod commit;
 mod derived;
 mod documents;
 mod history;
-mod migrations;
 mod sessions;
 
 #[derive(Clone)]
@@ -21,19 +20,74 @@ pub struct Storage {
 
 impl Storage {
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let connection = Connection::open(path).await?;
-        let legacy_director = connection
-            .call(|db| table_exists(db, "director_decisions"))
+        let path = path.as_ref();
+        if path.exists() {
+            // A writable SQLite open/close can recover journals or checkpoint WAL.
+            // Refuse incompatible files through a read-only connection first.
+            let probe = Connection::open_with_flags(
+                path,
+                tokio_rusqlite::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
             .await?;
-        if legacy_director {
-            return Err(Error::IncompatibleDatabaseSchema(
-                "this database uses the removed Director schema; use --database with a new path (the old file was not modified)".into(),
-            ));
+            let compatibility = probe
+                .call_raw(|db| compatible_state(db).map(|_| ()))
+                .await?;
+            probe.close().await?;
+            compatibility?;
         }
-        let storage = Self { connection };
-        storage.migrate().await?;
-        Ok(storage)
+        let connection = Connection::open(path).await?;
+        connection.call_raw(initialize).await??;
+        Ok(Self { connection })
     }
+}
+
+fn initialize(db: &mut tokio_rusqlite::rusqlite::Connection) -> Result<()> {
+    let state = compatible_state(db)?;
+    db.execute_batch(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
+    )?;
+    if state == DatabaseState::Empty {
+        let tx =
+            db.transaction_with_behavior(tokio_rusqlite::rusqlite::TransactionBehavior::Immediate)?;
+        // Another opener may have initialized this file while we acquired the lock.
+        match nekos_storage_schema::inspect(&tx)? {
+            DatabaseState::Empty => {
+                tx.execute_batch(SQL)?;
+                nekos_storage_schema::validate(&tx)?;
+                tx.pragma_update(None, "user_version", VERSION)?;
+            }
+            DatabaseState::Current => nekos_storage_schema::validate(&tx)?,
+            state => require_compatible(state)?,
+        }
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+fn compatible_state(db: &tokio_rusqlite::rusqlite::Connection) -> Result<DatabaseState> {
+    let state = nekos_storage_schema::inspect(db)?;
+    require_compatible(state)?;
+    if state == DatabaseState::Current {
+        nekos_storage_schema::validate(db).map_err(|error| {
+            Error::IncompatibleDatabaseSchema(format!(
+                "database declares layout version {VERSION} but its current schema is invalid: {error}"
+            ))
+        })?;
+    }
+    Ok(state)
+}
+
+fn require_compatible(state: DatabaseState) -> Result<()> {
+    let reason = match state {
+        DatabaseState::Empty | DatabaseState::Current => return Ok(()),
+        DatabaseState::Legacy => "this database needs an explicit layout migration; stop the runtime and run nekos-storage-migrate check --database PATH, then nekos-storage-migrate apply --database PATH".to_owned(),
+        DatabaseState::UnsupportedVersion(version) => format!(
+            "database layout version {version} is unsupported; this runtime supports {VERSION}; use the matching runtime/tool version"
+        ),
+        DatabaseState::Unrecognized => "unrecognized database layout; use a new database path or inspect the file with the matching migration tool".to_owned(),
+        DatabaseState::RemovedDirector => "this database uses the removed Director schema; use a new database path (the old file was not modified)".to_owned(),
+    };
+    Err(Error::IncompatibleDatabaseSchema(reason))
 }
 
 #[cfg(test)]

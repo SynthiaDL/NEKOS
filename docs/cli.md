@@ -8,6 +8,18 @@ cargo run -- --config runtime.toml
 
 模型调用及基础设施设置在 [runtime.toml](../runtime.toml)，prompt 与领域策略在 [planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)。各功能独立配置，没有旧角色组、默认补齐或 Persona 继承。程序不自动读取 `.env`。字段语义、禁用条件及来源见 [配置设计](configuration.md)。
 
+## 数据库升级
+
+启动只初始化空库或打开当前 SQLite 布局；已有旧库会明确报错并提示迁移工具。停止所有访问目标数据库的 runtime，使用显式文件路径检查和升级后再启动：
+
+```sh
+cargo run -p nekos-storage-migrate -- check --database /path/to/nekos.db
+cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db
+cargo run -- --config runtime.toml
+```
+
+工具独立于 `--config` / `NEKOS_CONFIG`，不加载模型及 runtime 设置。`check` 不创建或修改数据库；`apply` 在修改受支持旧库前保存完整备份，已是当前布局则跳过。备份、失败恢复及支持范围见 [迁移工具说明](../storage-migrate/README.md)，布局版本与世界版本的区别见 [持久化](persistence.md#版本与迁移)。
+
 ## 交互代码边界
 
 REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：

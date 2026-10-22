@@ -10,13 +10,8 @@ use tokio_rusqlite::rusqlite::{Connection, params};
 async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_boundaries() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("legacy.db");
-    let storage = Storage::open(&path).await.unwrap();
-    let session = Repository::new(&storage)
-        .create_session("2026-10-01T12:00:00Z", "canon", "player")
-        .await
-        .unwrap();
-    drop(storage);
-    let db = Connection::open(&path).unwrap();
+    let db = legacy_database(&path);
+    let session_id = "session";
     let initial = serde_json::to_string(&WorldState::default()).unwrap();
     let later = WorldState {
         through_time: Some("2026-10-01T12:01:00Z".into()),
@@ -25,9 +20,10 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
     let snapshot = serde_json::to_string(&later).unwrap();
     let native = json!({"role":"model","parts":[{"text":"native","thoughtSignature":"preserved"}]})
         .to_string();
-    seed_legacy(&db, &session.id, &initial, &snapshot, &native);
+    seed_legacy(&db, session_id, &initial, &snapshot, &native);
+    nekos_storage_migrate::apply(&path).unwrap();
     let storage = Storage::open(&path).await.unwrap();
-    let current = storage.get_session(&session.id).await.unwrap();
+    let current = storage.get_session(session_id).await.unwrap();
     assert_eq!(
         Repository::new(&storage)
             .world_state(&current)
@@ -37,7 +33,7 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
     );
     assert_eq!(
         Repository::new(&storage)
-            .load_context(&session.id)
+            .load_context(session_id)
             .await
             .unwrap()
             .transcript[0]
@@ -71,7 +67,7 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
         Document::encode("nekos.world", 16, &later).unwrap()
     );
     let fork = Repository::new(&storage)
-        .fork_before_validating_world(&session.id, "old")
+        .fork_before_validating_world(session_id, "old")
         .await
         .unwrap();
     assert_eq!(
@@ -79,6 +75,7 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
         WorldState::default()
     );
     drop(storage);
+    nekos_storage_migrate::apply(&path).unwrap();
     let reopened = Storage::open(&path).await.unwrap();
     assert_eq!(
         Repository::new(&reopened)
@@ -110,8 +107,6 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
 }
 
 fn seed_legacy(db: &Connection, session: &str, initial: &str, snapshot: &str, native: &str) {
-    // Simulate the schema used before component-documents-v1.
-    db.execute_batch("DELETE FROM initial_documents; DELETE FROM schema_migrations WHERE name='component-documents-v1';").unwrap();
     db.execute(
         "INSERT INTO activity_initial_states VALUES (?1,?2)",
         params![session, initial],
@@ -146,18 +141,13 @@ fn seed_legacy(db: &Connection, session: &str, initial: &str, snapshot: &str, na
 async fn failed_document_import_rolls_back_payloads_and_marker_then_can_be_retried() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("failed-import.db");
-    let storage = Storage::open(&path).await.unwrap();
-    let session = Repository::new(&storage)
-        .create_session("2026-10-01T12:00:00Z", "", "player")
-        .await
-        .unwrap();
-    drop(storage);
-    let db = Connection::open(&path).unwrap();
+    let db = legacy_database(&path);
+    let session_id = "session";
     let world = serde_json::to_string(&WorldState::default()).unwrap();
     let receipt = json!({"role":"model","parts":[{"text":"native"}]}).to_string();
-    seed_legacy(&db, &session.id, &world, &world, &receipt);
+    seed_legacy(&db, session_id, &world, &world, &receipt);
     db.execute_batch("CREATE TRIGGER reject_world_import BEFORE INSERT ON commit_documents WHEN NEW.kind='nekos.world' BEGIN SELECT RAISE(ABORT,'injected import failure'); END;").unwrap();
-    assert!(Storage::open(&path).await.is_err());
+    assert!(nekos_storage_migrate::apply(&path).is_err());
     assert_eq!(
         db.query_row::<i64, _, _>("SELECT count(*) FROM commit_documents", [], |r| r.get(0))
             .unwrap(),
@@ -179,10 +169,11 @@ async fn failed_document_import_rolls_back_payloads_and_marker_then_can_be_retri
     );
     db.execute_batch("DROP TRIGGER reject_world_import")
         .unwrap();
+    nekos_storage_migrate::apply(&path).unwrap();
     let recovered = Storage::open(&path).await.unwrap();
     assert_eq!(
         Repository::new(&recovered)
-            .load_context(&session.id)
+            .load_context(session_id)
             .await
             .unwrap()
             .transcript[0]
@@ -194,4 +185,15 @@ async fn failed_document_import_rolls_back_payloads_and_marker_then_can_be_retri
             .unwrap(),
         3
     );
+}
+
+fn legacy_database(path: &std::path::Path) -> Connection {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(include_str!("fixtures/storage_legacy.sql"))
+        .unwrap();
+    db.execute_batch("INSERT INTO schema_migrations(name) VALUES ('narrative-newlines-and-history-v1'), ('inference-separation-v1'), ('canonical-scene-layout-v1');
+        INSERT INTO sessions(id, player_character, initial_time) VALUES ('session', 'player', '2026-10-01T12:00:00Z');
+        INSERT INTO session_last_turns(session_id) VALUES ('session');
+        INSERT INTO character_canon(session_id, natural_language_text) VALUES ('session', 'canon');").unwrap();
+    db
 }

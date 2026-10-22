@@ -16,6 +16,10 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 [repository/](../src/repository/) 将领域对象编码为存储文档，提供世界状态、正文、标签和场景操作。它依赖中立存储，不含 SQL 或 provider 协议；`Storage` 不附带业务便捷方法。`contracts/` 保存共享的持久化、usage 和中立后端会话/缓存记录；Storage 不依赖 inference。
 
+数据库布局与历史升级独立于业务 runtime。轻量包 [storage-schema/](../storage-schema/) 持有当前 SQL 和 SQLite 布局版本，runtime 仅初始化空库及检查已有库；[storage-migrate/](../storage-migrate/README.md) 持有历史布局识别、升级和备份操作，通过显式命令运行，不依赖 runtime 或模型配置。世界 v16 旧形状规范化仍由组件加载边界拥有，数据库升级不会增加已移除世界版本的支持。
+
+这一拆分让历史业务数据转换退出中立 storage 的启动路径。当前布局由共同包维护，避免工具复制 SQL 后与 runtime 漂移，也避免工具反向依赖整个 runtime。只增加 CLI 包装但继续由 `Storage::open` 迁移，无法形成显式升级边界；将维护工具放入现有实验 `nekos-tools` 则会改变其不打开 gameplay 数据库的约定，因此单独建包。提交原子性、分支 parent 链及 tombstone 语义保持不变；迁移的操作限制与验证见 [持久化](persistence.md#版本与迁移)。
+
 实验入口及其文件路径、artifact DTO、变体开关和输出报告位于 [`tools/`](../tools/README.md)。工具依赖生产能力；主项目不保存仅供工具使用的来源或实验状态。可复用的业务请求、schema、领域校验和中立传输继续由所属生产模块维护，工具通过这些入口调用。隔离 Designer 的请求封装在工具侧；生产创作管线自行选择历史和业务输入，两者共用候选接受规则。
 
 运行时装配指把用户配置转换成客户端和角色分配，再构造 `Orchestrator`。它是 CLI 的启动工作；每项功能的配置在 `runtime.toml` 明确声明，workflow 使用按功能建立的客户端绑定。

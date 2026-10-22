@@ -1,185 +1,184 @@
-//! Existing schema/data migrations, with their original order and transaction boundaries.
-use super::Storage;
-use crate::storage::Result;
-
+//! Offline migrations for supported historical NEKOS SQLite databases.
+use nekos_storage_schema::rusqlite;
 use std::collections::BTreeMap;
-use tokio_rusqlite::rusqlite;
 
-impl Storage {
-    #[allow(clippy::too_many_lines)]
-    pub(super) async fn migrate(&self) -> Result<()> {
-        self.connection
-            .call(|db| {
-                let legacy_history = table_exists(db, "narrative_outputs")?;
-                db.execute_batch(
-                    "PRAGMA journal_mode = WAL;
-                     PRAGMA synchronous = FULL;
-                     PRAGMA foreign_keys = ON;
-                     CREATE TABLE IF NOT EXISTS activity_initial_states (
-                         session_id TEXT PRIMARY KEY REFERENCES sessions(id), state_json TEXT NOT NULL
-                     );
-                     CREATE TABLE IF NOT EXISTS world_snapshots (
-                         turn_id TEXT PRIMARY KEY REFERENCES turns(id), state_json TEXT NOT NULL
-                     );
-                     CREATE TABLE IF NOT EXISTS activity_planner_steps (
-                         run_key TEXT NOT NULL, step_index INTEGER NOT NULL,
-                         request_json TEXT NOT NULL, output_json TEXT NOT NULL,
-                         PRIMARY KEY(run_key, step_index)
-                     );
-                     CREATE TABLE IF NOT EXISTS scenes (
-                         id TEXT PRIMARY KEY,
-                         title TEXT NOT NULL CHECK (length(trim(title)) > 0),
-                         character_canon TEXT NOT NULL,
-                         in_world_time TEXT NOT NULL,
-                         context TEXT NOT NULL,
-                         created_at INTEGER NOT NULL DEFAULT (unixepoch())
-                     );
-                     CREATE TABLE IF NOT EXISTS sessions (
-                         id TEXT PRIMARY KEY,
-                         player_character TEXT NOT NULL DEFAULT '',
-                         initial_time TEXT NOT NULL,
-                         scene_id TEXT REFERENCES scenes(id),
-                         parent_session_id TEXT REFERENCES sessions(id),
-                         parent_session_last_turn_id TEXT REFERENCES turns(id),
-                         created_at INTEGER NOT NULL DEFAULT (unixepoch())
-                     );
-                     CREATE TABLE IF NOT EXISTS corrector_threads (
-                         id INTEGER PRIMARY KEY AUTOINCREMENT,
-                         session_id TEXT NOT NULL REFERENCES sessions(id),
-                         lane TEXT NOT NULL,
-                         thread_id TEXT NOT NULL,
-                         fingerprint TEXT NOT NULL,
-                         full_context INTEGER NOT NULL,
-                         last_synced_turn_id TEXT REFERENCES turns(id),
-                         state TEXT NOT NULL DEFAULT 'clean',
-                         pending_attempt_id TEXT,
-                         pending_turn_id TEXT REFERENCES turns(id),
-                         cold_seed_tokens INTEGER NOT NULL DEFAULT 0,
-                         last_input_tokens INTEGER NOT NULL DEFAULT 0,
-                         last_cached_input_tokens INTEGER NOT NULL DEFAULT 0,
-                         last_cache_write_input_tokens INTEGER NOT NULL DEFAULT 0,
-                         ewma_new_tokens INTEGER NOT NULL DEFAULT 0,
-                         active INTEGER NOT NULL DEFAULT 1,
-                         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                         updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-                     );
-                     CREATE UNIQUE INDEX IF NOT EXISTS idx_corrector_threads_active
-                       ON corrector_threads(session_id, lane) WHERE active = 1;
-                     CREATE TABLE IF NOT EXISTS turns (
-                         id TEXT PRIMARY KEY,
-                         session_id TEXT NOT NULL REFERENCES sessions(id),
-                         parent_turn_id TEXT REFERENCES turns(id),
-                         request_id TEXT NOT NULL,
-                         turn_sequence INTEGER NOT NULL CHECK (turn_sequence > 0),
-                         user_input TEXT NOT NULL,
-                         end_time TEXT NOT NULL,
-                         usage_json TEXT NOT NULL,
-                         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                         UNIQUE(session_id, request_id),
-                         UNIQUE(session_id, turn_sequence)
-                     );
-                     CREATE TABLE IF NOT EXISTS session_last_turns (
-                         session_id TEXT PRIMARY KEY REFERENCES sessions(id),
-                         last_turn_id TEXT REFERENCES turns(id)
-                     );
-                     CREATE TABLE IF NOT EXISTS narrative_outputs (
-                         turn_id TEXT PRIMARY KEY REFERENCES turns(id),
-                         natural_language_text TEXT NOT NULL CHECK (length(trim(natural_language_text)) > 0),
-                         options_json TEXT NOT NULL
-                     );
-                     CREATE TABLE IF NOT EXISTS character_canon (
-                         session_id TEXT PRIMARY KEY REFERENCES sessions(id),
-                         natural_language_text TEXT NOT NULL,
-                         updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-                     );
-                     CREATE TABLE IF NOT EXISTS generation_attempts (
-                         id TEXT PRIMARY KEY,
-                         session_id TEXT NOT NULL REFERENCES sessions(id),
-                         request_id TEXT NOT NULL,
-                         parent_turn_id TEXT REFERENCES turns(id),
-                         status TEXT NOT NULL,
-                         error TEXT,
-                         linked_turn_id TEXT REFERENCES turns(id),
-                         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                         finished_at INTEGER
-                     );
-                     CREATE TABLE IF NOT EXISTS generation_stages (
-                         attempt_id TEXT NOT NULL REFERENCES generation_attempts(id),
-                         stage_index INTEGER NOT NULL,
-                         stage TEXT NOT NULL,
-                         provider TEXT NOT NULL,
-                         model TEXT NOT NULL,
-                         output TEXT NOT NULL,
-                         usage_json TEXT NOT NULL,
-                         duration_ms INTEGER NOT NULL DEFAULT 0,
-                         request_attempts INTEGER NOT NULL DEFAULT 0,
-                         retry_wait_ms INTEGER NOT NULL DEFAULT 0,
-                         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                         PRIMARY KEY(attempt_id, stage_index)
-                     );
-                     CREATE TABLE IF NOT EXISTS writer_caches (
-                         id INTEGER PRIMARY KEY AUTOINCREMENT,
-                         session_id TEXT NOT NULL REFERENCES sessions(id),
-                         model TEXT NOT NULL,
-                         fingerprint TEXT NOT NULL,
-                         anchor_turn_id TEXT REFERENCES turns(id),
-                         cache_name TEXT NOT NULL UNIQUE,
-                         expires_at TEXT NOT NULL,
-                         cached_tokens INTEGER NOT NULL,
-                         created_at INTEGER NOT NULL DEFAULT (unixepoch())
-                     );
-                     CREATE TABLE IF NOT EXISTS writer_responses (
-                         turn_id TEXT PRIMARY KEY REFERENCES turns(id),
-                         model TEXT NOT NULL,
-                         content_json TEXT NOT NULL
-                     );
-                     CREATE INDEX IF NOT EXISTS idx_turns_parent ON turns(parent_turn_id);
-                     CREATE TABLE IF NOT EXISTS balance_labels (
-                         turn_id TEXT NOT NULL REFERENCES turns(id),
-                         version TEXT NOT NULL,
-                         labels_json TEXT NOT NULL,
-                         PRIMARY KEY(turn_id, version)
-                     );",
-                )?;
-                migrate_legacy_columns(db)?;
-                migrate_request_id_scope(db)?;
-                migrate_generation_stage_metrics(db)?;
-                for column in ["usage_calls", "seed_input_chars", "ewma_growth_tokens"] {
-                    if !table_has_column(db, "corrector_threads", column)? {
-                        db.execute(&format!("ALTER TABLE corrector_threads ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"), [])?;
-                    }
-                }
-                if !table_has_column(db, "corrector_threads", "backend")? {
-                    db.execute("ALTER TABLE corrector_threads ADD COLUMN backend TEXT NOT NULL DEFAULT 'codex-app-server'", [])?;
-                }
-                db.execute_batch("DROP INDEX IF EXISTS idx_corrector_threads_active;
-                    CREATE UNIQUE INDEX idx_corrector_threads_active ON corrector_threads(session_id, lane, backend) WHERE active = 1;")?;
-                migrate_legacy_scene_context(db)?;
-                migrate_legacy_session_times(db)?;
-                migrate_narrative_history(db, legacy_history)?;
-                db.execute_batch("CREATE TABLE IF NOT EXISTS backend_conversations (
-                    scope_key TEXT PRIMARY KEY,backend TEXT NOT NULL,model TEXT NOT NULL,session_id TEXT NOT NULL,lane TEXT NOT NULL,state TEXT NOT NULL,attempt_id TEXT,record_json TEXT NOT NULL,updated_at INTEGER NOT NULL DEFAULT(unixepoch()));
-                    CREATE INDEX IF NOT EXISTS backend_conversations_attempt ON backend_conversations(attempt_id);
-                    CREATE TABLE IF NOT EXISTS backend_prefix_caches(scope_key TEXT PRIMARY KEY,record_json TEXT NOT NULL);")?;
-                let migrated:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name='inference-separation-v1')",[],|r|r.get(0))?;
-                if !migrated {
-                    let tx=db.transaction()?;
-                    tx.execute_batch("UPDATE corrector_threads SET active=0,state='stale'; INSERT INTO schema_migrations(name) VALUES('inference-separation-v1');")?;
-                    tx.commit()?;
-                }
-
-                db.execute_batch(
-                    "DROP TABLE IF EXISTS simulator_timeline_entries;
-                     DROP TABLE IF EXISTS scene_timeline_entries;
-                     DROP TABLE IF EXISTS compacted_states;",
-                )?;
-                migrate_scene_layout(db)?;
-                migrate_documents(db)?;
-                Ok(())
-            })
-            .await?;
-        Ok(())
+#[allow(clippy::too_many_lines)]
+pub(crate) fn migrate(db: &mut rusqlite::Connection) -> rusqlite::Result<()> {
+    let legacy_history = table_exists(db, "narrative_outputs")?;
+    db.execute_batch(
+        "PRAGMA journal_mode = WAL;
+     PRAGMA synchronous = FULL;
+     PRAGMA foreign_keys = ON;
+     CREATE TABLE IF NOT EXISTS activity_initial_states (
+         session_id TEXT PRIMARY KEY REFERENCES sessions(id), state_json TEXT NOT NULL
+     );
+     CREATE TABLE IF NOT EXISTS world_snapshots (
+         turn_id TEXT PRIMARY KEY REFERENCES turns(id), state_json TEXT NOT NULL
+     );
+     CREATE TABLE IF NOT EXISTS activity_planner_steps (
+         run_key TEXT NOT NULL, step_index INTEGER NOT NULL,
+         request_json TEXT NOT NULL, output_json TEXT NOT NULL,
+         PRIMARY KEY(run_key, step_index)
+     );
+     CREATE TABLE IF NOT EXISTS scenes (
+         id TEXT PRIMARY KEY,
+         title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+         character_canon TEXT NOT NULL,
+         in_world_time TEXT NOT NULL,
+         context TEXT NOT NULL,
+         created_at INTEGER NOT NULL DEFAULT (unixepoch())
+     );
+     CREATE TABLE IF NOT EXISTS sessions (
+         id TEXT PRIMARY KEY,
+         player_character TEXT NOT NULL DEFAULT '',
+         initial_time TEXT NOT NULL,
+         scene_id TEXT REFERENCES scenes(id),
+         parent_session_id TEXT REFERENCES sessions(id),
+         parent_session_last_turn_id TEXT REFERENCES turns(id),
+         created_at INTEGER NOT NULL DEFAULT (unixepoch())
+     );
+     CREATE TABLE IF NOT EXISTS corrector_threads (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         session_id TEXT NOT NULL REFERENCES sessions(id),
+         lane TEXT NOT NULL,
+         thread_id TEXT NOT NULL,
+         fingerprint TEXT NOT NULL,
+         full_context INTEGER NOT NULL,
+         last_synced_turn_id TEXT REFERENCES turns(id),
+         state TEXT NOT NULL DEFAULT 'clean',
+         pending_attempt_id TEXT,
+         pending_turn_id TEXT REFERENCES turns(id),
+         cold_seed_tokens INTEGER NOT NULL DEFAULT 0,
+         last_input_tokens INTEGER NOT NULL DEFAULT 0,
+         last_cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+         last_cache_write_input_tokens INTEGER NOT NULL DEFAULT 0,
+         ewma_new_tokens INTEGER NOT NULL DEFAULT 0,
+         active INTEGER NOT NULL DEFAULT 1,
+         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+         updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+     );
+     CREATE UNIQUE INDEX IF NOT EXISTS idx_corrector_threads_active
+       ON corrector_threads(session_id, lane) WHERE active = 1;
+     CREATE TABLE IF NOT EXISTS turns (
+         id TEXT PRIMARY KEY,
+         session_id TEXT NOT NULL REFERENCES sessions(id),
+         parent_turn_id TEXT REFERENCES turns(id),
+         request_id TEXT NOT NULL,
+         turn_sequence INTEGER NOT NULL CHECK (turn_sequence > 0),
+         user_input TEXT NOT NULL,
+         end_time TEXT NOT NULL,
+         usage_json TEXT NOT NULL,
+         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+         UNIQUE(session_id, request_id),
+         UNIQUE(session_id, turn_sequence)
+     );
+     CREATE TABLE IF NOT EXISTS session_last_turns (
+         session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+         last_turn_id TEXT REFERENCES turns(id)
+     );
+     CREATE TABLE IF NOT EXISTS narrative_outputs (
+         turn_id TEXT PRIMARY KEY REFERENCES turns(id),
+         natural_language_text TEXT NOT NULL CHECK (length(trim(natural_language_text)) > 0),
+         options_json TEXT NOT NULL
+     );
+     CREATE TABLE IF NOT EXISTS character_canon (
+         session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+         natural_language_text TEXT NOT NULL,
+         updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+     );
+     CREATE TABLE IF NOT EXISTS generation_attempts (
+         id TEXT PRIMARY KEY,
+         session_id TEXT NOT NULL REFERENCES sessions(id),
+         request_id TEXT NOT NULL,
+         parent_turn_id TEXT REFERENCES turns(id),
+         status TEXT NOT NULL,
+         error TEXT,
+         linked_turn_id TEXT REFERENCES turns(id),
+         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+         finished_at INTEGER
+     );
+     CREATE TABLE IF NOT EXISTS generation_stages (
+         attempt_id TEXT NOT NULL REFERENCES generation_attempts(id),
+         stage_index INTEGER NOT NULL,
+         stage TEXT NOT NULL,
+         provider TEXT NOT NULL,
+         model TEXT NOT NULL,
+         output TEXT NOT NULL,
+         usage_json TEXT NOT NULL,
+         duration_ms INTEGER NOT NULL DEFAULT 0,
+         request_attempts INTEGER NOT NULL DEFAULT 0,
+         retry_wait_ms INTEGER NOT NULL DEFAULT 0,
+         created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+         PRIMARY KEY(attempt_id, stage_index)
+     );
+     CREATE TABLE IF NOT EXISTS writer_caches (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         session_id TEXT NOT NULL REFERENCES sessions(id),
+         model TEXT NOT NULL,
+         fingerprint TEXT NOT NULL,
+         anchor_turn_id TEXT REFERENCES turns(id),
+         cache_name TEXT NOT NULL UNIQUE,
+         expires_at TEXT NOT NULL,
+         cached_tokens INTEGER NOT NULL,
+         created_at INTEGER NOT NULL DEFAULT (unixepoch())
+     );
+     CREATE TABLE IF NOT EXISTS writer_responses (
+         turn_id TEXT PRIMARY KEY REFERENCES turns(id),
+         model TEXT NOT NULL,
+         content_json TEXT NOT NULL
+     );
+     CREATE INDEX IF NOT EXISTS idx_turns_parent ON turns(parent_turn_id);
+     CREATE TABLE IF NOT EXISTS balance_labels (
+         turn_id TEXT NOT NULL REFERENCES turns(id),
+         version TEXT NOT NULL,
+         labels_json TEXT NOT NULL,
+         PRIMARY KEY(turn_id, version)
+     );",
+    )?;
+    migrate_legacy_columns(db)?;
+    migrate_request_id_scope(db)?;
+    migrate_generation_stage_metrics(db)?;
+    for column in ["usage_calls", "seed_input_chars", "ewma_growth_tokens"] {
+        if !table_has_column(db, "corrector_threads", column)? {
+            db.execute(
+                &format!(
+                    "ALTER TABLE corrector_threads ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                ),
+                [],
+            )?;
+        }
     }
+    if !table_has_column(db, "corrector_threads", "backend")? {
+        db.execute("ALTER TABLE corrector_threads ADD COLUMN backend TEXT NOT NULL DEFAULT 'codex-app-server'", [])?;
+    }
+    db.execute_batch("DROP INDEX IF EXISTS idx_corrector_threads_active;
+    CREATE UNIQUE INDEX idx_corrector_threads_active ON corrector_threads(session_id, lane, backend) WHERE active = 1;")?;
+    migrate_legacy_scene_context(db)?;
+    migrate_legacy_session_times(db)?;
+    migrate_narrative_history(db, legacy_history)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS backend_conversations (
+    scope_key TEXT PRIMARY KEY,backend TEXT NOT NULL,model TEXT NOT NULL,session_id TEXT NOT NULL,lane TEXT NOT NULL,state TEXT NOT NULL,attempt_id TEXT,record_json TEXT NOT NULL,updated_at INTEGER NOT NULL DEFAULT(unixepoch()));
+    CREATE INDEX IF NOT EXISTS backend_conversations_attempt ON backend_conversations(attempt_id);
+    CREATE TABLE IF NOT EXISTS backend_prefix_caches(scope_key TEXT PRIMARY KEY,record_json TEXT NOT NULL);")?;
+    let migrated: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name='inference-separation-v1')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !migrated {
+        let tx = db.transaction()?;
+        tx.execute_batch("UPDATE corrector_threads SET active=0,state='stale'; INSERT INTO schema_migrations(name) VALUES('inference-separation-v1');")?;
+        tx.commit()?;
+    }
+
+    db.execute_batch(
+        "DROP TABLE IF EXISTS simulator_timeline_entries;
+     DROP TABLE IF EXISTS scene_timeline_entries;
+     DROP TABLE IF EXISTS compacted_states;",
+    )?;
+    migrate_scene_layout(db)?;
+    migrate_documents(db)?;
+    Ok(())
 }
 
 fn migrate_legacy_columns(db: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -222,7 +221,7 @@ fn migrate_legacy_columns(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn migrate_request_id_scope(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+fn migrate_request_id_scope(db: &mut rusqlite::Connection) -> rusqlite::Result<()> {
     let create_sql: String = db.query_row(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'turns'",
         [],
@@ -237,10 +236,12 @@ fn migrate_request_id_scope(db: &rusqlite::Connection) -> rusqlite::Result<()> {
         return Ok(());
     }
 
-    db.execute_batch(
-        "PRAGMA foreign_keys = OFF;
-         BEGIN IMMEDIATE;
-         CREATE TABLE turns_new (
+    let foreign_keys: bool = db.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
+    db.pragma_update(None, "foreign_keys", false)?;
+    let result = (|| {
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "CREATE TABLE turns_new (
              id TEXT PRIMARY KEY,
              session_id TEXT NOT NULL REFERENCES sessions(id),
              parent_turn_id TEXT REFERENCES turns_new(id),
@@ -262,10 +263,15 @@ fn migrate_request_id_scope(db: &rusqlite::Connection) -> rusqlite::Result<()> {
          DROP TABLE turns;
          ALTER TABLE turns_new RENAME TO turns;
          CREATE INDEX idx_turns_parent ON turns(parent_turn_id);
-         COMMIT;
-         PRAGMA foreign_keys = ON;",
-    )?;
-    Ok(())
+",
+        )?;
+        if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        tx.commit()
+    })();
+    let restored = db.pragma_update(None, "foreign_keys", foreign_keys);
+    result.and(restored)
 }
 
 fn migrate_generation_stage_metrics(db: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -513,6 +519,44 @@ fn migrate_scene_layout(db: &mut rusqlite::Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_scope_failure_rolls_back_and_restores_foreign_keys() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "PRAGMA foreign_keys=OFF;
+            CREATE TABLE sessions(id TEXT PRIMARY KEY);
+            CREATE TABLE turns(id TEXT PRIMARY KEY,session_id TEXT REFERENCES sessions(id),
+                parent_turn_id TEXT REFERENCES turns(id),request_id TEXT NOT NULL UNIQUE,
+                turn_sequence INTEGER NOT NULL,user_input TEXT NOT NULL,end_time TEXT NOT NULL,
+                usage_json TEXT NOT NULL,created_at INTEGER NOT NULL);
+            INSERT INTO turns VALUES('turn','missing',NULL,'request',1,'input','time','{}',0);
+            PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+        assert!(migrate_request_id_scope(&mut db).is_err());
+        assert!(db.is_autocommit());
+        assert!(!table_exists(&db, "turns_new").unwrap());
+        assert_eq!(
+            db.query_row::<i64, _, _>("SELECT count(*) FROM turns", [], |r| r.get(0))
+                .unwrap(),
+            1
+        );
+        assert!(
+            db.query_row::<bool, _, _>("PRAGMA foreign_keys", [], |r| r.get(0))
+                .unwrap()
+        );
+        db.execute("INSERT INTO sessions VALUES('missing')", [])
+            .unwrap();
+        migrate_request_id_scope(&mut db).unwrap();
+        assert!(db.is_autocommit());
+        assert!(
+            !db.prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
+    }
 
     fn old_scene_database() -> rusqlite::Connection {
         let db = rusqlite::Connection::open_in_memory().unwrap();
