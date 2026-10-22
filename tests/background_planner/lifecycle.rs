@@ -81,7 +81,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
                 evidence: vec![],
                 reason: String::new(),
             },
-            topology_allocation: false,
+
             opening: None,
         });
         state.creative.events.push(ActualEvent {
@@ -141,16 +141,16 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
                 .collect(),
             block_new_reason: Some("本轮不新增活动".into()),
             pending_requests: vec![],
-            topology_turns: vec![
-                nekos::components::planning::drama::topology::Turn {
+            activity_turns: vec![
+                nekos::components::planning::drama::activity::Turn {
                     turn: 1,
                     scenes: vec![],
-                    structures: vec![],
+                    activities: vec![],
                 },
-                nekos::components::planning::drama::topology::Turn {
+                nekos::components::planning::drama::activity::Turn {
                     turn: 2,
                     scenes: vec![],
-                    structures: vec![],
+                    activities: vec![],
                 },
             ],
             required_actors: vec![],
@@ -209,10 +209,10 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     }];
     let assessment = resume.drama.as_mut().unwrap();
     assessment.reviews.clear();
-    assessment.topology_turns = vec![nekos::components::planning::drama::topology::Turn {
+    assessment.activity_turns = vec![nekos::components::planning::drama::activity::Turn {
         turn: 3,
         scenes: vec![],
-        structures: vec![],
+        activities: vec![],
     }];
     assessment.metrics = Some(nekos::components::planning::drama::Metrics {
         actors: assessment

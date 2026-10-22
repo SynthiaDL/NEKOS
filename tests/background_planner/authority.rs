@@ -33,7 +33,7 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
             "evidence":if a=="巧克力" {serde_json::json!([{"turn":1},{"turn":2}])} else {serde_json::json!([])}})).collect::<Vec<_>>()},
             "reviews":[],"eligibility":characters.iter().map(|a|serde_json::json!({"actor":a,"available":true,
                 "exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-            "block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"required_actors":[],"topology_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"structures":[],"scenes":[]})).collect::<Vec<_>>()},
+            "block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"required_actors":[],"activity_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"activities":[],"scenes":[]})).collect::<Vec<_>>()},
         "appearances":(1..=3).map(|turn|serde_json::json!({"turn":turn,"facets":[]})).collect::<Vec<_>>()
     })).unwrap();
     let original = planner.state().clone();

@@ -16,11 +16,24 @@ pub async fn planning_state(storage: &Storage, session: &Session) -> Result<Plan
         .await?
         .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
     let (_, version, payload) = document.into_parts();
-    if version != 16 {
+    if !matches!(version, 16 | 17) {
         return Err(crate::components::error::Error::IncompatiblePlanningState.into());
     }
-    PlanningState::decode(&serde_json::to_string(
-        &payload.ok_or(crate::components::error::Error::IncompatiblePlanningState)?,
-    )?)
-    .map_err(Into::into)
+    let payload = payload.ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+    if payload.get("version").and_then(serde_json::Value::as_u64) != Some(u64::from(version)) {
+        return Err(crate::components::error::Error::IncompatiblePlanningState.into());
+    }
+    let committed_turn = if version == 16 {
+        if let Some(head) = &session.last_turn_id {
+            Some(
+                usize::try_from(storage.turn(head).await?.turn_sequence)
+                    .map_err(|_| crate::components::error::Error::IncompatiblePlanningState)?,
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    PlanningState::decode_at(&serde_json::to_string(&payload)?, committed_turn).map_err(Into::into)
 }

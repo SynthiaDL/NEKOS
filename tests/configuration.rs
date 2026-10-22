@@ -919,3 +919,44 @@ fn startup_rejects_invalid_planning_and_drama_relationships() {
         assert!(error.to_string().contains(expected), "{case}: {error}");
     }
 }
+
+#[test]
+fn expression_controls_require_exact_explicit_writer_bindings_even_when_disabled() {
+    for style in [true, false] {
+        let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+        if style {
+            config.review.expression_style.writer_model = "different-writer".into();
+            config.review.expression_style.monitoring = None;
+        } else {
+            config.review.expression_frequency.writer_model = "different-writer".into();
+            config.review.expression_frequency.policy = None;
+        }
+        let error = config.into_unchecked().unwrap().check().err().unwrap();
+        assert!(error.to_string().contains("does not match draft model"));
+    }
+}
+
+#[test]
+fn expression_ruleset_selection_is_explicit_and_disabled_policies_are_still_validated() {
+    let source = include_str!("../review.toml");
+    let disabled = source.replace("enabled = true", "enabled = false");
+    let config = ReviewConfigFile::parse(&disabled)
+        .unwrap()
+        .resolve(Path::new("."))
+        .unwrap();
+    assert!(config.expression_style.monitoring.is_none());
+    assert!(config.expression_frequency.policy.is_none());
+    for file in [
+        "expression-style-default.toml",
+        "expression-frequency-default.toml",
+    ] {
+        let missing = disabled.replace(file, "missing-ruleset.toml");
+        let error = ReviewConfigFile::parse(&missing)
+            .unwrap()
+            .resolve(Path::new("."))
+            .unwrap_err();
+        assert!(error.to_string().contains("missing-ruleset.toml"));
+    }
+    let no_binding = source.replacen("writer_model = \"gemini-4-argon-low\"", "", 1);
+    assert!(ReviewConfigFile::parse(&no_binding).is_err());
+}

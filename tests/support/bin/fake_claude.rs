@@ -114,7 +114,7 @@ fn main() {
             }
             value
         } else if props.get("expression_style").is_some() {
-            json!({"expression_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
+            json!({"expression_style":{"rules":[]}})
         } else if props.get("passed").is_some() {
             json!({"passed":true,"review":"verified"})
         } else if props.get("requires_revision").is_some() {

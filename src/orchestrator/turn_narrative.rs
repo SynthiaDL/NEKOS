@@ -110,7 +110,7 @@ pub(super) struct TurnNarrative {
     pub(super) proposal_rejections: Vec<crate::components::planning::RejectionRecord>,
     pub(super) draft: crate::components::writing::TurnDraft,
     pub(super) response: ModelContent,
-    /// ExpressionFrequency labels of `draft`, when they were recognized on exactly this text.
+    /// `ExpressionFrequency` labels of `draft`, when they were recognized on exactly this text.
     pub(super) expression_frequency_labels:
         Option<Vec<crate::components::expression_frequency::Label>>,
 }

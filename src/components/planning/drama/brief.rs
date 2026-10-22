@@ -7,7 +7,6 @@ use crate::components::planning::drama::events::EventStatus;
 use crate::components::planning::drama::events::Hook;
 use crate::components::planning::drama::events::HookStatus;
 use crate::components::planning::drama::events::Opening;
-use crate::components::planning::drama::topology::Adjustment;
 
 #[derive(Serialize)]
 pub struct FacetBrief<'a> {
@@ -55,7 +54,6 @@ pub struct DirectionCoreBrief<'a> {
 pub struct DirectionBrief<'a> {
     #[serde(rename = "episode")]
     core: DirectionCoreBrief<'a>,
-    topology_allocation: bool,
     pub(crate) opening: Option<&'a Opening>,
 }
 impl Direction {
@@ -81,7 +79,6 @@ impl Direction {
                 evidence: &e.evidence,
                 reason: &e.reason,
             },
-            topology_allocation: self.topology_allocation,
             opening: (e.status == Status::Pending)
                 .then_some(self.opening.as_ref())
                 .flatten(),
@@ -121,32 +118,17 @@ pub struct WriterBrief<'a> {
     payoff: Option<&'a Hook>,
     payoff_opening: Option<&'a Opening>,
     protected_actors: &'a BTreeSet<String>,
-    topology_adjustments: &'a [Adjustment],
-    omitted_actors: BTreeSet<String>,
     activity_coupling: Option<&'a ActivityCoupling>,
     proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
     contract: &'static str,
 }
 impl DramaState {
-    fn suspended(&self, d: &Direction, turn: usize) -> bool {
+    fn suspended(d: &Direction) -> bool {
         d.core.status == Status::Paused
-            || (!Self::protected(d)
-                && d.core.created_turn < turn
-                && self.topology.adjustments.iter().any(|a| {
-                    matches!(
-                        a.action,
-                        crate::components::planning::drama::topology::AdjustmentAction::Omit { .. }
-                            | crate::components::planning::drama::topology::AdjustmentAction::Rewire { .. }
-                    ) && a.actor().is_some_and(|actor| {
-                        d.core.selections.iter().any(|s| {
-                            &s.actor == actor || s.realization.counterpart() == Some(actor)
-                        })
-                    })
-                }))
     }
     pub fn writer_projection(&self, turn: usize) -> WriterBrief<'_> {
         WriterBrief {
-            directions_by_actor: self.directions().filter(|d| !self.suspended(d, turn)).flat_map(|d| {
+            directions_by_actor: self.directions().filter(|d| !Self::suspended(d)).flat_map(|d| {
                 d.core.selections.iter().map(move |s| {
                     let new = d.core.created_turn == turn;
                     ActorDirection { actor: &s.actor, episode_id: &d.core.id, new,
@@ -157,12 +139,11 @@ impl DramaState {
             }).collect(),
             actual_events: self.creative.events.iter().filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting)).collect(),
             paused_events: self.creative.events.iter().filter(|e| e.status == EventStatus::Paused).collect(),
-            suspended_directions: self.directions().filter(|d| self.suspended(d, turn)).map(|d| SuspendedDirection { episode_id: &d.core.id, reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。" }).collect(),
+            suspended_directions: self.directions().filter(|d| Self::suspended(d)).map(|d| SuspendedDirection { episode_id: &d.core.id, reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。" }).collect(),
             replaced_actors: self.replaced.iter().map(|r| ReplacedActor { actor: &r.actor, reason: "该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。" }).collect(),
             optional_setups: self.creative.hooks.iter().filter(|h| h.status == HookStatus::Proposed && h.created_turn == turn && !self.creative.hook_plan_blocked(&h.id)).collect(),
             payoff: self.creative.selected_payoff.as_ref().and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id)),
             payoff_opening: self.creative.selected_payoff.as_ref().map(|p| &p.opening), protected_actors: &self.protected_actors,
-            topology_adjustments: &self.topology.adjustments, omitted_actors: self.topology.omitted(),
             activity_coupling: self.activity_coupling.as_ref(), proposal_rejections: crate::components::planning::proposals::feedback_input(&self.creative.proposal_rejections),
             contract: CONTRACT,
         }

@@ -202,6 +202,7 @@ fn reject_invalid_or_contradictory_feedback_and_merge_duplicate_audits() {
 #[test]
 fn old_saved_states_and_old_corrector_payloads_default_to_no_rejections() {
     let mut value = json!(PlanningState::default());
+    value["version"] = json!(16);
     value["drama"]["creative"]
         .as_object_mut()
         .unwrap()
@@ -228,7 +229,6 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
     ] {
         let mut s = fixture();
         s.directions.push(Direction {
-            topology_allocation: false,
             opening: s
                 .creative
                 .selected_payoff
@@ -371,6 +371,7 @@ fn historical_feedback_sources_are_migrated_only_when_loading_worlds() {
         ..PlanningState::default()
     };
     let mut raw = json!(world);
+    raw["version"] = json!(16);
     let record = raw["drama"]["creative"]["proposal_rejections"][0]
         .as_object_mut()
         .unwrap();

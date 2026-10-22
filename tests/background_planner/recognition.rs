@@ -83,7 +83,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             .drama
             .as_mut()
             .unwrap()
-            .topology
+            .activities
             .recognized_through_turn = 12;
     });
     let tasks = planner.recognition_tasks().unwrap();
@@ -114,7 +114,7 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
         (PlanningTask::Persona, vec!["appearances", "eligibility"]),
         (
             PlanningTask::Interaction,
-            vec!["pending_requests", "required_actors", "topology_turns"],
+            vec!["activity_turns", "pending_requests", "required_actors"],
         ),
         (
             PlanningTask::Events,
@@ -148,7 +148,7 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
             kind == PlanningTask::Events
         );
         assert_eq!(
-            request.request.instructions.contains("### 逐轮互动结构"),
+            request.request.instructions.contains("### 逐轮活动"),
             kind == PlanningTask::Interaction
         );
         assert_eq!(
@@ -262,7 +262,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
         visible: vec![],
     };
     let persona = json!({"appearances":[],"eligibility":characters.iter().map(|actor| json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()});
-    let interaction = json!({"topology_turns":[],"required_actors":[],"pending_requests":[]});
+    let interaction = json!({"activity_turns":[],"required_actors":[],"pending_requests":[]});
     let events = json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":"no new direction"});
     let parts = vec![
         RecognitionResult::decode(PlanningTask::Persona, persona.clone()).unwrap(),
@@ -274,7 +274,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
         &mut expected,
         serde_json::from_value(json!({"background":background,"appearances":[],"drama":{
             "metrics":null,"eligibility":persona["eligibility"],
-            "topology_turns":[],"required_actors":[],"pending_requests":[],
+            "activity_turns":[],"required_actors":[],"pending_requests":[],
             "reviews":[],"facts":events["facts"],"block_new_reason":events["block_new_reason"]
         }}))
         .unwrap(),
@@ -382,7 +382,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     assert_eq!(planner.state(), &before);
     assert!(planner.state().drama.as_ref().unwrap().last_trace.is_none());
     let invalid = RecognitionResult::decode(PlanningTask::Interaction, serde_json::json!({
-        "topology_turns":[],"required_actors":[{"actor":"嘉祥","reason":"player must not be allocated"}],"pending_requests":[]
+        "activity_turns":[],"required_actors":[{"actor":"嘉祥","reason":"player must not be allocated"}],"pending_requests":[]
     })).unwrap();
     assert!(
         planner
@@ -392,7 +392,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     assert_eq!(planner.state(), &before);
     let interaction = RecognitionResult::decode(
         PlanningTask::Interaction,
-        serde_json::json!({"topology_turns":[],"required_actors":[],"pending_requests":[]}),
+        serde_json::json!({"activity_turns":[],"required_actors":[],"pending_requests":[]}),
     )
     .unwrap();
     let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":null})).unwrap();
@@ -437,7 +437,7 @@ fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
         Recognition::new(
             RecognitionResult::decode(
                 PlanningTask::Interaction,
-                serde_json::json!({"topology_turns":[],"required_actors":[],"pending_requests":[]}),
+                serde_json::json!({"activity_turns":[],"required_actors":[],"pending_requests":[]}),
             )
             .unwrap(),
         )

@@ -14,13 +14,14 @@ pub(super) struct DramaTrace {
     pub pressure_before: f64,
     pub cooldown_before: usize,
     pub increment: f64,
+    /// Distinguishes a current repeated label from a newly consumed pressure contribution.
+    pub repetition_pressure_increment: f64,
     pub repeating_actors: BTreeSet<String>,
     pub protected_actors: BTreeSet<String>,
     pub probability: f64,
     pub roll: Option<f64>,
     #[serde(rename = "self_leave")]
     pub draw_departure_permissions: BTreeMap<String, DeparturePermission>,
-    pub topology_adjustments: Vec<crate::components::planning::drama::topology::Adjustment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,12 +76,12 @@ impl DramaTrace {
             pressure_before: state.pressure,
             cooldown_before: state.cooldown_remaining,
             increment: 0.0,
+            repetition_pressure_increment: 0.0,
             repeating_actors,
             protected_actors,
             probability: 0.0,
             roll: None,
             draw_departure_permissions: BTreeMap::new(),
-            topology_adjustments: vec![],
             skip: None,
             filtered_eligibility: None,
             diversity_weights: None,

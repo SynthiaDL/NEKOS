@@ -1,6 +1,6 @@
 # Drama 识别、选角与创作
 
-当前实现使用 v16 世界状态，领域规则由 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
+当前实现使用 v17 世界状态（v16 在读取边界迁移），领域规则由 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
 
 ## 识别与规划
 
@@ -22,17 +22,37 @@ Persona、Metrics、Characterizations 的输入只包含已提交回合；首轮
 
 保护、在场、是否可离场、具体玩家互动和现有义务共同决定合法选角。不可中断的有效方向或活跃 facet 可保护整个 actor。省略人物只限制本轮 Writer 表现，不删除其意图、承诺或真实事件。方向占用的释放在临时推进中准备，只有终稿提交才生效。
 
-`max_direction_actors` 是 live directions 中作为 selection actor 的不同 NPC 的容量。普通选角按已有占用计算剩余名额并限制本次人数；拓扑调度在同批逐项预留名额，不因多个独立结构同时重组而越界。已有占用达到或超过配置容量时停止新增，不追溯删除已提交方向。必要 counterpart 仍按独占成员规则处理，不单独消耗 selection actor 名额。
+`max_direction_actors` 是 live directions 中作为 selection actor 的不同 NPC 的容量。普通选角按已有占用计算剩余名额并限制本次人数。已有占用达到或超过配置容量时停止新增，不追溯删除已提交方向。必要 counterpart 仍按独占成员规则处理，不单独消耗 selection actor 名额。
 
-识别接受后的 `Eligibility` 保持原始事实；内部 `Candidate` 将“能够主动行动”、最终现场成员事实与“允许发起”“允许被接近”分开。保护、省略、离场许可和场景限制仅收窄候选视图，不修改识别结果。普通选角和拓扑选角保留各自的过滤时机与顺序，共用基础视图和过滤操作；不可主动行动但在场的人物仍可被接近。历史统计、权重与 realization 消费候选视图。临时视图不存档，trace 和 pending allocation 在边界显式投影为既有 `Eligibility` 格式。
+识别接受后的 `Eligibility` 保持原始事实；内部 `Candidate` 将“能够主动行动”、最终现场成员事实与“允许发起”“允许被接近”分开。保护、离场许可和场景限制仅收窄候选视图，不修改识别结果。普通选角通过基础视图和过滤操作保持活动与场景约束；不可主动行动但在场的人物仍可被接近。历史统计、权重与 realization 消费候选视图。临时视图不存档，trace 和 pending allocation 在边界显式投影为既有 `Eligibility` 格式。
 
-生命周期模块统一提供容量预算和分配准备。普通选角按预算限制人数，拓扑批次逐项预留；成员安装统一释放旧占用并记录替换与历史。准备结果私有并绑定所属状态，安装只消费准备结果。替换不预先回收名额。Opening 成功或失败必须携带对应的 pending direction ID，身份不匹配时不得取走待分配状态；失败沿用拓扑重组降为省略、普通分配不消耗的语义。
+生命周期模块统一提供容量预算和分配准备。普通选角按预算限制人数；成员安装统一释放旧占用并记录替换与来源。准备结果私有并绑定所属状态，安装只消费准备结果。替换不预先回收名额。Opening 成功或失败必须携带对应的 pending direction ID，身份不匹配时不得取走待分配状态；失败不安装该待分配方向，不增加省略或改组要求。
 
-Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可选结构。先选合法规模和 profile，再选合法对象，不用另一个人的抽签结果推断配对。权重属于演出采样策略，不代表原作发生频率。具体 profile、概率、时间桶和拓扑参数以 [drama-facets.json](../prompts/drama-facets.json) 与配置为准。
+Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可选结构。先选合法规模和 profile，再选合法对象，不用另一个人的抽签结果推断配对。权重属于演出采样策略，不代表原作发生频率。具体 profile、概率、时间桶以 [drama-facets.json](../prompts/drama-facets.json) 与配置为准。
 
-内部 `Realization` 保留独立的规模轴，对象关系由 `Relationship::{Solo, Optional, Required}` 表达，有对象的变体同时携带 relation 与 `Counterpart::{Npc, Player}`；required、counterpart 及 player-dependent 视图从变体导出。拓扑 `StructureKind` 仅在 Dyadic/Group 上持有时长及活动起点；其他结构的模型时间字段必须为空，具体输入约束维护在 [互动识别指令](../prompts/planning/interaction.md)；`AdjustmentAction` 的 Unchanged、Omit、Rewire 和 Pair 各自拥有所需参数，省略人物不再依赖多个可选字段同步。
+内部 `Realization` 保留独立的规模轴，对象关系由 `Relationship::{Solo, Optional, Required}` 表达，有对象的变体同时携带 relation 与 `Counterpart::{Npc, Player}`；required、counterpart 及 player-dependent 视图从变体导出。活动和场合独立识别具体事项、参与者与合理时长，通过上一已提交轮次的显式 index 延续计时，不再按人物组合推定同一活动。识别约束维护在 [互动识别指令](../prompts/planning/interaction.md)。
 
 活动时间表通过 `ActivityTimeConfig::new` 或反序列化入口校验，字段不开放直接修改；完整时间桶、范围与单调性在构造时建立，调度过程使用已验证的值。序列化字段与配置格式保持不变。
+
+## 普通抽签压力与正文降重
+
+只有实际进入普通抽签才累加基础回合压力、剧情时间压力和新重复证据压力。冷却、禁止、容量及 payoff 优先级挡住时不消费重复证据，也不补发先前跳过的压力。至少一个人物被判重复且引用了高于自身已消费水位的正文轮次，本轮才增加一次 `persona_pressure`，多人不叠加。进入抽签即消费各重复人物的最新证据轮次，概率未命中或没有合法候选也不退回消费。
+
+逐人物水位随可接受正文原子提交，压力重置、窗口滑动、证据重排或删减、标签消失后恢复均不清空水位。失败、取消和提交冲突不推进；fork 继承父边界。旧存档迁移将提交边界之前的证据设为已消费，保留已有压力。
+
+重复识别比较人物实际采用的侧面、目标与作用；正常任务推进、新选择或实际作用改变不因同一性格持续出现而判重复。当前没有引入玩家意图或审美分类。模型判断仍可能误判，消费水位只防止同一批证据连续收费。 诊断中的 `repetition_pressure_increment` 单独记录本轮实际增加的重复压力；即使 `repeating_actors` 仍非空，该值也可以为零，便于核对旧证据是否被再次消费。
+
+人物抽签使用等权，不再使用被选择次数或重复人物加倍。侧面权重仅保留正文实际出现次数反馈：`max(1, 1000 / (1 + 出现次数 × appearance_penalty))`，窗口由 `appearance_window` 独立配置；同轮同人物同侧面最多计一次。选中但未写出的侧面不计，不保留内部选择历史惩罚或未选中补偿。对象关系、忙碌程度、合法性及目录中的非降重权重仍由各自规则负责。
+
+## 活动事实与普通选角
+
+Interaction 只识别实际进行中的具体直接互动、场合、合理持续时长、NPC 未回应请求及本轮必须回应的人物，不再分类独处、双人、群体或旁观评论，不维护组合重复计数。拓扑改组、人物省略及旁观者配对调度已经删除。
+
+`activities` 保留旧直接互动的占用范围，至少两名人物实际相互参与；共同用餐、共同参观或各自喝茶等一般处境只记录为 `scenes`，不把场合参与者复制成共同互动。只有具体互动包含玩家时，才适用原有的玩家活动保护；场合包含玩家本身不阻止普通选角发起新表现。直接喂食、依偎或共同协作仍按原有活动规则处理。此语义由互动识别指令明确要求，接受操作验证至少两名不同参与者；不扫描事项文字猜测是否为早餐，也不新增审美或玩家意图分类。早期 v17 存档中的单人活动不再进入直接互动占用计算。
+
+活动和场合分别通过上一提交边界的 `continues` index 延续。参与者相同但事情变化会建立新计时；明确延续必须至少保留一名参与者，引用不能跨过缺失轮次，也不能一项旧活动重复分裂成多个延续。接受操作原子校验引用、参与者和有序时长；活动起点仅由程序携带。首次估计沿用，之后正文明说的整个活动时长才更新估计。起点时间仍沿用已提交回合的开始边界；不重建同轮内部旅行、到达与活动开始的精确时刻，因此时间粒度仍有限制。
+
+普通选角保留原有活动转移、离场概率、忙碌对象权重、强耦合限制及保护。`required_actors` 是本轮必须回应的事实；原先只用于拓扑的排除策略已删除，不新增普通选角过滤策略。未回应 NPC 请求仍按当前活动伙伴关系限制自主转向。旧存档的 live 方向保留人物、opening 和来源，移除其拓扑特权；迁移见 [持久化](persistence.md)。
 
 ## 抽签身份
 
@@ -54,7 +74,7 @@ Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可
 
 Creative 包含 opening、为新关闭实际事件生成的 setups、已有 hook 的 payoff。Setup 和 opening/payoff 可基于同一设计前状态并发，但新 hooks 不能在同批立即被选择 payoff。强活动耦合可限制本轮 facet 池并推迟 creative，已有事实仍保留。
 
-推进操作一次产出 `RoundDecision`。先应用方向 review，再更新保护与拓扑；本轮拓扑分配优先，其次是非强耦合且未禁止的 ready payoff，然后处理冷却递减、禁止、容量和普通抽签。只有实际进入普通抽签才增加压力；普通方向安装后重置压力与冷却，拓扑安装不重置。决定携带 setups 是否允许以及 opening、payoff 或无创作的目标身份；创作模块不重算优先级。强耦合关闭 setups 和 opening/payoff，角色化仍在选角后进行。Setups 与 opening/payoff 基于同一批次准备，已有 hook 的选择在接受新 setups 前完成。
+推进操作一次产出 `RoundDecision`。先应用方向 review，再更新保护和活动许可；优先选择非强耦合且未禁止的 ready payoff，然后处理冷却递减、禁止、容量和普通抽签。只有实际进入普通抽签才增加压力；普通方向安装后重置压力与冷却。决定携带 setups 是否允许以及 opening、payoff 或无创作的目标身份；创作模块不重算优先级。强耦合关闭 setups 和 opening/payoff，角色化仍在选角后进行。Setups 与 opening/payoff 基于同一批次准备，已有 hook 的选择在接受新 setups 前完成。
 
 创作准备从 session 读取已检查配置、上下文、输入和角色化后的方向。Setup 准备、候选选择和 opening 修订各绑定所属准备身份；修订接受后旧修订结果失效。完整 `CreativeUpdate` 绑定来源边界，应用返回 `Result`，先核对身份再安装快照；跨计划、过期和重复应用均拒绝。Workflow 仍负责调用并发、超时及返修预算，不由创作组件自行调度。
 
@@ -70,4 +90,4 @@ Creative 包含 opening、为新关闭实际事件生成的 setups、已有 hook
 
 拒绝记录及临时计划变更随可接受终稿原子提交。失败与冲突不留下 gameplay 改动，fork 按原有提交边界继承。
 
-验证入口：[drama](../tests/drama.rs)、[drama_topology](../tests/drama_topology.rs)、[characterization](../tests/characterization.rs)、[proposal_feedback](../tests/proposal_feedback.rs)、[runtime planning](../tests/runtime/planning.rs)。真实表现质量通过 [评估方法](authoring/evaluation.md) 单独判断。
+验证入口：[drama](../tests/drama.rs)、[activity availability](../tests/activity_availability.rs)、[characterization](../tests/characterization.rs)、[proposal_feedback](../tests/proposal_feedback.rs)、[runtime planning](../tests/runtime/planning.rs)。真实表现质量通过 [评估方法](authoring/evaluation.md) 单独判断。

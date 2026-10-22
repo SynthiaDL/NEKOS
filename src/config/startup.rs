@@ -79,6 +79,20 @@ impl<State> StartupConfig<State> {
             .is_some_and(|planner| planner.enabled(task))
     }
     fn validate_components(&self) -> Result<()> {
+        self.review
+            .expression_style
+            .validate_writer(self.draft.model())?;
+        self.review
+            .expression_frequency
+            .validate_writer(self.draft.model())?;
+        if let Some(planner) = &self.planner {
+            if let Some(style) = &self.review.expression_style.monitoring {
+                style.validate_actors(&planner.characters)?;
+            }
+            if let Some(frequency) = &self.review.expression_frequency.policy {
+                frequency.validate_actors(&planner.characters)?;
+            }
+        }
         for writer in [&self.writer, &self.revision_writer] {
             if let (Some(styles), Some(planner)) = (&writer.expression_styles, &self.planner) {
                 styles.validate_actors(&planner.characters)?;

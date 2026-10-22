@@ -1,0 +1,7 @@
+# Complete independently selected ExpressionFrequency policy.
+window = 8
+min_window = 4
+total_window = 32
+rejection_step = 0.25
+horizon_turns = 12
+catalog_file = "../expression_frequency.json"

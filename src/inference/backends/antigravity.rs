@@ -85,6 +85,19 @@ fn validate_schema(value: &Value, schema: &Value) -> Result<()> {
     crate::inference::backends::cli::validate_schema(value, schema, "Antigravity")
 }
 
+fn structured_payload(mut value: Value, schema: &Value) -> Value {
+    // agy can leak finish's display metadata into structured_output. Only
+    // remove known top-level protocol fields, never fields owned by the caller.
+    if let Some(object) = value.as_object_mut() {
+        for key in ["toolAction", "toolSummary"] {
+            if schema.get("properties").and_then(|p| p.get(key)).is_none() {
+                object.remove(key);
+            }
+        }
+    }
+    value
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
         self.diagnostics.abort();
@@ -731,12 +744,13 @@ impl AntigravityTransport {
                                 "Antigravity returned no structured_output".into(),
                             )
                         })?;
-                    validate_schema(value, schema)?;
+                    let value = structured_payload(value.clone(), schema);
+                    validate_schema(&value, schema)?;
                     if retain_reference_response {
                         state.reference_response =
-                            Some(ModelContent::model_text(serde_json::to_string(value)?));
+                            Some(ModelContent::model_text(serde_json::to_string(&value)?));
                     }
-                    let value = T::deserialize(value)?;
+                    let value = T::deserialize(&value)?;
                     tracing::info!(model = %self.model, conversation_id = %state.conversation_id,
                             process_id = worker.child.id(),
                             conversation_reused = resumed,
@@ -766,6 +780,39 @@ impl AntigravityTransport {
         Err(Error::Antigravity(
             "CLI stdout closed without a terminal result".into(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod structured_payload_tests {
+    use super::{structured_payload, validate_schema};
+    use serde_json::json;
+
+    #[test]
+    fn preserves_declared_and_nested_fields() {
+        let schema = json!({"type":"object", "properties":{
+            "toolAction":{"type":"boolean"},
+            "nested":{"type":"object"}
+        }, "required":["toolAction"], "additionalProperties":false});
+        let value = structured_payload(
+            json!({
+                "toolAction":true, "toolSummary":"Display only",
+                "nested":{"toolAction":"Business data", "toolSummary":"Keep"}
+            }),
+            &schema,
+        );
+        assert_eq!(
+            value,
+            json!({"toolAction":true,
+            "nested":{"toolAction":"Business data", "toolSummary":"Keep"}})
+        );
+        validate_schema(&value, &schema).unwrap();
+        for invalid in [
+            json!({"toolAction":"wrong type"}),
+            json!({"toolSummary":"missing business field"}),
+        ] {
+            assert!(validate_schema(&structured_payload(invalid, &schema), &schema).is_err());
+        }
     }
 }
 

@@ -97,14 +97,6 @@ impl DramaState {
         });
     }
 
-    pub(super) fn protected(direction: &Direction) -> bool {
-        direction.core.selections.iter().any(|s| {
-            !s.facet.planner_interruptible
-                && s.realization.scale
-                    == crate::components::planning::drama::realization::Scale::MultiBeat
-        })
-    }
-
     /// Add a direction, first releasing everyone it occupies from older directions.
     /// `npcs` names every NPC; the player is never released.
     fn assign(&mut self, direction: Direction, npcs: &[Eligibility], turn: usize) {
@@ -162,34 +154,9 @@ impl DramaState {
         config: &DramaConfig<ConfigChecked>,
         turn: usize,
     ) {
-        let selections = &direction.core.selections;
-        self.record_misses(
-            selections,
-            &eligibility
-                .iter()
-                .map(super::Candidate::from_projection)
-                .collect::<Vec<_>>(),
-            config,
-        );
-        self.cast_history
-            .push(selections.iter().map(|s| s.actor.clone()).collect());
-        self.cast_history.drain(
-            ..self
-                .cast_history
-                .len()
-                .saturating_sub(*config.actor_history_window()),
-        );
-        for s in selections {
-            let history = self.facet_history.entry(s.actor.clone()).or_default();
-            history.push(s.facet.id.clone());
-            history.drain(..history.len().saturating_sub(*config.facet_history_window()));
-        }
-        let topology_allocation = direction.topology_allocation;
         self.assign(direction, eligibility, turn);
-        if !topology_allocation {
-            self.pressure = 0.0;
-            self.cooldown_remaining = config.intervention().cooldown_turns;
-        }
+        self.pressure = 0.0;
+        self.cooldown_remaining = config.intervention().cooldown_turns;
     }
 
     pub fn accept_opening(
@@ -206,28 +173,13 @@ impl DramaState {
         {
             return Err(invalid("opening must match its pending allocation"));
         }
-        if let Some(mut pending) = self.pending_allocation.take() {
-            if let Some(opening) = opening {
-                pending.direction.opening = Some(opening);
-                self.apply_allocation(pending.direction, &pending.eligibility, config, turn);
-            } else if pending.direction.topology_allocation {
-                for adjustment in &mut self.topology.adjustments {
-                    if let crate::components::planning::drama::topology::AdjustmentAction::Rewire {
-                        actor, ..
-                    } = &adjustment.action
-                    {
-                        adjustment.action =
-                            crate::components::planning::drama::topology::AdjustmentAction::Omit {
-                                actor: actor.clone(),
-                            };
-                        adjustment.reason = "no eligible event opening; omit instead".into();
-                    }
-                }
-            }
+        if let Some(mut pending) = self.pending_allocation.take()
+            && let Some(opening) = opening
+        {
+            pending.direction.opening = Some(opening);
+            self.apply_allocation(pending.direction, &pending.eligibility, config, turn);
         }
         if let Some(trace) = &mut self.last_trace {
-            trace["topology_adjustments"] =
-                serde_json::to_value(&self.topology.adjustments).unwrap();
             trace["pressure_after"] = self.pressure.into();
             trace["cooldown_after"] = self.cooldown_remaining.into();
         }
@@ -419,13 +371,6 @@ pub(super) struct AllocationBudget {
 impl AllocationBudget {
     pub(super) fn remaining(&self) -> usize {
         self.remaining
-    }
-    pub(super) fn reserve(&mut self) -> Result<()> {
-        if self.remaining == 0 {
-            return Err(invalid("direction capacity full"));
-        }
-        self.remaining -= 1;
-        Ok(())
     }
 }
 /// The mutable borrow binds preparation to exactly the state it will install into.

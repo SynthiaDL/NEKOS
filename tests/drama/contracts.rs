@@ -19,18 +19,25 @@ fn metrics_are_per_actor_and_obsolete_global_schema_is_rejected() {
 }
 
 #[test]
-fn compact_topology_schema_rejects_removed_analysis_fields() {
+fn activity_schema_rejects_removed_topology_fields() {
     let schema = serde_json::to_string(&schemars::schema_for!(
-        nekos::components::planning::drama::topology::Structure
+        nekos::components::planning::drama::activity::Activity
     ))
     .unwrap();
-    for field in ["roles", "edges", "stimulus", "evidence"] {
+    for field in [
+        "roles",
+        "edges",
+        "stimulus",
+        "evidence",
+        "kind",
+        "initiators",
+    ] {
         assert!(!schema.contains(field));
     }
     assert!(schema.contains("matter"));
     assert!(!schema.contains("quote"));
     assert!(
-        serde_json::from_value::<nekos::components::planning::drama::topology::Structure>(
+        serde_json::from_value::<nekos::components::planning::drama::activity::Activity>(
             serde_json::json!({
         "kind":"dyadic","participants":["a","b"],"matter":"original","roles":[]})
         )

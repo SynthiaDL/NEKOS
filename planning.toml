@@ -22,8 +22,6 @@ minute_cap = 30.0
 minutes_per_pressure = 5.0
 probability_divisor = 12.0
 cast_weights = [1, 2, 1]
-actor_history_window = 8
-facet_history_window = 8
 
 [drama_designer.intervention]
 window = 8
@@ -31,7 +29,6 @@ minimum_samples = 3
 persona_pressure = 2.0
 cooldown_turns = 0
 max_direction_actors = 4
-co_observe_permille = 300
 sampling_seed = "branch"
 
 [drama_designer.intervention.activity_coupling]
@@ -58,8 +55,6 @@ hours = 300
 
 [drama_designer.intervention.diversity]
 appearance_window = 8
-miss_bonus_step = 250
-miss_bonus_cap = 2000
 appearance_penalty = 2
 
 [drama_designer.event_designer]

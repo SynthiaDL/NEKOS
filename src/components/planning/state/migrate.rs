@@ -1,4 +1,4 @@
-//! Historical v16 payload shapes are normalized only at the stored-world decode boundary.
+//! Historical v16 payloads migrate only at the stored-document boundary.
 //! Model outputs and live domain transitions must already use the current shape.
 use serde_json::{Value, json};
 
@@ -53,9 +53,6 @@ pub(super) fn normalize(mut world: Value) -> Value {
         }
     }
     if let Some(topology) = drama.get_mut("topology") {
-        for adjustment in items(topology.get_mut("adjustments")) {
-            normalize_adjustment(adjustment);
-        }
         for turn in items(topology.get_mut("turns")) {
             if let Some(row) = turn.as_object_mut() {
                 row.entry("scenes").or_insert_with(|| json!([]));
@@ -114,33 +111,13 @@ fn remove(value: &mut Value, key: &str) {
 }
 fn normalize_direction(direction: &mut Value) {
     if let Some(row) = direction.as_object_mut() {
-        row.entry("topology_allocation").or_insert(json!(false));
+        row.remove("topology_allocation");
     }
     if let Some(episode) = direction.get_mut("episode") {
         remove(episode, "established_interaction");
         for evidence in items(episode.get_mut("evidence")) {
             remove(evidence, "observation");
         }
-    }
-}
-/// Before tagged actions, rejecting a rewire opening changed it to omit but left its
-/// original initiating actor list behind. Only that known stored shape is normalized.
-fn normalize_adjustment(adjustment: &mut Value) {
-    if adjustment.get("action").and_then(Value::as_str) == Some("omit")
-        && adjustment
-            .get("actor")
-            .and_then(Value::as_str)
-            .is_some_and(|a| !a.is_empty())
-        && adjustment.get("counterpart").is_some_and(Value::is_null)
-        && adjustment.get("matter").is_none_or(Value::is_null)
-        && adjustment
-            .get("target_initiators")
-            .and_then(Value::as_array)
-            .is_some_and(|names| {
-                names.len() == 1 && names[0].as_str().is_some_and(|name| !name.is_empty())
-            })
-    {
-        adjustment["target_initiators"] = json!([]);
     }
 }
 fn normalize_structure(structure: &mut Value) {
@@ -195,164 +172,192 @@ fn range(duration: &Value) -> (Value, Value) {
     }
 }
 
+/// Upgrade the supported historical payload without mutating its stored document.
+pub(super) fn to_current(
+    world: Value,
+    committed_turn: Option<usize>,
+) -> crate::components::error::Result<Value> {
+    let mut world = normalize(world);
+    world["version"] = json!(17);
+    let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) else {
+        return Ok(world);
+    };
+    let inferred = drama
+        .get("window_turns")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .max()
+        .unwrap_or(0)
+        .max(
+            drama
+                .get("appearances_through")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        );
+    let inferred = usize::try_from(inferred)
+        .map_err(|_| crate::components::error::Error::IncompatiblePlanningState)?;
+    let boundary = committed_turn.unwrap_or(inferred);
+    // The runtime has the exact commit boundary; standalone decode can also be used for
+    // historical fixtures whose latest evidence boundary is recorded in gameplay state.
+    drama.insert("persona_evidence_floor".into(), json!(boundary));
+    drama.insert("persona_evidence_watermarks".into(), json!({}));
+    for field in ["history", "facet_history", "missed_facets"] {
+        drama.remove(field);
+    }
+    let topology = drama
+        .remove("topology")
+        .unwrap_or_else(|| json!({"turns":[],"through":0}));
+    let mut batches = Vec::new();
+    for turn in topology
+        .get("turns")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let mut activities = Vec::new();
+        for structure in turn
+            .get("structures")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if !matches!(
+                structure.get("kind").and_then(Value::as_str),
+                Some("dyadic" | "group")
+            ) {
+                continue;
+            }
+            // Untimed legacy records cannot safely create a duration estimate.
+            if ["shortest", "longest", "duration_basis"]
+                .iter()
+                .any(|key| structure.get(key).is_none_or(Value::is_null))
+            {
+                continue;
+            }
+            let mut activity = structure.clone();
+            if let Some(row) = activity.as_object_mut() {
+                for key in [
+                    "kind",
+                    "initiators",
+                    "roles",
+                    "edges",
+                    "stimulus",
+                    "evidence",
+                ] {
+                    row.remove(key);
+                }
+                row.insert("continues".into(), Value::Null);
+            }
+            // Deserialize to reject corrupted supported timing instead of silently losing it.
+            let activity: crate::components::planning::drama::activity::Activity =
+                serde_json::from_value(activity)?;
+            activities.push(serde_json::to_value(activity)?);
+        }
+        batches.push(json!({"turn":turn["turn"],"activities":activities,"scenes":turn.get("scenes").cloned().unwrap_or_else(||json!([]))}));
+    }
+    drama.insert(
+        "activities".into(),
+        json!({"turns":batches,"through":topology.get("through").cloned().unwrap_or(json!(0))}),
+    );
+    Ok(world)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::components::planning::state::PlanningState;
 
-    #[test]
-    fn historical_evidence_is_normalized_without_touching_diagnostic_payloads() {
+    fn historical() -> Value {
         let mut world = serde_json::to_value(PlanningState::default()).unwrap();
-        world["drama"]["appearances"] =
-            json!([{"turn":1,"facets":[{"actor":"a","facet_id":"f","quote":"old"}]}]);
-        world["drama"]["metrics"] = json!({"actors":[{"actor":"a","persona_facets":"mostly_repeating","evidence":[{"turn":1,"quote":"old"}]}]});
-        let trace = json!({"turn":1,"quote":"keep diagnostic","duration":"unknown","main":"raw"});
-        world["drama"]["last_trace"] = trace.clone();
-        let decoded = PlanningState::decode(&world.to_string()).unwrap();
-        let current = serde_json::to_value(&decoded).unwrap();
-        assert!(
-            current["drama"]["appearances"][0]["facets"][0]
-                .get("quote")
-                .is_none()
+        world["version"] = json!(16);
+        let drama = world["drama"].as_object_mut().unwrap();
+        drama.remove("activities");
+        drama.remove("persona_evidence_floor");
+        drama.remove("persona_evidence_watermarks");
+        drama.insert(
+            "topology".into(),
+            json!({"turns":[],"through":0,"adjustments":[]}),
         );
-        assert!(
-            current["drama"]["metrics"]["actors"][0]["evidence"][0]
-                .get("quote")
-                .is_none()
-        );
-        assert_eq!(current["drama"]["last_trace"], trace);
-        assert_eq!(
-            PlanningState::decode(&current.to_string()).unwrap(),
-            decoded
-        );
-        assert!(serde_json::from_value::<PlanningState>(world).is_err());
+        drama.insert("history".into(), json!([["a"]]));
+        drama.insert("facet_history".into(), json!({"a":["f"]}));
+        drama.insert("missed_facets".into(), json!({"a":{"f":4}}));
+        world
     }
 
     #[test]
-    fn directions_and_nested_citations_are_migrated_before_domain_decode() {
-        let mut world = serde_json::to_value(PlanningState::default()).unwrap();
-        let direction = json!({"episode":{"id":"d","selections":[],"created_turn":1,
-            "created_at":"2026-10-01T12:00:00Z","status":"active","reason":"cast",
-            "established_interaction":"old summary",
-            "evidence":[{"actor":"a","facet_id":"f","realized":true,"turn":1,"observation":"old text"}]},"opening":null});
-        world["drama"]["main"] = direction.clone();
-        world["drama"].as_object_mut().unwrap().remove("directions");
-        world["drama"]["pending_allocation"] = json!({"direction":direction,"eligibility":[{
-            "actor":"a","available":true,"exclusions":[],"active_facets":[{"facet_id":"f","evidence":[{"turn":1,"quote":"old"}]}]
-        }]});
-        world["drama"]["creative"]["hooks"] = json!([{"id":"h","event_id":"e","status":"established","created_turn":1,"reason":"fact","ready_since":null,
-            "proposal":{"detail":"fact","existing_evidence":{"turn":1,"quote":"old"},"future_direction":"possible","earliest_time":null,"required_conditions":[],"invalidating_conditions":[]},
-            "evidence":[{"turn":1,"quote":"old"}]}]);
-        let decoded = PlanningState::decode(&world.to_string()).unwrap();
-        let state = decoded.drama.as_ref().unwrap();
-        assert_eq!(state.directions.len(), 1);
-        assert!(!state.directions[0].topology_allocation);
-        assert_eq!(state.directions[0].core.evidence[0].turn, Some(1));
-        assert_eq!(
-            state.pending_allocation.as_ref().unwrap().eligibility[0].active_facets[0].evidence[0]
-                .turn,
-            1
-        );
-        assert_eq!(
-            state.creative.hooks[0]
-                .proposal
-                .existing_evidence
-                .as_ref()
-                .unwrap()
-                .turn,
-            1
-        );
-        let current = serde_json::to_value(&decoded).unwrap();
-        assert!(current["drama"].get("main").is_none());
-        assert!(!current.to_string().contains("old summary"));
-        assert!(!current.to_string().contains("quote"));
-        assert_eq!(
-            PlanningState::decode(&current.to_string()).unwrap(),
-            decoded
-        );
-    }
-
-    #[test]
-    fn rejected_rewire_omit_payload_is_normalized_only_for_stored_worlds() {
-        let adjustment = json!({"structure":{"kind":"dyadic","participants":["a","b"],"initiators":["a"]},
-            "actor":"a","action":"omit","counterpart":null,"target_initiators":["a"],
-            "reason":"no eligible event opening; omit instead"});
-        assert!(
-            serde_json::from_value::<crate::components::planning::drama::topology::Adjustment>(
-                adjustment.clone()
-            )
-            .is_err()
-        );
-        let mut world = serde_json::to_value(PlanningState::default()).unwrap();
-        world["drama"]["topology"]["adjustments"] = json!([adjustment]);
-        let decoded = PlanningState::decode(&world.to_string()).unwrap();
-        assert_eq!(
-            decoded.drama.as_ref().unwrap().topology.omitted(),
-            std::collections::BTreeSet::from(["a".into()])
-        );
+    fn migration_preserves_pressure_and_stops_historical_evidence_recharging() {
+        let mut old = historical();
+        old["drama"]["pressure"] = json!(8.5);
+        old["drama"]["last_trace"] =
+            json!({"turn":9000,"topology_adjustments":["diagnostic only"]});
+        let decoded = PlanningState::decode_at(&old.to_string(), Some(20)).unwrap();
+        assert_eq!(decoded.version, 17);
+        let drama = decoded.drama.as_ref().unwrap();
+        assert_eq!(json!(drama.pressure), json!(8.5));
+        assert_eq!(drama.persona_evidence_floor, 20);
         let saved = serde_json::to_value(&decoded).unwrap();
-        assert_eq!(
-            saved["drama"]["topology"]["adjustments"][0]["target_initiators"],
-            json!([])
-        );
-        assert_eq!(PlanningState::decode(&saved.to_string()).unwrap(), decoded);
-        // Mirrored rewires retained the original initiating actor, which can differ
-        // from the actor now being omitted.
-        world["drama"]["topology"]["adjustments"][0]["target_initiators"] = json!(["b"]);
-        assert!(PlanningState::decode(&world.to_string()).is_ok());
-        world["drama"]["topology"]["adjustments"][0]["target_initiators"] = json!(["a", "b"]);
-        assert!(PlanningState::decode(&world.to_string()).is_err());
-    }
-
-    #[test]
-    fn stored_solo_timing_is_discarded_without_accepting_it_from_models() {
-        let structure = json!({"kind":"observer_comment", "participants":["a"], "initiators":["a"],
-            "matter":"tea", "shortest":"few_minutes", "longest":"quarter_hour", "duration_basis":"common_sense",
-            "since":{"turn":1,"at":null,"estimate":null}});
-        assert!(
-            serde_json::from_value::<crate::components::planning::drama::topology::Structure>(
-                structure.clone()
-            )
-            .is_err()
-        );
-        let mut since_only = structure.clone();
-        for field in ["shortest", "longest", "duration_basis"] {
-            since_only[field] = Value::Null;
+        for key in ["history", "facet_history", "missed_facets", "topology"] {
+            assert!(saved["drama"].get(key).is_none());
         }
-        assert!(
-            serde_json::from_value::<crate::components::planning::drama::topology::Structure>(
-                since_only
-            )
-            .is_err()
-        );
-        let mut world = serde_json::to_value(PlanningState::default()).unwrap();
-        world["drama"]["topology"]["turns"] =
-            json!([{"turn":1,"structures":[structure],"scenes":[]}]);
-        let decoded = PlanningState::decode(&world.to_string()).unwrap();
-        let structure = &decoded.drama.as_ref().unwrap().topology.turns[0].structures[0];
-        assert_eq!(structure.estimate(), None);
-        assert_eq!(structure.duration_basis(), None);
-        assert_eq!(structure.since(), None);
-        let saved = serde_json::to_value(&decoded).unwrap();
-        assert!(saved["drama"]["topology"]["turns"][0]["structures"][0]["shortest"].is_null());
+        assert_eq!(saved["drama"]["last_trace"], old["drama"]["last_trace"]);
         assert_eq!(PlanningState::decode(&saved.to_string()).unwrap(), decoded);
+        assert!(serde_json::from_value::<PlanningState>(old).is_err());
     }
 
     #[test]
-    fn old_shape_conversion_does_not_accept_unsupported_versions_or_bad_ranges() {
-        let mut world = serde_json::to_value(PlanningState::default()).unwrap();
-        world["version"] = json!(15);
+    fn live_opening_and_sources_survive_topology_removal() {
+        let mut old = historical();
+        old["drama"]["main"] = json!({"episode":{"id":"topology-old","selections":[],"created_turn":1,
+            "created_at":"2026-10-01T12:00:00Z","status":"active","reason":"cast","established_interaction":"old summary",
+            "evidence":[{"actor":"a","facet_id":"f","realized":true,"turn":1,"observation":"old text"}]},
+            "topology_allocation":true,"opening":{"beginning":"a asks b","new_details":[],"actors":["a","b"],"selection_actors":["a"],"unresolved":"waiting"}});
+        old["drama"].as_object_mut().unwrap().remove("directions");
+        let state = PlanningState::decode_at(&old.to_string(), Some(2)).unwrap();
+        let direction = &state.drama.as_ref().unwrap().directions[0];
+        assert_eq!(direction.core.id, "topology-old");
+        assert_eq!(direction.core.evidence[0].turn, Some(1));
+        assert_eq!(direction.opening.as_ref().unwrap().beginning, "a asks b");
+        let saved = serde_json::to_value(&state).unwrap();
+        assert!(saved["drama"].get("main").is_none());
+        assert!(
+            saved["drama"]["directions"][0]
+                .get("topology_allocation")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn reliable_activity_timing_projects_without_combination_identity() {
+        let mut old = historical();
+        old["drama"]["topology"] = json!({"through":3,"adjustments":[],"turns":[{"turn":3,"scenes":[],"structures":[
+            {"kind":"dyadic","participants":["a","b"],"initiators":["a"],"matter":"making tea","duration":"few_minutes","duration_basis":"common_sense","since":{"turn":2,"at":"2026-10-01T12:00:00Z","estimate":"few_minutes"}},
+            {"kind":"observer_comment","participants":["c"],"initiators":["c"],"matter":"comments","duration":null},
+            {"kind":"group","participants":["a","b","c"],"initiators":["a"],"matter":"unknown timing"}
+        ]}]});
+        let state = PlanningState::decode_at(&old.to_string(), Some(4)).unwrap();
+        let activities = &state.drama.as_ref().unwrap().activities;
+        assert_eq!(activities.recognized_through_turn, 3);
+        assert_eq!(activities.turns[0].activities.len(), 1);
+        let activity = &activities.turns[0].activities[0];
+        assert!(activity.continues.is_none());
+        assert_eq!(activity.since.as_ref().unwrap().turn, 2);
+        assert_eq!(activity.matter, "making tea");
+    }
+
+    #[test]
+    fn current_payloads_do_not_receive_legacy_normalization() {
+        let mut current = serde_json::to_value(PlanningState::default()).unwrap();
+        current["drama"]["history"] = json!([]);
+        assert!(PlanningState::decode(&current.to_string()).is_err());
+        current["version"] = json!(15);
         assert!(matches!(
-            PlanningState::decode(&world.to_string()),
+            PlanningState::decode(&current.to_string()),
             Err(crate::components::error::Error::IncompatiblePlanningState)
         ));
-        world["version"] = json!(16);
-        world["drama"]["topology"]["turns"] = json!([{"turn":1,"structures":[{
-            "kind":"dyadic","participants":["a","b"],"initiators":["a"],"quote":"old matter",
-            "duration":"not_a_duration","since":null
-        }],"scenes":[]}]);
-        assert!(PlanningState::decode(&world.to_string()).is_err());
-        world["drama"]["directions"] = json!("corrupt");
-        assert!(PlanningState::decode(&world.to_string()).is_err());
+        let mut old = historical();
+        old["drama"]["directions"] = json!("corrupt");
+        assert!(PlanningState::decode(&old.to_string()).is_err());
     }
 }

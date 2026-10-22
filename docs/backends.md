@@ -56,6 +56,8 @@ Snapshot 判定调用新建物理会话，History 在原生前缀兼容时可复
 
 Agent 使用 `excludeDefaultComponents`，独立临时工作目录，关闭 slash commands，仅允许 `finish` 作为结构化返回协议。不会修改用户全局配置；上游环境包装、账号策略及 hooks 仍可能存在，不能据此声称完全等同于裸 API。启动工具列表不是实际权限的可靠证明；运行中的非 finish 工具或 subagent 事件按失败处理。
 
+只读取成功结果的 `structured_output`，不解析包含工具展示文本的 `response`。本机 `agy 1.4.5` 出现 finish 元数据泄漏到结构化结果的情况；适配层在校验前移除顶层 `toolAction`、`toolSummary`，但保留调用方 schema 的 `properties` 显式声明的同名字段。不会递归删除嵌套字段或过滤其他未知字段；处理后的结果仍严格按原业务 schema 校验，并用于后续参考历史。
+
 完整历史超过适配器的内联字节阈值时，冷启动使用 Agent 参考数据承载历史；后续保持增量同步。同步增量超限则冷启动重建，当前请求自身超限则报错，不静默截断。实际阈值与消息构造以实现为准。
 
 ### 期限与计量

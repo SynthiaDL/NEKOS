@@ -4,9 +4,9 @@ use crate::components::error::Result;
 mod candidates;
 pub mod events;
 pub use candidates::Candidate;
+pub mod activity;
 pub mod realization;
 pub mod time;
-pub mod topology;
 use std::collections::{BTreeMap, BTreeSet};
 
 use rand::{Rng, SeedableRng, rngs::StdRng};
@@ -34,9 +34,6 @@ pub struct InterventionConfig {
     pub max_direction_actors: usize,
     /// Optional reproducible evaluation seed; normal play uses the session boundary.
     pub sampling_seed: Option<String>,
-    /// Chance (per mille) of pairing two bystanders of one scene into co-commentary when the
-    /// latest turn left one commenting alone; 0 disables `Pair`.
-    pub co_observe_permille: u64,
 }
 
 impl Default for InterventionConfig {
@@ -51,7 +48,6 @@ impl Default for InterventionConfig {
             activity_time: crate::components::planning::drama::time::ActivityTimeConfig::default(),
             max_direction_actors: 4,
             sampling_seed: None,
-            co_observe_permille: 0,
         }
     }
 }
@@ -59,19 +55,13 @@ impl Default for InterventionConfig {
 impl InterventionConfig {
     fn validate(&self) -> Result<()> {
         let d = &self.diversity;
-        if d.appearance_window == 0
-            || d.appearance_window > 1000
-            || d.miss_bonus_step > 1000
-            || d.miss_bonus_cap > 10000
-            || d.appearance_penalty > 1000
-        {
+        if d.appearance_window == 0 || d.appearance_window > 1000 || d.appearance_penalty > 1000 {
             return Err(invalid("invalid diversity configuration"));
         }
         if self.minimum_samples == 0
             || self.minimum_samples > self.window
             || self.window > 1000
             || self.max_direction_actors == 0
-            || self.co_observe_permille > 1000
             || [self.persona_pressure]
                 .iter()
                 .any(|p| !p.is_finite() || *p < 0.0)
@@ -128,7 +118,7 @@ pub enum Repetition {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Metrics {
-    /// One assessment per NPC; repetition doubles actor weight without restricting eligibility.
+    /// One assessment per NPC; fresh repetition evidence contributes global trigger pressure.
     pub actors: Vec<ActorMetrics>,
 }
 
@@ -164,16 +154,12 @@ pub enum Impact {
 #[serde(deny_unknown_fields)]
 pub struct DiversityConfig {
     pub appearance_window: usize,
-    pub miss_bonus_step: u64,
-    pub miss_bonus_cap: u64,
     pub appearance_penalty: u64,
 }
 impl Default for DiversityConfig {
     fn default() -> Self {
         Self {
             appearance_window: 8,
-            miss_bonus_step: 250,
-            miss_bonus_cap: 2000,
             appearance_penalty: 2,
         }
     }
@@ -199,17 +185,16 @@ pub struct InterventionAssessment {
     pub eligibility: Vec<Eligibility>,
     pub block_new_reason: Option<String>,
     pub facts: crate::components::planning::drama::events::FactReview,
-    pub topology_turns: Vec<crate::components::planning::drama::topology::Turn>,
-    pub required_actors: Vec<crate::components::planning::drama::topology::RequiredActor>,
+    pub activity_turns: Vec<crate::components::planning::drama::activity::Turn>,
+    pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
     #[serde(default)]
-    pub pending_requests: Vec<crate::components::planning::drama::topology::PendingRequest>,
+    pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Direction {
     #[serde(rename = "episode")]
     pub core: DirectionCore,
-    pub topology_allocation: bool,
     pub opening: Option<crate::components::planning::drama::events::Opening>,
 }
 
@@ -261,13 +246,16 @@ pub struct RetiredDirection {
 pub struct DramaState {
     /// Recomputed at each boundary; stored at the current boundary.
     pub activity_coupling: Option<ActivityCoupling>,
-    pub topology: crate::components::planning::drama::topology::State,
+    pub activities: crate::components::planning::drama::activity::State,
     pub creative: crate::components::planning::drama::events::CreativeState,
     pub pending_allocation: Option<PendingAllocation>,
     pub appearances: Vec<AppearanceBatch>,
     #[serde(rename = "appearances_through")]
     pub appearances_through_turn: usize,
-    pub missed_facets: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Latest committed evidence consumed by ordinary trigger pressure, per actor.
+    pub persona_evidence_watermarks: BTreeMap<String, usize>,
+    /// Legacy evidence at or before this committed boundary was consumed before migration.
+    pub persona_evidence_floor: usize,
     pub pressure: f64,
     pub cooldown_remaining: usize,
     /// Live creative directions in creation order. Each NPC belongs to at most one, as a
@@ -277,9 +265,6 @@ pub struct DramaState {
     pub decided_at: Option<String>,
     /// NPCs whose old emphasis a new direction replaced in the latest draw.
     pub replaced: Vec<Replacement>,
-    #[serde(rename = "history")]
-    pub cast_history: Vec<Vec<String>>,
-    pub facet_history: BTreeMap<String, Vec<String>>,
     pub ended: Vec<RetiredDirection>,
     pub window_turns: Vec<usize>,
     pub metrics: Option<Metrics>,
@@ -414,10 +399,6 @@ pub(crate) fn pick(seed: &str, label: &str, weights: &[u64]) -> (usize, u64) {
     unreachable!()
 }
 
-pub fn repetition_weight(count: usize) -> u64 {
-    (1000 / (1 + count) as u64).max(1)
-}
-
 #[cfg(test)]
 #[allow(clippy::float_cmp)]
 mod tests {
@@ -531,84 +512,26 @@ mod tests {
     }
 
     #[test]
-    fn v10_missed_allocations_and_actual_performance_are_independent_weights() {
-        let (mut c, a, _) = intervention_fixture();
-        c.intervention_mut().diversity = DiversityConfig::default();
-        let c = c.check(&["a".into(), "b".into(), "c".into()]).unwrap();
-        let mut s = DramaState::default();
-        s.missed_facets
-            .entry("a".into())
-            .or_default()
-            .insert("f0".into(), 4);
-        assert_eq!(
-            s.diversity_weights(
-                &c,
-                &a.eligibility
-                    .iter()
-                    .map(Candidate::from_projection)
-                    .collect::<Vec<_>>()
-            )["a"]["f0"],
-            2000
-        );
-        s.appearances.push(AppearanceBatch {
+    fn only_actual_prose_appearances_reduce_facet_weights() {
+        let (c, a, actors) = intervention_fixture();
+        let c = c.check(&actors).unwrap();
+        let candidates = a
+            .eligibility
+            .iter()
+            .map(Candidate::from_projection)
+            .collect::<Vec<_>>();
+        let mut state = DramaState::default();
+        assert_eq!(state.diversity_weights(&c, &candidates)["a"]["f0"], 1000);
+        state.appearances.push(AppearanceBatch {
             turn: 1,
             facets: vec![Appearance {
                 actor: "a".into(),
                 facet_id: "f0".into(),
             }],
         });
-        assert_eq!(
-            s.diversity_weights(
-                &c,
-                &a.eligibility
-                    .iter()
-                    .map(Candidate::from_projection)
-                    .collect::<Vec<_>>()
-            )["a"]["f0"],
-            666
-        );
-        assert_eq!(
-            s.diversity_weights(
-                &c,
-                &a.eligibility
-                    .iter()
-                    .map(Candidate::from_projection)
-                    .collect::<Vec<_>>()
-            )["a"]["f1"],
-            1000
-        );
-        s.facet_history.insert("a".into(), vec!["f0".into()]);
-        assert_eq!(
-            s.diversity_weights(
-                &c,
-                &a.eligibility
-                    .iter()
-                    .map(Candidate::from_projection)
-                    .collect::<Vec<_>>()
-            )["a"]["f0"],
-            333
-        );
-        let selection = Selection {
-            characterization: None,
-            stays_in: None,
-            actor: "a".into(),
-            facet: c.facets()[1].clone(),
-            realization: crate::components::planning::drama::realization::Realization {
-                scale: crate::components::planning::drama::realization::Scale::SingleBeat,
-                relationship: crate::components::planning::drama::realization::Relationship::Solo,
-            },
-        };
-        s.record_misses(
-            &[selection],
-            &a.eligibility
-                .iter()
-                .map(Candidate::from_projection)
-                .collect::<Vec<_>>(),
-            &c,
-        );
-        assert_eq!(s.missed_facets["a"]["f0"], 5);
-        assert_eq!(s.missed_facets["a"]["f1"], 0);
-        assert!(!s.missed_facets.contains_key("b"));
+        assert_eq!(state.diversity_weights(&c, &candidates)["a"]["f0"], 333);
+        assert_eq!(state.diversity_weights(&c, &candidates)["a"]["f1"], 1000);
+        assert_eq!(state.diversity_weights(&c, &candidates)["b"]["f0"], 1000);
     }
 
     pub(super) fn intervention_fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
@@ -620,7 +543,7 @@ mod tests {
             c,
             InterventionAssessment {
                 facts: crate::components::planning::drama::events::FactReview::default(),
-                topology_turns: vec![],
+                activity_turns: vec![],
                 required_actors: vec![],
                 pending_requests: vec![],
                 metrics: None,
@@ -651,7 +574,7 @@ mod tests {
         };
         advance_intervention(&mut state, &config, &assessment, &actors, 4, 0.0).unwrap();
         assert!(state.pending_allocation.is_none());
-        assert!(!state.cast_history.is_empty());
+        assert!(!state.directions.is_empty());
         assert!(
             state
                 .directions()
@@ -685,7 +608,7 @@ mod tests {
             ..Default::default()
         };
         advance_intervention(&mut empty, &config, &assessment, &actors, 4, 0.0).unwrap();
-        assert!(empty.cast_history.is_empty());
+        assert!(empty.directions.is_empty());
         assert!(empty.pending_allocation.is_none());
         assert!(empty.directions.is_empty());
         assert!(empty.pressure > 0.0);
@@ -772,7 +695,7 @@ mod tests {
                 evidence: vec![],
                 reason: "test".into(),
             },
-            topology_allocation: false,
+
             opening: None,
         }
     }
@@ -849,61 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn topology_change_suspends_old_emphasis_without_claiming_activity_paused() {
-        let (config, _, _) = intervention_fixture();
-        let mut old = test_direction(&config, "a", "old");
-        old.core.status = Status::Active;
-        old.core.selections[0].realization.relationship = realization::Relationship::Optional {
-            relation: realization::Relation::Interaction,
-            counterpart: realization::Counterpart::Npc("b".into()),
-        };
-        let mut new = test_direction(&config, "b", "new");
-        new.core.created_turn = 2;
-        let mut state = DramaState {
-            directions: vec![old, new],
-            ..Default::default()
-        };
-        state
-            .topology
-            .adjustments
-            .push(crate::components::planning::drama::topology::Adjustment {
-                structure: crate::components::planning::drama::topology::Key {
-                    kind: crate::components::planning::drama::topology::Kind::Dyadic,
-                    participants: vec!["a".into(), "b".into()],
-                    initiators: vec!["a".into()],
-                },
-                action: crate::components::planning::drama::topology::AdjustmentAction::Rewire {
-                    actor: "b".into(),
-                    counterpart: "c".into(),
-                    target_initiators: vec!["b".into()],
-                },
-                reason: "change partner".into(),
-            });
-        let before = state.clone();
-        let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
-        assert_eq!(brief["directions_by_actor"].as_array().unwrap().len(), 1);
-        assert_eq!(brief["directions_by_actor"][0]["episode_id"], "new");
-        assert_eq!(brief["directions_by_actor"][0]["new"], true);
-        assert_eq!(brief["suspended_directions"][0]["episode_id"], "old");
-        assert_eq!(brief["paused_events"], serde_json::json!([]));
-        assert_eq!(state, before);
-        // A counterpart's topology adjustment cannot cancel a protected slot.
-        state.directions[0].core.selections[0]
-            .facet
-            .planner_interruptible = false;
-        let protected_brief = serde_json::to_value(state.writer_projection(2)).unwrap();
-        assert_eq!(
-            protected_brief["directions_by_actor"][0]["episode_id"],
-            "old"
-        );
-        assert_eq!(
-            protected_brief["suspended_directions"],
-            serde_json::json!([])
-        );
-    }
-
-    #[test]
-    fn persona_repetition_pressure_is_independent_of_topology() {
+    fn persona_repetition_pressure() {
         let (c, mut a, actors) = intervention_fixture();
         a.metrics = Some(all_repeating());
         for e in &mut a.eligibility {
@@ -925,7 +794,51 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_cast_includes_changing_actors_and_doubles_repeating_weight() {
+    fn failed_pressure_application_does_not_consume_evidence() {
+        let (mut config, mut assessment, actors) = intervention_fixture();
+        *config.turn_pressure_mut() = f64::MAX;
+        assessment.metrics = Some(all_repeating());
+        let mut state = DramaState {
+            pressure: f64::MAX,
+            ..Default::default()
+        };
+        let before = state.clone();
+        assert!(advance_intervention(&mut state, &config, &assessment, &actors, 4, 0.0).is_err());
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn repetition_pressure_is_once_per_fresh_evidence_even_without_a_legal_cast() {
+        let (mut c, mut a, actors) = intervention_fixture();
+        a.metrics = Some(all_repeating());
+        for e in &mut a.eligibility {
+            e.available = false;
+        }
+        *c.turn_pressure_mut() = 0.0;
+        let mut state = DramaState::default();
+        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
+        assert_eq!(state.pressure, c.intervention().persona_pressure);
+        let consumed = state.persona_evidence_watermarks.clone();
+        advance_intervention(&mut state, &c, &a, &actors, 5, 0.0).unwrap();
+        assert_eq!(state.pressure, c.intervention().persona_pressure);
+        assert_eq!(state.persona_evidence_watermarks, consumed);
+        let mut blocked = DramaState {
+            cooldown_remaining: 1,
+            ..Default::default()
+        };
+        advance_intervention(&mut blocked, &c, &a, &actors, 4, 0.0).unwrap();
+        assert!(blocked.persona_evidence_watermarks.is_empty());
+        assert_eq!(blocked.pressure, 0.0);
+        a.block_new_reason = Some("explicit prohibition".into());
+        advance_intervention(&mut blocked, &c, &a, &actors, 5, 0.0).unwrap();
+        assert!(blocked.persona_evidence_watermarks.is_empty());
+        a.block_new_reason = None;
+        advance_intervention(&mut blocked, &c, &a, &actors, 6, 0.0).unwrap();
+        assert_eq!(blocked.pressure, c.intervention().persona_pressure);
+    }
+
+    #[test]
+    fn ordinary_cast_uses_equal_actor_weights_regardless_of_repetition() {
         let (mut c, mut a, actors) = intervention_fixture();
         *c.turn_pressure_mut() = 12.0;
         *c.cast_size_weights_mut() = [1, 0, 0];
@@ -960,19 +873,10 @@ mod tests {
             );
             assert_eq!(
                 trace["casting"]["draws"][0]["actor_weights"],
-                serde_json::json!([2000, 1000, 1000])
+                serde_json::json!([1000, 1000, 1000])
             );
         }
         assert_eq!(drawn, actors.iter().cloned().collect());
-
-        // Recent casting still discounts a repeating actor: 2 * 1000/(1+1).
-        let mut state = DramaState::default();
-        state.cast_history.push(vec!["a".into()]);
-        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert_eq!(
-            state.last_trace.unwrap()["casting"]["draws"][0]["actor_weights"],
-            serde_json::json!([1000, 1000, 1000])
-        );
     }
 
     #[test]
@@ -1051,7 +955,7 @@ mod tests {
         }
         let mut state = DramaState::default();
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert!(state.cast_history.is_empty());
+        assert!(state.directions.is_empty());
         a.eligibility[0].active_facets.clear();
         advance_intervention(&mut state, &c, &a, &actors, 5, 0.0).unwrap();
         assert_eq!(state.directions[0].core.selections[0].actor, "a");
@@ -1149,7 +1053,17 @@ mod tests {
         review_intervention(&state, &mut a);
         a.metrics = Some(all_repeating());
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert!(state.cast_history.is_empty());
+        assert_eq!(
+            state
+                .directions
+                .iter()
+                .map(|direction| direction.core.id.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "two"],
+        );
+        assert!(state.pending_allocation.is_none());
+        assert!(state.persona_evidence_watermarks.is_empty());
+        assert_eq!(state.pressure, 0.0);
         assert_eq!(
             state.last_trace.as_ref().unwrap()["skip"],
             "direction capacity full"
@@ -1164,7 +1078,6 @@ mod tests {
             .core
             .selections
             .push(test_direction(&c, "b", "other").core.selections.remove(0));
-        assert!(!DramaState::protected(&mixed));
         let mut state = DramaState {
             directions: vec![mixed],
             ..Default::default()
@@ -1302,13 +1215,11 @@ mod tests {
             30.0,
             5.0,
             10.0,
-            8,
-            8,
             [1, 2, 1],
         );
         let assessment = InterventionAssessment {
             facts: crate::components::planning::drama::events::FactReview::default(),
-            topology_turns: vec![],
+            activity_turns: vec![],
             required_actors: vec![],
             pending_requests: vec![],
             metrics: None,

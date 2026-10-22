@@ -21,8 +21,6 @@ struct DramaConfigData {
     minute_cap: f64,
     minutes_per_pressure: f64,
     probability_divisor: f64,
-    actor_history_window: usize,
-    facet_history_window: usize,
     cast_size_weights: [u32; 3],
 }
 
@@ -101,12 +99,6 @@ impl DramaConfig<ConfigChecked> {
     pub fn probability_divisor(&self) -> &f64 {
         &self.config.probability_divisor
     }
-    pub fn actor_history_window(&self) -> &usize {
-        &self.config.actor_history_window
-    }
-    pub fn facet_history_window(&self) -> &usize {
-        &self.config.facet_history_window
-    }
     pub fn cast_size_weights(&self) -> &[u32; 3] {
         &self.config.cast_size_weights
     }
@@ -130,8 +122,6 @@ impl DramaConfig {
         minute_cap: f64,
         minutes_per_pressure: f64,
         probability_divisor: f64,
-        actor_history_window: usize,
-        facet_history_window: usize,
         cast_size_weights: [u32; 3],
     ) -> Self {
         DramaConfigData {
@@ -144,8 +134,6 @@ impl DramaConfig {
             minute_cap,
             minutes_per_pressure,
             probability_divisor,
-            actor_history_window,
-            facet_history_window,
             cast_size_weights,
         }
         .into()
@@ -209,18 +197,6 @@ impl DramaConfig {
     }
     pub fn probability_divisor_mut(&mut self) -> &mut f64 {
         &mut self.config.probability_divisor
-    }
-    pub fn actor_history_window(&self) -> &usize {
-        &self.config.actor_history_window
-    }
-    pub fn actor_history_window_mut(&mut self) -> &mut usize {
-        &mut self.config.actor_history_window
-    }
-    pub fn facet_history_window(&self) -> &usize {
-        &self.config.facet_history_window
-    }
-    pub fn facet_history_window_mut(&mut self) -> &mut usize {
-        &mut self.config.facet_history_window
     }
     pub fn cast_size_weights(&self) -> &[u32; 3] {
         &self.config.cast_size_weights
@@ -303,10 +279,6 @@ impl DramaConfigData {
             || self.minutes_per_pressure <= 0.0
             || !self.probability_divisor.is_finite()
             || self.probability_divisor <= 0.0
-            || self.actor_history_window == 0
-            || self.facet_history_window == 0
-            || self.actor_history_window > 1000
-            || self.facet_history_window > 1000
             || self
                 .cast_size_weights
                 .iter()

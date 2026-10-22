@@ -282,7 +282,7 @@ fn old_selection_and_mixed_direction_lifetime() {
             evidence: vec![],
             reason: String::new(),
         },
-        topology_allocation: false,
+
         opening: None,
     });
     let encoded = serde_json::to_string(&state).unwrap();
@@ -317,7 +317,7 @@ fn default_catalog_validates_and_rejects_unknown_facet_or_duplicate_id() {
 }
 #[test]
 #[allow(clippy::too_many_lines)]
-fn ordinary_and_rewire_allocations_wait_for_post_draw_characterizations() {
+fn ordinary_allocations_wait_for_post_draw_characterizations() {
     let mut cfg = config();
     cfg.intervention_mut().activity_coupling.enabled = false;
     cfg.facets_mut().retain(|f| f.id == "azuki_1");
@@ -340,7 +340,7 @@ fn ordinary_and_rewire_allocations_wait_for_post_draw_characterizations() {
     *cfg.probability_divisor_mut() = 0.00001;
     *cfg.cast_size_weights_mut() = [1, 0, 0];
     let chars = vec!["红豆".into(), "椰子".into()];
-    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"metrics":null,"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"topology_turns":[],"required_actors":[]})).unwrap();
+    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"metrics":null,"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"activity_turns":[],"required_actors":[]})).unwrap();
     let mut ordinary = DramaState::default();
     {
         crate::planning_test_support::advance(
@@ -390,48 +390,6 @@ fn ordinary_and_rewire_allocations_wait_for_post_draw_characterizations() {
     }
     .unwrap();
     assert_eq!(baseline.directions, ordinary_off.directions);
-    let mut rewired = false;
-    for n in 0..80 {
-        let mut state = DramaState::default();
-        state.topology.turns = vec![1, 2]
-            .into_iter()
-            .map(|turn| nekos::components::planning::drama::topology::Turn {
-                turn,
-                scenes: vec![],
-                structures: vec![nekos::components::planning::drama::topology::Structure {
-                    interaction:
-                        nekos::components::planning::drama::topology::StructureKind::IndependentEnvironment,
-                    participants: vec!["红豆".into()],
-                    initiators: vec!["红豆".into()],
-                    matter: "红豆独自评论点心".into(),
-                }],
-            })
-            .collect();
-        state.topology.recognized_through_turn = 2;
-        {
-            crate::planning_test_support::advance(
-                &state,
-                &assessment,
-                crate::planning_test_support::Boundary {
-                    config: &(cfg).clone().check(&chars).unwrap(),
-                    player: "嘉祥",
-                    seed_material: &n.to_string(),
-                    turn: 3,
-                    at: "2026-01-01T00:00:00Z",
-                    minutes: 0.0,
-                },
-            )
-            .map(|next| state = next)
-        }
-        .unwrap();
-        if let Some(d) = state.directions.iter().find(|d| d.topology_allocation) {
-            assert!(d.core.selections[0].characterization.is_none());
-            assert!(state.last_trace.as_ref().unwrap()["characterizations"].is_null());
-            rewired = true;
-            break;
-        }
-    }
-    assert!(rewired);
 }
 #[test]
 fn characterization_task_uses_recent_history_and_current_directions_instead_of_full_history() {
@@ -447,7 +405,7 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
             evidence: vec![],
             reason: String::new(),
         },
-        topology_allocation: false,
+
         opening: None,
     });
     p = WorldPlanningSession::new(

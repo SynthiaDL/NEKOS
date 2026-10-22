@@ -60,8 +60,13 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let c = client(&storage, "audit");
     let mut logical = context(&session, "expression_style", "audit:stable_character");
     let shared = format!(
-        "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::components::expression_style::policy::INPUT_MARKER
+        "## 当前时间\nnow{}{}",
+        nekos::components::expression_style::policy::INPUT_MARKER,
+        serde_json::json!({"rules": [{
+            "rule": {"id": "technical", "actor": "香草", "definition": "技术腔", "repair": "朴素表达"},
+            "history": [{"turn": 1, "utterance": 1, "text": "旧发言"}],
+            "candidate": "现在"
+        }]})
     );
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));
@@ -81,8 +86,8 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         let rows = evidence(&capture);
         let request = format!("{} {}", rows[0]["input"], rows[0]["agent"]);
         assert!(request.contains("recent-turn"));
-        assert!(request.contains("independent speech window"));
-        assert!(request.contains("only for expression_style"));
+        assert!(request.contains("independent per-rule speech window"));
+        assert!(request.contains("do not expand any character audit's authority"));
         assert!(request.contains("旧发言"));
     }
 }
@@ -171,6 +176,34 @@ async fn oversized_current_writer_request_fails_before_cli_truncation() {
     .await
     .unwrap_err();
     assert!(error.to_string().contains("safe inline limit"));
+}
+
+#[tokio::test]
+async fn finish_metadata_is_removed_but_unknown_fields_still_fail() {
+    let (_, storage, _) = fixture().await;
+    let c = client(&storage, "writer");
+    for extra in [false, true] {
+        let input = if extra {
+            "PROBE_FINISH_METADATA PROBE_EXTRA_FIELD"
+        } else {
+            "PROBE_FINISH_METADATA"
+        };
+        let result = write_context(
+            &c,
+            "instructions",
+            &common::history_context(&[], input),
+            nekos::components::writing::client::WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: true,
+            },
+        )
+        .await;
+        if extra {
+            assert!(result.unwrap_err().to_string().contains("unexpected"));
+        } else {
+            result.unwrap();
+        }
+    }
 }
 
 #[tokio::test]

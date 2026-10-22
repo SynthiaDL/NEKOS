@@ -1,7 +1,7 @@
-//! Compare expression_frequency catalogs against a frozen `StoryContext` JSON file. The gameplay database is never opened.
+//! Compare `expression_frequency` catalogs against a frozen `StoryContext` JSON file. The gameplay database is never opened.
 use clap::Parser;
 use nekos::config::Error as ConfigError;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[derive(Parser)]
 struct Args {
     #[arg(long)]
@@ -50,19 +50,7 @@ async fn main() -> nekos::Result<()> {
                     .into(),
             )
         })?;
-    let config = nekos::components::expression_frequency::config::load_expression_frequency(
-        std::path::Path::new("."),
-        &ExpressionFrequencySettings {
-            catalog_file: catalog.clone(),
-            enabled: true,
-            window: production.speaker_speech_window(),
-            min_window: production.minimum_speech_samples(),
-            total_window: production.total_speech_window(),
-            rejection_step: production.rejection_step(),
-            horizon_turns: production.horizon_turns(),
-        },
-    )?
-    .unwrap();
+    let config = probe_policy(production, catalog)?;
     let context: StoryContext = serde_json::from_str(&std::fs::read_to_string(args.context)?)?;
     let player = context.session.player_character.clone();
     let Corpus { request, sources } = speech_corpus(&context, &config, limit);
@@ -138,6 +126,22 @@ async fn main() -> nekos::Result<()> {
         .collect();
     std::fs::write(out, serde_json::to_string_pretty(&rows)?)?;
     Ok(())
+}
+
+fn probe_policy(production: &Config, catalog: &Path) -> nekos::Result<Config> {
+    let policy = nekos::components::expression_frequency::config::load_expression_frequency(
+        Path::new("."),
+        &ExpressionFrequencySettings {
+            catalog_file: catalog.to_path_buf(),
+            enabled: true,
+            window: production.speaker_speech_window(),
+            min_window: production.minimum_speech_samples(),
+            total_window: production.total_speech_window(),
+            rejection_step: production.rejection_step(),
+            horizon_turns: production.horizon_turns(),
+        },
+    )?;
+    Ok(policy.expect("probe policy was explicitly enabled"))
 }
 
 struct SpeechSource {

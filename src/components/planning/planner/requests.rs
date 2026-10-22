@@ -99,6 +99,7 @@ struct PreviousScene<'a> {
 struct PreviousScenes<'a> {
     turn: usize,
     scenes: Vec<PreviousScene<'a>>,
+    activities: Vec<PreviousScene<'a>>,
 }
 #[derive(Serialize)]
 struct PersonaInput<'a> {
@@ -110,7 +111,7 @@ struct PersonaInput<'a> {
 #[derive(Serialize)]
 struct InteractionInput<'a> {
     enabled: bool,
-    topology_turns: Vec<TurnRef>,
+    activity_turns: Vec<TurnRef>,
     previous_scenes: Option<PreviousScenes<'a>>,
     state: InteractionState<'a>,
 }
@@ -446,18 +447,18 @@ impl WorldPlanningSession<'_> {
         state: &crate::components::planning::drama::DramaState,
         rules: &str,
     ) -> Result<PlanningRequest> {
-        let topology: Vec<_> = self
+        let activities: Vec<_> = self
             .context()
             .transcript
             .iter()
-            .filter(|t| t.turn.turn_sequence > state.topology.recognized_through_turn as u64)
+            .filter(|t| t.turn.turn_sequence > state.activities.recognized_through_turn as u64)
             .map(|t| t.turn.turn_sequence)
             .collect();
         let mut turns: BTreeSet<_> = self
             .recent_turns(PlanningTask::Interaction)
             .into_iter()
             .collect();
-        turns.extend(&topology);
+        turns.extend(&activities);
         if let Some(last) = self.context().transcript.last() {
             turns.insert(last.turn.turn_sequence);
         }
@@ -465,9 +466,19 @@ impl WorldPlanningSession<'_> {
             PlanningTask::Interaction,
             InteractionInput {
                 enabled: true,
-                topology_turns: turn_refs(topology),
-                previous_scenes: state.topology.turns.last().map(|t| PreviousScenes {
+                activity_turns: turn_refs(activities),
+                previous_scenes: state.activities.turns.last().map(|t| PreviousScenes {
                     turn: t.turn,
+                    activities: t
+                        .activities
+                        .iter()
+                        .enumerate()
+                        .map(|(index, a)| PreviousScene {
+                            index,
+                            matter: &a.matter,
+                            participants: &a.participants,
+                        })
+                        .collect(),
                     scenes: t
                         .scenes
                         .iter()

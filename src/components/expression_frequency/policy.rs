@@ -1,4 +1,4 @@
-//! Runtime expression_frequency of shared registers and narrative functions (see docs/expression-controls.md).
+//! Runtime `expression_frequency` of shared registers and narrative functions (see docs/expression-controls.md).
 //! Relation recognition is retained; positive absence-based supplements are no longer run.
 //!
 //! Every committed speech block is recognized once and its labels are cached per turn. All
@@ -27,17 +27,17 @@ pub struct Settings {
     pub horizon_turns: usize,
 }
 
-/// ExpressionFrequency policy validated and fingerprinted at construction.
+/// `ExpressionFrequency` policy validated and fingerprinted at construction.
 ///
 /// ```compile_fail
-/// use nekos::components::expression_frequency::policy::Config;
+/// use nekos::components::`expression_frequency`::policy::Config;
 /// fn change_policy(config: &mut Config) {
 ///     config.speaker_speech_window = 0;
 /// }
 /// ```
 ///
 /// ```compile_fail
-/// use nekos::components::expression_frequency::policy::Config;
+/// use nekos::components::`expression_frequency`::policy::Config;
 /// fn change_catalog(config: &mut Config) {
 ///     config.catalog().relations.clear();
 /// }
@@ -98,6 +98,19 @@ pub struct Relation {
 }
 
 impl Config {
+    pub fn validate_actors(&self, actors: &[String]) -> Result<()> {
+        for speaker in &self.catalog.speakers {
+            if !actors
+                .iter()
+                .any(|actor| actor == speaker || self.catalog.aliases.get(actor) == Some(speaker))
+            {
+                return Err(Error::InvalidConfiguration(format!(
+                    "expression_frequency unknown actor {speaker}"
+                )));
+            }
+        }
+        Ok(())
+    }
     pub fn speaker_speech_window(&self) -> usize {
         self.speaker_speech_window
     }
@@ -180,6 +193,7 @@ impl Config {
         let c = &self.catalog;
         let speakers: BTreeSet<_> = c.speakers.iter().collect();
         if speakers.is_empty()
+            || speakers.iter().any(|speaker| speaker.trim().is_empty())
             || speakers.len() != c.speakers.len()
             || c.aliases.values().any(|v| !speakers.contains(v))
             || c.recognition.trim().is_empty()
@@ -188,15 +202,25 @@ impl Config {
         }
         let mut ids = BTreeSet::new();
         for category in &c.categories {
-            if !ids.insert(category.id.as_str())
+            if category.id.trim().is_empty()
+                || !ids.insert(category.id.as_str())
+                || category
+                    .speakers
+                    .iter()
+                    .any(|speaker| !speakers.contains(speaker))
+                || category.speakers.iter().collect::<BTreeSet<_>>().len()
+                    != category.speakers.len()
                 || category.definition.trim().is_empty()
                 || category.repair.trim().is_empty()
             {
-                return bad("categories need unique ids, definitions and repairs");
+                return bad(
+                    "categories need unique nonempty ids, distinct listed speakers, definitions and repairs",
+                );
             }
         }
         for relation in &c.relations {
-            if !ids.insert(relation.id.as_str())
+            if relation.id.trim().is_empty()
+                || !ids.insert(relation.id.as_str())
                 || !speakers.contains(&relation.actor)
                 || !speakers.contains(&relation.target)
                 || relation.actor == relation.target
@@ -641,6 +665,20 @@ mod tests {
         assert_eq!(rebuilt.recognition_fingerprint(), fingerprint);
         settings.speaker_speech_window = 0;
         assert!(Config::from_catalog(&settings, catalog).is_err());
+    }
+
+    #[test]
+    fn catalog_rejects_unknown_category_speakers_and_empty_rule_ids() {
+        let (settings, catalog) = config().into_parts();
+        let mut invalid = catalog.clone();
+        invalid.categories[0].speakers = vec!["unknown".into()];
+        assert!(Config::from_catalog(&settings, invalid).is_err());
+        let mut invalid = catalog.clone();
+        invalid.categories[0].id.clear();
+        assert!(Config::from_catalog(&settings, invalid).is_err());
+        let mut invalid = catalog;
+        invalid.relations[0].id.clear();
+        assert!(Config::from_catalog(&settings, invalid).is_err());
     }
 
     #[test]

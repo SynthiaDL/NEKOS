@@ -91,9 +91,9 @@ pub struct PersonaResult {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionResult {
-    pub topology_turns: Vec<crate::components::planning::drama::topology::Turn>,
-    pub required_actors: Vec<crate::components::planning::drama::topology::RequiredActor>,
-    pub pending_requests: Vec<crate::components::planning::drama::topology::PendingRequest>,
+    pub activity_turns: Vec<crate::components::planning::drama::activity::Turn>,
+    pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
+    pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

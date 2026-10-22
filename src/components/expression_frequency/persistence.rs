@@ -1,4 +1,4 @@
-//! Recomputable recognition labels belong to ExpressionFrequency and remain outside gameplay commits.
+//! Recomputable recognition labels belong to `ExpressionFrequency` and remain outside gameplay commits.
 // Keep the persisted namespace stable so renaming the component retains existing labels.
 use crate::components::expression_frequency::policy::Label;
 use crate::components::persistence::Result;

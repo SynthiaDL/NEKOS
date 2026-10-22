@@ -251,6 +251,7 @@ pub(crate) fn prompts() -> StartupFixture {
         },
         review: ReviewConfig {
             expression_style: nekos::components::expression_style::config::ExpressionStyleConfig {
+                writer_model: "fake-writer".into(),
                 recognition:
                     nekos::components::expression_style::config::ExpressionStyleRecognitionConfig {
                         instructions: "expression_style classifier".into(),
@@ -260,6 +261,7 @@ pub(crate) fn prompts() -> StartupFixture {
             },
             expression_frequency:
                 nekos::components::expression_frequency::config::ExpressionFrequencyConfig {
+                    writer_model: "fake-writer".into(),
                     instructions: "critic".into(),
                     history_window: 5,
                     policy: None,

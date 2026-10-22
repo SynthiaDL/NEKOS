@@ -64,7 +64,6 @@ fn future_rejection_keeps_event_source_resolvable() {
     let facet = settings.drama().unwrap().facets()[0].clone();
     let actor = facet.characters[0].clone();
     let direction = Direction {
-        topology_allocation: false,
         core: DirectionCore {
             id: "direction".into(),
             selections: vec![Selection {
@@ -214,7 +213,7 @@ fn capacity_limits_new_batch() {
                         stays_in: None,
                     }],
                 },
-                topology_allocation: false,
+
                 opening: None,
             });
         }
@@ -252,11 +251,11 @@ fn capacity_limits_new_batch() {
                 },
             }),
             RecognitionResult::Interaction(nekos::components::planning::InteractionResult {
-                topology_turns: if existing {
-                    vec![nekos::components::planning::drama::topology::Turn {
+                activity_turns: if existing {
+                    vec![nekos::components::planning::drama::activity::Turn {
                         turn: 1,
                         scenes: vec![],
-                        structures: vec![],
+                        activities: vec![],
                     }]
                 } else {
                     vec![]

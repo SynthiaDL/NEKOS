@@ -141,7 +141,7 @@ fn parallel_schemas_omit_redundant_evidence_text() {
         }
         if task.task == nekos::components::planning::PlanningTask::Interaction {
             assert!(
-                task.request.schema["$defs"]["Structure"]["properties"]
+                task.request.schema["$defs"]["Activity"]["properties"]
                     .get("matter")
                     .is_some()
             );

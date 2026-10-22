@@ -1,82 +1,33 @@
-use nekos::components::planning::drama::DramaConfig;
-use nekos::components::planning::drama::DramaState;
-use nekos::components::planning::drama::Eligibility;
-use nekos::components::planning::drama::Facet;
-use nekos::components::planning::drama::Impact;
-use nekos::components::planning::drama::InterventionAssessment;
-use nekos::components::planning::drama::InterventionConfig;
-use nekos::components::planning::drama::realization::Scale;
-use nekos::components::planning::drama::realization::default_profiles;
-use nekos::components::planning::drama::topology::ActivityScene;
-use nekos::components::planning::drama::topology::DurationBasis;
-use nekos::components::planning::drama::topology::Kind;
-use nekos::components::planning::drama::topology::Span;
-use nekos::components::planning::drama::topology::State;
-use nekos::components::planning::drama::topology::Structure;
-use nekos::components::planning::drama::topology::Turn;
-
-pub(super) fn structure(kind: Kind, names: &[&str], _turn: usize) -> Structure {
-    use nekos::components::planning::drama::topology::Duration;
-    use nekos::components::planning::drama::topology::Estimate;
-    use nekos::components::planning::drama::topology::StructureKind;
-    let duration = Duration {
-        estimate: Estimate {
-            shortest: Span::FewMinutes,
-            longest: Span::QuarterHour,
-        },
-        basis: DurationBasis::CommonSense,
-    };
-    let interaction = match kind {
-        Kind::IndependentEnvironment => StructureKind::IndependentEnvironment,
-        Kind::Dyadic => StructureKind::Dyadic {
-            duration: nekos::components::planning::drama::topology::ActivityDuration::Estimated(
-                duration,
-            ),
-            since: None,
-        },
-        Kind::Group => StructureKind::Group {
-            duration: nekos::components::planning::drama::topology::ActivityDuration::Estimated(
-                duration,
-            ),
-            since: None,
-        },
-        Kind::ObserverComment => StructureKind::ObserverComment,
-        Kind::CoObserve => StructureKind::CoObserve,
-    };
-    Structure {
-        interaction,
+use nekos::components::planning::drama::activity::{
+    Activity, ActivityScene, DurationBasis, Span, State, Turn,
+};
+use nekos::components::planning::drama::realization::{Scale, default_profiles};
+use nekos::components::planning::drama::{
+    DramaConfig, DramaState, Eligibility, Facet, Impact, InterventionAssessment, InterventionConfig,
+};
+pub(super) fn activity(names: &[&str], _turn: usize) -> Activity {
+    Activity {
+        matter: "committed activity".into(),
         participants: names.iter().map(|s| (*s).into()).collect(),
-        initiators: vec![names.iter().min().unwrap().to_string()],
-        matter: "committed".into(),
+        shortest: Span::FewMinutes,
+        longest: Span::QuarterHour,
+        duration_basis: DurationBasis::CommonSense,
+        continues: None,
+        since: None,
     }
 }
-
-pub(super) fn history(first: Vec<Structure>, second: Vec<Structure>) -> State {
-    let mut state = State::default();
-    state
-        .refresh(
-            &[
-                Turn {
-                    turn: 1,
-                    scenes: vec![],
-                    structures: first,
-                },
-                Turn {
-                    turn: 2,
-                    scenes: vec![],
-                    structures: second,
-                },
-            ],
-            &[(1, "committed"), (2, "committed")],
-            &["a".into(), "b".into(), "c".into(), "player".into()],
-        )
-        .unwrap();
-    state.stamp(&|_| Some(LONG_AGO.into()));
-    state
+pub(super) fn history(first: Vec<Activity>, mut second: Vec<Activity>) -> State {
+    for (i, a) in second.iter_mut().enumerate() {
+        if first
+            .get(i)
+            .is_some_and(|p| p.participants == a.participants)
+        {
+            a.continues = Some(i);
+        }
+    }
+    chain(vec![first, second], &["a", "b", "c", "player"])
 }
-
 pub(super) fn fixture(
-    kind: Kind,
     participants: &[&str],
 ) -> (DramaConfig, InterventionAssessment, DramaState, Vec<String>) {
     let actors = vec!["a".into(), "b".into(), "c".into()];
@@ -101,8 +52,6 @@ pub(super) fn fixture(
         30.0,
         5.0,
         12.0,
-        8,
-        8,
         [1, 2, 1],
     );
     let assessment = InterventionAssessment {
@@ -110,7 +59,7 @@ pub(super) fn fixture(
         reviews: vec![],
         block_new_reason: None,
         facts: nekos::components::planning::drama::events::FactReview::default(),
-        topology_turns: vec![],
+        activity_turns: vec![],
         required_actors: vec![],
         pending_requests: vec![],
         eligibility: actors
@@ -125,9 +74,9 @@ pub(super) fn fixture(
             .collect(),
     };
     let state = DramaState {
-        topology: history(
-            vec![structure(kind, participants, 1)],
-            vec![structure(kind, participants, 2)],
+        activities: history(
+            vec![activity(participants, 1)],
+            vec![activity(participants, 2)],
         ),
         pressure: 7.0,
         cooldown_remaining: 2,
@@ -161,12 +110,12 @@ pub(super) fn advance(
     .unwrap();
 }
 
-pub(super) fn chain(batches: Vec<Vec<Structure>>, names: &[&str]) -> State {
+pub(super) fn chain(batches: Vec<Vec<Activity>>, names: &[&str]) -> State {
     chain_from(batches, names, &[])
 }
 
 /// `starts[i]` is when turn i+1 began; missing entries began long ago.
-pub(super) fn chain_from(batches: Vec<Vec<Structure>>, names: &[&str], starts: &[&str]) -> State {
+pub(super) fn chain_from(batches: Vec<Vec<Activity>>, names: &[&str], starts: &[&str]) -> State {
     chain_scenes(
         batches.into_iter().map(|b| (b, vec![])).collect(),
         names,
@@ -175,20 +124,31 @@ pub(super) fn chain_from(batches: Vec<Vec<Structure>>, names: &[&str], starts: &
 }
 
 pub(super) fn chain_scenes(
-    batches: Vec<(Vec<Structure>, Vec<ActivityScene>)>,
+    batches: Vec<(Vec<Activity>, Vec<ActivityScene>)>,
     names: &[&str],
     starts: &[&str],
 ) -> State {
     let mut state = State::default();
-    let turns: Vec<_> = batches
+    let mut turns: Vec<_> = batches
         .into_iter()
         .enumerate()
-        .map(|(i, (structures, scenes))| Turn {
+        .map(|(i, (activities, scenes))| Turn {
             turn: i + 1,
             scenes,
-            structures,
+            activities,
         })
         .collect();
+    for i in 1..turns.len() {
+        let (previous, current) = turns.split_at_mut(i);
+        for a in &mut current[0].activities {
+            a.continues = previous
+                .last()
+                .unwrap()
+                .activities
+                .iter()
+                .position(|old| old.matter == a.matter && old.participants == a.participants);
+        }
+    }
     let committed: Vec<_> = turns.iter().map(|t| (t.turn, "committed")).collect();
     state
         .refresh(

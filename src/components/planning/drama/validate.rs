@@ -187,7 +187,7 @@ pub fn validate_persona(
 }
 
 pub fn validate_required_actors(
-    entries: &[super::topology::RequiredActor],
+    entries: &[super::activity::RequiredActor],
     characters: &[String],
     player: &str,
 ) -> Result<BTreeSet<String>> {

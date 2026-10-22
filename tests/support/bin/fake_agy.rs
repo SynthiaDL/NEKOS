@@ -85,7 +85,7 @@ fn main() {
             }
             v
         } else if properties.get("expression_style").is_some() {
-            json!({"expression_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
+            json!({"expression_style":{"rules":[]}})
         } else if properties.get("passed").is_some() {
             json!({"passed":true,"review":"verified"})
         } else if properties.get("requires_revision").is_some() {
@@ -99,6 +99,10 @@ fn main() {
         };
         if properties.get("proposal_rejections").is_some() {
             result["proposal_rejections"] = json!([]);
+        }
+        if body.contains("PROBE_FINISH_METADATA") {
+            result["toolAction"] = json!("Returning result");
+            result["toolSummary"] = json!("Structured result");
         }
         let result = if body.contains("PROBE_EXTRA_FIELD") {
             let mut v = result;

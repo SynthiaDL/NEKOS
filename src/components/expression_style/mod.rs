@@ -1,4 +1,4 @@
-//! ExpressionStyle recognition, input selection, and frequency decisions.
+//! `ExpressionStyle` recognition, input selection, and frequency decisions.
 pub mod client;
 pub mod config;
 pub mod policy;
@@ -52,9 +52,9 @@ impl<'a> ExpressionStyleCheck<'a> {
             .iter()
             .filter(|t| {
                 self.window
-                    .history
+                    .rules
                     .iter()
-                    .any(|s| s.turn == t.turn.turn_sequence)
+                    .any(|rule| rule.history.iter().any(|s| s.turn == t.turn.turn_sequence))
             })
             .map(|t| t.turn.id.clone())
             .collect();
@@ -88,79 +88,10 @@ impl<'a> ExpressionStyleCheck<'a> {
     }
     pub(crate) fn decide(&self, assessment: Assessment, boundary: &str) -> Result<Decision> {
         let decision = self.window.decide(assessment, self.policy, boundary)?;
-        let preservation_note=(decision.disallowed && !decision.requires_revision).then(||"本轮 runtime 声线抽签已禁止香草技术腔。候选原本没有此风格；修复其他问题时也不得新引入该风格，不重新抽签。\n".into());
+        let preservation_note = decision.preservation_note();
         Ok(Decision {
             decision,
             preservation_note,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::components::expression_style::policy::Detection;
-    use crate::components::expression_style::policy::HistoricalDetection;
-    use crate::components::expression_style::policy::Speech;
-    #[test]
-    fn disallowed_absent_style_is_preserved_during_other_repairs() {
-        let prompt = config::ExpressionStyleRecognitionConfig {
-            instructions: "expression_style".into(),
-            question: "question".into(),
-        };
-        let policy = crate::components::expression_style::policy::Config {
-            speech_window: 1,
-            rejection_step: 1.0,
-        };
-        let check = ExpressionStyleCheck {
-            window: Window {
-                history: vec![Speech {
-                    turn: 1,
-                    utterance: 1,
-                    text: "機能".into(),
-                }],
-                candidate: "你好".into(),
-            },
-            config: &prompt,
-            policy: &policy,
-        };
-        let history = vec![HistoricalDetection {
-            turn: 1,
-            utterance: 1,
-            detection: Detection::Present {
-                evidence: "機能".into(),
-            },
-        }];
-        let absent = check
-            .decide(
-                Assessment {
-                    history: history.clone(),
-                    candidate: Detection::Absent,
-                },
-                "boundary",
-            )
-            .unwrap();
-        assert!(absent.decision.disallowed);
-        assert!(!absent.decision.requires_revision);
-        assert!(
-            absent
-                .preservation_note
-                .unwrap()
-                .contains("修复其他问题时也不得新引入该风格，不重新抽签")
-        );
-        let present = check
-            .decide(
-                Assessment {
-                    history,
-                    candidate: Detection::Present {
-                        evidence: "你好".into(),
-                    },
-                },
-                "boundary",
-            )
-            .unwrap();
-        assert!(present.decision.requires_revision);
-        assert!(present.preservation_note.is_none());
-        assert!(present.decision.repair().contains("不重新抽签"));
     }
 }

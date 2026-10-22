@@ -85,6 +85,7 @@ fn label(key: &str) -> &str {
         "cooldown_before" => "冷却（之前）",
         "cooldown_after" => "冷却（之后）",
         "increment" => "压力增量",
+        "repetition_pressure_increment" => "新重复证据的压力增量",
         "probability" => "触发概率",
         "roll" => "触发骰点",
         "activity_coupling" => "活动耦合",
@@ -111,8 +112,6 @@ fn label(key: &str) -> &str {
         "turn_away" => "可转向",
         "leave_scene" => "可离场",
         "kept_in_scene" => "留在场景的人物",
-        "topology_adjustments" => "互动结构调整",
-        "topology_allocation" => "互动结构分配",
         "assessment" => "识别结果",
         "window_turns" => "窗口轮次",
         "metrics" => "重复度指标",
@@ -178,7 +177,6 @@ fn translated(value: &str) -> &str {
         "mostly_repeating" => "大多重复",
         "mostly_changing" => "大多变化",
         "cooldown" => "冷却中",
-        "topology allocation takes priority" => "互动结构分配优先",
         "ready payoff takes priority" => "可回收伏笔优先",
         "explicit player rejection/prohibition" => "玩家明确拒绝或禁止",
         "direction capacity full" => "方向容量已满",
@@ -522,7 +520,7 @@ mod tests {
                     "characterization":{"id":"c1", "characterization":"主动展示刚完成的工作"}
                 }],
                 "evidence":[{"actor":"巧克力", "facet_id":"attention", "realized":true, "turn":24}]
-            }, "topology_allocation":false, "opening":null
+            }, "opening":null
         })).unwrap();
         let mut s = DramaState::default();
         s.directions.push(direction);

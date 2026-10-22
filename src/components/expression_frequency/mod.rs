@@ -193,7 +193,7 @@ impl<'a> ExpressionFrequencyRecognitionContext<'a> {
         }
     }
 }
-/// Speech and recognition request owned by the expression_frequency capability.
+/// Speech and recognition request owned by the `expression_frequency` capability.
 pub(crate) struct Candidate {
     pub(crate) recognition: Request,
 }
@@ -279,6 +279,7 @@ mod tests {
         let context = context();
         let scope = TurnContext::new(&context, "current", "request", "attempt");
         let mut config = config::ExpressionFrequencyConfig {
+            writer_model: "test-writer".into(),
             instructions: "expression_frequency".into(),
             history_window: 1,
             policy: None,
@@ -308,6 +309,7 @@ mod tests {
         context.current_time = "noon".into();
         let turn = TurnContext::new(&context, "current input", "request", "attempt");
         let config = config::ExpressionFrequencyConfig {
+            writer_model: "test-writer".into(),
             instructions: "expression_frequency".into(),
             history_window: 1,
             policy: None,

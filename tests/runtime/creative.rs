@@ -78,7 +78,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
 }
 
 #[tokio::test]
-async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched() {
+async fn no_opening_candidates_keeps_pressure_and_consumes_repetition_evidence() {
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -104,10 +104,8 @@ async fn no_opening_candidates_keeps_pressure_and_allocation_history_untouched()
         .drama
         .unwrap();
     assert!((state.pressure - 14.2).abs() < f64::EPSILON);
-    assert!(state.cast_history.is_empty());
-    assert!(state.facet_history.is_empty());
-    assert!(state.missed_facets.is_empty());
     assert!(state.directions.is_empty());
+    assert!(!state.persona_evidence_watermarks.is_empty());
     assert!(state.pending_allocation.is_none());
 }
 
@@ -221,7 +219,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         .unwrap()
         .drama
         .unwrap();
-    assert!(state.cast_history.is_empty()); // Priority payoff is not a facet allocation.
+    assert!(state.directions.is_empty()); // Priority payoff is not a facet allocation.
     assert_eq!(
         state.creative.selected_payoff.as_ref().map(|p| &p.hook_id),
         Some(&id)

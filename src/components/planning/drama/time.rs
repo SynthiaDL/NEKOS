@@ -1,8 +1,8 @@
 //! Activity lengths as log-uniform distributions over a recognized plausible range.
 use crate::components::error::Error;
 use crate::components::error::Result;
-use crate::components::planning::drama::topology::Estimate;
-use crate::components::planning::drama::topology::Span;
+use crate::components::planning::drama::activity::Estimate;
+use crate::components::planning::drama::activity::Span;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use strum::VariantArray;

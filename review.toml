@@ -3,17 +3,13 @@ version = 2
 
 [expression_style_monitor]
 enabled = true
-window = 8
-rejection_step = 0.25
+writer_model = "gemini-4-argon-low"
+ruleset_file = "prompts/review/expression-style-default.toml"
 
 [expression_frequency]
 enabled = true
-window = 8
-min_window = 4
-total_window = 32
-rejection_step = 0.25
-horizon_turns = 12
-catalog_file = "prompts/expression_frequency.json"
+writer_model = "gemini-4-argon-low"
+ruleset_file = "prompts/review/expression-frequency-default.toml"
 
 [expression_frequency_recognition]
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/expression_frequency-instructions.md"]

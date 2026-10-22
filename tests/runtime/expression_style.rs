@@ -72,6 +72,7 @@ async fn expression_style_monitor_revises_repetition_and_keeps_audit_configurati
     let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     assert!(production.writer.expression_styles.is_none());
     config.review = production.review;
+    config.review.expression_style.writer_model = "fake-writer".into();
     config.review.expression_frequency.policy = None;
     // Force the second draw to reject without relying on a random session ID.
     config
@@ -148,7 +149,7 @@ async fn expression_style_monitor_revises_repetition_and_keeps_audit_configurati
     assert!(scopes.iter().all(|s| !s.question.contains("机能停止。")));
     let captured_inputs = captured_inputs.lock().unwrap().clone();
     assert_eq!(captured_inputs.len(), 4);
-    assert!(captured_inputs[2].contains("runtime 本轮拒绝香草的技术腔"));
+    assert!(captured_inputs[2].contains("runtime 本轮拒绝香草的表达规则 technical"));
     assert!(captured_inputs[2].contains("保留已有感受、愿望、请求"));
     let mut decisions = Vec::new();
     for attempt in storage.attempts(&session.id).await.unwrap() {
@@ -172,7 +173,8 @@ async fn expression_style_monitor_revises_repetition_and_keeps_audit_configurati
             .iter()
             .find(|s| s.stage == "expression_style_decision")
             .unwrap();
-        decisions.push(serde_json::from_str::<serde_json::Value>(&stage.output).unwrap());
+        let value = serde_json::from_str::<serde_json::Value>(&stage.output).unwrap();
+        decisions.push(value["rules"][0].clone());
     }
     assert_eq!(
         decisions
@@ -188,7 +190,7 @@ async fn expression_style_monitor_revises_repetition_and_keeps_audit_configurati
         .unwrap();
     assert_eq!(last["previous_occurrences"], 1);
     assert_eq!(
-        last["assessment"]["history"][1]["detection"]["technical"],
+        last["assessment"]["history"][1]["detection"]["present"],
         false
     );
 }
@@ -221,7 +223,9 @@ async fn missing_expression_style_client_is_rejected_before_generating_a_candida
 }
 
 fn recognize(request: &StructuredRequest) -> ModelOutput<serde_json::Value> {
-    use nekos::components::expression_style::policy::{Assessment, Detection, HistoricalDetection};
+    use nekos::components::expression_style::policy::{
+        Assessment, Detection, HistoricalDetection, RuleAssessment,
+    };
     let input = request.input.text();
     let (_, data) = input
         .rsplit_once(nekos::components::expression_style::policy::INPUT_MARKER)
@@ -236,18 +240,26 @@ fn recognize(request: &StructuredRequest) -> ModelOutput<serde_json::Value> {
             Detection::Absent
         }
     };
-    let assessment = Assessment {
-        history: value["history"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| HistoricalDetection {
-                turn: row["turn"].as_u64().unwrap(),
-                utterance: usize::try_from(row["utterance"].as_u64().unwrap()).unwrap(),
-                detection: detect(row["text"].as_str().unwrap()),
-            })
-            .collect(),
-        candidate: detect(value["candidate"].as_str().unwrap()),
-    };
+    let rules = value["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| RuleAssessment {
+            rule_id: rule["rule"]["id"].as_str().unwrap().into(),
+            actor: rule["rule"]["actor"].as_str().unwrap().into(),
+            history: rule["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| HistoricalDetection {
+                    turn: row["turn"].as_u64().unwrap(),
+                    utterance: usize::try_from(row["utterance"].as_u64().unwrap()).unwrap(),
+                    detection: detect(row["text"].as_str().unwrap()),
+                })
+                .collect(),
+            candidate: detect(rule["candidate"].as_str().unwrap()),
+        })
+        .collect();
+    let assessment = Assessment { rules };
     super::support::output(serde_json::json!({"expression_style": assessment}))
 }

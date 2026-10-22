@@ -8,7 +8,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v16 加载检查 |
+| [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v17 加载、v16 迁移 |
 | [Writing persistence](../src/components/writing/persistence.rs) | 正文与 Writer 原生响应编解码、历史响应及选项读取 |
 | [ExpressionFrequency persistence](../src/components/expression_frequency/persistence.rs) | 标签缓存命名空间与编解码 |
 | [Scenes persistence](../src/components/scenes/persistence.rs) | 将已检查场景转换为存储记录并导入 |
@@ -46,11 +46,11 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 布局 v3 将 `initial_documents` 和 `commit_documents` 中的 `nekos.world` 标识统一改为 `nekos.planning`，涵盖所有分支、初始状态及 tombstone；payload、文档版本和提交关系保持不变。转换由离线迁移工具在最终事务中执行，runtime 只读写新标识，不做双名称回退。若同一边界同时存在新旧标识，唯一键冲突使事务回滚，不覆盖任一记录。v2 数据库只执行该标识转换；v1 及未标版本库先完成下述历史升级，再转换。迁移前自动备份，失败不发布 v3 标记；重复执行当前版本不再转换。
 
-规划状态仅支持 v16；v15 及更早世界会明确拒绝，不推断补全也不重写为新版本。已知 v16 旧形状的加载规范化集中在 [state/migrate.rs](../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
+规划状态当前写入 v17，读取 v16 时在组件边界迁移；v15 及更早世界明确拒绝。v16 旧形状规范化及 v17 升级集中在 [state/migrate.rs](../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
 
 SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/README.md) 的 `nekos-storage-migrate` 执行。运行时打开空库时直接建立当前布局；打开已有数据库时先检查布局，旧布局、未知布局和较新版本均明确拒绝，不在启动时迁移。旧库需停止所有访问它的 runtime，再显式运行工具。普通读写只使用当前布局，不向旧业务表镜像写入。
 
-[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 3，与规划状态文档 v16 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 3，与规划状态文档 v17 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
 
 布局 v2 已移除 `scenes.character_canon` 列和会话 `character_canon` 表。显式 v1 旧库由独立工具在最终事务中删除这两处数据、再完成 v3 标识转换，检查布局与外键后升级为当前版本；不重跑未标版本旧库的历史导入。准备结果（`activity_planner_steps`）、backend 会话和前缀缓存随上下文变化清空，避免复用旧设定；不删除远端资源。场景其他字段、会话关联及文档保留，移除的文本可从迁移前完整备份中恢复。
 
@@ -68,18 +68,20 @@ SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/
 
 验证入口：[迁移工具](../storage-migrate/)、[document_migration](../tests/document_migration.rs)、[history_migration](../tests/history_migration.rs)、[runtime commit](../tests/runtime/commit.rs)、[runtime history](../tests/runtime/history.rs)。历史数据库 fixture 独立建立旧布局，先显式迁移，再由 runtime 验证文档、正文历史及分支可见性；不通过新库生成历史表来模拟旧库。
 
-当前 v16 规划状态加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `components/planning/state/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup/Payoff 的归档 JSON 形状保持不变，加载后提案变体同时持有对应内容及所有者，不能独立设置相互冲突的 kind 与内容。
+历史 v16 规划状态加载还将历史否决记录的逗号拼接 `source` 转为 `sources` 列表。该转换集中在 `components/planning/state/migrate.rs`；当前内存记录和模型输出不经过兼容归一化。已存在的旧字符串只能按其历史编码拆分，无法恢复旧标签本身含逗号时的歧义；新记录按完整标签保存。Opening/Setup/Payoff 的归档 JSON 形状保持不变，加载后提案变体同时持有对应内容及所有者，不能独立设置相互冲突的 kind 与内容。
 
 ## 内部命名与准备结果
 
 准备结果通过 `load_prepared_result` 读取，通过 `insert_prepared_result_if_absent` 写入；写入返回数据库中的胜出结果，保留并发插入的首个胜者及请求内容冲突检查。后端会话与前缀缓存记录定义在 `contracts::backend`，数据库仍保存相同记录。
 
-内部 Rust 名称保留规划状态 v16 的存档字段：`Direction.core` 序列化为 `episode`，`cast_history` 为 `history`，`appearances_through_turn` 为 `appearances_through`，topology 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`CreativeState.selected_payoff` 在内存中以一个 `SelectedPayoff` 同时保存 hook ID 与 opening，文件仍编码为 `selected_payoff` / `payoff_opening`；两者只出现一项时拒绝解码。`setup_attempted_event_ids` 保留 `setup_attempted`。诊断的 `GenerationStage.backend` 保留序列化字段和 SQL 列 `provider`，不需要数据库或世界迁移。
+内部 Rust 名称保留的存档字段：`Direction.core` 序列化为 `episode`，`appearances_through_turn` 为 `appearances_through`，activities 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`CreativeState.selected_payoff` 在内存中以一个 `SelectedPayoff` 同时保存 hook ID 与 opening，文件仍编码为 `selected_payoff` / `payoff_opening`；两者只出现一项时拒绝解码。`setup_attempted_event_ids` 保留 `setup_attempted`。诊断的 `GenerationStage.backend` 保留序列化字段和 SQL 列 `provider`，不需要数据库或世界迁移。
 
 生成尝试在内存中使用 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }}`，SQL 与 JSON 继续使用原 `status` / `error` 列或字段。未知状态、失败却没有错误、非失败却附带错误均在边界拒绝，完成或幂等重复提交会明确清空 SQL error。Session 的分支来源使用 `Option<ForkOrigin { session_id, head }>`；head 自身可为空以支持从首回合前分支，不能在没有父 session 时携带父回合。原 SQL 与 JSON 字段仍由存储边界映射。
 
 文档查找内部通过 `Invisible | Visible(Option<Row>)` 区分无权限边界与可见查询结果；对外仍分别返回 `TurnNotFound` 或文档有无。无记录、tombstone 与 JSON null 的继承含义保持独立。
 
-历史 v16 拓扑记录可以缺少整组时长字段，领域状态明确表示为 `ActivityDuration::Unknown`，重存保留未知而不补造估计；当前互动识别的接受校验拒绝这种状态。旧拓扑降级为 omit 后可能遗留单个 initiator，存档规范化只按明确的动作和载荷形状清除该不适用字段；当前调整解码拒绝带有额外动作参数的 omit，不读取诊断 reason 决定业务意义。
+v16 → v17 在读取时移除内部抽签历史、未选中计数、拓扑调整和方向的拓扑标志。人物侧面实际出现、压力、事件、hook、live 方向及其 opening、身份和来源链保留。可靠的旧双人/多人活动按事实投影到 `activities`，保留已知计时，但不再按组合建立连续性；没有可靠时长的旧结构不生成活动估计。新模型输出只接受显式的上一活动引用，不走历史兼容转换。
+
+重复证据的消费水位由 Planning gameplay 状态保存。v16 的载入边界初始化全局证据下界，之后逐人物记录实际消费水位；已有压力不倒算。生产加载使用实际提交轮次，离线解码以已有 gameplay 识别进度推导下界，不读取诊断 trace。v17 不再执行旧形状规范化；未知字段和损坏结果明确拒绝。迁移不原地重写旧文档，新状态随下一次正常提交保存为 v17。
 
 回合提交接收 Turns 组件的 `PreparedTurn`，其中正文时间已按 Planning 提供的结算时间检查。规划快照保留在 `PlanningCommit` 内部，由其编码为规划状态文档；workflow 只组合准备结果与提交身份，调用 Turns 的持久化函数，由一次 `Storage::commit_batch` 保证正文、世界及用量原子可见。

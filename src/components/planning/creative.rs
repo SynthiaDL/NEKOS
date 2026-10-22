@@ -118,8 +118,6 @@ struct CreativeInput<'a, T> {
     proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
     candidate_count: usize,
     protected_actors: &'a BTreeSet<String>,
-    topology_adjustments: &'a [crate::components::planning::drama::topology::Adjustment],
-    omitted_actors: BTreeSet<String>,
     phase: &'static str,
     task: &'a T,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,7 +204,6 @@ impl<'a> CreativePlanning<'a> {
         })?;
         let turn = context.transcript.len() + 1;
         let mut foreground = planner.state().background.foreground.clone();
-        foreground.retain(|a| !state.topology.omitted().contains(a));
         foreground.push(context.session.player_character.clone());
         let seed = crate::components::planning::drama::projection::sampling_seed(
             config
@@ -364,8 +361,6 @@ impl<'a> CreativePlanning<'a> {
             ),
             candidate_count: settings.candidate_count,
             protected_actors: &self.state.protected_actors,
-            topology_adjustments: &self.state.topology.adjustments,
-            omitted_actors: self.state.topology.omitted(),
             phase: match kind {
                 PlanningTask::Setups => "setups",
                 PlanningTask::Payoff => "payoff",
@@ -740,7 +735,6 @@ mod tests {
             revision: OpeningRevisionId::new(),
             plan: OpeningPlan::Opening {
                 direction: crate::components::planning::drama::Direction {
-                    topology_allocation: false,
                     opening: None,
                     core: crate::components::planning::drama::DirectionCore {
                         id: "fixture".into(),
@@ -836,7 +830,7 @@ mod tests {
             reviews: vec![],
             block_new_reason: None,
             facts: crate::components::planning::drama::events::FactReview::default(),
-            topology_turns: vec![],
+            activity_turns: vec![],
             required_actors: vec![],
             pending_requests: vec![],
         };

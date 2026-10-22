@@ -276,28 +276,21 @@ fn evidence_accepts_escaped_or_paraphrased_text_but_requires_committed_turn() {
     citation(1).validate(&committed).unwrap();
     assert!(citation(2).validate(&committed).is_err());
     citation(1).validate(&committed).unwrap();
-    let mut topology = nekos::components::planning::drama::topology::State::default();
-    topology
+    let mut activities = nekos::components::planning::drama::activity::State::default();
+    activities
         .refresh(
-            &[nekos::components::planning::drama::topology::Turn {
+            &[nekos::components::planning::drama::activity::Turn {
                 turn: 1,
                 scenes: vec![],
-                structures: vec![nekos::components::planning::drama::topology::Structure {
-                    interaction: nekos::components::planning::drama::topology::StructureKind::Dyadic {
-                        duration: nekos::components::planning::drama::topology::ActivityDuration::Estimated(
-                            nekos::components::planning::drama::topology::Duration {
-                                estimate: nekos::components::planning::drama::topology::Estimate {
-                                    shortest: nekos::components::planning::drama::topology::Span::FewMinutes,
-                                    longest: nekos::components::planning::drama::topology::Span::QuarterHour,
-                                },
-                                basis: nekos::components::planning::drama::topology::DurationBasis::CommonSense,
-                            },
-                        ),
-                        since: None,
-                    },
-                    participants: vec!["a".into(), "b".into()],
-                    initiators: vec!["a".into()],
+                activities: vec![nekos::components::planning::drama::activity::Activity {
                     matter: "line one\\nline two".into(),
+                    participants: vec!["a".into(), "b".into()],
+                    shortest: nekos::components::planning::drama::activity::Span::FewMinutes,
+                    longest: nekos::components::planning::drama::activity::Span::QuarterHour,
+                    duration_basis:
+                        nekos::components::planning::drama::activity::DurationBasis::CommonSense,
+                    continues: None,
+                    since: None,
                 }],
             }],
             &committed,

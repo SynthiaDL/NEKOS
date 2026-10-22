@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use super::{
     BTreeMap, BTreeSet, Candidate, ConfigChecked, DeparturePermission, Digest, Direction,
     DirectionCore, DramaAdvanceContext, DramaConfig, DramaState, DramaTrace, Facet, Result, Rng,
-    SeedableRng, Selection, Sha256, Status, StdRng, invalid, pick, repetition_weight,
+    SeedableRng, Selection, Sha256, Status, StdRng, invalid, pick,
     trace::{CastDraw, CastingTrace},
 };
 
@@ -56,21 +56,6 @@ impl DramaState {
                     .iter()
                     .filter(|f| f.characters.contains(&e.facts().actor))
                     .map(|f| {
-                        let count = self
-                            .facet_history
-                            .get(&e.facts().actor)
-                            .into_iter()
-                            .flatten()
-                            .rev()
-                            .take(*config.facet_history_window())
-                            .filter(|id| **id == f.id)
-                            .count();
-                        let misses = self
-                            .missed_facets
-                            .get(&e.facts().actor)
-                            .and_then(|h| h.get(&f.id))
-                            .copied()
-                            .unwrap_or(0);
                         let appeared = self
                             .appearances
                             .iter()
@@ -82,54 +67,15 @@ impl DramaState {
                                     .any(|x| x.actor == e.facts().actor && x.facet_id == f.id)
                             })
                             .count() as u64;
-                        let bonus = 1000
-                            + misses
-                                .saturating_mul(d.miss_bonus_step)
-                                .min(d.miss_bonus_cap);
                         (
                             f.id.clone(),
-                            (repetition_weight(count) * bonus
-                                / (1000 * (1 + appeared * d.appearance_penalty)))
-                                .max(1),
+                            (1000 / (1 + appeared * d.appearance_penalty)).max(1),
                         )
                     })
                     .collect();
                 (e.facts().actor.clone(), weights)
             })
             .collect()
-    }
-
-    pub(super) fn record_misses(
-        &mut self,
-        selections: &[Selection],
-        eligibility: &[Candidate],
-        config: &DramaConfig<ConfigChecked>,
-    ) {
-        for s in selections {
-            let e = eligibility
-                .iter()
-                .find(|e| e.facts().actor == s.actor)
-                .unwrap();
-            let h = self.missed_facets.entry(s.actor.clone()).or_default();
-            for f in config.facets().iter().filter(|f| {
-                f.characters.contains(&s.actor)
-                    && !e.exclusions().iter().any(|x| x.facet_id == f.id)
-                    && !crate::components::planning::drama::realization::legal_profiles(
-                        f,
-                        &s.actor,
-                        eligibility,
-                        "",
-                    )
-                    .is_empty()
-            }) {
-                let n = h.entry(f.id.clone()).or_default();
-                *n = if f.id == s.facet.id {
-                    0
-                } else {
-                    n.saturating_add(1)
-                };
-            }
-        }
     }
 }
 
@@ -171,10 +117,7 @@ pub(super) fn eligible_pool(
 pub(super) fn sample_cast(
     config: &DramaConfig<ConfigChecked>,
     mut pool: BTreeMap<String, Vec<Facet>>,
-    history: &[Vec<String>],
-    facet_history: &BTreeMap<String, Vec<String>>,
     overrides: &BTreeMap<String, BTreeMap<String, u64>>,
-    repeating_actors: &BTreeSet<String>,
     seed: &str,
     turn: usize,
     at: &str,
@@ -193,45 +136,12 @@ pub(super) fn sample_cast(
     let mut draws = Vec::new();
     for slot in 0..size {
         let actors: Vec<_> = pool.keys().cloned().collect();
-        let weights: Vec<_> = actors
-            .iter()
-            .map(|actor| {
-                repetition_weight(
-                    history
-                        .iter()
-                        .rev()
-                        .take(*config.actor_history_window())
-                        .filter(|h| h.contains(actor))
-                        .count(),
-                ) * if repeating_actors.contains(actor) {
-                    2
-                } else {
-                    1
-                }
-            })
-            .collect();
+        let weights = vec![1000; actors.len()];
         let (index, actor_roll) = pick(seed, &format!("actor-{slot}"), &weights);
         let actor = actors[index].clone();
         let mut facets = pool.remove(&actor).unwrap();
         facets.sort_by(|a, b| a.id.cmp(&b.id));
-        let weights_f: Vec<_> = facets
-            .iter()
-            .map(|f| {
-                if let Some(w) = overrides.get(&actor).and_then(|m| m.get(&f.id)) {
-                    return *w;
-                }
-                repetition_weight(
-                    facet_history
-                        .get(&actor)
-                        .into_iter()
-                        .flatten()
-                        .rev()
-                        .take(*config.facet_history_window())
-                        .filter(|id| **id == f.id)
-                        .count(),
-                )
-            })
-            .collect();
+        let weights_f: Vec<_> = facets.iter().map(|f| overrides[&actor][&f.id]).collect();
         // The facet stream depends only on the actor, never on other selected facets.
         let (index, facet_roll) = pick(seed, &format!("facet-{actor}"), &weights_f);
         draws.push(CastDraw {
@@ -302,9 +212,7 @@ impl DramaState {
         // Filter active actor/facet pairs without reweighting by other selected facets.
         let mut eligibility = candidates.to_vec();
         for e in &mut eligibility {
-            if trace.protected_actors.contains(&e.facts().actor)
-                || self.topology.omitted().contains(&e.facts().actor)
-            {
+            if trace.protected_actors.contains(&e.facts().actor) {
                 e.exclude();
             }
             // Not ready to turn from what she is doing: others may still approach her.
@@ -321,10 +229,7 @@ impl DramaState {
             if let Some((mut episode, casting)) = sample_cast(
                 config,
                 pool,
-                &self.cast_history,
-                &self.facet_history,
                 trace.diversity_weights.as_ref().unwrap(),
-                &trace.repeating_actors,
                 seed,
                 turn,
                 at,
@@ -344,7 +249,7 @@ impl DramaState {
                 trace.realizations = Some(episode.selections.clone());
                 let direction = Direction {
                     core: episode,
-                    topology_allocation: false,
+
                     opening: None,
                 };
                 self.prepare_allocation(direction, &eligibility, config, turn)?
@@ -374,7 +279,7 @@ impl DramaState {
         selections.retain_mut(|s| {
             // Not ready to walk away from her scene: only others in it.
             let scene = self
-                .topology
+                .activities
                 .scene_of(&s.actor)
                 .filter(|_| !leave.get(&s.actor).is_some_and(|l| l.leave_scene));
             let mut local = Cow::Borrowed(eligibility);

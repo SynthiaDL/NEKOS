@@ -1,4 +1,4 @@
-//! Audit, verification, ExpressionStyle and ExpressionFrequency prompt sources and review policies.
+//! Audit, verification, `ExpressionStyle` and `ExpressionFrequency` prompt sources and review policies.
 use super::{AuditConfig, CheckedReviewConfig, ReviewConfig, VerificationConfig};
 use crate::components::{
     context::HistorySelection,
@@ -39,8 +39,7 @@ pub struct ReviewConfigFile {
     version: u32,
     expression_style_recognition: RawExpressionStyle,
     expression_style_monitor: RawExpressionStyleMonitor,
-    expression_frequency:
-        crate::components::expression_frequency::config::ExpressionFrequencySettings,
+    expression_frequency: crate::components::expression_frequency::config::RawExpressionFrequency,
     expression_frequency_recognition: RawExpressionFrequencyRecognition,
     audits: Vec<RawAudit>,
     verification: RawVerification,
@@ -92,8 +91,9 @@ impl ReviewConfigFile {
         let c = self;
         let config = ReviewConfig {
             expression_style: ExpressionStyleConfig {
+                writer_model: c.expression_style_monitor.writer_model.clone(),
                 recognition: c.expression_style_recognition.resolve(base)?,
-                monitoring: c.expression_style_monitor.resolve(),
+                monitoring: c.expression_style_monitor.resolve(base)?,
             },
             expression_frequency: c
                 .expression_frequency_recognition

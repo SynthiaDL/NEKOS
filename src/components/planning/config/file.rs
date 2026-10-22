@@ -41,8 +41,6 @@ struct RawDrama {
     minute_cap: f64,
     minutes_per_pressure: f64,
     probability_divisor: f64,
-    actor_history_window: usize,
-    facet_history_window: usize,
     #[serde(rename = "cast_weights")]
     cast_size_weights: [u32; 3],
 }
@@ -252,7 +250,6 @@ struct RawIntervention {
     activity_time: crate::components::planning::drama::time::ActivityTimeConfig,
     max_direction_actors: usize,
     sampling_seed: String,
-    co_observe_permille: u64,
 }
 
 fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama::DramaConfig> {
@@ -275,7 +272,6 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
         } else {
             Some(v.sampling_seed)
         },
-        co_observe_permille: v.co_observe_permille,
     };
     Ok(crate::components::planning::drama::DramaConfig::new(
         crate::components::planning::characterization::Config {
@@ -290,8 +286,6 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
         d.minute_cap,
         d.minutes_per_pressure,
         d.probability_divisor,
-        d.actor_history_window,
-        d.facet_history_window,
         d.cast_size_weights,
     ))
 }

@@ -240,7 +240,7 @@ mod task_contract_tests {
                 let mut value = if props.get("requires_revision").is_some() {
                     serde_json::json!({"requires_revision":false,"review":"ok"})
                 } else if props.get("expression_style").is_some() {
-                    serde_json::json!({"expression_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
+                    serde_json::json!({"expression_style":{"rules":[]}})
                 } else {
                     serde_json::json!({"expression_frequency":{"items":[]}})
                 };
@@ -310,7 +310,7 @@ mod task_contract_tests {
             recognize_expression_style(&client, "instructions", "question", &context)
                 .await
                 .unwrap();
-        assert!(expression_style.value.history.is_empty());
+        assert!(expression_style.value.rules.is_empty());
         let schemas = schemas.lock().unwrap();
         let continuity = &schemas[0]["properties"];
         assert!(continuity.get("elapsed_minutes").is_some());

@@ -11,7 +11,57 @@ use serde_json::json;
 use tokio_rusqlite::rusqlite::{Connection, params};
 
 #[tokio::test]
-async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_boundaries() {
+async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("planning-v16.db");
+    let db = legacy_database(&path);
+    let mut old = serde_json::to_value(PlanningState::default()).unwrap();
+    old["version"] = json!(16);
+    let drama = old["drama"].as_object_mut().unwrap();
+    for field in [
+        "activities",
+        "persona_evidence_floor",
+        "persona_evidence_watermarks",
+    ] {
+        drama.remove(field);
+    }
+    drama.insert(
+        "topology".into(),
+        json!({"turns":[],"through":0,"adjustments":[]}),
+    );
+    drama.insert("history".into(), json!([["a"]]));
+    drama.insert("facet_history".into(), json!({"a":["f"]}));
+    drama.insert("missed_facets".into(), json!({}));
+    drama.insert("pressure".into(), json!(3.5));
+    let source = old.to_string();
+    let native = json!({"role":"model","parts":[{"text":"native"}]}).to_string();
+    seed_legacy(&db, "session", &source, &source, &native);
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    let session = storage.get_session("session").await.unwrap();
+    let migrated = planning_state(&storage, &session).await.unwrap();
+    assert_eq!(migrated.version, 17);
+    assert_eq!(migrated.drama.as_ref().unwrap().persona_evidence_floor, 1);
+    assert_eq!(json!(migrated.drama.as_ref().unwrap().pressure), json!(3.5));
+    let stored = storage
+        .document_at(&Boundary::from(&session), "nekos.planning")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored,
+        Document::encode("nekos.planning", 16, &old).unwrap()
+    );
+    let fork = fork_before_validating_planning(&storage, "session", "old")
+        .await
+        .unwrap();
+    let initial = planning_state(&storage, &fork).await.unwrap();
+    assert_eq!(initial.drama.as_ref().unwrap().persona_evidence_floor, 0);
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), migrated);
+}
+
+#[tokio::test]
+async fn business_rows_are_imported_once_without_changing_payloads_or_fork_boundaries() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("legacy.db");
     let db = legacy_database(&path);
@@ -55,7 +105,7 @@ async fn v16_business_rows_are_imported_once_without_changing_payloads_or_fork_b
         .unwrap();
     assert_eq!(
         document,
-        Document::encode("nekos.planning", 16, &later).unwrap()
+        Document::encode("nekos.planning", later.version, &later).unwrap()
     );
     let fork = fork_before_validating_planning(&storage, session_id, "old")
         .await

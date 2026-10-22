@@ -1,5 +1,5 @@
 version = 4
-database = ".nekos/nekos.sqlite3"
+database = ".nekos/nekos_v3.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
 review_config = "review.toml"

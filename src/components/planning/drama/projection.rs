@@ -8,7 +8,7 @@ use crate::components::planning::proposals::HookView;
 use crate::components::planning::proposals::feedback_input;
 use crate::components::planning::proposals::hook_projection;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CreativeView<'a> {
@@ -53,20 +53,17 @@ impl<'a> CreativeView<'a> {
 #[derive(Serialize)]
 pub struct StateView<'a> {
     activity_coupling: &'a Option<ActivityCoupling>,
-    topology: &'a crate::components::planning::drama::topology::State,
+    activities: &'a crate::components::planning::drama::activity::State,
     creative: CreativeView<'a>,
     pending_allocation: &'a Option<PendingAllocation>,
     appearances: &'a Vec<AppearanceBatch>,
     #[serde(rename = "appearances_through")]
     appearances_through_turn: &'a usize,
-    missed_facets: &'a BTreeMap<String, BTreeMap<String, u64>>,
     pressure: &'a f64,
     cooldown_remaining: &'a usize,
     directions: &'a Vec<Direction>,
     decided_at: &'a Option<String>,
     replaced: &'a Vec<Replacement>,
-    history: &'a Vec<Vec<String>>,
-    facet_history: &'a BTreeMap<String, Vec<String>>,
     ended: &'a Vec<RetiredDirection>,
     window_turns: &'a Vec<usize>,
     metrics: &'a Option<Metrics>,
@@ -76,19 +73,16 @@ impl DramaState {
     pub fn model_view(&self) -> StateView<'_> {
         StateView {
             activity_coupling: &self.activity_coupling,
-            topology: &self.topology,
+            activities: &self.activities,
             creative: CreativeView::new(self, false),
             pending_allocation: &self.pending_allocation,
             appearances: &self.appearances,
             appearances_through_turn: &self.appearances_through_turn,
-            missed_facets: &self.missed_facets,
             pressure: &self.pressure,
             cooldown_remaining: &self.cooldown_remaining,
             directions: &self.directions,
             decided_at: &self.decided_at,
             replaced: &self.replaced,
-            history: &self.cast_history,
-            facet_history: &self.facet_history,
             ended: &self.ended,
             window_turns: &self.window_turns,
             metrics: &self.metrics,

@@ -231,7 +231,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         metrics: None,
         reviews: vec![],
         facts: FactReview::default(),
-        topology_turns: vec![],
+        activity_turns: vec![],
         required_actors: vec![],
         pending_requests: vec![],
         block_new_reason: None,
@@ -268,7 +268,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         .map(|next| state = next)
     }
     .unwrap();
-    assert!(state.cast_history.is_empty());
+    assert!(state.directions.is_empty());
     assert!(state.pending_allocation.is_none());
     assert_eq!(
         state.last_trace.as_ref().unwrap()["skip"],
@@ -293,7 +293,7 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     }
     .unwrap();
     assert_eq!(state.creative.ready_hook().unwrap().id, "ready");
-    assert!(state.cast_history.is_empty());
+    assert!(state.directions.is_empty());
     assert!(state.pending_allocation.is_none());
     assert_eq!(
         state.last_trace.as_ref().unwrap()["skip"],

@@ -164,8 +164,13 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     .unwrap();
     let mut logical = context(&session.id, "expression_style", "audit:stable_character");
     let shared = format!(
-        "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::components::expression_style::policy::INPUT_MARKER
+        "## 当前时间\nnow{}{}",
+        nekos::components::expression_style::policy::INPUT_MARKER,
+        serde_json::json!({"rules": [{
+            "rule": {"id": "technical", "actor": "香草", "definition": "技术腔", "repair": "朴素表达"},
+            "history": [{"turn": 1, "utterance": 1, "text": "旧发言"}],
+            "candidate": "现在"
+        }]})
     );
     for index in 0..2 {
         let capture = temp.path().join(format!("evidence-{index}"));
@@ -186,8 +191,8 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
                 .unwrap();
         let request = value.to_string();
         assert!(request.contains("recent-turn"));
-        assert!(request.contains("independent speech window"));
-        assert!(request.contains("only for expression_style"));
+        assert!(request.contains("independent per-rule speech window"));
+        assert!(request.contains("do not expand any character audit's authority"));
         assert!(request.contains("旧发言"));
     }
 }

@@ -21,7 +21,7 @@ pub async fn recognize_expression_style(
     }
     let task = StructuredRequest {
         logical_context: Some(context.clone()),
-        name: "expression_style_recognition".into(),
+        name: "expression_style_recognition_v2".into(),
         instructions: instructions.into(),
         developer_instructions: question.into(),
         input: context.input.clone(),

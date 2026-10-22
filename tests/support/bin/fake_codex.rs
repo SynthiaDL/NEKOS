@@ -112,7 +112,7 @@ fn main() {
                     .pointer("/outputSchema/properties/expression_style")
                     .is_some()
                 {
-                    json!({"expression_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
+                    json!({"expression_style":{"rules":[]}})
                 } else if params
                     .pointer("/outputSchema/properties/greeting")
                     .is_some()

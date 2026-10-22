@@ -1,6 +1,6 @@
 //! Persistent Planning component state: background facts, recognition progress, and
 //! dramatic proposals/control state. This is not a complete world-fact database.
-//! Payload version remains v16; older payloads require a new session.
+//! v17 is current; v16 is migrated only at this stored-document boundary.
 use crate::components::error::Error;
 use crate::components::error::Result;
 mod migrate;
@@ -18,7 +18,7 @@ pub struct PlanningState {
 impl Default for PlanningState {
     fn default() -> Self {
         Self {
-            version: 16,
+            version: 17,
             through_time: None,
             observed_through_turn_id: None,
             background: crate::components::planning::background::BackgroundState::default(),
@@ -28,11 +28,20 @@ impl Default for PlanningState {
 }
 impl PlanningState {
     pub fn decode(raw: &str) -> Result<Self> {
+        Self::decode_at(raw, None)
+    }
+
+    pub(crate) fn decode_at(raw: &str, committed_turn: Option<usize>) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(raw)?;
-        if value["version"] != 16 || !value["background"].is_object() {
+        if !matches!(value["version"].as_u64(), Some(16 | 17)) || !value["background"].is_object() {
             return Err(Error::IncompatiblePlanningState);
         }
-        let state: Self = serde_json::from_value(migrate::normalize(value))?;
+        let value = if value["version"] == 16 {
+            migrate::to_current(value, committed_turn)?
+        } else {
+            value
+        };
+        let state: Self = serde_json::from_value(value)?;
         if let Some(t) = &state.through_time {
             timestamp(t)?;
         }

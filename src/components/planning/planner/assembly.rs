@@ -38,8 +38,7 @@ enum CheckedRecognition {
     },
     Interaction {
         value: InteractionResult,
-        topology: crate::components::planning::drama::topology::State,
-        required: std::collections::BTreeSet<String>,
+        activities: crate::components::planning::drama::activity::State,
     },
     Events {
         value: EventsResult,
@@ -169,7 +168,7 @@ impl Recognitions {
                 appearances: persona.appearances,
                 drama: Some(InterventionAssessment {
                     eligibility: persona.eligibility,
-                    topology_turns: interaction.topology_turns,
+                    activity_turns: interaction.activity_turns,
                     required_actors: interaction.required_actors,
                     pending_requests: interaction.pending_requests,
                     reviews: events.reviews,
@@ -314,25 +313,20 @@ impl WorldPlanningSession<'_> {
                 }
             }
             RecognitionResult::Interaction(value) => {
-                let topology = state.topology.clone();
+                let activities = state.activities.clone();
                 let mut characters = self.characters.clone();
                 characters.push(player.clone());
-                let topology =
-                    topology.refreshed(&value.topology_turns, &committed, &characters)?;
-                let required =
-                    crate::components::planning::drama::validate::validate_required_actors(
-                        &value.required_actors,
-                        &self.characters,
-                        player,
-                    )?;
+                let activities =
+                    activities.refreshed(&value.activity_turns, &committed, &characters)?;
+                crate::components::planning::drama::validate::validate_required_actors(
+                    &value.required_actors,
+                    &self.characters,
+                    player,
+                )?;
                 for request in &value.pending_requests {
                     request.validate(&self.characters, committed.last().map_or(0, |(n, _)| *n))?;
                 }
-                CheckedRecognition::Interaction {
-                    value,
-                    topology,
-                    required,
-                }
+                CheckedRecognition::Interaction { value, activities }
             }
             RecognitionResult::Metrics(value) => self.prepare_metrics(value, player)?,
             RecognitionResult::Events(value) => self.prepare_events(value, &background.value)?,
@@ -461,7 +455,6 @@ impl WorldPlanningSession<'_> {
         let mut batch = Recognitions::default();
         let mut next = self.state.clone();
         let mut protected = std::collections::BTreeSet::new();
-        let mut required = std::collections::BTreeSet::new();
         let mut reviews = Vec::new();
         for result in values {
             if result.state.origin != self.boundary
@@ -489,13 +482,8 @@ impl WorldPlanningSession<'_> {
                     drama.appearances_through_turn = through;
                     batch.persona.replace(value).is_some()
                 }
-                CheckedRecognition::Interaction {
-                    value,
-                    topology,
-                    required: actors,
-                } => {
-                    drama.topology = topology;
-                    required = actors;
+                CheckedRecognition::Interaction { value, activities } => {
+                    drama.activities = activities;
                     batch.interaction.replace(value).is_some()
                 }
                 CheckedRecognition::Events {
@@ -525,7 +513,6 @@ impl WorldPlanningSession<'_> {
             background.state.next,
             AdvanceChecks {
                 protected_actors: protected,
-                required_actors: required,
                 reviews,
             },
         )?;
@@ -549,7 +536,7 @@ impl WorldPlanningSession<'_> {
                 appearances: value.appearances,
             }));
             values.push(RecognitionResult::Interaction(InteractionResult {
-                topology_turns: a.topology_turns,
+                activity_turns: a.activity_turns,
                 required_actors: a.required_actors,
                 pending_requests: a.pending_requests,
             }));
@@ -733,7 +720,6 @@ pub(in crate::components::planning) struct PreparedAdvance<'a> {
 }
 struct AdvanceChecks {
     protected_actors: BTreeSet<String>,
-    required_actors: BTreeSet<String>,
     reviews: Vec<
         crate::components::planning::drama::DirectionReview<
             crate::components::planning::drama::ReviewChecked,
@@ -745,7 +731,6 @@ type AdvanceParts<'a> = (
     &'a [String],
     DramaAdvanceContext<'a>,
     DramaState,
-    BTreeSet<String>,
     BTreeSet<String>,
     Vec<
         crate::components::planning::drama::DirectionReview<
@@ -769,7 +754,6 @@ impl<'a> PreparedAdvance<'a> {
             context,
             snapshot,
             checks.protected_actors,
-            checks.required_actors,
             checks.reviews,
         )
     }
@@ -816,7 +800,7 @@ impl WorldPlanningSession<'_> {
                 .ok_or_else(|| invalid("missing drama state; use :new"))?;
             // A turn begins when the previous one ended; the first turn's start is unknown.
             let transcript = &self.context.transcript;
-            state.topology.stamp(&|turn| {
+            state.activities.stamp(&|turn| {
                 transcript
                     .iter()
                     .find(|t| t.turn.turn_sequence.checked_add(1) == u64::try_from(turn).ok())
@@ -947,7 +931,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     ) -> Result<Self> {
         let planning = settings.planner();
         let config = settings.drama();
-        if state.version != 16
+        if state.version != 17
             || state
                 .through_time
                 .as_ref()
@@ -1225,7 +1209,7 @@ mod tests {
         let (reviewed, records) = review.into_parts();
         assert_eq!(records.len(), 1);
         let document = reviewed.unwrap().into_commit().into_document().unwrap();
-        let committed: PlanningState = document.decode(16).unwrap();
+        let committed: PlanningState = document.decode(17).unwrap();
         let creative = &committed.drama.unwrap().creative;
         let before = &original.drama.unwrap().creative;
         assert_eq!(creative.events, before.events);
@@ -1271,7 +1255,7 @@ mod tests {
             let decoded = world.map(|p| {
                 p.into_document()
                     .unwrap()
-                    .decode::<PlanningState>(16)
+                    .decode::<PlanningState>(17)
                     .unwrap()
             });
             assert_eq!(decoded, original);

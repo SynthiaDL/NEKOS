@@ -3,7 +3,6 @@ use super::support::{
     warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
-use nekos::components::context::persistence::load_context;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::drama::ExitKind;
 use nekos::components::planning::persistence::planning_state;
@@ -62,7 +61,6 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
         .drama
         .unwrap();
     assert!(next_state.directions.is_empty());
-    assert_eq!(next_state.cast_history.len(), 1);
     assert_eq!(next_state.ended[0].exit, ExitKind::Superseded);
     let markers = storage
         .history_from_head(Some(second.turn_id.clone()), Some(first.turn_id.clone()))
@@ -132,51 +130,22 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
-async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary() {
-    let (dir, storage) = database().await;
+async fn repetition_watermarks_replay_after_failure_and_fork_with_world_boundary() {
+    let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
     let before = planning_state(&storage, &session).await.unwrap();
-    let planner = EndpointClient {
-        repeat_topology: true,
-        ..Default::default()
-    };
-    // Backfill identifies the existing committed comparison turns; no new facts are invented.
-    // Warmup saved empty recognitions, so make a branch-compatible initial recognition fixture.
-    let mut prepared = before.clone();
-    let committed = load_context(&storage, &session.id)
-        .await
-        .unwrap()
-        .transcript;
-    let topology = prepared.drama.as_mut().unwrap();
-    let through = topology.topology.recognized_through_turn;
-    topology.topology.turns = committed
-        .iter()
-        .filter(|t| usize::try_from(t.turn.turn_sequence).unwrap() <= through)
-        .map(|t| nekos::components::planning::drama::topology::Turn {
-            turn: usize::try_from(t.turn.turn_sequence).unwrap(),
-            scenes: vec![],
-            structures: vec![nekos::components::planning::drama::topology::Structure {
-                interaction: nekos::components::planning::drama::topology::StructureKind::IndependentEnvironment,
-                participants: vec!["巧克力".into()],
-                initiators: vec!["巧克力".into()],
-                matter: t.narrative.clone(),
-            }],
-        })
-        .collect();
-    // Exercise real storage/prepare/replay, using the actual snapshot table at this boundary.
-    let db = tokio_rusqlite::rusqlite::Connection::open(dir.path().join("world.sqlite3")).unwrap();
-    db.execute(
-        "UPDATE commit_documents SET payload_json=?1 WHERE turn_id=?2 AND kind='nekos.planning'",
-        tokio_rusqlite::rusqlite::params![
-            serde_json::to_string(&prepared).unwrap(),
-            session.last_turn_id
-        ],
-    )
-    .unwrap();
+    assert!(
+        before
+            .drama
+            .as_ref()
+            .unwrap()
+            .persona_evidence_watermarks
+            .is_empty()
+    );
+    let planner = EndpointClient::default();
     let config = endpoint_prompts();
     let runtime = fixture_runtime(
         storage.clone(),
@@ -191,35 +160,32 @@ async fn topology_adjustments_replay_after_failure_and_fork_with_world_boundary(
     .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(
         runtime
-            .run_turn(&session.id, "", "topology-fail")
+            .run_turn(&session.id, "", "repetition-fail")
             .await
             .is_err()
     );
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), prepared);
-    let writer = FakeWriter::successful(2);
-    let received_inputs = writer.writes.clone();
-    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(2), config)
-        .unwrap()
-        .with_fixture_recognition(Arc::new(planner.clone()));
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    let runtime = fixture_runtime(
+        storage.clone(),
+        FakeWriter::successful(2),
+        FakeCorrector::passing(2),
+        config,
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(planner.clone()));
     let first = runtime
-        .run_turn(&session.id, "", "topology-retry")
+        .run_turn(&session.id, "", "repetition-retry")
         .await
         .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 5);
-    assert!(received_inputs.lock().unwrap()[0].contains("topology_adjustments"));
     let boundary = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
-    assert_eq!(
-        boundary.background.foreground,
-        prepared.background.foreground
-    );
-    assert_eq!(
-        boundary.drama.as_ref().unwrap().topology.adjustments.len(),
-        1
-    );
+    let watermarks = &boundary.drama.as_ref().unwrap().persona_evidence_watermarks;
+    assert_eq!(watermarks.len(), 8);
+    assert!(watermarks.values().all(|turn| *turn == 2));
     let second = runtime
-        .run_turn(&session.id, "", "topology-next")
+        .run_turn(&session.id, "", "repetition-next")
         .await
         .unwrap();
     let fork = fork_before_validating_planning(&storage, &session.id, &second.turn_id)
@@ -347,7 +313,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         .unwrap();
     assert!(state.strongly_coupled());
     assert!(state.pending_allocation.is_none());
-    assert!(!state.cast_history.is_empty());
+    assert!(!state.directions.is_empty());
     for direction in &state.directions {
         for selection in &direction.core.selections {
             assert!(allowed.contains(&selection.facet.id));

@@ -46,16 +46,16 @@ pub fn advance(
         .map(|e| e.actor.clone())
         .collect();
     let mut assessment = assessment.clone();
-    assessment.topology_turns = planner
+    assessment.activity_turns = planner
         .context()
         .transcript
         .iter()
         .map(|t| usize::try_from(t.turn.turn_sequence).unwrap())
-        .filter(|turn| *turn > state.topology.recognized_through_turn)
-        .map(|turn| nekos::components::planning::drama::topology::Turn {
+        .filter(|turn| *turn > state.activities.recognized_through_turn)
+        .map(|turn| nekos::components::planning::drama::activity::Turn {
             turn,
             scenes: vec![],
-            structures: vec![],
+            activities: vec![],
         })
         .collect();
     let background = BackgroundUpdate {
@@ -81,7 +81,7 @@ pub fn advance(
             appearances,
         }),
         RecognitionResult::Interaction(nekos::components::planning::InteractionResult {
-            topology_turns: assessment.topology_turns,
+            activity_turns: assessment.activity_turns,
             required_actors: assessment.required_actors,
             pending_requests: assessment.pending_requests,
         }),

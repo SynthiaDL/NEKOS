@@ -14,7 +14,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 启动配置不再提供 `character_canon`；该旧字段作为未知字段明确拒绝。场景上下文由 scene 提供，空白 `:new` 不携带额外设定。
 
-`runtime.toml` 为 v4，planning 为 v2，writing 为 v1，review 为 v2；世界存档仍为 v16。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
+`runtime.toml` 为 v4，planning 为 v2，writing 为 v1，review 为 v2；世界存档为 v17（v16 在读取边界迁移）。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
 
 [RuntimeConfigFile](../src/config/load.rs) 将文件解析与凭据解析分开。凭据通过各 HTTP 后端的 `api_key_env` 明确引用环境变量，真实值不写入 Git，也不进入 Debug 或错误诊断。未启用功能不要求其 HTTP 凭据。配置来源只用于错误诊断：加载失败的错误链携带已知配置文件路径、字段或功能绑定；凭据缺失时报告 `api_key_env` 实际指定的变量名；直接解析内存字符串只报告字段/位置，不虚构文件路径。底层 I/O、TOML 和 inference 错误保留在错误链中。配置不进行隐式覆盖或继承。
 
@@ -52,15 +52,17 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 各项审校、终验及返修后 continuity 的 `history_window` 独立配置：`"full"` 表示完整已提交历史，正整数表示最近回合窗口。ExpressionFrequency 识别拥有自己的近期窗口；ExpressionStyle 与 ExpressionFrequency 的频率统计窗口也分别配置。ExpressionStyle 的模型绑定为 `runtime.toml` 的 `[expression_style]`，指令和识别问题在 review 文件的 `[expression_style_recognition]` 明确声明；它不再是人物审校的返回字段，也不要求配置某项 character 审校。
 
-规划的 `intervention.window` 只定义指标统计所需范围；`planner.input_windows` 分别定义各规划功能的近期上下文，由 `PlanningConfig` 持有；Drama 的统计窗口与这些模型输入窗口独立。`0` 明确表示不额外添加近期正文。未处理事件、互动记录和指标证据属于必要输入，不会为了满足近期窗口而被截掉；事件任务的 `event_turns` 始终只标记尚未识别的事实，额外上下文不会扩大处理范围。Persona 与 Metrics 的证据始终只来自已提交历史；开关 Characterization 不会加入本轮输入或改变这两项能力的证据范围。Actor 抽取历史与 facet 抽取历史分别由 `actor_history_window`、`facet_history_window` 控制。
+规划的 `intervention.window` 只定义指标统计所需范围；`planner.input_windows` 分别定义各规划功能的近期上下文，由 `PlanningConfig` 持有；Drama 的统计窗口与这些模型输入窗口独立。`0` 明确表示不额外添加近期正文。未处理事件、互动记录和指标证据属于必要输入，不会为了满足近期窗口而被截掉；事件任务的 `event_turns` 始终只标记尚未识别的事实，额外上下文不会扩大处理范围。Persona 与 Metrics 的证据始终只来自已提交历史；开关 Characterization 不会加入本轮输入或改变这两项能力的证据范围。内部选择历史不再参与权重；仅正文实际侧面出现次数由 `intervention.diversity.appearance_window` 控制窗口。
 
 Opening、Setups、Payoff、Opening review 和 Opening revision 各有指令、候选数量、近期事件数、历史窗口及期限。Review/revision 处理已经选定的一项 opening，候选数量必须为 1。Opening 的候选数量不再改变 Setups 或 Payoff。Workflow 的 Writer 返修预算由 `workflow.max_revision_rounds` 明确给出，范围为 1..10。
 
 各功能自身的 `enabled` 开关及 workflow 条件决定是否执行；配置缺失不会被当作关闭开关。表达风格禁用、无回合提醒及按分支抽样分别以 `enabled = false`、`turn_reminder_file = "none"`、`sampling_seed = "branch"` 明确表示。
 
+ExpressionStyle 和 ExpressionFrequency 在 review 文件中分别显式声明 `enabled`、精确匹配初稿模型的 `writer_model` 和完整 `ruleset_file`。所选文件各自包含完整策略参数及目录路径；目录路径相对于规则集文件。禁用时仍检查完整规则集，运行时不发出调用；不存在模型家族推断或配置继承。完整示例和关闭方式见[表达控制](expression-controls.md)。旧的内嵌窗口与目录字段应迁移到规则集文件，不提供兼容别名。
+
 ExpressionStyle 文件开关在加载边界转换为 `monitoring: Option<expression_style_monitor::Config>`，启用的运行态配置不再携带第二个 `enabled`。共享表达目录与人物表达目录分别解码为 `SharedCatalog`、`CharacterCatalog`，前者必须有自然表达 fallback，后者必须有明确人物；原目录中的说明元数据继续允许保留，混入另一类目录的业务字段会明确拒绝。
 
-启用 ExpressionStyle 且初稿包含可识别的香草发言时，会增加一次独立的 ExpressionStyle 模型调用，与审校和 ExpressionFrequency 并行。没有相应发言则不调用。频率判断仍由原有领域规则完成；拆分改变模型调用数量，不代表识别质量已经实测改善。
+启用 ExpressionStyle 且初稿包含目录规则所指定人物的可识别发言时，会增加一次独立的 ExpressionStyle 模型调用，与审校和 ExpressionFrequency 并行。没有相应发言则不调用。频率判断仍由原有领域规则完成；拆分改变模型调用数量，不代表识别质量已经实测改善。
 
 ## 装配与持久状态
 
