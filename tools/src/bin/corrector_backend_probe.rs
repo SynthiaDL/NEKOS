@@ -5,8 +5,7 @@ use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::components::context::CommittedContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::review::client::AuditFormat;
-use nekos::components::review::client::CorrectorClient;
-use nekos::components::review::client::ReviewAdapter;
+use nekos::components::review::client::audit_task;
 use nekos::components::review::config::ReviewConfig;
 use nekos::components::review::requests::AuditRequest;
 use nekos::components::writing::TurnDraft;
@@ -22,7 +21,12 @@ use std::{
 };
 
 enum ReplayClient {
-    Production(ReviewAdapter),
+    Production(
+        (
+            nekos::inference::types::ConfiguredClient<nekos::inference::InferenceClient>,
+            AuditFormat,
+        ),
+    ),
     ClaimLedger(nekos::inference::types::ConfiguredClient<nekos::inference::InferenceClient>),
 }
 impl ReplayClient {
@@ -35,15 +39,16 @@ impl ReplayClient {
         >,
     > {
         match self {
-            Self::Production(client) => {
-                client
-                    .audit_task(
-                        request.task,
-                        &request.instructions,
-                        &request.question,
-                        &request.context,
-                    )
-                    .await
+            Self::Production((client, format)) => {
+                audit_task(
+                    client,
+                    *format,
+                    request.task,
+                    &request.instructions,
+                    &request.question,
+                    &request.context,
+                )
+                .await
             }
             Self::ClaimLedger(client) => {
                 nekos_tools::claim_ledger::audit(client, AuditFormat::Review, request).await
@@ -52,8 +57,7 @@ impl ReplayClient {
     }
     fn runtime(&self) -> Option<&nekos::inference::Runtime> {
         match self {
-            Self::Production(client) => client.runtime(),
-            Self::ClaimLedger(client) => client.runtime(),
+            Self::Production((client, _)) | Self::ClaimLedger(client) => client.runtime(),
         }
     }
 }

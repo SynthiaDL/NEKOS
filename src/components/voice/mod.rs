@@ -16,7 +16,7 @@ use crate::inference::LogicalContext;
 use crate::inference::types::CallInput;
 use crate::inference::types::ModelContent;
 use crate::inference::types::ModelOutput;
-use client::VoiceClient;
+use crate::inference::types::StructuredClient;
 use config::VoiceConfig;
 pub(crate) struct VoiceCheck<'a> {
     pub(crate) window: Window,
@@ -43,7 +43,7 @@ impl<'a> VoiceCheck<'a> {
     }
     pub(crate) async fn recognize(
         &self,
-        client: &dyn VoiceClient,
+        client: &dyn StructuredClient,
         scope: &TurnContext<'_>,
     ) -> Result<ModelOutput<Assessment>> {
         let selected_turn_ids = scope
@@ -72,19 +72,19 @@ impl<'a> VoiceCheck<'a> {
             history: vec![],
             input: CallInput::Text(self.window.input()?),
         };
-        client
-            .recognize_voice(
-                &render_player_character(
-                    &self.config.instructions,
-                    &scope.context.session.player_character,
-                ),
-                &render_player_character(
-                    &self.config.question,
-                    &scope.context.session.player_character,
-                ),
-                &context,
-            )
-            .await
+        client::recognize_voice(
+            client,
+            &render_player_character(
+                &self.config.instructions,
+                &scope.context.session.player_character,
+            ),
+            &render_player_character(
+                &self.config.question,
+                &scope.context.session.player_character,
+            ),
+            &context,
+        )
+        .await
     }
     pub(crate) fn decide(&self, assessment: Assessment, boundary: &str) -> Result<Decision> {
         let decision = self.window.decide(assessment, self.policy, boundary)?;

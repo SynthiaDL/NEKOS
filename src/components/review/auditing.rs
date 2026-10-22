@@ -1,6 +1,6 @@
 //! Typed audit evidence and aggregation of independent capability decisions.
 use super::{
-    client::{AuditTask, CorrectorClient, CorrectorOutput},
+    client::{AuditFormat, AuditTask, CorrectorOutput},
     config::AuditConfig,
     feedback::ReviewFeedback,
     protocol::{FeedbackChecked, ReviewResult, checked_audit},
@@ -13,6 +13,7 @@ use crate::components::context::TurnContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::TurnDraft;
 use crate::config::Error as ConfigError;
+use crate::inference::types::StructuredClient;
 pub(crate) enum Evidence {
     Continuity { elapsed_minutes: Option<u32> },
     Character,
@@ -54,6 +55,7 @@ impl Assessment {
 }
 pub(crate) struct AuditExecutor<'a, C> {
     pub(crate) client: &'a C,
+    pub(crate) format: AuditFormat,
     pub(crate) prompt: &'a AuditConfig,
 }
 pub(crate) struct LocalDecisions {
@@ -72,7 +74,7 @@ impl ReviewReport {
         draft
     }
 }
-impl<C: CorrectorClient> AuditExecutor<'_, C> {
+impl<C: StructuredClient> AuditExecutor<'_, C> {
     pub(crate) async fn audit(
         &self,
         turn: &TurnContext<'_>,
@@ -111,6 +113,7 @@ impl<C: CorrectorClient> AuditExecutor<'_, C> {
         };
         checked_audit(
             self.client,
+            self.format,
             request.task,
             feedback.proposals(),
             &request.instructions,

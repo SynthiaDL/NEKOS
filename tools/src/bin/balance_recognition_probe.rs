@@ -14,7 +14,7 @@ struct Args {
     turns: Option<usize>,
 }
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::balance::client::BalanceClient;
+use nekos::components::balance::client::recognize_balance;
 use nekos::components::balance::config::BalanceSettings;
 use nekos::components::balance::policy::Config;
 use nekos::components::balance::policy::Request;
@@ -32,10 +32,6 @@ use nekos::inference::types::ModelContent;
 const BATCH: usize = 40;
 
 #[tokio::main]
-#[expect(
-    clippy::too_many_lines,
-    reason = "keep experiment setup, measurement, and artifact export as one explicit sequence"
-)]
 async fn main() -> nekos::Result<()> {
     let args = Args::parse();
     let limit = args.turns;
@@ -67,7 +63,7 @@ async fn main() -> nekos::Result<()> {
     let Corpus { request, sources } = speech_corpus(&context, &config, limit);
     let store = nekos::storage::Storage::open(out.with_extension("sqlite3")).await?;
     let client = nekos::config::prepare_client(runtime.balance().clone(), runtime.llm_backends())?
-        .build_balance(&store)?;
+        .build_structured(Some(&store))?;
     let instructions = render_player_character(&prompts.balance.instructions, &player);
     let question = config.catalog.recognition_question();
     let prefix = context_cache_prefix(&context);
@@ -103,16 +99,11 @@ async fn main() -> nekos::Result<()> {
             }),
             fixed: vec![ModelContent::user_text(prefix.clone())],
             history: vec![],
-            input: CallInput::Parts(vec![
-                InputPart::cached(""),
-                InputPart::text(&batch.input()?),
-            ]),
+            input: CallInput::Parts(vec![InputPart::cached(""), InputPart::text(batch.input()?)]),
         };
         let (client, instructions, question) = (&client, &instructions, &question);
         pending.push(async move {
-            let output = client
-                .recognize_balance(instructions, question, &logical)
-                .await;
+            let output = recognize_balance(client, instructions, question, &logical).await;
             (index, output)
         });
     }

@@ -67,7 +67,7 @@ impl GeminiClient {
         Ok(self
             .complete_with_delivery(
                 &invocation,
-                &crate::inference::Delivery::Inline { messages: vec![] },
+                &crate::inference::Delivery::Inline { messages: &[] },
                 &invocation.request().input,
             )
             .await?
@@ -80,7 +80,7 @@ impl GeminiClient {
     async fn complete_with_delivery(
         &self,
         r: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
-        delivery: &crate::inference::Delivery,
+        delivery: &crate::inference::Delivery<'_>,
         input: &crate::inference::types::CallInput,
     ) -> Result<NativeOutput<Value>> {
         let r = r.request();
@@ -109,8 +109,8 @@ impl GeminiClient {
         normalize_schema(&mut schema);
         let user = ModelContent::user_text(input.text());
         let mut contents: Vec<_> = match delivery {
-            crate::inference::Delivery::Inline { messages } => messages.iter().collect(),
-            crate::inference::Delivery::Cached { tail, .. } => tail.iter().collect(),
+            crate::inference::Delivery::Inline { messages } => messages.to_vec(),
+            crate::inference::Delivery::Cached { tail, .. } => tail.to_vec(),
         };
         contents.push(&user);
         let mut body = json!({
@@ -222,36 +222,6 @@ impl GeminiClient {
 }
 
 #[derive(Clone)]
-pub struct OpenRouterClient {
-    transport: OpenAiClient,
-}
-
-impl OpenRouterClient {
-    pub fn new(
-        key: String,
-        base: &str,
-        model: String,
-        provider: String,
-        effort: String,
-        attempts: u32,
-    ) -> Result<Self> {
-        Ok(Self {
-            transport: OpenAiClient::new(key, base, model, attempts, effort)?
-                .with_openrouter_provider(provider)?,
-        })
-    }
-    pub fn model_name(&self) -> &str {
-        self.transport.model_name()
-    }
-    pub(crate) async fn complete_request(
-        &self,
-        r: StructuredRequest,
-    ) -> Result<ModelOutput<Value>> {
-        self.transport.complete_request(r).await
-    }
-}
-
-#[derive(Clone)]
 pub struct OpenAiClient {
     http: reqwest::Client,
     api_key: SecretString,
@@ -346,7 +316,7 @@ impl OpenAiClient {
     fn encode_request(
         &self,
         request: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
-        history: &[ModelContent],
+        history: &[&ModelContent],
         strict_schema: bool,
         input: &crate::inference::types::CallInput,
         cache_key: Option<&str>,
@@ -423,7 +393,7 @@ impl OpenAiClient {
         &self,
         request: &StructuredRequest,
         input: &crate::inference::types::CallInput,
-        history: &[ModelContent],
+        history: &[&ModelContent],
         schema: &Value,
         reasoning_effort: &str,
         strict_schema: bool,
@@ -452,7 +422,7 @@ impl OpenAiClient {
             };
             messages.push(json!({"role": role, "content": developer_instructions}));
         }
-        messages.extend(history.iter().map(openrouter_message));
+        messages.extend(history.iter().copied().map(openrouter_message));
         messages.push(json!({"role": "user", "content": user}));
         let mut body = json!({
                 "model": self.model,
@@ -483,7 +453,7 @@ impl OpenAiClient {
     async fn complete_native(
         &self,
         request: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
-        history: &[ModelContent],
+        history: &[&ModelContent],
         strict_schema: bool,
         input: &crate::inference::types::CallInput,
         cache_key: Option<&str>,
@@ -1051,7 +1021,7 @@ impl GeminiClient {
     pub(crate) async fn create_cache(
         &self,
         system_instruction: &str,
-        contents: &[ModelContent],
+        contents: &[&ModelContent],
         display_name: &str,
         ttl_seconds: u64,
     ) -> Result<CacheOutput> {
@@ -1082,7 +1052,7 @@ impl GeminiClient {
         response.into_cache_output()
     }
 
-    pub(crate) async fn count_tokens(&self, contents: &[ModelContent]) -> Result<u64> {
+    pub(crate) async fn count_tokens(&self, contents: &[&ModelContent]) -> Result<u64> {
         let body = json!({"contents": contents});
         let url = format!("{}/models/{}:countTokens", self.api_base, self.model);
         let (response, _, _): (GeminiCountTokensResponse, _, _) = self
@@ -1174,40 +1144,11 @@ impl StructuredClient for OpenAiClient {
     }
 }
 
-impl StructuredClient for OpenRouterClient {
-    fn cache_identity(&self) -> Option<String> {
-        self.transport.cache_identity()
-    }
-    fn model_name(&self) -> &str {
-        self.model_name()
-    }
-    fn backend_name(&self) -> &'static str {
-        "openrouter"
-    }
-    fn complete_native(
-        &self,
-        request: StructuredRequest,
-    ) -> crate::inference::BackendFuture<'_, crate::inference::types::NativeOutput<Value>> {
-        crate::inference::complete_unmanaged_native(std::sync::Arc::new(self.clone()), request)
-    }
-    fn complete(
-        &self,
-        r: StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = crate::inference::Result<ModelOutput<Value>>> + Send + '_>>
-    {
-        if r.logical_context.is_some() {
-            crate::inference::complete_unmanaged(std::sync::Arc::new(self.clone()), r)
-        } else {
-            Box::pin(self.complete_request(r))
-        }
-    }
-}
-
 impl ExplicitCache for GeminiClient {
     fn create_cache<'a>(
         &'a self,
         instructions: &'a str,
-        contents: &'a [ModelContent],
+        contents: &'a [&'a ModelContent],
         name: &'a str,
         ttl: u64,
     ) -> CacheFuture<'a, CacheOutput> {
@@ -1222,7 +1163,7 @@ impl ExplicitCache for GeminiClient {
     fn renew_cache<'a>(&'a self, name: &'a str, ttl: u64) -> CacheFuture<'a, CacheOutput> {
         Box::pin(GeminiClient::renew_cache(self, name, ttl))
     }
-    fn count_tokens<'a>(&'a self, contents: &'a [ModelContent]) -> CacheFuture<'a, u64> {
+    fn count_tokens<'a>(&'a self, contents: &'a [&'a ModelContent]) -> CacheFuture<'a, u64> {
         Box::pin(GeminiClient::count_tokens(self, contents))
     }
 }
@@ -1249,11 +1190,11 @@ impl crate::inference::Backend for GeminiClient {
         context: &'a crate::inference::LogicalContext,
         _handle: Option<&'a str>,
         _events: &'a dyn crate::inference::SessionEvents,
-        delivery: &'a crate::inference::Delivery,
+        delivery: &'a crate::inference::Delivery<'a>,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
             let input = context.http_input();
-            let empty = crate::inference::Delivery::Inline { messages: vec![] };
+            let empty = crate::inference::Delivery::Inline { messages: &[] };
             let delivery = if context.uses_native_messages() {
                 delivery
             } else {
@@ -1301,7 +1242,7 @@ impl crate::inference::Backend for OpenAiClient {
         context: &'a crate::inference::LogicalContext,
         _handle: Option<&'a str>,
         _events: &'a dyn crate::inference::SessionEvents,
-        delivery: &'a crate::inference::Delivery,
+        delivery: &'a crate::inference::Delivery<'a>,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
             let messages = delivery.inline_messages()?;
@@ -1361,38 +1302,6 @@ impl crate::inference::Backend for OpenAiClient {
         })
     }
 }
-impl crate::inference::Backend for OpenRouterClient {
-    fn supports_sessions(&self) -> bool {
-        false
-    }
-    fn name(&self) -> &'static str {
-        "openrouter"
-    }
-    fn model(&self) -> &str {
-        self.model_name()
-    }
-    fn identity(&self) -> String {
-        StructuredClient::cache_identity(self).unwrap()
-    }
-    fn generate<'a>(
-        &'a self,
-        request: &'a crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
-        context: &'a crate::inference::LogicalContext,
-        handle: Option<&'a str>,
-        events: &'a dyn crate::inference::SessionEvents,
-        delivery: &'a crate::inference::Delivery,
-    ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
-        crate::inference::Backend::generate(
-            &self.transport,
-            request,
-            context,
-            handle,
-            events,
-            delivery,
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[test]

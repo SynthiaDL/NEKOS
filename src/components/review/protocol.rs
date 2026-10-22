@@ -2,6 +2,7 @@ use crate::components::planning::proposals::ProposalCatalog;
 use crate::components::planning::proposals::Rejections;
 use crate::components::planning::proposals::RejectionsChecked;
 use crate::contracts::state::Unchecked;
+use crate::inference::types::StructuredClient;
 #[derive(Debug, Clone)]
 pub(crate) struct ReviewResult<T, State = Unchecked> {
     value: T,
@@ -27,7 +28,7 @@ impl<T> ReviewResult<T, FeedbackChecked> {
 }
 use crate::{
     components::review::{
-        client::{AuditTask, CorrectorClient, CorrectorOutput},
+        client::{AuditFormat, AuditTask, CorrectorOutput},
         types::AuditResult,
     },
     inference::{
@@ -49,8 +50,9 @@ macro_rules! checked_feedback {
                 Ok(ReviewResult { value: self.value, state: FeedbackChecked { rejections } })
             }
         }
-        pub(crate) async fn $name<C: CorrectorClient>(
+        pub(crate) async fn $name<C: StructuredClient>(
             client: &C,
+            format: AuditFormat,
             $( $task: AuditTask, )?
             proposals: &ProposalCatalog,
             instructions: &str,
@@ -64,7 +66,7 @@ macro_rules! checked_feedback {
             let mut request_attempts = 0;
             let mut retry_wait_ms = 0;
             for round in 0..=2 {
-                let result = client.$method($( $task, )? instructions, question, &repair).await;
+                let result = crate::components::review::client::$method(client, format, $( $task, )? instructions, question, &repair).await;
                 let (error, rejected) = match result {
                     Ok(output) => {
                         usage += &output.usage;

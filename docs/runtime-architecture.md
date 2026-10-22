@@ -119,11 +119,11 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 ## 模型调用边界
 
-[StructuredRequest](../src/inference/types.rs) 承载指令、schema、输入、调用选项和可选 `LogicalContext`。业务 adapter 用通用调用并解码为自己的结果类型；backend 不理解 Writer、Audit 或新增业务结果。
+[StructuredRequest](../src/inference/types.rs) 承载指令、schema、输入、调用选项和可选 `LogicalContext`。业务组件直接通过 `StructuredClient` 调用通用 inference，并解码为自己的结果类型；backend 不理解 Writer、Audit 或新增业务结果。
 
 `ModelOutput` 区分值、usage、metrics 和附加上下文。原生模型响应通过可选 `ModelContent` 保留，供需要签名或原生消息历史的部件使用。没有原生内容的后端无需伪造。Writer 选择完整的已提交逻辑历史，`writer_context` 处理原生字段与跨 attempt 签名；通用 inference 管理物理会话。
 
-`StructuredClient` 的结构化调用及 `Runtime` 执行入口按值接收请求；选项包装器修改自身拥有的请求，执行边界构造不可变的已检查 `Invocation`，transport 借用它。HTTP 渲染将当前输入及 cache key 作为明确参数传入，不为替换这些字段复制整个调用。`Runtime::execute_typed` 在同一调用所有者内检查输出并解码；通用 `execute_typed` 为独立客户端保留所需 schema 与名称。结构化输出解码消费已有 JSON，保留原 usage、metrics 和附加上下文，无需复制完整响应。文本输入可借用原字符串；拼接分段输入时才分配新字符串。Writer 的选项通过 `WriterOptions` 具名字段显式传递，各项选择独立。业务 adapter 不再构造 provider transport。Writer、Review、Voice、Balance 分别拥有请求构造和解码入口；统一配置工厂通过 InferenceClient 装配，各功能配置互不继承。Review adapter 只持有生产调用所需状态；claim ledger 的 schema 扩展和诊断位于 `tools`，复用生产审校格式的 schema 与结果解码。
+`StructuredClient` 的结构化调用及 `Runtime` 执行入口按值接收请求；选项包装器修改自身拥有的请求，执行边界构造不可变的已检查 `Invocation`，transport 借用它。HTTP 渲染将当前输入及 cache key 作为明确参数传入，不为替换这些字段复制整个调用。`Runtime::execute_typed` 在同一调用所有者内检查输出并解码；通用 `execute_typed` 为独立客户端保留所需 schema 与名称。结构化输出解码消费已有 JSON，保留原 usage、metrics 和附加上下文，无需复制完整响应。文本输入可借用原字符串；拼接分段输入时才分配新字符串。Writer 的选项通过 `WriterOptions` 具名字段显式传递，各项选择独立。Writer、Review、Voice、Balance 分别拥有请求构造和解码入口，直接接收通用 `StructuredClient`，不另设按业务角色划分的客户端 trait 或 Adapter 对象。业务请求、schema、语义校验和结果转换仍归所属组件；测试通过通用 inference 边界提供替身。统一配置工厂装配 `ConfiguredClient<InferenceClient>`，各功能配置互不继承。Review 的 `AuditFormat` 显式选择 wire schema 和结果解码，与各项独立调用绑定一起传入；格式转换保留在 Review 内。claim ledger 的 schema 扩展和诊断位于 `tools`，复用生产审校格式的 schema 与结果解码。
 
 Planning 的客户端容器、执行器和选项包装器通过泛型按值持有或借用客户端，生产路径不擦除 `StructuredClient` 的具体类型；装配和测试边界见[配置装配](configuration.md#装配与持久状态)。工厂显式构造持有 runtime 和可选存储的 `InferenceClient`，Orchestrator 持有并借用该实例及其 runtime，保留原生命周期所有者，不隐式提取 backend 或重建 runtime。独立调用需要持久会话复用时，也须显式构造带存储的 `InferenceClient` 或使用客户端工厂。底层 `Arc<dyn Backend>` 继续支持后端选择、transport 共享和取消后的后台清理。CLI transport 直接拥有仅随整个后端共享的 RPC、worker 池和认证状态，通过 `InferenceClient` 提供结构化调用；内部资源的独立生命周期见[CLI 后端的共享实例](backends.md#cli-后端的共享实例)。
 
@@ -153,6 +153,8 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 `DramaState` 保持一个原子 aggregate。`CreativeState` 的事件账本、hook 生命周期和本轮选择在临时拥有值上组合后一次应用；内部消费式操作在失败时丢弃暂存值，对外可变入口仍保持失败不改状态。Hook 候选接受先完成覆盖与数量检查，后续筛选和抽签不再返回错误，因此在该检查后直接追加结果。方向的生命周期组合称为 `DirectionCore`。topology 和普通选角共用有效 facet 排除，rewire 分成候选计算与抽样；两条路径保留各自保护、场景与容量规则，抽样 seed、标签和顺序不变。
 
-业务验证只在调用期间借用已提交正文，不在识别与创作准备对象中重复持有完整正文。审校结果在记录诊断后按值转为 Finding；返修判定在拒绝时归还同一候选，固定原稿始终留给 verification。Balance 回填先补齐无发言回合，借用标签写入缓存后再将标签移入窗口；候选台词只由识别请求持有，频率判定局部借用。
+业务验证只在调用期间借用已提交正文，不在识别与创作准备对象中重复持有完整正文。审校结果在记录诊断后按值转为 Finding；返修判定在拒绝时归还同一候选，固定原稿始终留给 verification。Balance 回填先补齐无发言回合，借用标签写入缓存后再将标签移入窗口；候选台词只由识别请求持有，频率判定局部借用。只有实际需要识别时才渲染 Balance 的共享候选与历史上下文；禁用状态不为候选标签保留正文。Writer 解码消费已有正文和选项字符串，仅在需要修正转义换行时重建文本。
+
+Drama 的 appearances 先验证完整输入，再只复制窗口保留的数据；不可用角色在 facet 候选构造前排除，场景没有施加实际限制时借用原 eligibility。以上准备仍保持输入顺序、抽样种子与失败不改状态的边界。诊断序列化产生的拥有型字符串直接移入存储记录，协议纠错序列化借用被拒绝的 JSON；需要独立拥有的状态快照、schema 证明和诊断结果仍由原所有者保存。
 
 协议与持久化类型的手写序列化直接借用字段，避免 `serde(into)` 在序列化时隐式克隆聚合；反序列化继续通过所属 wire 转换校验。文档和后端的只读 JSON 解码直接借用 `Value`，返回值仍要求完全拥有。所有这些所有权调整保持 wire 字段、空值/省略、确定性抽签和提交失败语义；schema 证明、独立诊断内容及后台清理所需的共享句柄仍由各自所有者保留。

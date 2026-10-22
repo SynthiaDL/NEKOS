@@ -4,13 +4,12 @@ use nekos::repository::Repository;
 use std::{env, net::IpAddr, path::Path};
 
 use nekos::{
-    components::review::client::{CorrectorClient, ReviewAdapter},
-    components::writing::client::WriterAdapter,
+    components::review::client::{AuditFormat, audit_task, verify_context},
     orchestrator::{Clients, Orchestrator},
     storage::Storage,
 };
 
-fn live_corrector(_prompts: &StartupFixture) -> ReviewAdapter {
+fn live_corrector(_prompts: &StartupFixture) -> nekos::inference::InferenceClient {
     nekos::inference::backends::http::OpenAiClient::new(
         required("OPENAI_API_KEY"),
         &env::var("NEKOS_OPENAI_API_BASE").unwrap_or_else(|_| "https://api.openai.com/v1".into()),
@@ -18,12 +17,7 @@ fn live_corrector(_prompts: &StartupFixture) -> ReviewAdapter {
         3,
         env::var("NEKOS_CORRECTOR_REASONING_EFFORT").unwrap_or_else(|_| "medium".into()),
     )
-    .map(|backend| {
-        nekos::components::review::client::ReviewAdapter::new(
-            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
-            nekos::components::review::client::AuditFormat::Outcome,
-        )
-    })
+    .map(|backend| nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None))
     .unwrap()
 }
 
@@ -31,7 +25,7 @@ fn required(name: &str) -> String {
     env::var(name).unwrap_or_else(|_| panic!("{name} must be set for the live eval"))
 }
 
-fn live_writer(model: &str) -> WriterAdapter {
+fn live_writer(model: &str) -> nekos::inference::InferenceClient {
     let bind_address = env::var("NEKOS_GEMINI_BIND_ADDRESS")
         .ok()
         .map(|value| value.parse::<IpAddr>())
@@ -46,12 +40,7 @@ fn live_writer(model: &str) -> WriterAdapter {
         env::var("NEKOS_GEMINI_PROXY").ok().as_deref(),
         bind_address,
     )
-    .map(|backend| {
-        WriterAdapter::new(nekos::inference::InferenceClient::new(
-            std::sync::Arc::new(backend),
-            None,
-        ))
-    })
+    .map(|backend| nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None))
     .unwrap()
 }
 
@@ -82,10 +71,15 @@ async fn live_corrector_writer_turn() {
             .review
             .audits
             .iter()
-            .map(|audit| (audit.id.clone(), live_corrector(&prompts)))
+            .map(|audit| {
+                (
+                    audit.id.clone(),
+                    (live_corrector(&prompts), AuditFormat::Outcome),
+                )
+            })
             .collect(),
-        verification: live_corrector(&prompts),
-        revision_continuity: live_corrector(&prompts),
+        verification: (live_corrector(&prompts), AuditFormat::Outcome),
+        revision_continuity: (live_corrector(&prompts), AuditFormat::Outcome),
         voice: None,
         balance: None,
         planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
@@ -153,75 +147,77 @@ async fn live_corrector_reuses_cache_between_audit_and_verification() {
     .unwrap();
     let corrector = live_corrector(&prompts);
 
-    let audit = corrector
-        .audit_task(
-            nekos::components::review::client::AuditTask::Continuity,
-            "audit",
-            "",
-            &nekos::inference::LogicalContext {
-                kind: nekos::inference::ContextKind::Snapshot,
-                fixed: vec![nekos::inference::types::ModelContent::user_text(
-                    "共享且足够长的审查上下文。",
-                )],
-                history: vec![nekos::inference::types::ModelContent::user_text(
-                    "已经提交的历史。",
-                )],
-                ..nekos::inference::LogicalContext::snapshot(
-                    nekos::inference::types::CallInput::Parts(vec![
-                        nekos::inference::types::InputPart::cached("本轮 Writer 候选。"),
-                        nekos::inference::types::InputPart::text(
-                            "专项审校：候选与既定事实冲突。请要求修复，并使用 revise。",
-                        ),
-                    ]),
-                    Some(nekos::inference::Authority {
-                        session_id: "live".into(),
-                        attempt_id: Some("live".into()),
-                        request_id: "live".into(),
-                        lane: "audit:continuity_reality".into(),
-                        parent_turn_id: None,
-                        context_revision: 0,
-                        committed_turn_ids: vec![],
-                    }),
-                )
-            },
-        )
-        .await
-        .unwrap();
+    let audit = audit_task(
+        &corrector,
+        AuditFormat::Outcome,
+        nekos::components::review::client::AuditTask::Continuity,
+        "audit",
+        "",
+        &nekos::inference::LogicalContext {
+            kind: nekos::inference::ContextKind::Snapshot,
+            fixed: vec![nekos::inference::types::ModelContent::user_text(
+                "共享且足够长的审查上下文。",
+            )],
+            history: vec![nekos::inference::types::ModelContent::user_text(
+                "已经提交的历史。",
+            )],
+            ..nekos::inference::LogicalContext::snapshot(
+                nekos::inference::types::CallInput::Parts(vec![
+                    nekos::inference::types::InputPart::cached("本轮 Writer 候选。"),
+                    nekos::inference::types::InputPart::text(
+                        "专项审校：候选与既定事实冲突。请要求修复，并使用 revise。",
+                    ),
+                ]),
+                Some(nekos::inference::Authority {
+                    session_id: "live".into(),
+                    attempt_id: Some("live".into()),
+                    request_id: "live".into(),
+                    lane: "audit:continuity_reality".into(),
+                    parent_turn_id: None,
+                    context_revision: 0,
+                    committed_turn_ids: vec![],
+                }),
+            )
+        },
+    )
+    .await
+    .unwrap();
     assert!(audit.value.requires_revision);
 
-    let verification = corrector
-        .verify_context(
-            "verify",
-            "",
-            &nekos::inference::LogicalContext {
-                kind: nekos::inference::ContextKind::Snapshot,
-                fixed: vec![nekos::inference::types::ModelContent::user_text(
-                    "共享且足够长的审查上下文。",
-                )],
-                history: vec![nekos::inference::types::ModelContent::user_text(
-                    "已经提交的历史。",
-                )],
-                ..nekos::inference::LogicalContext::snapshot(
-                    nekos::inference::types::CallInput::Parts(vec![
-                        nekos::inference::types::InputPart::cached("本轮 Writer 候选。"),
-                        nekos::inference::types::InputPart::text(
-                            "终验任务：问题已经修复，请通过，并使用 pass。",
-                        ),
-                    ]),
-                    Some(nekos::inference::Authority {
-                        session_id: "live".into(),
-                        attempt_id: Some("live".into()),
-                        request_id: "live".into(),
-                        lane: "verify".into(),
-                        parent_turn_id: None,
-                        context_revision: 0,
-                        committed_turn_ids: vec![],
-                    }),
-                )
-            },
-        )
-        .await
-        .unwrap();
+    let verification = verify_context(
+        &corrector,
+        AuditFormat::Outcome,
+        "verify",
+        "",
+        &nekos::inference::LogicalContext {
+            kind: nekos::inference::ContextKind::Snapshot,
+            fixed: vec![nekos::inference::types::ModelContent::user_text(
+                "共享且足够长的审查上下文。",
+            )],
+            history: vec![nekos::inference::types::ModelContent::user_text(
+                "已经提交的历史。",
+            )],
+            ..nekos::inference::LogicalContext::snapshot(
+                nekos::inference::types::CallInput::Parts(vec![
+                    nekos::inference::types::InputPart::cached("本轮 Writer 候选。"),
+                    nekos::inference::types::InputPart::text(
+                        "终验任务：问题已经修复，请通过，并使用 pass。",
+                    ),
+                ]),
+                Some(nekos::inference::Authority {
+                    session_id: "live".into(),
+                    attempt_id: Some("live".into()),
+                    request_id: "live".into(),
+                    lane: "verify".into(),
+                    parent_turn_id: None,
+                    context_revision: 0,
+                    committed_turn_ids: vec![],
+                }),
+            )
+        },
+    )
+    .await
+    .unwrap();
     assert!(verification.value.passed);
 
     println!(

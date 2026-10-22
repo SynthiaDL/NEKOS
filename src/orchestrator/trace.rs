@@ -43,7 +43,7 @@ impl<'a> AttemptTrace<'a> {
             stage,
             provider,
             model,
-            &serde_json::to_string_pretty(&output.value)?,
+            serde_json::to_string_pretty(&output.value)?,
             output.usage.clone(),
             output.metrics,
         )
@@ -58,10 +58,10 @@ impl<'a> AttemptTrace<'a> {
         stage: &str,
         provider: &str,
         model: &str,
-        output: &str,
+        output: impl Into<String>,
         metrics: ModelMetrics,
     ) -> Result<()> {
-        self.persist_stage(stage, provider, model, output, Usage::ZERO, metrics)
+        self.persist_stage(stage, provider, model, output.into(), Usage::ZERO, metrics)
             .await
     }
 
@@ -70,7 +70,7 @@ impl<'a> AttemptTrace<'a> {
         stage: &str,
         provider: &str,
         model: &str,
-        output: &str,
+        output: String,
         usage: Usage,
         metrics: ModelMetrics,
     ) -> Result<()> {
@@ -83,7 +83,7 @@ impl<'a> AttemptTrace<'a> {
                 stage: stage.to_owned(),
                 backend: provider.to_owned(),
                 model: model.to_owned(),
-                output: output.to_owned(),
+                output,
                 usage: usage.clone(),
                 duration_ms: metrics.duration_ms,
                 request_attempts: metrics.request_attempts,

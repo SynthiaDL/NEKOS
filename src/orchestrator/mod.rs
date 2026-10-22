@@ -15,11 +15,9 @@ use trace::AttemptTrace;
 use crate::Result;
 use crate::components::context::CommittedContext;
 use crate::components::planning::config::PlanningConfig;
-use crate::components::review::client::CorrectorClient;
 use crate::components::review::config::ReviewConfig;
 use crate::components::turns::CompletedTurn;
 use crate::components::turns::PendingTurn;
-use crate::components::writing::client::WriterClient;
 use crate::components::writing::config::WritingConfig;
 use crate::contracts::persistence::GenerationAttempt;
 use crate::inference::types::StructuredClient;
@@ -42,7 +40,7 @@ pub struct Orchestrator<W, C, P> {
     >,
 }
 
-impl<W: WriterClient, C: CorrectorClient, P: StructuredClient> Orchestrator<W, C, P> {
+impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator<W, C, P> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         storage: Storage,
@@ -255,7 +253,7 @@ impl<W: WriterClient, C: CorrectorClient, P: StructuredClient> Orchestrator<W, C
                     "proposal_rejections",
                     "local",
                     "proposal_feedback",
-                    &serde_json::to_string(&proposal_rejections)?,
+                    serde_json::to_string(&proposal_rejections)?,
                     crate::inference::types::ModelMetrics::default(),
                 )
                 .await?;

@@ -43,7 +43,7 @@ impl Backend for Fake {
         c: &'a LogicalContext,
         h: Option<&'a str>,
         events: &'a dyn SessionEvents,
-        delivery: &'a nekos::inference::Delivery,
+        delivery: &'a nekos::inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
             let messages = delivery.inline_messages()?;
@@ -352,7 +352,8 @@ fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
         nekos::inference::types::InputPart::cached("candidate"),
         nekos::inference::types::InputPart::text("question"),
     ]);
-    let nekos::inference::types::CallInput::Parts(parts) = c.http_input() else {
+    let input = c.http_input();
+    let nekos::inference::types::CallInput::Parts(parts) = input.as_ref() else {
         panic!()
     };
     assert_eq!(
@@ -388,7 +389,7 @@ impl nekos::inference::types::ExplicitCache for CacheBackend {
     fn create_cache<'a>(
         &'a self,
         _i: &'a str,
-        m: &'a [ModelContent],
+        m: &'a [&'a ModelContent],
         _name: &'a str,
         _ttl: u64,
     ) -> nekos::inference::types::CacheFuture<'a, nekos::inference::types::CacheOutput> {
@@ -402,10 +403,10 @@ impl nekos::inference::types::ExplicitCache for CacheBackend {
             }
             let n = self.created.fetch_add(1, Ordering::SeqCst);
             let name = format!("prefix-{n}");
-            self.prefixes
-                .lock()
-                .unwrap()
-                .insert(name.clone(), m.to_vec());
+            self.prefixes.lock().unwrap().insert(
+                name.clone(),
+                m.iter().map(|message| (*message).clone()).collect(),
+            );
             Ok(nekos::inference::types::CacheOutput {
                 name,
                 expires_at: (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
@@ -428,7 +429,7 @@ impl nekos::inference::types::ExplicitCache for CacheBackend {
     }
     fn count_tokens<'a>(
         &'a self,
-        _m: &'a [ModelContent],
+        _m: &'a [&'a ModelContent],
     ) -> nekos::inference::types::CacheFuture<'a, u64> {
         Box::pin(async { Ok(10) })
     }
@@ -455,14 +456,16 @@ impl Backend for CacheBackend {
         c: &'a LogicalContext,
         _h: Option<&'a str>,
         _e: &'a dyn SessionEvents,
-        delivery: &'a nekos::inference::Delivery,
+        delivery: &'a nekos::inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
             let delivered = match delivery {
-                nekos::inference::Delivery::Inline { messages } => messages.clone(),
+                nekos::inference::Delivery::Inline { messages } => {
+                    messages.iter().map(|message| (*message).clone()).collect()
+                }
                 nekos::inference::Delivery::Cached { name, tail } => {
                     let mut messages = self.prefixes.lock().unwrap()[name].clone();
-                    messages.extend_from_slice(tail);
+                    messages.extend(tail.iter().map(|message| (*message).clone()));
                     messages
                 }
             };
@@ -651,4 +654,68 @@ async fn same_backend_executors_close_only_handles_they_own() {
             .iter()
             .all(|r| r.state == nekos::inference::ConversationState::Stale)
     );
+}
+
+#[test]
+fn borrowed_logical_delivery_preserves_message_identity_and_wire_shape() {
+    use nekos::inference::Delivery;
+    let mut c = context("one", "audit", "a");
+    c.fixed = vec![ModelContent::user_text("canon")];
+    c.history = vec![ModelContent {
+        role: "model".into(),
+        parts: vec![json!({"text":"history","thoughtSignature":"opaque","provider":{"x":1}})],
+    }];
+    let owned: Vec<_> = c.fixed.iter().chain(&c.history).cloned().collect();
+    let messages = c.messages();
+    let delivery = Delivery::Inline {
+        messages: &messages,
+    };
+    let delivered = delivery.inline_messages().unwrap();
+    assert!(std::ptr::eq(delivered[0], std::ptr::from_ref(&c.fixed[0])));
+    assert!(std::ptr::eq(
+        delivered[1],
+        std::ptr::from_ref(&c.history[0])
+    ));
+    assert_eq!(
+        serde_json::to_value(delivered).unwrap(),
+        serde_json::to_value(&owned).unwrap()
+    );
+    assert_eq!(
+        nekos::inference::types::configuration_fingerprint(&json!(delivered)),
+        nekos::inference::types::configuration_fingerprint(&json!(owned)),
+    );
+    let tail = Delivery::Cached {
+        name: "cache".into(),
+        tail: &messages[1..],
+    };
+    let Delivery::Cached { tail, .. } = tail else {
+        unreachable!()
+    };
+    assert!(std::ptr::eq(tail[0], std::ptr::from_ref(&c.history[0])));
+    assert_eq!(tail[0].parts[0]["provider"]["x"], 1);
+}
+
+#[test]
+fn http_input_borrows_unmodified_inputs() {
+    use std::borrow::Cow;
+    let mut c = context("one", "audit", "a");
+    let Cow::Borrowed(input) = c.http_input() else {
+        panic!("empty context should borrow")
+    };
+    assert!(std::ptr::eq(input, std::ptr::from_ref(&c.input)));
+    c.history.push(ModelContent::model_text("native history"));
+    let Cow::Borrowed(input) = c.http_input() else {
+        panic!("native delivery should borrow")
+    };
+    assert!(std::ptr::eq(input, std::ptr::from_ref(&c.input)));
+    c.history = vec![ModelContent::user_text("flattened history")];
+    assert!(matches!(c.http_input(), Cow::Owned(_)));
+}
+
+#[test]
+fn model_content_text_keeps_owned_string_allocation() {
+    let text = String::from("owned model text");
+    let pointer = text.as_ptr();
+    let content = ModelContent::user_text(text);
+    assert_eq!(content.parts[0]["text"].as_str().unwrap().as_ptr(), pointer);
 }

@@ -2,11 +2,10 @@ use super::support::{
     FakeCorrector, FakeWriter, database, draft, expression_config, output, prompts,
 };
 use crate::common::fixture_runtime;
-use nekos::components::error::Error as ComponentError;
+use nekos::inference::types::{CacheFuture, StructuredClient, StructuredRequest};
 use nekos::{
-    Result,
     components::review::{
-        client::{AuditTask, CorrectorClient, CorrectorOutput},
+        client::{AuditTask, CorrectorOutput},
         types::{AuditResult, VerificationResult},
     },
     inference::LogicalContext,
@@ -212,27 +211,21 @@ struct ParallelRevisionCorrector {
     continuity_errors: bool,
 }
 
-impl CorrectorClient for ParallelRevisionCorrector {
-    fn model_name(&self) -> &'static str {
-        "parallel-revision-fixture"
-    }
+impl ParallelRevisionCorrector {
     async fn audit_task(
         &self,
         task: AuditTask,
-        _: &str,
-        _: &str,
         context: &LogicalContext,
-    ) -> Result<CorrectorOutput<AuditResult>> {
+    ) -> nekos::inference::Result<CorrectorOutput<AuditResult>> {
         let scope = context.authority.as_ref().unwrap();
 
         let revision = scope.lane == "revision_continuity";
         if revision {
             self.barrier.wait().await;
             if self.continuity_errors {
-                return Err(ComponentError::InvalidModelOutput(
+                return Err(nekos::inference::Error::RequestTimeout(
                     "continuity transport failed".into(),
-                )
-                .into());
+                ));
             }
         }
         Ok(output(AuditResult {
@@ -248,16 +241,48 @@ impl CorrectorClient for ParallelRevisionCorrector {
     }
     async fn verify_context(
         &self,
-        _: &str,
-        _: &str,
         _: &LogicalContext,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
+    ) -> nekos::inference::Result<CorrectorOutput<VerificationResult>> {
         self.barrier.wait().await;
         Ok(output(VerificationResult {
             proposal_rejections: Vec::new(),
             passed: self.verification_passes,
             review: "核查修复结果。".into(),
         }))
+    }
+}
+impl StructuredClient for ParallelRevisionCorrector {
+    fn model_name(&self) -> &'static str {
+        "parallel-revision-fixture"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn complete(
+        &self,
+        request: StructuredRequest,
+    ) -> CacheFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>> {
+        Box::pin(async move {
+            let context = request.logical_context.as_ref().unwrap();
+            let value = if request.schema["properties"].get("passed").is_some() {
+                self.verify_context(context)
+                    .await?
+                    .map(|v| serde_json::to_value(v).unwrap())
+            } else {
+                let task = if request.schema["properties"]
+                    .get("elapsed_minutes")
+                    .is_some()
+                {
+                    AuditTask::Continuity
+                } else {
+                    AuditTask::General
+                };
+                self.audit_task(task, context)
+                    .await?
+                    .map(|v| serde_json::to_value(v).unwrap())
+            };
+            Ok(value.map(|v| super::support::review_wire(&request, v)))
+        })
     }
 }
 
@@ -309,23 +334,18 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
     }
 }
 
-/// Captures the explicit task independently of the diagnostic lane.
+/// Captures the requested task contract independently of the diagnostic lane.
 #[derive(Clone, Default)]
 struct TypedAuditCorrector {
     tasks: Arc<Mutex<Vec<(nekos::components::review::client::AuditTask, String)>>>,
 }
 
-impl CorrectorClient for TypedAuditCorrector {
-    fn model_name(&self) -> &'static str {
-        "typed-audit"
-    }
+impl TypedAuditCorrector {
     fn audit_task(
         &self,
         task: nekos::components::review::client::AuditTask,
-        _: &str,
-        _: &str,
         context: &nekos::inference::LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
+    ) -> impl Future<Output = nekos::inference::Result<CorrectorOutput<AuditResult>>> + Send {
         let lane = context.authority.as_ref().unwrap().lane.clone();
         self.tasks.lock().unwrap().push((task, lane.clone()));
         let revision = lane == "revision_continuity";
@@ -340,16 +360,48 @@ impl CorrectorClient for TypedAuditCorrector {
     }
 
     fn verify_context(
-        &self,
-        _: &str,
-        _: &str,
         _: &LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
+    ) -> impl Future<Output = nekos::inference::Result<CorrectorOutput<VerificationResult>>> + Send
+    {
         std::future::ready(Ok(output(VerificationResult {
             proposal_rejections: vec![],
             passed: true,
             review: "accepted".into(),
         })))
+    }
+}
+impl StructuredClient for TypedAuditCorrector {
+    fn model_name(&self) -> &'static str {
+        "typed-audit"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn complete(
+        &self,
+        request: StructuredRequest,
+    ) -> CacheFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>> {
+        Box::pin(async move {
+            let context = request.logical_context.as_ref().unwrap();
+            let value = if request.schema["properties"].get("passed").is_some() {
+                Self::verify_context(context)
+                    .await?
+                    .map(|v| serde_json::to_value(v).unwrap())
+            } else {
+                let task = if request.schema["properties"]
+                    .get("elapsed_minutes")
+                    .is_some()
+                {
+                    AuditTask::Continuity
+                } else {
+                    AuditTask::General
+                };
+                self.audit_task(task, context)
+                    .await?
+                    .map(|v| serde_json::to_value(v).unwrap())
+            };
+            Ok(value.map(|v| super::support::review_wire(&request, v)))
+        })
     }
 }
 
@@ -387,7 +439,7 @@ struct FunctionWriter {
     model: &'static str,
     instructions: Arc<Mutex<Vec<String>>>,
 }
-impl nekos::components::writing::client::WriterClient for FunctionWriter {
+impl StructuredClient for FunctionWriter {
     fn model_name(&self) -> &str {
         self.model
     }
@@ -398,18 +450,21 @@ impl nekos::components::writing::client::WriterClient for FunctionWriter {
             "openrouter"
         }
     }
-    async fn write_context(
+    fn complete(
         &self,
-        instructions: &str,
-        context: &LogicalContext,
-        options: nekos::components::writing::client::WriterOptions,
-    ) -> Result<
-        nekos::components::writing::client::WriterOutput<nekos::components::writing::TurnDraft>,
-    > {
-        self.instructions.lock().unwrap().push(instructions.into());
-        self.inner
-            .write_context(instructions, context, options)
-            .await
+        request: StructuredRequest,
+    ) -> CacheFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>> {
+        Box::pin(async move { Ok(self.complete_native(request).await?.into_completion()) })
+    }
+    fn complete_native(
+        &self,
+        request: StructuredRequest,
+    ) -> CacheFuture<'_, nekos::inference::types::NativeOutput<serde_json::Value>> {
+        self.instructions
+            .lock()
+            .unwrap()
+            .push(request.instructions.clone());
+        self.inner.complete_native(request)
     }
 }
 #[tokio::test]
@@ -465,10 +520,24 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
                 .review
                 .audits
                 .iter()
-                .map(|a| (a.id.clone(), original.clone()))
+                .map(|a| {
+                    (
+                        a.id.clone(),
+                        (
+                            original.clone(),
+                            nekos::components::review::client::AuditFormat::Review,
+                        ),
+                    )
+                })
                 .collect(),
-            verification: verify.clone(),
-            revision_continuity: continuity.clone(),
+            verification: (
+                verify.clone(),
+                nekos::components::review::client::AuditFormat::Review,
+            ),
+            revision_continuity: (
+                continuity.clone(),
+                nekos::components::review::client::AuditFormat::Review,
+            ),
             balance: None,
             voice: None,
             planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),

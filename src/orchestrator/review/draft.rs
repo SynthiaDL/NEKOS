@@ -1,20 +1,21 @@
 //! Schedule draft generation alongside committed-label backfill.
 use super::{
-    AttemptTrace, CorrectorClient, ModelMetrics, Result, ReviewFeedback, ReviewPipeline,
-    ReviewTurn, WriterClient, WriterOutput, log_writer_completion,
+    AttemptTrace, ModelMetrics, Result, ReviewFeedback, ReviewPipeline, ReviewTurn, WriterOutput,
+    log_writer_completion,
 };
 use crate::components::balance::History;
 use crate::components::writing::TurnDraft;
 use crate::components::writing::WritingSession;
 use crate::config::Error as ConfigError;
 use crate::inference::types::ModelContent;
+use crate::inference::types::StructuredClient;
 pub(super) struct Drafted {
     pub(super) output: WriterOutput<TurnDraft>,
     pub(super) response: ModelContent,
     pub(super) session: WritingSession,
     pub(super) balance_history: Option<History>,
 }
-impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
+impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
     pub(super) async fn generate_draft(
         &self,
         scope: &ReviewTurn<'_>,
@@ -33,14 +34,12 @@ impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
                     "expression_draw",
                     "local",
                     "equal_weight_rng",
-                    &serde_json::to_string(draws)?,
+                    serde_json::to_string(draws)?,
                     ModelMetrics::default(),
                 )
                 .await?;
         }
         let turn = scope.turn();
-        let recognizer =
-            crate::components::balance::BalanceRecognitionContext::new(&turn, &self.review.balance);
         let balance = self.review.balance.policy.as_ref();
         let mut balance_history = match balance {
             Some(config) => Some(
@@ -55,11 +54,17 @@ impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
         };
         let backfill = async {
             match (balance, &balance_history) {
-                (Some(config), Some(history)) if !history.missing.is_empty() => balance_component
-                    .expect("Balance client checked with history")
-                    .recognize(&recognizer, config, "", &history.missing)
-                    .await
-                    .map(Some),
+                (Some(config), Some(history)) if !history.missing.is_empty() => {
+                    let recognizer = crate::components::balance::BalanceRecognitionContext::new(
+                        &turn,
+                        &self.review.balance,
+                    );
+                    balance_component
+                        .expect("Balance client checked with history")
+                        .recognize(&recognizer, config, "", &history.missing)
+                        .await
+                        .map(Some)
+                }
                 _ => Ok(None),
             }
         };

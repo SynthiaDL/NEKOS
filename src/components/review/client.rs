@@ -1,16 +1,15 @@
-//! Audit and verification adapters; provider transports remain business neutral.
+//! Review request construction and wire decoding; provider transports remain business neutral.
 use crate::{
     Result,
     components::review::types::{AuditResult, VerificationResult},
     inference::{
-        LogicalContext, Runtime,
-        types::{CallOptions, ModelOutput, StructuredRequest},
+        LogicalContext,
+        types::{CallOptions, ModelOutput, StructuredClient, StructuredRequest},
     },
 };
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::future::Future;
 pub type CorrectorOutput<T> = ModelOutput<T>;
 /// Business task, independent of tracing lanes and provider selection.
 #[derive(strum::VariantArray, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,29 +19,6 @@ pub enum AuditTask {
     Continuity,
     Character,
 }
-pub trait CorrectorClient: Send + Sync {
-    fn runtime(&self) -> Option<&crate::inference::Runtime> {
-        None
-    }
-    fn audit_task(
-        &self,
-        task: AuditTask,
-        instructions: &str,
-        question: &str,
-        context: &crate::inference::LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send;
-    fn verify_context(
-        &self,
-        instructions: &str,
-        question: &str,
-        context: &crate::inference::LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send;
-    fn model_name(&self) -> &str;
-    fn backend_name(&self) -> &'static str {
-        "openai"
-    }
-}
-
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct CorrectorAuditWireResult {
     #[serde(default)]
@@ -66,11 +42,6 @@ struct CorrectorVerificationWireResult {
 enum CorrectorOutcome {
     Pass,
     Revise,
-}
-
-struct ModelExecutor {
-    runtime: Runtime,
-    call_options: CallOptions,
 }
 
 /// Business wire choice, independent of which provider executes the request.
@@ -109,135 +80,74 @@ impl AuditFormat {
         })
     }
 }
-/// One role adapter can use any configured inference implementation.
-pub struct ReviewAdapter {
-    core: ModelExecutor,
-    audit_format: AuditFormat,
-}
-impl ReviewAdapter {
-    pub fn new(client: crate::inference::InferenceClient, audit_format: AuditFormat) -> Self {
-        Self {
-            core: ModelExecutor {
-                runtime: client.into_runtime(),
-                call_options: CallOptions::default(),
-            },
-            audit_format,
-        }
-    }
-    #[must_use]
-    pub fn with_call_options(mut self, options: CallOptions) -> Self {
-        self.core.call_options = options;
-        self
-    }
-}
-macro_rules! corrector_adapter {
-    ($t:ty) => {
-        impl CorrectorClient for $t {
-            fn model_name(&self) -> &str {
-                self.core.runtime.backend().model()
-            }
-            fn backend_name(&self) -> &'static str {
-                self.core.runtime.backend().name()
-            }
-            fn runtime(&self) -> Option<&Runtime> {
-                Some(&self.core.runtime)
-            }
-            async fn audit_task(
-                &self,
-                task: AuditTask,
-                instructions: &str,
-                question: &str,
-                context: &LogicalContext,
-            ) -> Result<CorrectorOutput<AuditResult>> {
-                self.audit(task, instructions, question, context).await
-            }
-            async fn verify_context(
-                &self,
-                instructions: &str,
-                question: &str,
-                context: &LogicalContext,
-            ) -> Result<CorrectorOutput<VerificationResult>> {
-                self.verify(instructions, question, context).await
-            }
-        }
+/// Execute an explicit audit task using its configured wire format.
+pub async fn audit_task(
+    client: &(impl StructuredClient + ?Sized),
+    format: AuditFormat,
+    task_kind: AuditTask,
+    instructions: &str,
+    question: &str,
+    context: &LogicalContext,
+) -> Result<CorrectorOutput<AuditResult>> {
+    let lane = context
+        .authority
+        .as_ref()
+        .map_or("audit:generic", |a| a.lane.as_str());
+    let schema = format.audit_schema(task_kind)?;
+    let task = StructuredRequest {
+        logical_context: Some(context.clone()),
+        name: lane.into(),
+        instructions: instructions.into(),
+        developer_instructions: question.into(),
+        input: context.input.clone(),
+        schema,
+        options: CallOptions::default(),
     };
+    let out = crate::inference::types::execute_typed::<Value>(client, task)
+        .await?
+        .into_completion();
+    out.try_map(|value| format.decode_audit(value))
 }
-corrector_adapter!(ReviewAdapter);
-impl ReviewAdapter {
-    async fn audit(
-        &self,
-        task_kind: AuditTask,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<AuditResult>> {
-        let lane = context
-            .authority
-            .as_ref()
-            .map_or("audit:generic", |a| a.lane.as_str());
-        let schema = self.audit_format.audit_schema(task_kind)?;
-        let task = StructuredRequest {
-            logical_context: None,
-            name: lane.into(),
-            instructions: instructions.into(),
-            developer_instructions: question.into(),
-            input: context.input.clone(),
-            schema,
-            options: self.core.call_options.clone(),
-        };
-        let out = self
-            .core
-            .runtime
-            .execute_typed::<Value>(task, context)
-            .await?
-            .into_completion();
-        out.try_map(|value| self.audit_format.decode_audit(value))
-    }
-}
-
-impl ReviewAdapter {
-    async fn verify(
-        &self,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
-        let schema = if matches!(self.audit_format, AuditFormat::Outcome) {
-            serde_json::to_value(schema_for!(CorrectorVerificationWireResult))?
+/// Execute verification independently of audit configuration.
+pub async fn verify_context(
+    client: &(impl StructuredClient + ?Sized),
+    format: AuditFormat,
+    instructions: &str,
+    question: &str,
+    context: &LogicalContext,
+) -> Result<CorrectorOutput<VerificationResult>> {
+    let schema = if matches!(format, AuditFormat::Outcome) {
+        serde_json::to_value(schema_for!(CorrectorVerificationWireResult))?
+    } else {
+        serde_json::to_value(schema_for!(
+            crate::components::review::wire::VerificationWire
+        ))?
+    };
+    let task = StructuredRequest {
+        logical_context: Some(context.clone()),
+        name: "verification".into(),
+        instructions: instructions.into(),
+        developer_instructions: question.into(),
+        input: context.input.clone(),
+        schema,
+        options: CallOptions::default(),
+    };
+    let out = crate::inference::types::execute_typed::<Value>(client, task)
+        .await?
+        .into_completion();
+    out.try_map(|value| {
+        Ok(if matches!(format, AuditFormat::Outcome) {
+            let w: CorrectorVerificationWireResult = serde_json::from_value(value)?;
+            VerificationResult {
+                proposal_rejections: w.proposal_rejections,
+                passed: w.outcome == CorrectorOutcome::Pass,
+                review: w.content,
+            }
         } else {
-            serde_json::to_value(schema_for!(
-                crate::components::review::wire::VerificationWire
-            ))?
-        };
-        let task = StructuredRequest {
-            logical_context: None,
-            name: "verification".into(),
-            instructions: instructions.into(),
-            developer_instructions: question.into(),
-            input: context.input.clone(),
-            schema,
-            options: self.core.call_options.clone(),
-        };
-        let out = self
-            .core
-            .runtime
-            .execute_typed::<Value>(task, context)
-            .await?
-            .into_completion();
-        out.try_map(|value| {
-            Ok(if matches!(self.audit_format, AuditFormat::Outcome) {
-                let w: CorrectorVerificationWireResult = serde_json::from_value(value)?;
-                VerificationResult {
-                    proposal_rejections: w.proposal_rejections,
-                    passed: w.outcome == CorrectorOutcome::Pass,
-                    review: w.content,
-                }
-            } else {
-                serde_json::from_value::<crate::components::review::wire::VerificationWire>(value)?
-                    .into()
-            })
+            serde_json::from_value::<crate::components::review::wire::VerificationWire>(value)?
+                .into()
         })
-    }
+    })
 }
 
 #[cfg(test)]
@@ -275,10 +185,7 @@ mod tests {
 #[cfg(test)]
 mod task_contract_tests {
     use super::*;
-    use crate::components::{
-        balance::client::{BalanceAdapter, BalanceClient},
-        voice::client::{VoiceAdapter, VoiceClient},
-    };
+    use crate::components::{balance::client::recognize_balance, voice::client::recognize_voice};
     use crate::{
         contracts::Usage,
         inference::{
@@ -312,7 +219,7 @@ mod task_contract_tests {
             _: &'a LogicalContext,
             _: Option<&'a str>,
             _: &'a dyn SessionEvents,
-            _delivery: &'a crate::inference::Delivery,
+            _delivery: &'a crate::inference::Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             let request = request.request();
             Box::pin(async move {
@@ -345,14 +252,11 @@ mod task_contract_tests {
     #[tokio::test]
     async fn explicit_tasks_select_schema_despite_conflicting_lane_labels() {
         let schemas = Arc::new(Mutex::new(Vec::new()));
-        let client = ReviewAdapter::new(
-            InferenceClient::new(
-                Arc::new(SchemaProbe {
-                    schemas: schemas.clone(),
-                }),
-                None,
-            ),
-            AuditFormat::Review,
+        let client = InferenceClient::new(
+            Arc::new(SchemaProbe {
+                schemas: schemas.clone(),
+            }),
+            None,
         );
         let mut context = LogicalContext::snapshot(
             "input".into(),
@@ -366,41 +270,33 @@ mod task_contract_tests {
                 committed_turn_ids: vec![],
             }),
         );
-        let continuity = client
-            .audit_task(AuditTask::Continuity, "instructions", "question", &context)
-            .await
-            .unwrap();
+        let continuity = audit_task(
+            &client,
+            AuditFormat::Review,
+            AuditTask::Continuity,
+            "instructions",
+            "question",
+            &context,
+        )
+        .await
+        .unwrap();
         assert_eq!(continuity.value.elapsed_minutes, Some(3));
         context.authority.as_mut().unwrap().lane = "audit:continuity_reality".into();
-        client
-            .audit_task(AuditTask::Character, "instructions", "question", &context)
-            .await
-            .unwrap();
-        let balance = BalanceAdapter::new(
-            crate::inference::InferenceClient::new(
-                Arc::new(SchemaProbe {
-                    schemas: schemas.clone(),
-                }),
-                None,
-            ),
-            CallOptions::default(),
-        );
-        let labels = balance
-            .recognize_balance("instructions", "question", &context)
+        audit_task(
+            &client,
+            AuditFormat::Review,
+            AuditTask::Character,
+            "instructions",
+            "question",
+            &context,
+        )
+        .await
+        .unwrap();
+        let labels = recognize_balance(&client, "instructions", "question", &context)
             .await
             .unwrap();
         assert!(labels.value.items.is_empty());
-        let voice_client = VoiceAdapter::new(
-            crate::inference::InferenceClient::new(
-                Arc::new(SchemaProbe {
-                    schemas: schemas.clone(),
-                }),
-                None,
-            ),
-            CallOptions::default(),
-        );
-        let voice = voice_client
-            .recognize_voice("instructions", "question", &context)
+        let voice = recognize_voice(&client, "instructions", "question", &context)
             .await
             .unwrap();
         assert!(voice.value.history.is_empty());

@@ -89,15 +89,18 @@ impl DramaState {
         player: &str,
     ) -> Result<(Vec<AppearanceBatch>, usize)> {
         self.validate_appearances(config, batches, committed, player)?;
-        let mut appearances = self.appearances.clone();
-        appearances.extend_from_slice(batches);
         let through = batches
             .last()
             .map_or(self.appearances_through_turn, |b| b.turn);
-        let excess = appearances
-            .len()
+        let excess = (self.appearances.len() + batches.len())
             .saturating_sub(config.intervention().diversity.appearance_window);
-        appearances.drain(..excess);
+        let appearances = self
+            .appearances
+            .iter()
+            .chain(batches)
+            .skip(excess)
+            .cloned()
+            .collect();
         Ok((appearances, through))
     }
 }

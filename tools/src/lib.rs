@@ -18,7 +18,7 @@ pub fn world_inputs(
     state: &WorldState,
     background: Option<&BackgroundUpdate>,
 ) -> Result<(String, String)> {
-    let fallback = BackgroundUpdate {
+    let background = background.cloned().unwrap_or_else(|| BackgroundUpdate {
         target_time: state
             .through_time
             .clone()
@@ -26,8 +26,8 @@ pub fn world_inputs(
         foreground: state.background.foreground.clone(),
         updates: vec![],
         visible: vec![],
-    };
-    let mut inputs = WorldInputs::from_background(background.unwrap_or(&fallback).clone());
+    });
+    let mut inputs = WorldInputs::from_background(background);
     if let Some(start) = &state.through_time {
         inputs = inputs.with_timing(&context.current_time, start);
     }

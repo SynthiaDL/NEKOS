@@ -1,9 +1,6 @@
 //! Shared mechanics for streaming CLI inference; wire protocols stay with each backend.
+use crate::inference::types::{CallOptions, ModelContent};
 use crate::inference::{Error, Result};
-use crate::inference::{
-    SessionEvents,
-    types::{CallOptions, ModelContent},
-};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -133,7 +130,7 @@ pub(crate) async fn close_conversation<W: ConversationWorker>(workers: &Workers<
 }
 
 pub(crate) fn history_text(
-    history: &[ModelContent],
+    history: &[&ModelContent],
     start: usize,
     backend: &str,
 ) -> Result<String> {
@@ -160,7 +157,7 @@ pub(crate) fn history_text(
 }
 
 pub(crate) fn history_sync_input(
-    history: &[ModelContent],
+    history: &[&ModelContent],
     previous: &[ModelContent],
     input: &str,
     backend: &str,
@@ -168,7 +165,7 @@ pub(crate) fn history_sync_input(
     let retained = history
         .iter()
         .zip(previous)
-        .take_while(|(a, b)| a == b)
+        .take_while(|(a, b)| **a == *b)
         .count();
     Ok(format!(
         "[NEKOS_WRITER_HISTORY_SYNC retain_messages={retained} discard_messages={} append_messages={}]\n{}[NEKOS_CURRENT_INPUT]\n{input}",
@@ -209,16 +206,6 @@ pub(crate) fn validate_schema(value: &Value, schema: &Value, backend: &str) -> R
         .map_err(|e| Error::InvalidModelOutput(format!("{backend} schema mismatch: {e}")))
 }
 
-pub(crate) struct EventBridge<'a>(pub(crate) &'a dyn SessionEvents);
-impl crate::inference::sessions::ConversationHooks for EventBridge<'_> {
-    async fn initialized(&self, id: &str) -> Result<()> {
-        self.0.initialized(id).await
-    }
-    fn failed(&self) -> impl std::future::Future<Output = Result<()>> + Send {
-        std::future::ready(Ok(()))
-    }
-}
-
 pub(crate) async fn send_input(stdin: &mut ChildStdin, message: Value) -> Result<()> {
     stdin
         .write_all(serde_json::to_string(&message)?.as_bytes())
@@ -241,7 +228,7 @@ pub(crate) struct CallProfile<'a> {
 }
 pub(crate) struct PreparedCall<'a> {
     pub effort: &'a str,
-    pub history: Option<&'a [ModelContent]>,
+    pub history: Option<&'a [&'a ModelContent]>,
     pub instructions: String,
     pub key: String,
     pub schema: Value,
@@ -252,7 +239,7 @@ pub(crate) struct PreparedCall<'a> {
 pub(crate) fn prepare_call<'a>(
     request: &'a crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
     context: &crate::inference::LogicalContext,
-    messages: &'a [ModelContent],
+    messages: &'a [&'a ModelContent],
     identity: Option<&str>,
     profile: &CallProfile<'a>,
 ) -> Result<PreparedCall<'a>> {

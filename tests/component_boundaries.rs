@@ -46,7 +46,7 @@ impl Backend for ProbeBackend {
         _context: &'a LogicalContext,
         _handle: Option<&'a str>,
         _events: &'a dyn SessionEvents,
-        _delivery: &'a nekos::inference::Delivery,
+        _delivery: &'a nekos::inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async {
             Ok(BackendResponse {

@@ -1,12 +1,9 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, prompts};
 use crate::common::fixture_runtime;
 use nekos::{
-    Result,
-    components::review::{
-        client::{AuditTask, CorrectorClient, CorrectorOutput},
-        types::{AuditResult, VerificationResult},
-    },
-    inference::{LogicalContext, types::ModelContent},
+    components::review::{client::AuditFormat, types::VerificationResult},
+    inference::Result,
+    inference::types::{ModelContent, ModelOutput, StructuredClient, StructuredRequest},
     repository::Repository,
 };
 use std::sync::{Arc, Mutex};
@@ -27,41 +24,34 @@ struct VoiceCorrector {
     stable_scopes: Arc<Mutex<Vec<CapturedAudit>>>,
 }
 
-impl CorrectorClient for VoiceCorrector {
-    fn model_name(&self) -> &'static str {
+impl StructuredClient for VoiceCorrector {
+    fn model_name(&self) -> &str {
         self.model
     }
-    async fn audit_task(
-        &self,
-        task: AuditTask,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<AuditResult>> {
-        let output = self
-            .inner
-            .audit_task(task, instructions, question, context)
-            .await?;
-        if task == AuditTask::Character {
-            self.stable_scopes.lock().unwrap().push(CapturedAudit {
-                instructions: instructions.into(),
-                question: question.into(),
-                fixed: context.fixed.clone(),
-                kind: context.kind,
-            });
-        }
-        Ok(output)
+    fn backend_name(&self) -> &'static str {
+        "openai"
     }
-
-    async fn verify_context(
+    fn complete(
         &self,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
-        self.inner
-            .verify_context(instructions, question, context)
-            .await
+        request: StructuredRequest,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + '_>,
+    > {
+        Box::pin(async move {
+            if request.schema["properties"].get("voice_style").is_some() {
+                return Ok(recognize(&request));
+            }
+            if request.name == "audit:stable_character" {
+                let context = request.logical_context.as_ref().unwrap();
+                self.stable_scopes.lock().unwrap().push(CapturedAudit {
+                    instructions: request.instructions.clone(),
+                    question: request.developer_instructions.clone(),
+                    fixed: context.fixed.clone(),
+                    kind: context.kind,
+                });
+            }
+            self.inner.complete(request).await
+        })
     }
 }
 
@@ -124,10 +114,10 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
             .review
             .audits
             .iter()
-            .map(|p| (p.id.clone(), audit_client.clone()))
+            .map(|p| (p.id.clone(), (audit_client.clone(), AuditFormat::Review)))
             .collect(),
-        verification: audit_client.clone(),
-        revision_continuity: audit_client,
+        verification: (audit_client.clone(), AuditFormat::Review),
+        revision_continuity: (audit_client, AuditFormat::Review),
         balance: None,
         voice: Some(voice_client),
         planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
@@ -226,55 +216,34 @@ async fn missing_voice_client_is_rejected_before_generating_a_candidate() {
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 
-impl nekos::components::voice::client::VoiceClient for VoiceCorrector {
-    fn model_name(&self) -> &str {
-        CorrectorClient::model_name(self)
-    }
-    fn backend_name(&self) -> &'static str {
-        CorrectorClient::backend_name(self)
-    }
-    fn recognize_voice<'a>(
-        &'a self,
-        _instructions: &'a str,
-        _question: &'a str,
-        context: &'a LogicalContext,
-    ) -> nekos::components::voice::client::RecognitionFuture<
-        'a,
-        nekos::components::voice::policy::Assessment,
-    > {
-        Box::pin({
-            use nekos::components::voice::policy::Assessment;
-            use nekos::components::voice::policy::Detection;
-            use nekos::components::voice::policy::HistoricalDetection;
-            let (_, data) = context
-                .input
-                .text()
-                .rsplit_once(nekos::components::voice::policy::INPUT_MARKER)
-                .map(|(prefix, data)| (prefix.to_owned(), data.to_owned()))
-                .expect("voice request");
-            let value: serde_json::Value = serde_json::from_str(&data).unwrap();
-            let detect = |text: &str| {
-                if text.contains("机能") {
-                    Detection::Present {
-                        evidence: text.into(),
-                    }
-                } else {
-                    Detection::Absent
-                }
-            };
-            std::future::ready(Ok(super::support::output(Assessment {
-                history: value["history"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|row| HistoricalDetection {
-                        turn: row["turn"].as_u64().unwrap(),
-                        utterance: usize::try_from(row["utterance"].as_u64().unwrap()).unwrap(),
-                        detection: detect(row["text"].as_str().unwrap()),
-                    })
-                    .collect(),
-                candidate: detect(value["candidate"].as_str().unwrap()),
-            })))
-        })
-    }
+fn recognize(request: &StructuredRequest) -> ModelOutput<serde_json::Value> {
+    use nekos::components::voice::policy::{Assessment, Detection, HistoricalDetection};
+    let input = request.input.text();
+    let (_, data) = input
+        .rsplit_once(nekos::components::voice::policy::INPUT_MARKER)
+        .expect("voice request");
+    let value: serde_json::Value = serde_json::from_str(data).unwrap();
+    let detect = |text: &str| {
+        if text.contains("机能") {
+            Detection::Present {
+                evidence: text.into(),
+            }
+        } else {
+            Detection::Absent
+        }
+    };
+    let assessment = Assessment {
+        history: value["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| HistoricalDetection {
+                turn: row["turn"].as_u64().unwrap(),
+                utterance: usize::try_from(row["utterance"].as_u64().unwrap()).unwrap(),
+                detection: detect(row["text"].as_str().unwrap()),
+            })
+            .collect(),
+        candidate: detect(value["candidate"].as_str().unwrap()),
+    };
+    super::support::output(serde_json::json!({"voice_style": assessment}))
 }

@@ -3,18 +3,11 @@ use crate::common::StartupFixture;
 use crate::common::{fixture_balance_runtime, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::{
-    Result,
-    components::review::{
-        client::{AuditTask, CorrectorClient, CorrectorOutput},
-        types::{AuditResult, VerificationResult},
-    },
-    inference::LogicalContext,
+    inference::Result,
+    inference::types::{ModelOutput, StructuredClient, StructuredRequest},
     repository::Repository,
 };
-use std::{
-    future::Future,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 /// Specialists pass independently; speech recognition labels "最可爱" as Vanilla's
 /// fondness and "快走" as dispatch through its dedicated result contract.
@@ -24,44 +17,52 @@ struct BalanceCorrector {
     verifications: Arc<Mutex<Vec<String>>>,
 }
 
-impl CorrectorClient for BalanceCorrector {
+impl StructuredClient for BalanceCorrector {
     fn model_name(&self) -> &'static str {
         "balance-test-corrector"
     }
-    fn audit_task(
-        &self,
-        _: AuditTask,
-        _: &str,
-        _: &str,
-        context: &LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
-        self.lanes
-            .lock()
-            .unwrap()
-            .push(context.authority.as_ref().unwrap().lane.clone());
-        std::future::ready(Ok(output(AuditResult {
-            proposal_rejections: vec![],
-            requires_revision: false,
-            review: "通过。".into(),
-            elapsed_minutes: Some(2),
-        })))
+    fn backend_name(&self) -> &'static str {
+        "openai"
     }
-
-    fn verify_context(
+    fn complete(
         &self,
-        _: &str,
-        _: &str,
-        context: &LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
-        self.verifications
-            .lock()
-            .unwrap()
-            .push(context.input.text().into_owned());
-        std::future::ready(Ok(output(VerificationResult {
-            proposal_rejections: vec![],
-            passed: true,
-            review: "通过。".into(),
-        })))
+        request: StructuredRequest,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + '_>,
+    > {
+        Box::pin(async move {
+            if request.schema["properties"].get("balance").is_some() {
+                return Ok(self.recognize(&request));
+            }
+            if request.schema["properties"].get("passed").is_some() {
+                self.verifications
+                    .lock()
+                    .unwrap()
+                    .push(request.input.text().into_owned());
+                return Ok(output(
+                    serde_json::json!({"proposal_rejections": [], "passed": true, "review": "通过。"}),
+                ));
+            }
+            self.lanes.lock().unwrap().push(
+                request
+                    .logical_context
+                    .as_ref()
+                    .unwrap()
+                    .authority
+                    .as_ref()
+                    .unwrap()
+                    .lane
+                    .clone(),
+            );
+            let mut value = serde_json::json!({"proposal_rejections": [], "requires_revision": false, "review": "通过。"});
+            if request.schema["properties"]
+                .get("elapsed_minutes")
+                .is_some()
+            {
+                value["elapsed_minutes"] = 2.into();
+            }
+            Ok(output(value))
+        })
     }
 }
 
@@ -296,30 +297,30 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
 #[derive(Clone, Default)]
 struct FailingBalanceAudits(BalanceCorrector);
 
-impl CorrectorClient for FailingBalanceAudits {
+impl StructuredClient for FailingBalanceAudits {
     fn model_name(&self) -> &'static str {
         "failing-balance-audits"
     }
-    fn audit_task(
-        &self,
-        _: AuditTask,
-        _: &str,
-        _: &str,
-        _: &LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
-        std::future::ready(Err(ComponentError::InvalidModelOutput(
-            "specialist failed".into(),
-        )
-        .into()))
+    fn backend_name(&self) -> &'static str {
+        "openai"
     }
-
-    async fn verify_context(
+    fn complete(
         &self,
-        instructions: &str,
-        question: &str,
-        context: &LogicalContext,
-    ) -> Result<CorrectorOutput<VerificationResult>> {
-        self.0.verify_context(instructions, question, context).await
+        request: StructuredRequest,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + '_>,
+    > {
+        Box::pin(async move {
+            if request.schema["properties"]
+                .get("requires_revision")
+                .is_some()
+            {
+                return Err(nekos::inference::Error::InvalidModelOutput(
+                    "specialist failed".into(),
+                ));
+            }
+            self.0.complete(request).await
+        })
     }
 }
 
@@ -420,82 +421,48 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 
-impl nekos::components::balance::client::BalanceClient for BalanceCorrector {
-    fn model_name(&self) -> &str {
-        CorrectorClient::model_name(self)
-    }
-    fn backend_name(&self) -> &'static str {
-        CorrectorClient::backend_name(self)
-    }
-    fn recognize_balance<'a>(
-        &'a self,
-        _: &'a str,
-        _: &'a str,
-        context: &'a LogicalContext,
-    ) -> nekos::components::balance::client::RecognitionFuture<
-        'a,
-        nekos::components::balance::policy::Recognition,
-    > {
-        Box::pin({
-            self.lanes
-                .lock()
+impl BalanceCorrector {
+    fn recognize(&self, request: &StructuredRequest) -> ModelOutput<serde_json::Value> {
+        self.lanes.lock().unwrap().push(
+            request
+                .logical_context
+                .as_ref()
                 .unwrap()
-                .push(context.authority.as_ref().unwrap().lane.clone());
-            let input = context.input.text();
-            let data = input
-                .rsplit_once(nekos::components::balance::policy::INPUT_MARKER)
+                .authority
+                .as_ref()
                 .unwrap()
-                .1;
-            let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
-            std::future::ready(Ok(output(
-                nekos::components::balance::policy::Recognition {
-                    items: items
-                        .iter()
-                        .map(|i| {
-                            let line = i["line"].as_str().unwrap();
-                            nekos::components::balance::policy::RecognizedItem {
-                                id: i["id"].as_str().unwrap().into(),
-                                categories: if line.contains("昨天吃了两份蛋糕") {
-                                    vec!["vanilla_chocola_expose".into()]
-                                } else if line.contains("快走") {
-                                    vec!["dispatch".into()]
-                                } else {
-                                    vec![]
-                                },
-                                relations: if line.contains("最可爱") {
-                                    vec!["vanilla_chocola_fond".into()]
-                                } else {
-                                    vec![]
-                                },
-                            }
-                        })
-                        .collect(),
-                },
-            )))
-        })
-    }
-}
-
-impl nekos::components::balance::client::BalanceClient for FailingBalanceAudits {
-    fn model_name(&self) -> &str {
-        CorrectorClient::model_name(self)
-    }
-    fn backend_name(&self) -> &'static str {
-        CorrectorClient::backend_name(self)
-    }
-    fn recognize_balance<'a>(
-        &'a self,
-        instructions: &'a str,
-        question: &'a str,
-        context: &'a LogicalContext,
-    ) -> nekos::components::balance::client::RecognitionFuture<
-        'a,
-        nekos::components::balance::policy::Recognition,
-    > {
-        Box::pin(async move {
-            self.0
-                .recognize_balance(instructions, question, context)
-                .await
-        })
+                .lane
+                .clone(),
+        );
+        let input = request.input.text();
+        let data = input
+            .rsplit_once(nekos::components::balance::policy::INPUT_MARKER)
+            .unwrap()
+            .1;
+        let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
+        let recognition = nekos::components::balance::policy::Recognition {
+            items: items
+                .iter()
+                .map(|i| {
+                    let line = i["line"].as_str().unwrap();
+                    nekos::components::balance::policy::RecognizedItem {
+                        id: i["id"].as_str().unwrap().into(),
+                        categories: if line.contains("昨天吃了两份蛋糕") {
+                            vec!["vanilla_chocola_expose".into()]
+                        } else if line.contains("快走") {
+                            vec!["dispatch".into()]
+                        } else {
+                            vec![]
+                        },
+                        relations: if line.contains("最可爱") {
+                            vec!["vanilla_chocola_fond".into()]
+                        } else {
+                            vec![]
+                        },
+                    }
+                })
+                .collect(),
+        };
+        output(serde_json::json!({"balance": recognition}))
     }
 }

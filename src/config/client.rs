@@ -1,7 +1,5 @@
 use super::backends::require_backend;
 use crate::components::review::client::AuditFormat;
-use crate::components::review::client::ReviewAdapter;
-use crate::components::writing::client::WriterAdapter;
 use crate::config::{LlmBackendsConfig, Result};
 use crate::inference::Backend;
 use crate::inference::InferenceClient;
@@ -228,7 +226,7 @@ impl ClientConfig {
             antigravity::AntigravityTransport,
             claude_code::ClaudeTransport,
             codex_app_server::CodexTransport,
-            http::{GeminiClient, OpenAiClient, OpenRouterClient},
+            http::{GeminiClient, OpenAiClient},
         };
         Ok(match &self.backend {
             BackendSettings::ClaudeCode(options) => {
@@ -310,14 +308,16 @@ impl ClientConfig {
             } => {
                 let config =
                     require_backend(backends.openrouter.as_ref(), self.backend.kind().name())?;
-                Arc::new(OpenRouterClient::new(
-                    config.api_key.value()?.to_owned(),
-                    &config.api_base,
-                    self.model.clone(),
-                    provider.clone(),
-                    reasoning_effort.clone(),
-                    config.max_attempts,
-                )?)
+                Arc::new(
+                    OpenAiClient::new(
+                        config.api_key.value()?.to_owned(),
+                        &config.api_base,
+                        self.model.clone(),
+                        config.max_attempts,
+                        reasoning_effort.clone(),
+                    )?
+                    .with_openrouter_provider(provider.clone())?,
+                )
             }
         })
     }
@@ -350,23 +350,11 @@ impl PreparedClient {
             },
         )
     }
-    pub fn build_writer(self, storage: &Storage) -> Result<WriterAdapter> {
-        self.into_binding().1.build_writer(storage)
-    }
-    pub fn build_review(self, storage: &Storage) -> Result<ReviewAdapter> {
+    pub fn build_review(
+        self,
+        storage: &Storage,
+    ) -> Result<(ConfiguredClient<InferenceClient>, AuditFormat)> {
         self.into_binding().1.build_review(storage)
-    }
-    pub fn build_voice(
-        self,
-        storage: &Storage,
-    ) -> Result<crate::components::voice::client::VoiceAdapter> {
-        self.into_binding().1.build_voice(storage)
-    }
-    pub fn build_balance(
-        self,
-        storage: &Storage,
-    ) -> Result<crate::components::balance::client::BalanceAdapter> {
-        self.into_binding().1.build_balance(storage)
     }
     pub fn build_structured(
         self,
@@ -383,36 +371,12 @@ pub struct PreparedBinding {
     format: AuditFormat,
 }
 impl PreparedBinding {
-    pub fn build_writer(self, storage: &Storage) -> Result<WriterAdapter> {
-        Ok(
-            WriterAdapter::new(InferenceClient::new(self.transport, Some(storage.clone())))
-                .with_call_options(self.options),
-        )
-    }
-    pub fn build_review(self, storage: &Storage) -> Result<ReviewAdapter> {
-        Ok(ReviewAdapter::new(
-            InferenceClient::new(self.transport, Some(storage.clone())),
-            self.format,
-        )
-        .with_call_options(self.options))
-    }
-    pub fn build_voice(
+    pub fn build_review(
         self,
         storage: &Storage,
-    ) -> Result<crate::components::voice::client::VoiceAdapter> {
-        Ok(crate::components::voice::client::VoiceAdapter::new(
-            InferenceClient::new(self.transport, Some(storage.clone())),
-            self.options,
-        ))
-    }
-    pub fn build_balance(
-        self,
-        storage: &Storage,
-    ) -> Result<crate::components::balance::client::BalanceAdapter> {
-        Ok(crate::components::balance::client::BalanceAdapter::new(
-            InferenceClient::new(self.transport, Some(storage.clone())),
-            self.options,
-        ))
+    ) -> Result<(ConfiguredClient<InferenceClient>, AuditFormat)> {
+        let format = self.format;
+        Ok((self.build_structured(Some(storage))?, format))
     }
     pub fn build_structured(
         self,

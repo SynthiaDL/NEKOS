@@ -20,7 +20,7 @@ impl From<WriterResult> for TurnDraft {
     fn from(value: WriterResult) -> Self {
         Self {
             elapsed_minutes: 0,
-            narrative: normalize_writer_text(&value.narrative),
+            narrative: normalize_writer_text(value.narrative),
             options: Vec::new(),
         }
     }
@@ -30,21 +30,30 @@ impl From<WriterResultWithOptions> for TurnDraft {
     fn from(value: WriterResultWithOptions) -> Self {
         Self {
             elapsed_minutes: 0,
-            narrative: normalize_writer_text(&value.narrative),
+            narrative: normalize_writer_text(value.narrative),
             options: value
                 .options
                 .into_iter()
                 .map(|option| SuggestedOption {
                     label: option.label,
-                    input: normalize_writer_text(&option.input),
+                    input: normalize_writer_text(option.input),
                 })
                 .collect(),
         }
     }
 }
 
-fn normalize_writer_text(value: &str) -> String {
-    value.replace("\\r\\n", "\n").replace("\\n", "\n")
+fn normalize_writer_text(value: String) -> String {
+    let value = if value.contains("\\r\\n") {
+        value.replace("\\r\\n", "\n")
+    } else {
+        value
+    };
+    if value.contains("\\n") {
+        value.replace("\\n", "\n")
+    } else {
+        value
+    }
 }
 
 #[cfg(test)]
@@ -96,6 +105,39 @@ mod tests {
         });
         assert!(result.validate(false, "嘉祥").is_err());
         result.validate(true, "嘉祥").unwrap();
+    }
+
+    #[test]
+    fn writer_keeps_owned_text_when_no_escaped_newlines_need_normalizing() {
+        let narrative = String::from("香草：真实换行。\n巧克力：保留文字 \\r 与引号。");
+        let narrative_buffer = narrative.as_ptr();
+        let input = String::from("嘉祥：真实换行。\n回应。");
+        let input_buffer = input.as_ptr();
+        let draft: TurnDraft = WriterResultWithOptions {
+            narrative,
+            options: vec![SuggestedOption {
+                label: "回应".into(),
+                input,
+            }],
+        }
+        .into();
+        assert_eq!(draft.narrative.as_ptr(), narrative_buffer);
+        assert_eq!(draft.options[0].input.as_ptr(), input_buffer);
+    }
+
+    #[test]
+    fn writer_normalization_preserves_sequential_replacement_semantics() {
+        for (text, expected) in [
+            ("", ""),
+            ("\\r\\n", "\n"),
+            ("\\n", "\n"),
+            ("\\r\\r\\n", "\\r\n"),
+            ("\\\\r\\n", "\\\n"),
+            ("\\r\n\\n", "\\r\n\n"),
+            ("真实\n换行\r\n与\\n转义", "真实\n换行\r\n与\n转义"),
+        ] {
+            assert_eq!(normalize_writer_text(text.into()), expected);
+        }
     }
 
     #[test]

@@ -1,45 +1,19 @@
 use nekos::repository::Repository;
 mod common;
 use nekos::components::review::client::AuditTask;
-use nekos::components::review::client::CorrectorClient;
-use nekos::components::review::client::ReviewAdapter;
-use nekos::components::writing::client::WriterClient;
+use nekos::components::review::client::{AuditFormat, audit_task};
+use nekos::components::writing::client::write_context;
 use nekos::inference::types::ModelContent;
 use nekos::storage::Storage;
 use serde_json::Value;
-fn client(storage: &Storage, model: &str) -> ReviewAdapter {
+fn client(storage: &Storage, model: &str) -> nekos::inference::InferenceClient {
     nekos::inference::backends::antigravity::AntigravityTransport::new(
         env!("CARGO_BIN_EXE_fake_agy").into(),
         model.into(),
         "low".into(),
     )
     .map(|backend| {
-        nekos::components::review::client::ReviewAdapter::new(
-            nekos::inference::InferenceClient::new(
-                std::sync::Arc::new(backend),
-                Some(storage.clone()),
-            ),
-            nekos::components::review::client::AuditFormat::Review,
-        )
-    })
-    .unwrap()
-}
-fn writer_client(
-    storage: &Storage,
-    model: &str,
-) -> nekos::components::writing::client::WriterAdapter {
-    nekos::inference::backends::antigravity::AntigravityTransport::new(
-        env!("CARGO_BIN_EXE_fake_agy").into(),
-        model.into(),
-        "low".into(),
-    )
-    .map(|backend| {
-        nekos::components::writing::client::WriterAdapter::new(
-            nekos::inference::InferenceClient::new(
-                std::sync::Arc::new(backend),
-                Some(storage.clone()),
-            ),
-        )
+        nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage.clone()))
     })
     .unwrap()
 }
@@ -96,7 +70,9 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
             nekos::inference::types::InputPart::cached(&shared),
             nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
-        c.audit_task(
+        audit_task(
+            &c,
+            AuditFormat::Review,
             AuditTask::Character,
             "base instructions",
             include_str!("../prompts/review/voice-question.md"),
@@ -116,7 +92,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
 #[tokio::test]
 async fn long_writer_history_preserves_current_repair_without_truncation() {
     let (dir, storage, _) = fixture().await;
-    let c = writer_client(&storage, "writer");
+    let c = client(&storage, "writer");
     // Exceed the observed CLI single-item truncation with multibyte text.
     let history_text = "已提交的中文历史。".repeat(12_000);
     let history = [ModelContent::model_text(&history_text)];
@@ -124,17 +100,17 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
         "[LATEST_REPAIR] 撤回误移棋子，选择留给用户。\nEVIDENCE={}",
         dir.path().join("evidence").display()
     );
-    let output = c
-        .write_context(
-            "writer instructions",
-            &common::history_context(&history, &input),
-            nekos::components::writing::client::WriterOptions {
-                suggested_options_enabled: false,
-                thinking_enabled: true,
-            },
-        )
-        .await
-        .unwrap();
+    let output = write_context(
+        &c,
+        "writer instructions",
+        &common::history_context(&history, &input),
+        nekos::components::writing::client::WriterOptions {
+            suggested_options_enabled: false,
+            thinking_enabled: true,
+        },
+    )
+    .await
+    .unwrap();
     let rows = evidence(&dir.path().join("evidence"));
     let row = &rows[0];
     assert_eq!(
@@ -162,7 +138,8 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
         ModelContent::user_text(&input),
         output.context.unwrap(),
     ];
-    c.write_context(
+    write_context(
+        &c,
         "writer instructions",
         &common::history_context(
             &resumed_history,
@@ -183,43 +160,43 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
 #[tokio::test]
 async fn oversized_current_writer_request_fails_before_cli_truncation() {
     let (_, storage, _) = fixture().await;
-    let c = writer_client(&storage, "writer");
-    let error = c
-        .write_context(
-            "instructions",
-            &common::history_context(&[], &"字".repeat(50_000)),
-            nekos::components::writing::client::WriterOptions {
-                suggested_options_enabled: false,
-                thinking_enabled: true,
-            },
-        )
-        .await
-        .unwrap_err();
+    let c = client(&storage, "writer");
+    let error = write_context(
+        &c,
+        "instructions",
+        &common::history_context(&[], &"字".repeat(50_000)),
+        nekos::components::writing::client::WriterOptions {
+            suggested_options_enabled: false,
+            thinking_enabled: true,
+        },
+    )
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("safe inline limit"));
 }
 
 #[tokio::test]
 async fn turn_without_finish_rejects_stale_structured_output() {
     let (_, storage, _) = fixture().await;
-    let c = writer_client(&storage, "writer");
-    let error = c
-        .write_context(
-            "instructions",
-            &common::history_context(&[], "PROBE_NO_FINISH"),
-            nekos::components::writing::client::WriterOptions {
-                suggested_options_enabled: false,
-                thinking_enabled: true,
-            },
-        )
-        .await
-        .unwrap_err();
+    let c = client(&storage, "writer");
+    let error = write_context(
+        &c,
+        "instructions",
+        &common::history_context(&[], "PROBE_NO_FINISH"),
+        nekos::components::writing::client::WriterOptions {
+            suggested_options_enabled: false,
+            thinking_enabled: true,
+        },
+    )
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("without calling finish"));
 }
 
 #[tokio::test]
 async fn writer_inline_options_history_and_per_step_usage() {
     let (dir, storage, _) = fixture().await;
-    let c = writer_client(&storage, "writer");
+    let c = client(&storage, "writer");
     let history = [
         ModelContent::user_text("committed user"),
         ModelContent::model_text("committed final"),
@@ -228,28 +205,28 @@ async fn writer_inline_options_history_and_per_step_usage() {
         "revision candidate\nEVIDENCE={}",
         dir.path().join("evidence").display()
     );
-    let a = c
-        .write_context(
-            "writer instructions: 不得调用工具。",
-            &common::history_context(&history, &input),
-            nekos::components::writing::client::WriterOptions {
-                suggested_options_enabled: true,
-                thinking_enabled: true,
-            },
-        )
-        .await
-        .unwrap();
-    let b = c
-        .write_context(
-            "writer instructions",
-            &common::history_context(&history, &input),
-            nekos::components::writing::client::WriterOptions {
-                suggested_options_enabled: false,
-                thinking_enabled: true,
-            },
-        )
-        .await
-        .unwrap();
+    let a = write_context(
+        &c,
+        "writer instructions: 不得调用工具。",
+        &common::history_context(&history, &input),
+        nekos::components::writing::client::WriterOptions {
+            suggested_options_enabled: true,
+            thinking_enabled: true,
+        },
+    )
+    .await
+    .unwrap();
+    let b = write_context(
+        &c,
+        "writer instructions",
+        &common::history_context(&history, &input),
+        nekos::components::writing::client::WriterOptions {
+            suggested_options_enabled: false,
+            thinking_enabled: true,
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(a.value.options.len(), 1);
     assert!(b.value.options.is_empty());
     assert_eq!(a.value.narrative, "fixture narrative");
@@ -289,15 +266,10 @@ async fn configuration_is_explicit() {
             String::new(),
             "low".into()
         )
-        .map(
-            |backend| nekos::components::review::client::ReviewAdapter::new(
-                nekos::inference::InferenceClient::new(
-                    std::sync::Arc::new(backend),
-                    Some(storage.clone())
-                ),
-                nekos::components::review::client::AuditFormat::Review
-            )
-        )
+        .map(|backend| nekos::inference::InferenceClient::new(
+            std::sync::Arc::new(backend),
+            Some(storage.clone())
+        ))
         .is_err()
     );
     assert!(
@@ -306,12 +278,10 @@ async fn configuration_is_explicit() {
             "model".into(),
             "none".into()
         )
-        .map(
-            |backend| nekos::components::review::client::ReviewAdapter::new(
-                nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage)),
-                nekos::components::review::client::AuditFormat::Review
-            )
-        )
+        .map(|backend| nekos::inference::InferenceClient::new(
+            std::sync::Arc::new(backend),
+            Some(storage)
+        ))
         .is_err()
     );
 }

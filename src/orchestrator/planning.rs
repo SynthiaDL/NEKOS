@@ -126,7 +126,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                 "drama_draw",
                 "local",
                 "recency_weighted_rng",
-                &planner.draw_diagnostic()?,
+                planner.draw_diagnostic()?,
                 ModelMetrics::default(),
             )
             .await?;
@@ -255,13 +255,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
                 }
                 CallEvent::Validation { label, error } => {
                     trace
-                        .record_stage(
-                            &label,
-                            "local",
-                            "validator",
-                            &error,
-                            ModelMetrics::default(),
-                        )
+                        .record_stage(&label, "local", "validator", error, ModelMetrics::default())
                         .await?;
                 }
             }

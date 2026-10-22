@@ -1,17 +1,18 @@
 //! Schedule independent audits and candidate recognition, then collect diagnostics.
 use super::{
-    Assessment, AttemptTrace, CorrectorClient, Drafted, ModelMetrics, Result, ReviewFeedback,
-    ReviewPipeline, ReviewTurn, WriterClient,
+    Assessment, AttemptTrace, Drafted, ModelMetrics, Result, ReviewFeedback, ReviewPipeline,
+    ReviewTurn,
 };
 use crate::components::balance::CandidateLabels;
 use crate::components::review::auditing::ReviewReport;
 use crate::config::Error as ConfigError;
+use crate::inference::types::StructuredClient;
 use futures::{StreamExt, stream::FuturesUnordered};
 pub(super) struct Audited {
     pub(super) report: ReviewReport,
     pub(super) candidate_labels: CandidateLabels,
 }
-impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
+impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
     #[expect(
         clippy::too_many_lines,
         reason = "keep concurrent audit scheduling and result publication in one workflow"
@@ -28,31 +29,33 @@ impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
             &self.review.balance,
             &turn,
             &draft.output.value,
-            &feedback.review_world_input,
         );
         let voice_check = crate::components::voice::VoiceCheck::prepare(
             &self.review.voice,
             &turn,
             &draft.output.value,
         );
-        let recognizer =
-            crate::components::balance::BalanceRecognitionContext::new(&turn, &self.review.balance);
         let balance = self.balance();
         let recognition = async {
             match &self.review.balance.policy {
-                Some(config) if !candidate.recognition.is_empty() => balance
-                    .as_ref()
-                    .ok_or_else(|| {
+                Some(config) if !candidate.recognition.is_empty() => {
+                    let balance = balance.as_ref().ok_or_else(|| {
                         ConfigError::InvalidConfiguration("missing Balance client".into())
-                    })?
-                    .recognize(
-                        &recognizer,
-                        config,
-                        &candidate.shared_input,
-                        &candidate.recognition,
-                    )
-                    .await
-                    .map(Some),
+                    })?;
+                    let recognizer = crate::components::balance::BalanceRecognitionContext::new(
+                        &turn,
+                        &self.review.balance,
+                    );
+                    let shared_input = crate::components::balance::Candidate::shared_input(
+                        &turn,
+                        &draft.output.value,
+                        &feedback.review_world_input,
+                    );
+                    balance
+                        .recognize(&recognizer, config, &shared_input, &candidate.recognition)
+                        .await
+                        .map(Some)
+                }
                 _ => Ok(None),
             }
         };
@@ -128,7 +131,7 @@ impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
                     "voice_style_decision",
                     "local",
                     "recency_probability_rng",
-                    &serde_json::to_string(voice)?,
+                    serde_json::to_string(voice)?,
                     ModelMetrics::default(),
                 )
                 .await?;
@@ -139,7 +142,7 @@ impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
                     "balance_decision",
                     "local",
                     "window_probability_rng",
-                    &serde_json::to_string(
+                    serde_json::to_string(
                         &serde_json::json!({"labels": candidate_labels, "suppressions": balance}),
                     )?,
                     ModelMetrics::default(),
@@ -191,8 +194,8 @@ impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
                     trace
                         .record_model_stage(
                             &format!("audit_{}", prompt.id),
-                            self.clients.audits[&prompt.id].backend_name(),
-                            self.clients.audits[&prompt.id].model_name(),
+                            self.clients.audits[&prompt.id].0.backend_name(),
+                            self.clients.audits[&prompt.id].0.model_name(),
                             &output,
                         )
                         .await?;
@@ -203,9 +206,9 @@ impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
                     trace
                         .record_stage(
                             &format!("audit_{}_error", prompt.id),
-                            self.clients.audits[&prompt.id].backend_name(),
-                            self.clients.audits[&prompt.id].model_name(),
-                            &format!("{error:#}"),
+                            self.clients.audits[&prompt.id].0.backend_name(),
+                            self.clients.audits[&prompt.id].0.model_name(),
+                            format!("{error:#}"),
                             ModelMetrics::default(),
                         )
                         .await?;

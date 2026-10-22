@@ -45,12 +45,17 @@ pub(super) fn write_documents(
     }
     Ok(())
 }
-fn decode_document(kind: String, raw: Option<(u32, Option<String>)>) -> Result<Option<Document>> {
+fn decode_document(kind: &str, raw: Option<(u32, Option<String>)>) -> Result<Option<Document>> {
     let Some((version, Some(payload))) = raw else {
         return Ok(None);
     };
     Ok(Some(
-        Document::new(kind, version, Some(serde_json::from_str(&payload)?)).check()?,
+        Document::new(
+            kind.to_owned(),
+            version,
+            Some(serde_json::from_str(&payload)?),
+        )
+        .check()?,
     ))
 }
 
@@ -98,7 +103,7 @@ impl Storage {
             DocumentLookup::Invisible => Err(Error::TurnNotFound(
                 boundary.head.clone().unwrap_or_default(),
             )),
-            DocumentLookup::Visible(raw) => decode_document(kind.to_owned(), raw),
+            DocumentLookup::Visible(raw) => decode_document(kind, raw),
         }
     }
     /// Exact commit lookup for component-selected history, without ancestor fallback.
@@ -121,7 +126,7 @@ impl Storage {
         }).await?;
         let mut documents = BTreeMap::new();
         for (id, version, payload) in rows {
-            if let Some(document) = decode_document(kind.to_owned(), Some((version, payload)))? {
+            if let Some(document) = decode_document(kind, Some((version, payload)))? {
                 documents.insert(id, document);
             }
         }

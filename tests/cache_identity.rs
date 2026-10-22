@@ -1,7 +1,7 @@
 use nekos::{
     contracts::Usage,
     inference::{
-        backends::http::{GeminiClient, OpenAiClient, OpenRouterClient},
+        backends::http::{GeminiClient, OpenAiClient},
         types::{
             CallOptions, ConfiguredClient, ModelMetrics, ModelOutput, StructuredClient,
             StructuredRequest,
@@ -149,14 +149,15 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
         openai("secret-a", "http://localhost/a", "high").cache_identity()
     );
     let router = |provider: &str| {
-        OpenRouterClient::new(
+        OpenAiClient::new(
             "key".into(),
             "http://localhost",
             "model".into(),
-            provider.into(),
-            "medium".into(),
             1,
+            "medium".into(),
         )
+        .unwrap()
+        .with_openrouter_provider(provider.into())
         .unwrap()
     };
     assert_ne!(

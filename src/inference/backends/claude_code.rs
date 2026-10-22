@@ -68,7 +68,7 @@ impl crate::inference::backends::cli::ConversationWorker for Worker {
     }
 }
 fn history_sync_input(
-    history: &[ModelContent],
+    history: &[&ModelContent],
     previous: &[ModelContent],
     input: &str,
 ) -> Result<String> {
@@ -201,9 +201,9 @@ impl ClaudeTransport {
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-    async fn generate<T: DeserializeOwned, H: crate::inference::sessions::ConversationHooks>(
+    async fn generate<T: DeserializeOwned>(
         &self,
-        request: GenerationRequest<'_, H>,
+        request: GenerationRequest<'_>,
     ) -> Result<Generated<T>> {
         let GenerationRequest {
             cwd,
@@ -234,10 +234,10 @@ impl ClaudeTransport {
                 || worker.child.try_wait()?.is_some()
                 || (hooks.is_none() && worker.last_input_tokens >= self.rotation_input_limit)
                 || reference_history.is_some_and(|history| {
-                    worker
-                        .reference_history
-                        .as_ref()
-                        .is_none_or(|previous| !history.starts_with(previous))
+                    worker.reference_history.as_ref().is_none_or(|previous| {
+                        history.len() < previous.len()
+                            || !history.iter().copied().zip(previous).all(|(a, b)| a == b)
+                    })
                 }))
         {
             cached = None;
@@ -271,7 +271,7 @@ impl ClaudeTransport {
         };
         let id = worker.conversation_id.clone();
         let mut state = CollectionState { initialized: false };
-        let read = self.collect_events::<T, H>(EventCollection {
+        let read = self.collect_events::<T>(EventCollection {
             worker: &mut worker,
             state: &mut state,
             sent_input: &sent_input,
@@ -288,9 +288,6 @@ impl ClaudeTransport {
             });
         if outcome.is_err() {
             let _ = tokio::time::timeout(CLEANUP_TIMEOUT, worker.child.kill()).await;
-            if let Some(hooks) = hooks {
-                hooks.failed().await?;
-            }
             let _ = tokio::time::timeout(CLEANUP_TIMEOUT, &mut worker.diagnostics).await;
             let detail = worker.diagnostic_tail.lock().unwrap().clone();
             if !state.initialized
@@ -307,7 +304,8 @@ impl ClaudeTransport {
         }
         let (value, usage, raw, physical_usage) = outcome?;
         if let Some(history) = reference_history {
-            let mut expected = history.to_vec();
+            let mut expected: Vec<ModelContent> =
+                history.iter().map(|message| (*message).clone()).collect();
             expected.push(ModelContent::user_text(input));
             expected.push(ModelContent::model_text(serde_json::to_string(&raw)?));
             worker.reference_history = Some(expected);
@@ -379,7 +377,7 @@ impl crate::inference::Backend for ClaudeTransport {
         context: &'a crate::inference::LogicalContext,
         handle: Option<&'a str>,
         events: &'a dyn crate::inference::SessionEvents,
-        delivery: &'a crate::inference::Delivery,
+        delivery: &'a crate::inference::Delivery<'a>,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
             let messages = delivery.inline_messages()?;
@@ -419,16 +417,15 @@ impl crate::inference::Backend for ClaudeTransport {
             } else {
                 cwd
             };
-            let bridge = crate::inference::backends::cli::EventBridge(events);
             let result = tokio::time::timeout(
                 CALL_TIMEOUT,
-                self.generate::<Value, _>(GenerationRequest {
+                self.generate::<Value>(GenerationRequest {
                     cwd: &cwd,
                     instructions: &instructions,
                     input: &wire_input,
                     schema,
                     conversation: handle,
-                    hooks: Some(&bridge),
+                    hooks: Some(events),
                     effort,
                     reference_history: history,
                 }),
@@ -467,15 +464,15 @@ async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
     crate::inference::backends::cli::send_input(stdin, message).await
 }
 
-struct GenerationRequest<'a, H> {
+struct GenerationRequest<'a> {
     cwd: &'a Path,
     instructions: &'a str,
     input: &'a str,
     schema: Value,
     conversation: Option<&'a str>,
-    hooks: Option<&'a H>,
+    hooks: Option<&'a dyn crate::inference::SessionEvents>,
     effort: &'a str,
-    reference_history: Option<&'a [ModelContent]>,
+    reference_history: Option<&'a [&'a ModelContent]>,
 }
 struct WorkerPreparation<'a> {
     cwd: &'a Path,
@@ -609,25 +606,22 @@ impl ClaudeTransport {
 struct CollectionState {
     initialized: bool,
 }
-struct EventCollection<'a, H> {
+struct EventCollection<'a> {
     worker: &'a mut Worker,
     state: &'a mut CollectionState,
     sent_input: &'a str,
     schema: &'a Value,
     conversation: Option<&'a str>,
-    hooks: Option<&'a H>,
+    hooks: Option<&'a dyn crate::inference::SessionEvents>,
 }
 impl ClaudeTransport {
     #[expect(
         clippy::too_many_lines,
         reason = "keep the provider-specific NDJSON state machine and its terminal acceptance checks together"
     )]
-    async fn collect_events<
-        T: DeserializeOwned,
-        H: crate::inference::sessions::ConversationHooks,
-    >(
+    async fn collect_events<T: DeserializeOwned>(
         &self,
-        collection: EventCollection<'_, H>,
+        collection: EventCollection<'_>,
     ) -> Result<(T, Usage, Value, Usage)> {
         let EventCollection {
             worker,

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::{
     BTreeMap, BTreeSet, ConfigChecked, DeparturePermission, Digest, Direction, DirectionCore,
     DramaAdvanceContext, DramaConfig, DramaState, DramaTrace, Eligibility, Facet,
@@ -136,6 +138,9 @@ pub(super) fn eligible_pool(
 ) -> BTreeMap<String, Vec<Facet>> {
     let mut pool = BTreeMap::new();
     for e in eligibility {
+        if !e.available {
+            continue;
+        }
         let excluded: BTreeSet<_> = e.exclusions.iter().map(|x| &x.facet_id).collect();
         let facets: Vec<_> = config
             .facets()
@@ -153,7 +158,7 @@ pub(super) fn eligible_pool(
             })
             .cloned()
             .collect();
-        if e.available && !facets.is_empty() {
+        if !facets.is_empty() {
             pool.insert(e.actor.clone(), facets);
         }
     }
@@ -373,20 +378,19 @@ impl DramaState {
                 .topology
                 .scene_of(&s.actor)
                 .filter(|_| !leave.get(&s.actor).is_some_and(|l| l.leave_scene));
-            let local: Vec<_> = eligibility
-                .iter()
-                .cloned()
-                .map(|mut e| {
-                    if let Some(scene) = scene
-                        && !scene.participants.contains(&e.actor)
+            let mut local = Cow::Borrowed(eligibility);
+            if let Some(scene) = scene {
+                for (index, e) in eligibility.iter().enumerate() {
+                    if !scene.participants.contains(&e.actor)
                         && e.actor != s.actor
+                        && (e.available || e.present)
                     {
+                        let e = &mut local.to_mut()[index];
                         e.available = false;
                         e.present = false;
                     }
-                    e
-                })
-                .collect();
+                }
+            }
             if crate::components::planning::drama::realization::legal_profiles(
                 &s.facet, &s.actor, &local, player,
             )

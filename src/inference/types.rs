@@ -318,7 +318,10 @@ impl ModelContent {
     pub fn text(role: &str, text: impl Into<String>) -> Self {
         Self {
             role: role.to_owned(),
-            parts: vec![serde_json::json!({ "text": text.into() })],
+            parts: vec![serde_json::Value::Object(serde_json::Map::from_iter([(
+                "text".into(),
+                serde_json::Value::String(text.into()),
+            )]))],
         }
     }
 
@@ -359,12 +362,12 @@ pub trait ExplicitCache: Send + Sync {
     fn create_cache<'a>(
         &'a self,
         instructions: &'a str,
-        contents: &'a [ModelContent],
+        contents: &'a [&'a ModelContent],
         name: &'a str,
         ttl: u64,
     ) -> CacheFuture<'a, CacheOutput>;
     fn renew_cache<'a>(&'a self, name: &'a str, ttl: u64) -> CacheFuture<'a, CacheOutput>;
-    fn count_tokens<'a>(&'a self, contents: &'a [ModelContent]) -> CacheFuture<'a, u64>;
+    fn count_tokens<'a>(&'a self, contents: &'a [&'a ModelContent]) -> CacheFuture<'a, u64>;
 }
 
 /// Apply client defaults without overriding explicit per-call options.

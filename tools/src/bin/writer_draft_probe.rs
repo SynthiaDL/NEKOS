@@ -14,7 +14,6 @@ use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::world::WorldState;
 use nekos::components::prompt::render_player_character;
-use nekos::components::writing::client::WriterClient;
 use nekos::components::writing::inputs::writer_revision_input;
 use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
@@ -23,6 +22,7 @@ use nekos::inference::ContextKind;
 use nekos::inference::InputBinding;
 use nekos::inference::LogicalContext;
 use nekos::inference::types::ModelContent;
+use nekos::inference::types::StructuredClient;
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Parser)]
@@ -91,7 +91,7 @@ async fn main() -> nekos::Result<()> {
         let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
         Some(
             nekos::config::prepare_client(writer_config.clone(), runtime.llm_backends())?
-                .build_writer(&store)?,
+                .build_structured(Some(&store))?,
         )
     };
     let history_file = dir.join(format!("variant-{variant}.history.json"));
@@ -288,7 +288,7 @@ async fn main() -> nekos::Result<()> {
         pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),
-                    writer.write_context(instructions,
+                    nekos::components::writing::client::write_context(writer, instructions,
 &logical,
 nekos::components::writing::client::WriterOptions { suggested_options_enabled: options, thinking_enabled: thinking }),
                 )

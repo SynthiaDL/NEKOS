@@ -1,11 +1,11 @@
 use nekos::inference::Error as InferenceError;
 use nekos::{
-    components::review::client::{AuditTask, CorrectorClient, ReviewAdapter},
+    components::review::client::{AuditFormat, AuditTask, audit_task},
     repository::Repository,
     storage::Storage,
 };
 use serde_json::Value;
-fn client(storage: &Storage, model: &str) -> ReviewAdapter {
+fn client(storage: &Storage, model: &str) -> nekos::inference::InferenceClient {
     nekos::inference::backends::claude_code::ClaudeTransport::new(
         env!("CARGO_BIN_EXE_fake_claude").into(),
         model.into(),
@@ -13,13 +13,7 @@ fn client(storage: &Storage, model: &str) -> ReviewAdapter {
         128_000,
     )
     .map(|backend| {
-        nekos::components::review::client::ReviewAdapter::new(
-            nekos::inference::InferenceClient::new(
-                std::sync::Arc::new(backend),
-                Some(storage.clone()),
-            ),
-            nekos::components::review::client::AuditFormat::Review,
-        )
+        nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage.clone()))
     })
     .unwrap()
 }
@@ -126,7 +120,9 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
             nekos::inference::types::InputPart::cached(&shared),
             nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
-        c.audit_task(
+        audit_task(
+            &c,
+            AuditFormat::Review,
             AuditTask::Character,
             "base instructions",
             include_str!("../prompts/review/voice-question.md"),

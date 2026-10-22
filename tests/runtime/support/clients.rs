@@ -1,26 +1,21 @@
 use crate::common::StartupFixture;
 use nekos::Result;
-use nekos::components::review::client::AuditTask;
-use nekos::components::review::client::CorrectorClient;
-use nekos::components::review::client::CorrectorOutput;
 use nekos::components::review::config::AuditConfig;
 use nekos::components::review::config::ReviewConfig;
 use nekos::components::review::types::AuditResult;
 use nekos::components::review::types::VerificationResult;
 use nekos::components::scenes::SceneFile;
 use nekos::components::writing::TurnDraft;
-use nekos::components::writing::client::WriterClient;
-use nekos::components::writing::client::WriterOutput;
 use nekos::components::writing::config::WritingConfig;
 use nekos::contracts::Usage;
 use nekos::inference::Error as InferenceError;
-use nekos::inference::LogicalContext;
 use nekos::inference::types::CacheFuture;
 use nekos::inference::types::CacheOutput;
 use nekos::inference::types::ExplicitCache;
 use nekos::inference::types::ModelContent;
 use nekos::inference::types::ModelMetrics;
 use nekos::inference::types::ModelOutput;
+use nekos::inference::types::{NativeOutput, StructuredClient, StructuredRequest};
 use nekos::storage::Storage;
 use std::{
     collections::VecDeque,
@@ -85,7 +80,7 @@ impl FakeWriter {
     }
 }
 
-impl WriterClient for FakeWriter {
+impl StructuredClient for FakeWriter {
     fn model_name(&self) -> &'static str {
         "fake-writer"
     }
@@ -98,19 +93,24 @@ impl WriterClient for FakeWriter {
         }
     }
 
-    fn write_context(
+    fn complete(
         &self,
-        _: &str,
-        context: &LogicalContext,
-        _: nekos::components::writing::client::WriterOptions,
-    ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send {
+        request: StructuredRequest,
+    ) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
+        Box::pin(async move { Ok(self.complete_native(request).await?.into_completion()) })
+    }
+    fn complete_native(
+        &self,
+        request: StructuredRequest,
+    ) -> CacheFuture<'_, NativeOutput<serde_json::Value>> {
+        let context = request.logical_context.as_ref().unwrap();
         let drafts = self.drafts.clone();
         let writes = self.writes.clone();
         let histories = self.histories.clone();
         let ready = self.ready.clone();
         let input = context.input.text().into_owned();
-        let history = context.messages();
-        async move {
+        let history = context.messages().into_iter().cloned().collect();
+        Box::pin(async move {
             writes.lock().unwrap().push(input);
             histories.lock().unwrap().push(history);
             if let Some(ready) = ready {
@@ -121,6 +121,7 @@ impl WriterClient for FakeWriter {
                 .unwrap()
                 .pop_front()
                 .expect("missing fake writer result")
+                .map_err(inference_failure)
                 .map(|draft| {
                     let response = ModelContent {
                         role: "model".into(),
@@ -129,11 +130,15 @@ impl WriterClient for FakeWriter {
                             "thoughtSignature": format!("signature:{}", draft.narrative)
                         })],
                     };
-                    let mut output = output(draft);
+                    let mut value = serde_json::json!({"narrative":draft.narrative});
+                    if request.schema["properties"].get("options").is_some() {
+                        value["options"] = serde_json::to_value(draft.options).unwrap();
+                    }
+                    let mut output = output(value);
                     output.context = Some(response);
                     output
                 })
-        }
+        })
     }
 }
 
@@ -163,45 +168,62 @@ impl FakeCorrector {
     }
 }
 
-impl CorrectorClient for FakeCorrector {
+impl StructuredClient for FakeCorrector {
     fn model_name(&self) -> &'static str {
         "fake-corrector"
     }
-
-    fn audit_task(
-        &self,
-        _: AuditTask,
-        _: &str,
-        _: &str,
-        _: &LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
-        let audits = self.audits.clone();
-        async move {
-            audits
-                .lock()
-                .unwrap()
-                .pop_front()
-                .expect("missing fake audit")
-                .map(output)
-        }
+    fn backend_name(&self) -> &'static str {
+        "openai"
     }
-
-    fn verify_context(
+    fn complete(
         &self,
-        _: &str,
-        _: &str,
-        _: &LogicalContext,
-    ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
-        let verification = self.verification.clone();
-        async move {
-            verification
-                .lock()
-                .unwrap()
-                .pop_front()
-                .expect("missing fake verification")
-                .map(output)
-        }
+        request: StructuredRequest,
+    ) -> CacheFuture<'_, ModelOutput<serde_json::Value>> {
+        Box::pin(async move {
+            let value = if request.schema["properties"].get("passed").is_some() {
+                serde_json::to_value(
+                    self.verification
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .expect("missing fake verification")
+                        .map_err(inference_failure)?,
+                )?
+            } else {
+                serde_json::to_value(
+                    self.audits
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .expect("missing fake audit")
+                        .map_err(inference_failure)?,
+                )?
+            };
+            Ok(output(review_wire(&request, value)))
+        })
     }
+}
+
+/// Preserve typed transport failures while adapting legacy queued fixture failures.
+pub(crate) fn inference_failure(error: nekos::Error) -> InferenceError {
+    match error.downcast::<InferenceError>() {
+        Ok(error) => error,
+        Err(error) => InferenceError::InvalidModelOutput(error.to_string()),
+    }
+}
+
+/// Match the requested audit contract: only continuity owns `elapsed_minutes`.
+pub(crate) fn review_wire(
+    request: &StructuredRequest,
+    mut value: serde_json::Value,
+) -> serde_json::Value {
+    if request.schema["properties"]
+        .get("elapsed_minutes")
+        .is_none()
+    {
+        value.as_object_mut().unwrap().remove("elapsed_minutes");
+    }
+    value
 }
 
 pub(crate) fn prompts() -> StartupFixture {
@@ -357,7 +379,7 @@ impl FakeWriter {
     pub(crate) fn create_cache(
         &self,
         _: &str,
-        _: &[ModelContent],
+        _: &[&ModelContent],
         _: &str,
         _: u64,
     ) -> impl Future<Output = nekos::inference::Result<CacheOutput>> + Send {
@@ -395,7 +417,7 @@ impl FakeWriter {
 
     pub(crate) fn count_tokens(
         &self,
-        _: &[ModelContent],
+        _: &[&ModelContent],
     ) -> impl Future<Output = nekos::inference::Result<u64>> + Send {
         std::future::ready(Ok(10))
     }
@@ -405,7 +427,7 @@ impl ExplicitCache for FakeWriter {
     fn create_cache<'a>(
         &'a self,
         instructions: &'a str,
-        contents: &'a [ModelContent],
+        contents: &'a [&'a ModelContent],
         name: &'a str,
         ttl: u64,
     ) -> CacheFuture<'a, CacheOutput> {
@@ -420,7 +442,7 @@ impl ExplicitCache for FakeWriter {
     fn renew_cache<'a>(&'a self, name: &'a str, ttl: u64) -> CacheFuture<'a, CacheOutput> {
         Box::pin(FakeWriter::renew_cache(self, name, ttl))
     }
-    fn count_tokens<'a>(&'a self, contents: &'a [ModelContent]) -> CacheFuture<'a, u64> {
+    fn count_tokens<'a>(&'a self, contents: &'a [&'a ModelContent]) -> CacheFuture<'a, u64> {
         Box::pin(FakeWriter::count_tokens(self, contents))
     }
 }

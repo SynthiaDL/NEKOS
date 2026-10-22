@@ -7,9 +7,8 @@ use super::{
 use anyhow::Context as _;
 use nekos::Result;
 use nekos::components::context::CommittedContext;
-use nekos::components::review::client::CorrectorClient;
 use nekos::components::scenes::SceneFile;
-use nekos::components::writing::client::WriterClient;
+use nekos::inference::types::StructuredClient;
 use nekos::orchestrator::Orchestrator;
 use nekos::repository::Error as RepositoryError;
 use nekos::storage::Error as StorageError;
@@ -30,7 +29,7 @@ pub(super) struct Executor<'a, W, C, P> {
     current: Option<String>,
 }
 
-impl<'a, W: WriterClient, C: CorrectorClient, P: nekos::inference::types::StructuredClient>
+impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::StructuredClient>
     Executor<'a, W, C, P>
 {
     pub async fn new(

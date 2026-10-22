@@ -4,18 +4,9 @@ use super::support::{
 use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
 use nekos::inference::Error as InferenceError;
-use nekos::{
-    Result,
-    components::review::{
-        client::{AuditTask, CorrectorClient, CorrectorOutput},
-        types::{AuditResult, VerificationResult},
-    },
-    inference::LogicalContext,
-    repository::Repository,
-};
+use nekos::{components::review::types::AuditResult, repository::Repository};
 use std::{
     collections::VecDeque,
-    future::Future,
     sync::{Arc, Mutex},
 };
 
@@ -184,38 +175,32 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         calls: Arc<std::sync::atomic::AtomicUsize>,
         release: Arc<tokio::sync::Notify>,
     }
-    impl CorrectorClient for Gated {
+    impl nekos::inference::types::StructuredClient for Gated {
         fn model_name(&self) -> &'static str {
             "gated"
         }
-        async fn audit_task(
-            &self,
-            _: AuditTask,
-            _: &str,
-            _: &str,
-            _: &LogicalContext,
-        ) -> Result<CorrectorOutput<AuditResult>> {
-            if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                self.release.notified().await;
-                return Err(InferenceError::RequestTimeout("slow audit".into()).into());
-            }
-            Ok(output(AuditResult {
-                proposal_rejections: Vec::new(),
-                requires_revision: false,
-                review: "pass".into(),
-                elapsed_minutes: Some(1),
-            }))
+        fn backend_name(&self) -> &'static str {
+            "fixture"
         }
-        fn verify_context(
+        fn complete(
             &self,
-            _: &str,
-            _: &str,
-            _: &LogicalContext,
-        ) -> impl Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
-            std::future::ready(Err(ComponentError::InvalidModelOutput(
-                "unexpected verification".into(),
-            )
-            .into()))
+            request: nekos::inference::types::StructuredRequest,
+        ) -> nekos::inference::types::CacheFuture<
+            '_,
+            nekos::inference::types::ModelOutput<serde_json::Value>,
+        > {
+            Box::pin(async move {
+                if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    self.release.notified().await;
+                    return Err(InferenceError::RequestTimeout("slow audit".into()));
+                }
+                Ok(output(super::support::review_wire(
+                    &request,
+                    serde_json::json!({
+                        "proposal_rejections":[],"requires_revision":false,"review":"pass","elapsed_minutes":1
+                    }),
+                )))
+            })
         }
     }
     let (_dir, storage) = database().await;

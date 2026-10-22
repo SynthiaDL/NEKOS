@@ -1,16 +1,15 @@
-//! Writer adapter and generation contracts.
+//! Writing request construction and generation contracts.
 use super::types::{WriterResult, WriterResultWithOptions};
 use crate::Result;
 use crate::components::writing::TurnDraft;
 use crate::inference::LogicalContext;
-use crate::inference::Runtime;
 use crate::inference::types::CallOptions;
 use crate::inference::types::ModelContent;
 use crate::inference::types::ModelOutput;
+use crate::inference::types::StructuredClient;
 use crate::inference::types::StructuredRequest;
 use schemars::schema_for;
 use serde_json::Value;
-use std::future::Future;
 pub type WriterOutput<T> = ModelOutput<T, Option<ModelContent>>;
 /// Explicit independent choices for a Writer call.
 #[derive(Debug, Clone, Copy)]
@@ -19,120 +18,118 @@ pub struct WriterOptions {
     pub thinking_enabled: bool,
 }
 
-pub trait WriterClient: Send + Sync {
-    fn runtime(&self) -> Option<&crate::inference::Runtime> {
-        None
-    }
-    fn write_context(
-        &self,
-        instructions: &str,
-        context: &crate::inference::LogicalContext,
-        options: WriterOptions,
-    ) -> impl Future<Output = Result<WriterOutput<TurnDraft>>> + Send;
-
-    fn model_name(&self) -> &str;
-    fn backend_name(&self) -> &'static str {
-        "gemini"
-    }
-}
-
-struct ModelExecutor {
-    runtime: Runtime,
-    call_options: CallOptions,
-}
-
-pub struct WriterAdapter {
-    core: ModelExecutor,
-}
-impl WriterAdapter {
-    pub fn new(client: crate::inference::InferenceClient) -> Self {
-        Self {
-            core: ModelExecutor {
-                runtime: client.into_runtime(),
-                call_options: CallOptions::default(),
-            },
-        }
-    }
-    #[must_use]
-    pub fn with_call_options(mut self, options: CallOptions) -> Self {
-        self.core.call_options = options;
-        self
-    }
-}
-macro_rules! writer_adapter {
-    ($t:ty) => {
-        impl WriterClient for $t {
-            fn model_name(&self) -> &str {
-                self.core.runtime.backend().model()
-            }
-            fn backend_name(&self) -> &'static str {
-                self.core.runtime.backend().name()
-            }
-            fn runtime(&self) -> Option<&Runtime> {
-                Some(&self.core.runtime)
-            }
-            async fn write_context(
-                &self,
-                instructions: &str,
-                context: &LogicalContext,
-                options: WriterOptions,
-            ) -> Result<WriterOutput<TurnDraft>> {
-                self.writer(
-                    instructions,
-                    context,
-                    options.suggested_options_enabled,
-                    options.thinking_enabled,
-                )
-                .await
-            }
-        }
+/// Execute Writing's selected output contract and retain the native continuation receipt.
+pub async fn write_context(
+    client: &(impl StructuredClient + ?Sized),
+    instructions: &str,
+    context: &LogicalContext,
+    options: WriterOptions,
+) -> Result<WriterOutput<TurnDraft>> {
+    let task = StructuredRequest {
+        logical_context: Some(context.clone()),
+        name: "writer_result".into(),
+        instructions: instructions.into(),
+        developer_instructions: String::new(),
+        input: context.input.clone(),
+        schema: if options.suggested_options_enabled {
+            serde_json::to_value(schema_for!(WriterResultWithOptions))?
+        } else {
+            serde_json::to_value(schema_for!(WriterResult))?
+        },
+        options: CallOptions {
+            thinking_enabled: client
+                .effective_options(CallOptions::default())
+                .thinking_enabled
+                .or(Some(options.thinking_enabled)),
+            ..Default::default()
+        },
     };
+    let decoded = crate::inference::types::execute_typed::<Value>(client, task).await?;
+    let response = decoded.context;
+    let value = decoded.value;
+    let draft: TurnDraft = if options.suggested_options_enabled {
+        serde_json::from_value::<WriterResultWithOptions>(value)?.into()
+    } else {
+        serde_json::from_value::<WriterResult>(value)?.into()
+    };
+    // Preserve actual usage and native message parts (including same-attempt signatures).
+    // The schema was checked before interpreting the business result.
+    Ok(ModelOutput {
+        value: draft,
+        usage: decoded.usage,
+        metrics: decoded.metrics,
+        context: response,
+    })
 }
-writer_adapter!(WriterAdapter);
-impl WriterAdapter {
-    async fn writer(
-        &self,
-        instructions: &str,
-        context: &LogicalContext,
-        options: bool,
-        thinking: bool,
-    ) -> Result<WriterOutput<TurnDraft>> {
-        let task = StructuredRequest {
-            logical_context: None,
-            name: "writer_result".into(),
-            instructions: instructions.into(),
-            developer_instructions: String::new(),
-            input: context.input.clone(),
-            schema: if options {
-                serde_json::to_value(schema_for!(WriterResultWithOptions))?
-            } else {
-                serde_json::to_value(schema_for!(WriterResult))?
-            },
-            options: CallOptions {
-                thinking_enabled: self.core.call_options.thinking_enabled.or(Some(thinking)),
-                max_output_tokens: self.core.call_options.max_output_tokens,
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contracts::Usage;
+    use crate::inference::types::{CacheFuture, ConfiguredClient, ModelMetrics, NativeOutput};
+
+    struct Probe;
+    impl StructuredClient for Probe {
+        fn model_name(&self) -> &'static str {
+            "probe"
+        }
+        fn backend_name(&self) -> &'static str {
+            "probe"
+        }
+        fn complete(&self, _: StructuredRequest) -> CacheFuture<'_, ModelOutput<Value>> {
+            Box::pin(async { panic!("Writing must request native receipts") })
+        }
+        fn complete_native(
+            &self,
+            request: StructuredRequest,
+        ) -> CacheFuture<'_, NativeOutput<Value>> {
+            assert_eq!(request.options.thinking_enabled, Some(false));
+            assert_eq!(request.options.max_output_tokens, Some(123));
+            assert_eq!(
+                request.logical_context.as_ref().unwrap().input.text(),
+                "input"
+            );
+            Box::pin(async {
+                Ok(ModelOutput {
+                    value: serde_json::json!({"narrative":"香草：你好。"}),
+                    usage: Usage::ZERO,
+                    metrics: ModelMetrics::default(),
+                    context: Some(ModelContent {
+                        role: "model".into(),
+                        parts: vec![
+                            serde_json::json!({"text":"native","thoughtSignature":"receipt"}),
+                        ],
+                    }),
+                })
+            })
+        }
+    }
+    #[tokio::test]
+    async fn configured_options_override_writer_thinking_and_preserve_native_receipts() {
+        let client = ConfiguredClient::new(
+            Probe,
+            CallOptions {
+                thinking_enabled: Some(false),
+                max_output_tokens: Some(123),
                 ..Default::default()
             },
-        };
-        let decoded = self
-            .core
-            .runtime
-            .execute_typed::<Value>(task, context)
-            .await?;
-        let response = decoded.context;
-        let value = decoded.value;
-        let draft: TurnDraft = if options {
-            serde_json::from_value::<WriterResultWithOptions>(value)?.into()
-        } else {
-            serde_json::from_value::<WriterResult>(value)?.into()
-        };
-        // Preserve actual usage and native message parts (including same-attempt signatures).
-        // The schema was checked before interpreting the business result.
-        Ok(ModelOutput {
-            value: draft,
-            usage: decoded.usage,
-            metrics: decoded.metrics,
-            context: response,
-        })
+        );
+        let context = LogicalContext::snapshot("input".into(), None);
+        let result = write_context(
+            &client,
+            "instructions",
+            &context,
+            WriterOptions {
+                suggested_options_enabled: false,
+                thinking_enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.value.narrative, "香草：你好。");
+        assert_eq!(
+            result.context.unwrap().parts[0]["thoughtSignature"],
+            "receipt"
+        );
     }
 }

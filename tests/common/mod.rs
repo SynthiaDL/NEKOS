@@ -2,6 +2,7 @@ mod planning_client;
 pub use planning_client::TestPlanningClient;
 
 use nekos::components::planning::PlanningTask;
+use nekos::components::review::client::AuditFormat;
 use nekos::inference::{ContextKind, LogicalContext, types::ModelContent};
 use strum::VariantArray;
 
@@ -17,8 +18,8 @@ pub fn history_context(history: &[ModelContent], input: &str) -> LogicalContext 
 /// Test-only clones share response queues and observations across the exercised functions.
 #[allow(dead_code)]
 pub fn fixture_runtime<
-    W: nekos::components::writing::client::WriterClient + Clone,
-    C: nekos::components::review::client::CorrectorClient + Clone,
+    W: nekos::inference::types::StructuredClient + Clone,
+    C: nekos::inference::types::StructuredClient + Clone,
 >(
     storage: nekos::storage::Storage,
     writer: W,
@@ -32,10 +33,10 @@ pub fn fixture_runtime<
             .review
             .audits
             .iter()
-            .map(|a| (a.id.clone(), corrector.clone()))
+            .map(|a| (a.id.clone(), (corrector.clone(), AuditFormat::Review)))
             .collect(),
-        verification: corrector.clone(),
-        revision_continuity: corrector,
+        verification: (corrector.clone(), AuditFormat::Review),
+        revision_continuity: (corrector, AuditFormat::Review),
         voice: None,
         balance: None,
         planning: std::collections::BTreeMap::new(),
@@ -126,10 +127,8 @@ pub trait PlanningFixture: Sized {
         )
     }
 }
-impl<
-    W: nekos::components::writing::client::WriterClient,
-    C: nekos::components::review::client::CorrectorClient,
-> PlanningFixture for nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>
+impl<W: nekos::inference::types::StructuredClient, C: nekos::inference::types::StructuredClient>
+    PlanningFixture for nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>
 {
     fn fixture_client(
         mut self,
@@ -145,11 +144,8 @@ impl<
 
 #[allow(dead_code)]
 pub fn fixture_balance_runtime<
-    W: nekos::components::writing::client::WriterClient + Clone,
-    C: nekos::components::review::client::CorrectorClient
-        + nekos::components::balance::client::BalanceClient
-        + Clone
-        + 'static,
+    W: nekos::inference::types::StructuredClient + Clone,
+    C: nekos::inference::types::StructuredClient + Clone + 'static,
 >(
     storage: nekos::storage::Storage,
     writer: W,
@@ -163,10 +159,10 @@ pub fn fixture_balance_runtime<
             .review
             .audits
             .iter()
-            .map(|a| (a.id.clone(), corrector.clone()))
+            .map(|a| (a.id.clone(), (corrector.clone(), AuditFormat::Review)))
             .collect(),
-        verification: corrector.clone(),
-        revision_continuity: corrector.clone(),
+        verification: (corrector.clone(), AuditFormat::Review),
+        revision_continuity: (corrector.clone(), AuditFormat::Review),
         voice: None,
         balance: Some(std::sync::Arc::new(corrector)),
         planning: std::collections::BTreeMap::new(),

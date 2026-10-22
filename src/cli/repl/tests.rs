@@ -221,55 +221,23 @@ fn usage_summaries_include_cached_tokens() {
 
 // These tests execute commands without a terminal. Unexpected model calls fail locally.
 struct OfflineClient;
-impl nekos::components::writing::client::WriterClient for OfflineClient {
+impl nekos::inference::types::StructuredClient for OfflineClient {
     fn model_name(&self) -> &'static str {
         "offline"
     }
-    fn write_context(
-        &self,
-        _: &str,
-        _: &nekos::inference::LogicalContext,
-        _: nekos::components::writing::client::WriterOptions,
-    ) -> impl std::future::Future<
-        Output = nekos::Result<
-            nekos::components::writing::client::WriterOutput<nekos::components::writing::TurnDraft>,
-        >,
-    > {
-        std::future::ready(Err(anyhow::anyhow!("offline writer failure")))
-    }
-}
-impl nekos::components::review::client::CorrectorClient for OfflineClient {
-    fn model_name(&self) -> &'static str {
+    fn backend_name(&self) -> &'static str {
         "offline"
     }
-    fn audit_task(
+    fn complete(
         &self,
-        _: nekos::components::review::client::AuditTask,
-        _: &str,
-        _: &str,
-        _: &nekos::inference::LogicalContext,
-    ) -> impl std::future::Future<
-        Output = nekos::Result<
-            nekos::components::review::client::CorrectorOutput<
-                nekos::components::review::types::AuditResult,
-            >,
-        >,
+        _: nekos::inference::types::StructuredRequest,
+    ) -> nekos::inference::types::CacheFuture<
+        '_,
+        nekos::inference::types::ModelOutput<serde_json::Value>,
     > {
-        std::future::ready(Err(anyhow::anyhow!("unexpected audit call")))
-    }
-    fn verify_context(
-        &self,
-        _: &str,
-        _: &str,
-        _: &nekos::inference::LogicalContext,
-    ) -> impl std::future::Future<
-        Output = nekos::Result<
-            nekos::components::review::client::CorrectorOutput<
-                nekos::components::review::types::VerificationResult,
-            >,
-        >,
-    > {
-        std::future::ready(Err(anyhow::anyhow!("unexpected verification call")))
+        Box::pin(std::future::ready(Err(
+            nekos::inference::Error::InvalidModelOutput("offline writer failure".into()),
+        )))
     }
 }
 async fn offline_runtime(
@@ -292,10 +260,24 @@ async fn offline_runtime(
         audits: review
             .audits
             .iter()
-            .map(|a| (a.id.clone(), OfflineClient))
+            .map(|a| {
+                (
+                    a.id.clone(),
+                    (
+                        OfflineClient,
+                        nekos::components::review::client::AuditFormat::Review,
+                    ),
+                )
+            })
             .collect(),
-        verification: OfflineClient,
-        revision_continuity: OfflineClient,
+        verification: (
+            OfflineClient,
+            nekos::components::review::client::AuditFormat::Review,
+        ),
+        revision_continuity: (
+            OfflineClient,
+            nekos::components::review::client::AuditFormat::Review,
+        ),
         voice: None,
         balance: None,
         planning: BTreeMap::new(),
@@ -387,7 +369,8 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     output::render(&failed, &mut out, &mut err).unwrap();
     let error = String::from_utf8(err).unwrap();
     assert!(
-        error.contains("turn failed (nothing committed): offline writer failure"),
+        error.contains("turn failed (nothing committed):")
+            && error.contains("offline writer failure"),
         "{error}"
     );
     assert!(!error.contains("Please correct"));

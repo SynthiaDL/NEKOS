@@ -1,15 +1,15 @@
 //! Rebuild the component-selected committed Writer history.
 use crate::Result;
 use crate::components::context::CommittedContext;
-use crate::components::writing::client::WriterClient;
 use crate::inference::types::ModelContent;
+use crate::inference::types::StructuredClient;
 use crate::repository::Repository;
 use crate::storage::Storage;
 pub(crate) struct WriterContext<'a, W> {
     pub(crate) storage: &'a Storage,
     pub(crate) writer: &'a W,
 }
-impl<W: WriterClient> WriterContext<'_, W> {
+impl<W: StructuredClient> WriterContext<'_, W> {
     pub(crate) async fn load_committed_history(
         &self,
         context: &CommittedContext,

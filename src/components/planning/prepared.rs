@@ -35,9 +35,9 @@ pub(crate) struct PlanningCallExecutor<'a, C: ?Sized> {
     pub(crate) storage: &'a Storage,
 }
 #[derive(Serialize)]
-struct ProtocolCorrection {
+struct ProtocolCorrection<'a> {
     error: String,
-    rejected_output: Value,
+    rejected_output: &'a Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     instruction: Option<&'static str>,
 }
@@ -50,7 +50,7 @@ fn corrected(
     let mut payload: Value = serde_json::from_str(&request.input.text())?;
     payload["protocol_correction"] = serde_json::to_value(ProtocolCorrection {
         error: format!("{error:#}"),
-        rejected_output: raw.clone(),
+        rejected_output: raw,
         instruction,
     })?;
     let mut repair = request.clone();

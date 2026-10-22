@@ -1,22 +1,21 @@
 //! Explicit per-function clients. Similar defaults never imply a runtime fallback.
 use crate::components::planning::PlanningTask;
 use crate::components::review::AuditId;
-use crate::components::review::client::CorrectorClient;
-use crate::components::writing::client::WriterClient;
+use crate::components::review::client::AuditFormat;
 use crate::inference::types::StructuredClient;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub struct Clients<W, C, P> {
     pub draft: W,
     pub revision: W,
-    pub audits: BTreeMap<AuditId, C>,
-    pub verification: C,
-    pub revision_continuity: C,
-    pub balance: Option<Arc<dyn crate::components::balance::client::BalanceClient>>,
-    pub voice: Option<Arc<dyn crate::components::voice::client::VoiceClient>>,
+    pub audits: BTreeMap<AuditId, (C, AuditFormat)>,
+    pub verification: (C, AuditFormat),
+    pub revision_continuity: (C, AuditFormat),
+    pub balance: Option<Arc<dyn StructuredClient>>,
+    pub voice: Option<Arc<dyn StructuredClient>>,
     pub planning: BTreeMap<PlanningTask, P>,
 }
-impl<W: WriterClient, C: CorrectorClient, P: StructuredClient> Clients<W, C, P> {
+impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Clients<W, C, P> {
     pub(crate) fn runtimes(&self) -> Vec<&crate::inference::Runtime> {
         let mut runtimes = Vec::new();
         for c in [&self.draft, &self.revision] {
@@ -29,7 +28,7 @@ impl<W: WriterClient, C: CorrectorClient, P: StructuredClient> Clients<W, C, P> 
             .values()
             .chain([&self.verification, &self.revision_continuity])
         {
-            if let Some(r) = c.runtime() {
+            if let Some(r) = c.0.runtime() {
                 runtimes.push(r);
             }
         }

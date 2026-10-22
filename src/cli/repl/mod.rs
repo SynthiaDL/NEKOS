@@ -1,7 +1,6 @@
 //! Wire input, command execution and presentation together.
 use nekos::Result;
-use nekos::components::review::client::CorrectorClient;
-use nekos::components::writing::client::WriterClient;
+use nekos::inference::types::StructuredClient;
 use nekos::orchestrator::Orchestrator;
 mod command;
 mod drama_debug;
@@ -12,8 +11,8 @@ mod result;
 mod terminal;
 
 pub async fn run<
-    W: WriterClient,
-    C: CorrectorClient,
+    W: StructuredClient,
+    C: StructuredClient,
     P: nekos::inference::types::StructuredClient,
 >(
     runtime: &Orchestrator<W, C, P>,

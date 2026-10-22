@@ -14,7 +14,7 @@ lane 锁注册表仅保留弱引用；活跃调用和等待者共享同一把锁
 
 有效调用选项在配置覆盖解析完成后，通过 `Invocation<Unchecked>::check()` 进入 `Invocation<OptionsChecked>`。Runtime、session 准备和 backend 传递同一检查状态；backend 仅另查自己的能力限制，不重复通用选项检查。直接 HTTP/Codex 调用也先经过此转换。业务原始 schema 检查产生 `SchemaValue<SchemaChecked>`，规划执行器保留它到类型解码；provider 规范化 schema 属于不同协议约束，不能代替原始 schema。详见 [状态传递](runtime-architecture.md#已验证状态的传递)。
 
-缓存准备以 `Delivery::Inline { messages }` 或 `Cached { name, tail }` 返回投递选择，并将同一个变体传到 `Backend::generate`。完整历史与未缓存尾部不能脱离缓存身份单独传递；Gemini 在最终 HTTP 编码时展开缓存名和 tail，其他后端明确拒绝 Cached。缓存前缀身份、到期与续租检查、创建失败后的完整历史投递仍由通用缓存层负责。
+缓存准备以 `Delivery::Inline { messages }` 或 `Cached { name, tail }` 返回投递选择，并将同一个变体传到 `Backend::generate`。逻辑消息合并为保持顺序的引用视图；投递及显式缓存接口借用完整视图或其尾部，不深拷贝原生消息。完整历史与未缓存尾部不能脱离缓存身份单独传递；Gemini 在最终 HTTP 编码时展开缓存名和 tail，其他后端明确拒绝 Cached。缓存前缀身份、到期与续租检查、创建失败后的完整历史投递仍由通用缓存层负责。HTTP 输入无需组合固定字段或历史时借用原值，需要组合时才分配；仅用于持久会话复用的完成历史摘要也只在复用路径构造。
 
 OpenAI Responses 的内容项在协议边界按 `type` 解码为 output_text、refusal 或未知变体；已知变体缺少对应载荷明确失败，未知内容类型继续忽略。
 
@@ -86,8 +86,10 @@ CLI 的缺失会话适配保留在各自后端。Claude 的 `result` 事件可�
 
 ## provider 身份与 CLI 执行边界
 
-兼容 HTTP transport 使用互斥的 OpenAI、OpenRouter（具名 route）和 DeepSeek 模式；切换模式同时替换协议、身份、角色编码和 HTTP 超时策略，不能叠加冲突开关。请求编码与发送重试分开；`max_output_tokens` 未设置时不发送 `max_tokens` 或 `max_output_tokens`。
+兼容 HTTP transport 统一使用 `OpenAiClient`，通过互斥的 OpenAI、OpenRouter（具名 route）和 DeepSeek 模式表达协议差异；切换模式同时替换协议、身份、角色编码和 HTTP 超时策略，不能叠加冲突开关。请求编码与发送重试分开；`max_output_tokens` 未设置时不发送 `max_tokens` 或 `max_output_tokens`。
 
 Claude 与 Antigravity 分别持有自身的 worker 准备和事件收集过程，共用已存在的 worker 池管理。具名生成请求承载调用输入；worker 在整个 await/取消期间从池中取出并由调用栈持有，仅成功完成后归还，取消仍触发 kill-on-drop。各 provider 的事件状态机保持独立。
 
 审校请求删除末尾空 input part，保留实际共享输入的缓存边界。该变化会改变相关请求/准备指纹，旧缓存不再等价；不将旧请求指纹映射到新请求。识别与创作准备重放均保留来源，诊断使用 `local/prepared_cache`，用量为零。
+
+CLI transport 通过通用 `SessionEvents::initialized` 回调记录原生会话，初始化事件在发送输入前等待持久化完成。相同事件接口直接传入协议收集器；失败清理仍由 transport 和 Runtime 各自负责，取消时的后台回收及会话失效规则保持不变。

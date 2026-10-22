@@ -4,10 +4,10 @@ use super::support::{
 };
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
+use nekos::inference::types::{CacheFuture, StructuredClient, StructuredRequest};
 use nekos::{
-    Result,
     components::review::{
-        client::{AuditTask, CorrectorClient, CorrectorOutput},
+        client::{AuditTask, CorrectorOutput},
         types::{AuditResult, VerificationResult},
     },
     inference::{LogicalContext, types::ModelOutput},
@@ -59,17 +59,13 @@ fn supply_rejection(
     }
 }
 
-impl CorrectorClient for ProposalCorrector {
-    fn model_name(&self) -> &'static str {
-        "proposal-feedback-fixture"
-    }
+impl ProposalCorrector {
     fn audit_task(
         &self,
         _: AuditTask,
-        _: &str,
-        _: &str,
         context: &LogicalContext,
-    ) -> impl std::future::Future<Output = Result<CorrectorOutput<AuditResult>>> + Send {
+    ) -> impl std::future::Future<Output = nekos::inference::Result<CorrectorOutput<AuditResult>>> + Send
+    {
         let scope = context.authority.as_ref().unwrap();
         let shared = context.input.text();
         let mut result = AuditResult {
@@ -100,10 +96,10 @@ impl CorrectorClient for ProposalCorrector {
     }
     fn verify_context(
         &self,
-        _: &str,
-        _: &str,
         context: &LogicalContext,
-    ) -> impl std::future::Future<Output = Result<CorrectorOutput<VerificationResult>>> + Send {
+    ) -> impl std::future::Future<
+        Output = nekos::inference::Result<CorrectorOutput<VerificationResult>>,
+    > + Send {
         let shared = context.input.text();
         let mut calls = self.verification_calls.lock().unwrap();
         *calls += 1;
@@ -122,6 +118,40 @@ impl CorrectorClient for ProposalCorrector {
                 vec![]
             },
         })))
+    }
+}
+impl StructuredClient for ProposalCorrector {
+    fn model_name(&self) -> &'static str {
+        "proposal-feedback-fixture"
+    }
+    fn backend_name(&self) -> &'static str {
+        "fixture"
+    }
+    fn complete(
+        &self,
+        request: StructuredRequest,
+    ) -> CacheFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>> {
+        Box::pin(async move {
+            let context = request.logical_context.as_ref().unwrap();
+            let value = if request.schema["properties"].get("passed").is_some() {
+                self.verify_context(context)
+                    .await?
+                    .map(|v| serde_json::to_value(v).unwrap())
+            } else {
+                let task = if request.schema["properties"]
+                    .get("elapsed_minutes")
+                    .is_some()
+                {
+                    AuditTask::Continuity
+                } else {
+                    AuditTask::General
+                };
+                self.audit_task(task, context)
+                    .await?
+                    .map(|v| serde_json::to_value(v).unwrap())
+            };
+            Ok(value.map(|v| super::support::review_wire(&request, v)))
+        })
     }
 }
 

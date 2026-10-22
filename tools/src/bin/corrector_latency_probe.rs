@@ -3,11 +3,12 @@ use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::components::context::CommittedContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::planning::world::WorldState;
-use nekos::components::review::client::CorrectorClient;
+use nekos::components::review::client::audit_task;
 use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
 use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
+use nekos::inference::types::StructuredClient;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 #[derive(Deserialize)]
@@ -104,7 +105,9 @@ async fn main() -> nekos::Result<()> {
                     let started = Instant::now();
                     let result = tokio::time::timeout(
                         std::time::Duration::from_secs(180),
-                        client.audit_task(
+                        audit_task(
+                            &client.0,
+                            client.1,
                             request.task,
                             &request.instructions,
                             &request.question,
@@ -146,7 +149,7 @@ async fn main() -> nekos::Result<()> {
         )?;
         println!("round={round} all_audits_wall_ms={}", record["wall_ms"]);
         for client in clients.values() {
-            if let Some(runtime) = client.runtime() {
+            if let Some(runtime) = client.0.runtime() {
                 runtime
                     .finish_attempt(
                         &format!("corrector-probe-{round}"),

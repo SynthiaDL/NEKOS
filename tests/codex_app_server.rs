@@ -1,4 +1,4 @@
-use nekos::components::voice::client::VoiceClient;
+use nekos::components::voice::client::recognize_voice;
 use nekos::repository::Repository;
 use nekos::storage::Storage;
 
@@ -160,10 +160,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
         "medium".into(),
     )
     .map(|backend| {
-        nekos::components::voice::client::VoiceAdapter::new(
-            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage)),
-            nekos::inference::types::CallOptions::default(),
-        )
+        nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage))
     })
     .unwrap();
     let mut logical = context(&session.id, "voice", "audit:stable_character");
@@ -177,14 +174,14 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
             nekos::inference::types::InputPart::cached(&shared),
             nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
-        client
-            .recognize_voice(
-                "base",
-                include_str!("../prompts/review/voice-question.md"),
-                &logical,
-            )
-            .await
-            .unwrap();
+        recognize_voice(
+            &client,
+            "base",
+            include_str!("../prompts/review/voice-question.md"),
+            &logical,
+        )
+        .await
+        .unwrap();
         let value: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(capture.join("request.json")).unwrap())
                 .unwrap();

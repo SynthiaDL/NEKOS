@@ -1,11 +1,11 @@
 //! Workflow owns the bounded revision policy, not the acceptance semantics.
 use super::{
-    AttemptTrace, Audited, CorrectorClient, Drafted, Result, ReviewFeedback, ReviewPipeline,
-    ReviewTurn, Reviewed, RevisionCheck, RevisionDecision, RevisionState, WriterClient,
-    log_writer_completion,
+    AttemptTrace, Audited, Drafted, Result, ReviewFeedback, ReviewPipeline, ReviewTurn, Reviewed,
+    RevisionCheck, RevisionDecision, RevisionState, log_writer_completion,
 };
 use crate::components::error::Error as ComponentError;
-impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
+use crate::inference::types::StructuredClient;
+impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
     pub(super) async fn revise_and_verify(
         &self,
         scope: &ReviewTurn<'_>,

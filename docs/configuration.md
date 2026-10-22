@@ -26,7 +26,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 `planning` 下分别配置 `background`、`persona`、`interaction`、`events`、`metrics`、`characterizations`、`coupling`、`setups`、`opening`、`payoff`、`opening_review` 和 `opening_revision`。没有 Persona→Assessment→Planner 回退，也没有 Designer 或 Corrector 模型组的间接继承。修改一项绑定不会修改另一项。
 
-`ClientConfig` 只表示未检查的客户端设置，直接私有持有模型名与 `BackendSettings`，提供只读 getter、显式构造、消费式拆解及修改入口；读取设置不代表后端已通过校验。`PreparedClient` 表示已经校验并完成 transport 构造的客户端，只提供只读设置和业务 adapter 装配入口；需要编辑时消费为 `into_config()`，修改后重新准备。各后端变体拥有适用的选项：CLI 变体携带独立的 `CliSettings`，thinking 仅可为 `Backend` 或 `Enabled`，不携带输出上限；Gemini 变体携带 `HttpSettings` 而没有 reasoning effort；OpenAI、OpenRouter 和 DeepSeek 各自携带 effort 与 HTTP 选项，只有 OpenRouter 携带 provider。相同的设置类型用于复用实现，各功能仍保存各自的完整值。OpenRouter provider 必须非空白，通过启动校验与准备或独立客户端工厂后用于请求构造。
+`ClientConfig` 只表示未检查的客户端设置，直接私有持有模型名与 `BackendSettings`，提供只读 getter、显式构造、消费式拆解及修改入口；读取设置不代表后端已通过校验。`PreparedClient` 表示已经校验并完成 transport 构造的客户端，只提供只读设置和通用客户端装配入口；需要编辑时消费为 `into_config()`，修改后重新准备。各后端变体拥有适用的选项：CLI 变体携带独立的 `CliSettings`，thinking 仅可为 `Backend` 或 `Enabled`，不携带输出上限；Gemini 变体携带 `HttpSettings` 而没有 reasoning effort；OpenAI、OpenRouter 和 DeepSeek 各自携带 effort 与 HTTP 选项，只有 OpenRouter 携带 provider。相同的设置类型用于复用实现，各功能仍保存各自的完整值。OpenRouter provider 必须非空白，通过启动校验与准备或独立客户端工厂后用于请求构造。
 
 每项文件态模型配置明确写出 backend、model、reasoning_effort、thinking、provider 和 max_output_tokens。`thinking` 为 `enabled`、`disabled` 或 `backend`；后者表示该客户端不强制覆盖调用选项，由显式请求选项或后端协议处理。`provider = ""` 表示该功能没有 OpenRouter provider；选择 OpenRouter 时必须填写。其他 backend 的非空 `provider` 在配置解析边界拒绝，避免把不适用的字段带入运行态。`max_output_tokens = 0` 明确表示不发送输出上限选项。不支持的选项在文件配置转为运行态变体时报告错误，不换模型或降级。Runtime 文件 DTO 在 `resolve` 中逐功能转换，因此错误仍保留字段、文件和 inference 错误原因；独立客户端的反序列化也通过同一转换。
 
@@ -62,9 +62,9 @@ Voice 文件开关在加载边界转换为 `monitoring: Option<voice_monitor::Co
 
 ## 装配与持久状态
 
-加载返回 [StartupConfig<StartupChecked>](../src/config/startup.rs)，已检查功能绑定及各启用客户端的设置和后端依赖。完整启动配置同时私有持有后端连接配置和客户端设置，检查后只提供只读访问，`StartupChecked` 保存整组绑定的证明，不复制后端配置或保存另一组已检查客户端。`prepare()` 消费该状态，使用聚合内已经一起检查过的设置创建每个启用功能的 transport，将成功准备的客户端消费式拆成原配置与 `PreparedBinding`，返回 `StartupConfig<StartupReady>`。完整 `ClientConfig` 只在启动配置中保留一份，原只读 getter 在 Ready 状态仍可使用；`ClientBindings` 只持有不可编辑的 transport 及装配所需调用选项与审校格式。准备不重复执行同一绑定校验；transport 构造仍可因其自身资源或协议约束失败。全部成功后 CLI 才创建或迁移数据库，再将已准备客户端装配为业务 adapter；adapter 复用 transport，不丢弃并重建，不依赖 Clap `Args`，也不再次读取全局环境。启用功能缺少客户端会明确失败，禁用功能不检查或准备其客户端。
+加载返回 [StartupConfig<StartupChecked>](../src/config/startup.rs)，已检查功能绑定及各启用客户端的设置和后端依赖。完整启动配置同时私有持有后端连接配置和客户端设置，检查后只提供只读访问，`StartupChecked` 保存整组绑定的证明，不复制后端配置或保存另一组已检查客户端。`prepare()` 消费该状态，使用聚合内已经一起检查过的设置创建每个启用功能的 transport，将成功准备的客户端消费式拆成原配置与 `PreparedBinding`，返回 `StartupConfig<StartupReady>`。完整 `ClientConfig` 只在启动配置中保留一份，原只读 getter 在 Ready 状态仍可使用；`ClientBindings` 只持有不可编辑的 transport 及装配所需调用选项与审校格式。准备不重复执行同一绑定校验；transport 构造仍可因其自身资源或协议约束失败。全部成功后 CLI 才创建或迁移数据库，再将已准备客户端装配为 `ConfiguredClient<InferenceClient>` 供业务组件直接调用；这些客户端复用 transport，不丢弃并重建，不依赖 Clap `Args`，也不再次读取全局环境。启用功能缺少客户端会明确失败，禁用功能不检查或准备其客户端。
 
-独立工具使用[客户端工厂](../src/config/client.rs) `prepare_client(config: ClientConfig, backends: &LlmBackendsConfig) -> Result<PreparedClient>`，在同一操作内完成所选绑定的校验与 transport 构造，不要求准备其他功能。`ClientConfig` 与 `PreparedClient` 都不持有或借用整份后端配置；后者独立拥有准备结果，后端配置可在工厂返回后释放。`PreparedClient` 和启动绑定的 `build_*` 消费自身，将已有 transport 移交业务 adapter；需要独立复用已准备的单客户端时，由调用方显式克隆它。两条路径复用配置模块内部的校验和构造实现，未经校验的 transport 构造不对外公开。单客户端不再提供独立的检查状态或 `check → prepare` 链，实验修改后重新调用工厂。
+独立工具使用[客户端工厂](../src/config/client.rs) `prepare_client(config: ClientConfig, backends: &LlmBackendsConfig) -> Result<PreparedClient>`，在同一操作内完成所选绑定的校验与 transport 构造，不要求准备其他功能。`ClientConfig` 与 `PreparedClient` 都不持有或借用整份后端配置；后者独立拥有准备结果，后端配置可在工厂返回后释放。`PreparedClient` 和启动绑定的 `build_*` 消费自身，将已有 transport 移交通用客户端，并为 Review 单独返回显式的 `AuditFormat`；需要独立复用已准备的单客户端时，由调用方显式克隆它。两条路径复用配置模块内部的校验和构造实现，未经校验的 transport 构造不对外公开。单客户端不再提供独立的检查状态或 `check → prepare` 链，实验修改后重新调用工厂。
 
 该证明归属调整已采用：整组启动绑定由完整且不可变的启动配置证明；独立绑定在一次操作内检查并准备。将 `Arc` 改成 `Rc` 仍会让单客户端保存不属于它的整份装配上下文；让它借用后端配置会引入配置聚合自引用或迫使后端所有者上提；把公开的单客户端检查和 `prepare(backends)` 分开则允许两步使用不同的后端配置。因此选择删除客户端中间检查状态，保留完整启动配置与已准备客户端的边界。此变化只涉及内部 Rust 装配接口及其 CLI、工具和测试调用方，不改变配置文件、模型设置、凭据与错误定位契约；transport 自身为线程共享使用的 `Arc` 不受影响。
 

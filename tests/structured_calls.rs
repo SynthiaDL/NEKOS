@@ -239,14 +239,14 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
     let (url, captured) = mock_http(
         json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"answer\":\"hello\"}"}}]}),
     );
-    let client = nekos::inference::backends::http::OpenRouterClient::new(
+    let client = nekos::inference::backends::http::OpenAiClient::new(
         "fake".into(),
         &url,
         "model".into(),
-        "io-net".into(),
-        "medium".into(),
         1,
-    )?;
+        "medium".into(),
+    )
+    .and_then(|client| client.with_openrouter_provider("io-net".into()))?;
     let mut r = request();
     r.schema = json!({"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false});
     r.options.max_output_tokens = Some(512);
@@ -295,14 +295,14 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         None,
         None,
     )?;
-    let router = nekos::inference::backends::http::OpenRouterClient::new(
+    let router = nekos::inference::backends::http::OpenAiClient::new(
         "fake".into(),
         "http://127.0.0.1:1",
         "model".into(),
-        "io-net".into(),
-        "medium".into(),
         1,
-    )?;
+        "medium".into(),
+    )
+    .and_then(|client| client.with_openrouter_provider("io-net".into()))?;
     for client in [
         &codex as &dyn StructuredClient,
         &agy as &dyn StructuredClient,
@@ -413,9 +413,7 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
 }
 
 #[tokio::test]
-async fn gemini_writer_adapter_preserves_native_history_and_selects_business_schema() -> Result<()>
-{
-    use nekos::components::writing::client::WriterClient;
+async fn gemini_writing_preserves_native_history_and_selects_business_schema() -> Result<()> {
     let response = |text: &str| json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"thought":true,"text":"private reasoning"},{"text":text,"thoughtSignature":"opaque-signature"}]}}]});
     let (url, captured) = mock_http_many(vec![
         response(r#"{"narrative":"draft"}"#),
@@ -429,34 +427,30 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
         None,
         None,
     )
-    .map(|backend| {
-        nekos::components::writing::client::WriterAdapter::new(
-            nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None),
-        )
-    })?;
-    let first = writer
-        .write_context(
-            "writer instructions",
-            &common::history_context(&[], "input"),
-            nekos::components::writing::client::WriterOptions {
-                suggested_options_enabled: false,
-                thinking_enabled: true,
-            },
-        )
-        .await?;
+    .map(|backend| nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None))?;
+    let first = nekos::components::writing::client::write_context(
+        &writer,
+        "writer instructions",
+        &common::history_context(&[], "input"),
+        nekos::components::writing::client::WriterOptions {
+            suggested_options_enabled: false,
+            thinking_enabled: true,
+        },
+    )
+    .await?;
     let history = first.context.unwrap();
     assert_eq!(history.parts[1]["thoughtSignature"], "opaque-signature");
     assert_eq!(first.value.narrative, "draft");
-    let second = writer
-        .write_context(
-            "writer instructions",
-            &common::history_context(&[history], "revision request"),
-            nekos::components::writing::client::WriterOptions {
-                suggested_options_enabled: true,
-                thinking_enabled: false,
-            },
-        )
-        .await?;
+    let second = nekos::components::writing::client::write_context(
+        &writer,
+        "writer instructions",
+        &common::history_context(&[history], "revision request"),
+        nekos::components::writing::client::WriterOptions {
+            suggested_options_enabled: true,
+            thinking_enabled: false,
+        },
+    )
+    .await?;
     assert_eq!(second.value.narrative, "revision");
     assert_eq!(second.value.options.len(), 1);
     let calls = captured.join().unwrap();
@@ -481,10 +475,7 @@ async fn gemini_writer_adapter_preserves_native_history_and_selects_business_sch
 
 #[tokio::test]
 async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
-    use nekos::inference::{
-        backends::http::OpenRouterClient,
-        types::{CallOptions, ConfiguredClient},
-    };
+    use nekos::inference::types::{CallOptions, ConfiguredClient};
     use std::sync::Arc;
     for backend in ["openai", "gemini", "openrouter"] {
         for thinking in [None, Some(false), Some(true)] {
@@ -507,14 +498,10 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                     None,
                     None,
                 )?),
-                "openrouter" => Arc::new(OpenRouterClient::new(
-                    "fake".into(),
-                    &url,
-                    "model".into(),
-                    "provider".into(),
-                    "medium".into(),
-                    1,
-                )?),
+                "openrouter" => Arc::new(
+                    OpenAiClient::new("fake".into(), &url, "model".into(), 1, "medium".into())
+                        .and_then(|client| client.with_openrouter_provider("provider".into()))?,
+                ),
                 _ => Arc::new(OpenAiClient::new(
                     "fake".into(),
                     &url,

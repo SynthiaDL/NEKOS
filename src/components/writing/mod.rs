@@ -19,10 +19,10 @@ use self::{
 use crate::Result;
 use crate::components::context::TurnContext;
 use crate::components::error::Error as ComponentError;
-use crate::components::writing::client::WriterClient;
 use crate::components::writing::client::WriterOutput;
 use crate::components::writing::config::WritingConfig;
 use crate::inference::types::ModelContent;
+use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
 /// Inputs owned by Writing, independent of review state and scheduling.
 #[derive(Clone, Copy)]
@@ -52,7 +52,7 @@ pub(crate) struct Written {
     pub(crate) output: WriterOutput<TurnDraft>,
     pub(crate) response: ModelContent,
 }
-impl<W: WriterClient> Writing<'_, W> {
+impl<W: StructuredClient> Writing<'_, W> {
     pub(crate) async fn prepare(&self, input: &WritingInput<'_>) -> Result<WritingSession> {
         let scope = &input.turn;
         let history = WriterContext {
@@ -83,19 +83,19 @@ impl<W: WriterClient> Writing<'_, W> {
         scope: &TurnContext<'_>,
         session: &WritingSession,
     ) -> Result<WriterOutput<TurnDraft>> {
-        self.client
-            .write_context(
-                &crate::components::prompt::render_player_character(
-                    &self.prompt.instructions,
-                    &scope.context.session.player_character,
-                ),
-                &writer_context(scope, &session.history, &session.draft_input),
-                crate::components::writing::client::WriterOptions {
-                    suggested_options_enabled: self.prompt.suggested_options_enabled,
-                    thinking_enabled: self.prompt.thinking_enabled,
-                },
-            )
-            .await
+        client::write_context(
+            self.client,
+            &crate::components::prompt::render_player_character(
+                &self.prompt.instructions,
+                &scope.context.session.player_character,
+            ),
+            &writer_context(scope, &session.history, &session.draft_input),
+            crate::components::writing::client::WriterOptions {
+                suggested_options_enabled: self.prompt.suggested_options_enabled,
+                thinking_enabled: self.prompt.thinking_enabled,
+            },
+        )
+        .await
     }
     pub(crate) fn accept_draft(
         &self,
@@ -154,20 +154,19 @@ impl<W: WriterClient> Writing<'_, W> {
         );
         input.push_str(writing_input.world_input);
         self::requests::append_turn_reminder(&mut input, self.prompt);
-        let output = self
-            .client
-            .write_context(
-                &crate::components::prompt::render_player_character(
-                    &self.prompt.instructions,
-                    &scope.context.session.player_character,
-                ),
-                &writer_context(scope, history, &input),
-                crate::components::writing::client::WriterOptions {
-                    suggested_options_enabled: self.prompt.suggested_options_enabled,
-                    thinking_enabled: self.prompt.thinking_enabled,
-                },
-            )
-            .await?;
+        let output = client::write_context(
+            self.client,
+            &crate::components::prompt::render_player_character(
+                &self.prompt.instructions,
+                &scope.context.session.player_character,
+            ),
+            &writer_context(scope, history, &input),
+            crate::components::writing::client::WriterOptions {
+                suggested_options_enabled: self.prompt.suggested_options_enabled,
+                thinking_enabled: self.prompt.thinking_enabled,
+            },
+        )
+        .await?;
         self.accept(scope, history, &mut input, output)
     }
 }

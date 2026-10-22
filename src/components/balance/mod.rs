@@ -2,7 +2,6 @@
 pub mod policy;
 
 use crate::Result;
-use crate::components::balance::client::BalanceClient;
 use crate::components::balance::policy::Config;
 use crate::components::balance::policy::Request;
 use crate::components::context::CommittedContext;
@@ -11,6 +10,7 @@ use crate::inference::LogicalContext;
 use crate::inference::types::CallInput;
 use crate::inference::types::InputPart;
 use crate::inference::types::ModelContent;
+use crate::inference::types::StructuredClient;
 use crate::repository::Repository;
 pub use policy::Label;
 use std::collections::BTreeMap;
@@ -65,29 +65,24 @@ pub(crate) struct BalanceRecognitionContext<'a> {
 
 pub(crate) struct BalanceRecognition<'a> {
     pub(crate) storage: &'a Storage,
-    pub(crate) corrector: &'a dyn BalanceClient,
+    pub(crate) client: &'a dyn StructuredClient,
 }
 /// Labels are valid only for the exact text that was recognized.
 pub(crate) struct CandidateLabels {
-    narrative: String,
-    labels: Option<Vec<Label>>,
+    recognized: Option<(String, Vec<Label>)>,
 }
 impl CandidateLabels {
     pub(crate) fn new(narrative: &str, labels: Vec<Label>, enabled: bool) -> Self {
         Self {
-            narrative: narrative.into(),
-            labels: enabled.then_some(labels),
+            recognized: enabled.then(|| (narrative.into(), labels)),
         }
     }
     pub(crate) fn for_draft(
         self,
         draft: &crate::components::writing::TurnDraft,
     ) -> Option<Vec<Label>> {
-        if self.narrative == draft.narrative {
-            self.labels
-        } else {
-            None
-        }
+        self.recognized
+            .and_then(|(narrative, labels)| (narrative == draft.narrative).then_some(labels))
     }
 }
 pub(crate) struct BalanceRecognitionResult {
@@ -138,17 +133,16 @@ impl BalanceRecognition<'_> {
         shared: &str,
         request: &Request,
     ) -> Result<BalanceRecognitionResult> {
-        let output = self
-            .corrector
-            .recognize_balance(
-                &crate::components::prompt::render_player_character(
-                    r.instructions,
-                    &r.context.session.player_character,
-                ),
-                &config.catalog.recognition_question(),
-                &r.logical_context(shared, request)?,
-            )
-            .await?;
+        let output = client::recognize_balance(
+            self.client,
+            &crate::components::prompt::render_player_character(
+                r.instructions,
+                &r.context.session.player_character,
+            ),
+            &config.catalog.recognition_question(),
+            &r.logical_context(shared, request)?,
+        )
+        .await?;
         let (turns, candidate) = request.labels(&output.value, &config.catalog)?;
         Ok(BalanceRecognitionResult {
             diagnostics: output,
@@ -176,7 +170,7 @@ impl<'a> BalanceRecognitionContext<'a> {
             history: vec![ModelContent::user_text(&self.recent_history)],
             input: CallInput::Parts(vec![
                 InputPart::cached(shared),
-                InputPart::text(&request.input()?),
+                InputPart::text(request.input()?),
             ]),
         })
     }
@@ -195,7 +189,6 @@ impl<'a> BalanceRecognitionContext<'a> {
 /// Speech and recognition request owned by the balance capability.
 pub(crate) struct Candidate {
     pub(crate) recognition: Request,
-    pub(crate) shared_input: String,
 }
 pub(crate) struct Decision {
     pub(crate) suppressions: Vec<crate::components::balance::policy::Suppression>,
@@ -207,7 +200,6 @@ impl Candidate {
         config: &config::BalanceConfig,
         scope: &TurnContext<'_>,
         draft: &crate::components::writing::TurnDraft,
-        world_input: &str,
     ) -> Self {
         let speech = config
             .policy
@@ -221,19 +213,22 @@ impl Candidate {
         let recognition = Request {
             items: speech.into_iter().map(|s| (None, s)).collect(),
         };
+        Self { recognition }
+    }
+    pub(crate) fn shared_input(
+        scope: &TurnContext<'_>,
+        draft: &crate::components::writing::TurnDraft,
+        world_input: &str,
+    ) -> String {
         let draft = serde_json::to_string_pretty(&serde_json::json!({
             "narrative": draft.narrative,
             "options": draft.options,
         }))
         .expect("turn draft is serializable");
-        let shared_input = format!(
+        format!(
             "\n\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## Writer 候选\n\n<draft>\n{draft}\n</draft>{world_input}",
             scope.context.current_time, scope.input,
-        );
-        Self {
-            recognition,
-            shared_input,
-        }
+        )
     }
     pub(crate) fn decide(
         &self,
@@ -301,7 +296,7 @@ mod tests {
         assert!(rendered.contains("latest speech"));
     }
     #[test]
-    fn candidate_input_preserves_visible_draft_and_explicit_world_without_review_config() {
+    fn candidate_rendering_preserves_visible_draft_and_explicit_world() {
         let mut context = context();
         context.current_time = "noon".into();
         let turn = TurnContext::new(&context, "current input", "request", "attempt");
@@ -315,13 +310,14 @@ mod tests {
             narrative: "香草：你好。".into(),
             options: vec![],
         };
-        let candidate = Candidate::prepare(&config, &turn, &draft, "\nworld authority");
+        let candidate = Candidate::prepare(&config, &turn, &draft);
+        let shared_input = Candidate::shared_input(&turn, &draft, "\nworld authority");
         assert_eq!(
-            candidate.shared_input,
+            shared_input,
             "\n\n## 当前时间\n\nnoon\n\n## 本轮用户输入\n\ncurrent input\n\n## Writer 候选\n\n<draft>\n{\n  \"narrative\": \"香草：你好。\",\n  \"options\": []\n}\n</draft>\nworld authority"
         );
-        assert!(!candidate.shared_input.contains("elapsed_minutes"));
-        assert!(!candidate.shared_input.contains("old speech"));
+        assert!(!shared_input.contains("elapsed_minutes"));
+        assert!(!shared_input.contains("old speech"));
         assert!(candidate.recognition.is_empty());
     }
     #[test]
@@ -341,10 +337,9 @@ mod tests {
             CandidateLabels::new(&draft.narrative, vec![], true).for_draft(&revised),
             None
         );
-        assert_eq!(
-            CandidateLabels::new(&draft.narrative, vec![], false).for_draft(&draft),
-            None
-        );
+        let disabled = CandidateLabels::new(&draft.narrative, vec![], false);
+        assert!(disabled.recognized.is_none());
+        assert_eq!(disabled.for_draft(&draft), None);
     }
     #[test]
     fn history_completion_records_silent_turns_and_preserves_committed_order() {

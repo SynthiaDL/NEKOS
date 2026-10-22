@@ -29,8 +29,8 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
         .map(|(task, c)| Ok((task, c.build_structured(Some(&storage))?)))
         .collect::<Result<_>>()?;
     let clients = Clients {
-        draft: bindings.draft.build_writer(&storage)?,
-        revision: bindings.revision.build_writer(&storage)?,
+        draft: bindings.draft.build_structured(Some(&storage))?,
+        revision: bindings.revision.build_structured(Some(&storage))?,
         audits: bindings
             .audits
             .into_iter()
@@ -41,16 +41,15 @@ pub(super) async fn run(config: StartupConfig) -> Result<()> {
         balance: bindings
             .balance
             .map(|c| {
-                c.build_balance(&storage).map(|v| {
-                    Arc::new(v) as Arc<dyn nekos::components::balance::client::BalanceClient>
-                })
+                c.build_structured(Some(&storage))
+                    .map(|v| Arc::new(v) as Arc<dyn nekos::inference::types::StructuredClient>)
             })
             .transpose()?,
         voice: bindings
             .voice
             .map(|c| {
-                c.build_voice(&storage)
-                    .map(|v| Arc::new(v) as Arc<dyn nekos::components::voice::client::VoiceClient>)
+                c.build_structured(Some(&storage))
+                    .map(|v| Arc::new(v) as Arc<dyn nekos::inference::types::StructuredClient>)
             })
             .transpose()?,
         planning,

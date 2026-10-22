@@ -1,15 +1,15 @@
 //! Schedule two independent checks over the same revision.
 use super::{
-    Assessment, AttemptTrace, CorrectorClient, Result, ReviewFeedback, ReviewPipeline, ReviewTurn,
-    RevisionState, WriterClient,
+    Assessment, AttemptTrace, Result, ReviewFeedback, ReviewPipeline, ReviewTurn, RevisionState,
 };
+use crate::inference::types::StructuredClient;
 pub(super) struct RevisionCheck<'a> {
     pub(super) original: &'a crate::components::writing::TurnDraft,
     pub(super) revised: &'a crate::components::writing::TurnDraft,
     pub(super) state: &'a RevisionState,
     pub(super) round: usize,
 }
-impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
+impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
     pub(super) async fn verify_revision(
         &self,
         scope: &ReviewTurn<'_>,
@@ -42,8 +42,8 @@ impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
             trace
                 .record_model_stage(
                     &stage,
-                    self.clients.verification.backend_name(),
-                    self.clients.verification.model_name(),
+                    self.clients.verification.0.backend_name(),
+                    self.clients.verification.0.model_name(),
                     output,
                 )
                 .await?;
@@ -52,8 +52,8 @@ impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
             trace
                 .record_model_stage(
                     &format!("revision_continuity_{}", check.round),
-                    self.clients.revision_continuity.backend_name(),
-                    self.clients.revision_continuity.model_name(),
+                    self.clients.revision_continuity.0.backend_name(),
+                    self.clients.revision_continuity.0.model_name(),
                     output,
                 )
                 .await?;

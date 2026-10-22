@@ -6,19 +6,18 @@ use crate::components::context::CommittedContext;
 use crate::components::context::TurnContext;
 use crate::components::review::auditing::Assessment;
 use crate::components::review::auditing::AuditExecutor;
-use crate::components::review::client::CorrectorClient;
 use crate::components::review::config::ReviewConfig;
 use crate::components::review::feedback::ReviewFeedback;
 use crate::components::review::requirements::RevisionDecision;
 use crate::components::review::requirements::RevisionState;
 use crate::components::review::verification::Verification;
 use crate::components::writing::Writing;
-use crate::components::writing::client::WriterClient;
 use crate::components::writing::client::WriterOutput;
 use crate::components::writing::config::WritingConfig;
 use crate::components::writing::{RevisionInput, WritingInput};
 use crate::inference::types::ModelContent;
 use crate::inference::types::ModelMetrics;
+use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
 
 /// Workflow identity and deterministic boundary for this review attempt.
@@ -77,7 +76,7 @@ use audit::Audited;
 use draft::Drafted;
 use verification::RevisionCheck;
 
-impl<W: WriterClient, C: CorrectorClient, P> ReviewPipeline<'_, W, C, P> {
+impl<W: StructuredClient, C: StructuredClient, P> ReviewPipeline<'_, W, C, P> {
     pub(super) async fn generate_reviewed(
         &self,
         context: &CommittedContext,
@@ -141,17 +140,21 @@ impl<W, C, P> ReviewPipeline<'_, W, C, P> {
         }
     }
     fn auditing<'a>(
-        client: &'a C,
+        binding: &'a (C, crate::components::review::client::AuditFormat),
         prompt: &'a crate::components::review::config::AuditConfig,
     ) -> AuditExecutor<'a, C> {
-        AuditExecutor { client, prompt }
+        AuditExecutor {
+            client: &binding.0,
+            format: binding.1,
+            prompt,
+        }
     }
     fn balance(&self) -> Option<BalanceRecognition<'_>> {
         self.clients
             .balance
             .as_deref()
             .map(|client| BalanceRecognition {
-                corrector: client,
+                client,
                 storage: self.storage,
             })
     }
@@ -164,7 +167,8 @@ impl<W, C, P> ReviewPipeline<'_, W, C, P> {
     }
     fn verification(&self) -> Verification<'_, C> {
         Verification {
-            client: &self.clients.verification,
+            client: &self.clients.verification.0,
+            format: self.clients.verification.1,
             prompt: &self.review.verification,
         }
     }

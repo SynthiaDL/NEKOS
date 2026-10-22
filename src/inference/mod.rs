@@ -11,7 +11,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fmt::Write as _, future::Future, pin::Pin, sync::Arc};
+use std::{
+    borrow::Cow, collections::HashMap, fmt::Write as _, future::Future, pin::Pin, sync::Arc,
+};
 use tokio::sync::Mutex;
 
 pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
@@ -106,10 +108,8 @@ impl LogicalContext {
                     })
             })
     }
-    pub fn messages(&self) -> Vec<ModelContent> {
-        let mut messages = self.fixed.clone();
-        messages.extend(self.history.clone());
-        messages
+    pub fn messages(&self) -> Vec<&ModelContent> {
+        self.fixed.iter().chain(&self.history).collect()
     }
     pub fn fingerprint(&self) -> String {
         configuration_fingerprint(
@@ -117,9 +117,9 @@ impl LogicalContext {
         )
     }
     /// Preserve HTTP message/cache-boundary delivery for snapshot components.
-    pub fn http_input(&self) -> CallInput {
-        if self.uses_native_messages() {
-            return self.input.clone();
+    pub fn http_input(&self) -> Cow<'_, CallInput> {
+        if (self.fixed.is_empty() && self.history.is_empty()) || self.uses_native_messages() {
+            return Cow::Borrowed(&self.input);
         }
         let mut parts = Vec::new();
         for m in self.fixed.iter().chain(&self.history) {
@@ -133,11 +133,7 @@ impl LogicalContext {
             CallInput::Text(t) => parts.push(crate::inference::types::InputPart::text(t)),
             CallInput::Parts(v) => parts.extend(v.clone()),
         }
-        if self.fixed.is_empty() && self.history.is_empty() {
-            self.input.clone()
-        } else {
-            CallInput::Parts(parts)
-        }
+        Cow::Owned(CallInput::Parts(parts))
     }
     pub fn wire_input(&self) -> String {
         self.wire_input_with_fixed(true)
@@ -225,17 +221,17 @@ impl BackendResponse {
 }
 /// Physical delivery of the selected logical history.
 #[derive(Debug, Clone)]
-pub enum Delivery {
+pub enum Delivery<'a> {
     Inline {
-        messages: Vec<ModelContent>,
+        messages: &'a [&'a ModelContent],
     },
     Cached {
         name: String,
-        tail: Vec<ModelContent>,
+        tail: &'a [&'a ModelContent],
     },
 }
-impl Delivery {
-    pub fn inline_messages(&self) -> Result<&[ModelContent]> {
+impl Delivery<'_> {
+    pub fn inline_messages(&self) -> Result<&[&ModelContent]> {
         match self {
             Self::Inline { messages } => Ok(messages),
             Self::Cached { .. } => Err(Error::InvalidModelOutput(
@@ -271,12 +267,14 @@ pub trait Backend: Send + Sync {
         context: &'a LogicalContext,
         handle: Option<&'a str>,
         events: &'a dyn SessionEvents,
-        delivery: &'a Delivery,
+        delivery: &'a Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse>;
     fn close<'a>(&'a self, _handle: &'a str) -> BackendFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }
 }
+/// Records provider session initialization before the transport sends user input.
+/// Failure cleanup belongs to the transport and runtime, not the event consumer.
 pub trait SessionEvents: Send + Sync {
     fn initialized<'a>(&'a self, handle: &'a str) -> BackendFuture<'a, ()>;
 }
@@ -298,9 +296,9 @@ impl SessionEvents for Events {
     }
 }
 
-struct PreparedSession {
+struct PreparedSession<'a> {
     record: BackendConversation,
-    messages: Vec<ModelContent>,
+    messages: Vec<&'a ModelContent>,
     clean_chars: usize,
     reuse: bool,
     reason: &'static str,
@@ -518,10 +516,10 @@ impl Runtime {
         }
         match result {
             Ok(out) => {
-                record.handle = out
-                    .handle
-                    .clone()
-                    .or(events.record.lock().await.handle.clone());
+                record.handle = match &out.handle {
+                    Some(handle) => Some(handle.clone()),
+                    None => events.record.lock().await.handle.clone(),
+                };
                 self.finish_response(record, context, messages, reuse, &out)
                     .await?;
                 cancellation.armed = false;
@@ -541,11 +539,11 @@ impl Runtime {
             }
         }
     }
-    async fn prepare_session(
+    async fn prepare_session<'a>(
         &self,
         request: &types::Invocation<types::OptionsChecked>,
-        context: &LogicalContext,
-    ) -> Result<PreparedSession> {
+        context: &'a LogicalContext,
+    ) -> Result<PreparedSession<'a>> {
         let request = request.request();
         let scope = context.authority.clone().unwrap_or_else(|| Authority {
             session_id: uuid::Uuid::now_v7().to_string(),
@@ -646,7 +644,7 @@ impl Runtime {
         existing: Option<BackendConversation>,
         context: &LogicalContext,
         scope: &Authority,
-        messages: &[ModelContent],
+        messages: &[&ModelContent],
         clean_chars: usize,
     ) -> Result<(Option<BackendConversation>, &'static str)> {
         let limit = if context.kind == ContextKind::History {
@@ -701,7 +699,7 @@ impl Runtime {
         &self,
         mut record: BackendConversation,
         context: &LogicalContext,
-        messages: Vec<ModelContent>,
+        messages: Vec<&ModelContent>,
         reuse: bool,
         out: &BackendResponse,
     ) -> Result<()> {
@@ -737,7 +735,7 @@ impl Runtime {
         if record.cold_input_tokens == 0 {
             record.cold_input_tokens = tokens;
         }
-        if context.kind == ContextKind::History {
+        if reuse && context.kind == ContextKind::History {
             let user = ModelContent::user_text(context.input.text());
             let fallback;
             let response = if let Some(response) = &out.response {
@@ -747,7 +745,7 @@ impl Runtime {
                     ModelContent::model_text(serde_json::to_string(&out.output.value).unwrap());
                 &fallback
             };
-            let mut expected: Vec<_> = messages.iter().collect();
+            let mut expected = messages;
             expected.push(&user);
             expected.push(response);
             record.history_count = expected.len();

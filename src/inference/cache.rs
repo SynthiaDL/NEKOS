@@ -10,13 +10,13 @@ use crate::{
 };
 use serde_json::json;
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
-pub(crate) async fn prepare(
+pub(crate) async fn prepare<'a>(
     store: Option<&Storage>,
     backend: &dyn Backend,
     task: &StructuredRequest,
     context: &LogicalContext,
-    messages: &[ModelContent],
-) -> Result<Delivery> {
+    messages: &'a [&'a ModelContent],
+) -> Result<Delivery<'a>> {
     let (Some(cache), Some(store), Some(authority)) =
         (backend.explicit_cache(), store, &context.authority)
     else {
@@ -63,7 +63,7 @@ pub(crate) async fn prepare(
                 );
                 return Ok(Delivery::Cached {
                     name: saved.name,
-                    tail: tail.to_vec(),
+                    tail,
                 });
             }
         }
@@ -94,7 +94,7 @@ pub(crate) async fn prepare(
             );
             Ok(Delivery::Cached {
                 name: saved.name,
-                tail: vec![],
+                tail: &[],
             })
         }
         Err(e)
@@ -116,8 +116,6 @@ pub(crate) async fn prepare(
     }
 }
 
-fn inline(messages: &[ModelContent]) -> Delivery {
-    Delivery::Inline {
-        messages: messages.to_vec(),
-    }
+fn inline<'a>(messages: &'a [&'a ModelContent]) -> Delivery<'a> {
+    Delivery::Inline { messages }
 }

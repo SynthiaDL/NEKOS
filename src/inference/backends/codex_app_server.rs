@@ -562,7 +562,7 @@ impl crate::inference::Backend for CodexTransport {
         context: &'a crate::inference::LogicalContext,
         handle: Option<&'a str>,
         events: &'a dyn crate::inference::SessionEvents,
-        delivery: &'a crate::inference::Delivery,
+        delivery: &'a crate::inference::Delivery<'a>,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         let request = request.request();
         Box::pin(async move {
