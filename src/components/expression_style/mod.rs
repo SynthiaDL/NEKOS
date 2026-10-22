@@ -1,4 +1,4 @@
-//! Voice recognition, input selection, and frequency decisions.
+//! ExpressionStyle recognition, input selection, and frequency decisions.
 pub mod client;
 pub mod config;
 pub mod policy;
@@ -6,9 +6,9 @@ use crate::Result;
 use crate::components::context::TurnContext;
 use crate::components::context::authority_for_turn_ids;
 use crate::components::context::context_cache_prefix;
+use crate::components::expression_style::policy::Assessment;
+use crate::components::expression_style::policy::Window;
 use crate::components::prompt::render_player_character;
-use crate::components::voice::policy::Assessment;
-use crate::components::voice::policy::Window;
 use crate::components::writing::TurnDraft;
 use crate::inference::ContextKind;
 use crate::inference::InputBinding;
@@ -17,19 +17,19 @@ use crate::inference::types::CallInput;
 use crate::inference::types::ModelContent;
 use crate::inference::types::ModelOutput;
 use crate::inference::types::StructuredClient;
-use config::VoiceConfig;
-pub(crate) struct VoiceCheck<'a> {
+use config::ExpressionStyleConfig;
+pub(crate) struct ExpressionStyleCheck<'a> {
     pub(crate) window: Window,
-    config: &'a config::VoiceRecognitionConfig,
-    policy: &'a crate::components::voice::policy::Config,
+    config: &'a config::ExpressionStyleRecognitionConfig,
+    policy: &'a crate::components::expression_style::policy::Config,
 }
 pub(crate) struct Decision {
-    pub(crate) decision: crate::components::voice::policy::Decision,
+    pub(crate) decision: crate::components::expression_style::policy::Decision,
     pub(crate) preservation_note: Option<String>,
 }
-impl<'a> VoiceCheck<'a> {
+impl<'a> ExpressionStyleCheck<'a> {
     pub(crate) fn prepare(
-        config: &'a VoiceConfig,
+        config: &'a ExpressionStyleConfig,
         scope: &TurnContext<'_>,
         draft: &TurnDraft,
     ) -> Option<Self> {
@@ -64,7 +64,7 @@ impl<'a> VoiceCheck<'a> {
                 scope.context,
                 scope.attempt_id,
                 scope.request_id,
-                "voice_recognition",
+                "expression_style_recognition",
                 selected_turn_ids,
             )),
             kind: ContextKind::Snapshot,
@@ -72,7 +72,7 @@ impl<'a> VoiceCheck<'a> {
             history: vec![],
             input: CallInput::Text(self.window.input()?),
         };
-        client::recognize_voice(
+        client::recognize_expression_style(
             client,
             &render_player_character(
                 &self.config.instructions,
@@ -99,20 +99,20 @@ impl<'a> VoiceCheck<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::voice::policy::Detection;
-    use crate::components::voice::policy::HistoricalDetection;
-    use crate::components::voice::policy::Speech;
+    use crate::components::expression_style::policy::Detection;
+    use crate::components::expression_style::policy::HistoricalDetection;
+    use crate::components::expression_style::policy::Speech;
     #[test]
     fn disallowed_absent_style_is_preserved_during_other_repairs() {
-        let prompt = config::VoiceRecognitionConfig {
-            instructions: "voice".into(),
+        let prompt = config::ExpressionStyleRecognitionConfig {
+            instructions: "expression_style".into(),
             question: "question".into(),
         };
-        let policy = crate::components::voice::policy::Config {
+        let policy = crate::components::expression_style::policy::Config {
             speech_window: 1,
             rejection_step: 1.0,
         };
-        let check = VoiceCheck {
+        let check = ExpressionStyleCheck {
             window: Window {
                 history: vec![Speech {
                     turn: 1,

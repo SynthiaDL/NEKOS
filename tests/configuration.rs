@@ -634,29 +634,32 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
 }
 
 #[test]
-fn disabled_balance_does_not_require_its_provider_credentials() {
+fn disabled_expression_frequency_does_not_require_its_provider_credentials() {
     let mut data = crate::common::load_config(Path::new("runtime.toml")).unwrap();
-    *data.balance.backend_mut() =
+    *data.expression_frequency.backend_mut() =
         nekos::config::BackendSettings::Gemini(nekos::config::HttpSettings {
             thinking_enabled: None,
             max_output_tokens: None,
         });
-    data.review.balance.policy = None;
+    data.review.expression_frequency.policy = None;
     let config = data
         .into_unchecked()
         .and_then(nekos::config::StartupConfig::check)
         .unwrap();
-    assert_eq!(config.balance().backend().kind(), BackendKind::Gemini);
+    assert_eq!(
+        config.expression_frequency().backend().kind(),
+        BackendKind::Gemini
+    );
 }
 
 #[test]
 fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepare() {
     let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
     config.drama_designer = None;
-    config.review.balance.policy = None;
-    config.review.voice.monitoring = None;
-    config.balance.model_mut().clear();
-    config.voice.model_mut().clear();
+    config.review.expression_frequency.policy = None;
+    config.review.expression_style.monitoring = None;
+    config.expression_frequency.model_mut().clear();
+    config.expression_style.model_mut().clear();
     for (task, client) in &mut config.planning {
         if *task != PlanningTask::Background {
             client.model_mut().clear();
@@ -667,8 +670,8 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
         .and_then(nekos::config::StartupConfig::check)
         .unwrap();
     let ready = checked.prepare().unwrap();
-    assert!(ready.balance().model().is_empty());
-    assert!(ready.voice().model().is_empty());
+    assert!(ready.expression_frequency().model().is_empty());
+    assert!(ready.expression_style().model().is_empty());
     assert!(
         !ready.planning()[&PlanningTask::Background]
             .model()
@@ -680,8 +683,8 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
         }
     }
     let clients = ready.bindings();
-    assert!(clients.balance.is_none());
-    assert!(clients.voice.is_none());
+    assert!(clients.expression_frequency.is_none());
+    assert!(clients.expression_style.is_none());
     assert_eq!(
         clients.planning.keys().copied().collect::<Vec<_>>(),
         vec![PlanningTask::Background]
@@ -756,7 +759,7 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
 }
 
 #[test]
-fn voice_configuration_is_independent_of_character_audit_presence() {
+fn expression_style_configuration_is_independent_of_character_audit_presence() {
     let mut p = crate::common::load_config(Path::new("runtime.toml")).unwrap();
     for audit in &mut p.review.audits {
         if audit.task == nekos::components::review::client::AuditTask::Character {
@@ -764,7 +767,7 @@ fn voice_configuration_is_independent_of_character_audit_presence() {
         }
     }
     let mut config = p;
-    *config.voice.model_mut() = "independent-voice-model".into();
+    *config.expression_style.model_mut() = "independent-expression_style-model".into();
     let config = config
         .into_unchecked()
         .and_then(nekos::config::StartupConfig::check)
@@ -774,7 +777,10 @@ fn voice_configuration_is_independent_of_character_audit_presence() {
             .model(),
         "gpt-6.1-sol"
     );
-    assert_eq!(config.voice().model(), "independent-voice-model");
+    assert_eq!(
+        config.expression_style().model(),
+        "independent-expression_style-model"
+    );
 }
 
 #[test]

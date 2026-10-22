@@ -1,6 +1,6 @@
 //! Public turn lifecycle and the single gameplay commit boundary.
-use crate::components::balance::persistence as balance_storage;
 use crate::components::context::persistence as context_storage;
+use crate::components::expression_frequency::persistence as expression_frequency_storage;
 use crate::components::planning::persistence as planning_storage;
 use crate::components::turns::persistence as turn_storage;
 use crate::components::writing::persistence as writing_storage;
@@ -87,15 +87,15 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
                 .into());
             }
         }
-        if review.balance.policy.is_some() && clients.balance.is_none() {
+        if review.expression_frequency.policy.is_some() && clients.expression_frequency.is_none() {
             return Err(ConfigError::InvalidConfiguration(
-                "enabled Balance requires its own client".into(),
+                "enabled ExpressionFrequency requires its own client".into(),
             )
             .into());
         }
-        if review.voice.monitoring.is_some() && clients.voice.is_none() {
+        if review.expression_style.monitoring.is_some() && clients.expression_style.is_none() {
             return Err(ConfigError::InvalidConfiguration(
-                "enabled Voice requires its own client".into(),
+                "enabled ExpressionStyle requires its own client".into(),
             )
             .into());
         }
@@ -261,8 +261,8 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             audit_clients: &self.clients.audits,
             verification_client: &self.clients.verification,
             revision_continuity_client: &self.clients.revision_continuity,
-            balance_client: self.clients.balance.as_deref(),
-            voice_client: self.clients.voice.as_deref(),
+            expression_frequency_client: self.clients.expression_frequency.as_deref(),
+            expression_style_client: self.clients.expression_style.as_deref(),
             workflow: &self.workflow,
             writer: &self.writer,
             revision_writer: &self.revision_writer,
@@ -273,7 +273,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             writer_model,
             draft: final_result,
             response: final_writer_response,
-            balance_labels,
+            expression_frequency_labels,
             proposal_rejections,
         } = narrative
             .generate(&context, input, request_id, plan, &mut trace)
@@ -316,9 +316,11 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             },
         )
         .await?;
-        if let (Some(config), Some(labels)) = (&self.review.balance.policy, balance_labels)
-            && completed.turn_id == pending_turn_id
-            && let Err(error) = balance_storage::save_balance_labels(
+        if let (Some(config), Some(labels)) = (
+            &self.review.expression_frequency.policy,
+            expression_frequency_labels,
+        ) && completed.turn_id == pending_turn_id
+            && let Err(error) = expression_frequency_storage::save_expression_frequency_labels(
                 &self.storage,
                 config.recognition_fingerprint(),
                 &[(completed.turn_id.clone(), labels)].into_iter().collect(),
@@ -326,7 +328,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             .await
         {
             // Only a cache: the next turn recognizes this turn again.
-            tracing::warn!(error = %format_args!("{error:#}"), turn_id = %completed.turn_id, "balance labels not cached");
+            tracing::warn!(error = %format_args!("{error:#}"), turn_id = %completed.turn_id, "expression_frequency labels not cached");
         }
         let committed = (completed.turn_id == pending_turn_id).then_some(pending_turn_id);
         Ok((completed, committed))
@@ -381,16 +383,16 @@ impl
             revision_continuity: bindings
                 .revision_continuity
                 .build_structured(Some(&storage))?,
-            balance: bindings
-                .balance
+            expression_frequency: bindings
+                .expression_frequency
                 .map(|binding| {
                     binding.build_structured(Some(&storage)).map(|client| {
                         std::sync::Arc::new(client) as std::sync::Arc<dyn StructuredClient>
                     })
                 })
                 .transpose()?,
-            voice: bindings
-                .voice
+            expression_style: bindings
+                .expression_style
                 .map(|binding| {
                     binding.build_structured(Some(&storage)).map(|client| {
                         std::sync::Arc::new(client) as std::sync::Arc<dyn StructuredClient>

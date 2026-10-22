@@ -9,25 +9,25 @@ use crate::{
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 
-pub async fn recognize_balance(
+pub async fn recognize_expression_frequency(
     client: &(impl StructuredClient + ?Sized),
     instructions: &str,
     question: &str,
     context: &LogicalContext,
-) -> Result<ModelOutput<crate::components::balance::policy::Recognition>> {
+) -> Result<ModelOutput<crate::components::expression_frequency::policy::Recognition>> {
     #[derive(Serialize, Deserialize, JsonSchema)]
     struct RecognitionWire {
-        balance: crate::components::balance::policy::Recognition,
+        expression_frequency: crate::components::expression_frequency::policy::Recognition,
     }
     let question = format!(
-        "{question}\nException: Runtime speech recognition data lists its own speech blocks, including ones outside the canonical turn ids above. Label every supplied item only for balance; do not use them to expand any other check."
+        "{question}\nException: Runtime speech recognition data lists its own speech blocks, including ones outside the canonical turn ids above. Label every supplied item only for expression_frequency; do not use them to expand any other check."
     );
     let task = StructuredRequest {
         logical_context: Some(context.clone()),
         name: context
             .authority
             .as_ref()
-            .map_or("balance_recognition", |a| &a.lane)
+            .map_or("expression_frequency_recognition", |a| &a.lane)
             .into(),
         instructions: instructions.into(),
         developer_instructions: question,
@@ -36,5 +36,5 @@ pub async fn recognize_balance(
         options: CallOptions::default(),
     };
     let output = execute_typed::<RecognitionWire>(client, task).await?;
-    Ok(output.into_completion().map(|v| v.balance))
+    Ok(output.into_completion().map(|v| v.expression_frequency))
 }

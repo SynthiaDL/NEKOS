@@ -1,4 +1,4 @@
-//! Voice prompt sources and frequency-monitor policy.
+//! ExpressionStyle prompt sources and frequency-monitor policy.
 use crate::{
     components::prompt::instructions,
     config::{Result, files::read},
@@ -6,16 +6,16 @@ use crate::{
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
-pub struct VoiceRecognitionConfig {
+pub struct ExpressionStyleRecognitionConfig {
     pub instructions: String,
     pub question: String,
 }
 #[derive(Debug, Clone)]
-pub struct VoiceConfig {
-    pub recognition: VoiceRecognitionConfig,
-    pub monitoring: Option<crate::components::voice::policy::Config>,
+pub struct ExpressionStyleConfig {
+    pub recognition: ExpressionStyleRecognitionConfig,
+    pub monitoring: Option<crate::components::expression_style::policy::Config>,
 }
-impl VoiceConfig {
+impl ExpressionStyleConfig {
     pub fn validate(&self) -> Result<()> {
         if let Some(config) = &self.monitoring {
             config.validate()?;
@@ -25,13 +25,13 @@ impl VoiceConfig {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RawVoice {
+pub(crate) struct RawExpressionStyle {
     instructions_files: Vec<PathBuf>,
     question_file: PathBuf,
 }
-impl RawVoice {
-    pub(crate) fn resolve(self, base: &Path) -> Result<VoiceRecognitionConfig> {
-        Ok(VoiceRecognitionConfig {
+impl RawExpressionStyle {
+    pub(crate) fn resolve(self, base: &Path) -> Result<ExpressionStyleRecognitionConfig> {
+        Ok(ExpressionStyleRecognitionConfig {
             instructions: instructions(base, &self.instructions_files)?,
             question: read(base, &self.question_file)?,
         })
@@ -39,15 +39,15 @@ impl RawVoice {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RawVoiceMonitor {
+pub(crate) struct RawExpressionStyleMonitor {
     enabled: bool,
     window: usize,
     rejection_step: f64,
 }
-impl RawVoiceMonitor {
-    pub(crate) fn resolve(self) -> Option<crate::components::voice::policy::Config> {
+impl RawExpressionStyleMonitor {
+    pub(crate) fn resolve(self) -> Option<crate::components::expression_style::policy::Config> {
         self.enabled
-            .then_some(crate::components::voice::policy::Config {
+            .then_some(crate::components::expression_style::policy::Config {
                 speech_window: self.window,
                 rejection_step: self.rejection_step,
             })

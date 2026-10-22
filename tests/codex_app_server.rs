@@ -1,5 +1,5 @@
+use nekos::components::expression_style::client::recognize_expression_style;
 use nekos::components::sessions::create_session;
-use nekos::components::voice::client::recognize_voice;
 use nekos::storage::Storage;
 
 #[cfg(unix)]
@@ -147,7 +147,7 @@ fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::Logica
 }
 
 #[tokio::test]
-async fn voice_window_exception_survives_cold_and_resumed_audits() {
+async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let temp = tempfile::tempdir().unwrap();
     let storage = Storage::open(temp.path().join("db.sqlite")).await.unwrap();
     let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
@@ -162,10 +162,10 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
         nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage))
     })
     .unwrap();
-    let mut logical = context(&session.id, "voice", "audit:stable_character");
+    let mut logical = context(&session.id, "expression_style", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::components::voice::policy::INPUT_MARKER
+        nekos::components::expression_style::policy::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = temp.path().join(format!("evidence-{index}"));
@@ -173,10 +173,10 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
             nekos::inference::types::InputPart::cached(&shared),
             nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
-        recognize_voice(
+        recognize_expression_style(
             &client,
             "base",
-            include_str!("../prompts/review/voice-question.md"),
+            include_str!("../prompts/review/expression_style-question.md"),
             &logical,
         )
         .await
@@ -187,7 +187,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
         let request = value.to_string();
         assert!(request.contains("recent-turn"));
         assert!(request.contains("independent speech window"));
-        assert!(request.contains("only for voice_style"));
+        assert!(request.contains("only for expression_style"));
         assert!(request.contains("旧发言"));
     }
 }

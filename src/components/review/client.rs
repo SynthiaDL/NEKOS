@@ -194,7 +194,10 @@ mod wire_contract_tests {
 #[cfg(test)]
 mod task_contract_tests {
     use super::*;
-    use crate::components::{balance::client::recognize_balance, voice::client::recognize_voice};
+    use crate::components::{
+        expression_frequency::client::recognize_expression_frequency,
+        expression_style::client::recognize_expression_style,
+    };
     use crate::{
         contracts::Usage,
         inference::{
@@ -236,10 +239,10 @@ mod task_contract_tests {
                 let props = &request.schema["properties"];
                 let mut value = if props.get("requires_revision").is_some() {
                     serde_json::json!({"requires_revision":false,"review":"ok"})
-                } else if props.get("voice_style").is_some() {
-                    serde_json::json!({"voice_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
+                } else if props.get("expression_style").is_some() {
+                    serde_json::json!({"expression_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
                 } else {
-                    serde_json::json!({"balance":{"items":[]}})
+                    serde_json::json!({"expression_frequency":{"items":[]}})
                 };
                 if props.get("elapsed_minutes").is_some() {
                     value["elapsed_minutes"] = 3.into();
@@ -271,7 +274,7 @@ mod task_contract_tests {
             "input".into(),
             Some(Authority {
                 session_id: "s".into(),
-                lane: "audit:balance".into(),
+                lane: "audit:expression_frequency".into(),
                 context_revision: 0,
                 parent_turn_id: None,
                 attempt_id: None,
@@ -299,26 +302,27 @@ mod task_contract_tests {
         )
         .await
         .unwrap();
-        let labels = recognize_balance(&client, "instructions", "question", &context)
+        let labels = recognize_expression_frequency(&client, "instructions", "question", &context)
             .await
             .unwrap();
         assert!(labels.value.items.is_empty());
-        let voice = recognize_voice(&client, "instructions", "question", &context)
-            .await
-            .unwrap();
-        assert!(voice.value.history.is_empty());
+        let expression_style =
+            recognize_expression_style(&client, "instructions", "question", &context)
+                .await
+                .unwrap();
+        assert!(expression_style.value.history.is_empty());
         let schemas = schemas.lock().unwrap();
         let continuity = &schemas[0]["properties"];
         assert!(continuity.get("elapsed_minutes").is_some());
-        assert!(continuity.get("balance").is_none());
+        assert!(continuity.get("expression_frequency").is_none());
         let character = &schemas[1]["properties"];
-        assert!(character.get("voice_style").is_none());
+        assert!(character.get("expression_style").is_none());
         assert!(character.get("elapsed_minutes").is_none());
         let recognition = schemas[2]["properties"].as_object().unwrap();
         assert_eq!(recognition.len(), 1);
-        assert!(recognition.contains_key("balance"));
-        let voice = schemas[3]["properties"].as_object().unwrap();
-        assert_eq!(voice.len(), 1);
-        assert!(voice.contains_key("voice_style"));
+        assert!(recognition.contains_key("expression_frequency"));
+        let expression_style = schemas[3]["properties"].as_object().unwrap();
+        assert_eq!(expression_style.len(), 1);
+        assert!(expression_style.contains_key("expression_style"));
     }
 }

@@ -34,7 +34,8 @@ impl Config {
             || self.rejection_step > 1.0
         {
             return Err(Error::InvalidConfiguration(
-                "voice_monitor requires speech_window 1..100 and rejection_step (0,1]".into(),
+                "expression_style_monitor requires speech_window 1..100 and rejection_step (0,1]"
+                    .into(),
             ));
         }
         Ok(())
@@ -85,7 +86,7 @@ impl TryFrom<DetectionWire> for Detection {
         match (wire.technical, wire.evidence) {
             (true, evidence) if !evidence.trim().is_empty() => Ok(Self::Present { evidence }),
             (false, evidence) if evidence.is_empty() => Ok(Self::Absent),
-            _ => Err("voice detection requires evidence exactly when technical is true"),
+            _ => Err("expression_style detection requires evidence exactly when technical is true"),
         }
     }
 }
@@ -194,8 +195,9 @@ impl Window {
         config: &Config,
         boundary: &str,
     ) -> Result<Decision> {
-        let invalid =
-            |detail: String| Error::InvalidModelOutput(format!("voice monitor: {detail}"));
+        let invalid = |detail: String| {
+            Error::InvalidModelOutput(format!("expression_style monitor: {detail}"))
+        };
         let expected: std::collections::BTreeSet<_> =
             self.history.iter().map(|s| (s.turn, s.utterance)).collect();
         let mut identifiers = std::collections::BTreeSet::new();
@@ -238,6 +240,7 @@ impl Window {
             reason = "an in-memory history count cannot practically exceed f64's exact integer range"
         )]
         let probability = (previous_occurrences as f64 * config.rejection_step).min(1.0);
+        // Preserve the established draw identity across the component rename.
         let seed: [u8; 32] = Sha256::digest(format!("voice-v1:{boundary}:香草:technical")).into();
         let roll = StdRng::from_seed(seed).random::<f64>();
         let disallowed = roll < probability;

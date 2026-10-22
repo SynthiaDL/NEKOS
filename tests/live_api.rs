@@ -75,8 +75,8 @@ async fn live_corrector_writer_turn() {
             .collect(),
         verification: live_corrector(&prompts),
         revision_continuity: live_corrector(&prompts),
-        voice: None,
-        balance: None,
+        expression_style: None,
+        expression_frequency: None,
         planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
     };
     let runtime = Orchestrator::new(

@@ -3,15 +3,16 @@ pub mod review;
 use super::{AuditId, client::AuditTask};
 use crate::{
     components::{
-        balance::config::BalanceConfig, context::HistorySelection, voice::config::VoiceConfig,
+        context::HistorySelection, expression_frequency::config::ExpressionFrequencyConfig,
+        expression_style::config::ExpressionStyleConfig,
     },
     config::{Error, Result},
 };
 use serde::Deserialize;
 #[derive(Debug, Clone)]
 pub struct ReviewConfig {
-    pub voice: VoiceConfig,
-    pub balance: BalanceConfig,
+    pub expression_style: ExpressionStyleConfig,
+    pub expression_frequency: ExpressionFrequencyConfig,
     pub audits: Vec<AuditConfig>,
     pub verification: VerificationConfig,
     pub revision_continuity: AuditConfig,
@@ -70,8 +71,8 @@ impl ReviewConfig {
                 "revision continuity must declare continuity task".into(),
             ));
         }
-        self.voice.validate()?;
-        self.balance.validate()?;
+        self.expression_style.validate()?;
+        self.expression_frequency.validate()?;
         if self.verification.instructions.trim().is_empty()
             || self.verification.question.trim().is_empty()
             || !self.verification.history.is_valid()

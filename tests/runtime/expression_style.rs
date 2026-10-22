@@ -18,13 +18,13 @@ struct CapturedAudit {
 }
 
 #[derive(Clone)]
-struct VoiceCorrector {
+struct ExpressionStyleCorrector {
     model: &'static str,
     inner: FakeCorrector,
     stable_scopes: Arc<Mutex<Vec<CapturedAudit>>>,
 }
 
-impl StructuredClient for VoiceCorrector {
+impl StructuredClient for ExpressionStyleCorrector {
     fn model_name(&self) -> &str {
         self.model
     }
@@ -38,7 +38,10 @@ impl StructuredClient for VoiceCorrector {
         Box<dyn std::future::Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + '_>,
     > {
         Box::pin(async move {
-            if request.schema["properties"].get("voice_style").is_some() {
+            if request.schema["properties"]
+                .get("expression_style")
+                .is_some()
+            {
                 return Ok(recognize(&request));
             }
             if request.name == "audit:stable_character" {
@@ -60,7 +63,7 @@ impl StructuredClient for VoiceCorrector {
     clippy::too_many_lines,
     reason = "keep setup, execution, and assertions for this complete revision scenario together"
 )]
-async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable() {
+async fn expression_style_monitor_revises_repetition_and_keeps_audit_configuration_stable() {
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -69,11 +72,11 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
     let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     assert!(production.writer.expression_styles.is_none());
     config.review = production.review;
-    config.review.balance.policy = None;
+    config.review.expression_frequency.policy = None;
     // Force the second draw to reject without relying on a random session ID.
     config
         .review
-        .voice
+        .expression_style
         .monitoring
         .as_mut()
         .unwrap()
@@ -96,13 +99,13 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
             review: "通过。".into(),
         }));
     let stable_scopes = Arc::new(Mutex::new(Vec::new()));
-    let audit_client = VoiceCorrector {
+    let audit_client = ExpressionStyleCorrector {
         model: "character-audit-model",
         inner: corrector,
         stable_scopes: stable_scopes.clone(),
     };
-    let voice_client = Arc::new(VoiceCorrector {
-        model: "voice-recognition-model",
+    let expression_style_client = Arc::new(ExpressionStyleCorrector {
+        model: "expression_style-recognition-model",
         inner: FakeCorrector::passing(0),
         stable_scopes: Arc::default(),
     });
@@ -117,8 +120,8 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
             .collect(),
         verification: audit_client.clone(),
         revision_continuity: audit_client,
-        balance: None,
-        voice: Some(voice_client),
+        expression_frequency: None,
+        expression_style: Some(expression_style_client),
         planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
     };
     let runtime = nekos::orchestrator::Orchestrator::new(
@@ -133,7 +136,7 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
     .unwrap();
     for i in 0..3 {
         runtime
-            .run_turn(&session.id, "摸摸头", &format!("voice-{i}"))
+            .run_turn(&session.id, "摸摸头", &format!("expression_style-{i}"))
             .await
             .unwrap();
     }
@@ -154,10 +157,10 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
         assert_eq!(
             stages
                 .iter()
-                .find(|s| s.stage == "voice_recognition")
+                .find(|s| s.stage == "expression_style_recognition")
                 .unwrap()
                 .model,
-            "voice-recognition-model"
+            "expression_style-recognition-model"
         );
         assert!(
             stages
@@ -167,7 +170,7 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
         );
         let stage = stages
             .iter()
-            .find(|s| s.stage == "voice_style_decision")
+            .find(|s| s.stage == "expression_style_decision")
             .unwrap();
         decisions.push(serde_json::from_str::<serde_json::Value>(&stage.output).unwrap());
     }
@@ -191,7 +194,7 @@ async fn voice_monitor_revises_repetition_and_keeps_audit_configuration_stable()
 }
 
 #[tokio::test]
-async fn missing_voice_client_is_rejected_before_generating_a_candidate() {
+async fn missing_expression_style_client_is_rejected_before_generating_a_candidate() {
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -200,7 +203,7 @@ async fn missing_voice_client_is_rejected_before_generating_a_candidate() {
     config.review = crate::common::load_config(std::path::Path::new("runtime.toml"))
         .unwrap()
         .review;
-    config.review.balance.policy = None;
+    config.review.expression_frequency.policy = None;
     let error = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Ok(draft(1, "香草：机能停止。"))]),
@@ -208,17 +211,21 @@ async fn missing_voice_client_is_rejected_before_generating_a_candidate() {
         config,
     )
     .err()
-    .expect("enabled Voice requires an independent client");
-    assert!(error.to_string().contains("Voice requires its own client"));
+    .expect("enabled ExpressionStyle requires an independent client");
+    assert!(
+        error
+            .to_string()
+            .contains("ExpressionStyle requires its own client")
+    );
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 
 fn recognize(request: &StructuredRequest) -> ModelOutput<serde_json::Value> {
-    use nekos::components::voice::policy::{Assessment, Detection, HistoricalDetection};
+    use nekos::components::expression_style::policy::{Assessment, Detection, HistoricalDetection};
     let input = request.input.text();
     let (_, data) = input
-        .rsplit_once(nekos::components::voice::policy::INPUT_MARKER)
-        .expect("voice request");
+        .rsplit_once(nekos::components::expression_style::policy::INPUT_MARKER)
+        .expect("expression_style request");
     let value: serde_json::Value = serde_json::from_str(data).unwrap();
     let detect = |text: &str| {
         if text.contains("机能") {
@@ -242,5 +249,5 @@ fn recognize(request: &StructuredRequest) -> ModelOutput<serde_json::Value> {
             .collect(),
         candidate: detect(value["candidate"].as_str().unwrap()),
     };
-    super::support::output(serde_json::json!({"voice_style": assessment}))
+    super::support::output(serde_json::json!({"expression_style": assessment}))
 }

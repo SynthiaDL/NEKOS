@@ -28,8 +28,8 @@ pub struct RuntimeConfigFile {
     audits: BTreeMap<AuditId, ClientFile>,
     verification: ClientFile,
     revision_continuity: ClientFile,
-    balance: ClientFile,
-    voice: ClientFile,
+    expression_frequency: ClientFile,
+    expression_style: ClientFile,
     // Keep validation and client assembly iteration deterministic by task order.
     planning: BTreeMap<PlanningTask, ClientFile>,
 }
@@ -142,8 +142,8 @@ impl RuntimeConfigFile {
                 .collect::<Result<_>>()?,
             resolve_client("verification", self.verification)?,
             resolve_client("revision_continuity", self.revision_continuity)?,
-            resolve_client("balance", self.balance)?,
-            resolve_client("voice", self.voice)?,
+            resolve_client("expression_frequency", self.expression_frequency)?,
+            resolve_client("expression_style", self.expression_style)?,
             self.planning
                 .into_iter()
                 .map(|(task, client)| {

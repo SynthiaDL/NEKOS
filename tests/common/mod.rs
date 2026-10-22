@@ -36,8 +36,8 @@ pub fn fixture_runtime<
             .collect(),
         verification: corrector.clone(),
         revision_continuity: corrector,
-        voice: None,
-        balance: None,
+        expression_style: None,
+        expression_frequency: None,
         planning: unused_planning_clients(),
     };
     nekos::orchestrator::Orchestrator::new(
@@ -141,7 +141,7 @@ impl<W: nekos::inference::types::StructuredClient, C: nekos::inference::types::S
 }
 
 #[allow(dead_code)]
-pub fn fixture_balance_runtime<
+pub fn fixture_expression_frequency_runtime<
     W: nekos::inference::types::StructuredClient + Clone,
     C: nekos::inference::types::StructuredClient + Clone + 'static,
 >(
@@ -161,8 +161,8 @@ pub fn fixture_balance_runtime<
             .collect(),
         verification: corrector.clone(),
         revision_continuity: corrector.clone(),
-        voice: None,
-        balance: Some(std::sync::Arc::new(corrector)),
+        expression_style: None,
+        expression_frequency: Some(std::sync::Arc::new(corrector)),
         planning: unused_planning_clients(),
     };
     nekos::orchestrator::Orchestrator::new(
@@ -221,8 +221,8 @@ pub struct StartupFixture {
         std::collections::BTreeMap<nekos::components::review::AuditId, nekos::config::ClientConfig>,
     pub verification: nekos::config::ClientConfig,
     pub revision_continuity: nekos::config::ClientConfig,
-    pub balance: nekos::config::ClientConfig,
-    pub voice: nekos::config::ClientConfig,
+    pub expression_frequency: nekos::config::ClientConfig,
+    pub expression_style: nekos::config::ClientConfig,
     pub planning: std::collections::BTreeMap<PlanningTask, nekos::config::ClientConfig>,
 }
 #[allow(dead_code)]
@@ -253,8 +253,8 @@ impl StartupFixture {
             self.audits,
             self.verification,
             self.revision_continuity,
-            self.balance,
-            self.voice,
+            self.expression_frequency,
+            self.expression_style,
             self.planning,
         ))
     }
@@ -281,8 +281,8 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
             audits: config.audits().clone(),
             verification: config.verification().clone(),
             revision_continuity: config.revision_continuity().clone(),
-            balance: config.balance().clone(),
-            voice: config.voice().clone(),
+            expression_frequency: config.expression_frequency().clone(),
+            expression_style: config.expression_style().clone(),
             planning: config.planning().clone(),
         }
     }

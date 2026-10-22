@@ -31,7 +31,7 @@ fn infrastructure_has_no_gameplay_or_role_adapter_dependencies() {
             "components::",
             "world::",
             "drama::",
-            "balance::",
+            "expression_frequency::",
             "background::",
             "orchestrator::",
         ] {

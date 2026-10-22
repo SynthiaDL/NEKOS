@@ -3,9 +3,9 @@ pub mod persistence;
 pub mod policy;
 
 use crate::Result;
-use crate::components::balance::policy::Config;
-use crate::components::balance::policy::Request;
 use crate::components::context::StoryContext;
+use crate::components::expression_frequency::policy::Config;
+use crate::components::expression_frequency::policy::Request;
 use crate::inference::ContextKind;
 use crate::inference::LogicalContext;
 use crate::inference::types::CallInput;
@@ -23,7 +23,7 @@ pub mod client;
 pub mod config;
 
 /// Diagnostic identity; task semantics are passed separately.
-const LANE: &str = "audit:balance";
+const LANE: &str = "audit:expression_frequency";
 
 /// Committed turns of the horizon, oldest first, with whatever labels are already cached.
 pub(crate) struct History {
@@ -53,7 +53,7 @@ impl History {
 }
 
 /// Recognition context shared by backfill and candidate calls.
-pub(crate) struct BalanceRecognitionContext<'a> {
+pub(crate) struct ExpressionFrequencyRecognitionContext<'a> {
     pub(crate) context: &'a StoryContext,
     pub(crate) instructions: &'a str,
     pub(crate) request_id: &'a str,
@@ -63,7 +63,7 @@ pub(crate) struct BalanceRecognitionContext<'a> {
     pub(crate) window_turns: usize,
 }
 
-pub(crate) struct BalanceRecognition<'a> {
+pub(crate) struct ExpressionFrequencyRecognition<'a> {
     pub(crate) storage: &'a Storage,
     pub(crate) client: &'a dyn StructuredClient,
 }
@@ -85,14 +85,15 @@ impl CandidateLabels {
             .and_then(|(narrative, labels)| (narrative == draft.narrative).then_some(labels))
     }
 }
-pub(crate) struct BalanceRecognitionResult {
-    pub(crate) diagnostics:
-        crate::inference::types::ModelOutput<crate::components::balance::policy::Recognition>,
+pub(crate) struct ExpressionFrequencyRecognitionResult {
+    pub(crate) diagnostics: crate::inference::types::ModelOutput<
+        crate::components::expression_frequency::policy::Recognition,
+    >,
     pub(crate) turns: BTreeMap<String, Vec<Label>>,
     pub(crate) candidate: Vec<Label>,
 }
-impl BalanceRecognition<'_> {
-    pub(crate) async fn balance_history(
+impl ExpressionFrequencyRecognition<'_> {
+    pub(crate) async fn expression_frequency_history(
         &self,
         context: &StoryContext,
         config: &Config,
@@ -103,9 +104,12 @@ impl BalanceRecognition<'_> {
             .saturating_sub(config.horizon_turns());
         let horizon = &context.transcript[start..];
         let turn_ids: Vec<String> = horizon.iter().map(|t| t.turn.id.clone()).collect();
-        let cached =
-            persistence::balance_labels(self.storage, config.recognition_fingerprint(), &turn_ids)
-                .await?;
+        let cached = persistence::expression_frequency_labels(
+            self.storage,
+            config.recognition_fingerprint(),
+            &turn_ids,
+        )
+        .await?;
         let mut missing = Request::default();
         let mut missing_turns = Vec::new();
         for turn in horizon.iter().filter(|t| !cached.contains_key(&t.turn.id)) {
@@ -128,12 +132,12 @@ impl BalanceRecognition<'_> {
     /// Recognize `request`; `shared` carries the candidate for candidate recognition.
     pub(crate) async fn recognize(
         &self,
-        r: &BalanceRecognitionContext<'_>,
+        r: &ExpressionFrequencyRecognitionContext<'_>,
         config: &Config,
         shared: &str,
         request: &Request,
-    ) -> Result<BalanceRecognitionResult> {
-        let output = client::recognize_balance(
+    ) -> Result<ExpressionFrequencyRecognitionResult> {
+        let output = client::recognize_expression_frequency(
             self.client,
             &crate::components::prompt::render_player_character(
                 r.instructions,
@@ -144,7 +148,7 @@ impl BalanceRecognition<'_> {
         )
         .await?;
         let (turns, candidate) = request.labels(&output.value, config.catalog())?;
-        Ok(BalanceRecognitionResult {
+        Ok(ExpressionFrequencyRecognitionResult {
             diagnostics: output,
             turns,
             candidate,
@@ -152,7 +156,7 @@ impl BalanceRecognition<'_> {
     }
 }
 
-impl<'a> BalanceRecognitionContext<'a> {
+impl<'a> ExpressionFrequencyRecognitionContext<'a> {
     fn logical_context(&self, shared: &str, request: &Request) -> Result<LogicalContext> {
         Ok(LogicalContext {
             input_binding: crate::inference::InputBinding::Whole,
@@ -174,7 +178,10 @@ impl<'a> BalanceRecognitionContext<'a> {
             ]),
         })
     }
-    pub(crate) fn new(scope: &TurnContext<'a>, config: &'a config::BalanceConfig) -> Self {
+    pub(crate) fn new(
+        scope: &TurnContext<'a>,
+        config: &'a config::ExpressionFrequencyConfig,
+    ) -> Self {
         Self {
             context: scope.context,
             instructions: &config.instructions,
@@ -186,18 +193,18 @@ impl<'a> BalanceRecognitionContext<'a> {
         }
     }
 }
-/// Speech and recognition request owned by the balance capability.
+/// Speech and recognition request owned by the expression_frequency capability.
 pub(crate) struct Candidate {
     pub(crate) recognition: Request,
 }
 pub(crate) struct Decision {
-    pub(crate) suppressions: Vec<crate::components::balance::policy::Suppression>,
+    pub(crate) suppressions: Vec<crate::components::expression_frequency::policy::Suppression>,
     pub(crate) requires_revision: bool,
     pub(crate) repair: Option<String>,
 }
 impl Candidate {
     pub(crate) fn prepare(
-        config: &config::BalanceConfig,
+        config: &config::ExpressionFrequencyConfig,
         scope: &TurnContext<'_>,
         draft: &crate::components::writing::TurnDraft,
     ) -> Self {
@@ -268,15 +275,15 @@ mod tests {
         })).unwrap()
     }
     #[test]
-    fn recognition_history_and_authority_use_the_balance_window() {
+    fn recognition_history_and_authority_use_the_expression_frequency_window() {
         let context = context();
         let scope = TurnContext::new(&context, "current", "request", "attempt");
-        let mut config = config::BalanceConfig {
-            instructions: "balance".into(),
+        let mut config = config::ExpressionFrequencyConfig {
+            instructions: "expression_frequency".into(),
             history_window: 1,
             policy: None,
         };
-        let recent = BalanceRecognitionContext::new(&scope, &config)
+        let recent = ExpressionFrequencyRecognitionContext::new(&scope, &config)
             .logical_context("candidate", &Request::default())
             .unwrap();
         assert_eq!(recent.authority.unwrap().committed_turn_ids, vec!["turn2"]);
@@ -284,7 +291,7 @@ mod tests {
         assert!(rendered.contains("latest speech"));
         assert!(!rendered.contains("old speech"));
         config.history_window = 2;
-        let full = BalanceRecognitionContext::new(&scope, &config)
+        let full = ExpressionFrequencyRecognitionContext::new(&scope, &config)
             .logical_context("candidate", &Request::default())
             .unwrap();
         assert_eq!(
@@ -300,8 +307,8 @@ mod tests {
         let mut context = context();
         context.current_time = "noon".into();
         let turn = TurnContext::new(&context, "current input", "request", "attempt");
-        let config = config::BalanceConfig {
-            instructions: "balance".into(),
+        let config = config::ExpressionFrequencyConfig {
+            instructions: "expression_frequency".into(),
             history_window: 1,
             policy: None,
         };

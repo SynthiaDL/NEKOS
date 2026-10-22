@@ -1,10 +1,10 @@
-//! Balance prompt and catalog file boundaries.
+//! ExpressionFrequency prompt and catalog file boundaries.
 use crate::config::{Error, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BalanceSettings {
+pub struct ExpressionFrequencySettings {
     pub enabled: bool,
     /// Per-speaker window of recent labeled speech blocks.
     pub window: usize,
@@ -18,10 +18,10 @@ pub struct BalanceSettings {
     pub catalog_file: PathBuf,
 }
 
-pub fn load_balance(
+pub fn load_expression_frequency(
     base: &Path,
-    raw: &BalanceSettings,
-) -> Result<Option<crate::components::balance::policy::Config>> {
+    raw: &ExpressionFrequencySettings,
+) -> Result<Option<crate::components::expression_frequency::policy::Config>> {
     if !raw.enabled {
         return Ok(None);
     }
@@ -30,8 +30,8 @@ pub fn load_balance(
     let catalog = serde_json::from_str(&text)
         .map_err(|error| Error::InvalidConfiguration(format!("{}: {error}", path.display())))?;
     Ok(Some(
-        crate::components::balance::policy::Config::from_catalog(
-            &crate::components::balance::policy::Settings {
+        crate::components::expression_frequency::policy::Config::from_catalog(
+            &crate::components::expression_frequency::policy::Settings {
                 speaker_speech_window: raw.window,
                 minimum_speech_samples: raw.min_window,
                 total_speech_window: raw.total_window,
@@ -45,16 +45,16 @@ pub fn load_balance(
 }
 
 #[derive(Debug, Clone)]
-pub struct BalanceConfig {
+pub struct ExpressionFrequencyConfig {
     pub instructions: String,
     pub history_window: usize,
-    pub policy: Option<crate::components::balance::policy::Config>,
+    pub policy: Option<crate::components::expression_frequency::policy::Config>,
 }
-impl BalanceConfig {
+impl ExpressionFrequencyConfig {
     pub fn validate(&self) -> Result<()> {
         if self.instructions.trim().is_empty() || self.history_window == 0 {
             return Err(Error::InvalidConfiguration(
-                "balance requires instructions and positive history window".into(),
+                "expression_frequency requires instructions and positive history window".into(),
             ));
         }
         Ok(())
@@ -62,16 +62,20 @@ impl BalanceConfig {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RawBalanceRecognition {
+pub(crate) struct RawExpressionFrequencyRecognition {
     instructions_files: Vec<PathBuf>,
     history_window: usize,
 }
-impl RawBalanceRecognition {
-    pub(crate) fn resolve(self, base: &Path, settings: &BalanceSettings) -> Result<BalanceConfig> {
-        Ok(BalanceConfig {
+impl RawExpressionFrequencyRecognition {
+    pub(crate) fn resolve(
+        self,
+        base: &Path,
+        settings: &ExpressionFrequencySettings,
+    ) -> Result<ExpressionFrequencyConfig> {
+        Ok(ExpressionFrequencyConfig {
             instructions: crate::components::prompt::instructions(base, &self.instructions_files)?,
             history_window: self.history_window,
-            policy: load_balance(base, settings)?,
+            policy: load_expression_frequency(base, settings)?,
         })
     }
 }

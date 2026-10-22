@@ -13,7 +13,7 @@
 | [运行时架构](runtime-architecture.md) | 五块职责、独立业务组件、控制流归属与类型边界 | 模块依赖、workflow、组件或调用契约 |
 | [持久化](persistence.md) | 提交边界、分支读取、版本与迁移 | 文档存取、事务、分支、数据库迁移 |
 | [Drama 规划](drama-designer.md) | 识别、选角、方向、事件与创作 | 规划阶段、领域约束、抽样与 creative 生命周期 |
-| [人物表现平衡](voice-stance-balance.md) | 独立 Voice、Balance 组件、识别缓存及压制 | 识别类别、窗口、修订接线 |
+| [人物表现平衡](expression-controls.md) | 独立 ExpressionStyle、ExpressionFrequency 组件、识别缓存及压制 | 识别类别、窗口、修订接线 |
 | [台词密度](line-density.md) | 回合提醒的作用与边界 | Writer 提醒及其注入方式 |
 | [后端](backends.md) | CLI/HTTP 协议、会话复用、失败与计量 | 传输、认证、会话策略、超时 |
 | [命令行](cli.md) | 配置装配、继续、分支、导出 | CLI 参数、命令与交互语义 |

@@ -1,10 +1,12 @@
-//! Audit, verification, Voice and Balance prompt sources and review policies.
+//! Audit, verification, ExpressionStyle and ExpressionFrequency prompt sources and review policies.
 use super::{AuditConfig, CheckedReviewConfig, ReviewConfig, VerificationConfig};
 use crate::components::{
-    balance::config::RawBalanceRecognition,
     context::HistorySelection,
+    expression_frequency::config::RawExpressionFrequencyRecognition,
+    expression_style::config::{
+        ExpressionStyleConfig, RawExpressionStyle, RawExpressionStyleMonitor,
+    },
     review::{AuditId, client::AuditTask},
-    voice::config::{RawVoice, RawVoiceMonitor, VoiceConfig},
 };
 use crate::{
     components::prompt::instructions,
@@ -35,10 +37,11 @@ struct RawVerification {
 #[serde(deny_unknown_fields)]
 pub struct ReviewConfigFile {
     version: u32,
-    voice_recognition: RawVoice,
-    voice_monitor: RawVoiceMonitor,
-    balance: crate::components::balance::config::BalanceSettings,
-    balance_recognition: RawBalanceRecognition,
+    expression_style_recognition: RawExpressionStyle,
+    expression_style_monitor: RawExpressionStyleMonitor,
+    expression_frequency:
+        crate::components::expression_frequency::config::ExpressionFrequencySettings,
+    expression_frequency_recognition: RawExpressionFrequencyRecognition,
     audits: Vec<RawAudit>,
     verification: RawVerification,
     revision_continuity: RawAudit,
@@ -88,11 +91,13 @@ impl ReviewConfigFile {
     pub fn resolve(self, base: &Path) -> Result<CheckedReviewConfig> {
         let c = self;
         let config = ReviewConfig {
-            voice: VoiceConfig {
-                recognition: c.voice_recognition.resolve(base)?,
-                monitoring: c.voice_monitor.resolve(),
+            expression_style: ExpressionStyleConfig {
+                recognition: c.expression_style_recognition.resolve(base)?,
+                monitoring: c.expression_style_monitor.resolve(),
             },
-            balance: c.balance_recognition.resolve(base, &c.balance)?,
+            expression_frequency: c
+                .expression_frequency_recognition
+                .resolve(base, &c.expression_frequency)?,
             audits: c
                 .audits
                 .into_iter()

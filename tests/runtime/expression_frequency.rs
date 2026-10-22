@@ -1,9 +1,9 @@
 use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
 use crate::common::StartupFixture;
-use crate::common::{fixture_balance_runtime, fixture_runtime};
-use nekos::components::balance::persistence::balance_labels;
+use crate::common::{fixture_expression_frequency_runtime, fixture_runtime};
 use nekos::components::context::persistence::transcript;
 use nekos::components::error::Error as ComponentError;
+use nekos::components::expression_frequency::persistence::expression_frequency_labels;
 use nekos::components::sessions::create_session;
 use nekos::{
     inference::Result,
@@ -14,14 +14,14 @@ use std::sync::{Arc, Mutex};
 /// Specialists pass independently; speech recognition labels "最可爱" as Vanilla's
 /// fondness and "快走" as dispatch through its dedicated result contract.
 #[derive(Clone, Default)]
-struct BalanceCorrector {
+struct ExpressionFrequencyCorrector {
     lanes: Arc<Mutex<Vec<String>>>,
     verifications: Arc<Mutex<Vec<String>>>,
 }
 
-impl StructuredClient for BalanceCorrector {
+impl StructuredClient for ExpressionFrequencyCorrector {
     fn model_name(&self) -> &'static str {
-        "balance-test-corrector"
+        "expression_frequency-test-corrector"
     }
     fn backend_name(&self) -> &'static str {
         "openai"
@@ -33,7 +33,10 @@ impl StructuredClient for BalanceCorrector {
         Box<dyn std::future::Future<Output = Result<ModelOutput<serde_json::Value>>> + Send + '_>,
     > {
         Box::pin(async move {
-            if request.schema["properties"].get("balance").is_some() {
+            if request.schema["properties"]
+                .get("expression_frequency")
+                .is_some()
+            {
                 return Ok(self.recognize(&request));
             }
             if request.schema["properties"].get("passed").is_some() {
@@ -69,36 +72,38 @@ impl StructuredClient for BalanceCorrector {
 }
 
 #[tokio::test]
-async fn balance_revises_frequent_categories_without_positive_relation_signs() {
+async fn expression_frequency_revises_frequent_categories_without_positive_relation_signs() {
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
-    let balance = nekos::components::balance::config::load_balance(
-        std::path::Path::new("."),
-        &nekos::components::balance::config::BalanceSettings {
-            catalog_file: "prompts/balance.json".into(),
-            min_window: 1,
-            rejection_step: 1.0,
-            enabled: true,
-            window: 8,
-            total_window: 32,
-            horizon_turns: 12,
-        },
-    )
-    .unwrap()
-    .unwrap();
+    let expression_frequency =
+        nekos::components::expression_frequency::config::load_expression_frequency(
+            std::path::Path::new("."),
+            &nekos::components::expression_frequency::config::ExpressionFrequencySettings {
+                catalog_file: "prompts/expression_frequency.json".into(),
+                min_window: 1,
+                rejection_step: 1.0,
+                enabled: true,
+                window: 8,
+                total_window: 32,
+                horizon_turns: 12,
+            },
+        )
+        .unwrap()
+        .unwrap();
     // Relation recognition is independent of category suppression, which still revises
     // the third turn after an earlier dispatch.
-    let (settings, mut catalog) = balance.into_parts();
+    let (settings, mut catalog) = expression_frequency.into_parts();
     for category in &mut catalog.categories {
         category.limit = 0;
     }
-    let balance =
-        nekos::components::balance::policy::Config::from_catalog(&settings, catalog).unwrap();
-    let version = balance.recognition_fingerprint().to_owned();
-    config.review.balance.policy = Some(balance);
+    let expression_frequency =
+        nekos::components::expression_frequency::policy::Config::from_catalog(&settings, catalog)
+            .unwrap();
+    let version = expression_frequency.recognition_fingerprint().to_owned();
+    config.review.expression_frequency.policy = Some(expression_frequency);
     let writer = FakeWriter::new(vec![
         Ok(draft(
             1,
@@ -112,18 +117,21 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
         )),
     ]);
     let captured_inputs = writer.writes.clone();
-    let corrector = BalanceCorrector::default();
+    let corrector = ExpressionFrequencyCorrector::default();
     let runtime =
-        fixture_balance_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
+        fixture_expression_frequency_runtime(storage.clone(), writer, corrector.clone(), config)
+            .unwrap();
     for i in 0..3 {
         runtime
-            .run_turn(&session.id, "继续", &format!("balance-{i}"))
+            .run_turn(&session.id, "继续", &format!("expression_frequency-{i}"))
             .await
             .unwrap();
     }
     let history = storage.history(&session.id).await.unwrap();
     let ids: Vec<String> = history.iter().map(|t| t.id.clone()).collect();
-    let cached = balance_labels(&storage, &version, &ids).await.unwrap();
+    let cached = expression_frequency_labels(&storage, &version, &ids)
+        .await
+        .unwrap();
     // Unrevised turns cache the recognized candidate; the revised third turn waits for backfill.
     assert_eq!(cached.len(), 2);
     assert_eq!(cached[&ids[0]][2].categories, vec!["dispatch"]);
@@ -131,7 +139,7 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     assert_eq!(
         lanes
             .iter()
-            .filter(|l| l.starts_with("audit:balance_gate"))
+            .filter(|l| l.starts_with("audit:expression_frequency_gate"))
             .count(),
         0
     );
@@ -144,7 +152,7 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
     );
     // The revision still carries the targeted repair and the offending line as evidence.
     assert!(
-        captured_inputs[3].contains("balance_frequency")
+        captured_inputs[3].contains("expression_frequency_frequency")
             && captured_inputs[3].contains("红豆：大家快走。")
     );
     let verifications = corrector.verifications.lock().unwrap().clone();
@@ -161,33 +169,35 @@ async fn balance_revises_frequent_categories_without_positive_relation_signs() {
 }
 
 #[tokio::test]
-async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
+async fn expression_frequency_repairs_exposing_chocola_without_a_positive_sign() {
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
-    config.review.balance.policy = nekos::components::balance::config::load_balance(
-        std::path::Path::new("."),
-        &nekos::components::balance::config::BalanceSettings {
-            catalog_file: "prompts/balance.json".into(),
-            enabled: true,
-            window: 8,
-            min_window: 4,
-            total_window: 32,
-            rejection_step: 0.25,
-            horizon_turns: 12,
-        },
-    )
-    .unwrap();
+    config.review.expression_frequency.policy =
+        nekos::components::expression_frequency::config::load_expression_frequency(
+            std::path::Path::new("."),
+            &nekos::components::expression_frequency::config::ExpressionFrequencySettings {
+                catalog_file: "prompts/expression_frequency.json".into(),
+                enabled: true,
+                window: 8,
+                min_window: 4,
+                total_window: 32,
+                rejection_step: 0.25,
+                horizon_turns: 12,
+            },
+        )
+        .unwrap();
     let writer = FakeWriter::new(vec![
         Ok(draft(1, "香草：巧克力昨天吃了两份蛋糕。\n巧克力：香草！")),
         Ok(draft(1, "香草：主人别逗巧克力了。\n巧克力：就是嘛！")),
     ]);
     let captured_inputs = writer.writes.clone();
-    let corrector = BalanceCorrector::default();
+    let corrector = ExpressionFrequencyCorrector::default();
     let runtime =
-        fixture_balance_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
+        fixture_expression_frequency_runtime(storage.clone(), writer, corrector.clone(), config)
+            .unwrap();
     runtime
         .run_turn(&session.id, "巧克力，你是不是又吃胖了？", "expose-repair")
         .await
@@ -208,7 +218,7 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|l| l.starts_with("audit:balance_gate"))
+                .any(|l| l.starts_with("audit:expression_frequency_gate"))
         );
     }
     let transcript = transcript(&storage, &session.id).await.unwrap();
@@ -217,39 +227,43 @@ async fn balance_repairs_exposing_chocola_without_a_positive_sign() {
 }
 
 #[tokio::test]
-async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
+async fn expression_frequency_never_draws_positive_signs_even_when_relation_is_absent() {
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let mut config = prompts();
-    let balance = nekos::components::balance::config::load_balance(
-        std::path::Path::new("."),
-        &nekos::components::balance::config::BalanceSettings {
-            catalog_file: "prompts/balance.json".into(),
-            min_window: 1,
-            enabled: true,
-            window: 8,
-            total_window: 32,
-            rejection_step: 0.25,
-            horizon_turns: 12,
-        },
-    )
-    .unwrap()
-    .unwrap();
-    let (settings, mut catalog) = balance.into_parts();
+    let expression_frequency =
+        nekos::components::expression_frequency::config::load_expression_frequency(
+            std::path::Path::new("."),
+            &nekos::components::expression_frequency::config::ExpressionFrequencySettings {
+                catalog_file: "prompts/expression_frequency.json".into(),
+                min_window: 1,
+                enabled: true,
+                window: 8,
+                total_window: 32,
+                rejection_step: 0.25,
+                horizon_turns: 12,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let (settings, mut catalog) = expression_frequency.into_parts();
     catalog.relations.truncate(1);
-    config.review.balance.policy =
-        Some(nekos::components::balance::policy::Config::from_catalog(&settings, catalog).unwrap());
+    config.review.expression_frequency.policy = Some(
+        nekos::components::expression_frequency::policy::Config::from_catalog(&settings, catalog)
+            .unwrap(),
+    );
     let writer = FakeWriter::new(vec![
         Ok(draft(1, "香草：我想喝茶。\n巧克力：好呀。")),
         Ok(draft(1, "香草：我要冰淇淋。\n巧克力：我也要。")),
         Ok(draft(1, "[香草坐在巧克力身边。]\n巧克力：香草也在这里哦。")),
     ]);
     let captured_inputs = writer.writes.clone();
-    let corrector = BalanceCorrector::default();
+    let corrector = ExpressionFrequencyCorrector::default();
     let runtime =
-        fixture_balance_runtime(storage.clone(), writer, corrector.clone(), config).unwrap();
+        fixture_expression_frequency_runtime(storage.clone(), writer, corrector.clone(), config)
+            .unwrap();
     for i in 0..3 {
         runtime
             .run_turn(&session.id, "继续", &format!("no-sign-{i}"))
@@ -270,27 +284,27 @@ async fn balance_never_draws_positive_signs_even_when_relation_is_absent() {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|l| l.starts_with("audit:balance_gate"))
+                .any(|l| l.starts_with("audit:expression_frequency_gate"))
         );
     }
     for attempt in storage.attempts(&session.id).await.unwrap() {
         let stages = storage.stages(&attempt.id).await.unwrap();
         assert!(!stages.iter().any(|s| matches!(
             s.stage.as_str(),
-            "balance_relation_draw"
-                | "balance_gate"
-                | "balance_gate_skipped"
+            "expression_frequency_relation_draw"
+                | "expression_frequency_gate"
+                | "expression_frequency_gate_skipped"
                 | "writer_draft_signed"
         )));
     }
 }
 
 #[derive(Clone, Default)]
-struct FailingBalanceAudits(BalanceCorrector);
+struct FailingExpressionFrequencyAudits(ExpressionFrequencyCorrector);
 
-impl StructuredClient for FailingBalanceAudits {
+impl StructuredClient for FailingExpressionFrequencyAudits {
     fn model_name(&self) -> &'static str {
-        "failing-balance-audits"
+        "failing-expression_frequency-audits"
     }
     fn backend_name(&self) -> &'static str {
         "openai"
@@ -315,26 +329,27 @@ impl StructuredClient for FailingBalanceAudits {
     }
 }
 
-fn balance_diagnostic_prompts() -> StartupFixture {
+fn expression_frequency_diagnostic_prompts() -> StartupFixture {
     let mut config = prompts();
-    config.review.balance.policy = nekos::components::balance::config::load_balance(
-        std::path::Path::new("."),
-        &nekos::components::balance::config::BalanceSettings {
-            catalog_file: "prompts/balance.json".into(),
-            enabled: true,
-            window: 8,
-            min_window: 4,
-            total_window: 32,
-            rejection_step: 0.25,
-            horizon_turns: 12,
-        },
-    )
-    .unwrap();
+    config.review.expression_frequency.policy =
+        nekos::components::expression_frequency::config::load_expression_frequency(
+            std::path::Path::new("."),
+            &nekos::components::expression_frequency::config::ExpressionFrequencySettings {
+                catalog_file: "prompts/expression_frequency.json".into(),
+                enabled: true,
+                window: 8,
+                min_window: 4,
+                total_window: 32,
+                rejection_step: 0.25,
+                horizon_turns: 12,
+            },
+        )
+        .unwrap();
     config
 }
 
 #[tokio::test]
-async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
+async fn failed_writer_preserves_successful_expression_frequency_backfill_diagnostics() {
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -349,14 +364,14 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     .run_turn(&session.id, "hello", "seed")
     .await
     .unwrap();
-    let runtime = fixture_balance_runtime(
+    let runtime = fixture_expression_frequency_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
             "draft failed".into(),
         )
         .into())]),
-        BalanceCorrector::default(),
-        balance_diagnostic_prompts(),
+        ExpressionFrequencyCorrector::default(),
+        expression_frequency_diagnostic_prompts(),
     )
     .unwrap();
     assert!(
@@ -373,7 +388,7 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
     let stages = storage.stages(&attempt.id).await.unwrap();
     let backfill = stages
         .iter()
-        .find(|s| s.stage == "balance_recognition_history")
+        .find(|s| s.stage == "expression_frequency_recognition_history")
         .expect("successful sibling must be recorded");
     assert!(backfill.usage.input_tokens > 0);
     assert_eq!(attempt.status.as_str(), "failed");
@@ -381,16 +396,16 @@ async fn failed_writer_preserves_successful_balance_backfill_diagnostics() {
 }
 
 #[tokio::test]
-async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
+async fn failed_audits_preserve_successful_candidate_expression_frequency_diagnostics() {
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let runtime = fixture_balance_runtime(
+    let runtime = fixture_expression_frequency_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FailingBalanceAudits::default(),
-        balance_diagnostic_prompts(),
+        FailingExpressionFrequencyAudits::default(),
+        expression_frequency_diagnostic_prompts(),
     )
     .unwrap();
     assert!(
@@ -403,14 +418,14 @@ async fn failed_audits_preserve_successful_candidate_balance_diagnostics() {
     let stages = storage.stages(&attempt.id).await.unwrap();
     let recognized = stages
         .iter()
-        .find(|s| s.stage == "balance_recognition")
+        .find(|s| s.stage == "expression_frequency_recognition")
         .expect("successful candidate recognition must be recorded");
     assert!(recognized.usage.input_tokens > 0);
     assert_eq!(attempt.status.as_str(), "failed");
     assert!(storage.history(&session.id).await.unwrap().is_empty());
 }
 
-impl BalanceCorrector {
+impl ExpressionFrequencyCorrector {
     fn recognize(&self, request: &StructuredRequest) -> ModelOutput<serde_json::Value> {
         self.lanes.lock().unwrap().push(
             request
@@ -425,16 +440,16 @@ impl BalanceCorrector {
         );
         let input = request.input.text();
         let data = input
-            .rsplit_once(nekos::components::balance::policy::INPUT_MARKER)
+            .rsplit_once(nekos::components::expression_frequency::policy::INPUT_MARKER)
             .unwrap()
             .1;
         let items: Vec<serde_json::Value> = serde_json::from_str(data).unwrap();
-        let recognition = nekos::components::balance::policy::Recognition {
+        let recognition = nekos::components::expression_frequency::policy::Recognition {
             items: items
                 .iter()
                 .map(|i| {
                     let line = i["line"].as_str().unwrap();
-                    nekos::components::balance::policy::RecognizedItem {
+                    nekos::components::expression_frequency::policy::RecognizedItem {
                         id: i["id"].as_str().unwrap().into(),
                         categories: if line.contains("昨天吃了两份蛋糕") {
                             vec!["vanilla_chocola_expose".into()]
@@ -452,6 +467,6 @@ impl BalanceCorrector {
                 })
                 .collect(),
         };
-        output(serde_json::json!({"balance": recognition}))
+        output(serde_json::json!({"expression_frequency": recognition}))
     }
 }

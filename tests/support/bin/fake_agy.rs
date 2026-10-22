@@ -84,8 +84,8 @@ fn main() {
                 v["options"] = json!([{"label":"Next", "input":"continue"}]);
             }
             v
-        } else if properties.get("voice_style").is_some() {
-            json!({"voice_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
+        } else if properties.get("expression_style").is_some() {
+            json!({"expression_style":{"history":[],"candidate":{"technical":false,"evidence":""}}})
         } else if properties.get("passed").is_some() {
             json!({"passed":true,"review":"verified"})
         } else if properties.get("requires_revision").is_some() {

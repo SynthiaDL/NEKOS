@@ -1,4 +1,4 @@
-//! Compare balance catalogs against a frozen `StoryContext` JSON file. The gameplay database is never opened.
+//! Compare expression_frequency catalogs against a frozen `StoryContext` JSON file. The gameplay database is never opened.
 use clap::Parser;
 use nekos::config::Error as ConfigError;
 use std::path::PathBuf;
@@ -14,12 +14,12 @@ struct Args {
     turns: Option<usize>,
 }
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::balance::client::recognize_balance;
-use nekos::components::balance::config::BalanceSettings;
-use nekos::components::balance::policy::Config;
-use nekos::components::balance::policy::Request;
 use nekos::components::context::StoryContext;
 use nekos::components::context::context_cache_prefix;
+use nekos::components::expression_frequency::client::recognize_expression_frequency;
+use nekos::components::expression_frequency::config::ExpressionFrequencySettings;
+use nekos::components::expression_frequency::policy::Config;
+use nekos::components::expression_frequency::policy::Request;
 use nekos::components::prompt::render_player_character;
 use nekos::inference::Authority;
 use nekos::inference::ContextKind;
@@ -40,14 +40,19 @@ async fn main() -> nekos::Result<()> {
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.review();
-    let production = prompts.balance.policy.as_ref().ok_or_else(|| {
-        ConfigError::InvalidConfiguration(
-            "Balance probe requires its own enabled recognition configuration".into(),
-        )
-    })?;
-    let config = nekos::components::balance::config::load_balance(
+    let production = prompts
+        .expression_frequency
+        .policy
+        .as_ref()
+        .ok_or_else(|| {
+            ConfigError::InvalidConfiguration(
+                "ExpressionFrequency probe requires its own enabled recognition configuration"
+                    .into(),
+            )
+        })?;
+    let config = nekos::components::expression_frequency::config::load_expression_frequency(
         std::path::Path::new("."),
-        &BalanceSettings {
+        &ExpressionFrequencySettings {
             catalog_file: catalog.clone(),
             enabled: true,
             window: production.speaker_speech_window(),
@@ -63,9 +68,9 @@ async fn main() -> nekos::Result<()> {
     let Corpus { request, sources } = speech_corpus(&context, &config, limit);
     let store = nekos::storage::Storage::open(out.with_extension("sqlite3")).await?;
     let client = runtime
-        .prepare_selected_client(nekos::config::StartupClient::Balance)?
+        .prepare_selected_client(nekos::config::StartupClient::ExpressionFrequency)?
         .build_structured(Some(&store))?;
-    let instructions = render_player_character(&prompts.balance.instructions, &player);
+    let instructions = render_player_character(&prompts.expression_frequency.instructions, &player);
     let question = config.catalog().recognition_question();
     let prefix = context_cache_prefix(&context);
     let batches: Vec<Request> = request
@@ -75,13 +80,13 @@ async fn main() -> nekos::Result<()> {
         .collect();
     let mut pending = FuturesUnordered::new();
     for (index, batch) in batches.iter().enumerate() {
-        let attempt = format!("balance-probe-{index}");
+        let attempt = format!("expression_frequency-probe-{index}");
         let logical = LogicalContext {
             input_binding: InputBinding::Whole,
             kind: ContextKind::Snapshot,
             authority: Some(Authority {
                 session_id: context.session.id.clone(),
-                lane: "audit:balance".into(),
+                lane: "audit:expression_frequency".into(),
                 context_revision: context.session.context_revision,
                 parent_turn_id: context.session.last_turn_id.clone(),
                 attempt_id: Some(attempt.clone()),
@@ -104,7 +109,8 @@ async fn main() -> nekos::Result<()> {
         };
         let (client, instructions, question) = (&client, &instructions, &question);
         pending.push(async move {
-            let output = recognize_balance(client, instructions, question, &logical).await;
+            let output =
+                recognize_expression_frequency(client, instructions, question, &logical).await;
             (index, output)
         });
     }

@@ -49,10 +49,10 @@ Final request options remain subject to inference and backend call validation.
 | `drama_probe` | `--phase opening\|setups\|payoff --input FILE --output FILE --config FILE` | Export an isolated creative request using production prompts, schemas and candidate validation. `--call` invokes a model and adds output validation. |
 | `opening_latency_probe` | `DIR REPEATS CONCURRENCY [--model MODEL] [--export-only]` | Paired one/five-candidate experiment, alternating order. Export mode writes both requests without a call. |
 | `corrector_backend_probe` | `DIR deepseek\|codex\|claude MODEL EFFORT LABEL PARALLEL_SESSIONS` | Full-context audit lanes run concurrently; attempts within a session run in order. Results live under `DIR/runs/LABEL`. |
-| `corrector_latency_probe` | `DIR` | Three rounds of Claude full/sliding audits, native-session reuse, per-lane metrics; independent Voice recognition is outside this audit-only experiment. |
+| `corrector_latency_probe` | `DIR` | Three rounds of Claude full/sliding audits, native-session reuse, per-lane metrics; independent ExpressionStyle recognition is outside this audit-only experiment. |
 | `stable_character_probe` | `DIR REPEAT FIXTURE…` | A/B prompt comparisons on one selected audit, using the production per-audit history and request builder. |
 | `writer_draft_probe` | `DIR VARIANT REPEAT FIXTURE… [--export-only]` | Writer first drafts or revisions with production world projection, feedback filtering, expression draws and committed native history. |
-| `balance_recognition_probe` | `--context FILE --catalog FILE --output FILE [--turns N]` | Reclassify frozen committed speech with a selected catalog. Input is `ContextDraft` JSON, not a database path. |
+| `expression_frequency_recognition_probe` | `--context FILE --catalog FILE --output FILE [--turns N]` | Reclassify frozen committed speech with a selected catalog. Input is `ContextDraft` JSON, not a database path. |
 | `brief_dump` | JSONL on stdin | Emit `{key,directions:[{actor,facet,new}]}` from `{key,turn,world}`. Incompatible or malformed snapshots fail with a line number. |
 
 The two Corrector performance entrypoints share production request construction.

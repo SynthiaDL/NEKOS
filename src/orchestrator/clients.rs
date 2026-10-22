@@ -10,8 +10,8 @@ pub struct Clients<W, C, P> {
     pub audits: BTreeMap<AuditId, C>,
     pub verification: C,
     pub revision_continuity: C,
-    pub balance: Option<Arc<dyn StructuredClient>>,
-    pub voice: Option<Arc<dyn StructuredClient>>,
+    pub expression_frequency: Option<Arc<dyn StructuredClient>>,
+    pub expression_style: Option<Arc<dyn StructuredClient>>,
     pub planning: BTreeMap<PlanningTask, P>,
 }
 impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Clients<W, C, P> {
@@ -31,12 +31,12 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Clients<W, C
                 runtimes.push(r);
             }
         }
-        if let Some(c) = &self.balance
+        if let Some(c) = &self.expression_frequency
             && let Some(r) = c.runtime()
         {
             runtimes.push(r);
         }
-        if let Some(c) = &self.voice
+        if let Some(c) = &self.expression_style
             && let Some(r) = c.runtime()
         {
             runtimes.push(r);

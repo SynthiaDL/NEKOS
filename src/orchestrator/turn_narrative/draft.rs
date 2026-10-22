@@ -3,8 +3,8 @@ use super::{
     AttemptTrace, ModelMetrics, NarrativeTurn, Result, ReviewFeedback, TurnNarrativePipeline,
     WriterOutput, log_writer_completion,
 };
-use crate::components::balance::History;
-use crate::components::balance::persistence as balance_storage;
+use crate::components::expression_frequency::History;
+use crate::components::expression_frequency::persistence as expression_frequency_storage;
 use crate::components::writing::TurnDraft;
 use crate::components::writing::WritingSession;
 use crate::inference::types::ModelContent;
@@ -13,7 +13,7 @@ pub(super) struct Drafted {
     pub(super) output: WriterOutput<TurnDraft>,
     pub(super) response: ModelContent,
     pub(super) session: WritingSession,
-    pub(super) balance_history: Option<History>,
+    pub(super) expression_frequency_history: Option<History>,
 }
 impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
     pub(super) async fn generate_draft(
@@ -23,8 +23,8 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Drafted> {
         let writing = self.writing();
-        let balance_component = self.balance();
-        let balance_component = balance_component.as_ref();
+        let expression_frequency_component = self.expression_frequency();
+        let expression_frequency_component = expression_frequency_component.as_ref();
         let mut session = writing
             .prepare(&scope.writing(&feedback.writer_world_input))
             .await?;
@@ -40,25 +40,25 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
                 .await?;
         }
         let turn = scope.turn();
-        let balance = self.review.balance.policy.as_ref();
-        let mut balance_history = match balance {
+        let expression_frequency = self.review.expression_frequency.policy.as_ref();
+        let mut expression_frequency_history = match expression_frequency {
             Some(config) => Some(
-                balance_component
-                    .expect("enabled Balance was bound at assembly")
-                    .balance_history(scope.context, config)
+                expression_frequency_component
+                    .expect("enabled ExpressionFrequency was bound at assembly")
+                    .expression_frequency_history(scope.context, config)
                     .await?,
             ),
             None => None,
         };
         let backfill = async {
-            match (balance, &balance_history) {
+            match (expression_frequency, &expression_frequency_history) {
                 (Some(config), Some(history)) if !history.missing.is_empty() => {
-                    let recognizer = crate::components::balance::BalanceRecognitionContext::new(
+                    let recognizer = crate::components::expression_frequency::ExpressionFrequencyRecognitionContext::new(
                         &turn,
-                        &self.review.balance,
+                        &self.review.expression_frequency,
                     );
-                    balance_component
-                        .expect("Balance client checked with history")
+                    expression_frequency_component
+                        .expect("ExpressionFrequency client checked with history")
                         .recognize(&recognizer, config, "", &history.missing)
                         .await
                         .map(Some)
@@ -80,23 +80,25 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         if let Ok(Some(recognized)) = &backfill {
             trace
                 .record_model_stage(
-                    "balance_recognition_history",
-                    self.balance_client
-                        .expect("recognized Balance")
+                    "expression_frequency_recognition_history",
+                    self.expression_frequency_client
+                        .expect("recognized ExpressionFrequency")
                         .backend_name(),
-                    self.balance_client
-                        .expect("recognized Balance")
+                    self.expression_frequency_client
+                        .expect("recognized ExpressionFrequency")
                         .model_name(),
                     &recognized.diagnostics,
                 )
                 .await?;
         }
         let written = writing.accept_draft(&turn, &mut session, output?)?;
-        if let (Some(config), Some(history), Some(recognized)) =
-            (balance, balance_history.as_mut(), backfill?)
-        {
+        if let (Some(config), Some(history), Some(recognized)) = (
+            expression_frequency,
+            expression_frequency_history.as_mut(),
+            backfill?,
+        ) {
             let labels = history.completed_labels(recognized.turns);
-            balance_storage::save_balance_labels(
+            expression_frequency_storage::save_expression_frequency_labels(
                 self.storage,
                 config.recognition_fingerprint(),
                 &labels,
@@ -109,7 +111,7 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
             output: written.output,
             response: written.response,
             session,
-            balance_history,
+            expression_frequency_history,
         })
     }
 }

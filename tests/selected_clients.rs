@@ -48,11 +48,14 @@ max_attempts = 1
             .is_some_and(|planner| planner.enabled(*task))
             .then_some((StartupClient::Planning(*task), client))
     }));
-    if config.review().balance.policy.is_some() {
-        bindings.push((StartupClient::Balance, config.balance()));
+    if config.review().expression_frequency.policy.is_some() {
+        bindings.push((
+            StartupClient::ExpressionFrequency,
+            config.expression_frequency(),
+        ));
     }
-    if config.review().voice.monitoring.is_some() {
-        bindings.push((StartupClient::Voice, config.voice()));
+    if config.review().expression_style.monitoring.is_some() {
+        bindings.push((StartupClient::ExpressionStyle, config.expression_style()));
     }
 
     for (selected, raw) in bindings {
@@ -97,14 +100,17 @@ fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present
     for disable_planner in [false, true] {
         let mut fixture = common::load_config(Path::new("runtime.toml")).unwrap();
         fixture.drama_designer = None;
-        fixture.review.balance.policy = None;
-        fixture.review.voice.monitoring = None;
-        fixture.balance.model_mut().clear();
-        fixture.voice.model_mut().clear();
+        fixture.review.expression_frequency.policy = None;
+        fixture.review.expression_style.monitoring = None;
+        fixture.expression_frequency.model_mut().clear();
+        fixture.expression_style.model_mut().clear();
         if disable_planner {
             fixture.planner = None;
         }
-        let mut disabled = vec![StartupClient::Balance, StartupClient::Voice];
+        let mut disabled = vec![
+            StartupClient::ExpressionFrequency,
+            StartupClient::ExpressionStyle,
+        ];
         for (task, client) in &mut fixture.planning {
             if disable_planner || *task != PlanningTask::Background {
                 client.model_mut().clear();

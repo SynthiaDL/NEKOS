@@ -56,8 +56,8 @@ pub struct StartupConfig<State = StartupChecked> {
     audits: BTreeMap<AuditId, ClientConfig>,
     verification: ClientConfig,
     revision_continuity: ClientConfig,
-    balance: ClientConfig,
-    voice: ClientConfig,
+    expression_frequency: ClientConfig,
+    expression_style: ClientConfig,
     planning: BTreeMap<PlanningTask, ClientConfig>,
     #[access(skip)]
     state: State,
@@ -104,8 +104,8 @@ pub enum StartupClient {
     Audit(AuditId),
     Verification,
     RevisionContinuity,
-    Balance,
-    Voice,
+    ExpressionFrequency,
+    ExpressionStyle,
     Planning(PlanningTask),
 }
 
@@ -121,8 +121,8 @@ pub struct ClientBindings {
     pub audits: BTreeMap<AuditId, PreparedBinding>,
     pub verification: PreparedBinding,
     pub revision_continuity: PreparedBinding,
-    pub balance: Option<PreparedBinding>,
-    pub voice: Option<PreparedBinding>,
+    pub expression_frequency: Option<PreparedBinding>,
+    pub expression_style: Option<PreparedBinding>,
     pub planning: BTreeMap<PlanningTask, PreparedBinding>,
 }
 impl StartupConfig<Unchecked> {
@@ -142,8 +142,8 @@ impl StartupConfig<Unchecked> {
         audits: BTreeMap<AuditId, ClientConfig>,
         verification: ClientConfig,
         revision_continuity: ClientConfig,
-        balance: ClientConfig,
-        voice: ClientConfig,
+        expression_frequency: ClientConfig,
+        expression_style: ClientConfig,
         planning: BTreeMap<PlanningTask, ClientConfig>,
     ) -> Self {
         Self {
@@ -161,8 +161,8 @@ impl StartupConfig<Unchecked> {
             audits,
             verification,
             revision_continuity,
-            balance,
-            voice,
+            expression_frequency,
+            expression_style,
             planning,
             state: Unchecked,
         }
@@ -209,11 +209,11 @@ impl StartupConfig<Unchecked> {
         check("revision".into(), &self.revision)?;
         check("verification".into(), &self.verification)?;
         check("revision_continuity".into(), &self.revision_continuity)?;
-        if self.review.balance.policy.is_some() {
-            check("balance".into(), &self.balance)?;
+        if self.review.expression_frequency.policy.is_some() {
+            check("expression_frequency".into(), &self.expression_frequency)?;
         }
-        if self.review.voice.monitoring.is_some() {
-            check("voice".into(), &self.voice)?;
+        if self.review.expression_style.monitoring.is_some() {
+            check("expression_style".into(), &self.expression_style)?;
         }
         Ok(StartupConfig {
             database: self.database,
@@ -230,8 +230,8 @@ impl StartupConfig<Unchecked> {
             audits: self.audits,
             verification: self.verification,
             revision_continuity: self.revision_continuity,
-            balance: self.balance,
-            voice: self.voice,
+            expression_frequency: self.expression_frequency,
+            expression_style: self.expression_style,
             planning: self.planning,
 
             state: StartupChecked { _private: () },
@@ -248,11 +248,13 @@ impl StartupConfig<StartupChecked> {
             StartupClient::RevisionContinuity => {
                 ("revision_continuity".into(), &self.revision_continuity)
             }
-            StartupClient::Balance if self.review.balance.policy.is_some() => {
-                ("balance".into(), &self.balance)
+            StartupClient::ExpressionFrequency
+                if self.review.expression_frequency.policy.is_some() =>
+            {
+                ("expression_frequency".into(), &self.expression_frequency)
             }
-            StartupClient::Voice if self.review.voice.monitoring.is_some() => {
-                ("voice".into(), &self.voice)
+            StartupClient::ExpressionStyle if self.review.expression_style.monitoring.is_some() => {
+                ("expression_style".into(), &self.expression_style)
             }
             StartupClient::Audit(id) => {
                 let field = format!("audits.{id}");
@@ -317,18 +319,21 @@ impl StartupConfig<StartupChecked> {
             };
             planning.insert(task, config);
         }
-        let (balance, balance_binding) = if self.review.balance.policy.is_some() {
-            let (config, binding) = prepare("balance".into(), self.balance)?;
-            (config, Some(binding))
-        } else {
-            (self.balance, None)
-        };
-        let (voice, voice_binding) = if self.review.voice.monitoring.is_some() {
-            let (config, binding) = prepare("voice".into(), self.voice)?;
-            (config, Some(binding))
-        } else {
-            (self.voice, None)
-        };
+        let (expression_frequency, expression_frequency_binding) =
+            if self.review.expression_frequency.policy.is_some() {
+                let (config, binding) =
+                    prepare("expression_frequency".into(), self.expression_frequency)?;
+                (config, Some(binding))
+            } else {
+                (self.expression_frequency, None)
+            };
+        let (expression_style, expression_style_binding) =
+            if self.review.expression_style.monitoring.is_some() {
+                let (config, binding) = prepare("expression_style".into(), self.expression_style)?;
+                (config, Some(binding))
+            } else {
+                (self.expression_style, None)
+            };
         let clients = ClientBindings {
             draft: draft_binding,
             revision: revision_binding,
@@ -336,8 +341,8 @@ impl StartupConfig<StartupChecked> {
             revision_continuity: revision_continuity_binding,
             audits: audit_bindings,
             planning: planning_bindings,
-            balance: balance_binding,
-            voice: voice_binding,
+            expression_frequency: expression_frequency_binding,
+            expression_style: expression_style_binding,
         };
         Ok(StartupConfig {
             database: self.database,
@@ -354,8 +359,8 @@ impl StartupConfig<StartupChecked> {
             audits,
             verification,
             revision_continuity,
-            balance,
-            voice,
+            expression_frequency,
+            expression_style,
             planning,
 
             state: StartupReady { clients },

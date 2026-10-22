@@ -57,8 +57,9 @@ pub(crate) struct AuditExecutor<'a, C> {
     pub(crate) prompt: &'a AuditConfig,
 }
 pub(crate) struct LocalDecisions {
-    pub(crate) voice: Option<crate::components::voice::policy::Decision>,
-    pub(crate) balance: Option<Vec<crate::components::balance::policy::Suppression>>,
+    pub(crate) expression_style: Option<crate::components::expression_style::policy::Decision>,
+    pub(crate) expression_frequency:
+        Option<Vec<crate::components::expression_frequency::policy::Suppression>>,
     findings: Vec<Finding>,
     notes: Vec<String>,
 }
@@ -124,14 +125,14 @@ impl<C: StructuredClient> AuditExecutor<'_, C> {
 pub(crate) struct ReviewAdjudicator;
 impl ReviewAdjudicator {
     pub(crate) fn decide(
-        voice: Option<crate::components::voice::Decision>,
-        balance: Option<crate::components::balance::Decision>,
+        expression_style: Option<crate::components::expression_style::Decision>,
+        expression_frequency: Option<crate::components::expression_frequency::Decision>,
     ) -> LocalDecisions {
         let mut findings = Vec::new();
         let mut notes = Vec::new();
-        let voice = voice.map(|v| {
+        let expression_style = expression_style.map(|v| {
             findings.push(Finding::adjustment(
-                "voice_style_frequency",
+                "expression_style_frequency",
                 v.decision.requires_revision,
                 v.decision.repair(),
             ));
@@ -140,10 +141,10 @@ impl ReviewAdjudicator {
             }
             v.decision
         });
-        let balance = balance.map(|b| {
+        let expression_frequency = expression_frequency.map(|b| {
             if b.requires_revision {
                 findings.push(Finding::adjustment(
-                    "balance_frequency",
+                    "expression_frequency_frequency",
                     true,
                     b.repair.unwrap_or_default(),
                 ));
@@ -153,8 +154,8 @@ impl ReviewAdjudicator {
             b.suppressions
         });
         LocalDecisions {
-            voice,
-            balance,
+            expression_style,
+            expression_frequency,
             findings,
             notes,
         }

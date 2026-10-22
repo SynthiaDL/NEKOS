@@ -105,13 +105,13 @@ async fn clients_sharing_a_backend_authenticate_once_and_survive_an_owner_drop()
 }
 
 #[tokio::test]
-async fn voice_window_exception_survives_cold_and_resumed_audits() {
+async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let (dir, storage, session) = fixture().await;
     let c = client(&storage, "audit");
-    let mut logical = context(&session, "voice", "audit:stable_character");
+    let mut logical = context(&session, "expression_style", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{{\"history\":[{{\"turn\":1,\"utterance\":1,\"text\":\"旧发言\"}}],\"candidate\":\"现在\"}}",
-        nekos::components::voice::policy::INPUT_MARKER
+        nekos::components::expression_style::policy::INPUT_MARKER
     );
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));
@@ -123,7 +123,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
             &c,
             AuditTask::Character,
             "base instructions",
-            include_str!("../prompts/review/voice-question.md"),
+            include_str!("../prompts/review/expression_style-question.md"),
             &logical,
         )
         .await
@@ -132,7 +132,7 @@ async fn voice_window_exception_survives_cold_and_resumed_audits() {
         let request = format!("{} {}", rows[0]["input"], rows[0]["agent"]);
         assert!(request.contains("recent-turn"));
         assert!(request.contains("independent speech window"));
-        assert!(request.contains("only for voice_style"));
+        assert!(request.contains("only for expression_style"));
         assert!(request.contains("旧发言"));
     }
 }

@@ -250,18 +250,20 @@ pub(crate) fn prompts() -> StartupFixture {
             turn_reminder: None,
         },
         review: ReviewConfig {
-            voice: nekos::components::voice::config::VoiceConfig {
-                recognition: nekos::components::voice::config::VoiceRecognitionConfig {
-                    instructions: "voice classifier".into(),
-                    question: "classify speech".into(),
-                },
+            expression_style: nekos::components::expression_style::config::ExpressionStyleConfig {
+                recognition:
+                    nekos::components::expression_style::config::ExpressionStyleRecognitionConfig {
+                        instructions: "expression_style classifier".into(),
+                        question: "classify speech".into(),
+                    },
                 monitoring: None,
             },
-            balance: nekos::components::balance::config::BalanceConfig {
-                instructions: "critic".into(),
-                history_window: 5,
-                policy: None,
-            },
+            expression_frequency:
+                nekos::components::expression_frequency::config::ExpressionFrequencyConfig {
+                    instructions: "critic".into(),
+                    history_window: 5,
+                    policy: None,
+                },
             audits: (0..4)
                 .map(|index| AuditConfig {
                     instructions: "critic".into(),

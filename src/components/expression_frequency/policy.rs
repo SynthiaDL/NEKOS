@@ -1,4 +1,4 @@
-//! Runtime balance of shared registers and narrative functions (see docs/voice-stance-balance.md).
+//! Runtime expression_frequency of shared registers and narrative functions (see docs/expression-controls.md).
 //! Relation recognition is retained; positive absence-based supplements are no longer run.
 //!
 //! Every committed speech block is recognized once and its labels are cached per turn. All
@@ -27,17 +27,17 @@ pub struct Settings {
     pub horizon_turns: usize,
 }
 
-/// Balance policy validated and fingerprinted at construction.
+/// ExpressionFrequency policy validated and fingerprinted at construction.
 ///
 /// ```compile_fail
-/// use nekos::components::balance::policy::Config;
+/// use nekos::components::expression_frequency::policy::Config;
 /// fn change_policy(config: &mut Config) {
 ///     config.speaker_speech_window = 0;
 /// }
 /// ```
 ///
 /// ```compile_fail
-/// use nekos::components::balance::policy::Config;
+/// use nekos::components::expression_frequency::policy::Config;
 /// fn change_catalog(config: &mut Config) {
 ///     config.catalog().relations.clear();
 /// }
@@ -158,7 +158,11 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
-        let bad = |detail: &str| Err(Error::InvalidConfiguration(format!("balance: {detail}")));
+        let bad = |detail: &str| {
+            Err(Error::InvalidConfiguration(format!(
+                "expression_frequency: {detail}"
+            )))
+        };
         if self.speaker_speech_window == 0
             || self.speaker_speech_window > 100
             || self.minimum_speech_samples > self.speaker_speech_window
@@ -373,8 +377,9 @@ impl Request {
     /// Validate a recognition against this request and split it into committed-turn labels
     /// and candidate labels.
     pub fn labels(&self, recognition: &Recognition, catalog: &Catalog) -> Result<Split> {
-        let invalid =
-            |detail: String| Error::InvalidModelOutput(format!("balance recognition: {detail}"));
+        let invalid = |detail: String| {
+            Error::InvalidModelOutput(format!("expression_frequency recognition: {detail}"))
+        };
         let categories: BTreeSet<_> = catalog.categories.iter().map(|c| c.id.as_str()).collect();
         let mut seen = BTreeSet::new();
         let mut by_id = BTreeMap::new();
@@ -446,6 +451,7 @@ fn count_f64(count: usize) -> f64 {
 
 fn roll(boundary: &str, actor: &str, id: &str) -> f64 {
     // This sampling domain is independent of recognition-cache schema versions.
+    // Preserve the established draw identity across the component rename.
     let seed: [u8; 32] = Sha256::digest(format!("balance-v1:{boundary}:{actor}:{id}")).into();
     StdRng::from_seed(seed).random::<f64>()
 }
@@ -589,7 +595,8 @@ mod tests {
                 rejection_step: 0.25,
                 horizon_turns: 12,
             },
-            serde_json::from_str(include_str!("../../../prompts/balance.json")).unwrap(),
+            serde_json::from_str(include_str!("../../../prompts/expression_frequency.json"))
+                .unwrap(),
         )
         .unwrap()
     }

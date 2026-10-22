@@ -47,15 +47,15 @@ fn clients(config: &StartupFixture) -> Bindings {
             .collect(),
         verification: UncalledClient,
         revision_continuity: UncalledClient,
-        balance: config
+        expression_frequency: config
             .review
-            .balance
+            .expression_frequency
             .policy
             .as_ref()
             .map(|_| Arc::new(UncalledClient) as Arc<dyn StructuredClient>),
-        voice: config
+        expression_style: config
             .review
-            .voice
+            .expression_style
             .monitoring
             .as_ref()
             .map(|_| Arc::new(UncalledClient) as Arc<dyn StructuredClient>),
@@ -96,8 +96,8 @@ async fn storage() -> (tempfile::TempDir, Storage) {
 async fn every_enabled_planning_client_is_required_at_custom_assembly() {
     let (_directory, storage) = storage().await;
     let mut config = settings();
-    config.review.balance.policy = None;
-    config.review.voice.monitoring = None;
+    config.review.expression_frequency.policy = None;
+    config.review.expression_style.monitoring = None;
     let complete = clients(&config);
     for task in [
         PlanningTask::Background,
@@ -160,13 +160,13 @@ async fn custom_assembly_requires_exact_audit_bindings() {
 async fn enabled_recognition_capabilities_require_clients_at_custom_assembly() {
     let (_directory, storage) = storage().await;
     let config = settings();
-    assert!(config.review.balance.policy.is_some());
-    assert!(config.review.voice.monitoring.is_some());
-    for capability in ["Balance", "Voice"] {
+    assert!(config.review.expression_frequency.policy.is_some());
+    assert!(config.review.expression_style.monitoring.is_some());
+    for capability in ["ExpressionFrequency", "ExpressionStyle"] {
         let mut bindings = clients(&config);
         match capability {
-            "Balance" => bindings.balance = None,
-            "Voice" => bindings.voice = None,
+            "ExpressionFrequency" => bindings.expression_frequency = None,
+            "ExpressionStyle" => bindings.expression_style = None,
             _ => unreachable!(),
         }
         let error = assemble(storage.clone(), config.clone(), bindings)
@@ -185,8 +185,8 @@ async fn background_only_custom_assembly_requires_only_its_own_planning_client()
     let (_directory, storage) = storage().await;
     let mut config = settings();
     config.drama_designer = None;
-    config.review.balance.policy = None;
-    config.review.voice.monitoring = None;
+    config.review.expression_frequency.policy = None;
+    config.review.expression_style.monitoring = None;
     let bindings = clients(&config);
     assert_eq!(
         bindings.planning.keys().copied().collect::<Vec<_>>(),

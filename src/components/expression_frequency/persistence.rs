@@ -1,11 +1,12 @@
-//! Recomputable recognition labels belong to Balance and remain outside gameplay commits.
-use crate::components::balance::policy::Label;
+//! Recomputable recognition labels belong to ExpressionFrequency and remain outside gameplay commits.
+// Keep the persisted namespace stable so renaming the component retains existing labels.
+use crate::components::expression_frequency::policy::Label;
 use crate::components::persistence::Result;
 use crate::contracts::persistence::Document;
 use crate::storage::Storage;
 use std::collections::BTreeMap;
 
-pub async fn balance_labels(
+pub async fn expression_frequency_labels(
     storage: &Storage,
     version: &str,
     turn_ids: &[String],
@@ -18,7 +19,7 @@ pub async fn balance_labels(
         .collect()
 }
 
-pub async fn save_balance_labels(
+pub async fn save_expression_frequency_labels(
     storage: &Storage,
     version: &str,
     labels: &BTreeMap<String, Vec<Label>>,

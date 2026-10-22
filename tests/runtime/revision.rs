@@ -525,8 +525,8 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
                 .collect(),
             verification: verify.clone(),
             revision_continuity: continuity.clone(),
-            balance: None,
-            voice: None,
+            expression_frequency: None,
+            expression_style: None,
             planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
         };
         let runtime = nekos::orchestrator::Orchestrator::new(

@@ -3,7 +3,7 @@ use super::{
     Assessment, AttemptTrace, Drafted, ModelMetrics, NarrativeTurn, Result, ReviewFeedback,
     TurnNarrativePipeline,
 };
-use crate::components::balance::CandidateLabels;
+use crate::components::expression_frequency::CandidateLabels;
 use crate::components::review::auditing::ReviewReport;
 use crate::inference::types::StructuredClient;
 use futures::{StreamExt, stream::FuturesUnordered};
@@ -24,33 +24,35 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Audited> {
         let turn = scope.turn();
-        let candidate = crate::components::balance::Candidate::prepare(
-            &self.review.balance,
+        let candidate = crate::components::expression_frequency::Candidate::prepare(
+            &self.review.expression_frequency,
             &turn,
             &draft.output.value,
         );
-        let voice_check = crate::components::voice::VoiceCheck::prepare(
-            &self.review.voice,
-            &turn,
-            &draft.output.value,
-        );
-        let balance = self.balance();
+        let expression_style_check =
+            crate::components::expression_style::ExpressionStyleCheck::prepare(
+                &self.review.expression_style,
+                &turn,
+                &draft.output.value,
+            );
+        let expression_frequency = self.expression_frequency();
         let recognition = async {
-            match &self.review.balance.policy {
+            match &self.review.expression_frequency.policy {
                 Some(config) if !candidate.recognition.is_empty() => {
-                    let balance = balance
+                    let expression_frequency = expression_frequency
                         .as_ref()
-                        .expect("enabled Balance was bound at assembly");
-                    let recognizer = crate::components::balance::BalanceRecognitionContext::new(
+                        .expect("enabled ExpressionFrequency was bound at assembly");
+                    let recognizer = crate::components::expression_frequency::ExpressionFrequencyRecognitionContext::new(
                         &turn,
-                        &self.review.balance,
+                        &self.review.expression_frequency,
                     );
-                    let shared_input = crate::components::balance::Candidate::shared_input(
-                        &turn,
-                        &draft.output.value,
-                        &feedback.review_world_input,
-                    );
-                    balance
+                    let shared_input =
+                        crate::components::expression_frequency::Candidate::shared_input(
+                            &turn,
+                            &draft.output.value,
+                            &feedback.review_world_input,
+                        );
+                    expression_frequency
                         .recognize(&recognizer, config, &shared_input, &candidate.recognition)
                         .await
                         .map(Some)
@@ -58,26 +60,28 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
                 _ => Ok(None),
             }
         };
-        let voice = async {
-            if let Some(check) = &voice_check {
+        let expression_style = async {
+            if let Some(check) = &expression_style_check {
                 let client = self
-                    .voice_client
-                    .expect("enabled Voice was bound at assembly");
+                    .expression_style_client
+                    .expect("enabled ExpressionStyle was bound at assembly");
                 check.recognize(client, &turn).await.map(Some)
             } else {
                 Ok(None)
             }
         };
-        let (audits, recognition, voice) = futures::join!(
+        let (audits, recognition, expression_style) = futures::join!(
             self.run_audits(scope, feedback, draft, trace),
             recognition,
-            voice
+            expression_style
         );
-        if let Ok(Some(output)) = &voice {
-            let client = self.voice_client.expect("recognized Voice");
+        if let Ok(Some(output)) = &expression_style {
+            let client = self
+                .expression_style_client
+                .expect("recognized ExpressionStyle");
             trace
                 .record_model_stage(
-                    "voice_recognition",
+                    "expression_style_recognition",
                     client.backend_name(),
                     client.model_name(),
                     output,
@@ -87,12 +91,12 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         if let Ok(Some(recognized)) = &recognition {
             trace
                 .record_model_stage(
-                    "balance_recognition",
-                    self.balance_client
-                        .expect("recognized Balance")
+                    "expression_frequency_recognition",
+                    self.expression_frequency_client
+                        .expect("recognized ExpressionFrequency")
                         .backend_name(),
-                    self.balance_client
-                        .expect("recognized Balance")
+                    self.expression_frequency_client
+                        .expect("recognized ExpressionFrequency")
                         .model_name(),
                     &recognized.diagnostics,
                 )
@@ -100,45 +104,48 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         }
         let audits = audits?;
         let candidate_labels = recognition?.map_or_else(Vec::new, |r| r.candidate);
-        let voice_decision = match (&voice_check, voice?) {
+        let expression_style_decision = match (&expression_style_check, expression_style?) {
             (Some(check), Some(output)) => Some(check.decide(output.value, &scope.sampling_key)?),
             (Some(_), None) => {
                 return Err(crate::components::error::Error::InvalidModelOutput(
-                    "missing voice recognition result".into(),
+                    "missing expression_style recognition result".into(),
                 )
                 .into());
             }
             (None, _) => None,
         };
-        let balance_decision = match (&self.review.balance.policy, &draft.balance_history) {
+        let expression_frequency_decision = match (
+            &self.review.expression_frequency.policy,
+            &draft.expression_frequency_history,
+        ) {
             (Some(config), Some(history)) => {
                 Some(candidate.decide(config, history, &candidate_labels, &scope.sampling_key))
             }
             _ => None,
         };
         let decisions = crate::components::review::auditing::ReviewAdjudicator::decide(
-            voice_decision,
-            balance_decision,
+            expression_style_decision,
+            expression_frequency_decision,
         );
-        if let Some(voice) = &decisions.voice {
+        if let Some(expression_style) = &decisions.expression_style {
             trace
                 .record_stage(
-                    "voice_style_decision",
+                    "expression_style_decision",
                     "local",
                     "recency_probability_rng",
-                    serde_json::to_string(voice)?,
+                    serde_json::to_string(expression_style)?,
                     ModelMetrics::default(),
                 )
                 .await?;
         }
-        if let Some(balance) = &decisions.balance {
+        if let Some(expression_frequency) = &decisions.expression_frequency {
             trace
                 .record_stage(
-                    "balance_decision",
+                    "expression_frequency_decision",
                     "local",
                     "window_probability_rng",
                     serde_json::to_string(
-                        &serde_json::json!({"labels": candidate_labels, "suppressions": balance}),
+                        &serde_json::json!({"labels": candidate_labels, "suppressions": expression_frequency}),
                     )?,
                     ModelMetrics::default(),
                 )
@@ -150,7 +157,7 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
             candidate_labels: CandidateLabels::new(
                 &draft.output.value.narrative,
                 candidate_labels,
-                self.review.balance.policy.is_some(),
+                self.review.expression_frequency.policy.is_some(),
             ),
         })
     }

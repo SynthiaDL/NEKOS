@@ -236,7 +236,7 @@ mod tests {
         let requirements = RepairRequirements::new(
             vec![
                 finding(
-                    "voice_style_frequency",
+                    "expression_style_frequency",
                     RequirementScope::Required,
                     "repair the fact",
                 ),
