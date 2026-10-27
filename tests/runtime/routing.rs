@@ -112,14 +112,29 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
         .await
         .unwrap();
-    for stage in stages.iter().filter(|s| {
-        matches!(
-            s.stage.as_str(),
-            "drama_persona" | "drama_events" | "drama_persona_repair"
-        )
-    }) {
-        assert_eq!(stage.model, "assessment-model");
-    }
+    let mut recorded: Vec<_> = stages
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.stage.as_str(),
+                "drama_persona"
+                    | "drama_events"
+                    | "drama_persona_invalid"
+                    | "drama_persona_validation_error"
+            )
+        })
+        .map(|s| (s.stage.as_str(), s.model.as_str()))
+        .collect();
+    recorded.sort_unstable();
+    assert_eq!(
+        recorded,
+        [
+            ("drama_events", "assessment-model"),
+            ("drama_persona", "assessment-model"),
+            ("drama_persona_invalid", "assessment-model"),
+            ("drama_persona_validation_error", "validator"),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -193,19 +208,27 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
         .await
         .unwrap();
-    for stage in stages.iter().filter(|s| {
-        matches!(
-            s.stage.as_str(),
-            "drama_persona" | "drama_events" | "drama_persona_repair"
-        )
-    }) {
-        assert_eq!(
-            stage.model,
-            if stage.stage == "drama_events" {
-                "assessment-model"
-            } else {
-                "persona-model"
-            }
-        );
-    }
+    let mut recorded: Vec<_> = stages
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.stage.as_str(),
+                "drama_persona"
+                    | "drama_events"
+                    | "drama_persona_invalid"
+                    | "drama_persona_validation_error"
+            )
+        })
+        .map(|s| (s.stage.as_str(), s.model.as_str()))
+        .collect();
+    recorded.sort_unstable();
+    assert_eq!(
+        recorded,
+        [
+            ("drama_events", "assessment-model"),
+            ("drama_persona", "persona-model"),
+            ("drama_persona_invalid", "persona-model"),
+            ("drama_persona_validation_error", "validator"),
+        ]
+    );
 }

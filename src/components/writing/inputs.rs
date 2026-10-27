@@ -49,7 +49,7 @@ pub fn render_world_input(
     };
     let timing = timing.map_or_else(String::new, |(previous_time, narrative_start)| format!("\n\n## 本轮计时契约\n上一提交时间：{previous_time}。Planner 已结算至：{narrative_start}。正文计时起点（narrative_start_time）：{narrative_start}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。"));
     Ok(format!(
-        "\n\n## 后台已发生的可感知变化与独立 Drama 方向\n{}{}",
+        "\n\n## 后台已发生的可感知变化与本轮创作取向\n{}{}",
         serde_json::to_string(&value)?,
         timing
     ))

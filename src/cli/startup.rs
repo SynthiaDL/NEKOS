@@ -1,18 +1,21 @@
 //! Validate startup settings, open storage, build clients, and enter the REPL.
 use nekos::{Result, config::StartupConfig, orchestrator::Orchestrator, storage::Storage};
-pub(super) async fn run(config: StartupConfig) -> Result<()> {
-    let prepared = config.prepare()?;
-    let database = prepared.database();
-    if let Some(parent) = database
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-    let storage = Storage::open(database).await?;
-    let player_character = prepared.player_character().clone();
-    let runtime = Orchestrator::from_startup(storage, prepared)?;
-    super::repl::run(&runtime, &player_character).await
+pub(super) fn run(config: StartupConfig) -> impl std::future::Future<Output = Result<()>> {
+    // Keep the startup future, which owns the complete runtime, off its caller's stack.
+    Box::pin(async move {
+        let prepared = config.prepare()?;
+        let database = prepared.database();
+        if let Some(parent) = database
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let storage = Storage::open(database).await?;
+        let player_character = prepared.player_character().clone();
+        let runtime = Orchestrator::from_startup(storage, prepared)?;
+        super::repl::run(&runtime, &player_character).await
+    })
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ fn render_inputs(
     };
     let authority = nekos::components::review::inputs::render_world_input(
         inputs,
-        snapshot.map(PlanningState::review_view).as_ref(),
+        snapshot.map(|state| state.review_view(turn)).as_ref(),
     )?;
     Ok((writer + &metadata, authority + &metadata))
 }

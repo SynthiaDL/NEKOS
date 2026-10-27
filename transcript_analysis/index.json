@@ -1,0 +1,65 @@
+{
+  "format_version": 1,
+  "path_bases": {
+    "scenes_file": "transcript_analysis/",
+    "source_file": "repository root"
+  },
+  "line_numbers": {
+    "basis": "physical TSV lines",
+    "base": 1,
+    "end_inclusive": true,
+    "header_line": 1
+  },
+  "volumes": [
+    {
+      "volume": "vol0",
+      "scenes_file": "vol0/scenes.jsonl",
+      "scene_count": 18,
+      "source_file": "raw_transcripts/v17763_zh.tsv",
+      "source_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc",
+      "scenes_sha256": "d3c4652a6a4a86a294af06bd8090459245c96e0e62c9beb7760d30074adb329f",
+      "first_line": 2,
+      "last_line": 530
+    },
+    {
+      "volume": "vol1",
+      "scenes_file": "vol1/scenes.jsonl",
+      "scene_count": 61,
+      "source_file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "source_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7",
+      "scenes_sha256": "a45f6a4bac1231e8696fa4c8550b0a4acda8f1df1a4ad978a016ed87ad7fb840",
+      "first_line": 2,
+      "last_line": 3789
+    },
+    {
+      "volume": "vol2",
+      "scenes_file": "vol2/scenes.jsonl",
+      "scene_count": 42,
+      "source_file": "raw_transcripts/v18713_zh_no_h.tsv",
+      "source_sha256": "4f0fcb833fe209867b01340dd452daf0e3cfdd89ac8b433df546bef8b9853a35",
+      "scenes_sha256": "7f525fe1509b485d6098b713296c362a2c2a64dcf1697f9f24edd0ba7d1eee86",
+      "first_line": 2,
+      "last_line": 3476
+    },
+    {
+      "volume": "vol3",
+      "scenes_file": "vol3/scenes.jsonl",
+      "scene_count": 87,
+      "source_file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "source_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449",
+      "scenes_sha256": "963233b210c1a00ef947cda91cdcd5e47c9ce6a966d358e806360788f033f7b3",
+      "first_line": 2,
+      "last_line": 5385
+    },
+    {
+      "volume": "vol4",
+      "scenes_file": "vol4/scenes.jsonl",
+      "scene_count": 70,
+      "source_file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "source_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03",
+      "scenes_sha256": "c677ce22080e266c1f2534288ee9255bb751406bd9a9c1a7b9535913e1af9a84",
+      "first_line": 2,
+      "last_line": 5201
+    }
+  ]
+}

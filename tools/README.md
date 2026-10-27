@@ -57,6 +57,8 @@ Final request options remain subject to inference and backend call validation.
 
 `planner_latency_probe --component drama_characterizations` 显式构造隔离的完整 offered-pool 请求，复用生产快照渲染和候选 ID 校验；它不运行选角或应用角色化结果。生产 workflow 只在实际选角收窄后渲染和接受该功能。
 
+`planner_latency_probe --component relationships` 使用独立关系识别的配置、窗口和 schema，验证机会候选及新正文实现批次；它不执行普通选角后的独立概率抽取，也不提交计数或关系取向。该调用可在普通 Drama 关闭时使用，仍须显式提供模型与 backend。
+
 The two Corrector performance entrypoints share production request construction.
 They retain distinct datasets and schedules: ordered-session backend comparisons
 versus three rounds across all audit lanes on one frozen candidate. These measure
@@ -74,8 +76,8 @@ documents must not require a local experiment directory to be understandable.
 
 ## Artifacts and variants
 
-Current business replay requires v16 world snapshots and the current typed response
-contracts. Use `structured_probe` for exact historical wire requests; its results do
+Current business replay fixtures require v18 planning snapshots and the current typed response
+contracts. Gameplay loading migrates supported v16/v17 stored documents at the component boundary; raw typed tool fixtures must be exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do
 not by themselves establish current business validity.
 
 `persona_probe` takes `{scene, foreground, turns:[{user,narrative}]}`.

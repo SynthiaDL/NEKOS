@@ -42,9 +42,9 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
         .await
         .unwrap();
     let writer = FakeWriter::new(vec![
-        Ok(draft(1, "香草：第一轮。")),
-        Ok(draft(1, "香草：第二轮。")),
-        Ok(draft(1, "香草：分支轮。")),
+        Ok(draft("香草：第一轮。")),
+        Ok(draft("香草：第二轮。")),
+        Ok(draft("香草：分支轮。")),
     ]);
     let histories = writer.histories.clone();
     let runtime = fixture_runtime(

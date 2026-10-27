@@ -114,6 +114,13 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
     Ok(CheckedPlanningConfig::new(
         PlanningConfig {
             characters,
+            relationships: nekos::components::planning::relationship::Config {
+                enabled: false,
+                base_probability: 0.20,
+                missed_probability_step: 0.05,
+                groups: vec![],
+                candidates: vec![],
+            },
             instructions: [
                 PlanningTask::Background,
                 PlanningTask::Persona,
@@ -132,6 +139,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 (PlanningTask::Events, 8),
                 (PlanningTask::Metrics, 8),
                 (PlanningTask::Characterizations, 8),
+                (PlanningTask::Relationships, 8),
                 (PlanningTask::Coupling, 8),
             ]
             .into_iter()

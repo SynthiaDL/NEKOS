@@ -25,10 +25,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let writer = FakeWriter::new(vec![
-        Ok(draft(1, "香草：初稿。")),
-        Ok(draft(2, "香草：修订稿。")),
-    ]);
+    let writer = FakeWriter::new(vec![Ok(draft("香草：初稿。")), Ok(draft("香草：修订稿。"))]);
     let write_inputs = writer.writes.clone();
     let histories = writer.histories.clone();
     let mut audits = VecDeque::new();
@@ -116,9 +113,9 @@ async fn failed_verification_gets_another_targeted_revision() {
         .await
         .unwrap();
     let writer = FakeWriter::new(vec![
-        Ok(draft(1, "香草：初稿。")),
-        Ok(draft(2, "香草：仍有残留。")),
-        Ok(draft(3, "香草：最终修订稿。")),
+        Ok(draft("香草：初稿。")),
+        Ok(draft("香草：仍有残留。")),
+        Ok(draft("香草：最终修订稿。")),
     ]);
     let write_inputs = writer.writes.clone();
     let histories = writer.histories.clone();

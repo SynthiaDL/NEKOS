@@ -11,6 +11,7 @@ pub enum PlanningTask {
     Events,
     Metrics,
     Characterizations,
+    Relationships,
     Coupling,
     Setups,
     Opening,
@@ -28,7 +29,8 @@ impl PlanningTask {
             | Self::Interaction
             | Self::Events
             | Self::Metrics
-            | Self::Characterizations => true,
+            | Self::Characterizations
+            | Self::Relationships => true,
             Self::Coupling
             | Self::Setups
             | Self::Opening
@@ -47,6 +49,7 @@ impl PlanningTask {
             | Self::Events
             | Self::Metrics
             | Self::Characterizations
+            | Self::Relationships
             | Self::Coupling => true,
             Self::Setups
             | Self::Opening
@@ -65,6 +68,7 @@ impl PlanningTask {
             Self::Events => "events",
             Self::Metrics => "metrics",
             Self::Characterizations => "characterizations",
+            Self::Relationships => "relationships",
             Self::Coupling => "coupling",
             Self::Setups => "setups",
             Self::Opening => "opening",

@@ -106,13 +106,11 @@ async fn expression_frequency_revises_frequent_categories_without_positive_relat
     config.review.expression_frequency.policy = Some(expression_frequency);
     let writer = FakeWriter::new(vec![
         Ok(draft(
-            1,
             "香草：今天天气好。\n巧克力：是呀。\n红豆：大家快走。",
         )),
-        Ok(draft(1, "香草：嗯。\n巧克力：好。")),
-        Ok(draft(1, "香草：嗯。\n巧克力：好。\n红豆：大家快走。")),
+        Ok(draft("香草：嗯。\n巧克力：好。")),
+        Ok(draft("香草：嗯。\n巧克力：好。\n红豆：大家快走。")),
         Ok(draft(
-            1,
             "香草：嗯。\n巧克力：好。\n红豆：*先往门口走去*我去开门。",
         )),
     ]);
@@ -190,8 +188,8 @@ async fn expression_frequency_repairs_exposing_chocola_without_a_positive_sign()
         )
         .unwrap();
     let writer = FakeWriter::new(vec![
-        Ok(draft(1, "香草：巧克力昨天吃了两份蛋糕。\n巧克力：香草！")),
-        Ok(draft(1, "香草：主人别逗巧克力了。\n巧克力：就是嘛！")),
+        Ok(draft("香草：巧克力昨天吃了两份蛋糕。\n巧克力：香草！")),
+        Ok(draft("香草：主人别逗巧克力了。\n巧克力：就是嘛！")),
     ]);
     let captured_inputs = writer.writes.clone();
     let corrector = ExpressionFrequencyCorrector::default();
@@ -255,9 +253,9 @@ async fn expression_frequency_never_draws_positive_signs_even_when_relation_is_a
             .unwrap(),
     );
     let writer = FakeWriter::new(vec![
-        Ok(draft(1, "香草：我想喝茶。\n巧克力：好呀。")),
-        Ok(draft(1, "香草：我要冰淇淋。\n巧克力：我也要。")),
-        Ok(draft(1, "[香草坐在巧克力身边。]\n巧克力：香草也在这里哦。")),
+        Ok(draft("香草：我想喝茶。\n巧克力：好呀。")),
+        Ok(draft("香草：我要冰淇淋。\n巧克力：我也要。")),
+        Ok(draft("[香草坐在巧克力身边。]\n巧克力：香草也在这里哦。")),
     ]);
     let captured_inputs = writer.writes.clone();
     let corrector = ExpressionFrequencyCorrector::default();

@@ -24,6 +24,8 @@ mod opening_review;
 mod planning;
 #[path = "runtime/proposal_feedback.rs"]
 mod proposal_feedback;
+#[path = "runtime/relationship.rs"]
+mod relationship;
 #[path = "runtime/revision.rs"]
 mod revision;
 #[path = "runtime/routing.rs"]

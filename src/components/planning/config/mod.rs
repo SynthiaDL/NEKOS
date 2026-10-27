@@ -8,6 +8,7 @@ pub struct PlanningConfig {
     pub instructions: PlanningInstructions,
     pub characters: Vec<String>,
     pub input_windows: BTreeMap<PlanningTask, usize>,
+    pub relationships: super::relationship::Config,
 }
 
 /// Resolve task enablement from the explicitly declared planning and drama settings.
@@ -26,6 +27,9 @@ pub fn planning_enabled(
     if task == PlanningTask::Background {
         return true;
     }
+    if task == PlanningTask::Relationships {
+        return planner.is_some_and(|p| p.relationships.enabled);
+    }
     let Some(d) = drama.filter(|d| *d.enabled()) else {
         return false;
     };
@@ -40,6 +44,10 @@ pub fn planning_enabled(
 }
 
 impl PlanningConfig {
+    pub fn relationships(&self) -> &super::relationship::Config {
+        &self.relationships
+    }
+
     fn validate(&self) -> crate::config::Result<()> {
         use strum::VariantArray;
         if self.characters.is_empty()
@@ -53,6 +61,17 @@ impl PlanningConfig {
         {
             return Err(crate::config::Error::InvalidConfiguration(
                 "planner.characters requires unique nonempty names".into(),
+            ));
+        }
+        self.relationships
+            .validate(&self.relationships.candidates)
+            .map_err(|error| crate::config::Error::InvalidConfiguration(error.to_string()))?;
+        if self.relationships.groups.iter().any(|group| {
+            !self.characters.contains(&group.actor) || group.actor == group.counterpart
+        }) {
+            return Err(crate::config::Error::InvalidConfiguration(
+                "relationship group actor must belong to planner.characters and differ from counterpart"
+                    .into(),
             ));
         }
         for task in PlanningTask::VARIANTS
@@ -211,6 +230,7 @@ mod tests {
     #[test]
     fn disabled_drama_does_not_require_its_instructions() {
         let (mut planning, _) = loaded();
+        planning.relationships.enabled = false;
         planning
             .instructions
             .retain(|task, _| *task == PlanningTask::Background);

@@ -86,6 +86,15 @@ impl<State> StartupConfig<State> {
             .expression_frequency
             .validate_writer(self.draft.model())?;
         if let Some(planner) = &self.planner {
+            if planner.relationships.groups.iter().any(|group| {
+                !planner.characters.contains(&group.counterpart)
+                    && group.counterpart != self.player_character
+            }) {
+                return Err(Error::InvalidConfiguration(
+                    "relationship counterpart must be a configured NPC or the player".into(),
+                )
+                .at_field("relationship_characterizations.group_catalog_file"));
+            }
             if let Some(style) = &self.review.expression_style.monitoring {
                 style.validate_actors(&planner.characters)?;
             }

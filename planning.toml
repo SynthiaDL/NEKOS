@@ -1,4 +1,4 @@
-version = 2
+version = 3
 
 [planner]
 enabled = true
@@ -11,6 +11,7 @@ interaction = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/in
 events = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/events.md"]
 metrics = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/metrics.md"]
 characterizations = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/characterizations.md"]
+relationships = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/relationships.md"]
 
 [drama_designer]
 enabled = true
@@ -102,5 +103,13 @@ interaction = 0
 events = 0
 metrics = 8
 characterizations = 8
+relationships = 8
 coupling = 8
 
+
+[relationship_characterizations]
+enabled = true
+base_probability = 0.20
+missed_probability_step = 0.05
+candidate_catalog_file = "prompts/drama-characterizations.json"
+group_catalog_file = "prompts/relationship-groups.json"

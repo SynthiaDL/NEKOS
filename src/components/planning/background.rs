@@ -115,6 +115,12 @@ pub struct BackgroundUpdate {
     pub updates: Vec<BackgroundAction>,
     pub visible: Vec<Perceptible>,
 }
+impl BackgroundUpdate {
+    /// A jump advances past the previously committed narrative endpoint.
+    pub fn advances_time_from(&self, committed_time: &str) -> Result<bool> {
+        Ok(timestamp(&self.target_time)? > timestamp(committed_time)?)
+    }
+}
 impl BackgroundState {
     pub fn apply(
         &self,
@@ -128,7 +134,7 @@ impl BackgroundState {
                 "background planner: invalid endpoint, cast coverage or perception".into(),
             )
         };
-        let jump = timestamp(&update.target_time)? > timestamp(committed_time)?;
+        let jump = update.advances_time_from(committed_time)?;
         if timestamp(&update.target_time)? < timestamp(committed_time)? {
             return Err(invalid());
         }

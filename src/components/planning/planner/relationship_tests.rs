@@ -1,0 +1,623 @@
+use super::*;
+use crate::components::context::TranscriptTurn;
+use crate::components::planning::config::{CheckedPlanningConfig, file::load_planning_config};
+use crate::components::planning::tasks::{
+    RelationshipEvidence, RelationshipOpportunity, RelationshipRealization, RelationshipsResult,
+};
+use crate::contracts::persistence::{ArchivedTurn, Session};
+
+fn config() -> CheckedPlanningConfig {
+    let mut config = load_planning_config(std::path::Path::new("planning.toml"))
+        .unwrap()
+        .unwrap();
+    config.input_windows.insert(PlanningTask::Relationships, 1);
+    config.relationships.enabled = true;
+    config.relationships.base_probability = 1.0;
+    CheckedPlanningConfig::new(config, None).unwrap()
+}
+
+fn planner<'a>(config: &'a CheckedPlanningConfig, session: &str) -> WorldPlanningSession<'a> {
+    let mut state = PlanningState::default();
+    state.background.foreground = config.characters.clone();
+    state.relationships.through = 1;
+    WorldPlanningSession::new(
+        state,
+        config,
+        StoryContext {
+            session: Session {
+                id: session.into(),
+                player_character: "嘉祥".into(),
+                scene_id: None,
+                fork_origin: None,
+                last_turn_id: Some("turn-3".into()),
+                context_revision: 0,
+            },
+            current_time: "2026-10-20T12:00:00Z".into(),
+            scene_context: "一起看蛋糕图鉴".into(),
+            transcript: (1..=3)
+                .map(|turn| TranscriptTurn {
+                    turn: ArchivedTurn {
+                        id: format!("turn-{turn}"),
+                        session_id: session.into(),
+                        parent_turn_id: (turn > 1).then(|| format!("turn-{}", turn - 1)),
+                        request_id: format!("request-{turn}"),
+                        turn_sequence: turn,
+                        user_input: "继续看书".into(),
+                        end_time: "2026-10-20T12:00:00Z".into(),
+                    },
+                    narrative: "巧克力指着蛋糕图鉴，香草靠近看。".into(),
+                })
+                .collect(),
+        },
+        "未提交的全新邀请不能作证据".into(),
+        "relationship-test-root".into(),
+    )
+    .unwrap()
+}
+
+fn result(config: &CheckedPlanningConfig) -> RelationshipsResult {
+    let group = &config.relationships.groups[0];
+    RelationshipsResult {
+        block_new_reason: None,
+        opportunities: vec![RelationshipOpportunity {
+            group_id: group.id.clone(),
+            candidates: vec![group.candidate_ids[0].clone()],
+            evidence: vec![RelationshipEvidence { turn: 3 }],
+        }],
+        realizations: vec![
+            RelationshipRealization {
+                turn: 2,
+                groups: vec![group.id.clone()],
+            },
+            RelationshipRealization {
+                turn: 3,
+                groups: vec![],
+            },
+        ],
+    }
+}
+
+fn background(planner: &WorldPlanningSession) -> Background<BackgroundChecked> {
+    planner
+        .check_background(Background::new(
+            crate::components::planning::background::BackgroundUpdate {
+                target_time: planner.context.current_time.clone(),
+                foreground: planner.characters.clone(),
+                updates: vec![],
+                visible: vec![],
+            },
+        ))
+        .unwrap()
+}
+
+#[test]
+fn request_separates_recent_opportunity_from_realization_backlog() {
+    let config = config();
+    let planner = planner(&config, "session");
+    let tasks = planner.recognition_tasks().unwrap();
+    assert_eq!(tasks.len(), 1, "relationships works without ordinary drama");
+    assert_eq!(tasks[0].task, PlanningTask::Relationships);
+    let input: serde_json::Value = serde_json::from_str(&tasks[0].request.input.text()).unwrap();
+    assert_eq!(input["current_input"], planner.input);
+    assert_eq!(tasks[0].committed_turns, [2, 3]);
+    assert_eq!(
+        input["drama"]["opportunity_turns"],
+        serde_json::json!([{"turn":3}])
+    );
+    assert_eq!(
+        input["drama"]["realization_turns"],
+        serde_json::json!([{"turn":2},{"turn":3}])
+    );
+    assert!(planner.prepare_relationships(result(&config)).is_ok());
+}
+
+#[test]
+fn rejects_wrong_group_candidate_stale_stimulus_and_incomplete_realizations() {
+    let config = config();
+    let planner = planner(&config, "session");
+    let original = planner.state.clone();
+    let mut wrong_candidate = result(&config);
+    wrong_candidate.opportunities[0].candidates =
+        config.relationships.groups[1].candidate_ids.clone();
+    let mut stale_stimulus = result(&config);
+    stale_stimulus.opportunities[0].evidence[0].turn = 2;
+    let mut missing_turn = result(&config);
+    missing_turn.realizations.pop();
+    let mut old_realization = result(&config);
+    old_realization.realizations[0].turn = 1;
+    let mut duplicate = result(&config);
+    duplicate
+        .realizations
+        .push(duplicate.realizations[0].clone());
+    let mut blank_prohibition = result(&config);
+    blank_prohibition.block_new_reason = Some("  ".into());
+    for invalid in [
+        wrong_candidate,
+        stale_stimulus,
+        missing_turn,
+        old_realization,
+        duplicate,
+        blank_prohibition,
+    ] {
+        assert!(planner.prepare_relationships(invalid).is_err());
+        assert_eq!(planner.state, original);
+    }
+}
+
+#[test]
+fn prohibition_field_is_required_on_schema_and_direct_decode_boundaries() {
+    let config = config();
+    let planner = planner(&config, "required-prohibition");
+    let task = &planner.recognition_tasks().unwrap()[0];
+    let missing = serde_json::json!({"opportunities":[],"realizations":[]});
+    assert!(task.request.check_output(missing.clone()).is_err());
+    assert!(RecognitionResult::decode(PlanningTask::Relationships, missing.clone()).is_err());
+    let mut explicit = missing;
+    explicit["block_new_reason"] = serde_json::Value::Null;
+    assert!(task.request.check_output(explicit.clone()).is_ok());
+    assert!(RecognitionResult::decode(PlanningTask::Relationships, explicit).is_ok());
+}
+
+#[test]
+fn checked_results_are_session_bound_and_finalize_is_once_and_required() {
+    let config = config();
+    let mut first = planner(&config, "first");
+    let second = planner(&config, "second");
+    let first_background = background(&first);
+    let checked = first
+        .check_recognition(
+            Recognition::new(RecognitionResult::Relationships(result(&config))),
+            &first_background,
+        )
+        .unwrap();
+    let second_original = second.state.clone();
+    assert!(
+        second
+            .prepare_recognitions(background(&second), vec![checked])
+            .is_err()
+    );
+    assert_eq!(second.state, second_original);
+    let checked = first
+        .check_recognition(
+            Recognition::new(RecognitionResult::Relationships(result(&config))),
+            &first_background,
+        )
+        .unwrap();
+    first
+        .prepare_recognitions(first_background, vec![checked])
+        .unwrap()
+        .apply(&mut first)
+        .unwrap();
+    assert!(first.state.relationships.choice.is_none());
+    first.finalize_relationship_characterization().unwrap();
+    assert!(first.state.relationships.choice.is_some());
+    assert!(first.prepare_relationships(result(&config)).is_err());
+    let finalized = first.state.clone();
+    assert!(first.finalize_relationship_characterization().is_err());
+    assert_eq!(first.state, finalized);
+    assert!(first.into_plan().is_ok());
+    let mut missing = planner(&config, "missing");
+    let bg = background(&missing);
+    assert!(missing.prepare_recognitions(bg, vec![]).is_err());
+    assert!(missing.finalize_relationship_characterization().is_err());
+    assert!(missing.into_plan().is_err());
+}
+
+#[test]
+fn empty_or_newly_offscreen_opportunity_does_not_accumulate() {
+    let config = config();
+    let group = &config.relationships.groups[0];
+    for empty in [true, false] {
+        let mut planner = planner(&config, "scene-change");
+        planner.state.relationships.groups.insert(
+            group.id.clone(),
+            crate::components::planning::relationship::GroupState {
+                missed_opportunities: 7,
+                evidence_through: 1,
+            },
+        );
+        let mut update = crate::components::planning::background::BackgroundUpdate {
+            target_time: planner.context.current_time.clone(),
+            foreground: planner.characters.clone(),
+            updates: vec![],
+            visible: vec![],
+        };
+        if !empty {
+            update.foreground.retain(|actor| *actor != group.actor);
+            update
+                .updates
+                .push(crate::components::planning::background::BackgroundAction {
+                    actor: group.actor.clone(),
+                    location: "卧室".into(),
+                    action: "回房休息，已不在当前现场".into(),
+                });
+        }
+        let background = planner.check_background(Background::new(update)).unwrap();
+        let mut value = result(&config);
+        if empty {
+            value.opportunities.clear();
+        }
+        for realization in &mut value.realizations {
+            realization.groups.clear();
+        }
+        let checked = planner
+            .check_recognition(
+                Recognition::new(RecognitionResult::Relationships(value)),
+                &background,
+            )
+            .unwrap();
+        planner
+            .prepare_recognitions(background, vec![checked])
+            .unwrap()
+            .apply(&mut planner)
+            .unwrap();
+        planner.finalize_relationship_characterization().unwrap();
+        assert!(planner.state.relationships.choice.is_none());
+        assert_eq!(
+            planner.state.relationships.groups[&group.id].missed_opportunities,
+            7
+        );
+    }
+}
+
+#[test]
+fn ordinary_dedup_checks_directed_pair_even_when_catalogs_reuse_an_id() {
+    use crate::components::planning::characterization::Chosen;
+    use crate::components::planning::drama::Selection;
+    use crate::components::planning::drama::realization::{
+        Counterpart, Realization, Relation, Relationship, Scale,
+    };
+    let config = config();
+    let group = &config.relationships.groups[0];
+    let drama = crate::components::planning::config::file::load_drama_config(std::path::Path::new(
+        "planning.toml",
+    ))
+    .unwrap()
+    .unwrap();
+    let selection = |actor: &str, counterpart: &str| Selection {
+        actor: actor.into(),
+        facet: drama
+            .facets()
+            .iter()
+            .find(|f| f.characters.iter().any(|a| a == actor))
+            .unwrap()
+            .clone(),
+        realization: Realization {
+            scale: Scale::SingleBeat,
+            relationship: Relationship::Required {
+                relation: Relation::Interaction,
+                counterpart: Counterpart::Npc(counterpart.into()),
+            },
+        },
+        stays_in: None,
+        characterization: Some(Chosen {
+            id: group.candidate_ids[0].clone(),
+            characterization: "另一份显式目录可复用同名ID".into(),
+        }),
+    };
+    assert!(ordinary_relationship_group_is_assigned(
+        group,
+        &[&selection(&group.actor, &group.counterpart)]
+    ));
+    assert!(!ordinary_relationship_group_is_assigned(
+        group,
+        &[&selection("红豆", &group.counterpart)]
+    ));
+    assert!(!ordinary_relationship_group_is_assigned(
+        group,
+        &[&selection(&group.actor, "椰子")]
+    ));
+}
+
+fn ordinary_config() -> CheckedPlanningConfig {
+    let (planning, _) = config().into_unchecked();
+    let mut drama = crate::components::planning::config::file::load_drama_config(
+        std::path::Path::new("planning.toml"),
+    )
+    .unwrap()
+    .unwrap()
+    .into_unchecked();
+    *drama.turn_pressure_mut() = 0.0;
+    *drama.minute_cap_mut() = 0.0;
+    let drama = drama.check(&planning.characters).unwrap();
+    CheckedPlanningConfig::new(planning, Some(drama)).unwrap()
+}
+
+fn accept_with_ordinary_drama(
+    planner: &mut WorldPlanningSession,
+    relationships: RelationshipsResult,
+) {
+    let background = background(planner);
+    let persona = PersonaResult {
+        eligibility: planner
+            .characters
+            .iter()
+            .map(|actor| crate::components::planning::drama::Eligibility {
+                actor: actor.clone(),
+                available: true,
+                present: false,
+                exclusions: vec![],
+                active_facets: vec![],
+            })
+            .collect(),
+        appearances: (1..=3)
+            .map(|turn| crate::components::planning::drama::AppearanceBatch {
+                turn,
+                facets: vec![],
+            })
+            .collect(),
+    };
+    let interaction = InteractionResult {
+        activity_turns: (1..=3)
+            .map(|turn| crate::components::planning::drama::activity::Turn {
+                turn,
+                activities: vec![],
+                scenes: vec![],
+            })
+            .collect(),
+        required_actors: vec![],
+        pending_requests: vec![],
+    };
+    let events = EventsResult {
+        reviews: vec![],
+        facts: crate::components::planning::drama::events::FactReview::default(),
+        block_new_reason: None,
+    };
+    let checked = [
+        RecognitionResult::Relationships(relationships),
+        RecognitionResult::Persona(persona),
+        RecognitionResult::Interaction(interaction),
+        RecognitionResult::Events(events),
+        RecognitionResult::Metrics(MetricsResult {
+            metrics: crate::components::planning::drama::Metrics {
+                actors: planner
+                    .characters
+                    .iter()
+                    .map(|actor| crate::components::planning::drama::ActorMetrics {
+                        actor: actor.clone(),
+                        persona_facets:
+                            crate::components::planning::drama::Repetition::MostlyChanging,
+                        evidence: vec![],
+                    })
+                    .collect(),
+            },
+        }),
+    ]
+    .into_iter()
+    .map(|value| {
+        planner
+            .check_recognition(Recognition::new(value), &background)
+            .unwrap()
+    })
+    .collect();
+    planner
+        .prepare_recognitions(background, checked)
+        .unwrap()
+        .apply(planner)
+        .unwrap();
+}
+
+fn install_drawn_selection(
+    planner: &mut WorldPlanningSession,
+    config: &CheckedPlanningConfig,
+) -> String {
+    use crate::components::planning::drama::realization::{
+        Counterpart, Realization, Relation, Relationship, Scale,
+    };
+    use crate::components::planning::drama::{Direction, DirectionCore, Selection, Status};
+    let candidate = config
+        .relationships
+        .candidates
+        .iter()
+        .find(|c| c.id == config.relationships.groups[0].candidate_ids[0])
+        .unwrap();
+    let facet = config
+        .drama()
+        .unwrap()
+        .facets()
+        .iter()
+        .find(|f| f.id == candidate.facet_id)
+        .unwrap()
+        .clone();
+    planner
+        .state
+        .drama
+        .as_mut()
+        .unwrap()
+        .directions
+        .push(Direction {
+            core: DirectionCore {
+                id: "ordinary-drawn".into(),
+                created_turn: 4,
+                created_at: planner.context.current_time.clone(),
+                status: Status::Pending,
+                evidence: vec![],
+                reason: String::new(),
+                selections: vec![Selection {
+                    actor: candidate.actor.clone(),
+                    facet,
+                    stays_in: None,
+                    characterization: None,
+                    realization: Realization {
+                        scale: Scale::SingleBeat,
+                        relationship: Relationship::Required {
+                            relation: Relation::Interaction,
+                            counterpart: Counterpart::Npc(candidate.counterpart.clone()),
+                        },
+                    },
+                }],
+            },
+            opening: None,
+        });
+    planner.characterization_seed = Some("ordinary-draw-seed".into());
+    candidate.id.clone()
+}
+
+#[test]
+fn ordinary_checked_assignment_transfers_pending_then_deduplicates_only_its_group() {
+    for same_group in [true, false] {
+        let config = ordinary_config();
+        let mut planner = planner(&config, "ordinary-assignment");
+        let mut recognition = result(&config);
+        let group = &config.relationships.groups[usize::from(!same_group)];
+        recognition.opportunities[0].group_id = group.id.clone();
+        recognition.opportunities[0].candidates = vec![group.candidate_ids[0].clone()];
+        accept_with_ordinary_drama(&mut planner, recognition);
+        let candidate_id = install_drawn_selection(&mut planner, &config);
+        let task = planner
+            .characterization_template()
+            .unwrap()
+            .unwrap()
+            .narrow(&planner)
+            .unwrap()
+            .unwrap();
+        if same_group {
+            let origin = planner.relationship_pending.as_ref().unwrap().origin;
+            planner.relationship_pending.as_mut().unwrap().origin = PlanningBoundaryId::new();
+            let stale_checked = task
+                .check_output(crate::components::planning::CharacterizationsResult {
+                    characterizations: vec![candidate_id.clone()],
+                })
+                .unwrap();
+            let unchanged = planner.state.clone();
+            assert!(planner.apply_draw_characterizations(stale_checked).is_err());
+            assert_eq!(planner.state, unchanged);
+            planner.relationship_pending.as_mut().unwrap().origin = origin;
+        }
+        let checked = task
+            .check_output(crate::components::planning::CharacterizationsResult {
+                characterizations: vec![candidate_id.clone()],
+            })
+            .unwrap();
+        let before = planner.boundary;
+        planner.apply_draw_characterizations(checked).unwrap();
+        assert_ne!(planner.boundary, before);
+        assert_eq!(
+            planner.relationship_pending.as_ref().unwrap().origin,
+            planner.boundary
+        );
+        planner.finalize_relationship_characterization().unwrap();
+        assert_eq!(planner.state.relationships.choice.is_none(), same_group);
+        if same_group {
+            assert_eq!(
+                planner.state.relationships.groups[&group.id].missed_opportunities,
+                0,
+            );
+        }
+        let late = planner
+            .characterization_template()
+            .unwrap()
+            .unwrap()
+            .narrow(&planner)
+            .unwrap()
+            .unwrap()
+            .check_output(crate::components::planning::CharacterizationsResult {
+                characterizations: vec![candidate_id],
+            })
+            .unwrap();
+        let finalized = planner.state.clone();
+        assert!(planner.apply_draw_characterizations(late).is_err());
+        assert_eq!(planner.state, finalized);
+        if !same_group {
+            assert_eq!(
+                planner
+                    .state
+                    .relationships
+                    .choice
+                    .as_ref()
+                    .unwrap()
+                    .group_id,
+                group.id
+            );
+        }
+    }
+}
+
+fn accept_relationships(
+    planner: &mut WorldPlanningSession,
+    background: Background<BackgroundChecked>,
+    value: RelationshipsResult,
+) {
+    let checked = planner
+        .check_recognition(
+            Recognition::new(RecognitionResult::Relationships(value)),
+            &background,
+        )
+        .unwrap();
+    planner
+        .prepare_recognitions(background, vec![checked])
+        .unwrap()
+        .apply(planner)
+        .unwrap();
+}
+
+#[test]
+fn time_jump_discards_old_opportunity_but_settles_prose_then_resumes() {
+    let config = config();
+    let group = &config.relationships.groups[0];
+    let mut planner = planner(&config, "jump");
+    planner.state.relationships.groups.insert(
+        group.id.clone(),
+        crate::components::planning::relationship::GroupState {
+            missed_opportunities: 7,
+            evidence_through: 1,
+        },
+    );
+    let jump = planner
+        .check_background(Background::new(
+            crate::components::planning::background::BackgroundUpdate {
+                target_time: "2026-10-20T14:00:00Z".into(),
+                foreground: planner.characters.clone(),
+                updates: vec![],
+                visible: vec![],
+            },
+        ))
+        .unwrap();
+    accept_relationships(&mut planner, jump, result(&config));
+    assert_eq!(planner.context.current_time, "2026-10-20T12:00:00Z");
+    planner.finalize_relationship_characterization().unwrap();
+    assert!(planner.state.relationships.choice.is_none());
+    assert_eq!(planner.state.relationships.through, 3);
+    assert_eq!(
+        planner.state.relationships.groups[&group.id].missed_opportunities,
+        0
+    );
+    assert_eq!(
+        planner.state.relationships.groups[&group.id].evidence_through,
+        2
+    );
+
+    let mut context = planner.context.clone();
+    let mut fresh = context.transcript.last().unwrap().clone();
+    fresh.turn.id = "turn-4".into();
+    fresh.turn.parent_turn_id = Some("turn-3".into());
+    fresh.turn.request_id = "request-4".into();
+    fresh.turn.turn_sequence = 4;
+    fresh.turn.end_time = "2026-10-20T14:02:00Z".into();
+    fresh.narrative = "下午，巧克力重新翻开图鉴，香草凑近看她指着的新蛋糕。".into();
+    context.current_time.clone_from(&fresh.turn.end_time);
+    context.session.last_turn_id = Some(fresh.turn.id.clone());
+    context.transcript.push(fresh);
+    let mut next = WorldPlanningSession::new(
+        planner.state.clone(),
+        &config,
+        context,
+        "继续翻看图鉴".into(),
+        "relationship-test-root".into(),
+    )
+    .unwrap();
+    let mut value = result(&config);
+    value.opportunities[0].evidence[0].turn = 4;
+    value.realizations = vec![RelationshipRealization {
+        turn: 4,
+        groups: vec![],
+    }];
+    let normal = background(&next);
+    accept_relationships(&mut next, normal, value);
+    next.finalize_relationship_characterization().unwrap();
+    assert!(next.state.relationships.choice.is_some());
+    assert_eq!(
+        next.state.relationships.groups[&group.id].missed_opportunities,
+        1
+    );
+}

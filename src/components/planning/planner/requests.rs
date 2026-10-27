@@ -161,6 +161,20 @@ struct CharacterizationInput<'a> {
     characterization_context: CharacterizationContext<'a>,
 }
 #[derive(Serialize)]
+struct RelationshipGroupView<'a> {
+    id: &'a str,
+    actor: &'a str,
+    counterpart: &'a str,
+    definition: &'a str,
+    candidates: Vec<CandidateView<'a>>,
+}
+#[derive(Serialize)]
+struct RelationshipsInput<'a> {
+    relationship_groups: Vec<RelationshipGroupView<'a>>,
+    opportunity_turns: Vec<TurnRef>,
+    realization_turns: Vec<TurnRef>,
+}
+#[derive(Serialize)]
 struct CouplingInput<'a> {
     scene: &'a str,
     player_character: &'a str,
@@ -570,10 +584,55 @@ impl WorldPlanningSession<'_> {
             rules,
         )
     }
+    fn relationships_request(&self) -> Result<PlanningRequest> {
+        let opportunity_turns = self.recent_turns(PlanningTask::Relationships);
+        let through = u64::try_from(self.state().relationships.through)
+            .map_err(|_| invalid("relationship observation boundary exceeds turn range"))?;
+        let realization_turns: Vec<_> = self
+            .context()
+            .transcript
+            .iter()
+            .filter(|t| t.turn.turn_sequence > through)
+            .map(|t| t.turn.turn_sequence)
+            .collect();
+        let mut turns: BTreeSet<_> = opportunity_turns.iter().copied().collect();
+        turns.extend(&realization_turns);
+        self.recognition_request::<_, super::super::tasks::RelationshipsResult>(
+            PlanningTask::Relationships,
+            RelationshipsInput {
+                relationship_groups: self
+                    .relationships
+                    .groups
+                    .iter()
+                    .map(|group| RelationshipGroupView {
+                        id: &group.id,
+                        actor: &group.actor,
+                        counterpart: &group.counterpart,
+                        definition: &group.definition,
+                        candidates: self
+                            .relationships
+                            .candidates
+                            .iter()
+                            .filter(|c| c.weight > 0 && group.candidate_ids.contains(&c.id))
+                            .map(CandidateView::from)
+                            .collect(),
+                    })
+                    .collect(),
+                opportunity_turns: turn_refs(opportunity_turns),
+                realization_turns: turn_refs(realization_turns),
+            },
+            turns,
+            &self.instructions[&PlanningTask::Relationships],
+        )
+    }
     /// Each schema and history selection belongs to its own function contract.
     pub fn recognition_tasks(&self) -> Result<Vec<PlanningRequest>> {
+        let mut requests = Vec::new();
+        if self.relationships.enabled {
+            requests.push(self.relationships_request()?);
+        }
         if !self.drama_enabled() {
-            return Ok(Vec::new());
+            return Ok(requests);
         }
         let state = self
             .state()
@@ -581,11 +640,11 @@ impl WorldPlanningSession<'_> {
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?;
         let rules = |task| &self.instructions[&task];
-        let mut requests = vec![
+        requests.extend([
             self.persona_request(state, rules(PlanningTask::Persona))?,
             self.interaction_request(state, rules(PlanningTask::Interaction))?,
             self.event_request(state, rules(PlanningTask::Events))?,
-        ];
+        ]);
         if self
             .context()
             .transcript

@@ -72,6 +72,7 @@ pub trait PlanningFixture: Sized {
                         | Events
                         | Metrics
                         | Characterizations
+                        | Relationships
                         | OpeningReview
                 )
             }),
@@ -93,7 +94,7 @@ pub trait PlanningFixture: Sized {
             PlanningTask::VARIANTS.iter().copied().filter(|task| {
                 matches!(
                     task,
-                    Persona | Events | Metrics | Characterizations | OpeningReview
+                    Persona | Events | Metrics | Characterizations | Relationships | OpeningReview
                 )
             }),
             client,
@@ -105,10 +106,9 @@ pub trait PlanningFixture: Sized {
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
-            PlanningTask::VARIANTS
-                .iter()
-                .copied()
-                .filter(|task| matches!(task, Persona | Metrics | Characterizations)),
+            PlanningTask::VARIANTS.iter().copied().filter(|task| {
+                matches!(task, Persona | Metrics | Characterizations | Relationships)
+            }),
             client,
         )
     }
@@ -265,10 +265,13 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
         Self {
             database: config.database().clone(),
             workflow: config.workflow().clone().into_unchecked(),
-            planner: config
-                .planner()
-                .clone()
-                .map(|checked| checked.into_unchecked().0),
+            planner: config.planner().clone().map(|checked| {
+                let mut planning = checked.into_unchecked().0;
+                // Ordinary fixtures isolate the capability under test; relationship
+                // runtime tests enable their independent task explicitly.
+                planning.relationships.enabled = false;
+                planning
+            }),
             drama_designer: config.drama_designer().cloned(),
             writer: config.writer().clone().into_unchecked(),
             revision_writer: config.revision_writer().clone().into_unchecked(),

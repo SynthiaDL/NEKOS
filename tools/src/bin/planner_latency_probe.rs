@@ -24,6 +24,8 @@ enum Component {
     Metrics,
     #[value(name = "drama_characterizations")]
     Characterizations,
+    #[value(name = "relationships")]
+    Relationships,
 }
 impl Component {
     fn task(self) -> PlanningTask {
@@ -33,6 +35,7 @@ impl Component {
             Self::Events => PlanningTask::Events,
             Self::Metrics => PlanningTask::Metrics,
             Self::Characterizations => PlanningTask::Characterizations,
+            Self::Relationships => PlanningTask::Relationships,
         }
     }
 }

@@ -159,11 +159,11 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         *drama.minute_cap_mut() = 0.0;
     });
     let writer = FakeWriter::new(vec![
-        Ok(draft(1, "巧克力：发现贝壳了，我想做挂件。")),
-        Ok(draft(1, "红豆：挂件做好了。")),
-        Ok(draft(1, "巧克力：我把挂件收好了。")),
-        Ok(draft(1, "巧克力：大家看看我的挂件！")),
-        Ok(draft(1, "香草：看到了，很好看。")),
+        Ok(draft("巧克力：发现贝壳了，我想做挂件。")),
+        Ok(draft("红豆：挂件做好了。")),
+        Ok(draft("巧克力：我把挂件收好了。")),
+        Ok(draft("巧克力：大家看看我的挂件！")),
+        Ok(draft("香草：看到了，很好看。")),
     ]);
     let received_inputs = writer.writes.clone();
     let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(5), p)

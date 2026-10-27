@@ -206,11 +206,8 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         ..Default::default()
     };
     let writer = FakeWriter::new(vec![
-        Ok(draft(1, "时雨：夹进书里，就算哥哥接单了。")),
-        Ok(draft(
-            1,
-            "时雨：这张供货单先给哥哥看看，要不要接由哥哥决定。",
-        )),
+        Ok(draft("时雨：夹进书里，就算哥哥接单了。")),
+        Ok(draft("时雨：这张供货单先给哥哥看看，要不要接由哥哥决定。")),
     ]);
     let captured_inputs = writer.writes.clone();
     let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
@@ -287,9 +284,9 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         ..Default::default()
     };
     let writer = FakeWriter::new(vec![
-        Ok(draft(1, "时雨：哥哥已经接单。")),
-        Ok(draft(1, "时雨：那我们先替哥哥安排赶工。")),
-        Ok(draft(1, "时雨：先看看委托内容吧。")),
+        Ok(draft("时雨：哥哥已经接单。")),
+        Ok(draft("时雨：那我们先替哥哥安排赶工。")),
+        Ok(draft("时雨：先看看委托内容吧。")),
     ]);
     let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
         .unwrap()
@@ -329,7 +326,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             ..Default::default()
         };
         let writer = FakeWriter::new(vec![
-            Ok(draft(1, "时雨：哥哥已经接单。")),
+            Ok(draft("时雨：哥哥已经接单。")),
             Err(ComponentError::InvalidModelOutput("revision failed".into()).into()),
         ]);
         let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())

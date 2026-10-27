@@ -18,6 +18,35 @@ pub struct PlanningConfigFile {
     version: u32,
     planner: RawPlanner,
     drama_designer: RawDrama,
+    relationship_characterizations: RawRelationships,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRelationships {
+    enabled: bool,
+    base_probability: f64,
+    missed_probability_step: f64,
+    candidate_catalog_file: PathBuf,
+    group_catalog_file: PathBuf,
+}
+
+impl RawRelationships {
+    fn resolve(self, base: &Path) -> Result<crate::components::planning::relationship::Config> {
+        let candidates = serde_json::from_str(&read(base, &self.candidate_catalog_file)?)
+            .map_err(|source| Error::InvalidConfiguration(source.to_string()))
+            .map_err(|error| error.at_file(&base.join(&self.candidate_catalog_file)))?;
+        let groups = serde_json::from_str(&read(base, &self.group_catalog_file)?)
+            .map_err(|source| Error::InvalidConfiguration(source.to_string()))
+            .map_err(|error| error.at_file(&base.join(&self.group_catalog_file)))?;
+        Ok(crate::components::planning::relationship::Config {
+            enabled: self.enabled,
+            base_probability: self.base_probability,
+            missed_probability_step: self.missed_probability_step,
+            candidates,
+            groups,
+        })
+    }
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,9 +76,9 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 2 {
+        if file.version != 3 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v2 is supported",
+                "unsupported planning config version {}; only v3 is supported",
                 file.version
             )));
         }
@@ -65,6 +94,7 @@ impl PlanningConfigFile {
             self.planner,
             self.drama_designer.enabled,
             self.drama_designer.characterizations_enabled,
+            self.relationship_characterizations.resolve(base)?,
         )?;
         if let Some(planning) = &planning {
             planning.validate()?;
@@ -127,6 +157,7 @@ impl PlanningConfigFile {
             self.planner,
             self.drama_designer.enabled,
             self.drama_designer.characterizations_enabled,
+            self.relationship_characterizations.resolve(base)?,
         )?;
         let drama = checked_drama(base, self.drama_designer, planner.as_ref())?;
         Ok((planner, drama))
@@ -137,6 +168,7 @@ fn planner(
     raw: RawPlanner,
     drama_enabled: bool,
     characterizations_enabled: bool,
+    relationships: crate::components::planning::relationship::Config,
 ) -> Result<Option<PlanningConfig>> {
     if !raw.enabled {
         return Ok(None);
@@ -145,7 +177,9 @@ fn planner(
     for task in PlanningTask::VARIANTS.iter().copied().filter(|task| {
         task.uses_planner_instructions()
             && (*task == PlanningTask::Background
+                || (*task == PlanningTask::Relationships && relationships.enabled)
                 || (drama_enabled
+                    && *task != PlanningTask::Relationships
                     && (*task != PlanningTask::Characterizations || characterizations_enabled)))
     }) {
         let files = raw.instructions_files.get(&task).ok_or_else(|| {
@@ -160,6 +194,7 @@ fn planner(
         instructions: loaded,
         characters: raw.characters,
         input_windows: raw.input_windows,
+        relationships,
     };
     Ok(Some(config))
 }

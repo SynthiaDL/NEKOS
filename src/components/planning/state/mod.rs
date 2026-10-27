@@ -1,6 +1,6 @@
 //! Persistent Planning component state: background facts, recognition progress, and
 //! dramatic proposals/control state. This is not a complete world-fact database.
-//! v17 is current; v16 is migrated only at this stored-document boundary.
+//! v18 is current; v16/v17 migrate only at this stored-document boundary.
 use crate::components::error::Error;
 use crate::components::error::Result;
 mod migrate;
@@ -14,15 +14,17 @@ pub struct PlanningState {
     pub observed_through_turn_id: Option<String>,
     pub background: crate::components::planning::background::BackgroundState,
     pub drama: Option<crate::components::planning::drama::DramaState>,
+    pub relationships: crate::components::planning::relationship::State,
 }
 impl Default for PlanningState {
     fn default() -> Self {
         Self {
-            version: 17,
+            version: 18,
             through_time: None,
             observed_through_turn_id: None,
             background: crate::components::planning::background::BackgroundState::default(),
             drama: Some(crate::components::planning::drama::DramaState::default()),
+            relationships: crate::components::planning::relationship::State::default(),
         }
     }
 }
@@ -33,11 +35,16 @@ impl PlanningState {
 
     pub(crate) fn decode_at(raw: &str, committed_turn: Option<usize>) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(raw)?;
-        if !matches!(value["version"].as_u64(), Some(16 | 17)) || !value["background"].is_object() {
+        if !matches!(value["version"].as_u64(), Some(16..=18)) || !value["background"].is_object() {
             return Err(Error::IncompatiblePlanningState);
         }
         let value = if value["version"] == 16 {
             migrate::to_current(value, committed_turn)?
+        } else {
+            value
+        };
+        let value = if value["version"] == 17 {
+            migrate::relationships_to_current(value, committed_turn)?
         } else {
             value
         };

@@ -92,8 +92,20 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             self.record_events(&drawn.task, events, trace).await?;
             planner.apply_draw_characterizations(result?)?;
         }
+        planner.finalize_relationship_characterization()?;
         if config.is_some() {
             self.design_creative(&mut planner, &root, trace).await?;
+        }
+        if let Some(diagnostic) = planner.relationship_diagnostic()? {
+            trace
+                .record_stage(
+                    "relationship_draw",
+                    "local",
+                    "relationship_opportunity_rng",
+                    serde_json::to_string(&diagnostic)?,
+                    ModelMetrics::default(),
+                )
+                .await?;
         }
         trace
             .record_stage(

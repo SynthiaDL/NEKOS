@@ -83,10 +83,10 @@ async fn expression_style_monitor_revises_repetition_and_keeps_audit_configurati
         .unwrap()
         .rejection_step = 1.0;
     let writer = FakeWriter::new(vec![
-        Ok(draft(1, "香草：机能停止。")),
-        Ok(draft(1, "香草：机能停止。")),
-        Ok(draft(1, "香草：我想再待一会儿。")),
-        Ok(draft(1, "香草：暖和。")),
+        Ok(draft("香草：机能停止。")),
+        Ok(draft("香草：机能停止。")),
+        Ok(draft("香草：我想再待一会儿。")),
+        Ok(draft("香草：暖和。")),
     ]);
     let captured_inputs = writer.writes.clone();
     let corrector = FakeCorrector::passing(4);
@@ -208,7 +208,7 @@ async fn missing_expression_style_client_is_rejected_before_generating_a_candida
     config.review.expression_frequency.policy = None;
     let error = fixture_runtime(
         storage.clone(),
-        FakeWriter::new(vec![Ok(draft(1, "香草：机能停止。"))]),
+        FakeWriter::new(vec![Ok(draft("香草：机能停止。"))]),
         FakeCorrector::passing(1),
         config,
     )

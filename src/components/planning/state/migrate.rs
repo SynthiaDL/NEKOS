@@ -1,6 +1,32 @@
-//! Historical v16 payloads migrate only at the stored-document boundary.
+//! Historical v16/v17 payloads migrate only at the stored-document boundary.
 //! Model outputs and live domain transitions must already use the current shape.
 use serde_json::{Value, json};
+
+/// Begin relationship scheduling at the loaded commit, without replaying pre-feature history.
+pub(super) fn relationships_to_current(
+    mut world: Value,
+    committed_turn: Option<usize>,
+) -> crate::components::error::Result<Value> {
+    let inferred = world["drama"]["window_turns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .max()
+        .unwrap_or(0)
+        .max(world["drama"]["appearances_through"].as_u64().unwrap_or(0));
+    let inferred = usize::try_from(inferred)
+        .map_err(|_| crate::components::error::Error::IncompatiblePlanningState)?;
+    let boundary = committed_turn.unwrap_or(inferred);
+    let state = crate::components::planning::relationship::State {
+        through: boundary,
+        last_advanced_turn: boundary,
+        ..Default::default()
+    };
+    world["relationships"] = serde_json::to_value(state)?;
+    world["version"] = json!(18);
+    Ok(world)
+}
 
 pub(super) fn normalize(mut world: Value) -> Value {
     let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) else {
@@ -293,7 +319,7 @@ mod tests {
         old["drama"]["last_trace"] =
             json!({"turn":9000,"topology_adjustments":["diagnostic only"]});
         let decoded = PlanningState::decode_at(&old.to_string(), Some(20)).unwrap();
-        assert_eq!(decoded.version, 17);
+        assert_eq!(decoded.version, 18);
         let drama = decoded.drama.as_ref().unwrap();
         assert_eq!(json!(drama.pressure), json!(8.5));
         assert_eq!(drama.persona_evidence_floor, 20);

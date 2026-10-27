@@ -46,7 +46,7 @@ pub fn world_inputs(
         .timing()
         .map(|timing| (timing.previous_time(), timing.narrative_start()));
     let writer = writer_world_input(inputs.writing_view(Some(state), turn), timing)?;
-    let review = review_world_input(Some(&inputs), Some(&state.review_view()))?;
+    let review = review_world_input(Some(&inputs), Some(&state.review_view(turn)))?;
     let feedback = proposal_feedback_input(&proposals, records);
     Ok((writer + &feedback, review + &feedback))
 }

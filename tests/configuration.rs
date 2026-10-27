@@ -618,7 +618,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("version = 2", "version = 0", 1),
+            &source.replacen("version = 3", "version = 0", 1),
             Path::new(".")
         )
         .is_err()

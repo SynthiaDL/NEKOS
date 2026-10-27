@@ -88,6 +88,18 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
                     serde_json::json!({"target_time":time,"foreground":foreground,"updates":[],"visible":[]}),
                 ));
             }
+            if r.name == "relationship_characterizations" {
+                return Ok(output(serde_json::json!({
+                    "opportunities": [],
+                    "block_new_reason": null,
+                    "realizations": input["drama"]["realization_turns"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|t| serde_json::json!({"turn":t["turn"],"groups":[]}))
+                        .collect::<Vec<_>>()
+                })));
+            }
             let state = &input["drama"]["state"];
             let reviews = state["directions"].as_array().into_iter().flatten().filter_map(|d| d.get("episode")).map(|e| {
                 serde_json::json!({"episode_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null})).collect::<Vec<_>>()})
@@ -134,6 +146,7 @@ pub(crate) fn background_prompts() -> StartupFixture {
         std::path::Path::new("planning.toml"),
     )
     .unwrap();
+    p.planner.as_mut().unwrap().relationships.enabled = false;
     p
 }
 
@@ -142,6 +155,7 @@ pub(crate) fn endpoint_prompts() -> StartupFixture {
     let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     p.planner = production.planner;
     p.drama_designer = production.drama_designer;
+    p.planner.as_mut().unwrap().relationships.enabled = false;
     crate::typestate::edit_drama(&mut p, |drama| {
         drama.intervention_mut().activity_coupling.enabled = false;
         // Existing fixtures exercise the pre-review pipeline; review regressions opt in below.

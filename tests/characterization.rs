@@ -183,7 +183,7 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
     assert!(ss[0].characterization.is_none());
 }
 #[test]
-fn applicable_subset_zero_weights_and_disabled_feature() {
+fn applicable_subset_and_zero_weights() {
     let mut cs = config().characterizations().clone();
     let fg = vec!["红豆".into(), "椰子".into()];
     let offered = cs.offered(&fg, "嘉祥");
@@ -208,9 +208,33 @@ fn applicable_subset_zero_weights_and_disabled_feature() {
         c.weight = 0;
     }
     assert!(cs.offered(&fg, "嘉祥").is_empty());
+}
+
+#[test]
+fn disabled_characterization_suppresses_otherwise_eligible_candidates() {
+    let mut cs = config().characterizations().clone();
+    let foreground = vec!["红豆".into(), "椰子".into()];
+    let verdicts: Vec<_> = cs
+        .offered(&foreground, "嘉祥")
+        .iter()
+        .map(|c| c.id.clone())
+        .collect();
+    assert!(!verdicts.is_empty());
+    let initial = vec![selection(
+        "红豆",
+        "azuki_1",
+        Some("椰子"),
+        Scale::SingleBeat,
+    )];
+    let mut enabled = initial.clone();
+    assert!(!cs.assign(&mut enabled, &verdicts, "seed").is_empty());
+    assert!(enabled[0].characterization.is_some());
+
     cs.enabled = false;
-    assert!(cs.offered(&fg, "嘉祥").is_empty());
-    assert!(cs.assign(&mut ss, &[], "seed").is_empty());
+    assert!(cs.offered(&foreground, "嘉祥").is_empty());
+    let mut disabled = initial;
+    assert!(cs.assign(&mut disabled, &verdicts, "seed").is_empty());
+    assert!(disabled[0].characterization.is_none());
 }
 #[test]
 fn characterization_task_is_separate_from_recognition_and_has_its_own_contract() {

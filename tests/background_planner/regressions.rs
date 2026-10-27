@@ -17,7 +17,9 @@ fn settings() -> CheckedPlanningConfig {
         .unwrap()
         .resolve(Path::new("."))
         .unwrap();
-    CheckedPlanningConfig::new(p.unwrap(), d).unwrap()
+    let mut planning = p.unwrap();
+    planning.relationships.enabled = false;
+    CheckedPlanningConfig::new(planning, d).unwrap()
 }
 fn context(turns: usize) -> StoryContext {
     StoryContext {

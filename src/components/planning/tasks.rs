@@ -17,6 +17,7 @@ impl PlanningTask {
             Self::Events => "drama_events",
             Self::Metrics => "drama_metrics",
             Self::Characterizations => "drama_characterizations",
+            Self::Relationships => "relationship_characterizations",
             Self::Coupling => "activity_coupling",
             Self::Setups => "drama_setups",
             Self::Opening => "drama_opening",
@@ -76,6 +77,7 @@ impl PlanningRequest {
                 "scene",
                 "drama.catalog",
                 "drama.characterization_candidates",
+                "drama.relationship_groups",
             ],
             &["committed_turns"],
         )?);
@@ -113,12 +115,40 @@ pub struct MetricsResult {
 pub struct CharacterizationsResult {
     pub characterizations: Vec<String>,
 }
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelationshipOpportunity {
+    pub group_id: String,
+    pub candidates: Vec<String>,
+    pub evidence: Vec<RelationshipEvidence>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelationshipEvidence {
+    pub turn: usize,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelationshipRealization {
+    pub turn: usize,
+    pub groups: Vec<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelationshipsResult {
+    pub opportunities: Vec<RelationshipOpportunity>,
+    pub realizations: Vec<RelationshipRealization>,
+    #[serde(deserialize_with = "required_nullable_reason")]
+    #[schemars(required, schema_with = "nullable_reason_schema")]
+    pub block_new_reason: Option<String>,
+}
 #[derive(Debug, Clone)]
 pub enum RecognitionResult {
     Persona(PersonaResult),
     Interaction(InteractionResult),
     Events(EventsResult),
     Metrics(MetricsResult),
+    Relationships(RelationshipsResult),
     Coupling(crate::components::planning::drama::ActivityCoupling),
 }
 impl RecognitionResult {
@@ -128,6 +158,7 @@ impl RecognitionResult {
             PlanningTask::Interaction => Self::Interaction(serde_json::from_value(value)?),
             PlanningTask::Events => Self::Events(serde_json::from_value(value)?),
             PlanningTask::Metrics => Self::Metrics(serde_json::from_value(value)?),
+            PlanningTask::Relationships => Self::Relationships(serde_json::from_value(value)?),
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
             _ => {
                 return Err(ComponentError::InvalidModelOutput(
@@ -142,4 +173,10 @@ impl RecognitionResult {
 // Presence is mandatory on the model wire, while a missing prohibition is explicit null.
 fn nullable_reason_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     <Option<String> as schemars::JsonSchema>::json_schema(generator)
+}
+
+fn required_nullable_reason<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(deserializer)
 }

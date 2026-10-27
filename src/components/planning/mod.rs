@@ -16,7 +16,8 @@ pub use planner::{
 };
 pub use tasks::{
     CharacterizationsResult, EventsResult, InteractionResult, MetricsResult, PersonaResult,
-    PlanningRequest, PlanningTask, RecognitionResult,
+    PlanningRequest, PlanningTask, RecognitionResult, RelationshipEvidence,
+    RelationshipOpportunity, RelationshipRealization, RelationshipsResult,
 };
 
 pub mod designer;
@@ -25,6 +26,7 @@ pub mod background;
 pub mod characterization;
 pub mod drama;
 pub mod proposals;
+pub mod relationship;
 pub mod state;
 mod task;
 

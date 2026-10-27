@@ -28,6 +28,11 @@ pub struct RecognitionChecked {
     prepared: CheckedRecognition,
 }
 enum CheckedRecognition {
+    Relationships {
+        input: RelationshipInputReady,
+        observations: Vec<crate::components::planning::relationship::Observation>,
+        through: usize,
+    },
     Metrics(MetricsResult),
     Coupling(crate::components::planning::drama::ActivityCoupling),
     Persona {
@@ -100,6 +105,7 @@ pub struct UpdateReady {
     world: PlanningState,
     output: WorldPlanningUpdate,
     characterization_seed: Option<String>,
+    relationships: Option<RelationshipInputReady>,
     decision: super::super::drama::RoundDecision,
 }
 impl WorldUpdate<UpdateReady> {
@@ -114,12 +120,18 @@ impl WorldUpdate<UpdateReady> {
         planner.characterization_seed = self.state.characterization_seed;
         planner.decision = self.state.decision;
         planner.boundary = PlanningBoundaryId::new();
+        planner.relationship_finalized = false;
+        planner.relationship_pending = self.state.relationships.map(|input| RelationshipPending {
+            origin: planner.boundary,
+            input,
+        });
         Ok(())
     }
 }
 
 #[derive(Default)]
 struct Recognitions {
+    relationships: Option<RelationshipInputReady>,
     persona: Option<PersonaResult>,
     interaction: Option<InteractionResult>,
     events: Option<EventsResult>,
@@ -269,20 +281,18 @@ impl WorldPlanningSession<'_> {
             ));
         }
         let value = result.state.result;
-        let state = self
-            .state
-            .drama
-            .as_ref()
-            .ok_or_else(|| invalid("missing drama state"))?;
+        let state = self.state.drama.as_ref();
         let committed = self.committed_evidence()?;
         let player = &self.context.session.player_character;
         let turn = self.context.transcript.len() + 1;
         let prepared = match value {
+            RecognitionResult::Relationships(value) => self.prepare_relationships(value)?,
             RecognitionResult::Coupling(value) => {
                 value.validate()?;
                 CheckedRecognition::Coupling(value)
             }
             RecognitionResult::Persona(value) => {
+                let state = state.ok_or_else(|| invalid("missing drama state"))?;
                 let protected = crate::components::planning::drama::validate::validate_persona(
                     self.drama_config()?,
                     &value.eligibility,
@@ -313,6 +323,7 @@ impl WorldPlanningSession<'_> {
                 }
             }
             RecognitionResult::Interaction(value) => {
+                let state = state.ok_or_else(|| invalid("missing drama state"))?;
                 let activities = state.activities.clone();
                 let mut characters = self.characters.clone();
                 characters.push(player.clone());
@@ -357,6 +368,148 @@ impl WorldPlanningSession<'_> {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         value.metrics.validate(config, player, &turns)?;
         Ok(CheckedRecognition::Metrics(value))
+    }
+    fn prepare_relationships(
+        &self,
+        value: crate::components::planning::tasks::RelationshipsResult,
+    ) -> Result<CheckedRecognition> {
+        if !self.relationships.enabled {
+            return Err(invalid(
+                "disabled relationships must not return recognition",
+            ));
+        }
+        if value
+            .block_new_reason
+            .as_ref()
+            .is_some_and(|reason| reason.trim().is_empty())
+        {
+            return Err(invalid("relationship prohibition reason must not be empty"));
+        }
+        let recent: BTreeSet<_> = self
+            .recent_turns(PlanningTask::Relationships)
+            .into_iter()
+            .map(usize::try_from)
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|_| invalid("relationship turn exceeds platform index range"))?;
+        let mut seen = BTreeSet::new();
+        let mut opportunities = Vec::new();
+        for opportunity in value.opportunities {
+            let group = self
+                .relationships
+                .groups
+                .iter()
+                .find(|g| g.id == opportunity.group_id)
+                .ok_or_else(|| invalid("unknown relationship opportunity group"))?;
+            let mut candidates = BTreeSet::new();
+            if !seen.insert(group.id.clone())
+                || opportunity.candidates.is_empty()
+                || opportunity.candidates.iter().any(|id| {
+                    !candidates.insert(id)
+                        || !group.candidate_ids.contains(id)
+                        || !self
+                            .relationships
+                            .candidates
+                            .iter()
+                            .any(|c| c.id == *id && c.weight > 0)
+                })
+            {
+                return Err(invalid(
+                    "relationship opportunity needs unique offered candidates",
+                ));
+            }
+            let foreground = &self.state.background.foreground;
+            if !foreground.contains(&group.actor)
+                || (group.counterpart != self.context.session.player_character
+                    && !foreground.contains(&group.counterpart))
+            {
+                return Err(invalid(
+                    "relationship opportunity actors must be in the committed scene",
+                ));
+            }
+            let mut evidence = BTreeSet::new();
+            if opportunity.evidence.is_empty()
+                || opportunity
+                    .evidence
+                    .iter()
+                    .any(|e| !recent.contains(&e.turn) || !evidence.insert(e.turn))
+            {
+                return Err(invalid(
+                    "relationship opportunity evidence must cite unique recent turns",
+                ));
+            }
+            opportunities.push(crate::components::planning::relationship::Opportunity {
+                group_id: opportunity.group_id,
+                candidate_ids: opportunity.candidates,
+            });
+        }
+        let (observations, through) = self.prepare_relationship_realizations(value.realizations)?;
+        Ok(CheckedRecognition::Relationships {
+            input: RelationshipInputReady {
+                opportunities,
+                block_new_reason: value.block_new_reason,
+            },
+            observations,
+            through,
+        })
+    }
+    fn prepare_relationship_realizations(
+        &self,
+        realizations: Vec<crate::components::planning::tasks::RelationshipRealization>,
+    ) -> Result<(
+        Vec<crate::components::planning::relationship::Observation>,
+        usize,
+    )> {
+        let expected: BTreeSet<_> = self
+            .context
+            .transcript
+            .iter()
+            .map(|t| usize::try_from(t.turn.turn_sequence))
+            .collect::<std::result::Result<BTreeSet<_>, _>>()
+            .map_err(|_| invalid("relationship turn exceeds platform index range"))?
+            .into_iter()
+            .filter(|turn| *turn > self.state.relationships.through)
+            .collect();
+        let mut realized_turns = BTreeSet::new();
+        let mut by_group = std::collections::BTreeMap::<String, Vec<usize>>::new();
+        for realized in realizations {
+            if !expected.contains(&realized.turn) || !realized_turns.insert(realized.turn) {
+                return Err(invalid(
+                    "relationship realizations must uniquely cover new committed turns",
+                ));
+            }
+            let mut groups = BTreeSet::new();
+            for group_id in realized.groups {
+                if !groups.insert(group_id.clone())
+                    || !self.relationships.groups.iter().any(|g| g.id == group_id)
+                {
+                    return Err(invalid(
+                        "relationship realization needs unique configured groups",
+                    ));
+                }
+                by_group.entry(group_id).or_default().push(realized.turn);
+            }
+        }
+        if realized_turns != expected {
+            return Err(invalid(
+                "relationship realizations omitted a new committed turn",
+            ));
+        }
+        let observations = by_group
+            .into_iter()
+            .map(
+                |(group_id, turns)| crate::components::planning::relationship::Observation {
+                    group_id,
+                    turns,
+                },
+            )
+            .collect();
+        Ok((
+            observations,
+            expected
+                .last()
+                .copied()
+                .unwrap_or(self.state.relationships.through),
+        ))
     }
     fn prepare_events(
         &self,
@@ -457,18 +610,17 @@ impl WorldPlanningSession<'_> {
         let mut protected = std::collections::BTreeSet::new();
         let mut reviews = Vec::new();
         for result in values {
-            if result.state.origin != self.boundary
-                || result.state.background != background.state.identity
-            {
-                return Err(invalid(
-                    "recognition belongs to a different planning boundary or background",
-                ));
-            }
-            let drama = next
-                .drama
-                .as_mut()
-                .ok_or_else(|| invalid("missing drama state"))?;
-            let duplicate = match result.state.prepared {
+            let prepared = self.take_checked_recognition(result, background.state.identity)?;
+            let duplicate = match prepared {
+                CheckedRecognition::Relationships {
+                    input,
+                    observations,
+                    through,
+                } => {
+                    next.relationships
+                        .observe(self.relationships, &observations, through)?;
+                    batch.relationships.replace(input).is_some()
+                }
                 CheckedRecognition::Metrics(value) => batch.metrics.replace(value).is_some(),
                 CheckedRecognition::Coupling(value) => batch.coupling.replace(value).is_some(),
                 CheckedRecognition::Persona {
@@ -477,12 +629,20 @@ impl WorldPlanningSession<'_> {
                     appearances,
                     through,
                 } => {
+                    let drama = next
+                        .drama
+                        .as_mut()
+                        .ok_or_else(|| invalid("missing drama state"))?;
                     protected = actors;
                     drama.appearances = appearances;
                     drama.appearances_through_turn = through;
                     batch.persona.replace(value).is_some()
                 }
                 CheckedRecognition::Interaction { value, activities } => {
+                    let drama = next
+                        .drama
+                        .as_mut()
+                        .ok_or_else(|| invalid("missing drama state"))?;
                     drama.activities = activities;
                     batch.interaction.replace(value).is_some()
                 }
@@ -491,6 +651,10 @@ impl WorldPlanningSession<'_> {
                     creative,
                     reviews: changes,
                 } => {
+                    let drama = next
+                        .drama
+                        .as_mut()
+                        .ok_or_else(|| invalid("missing drama state"))?;
                     drama.creative = *creative;
                     reviews = changes;
                     batch.events.replace(value).is_some()
@@ -499,6 +663,10 @@ impl WorldPlanningSession<'_> {
             if duplicate {
                 return Err(invalid("duplicate recognition component"));
             }
+        }
+        let relationships = batch.relationships.take();
+        if self.relationships.enabled && relationships.is_none() {
+            return Err(invalid("missing relationship recognition"));
         }
         let (mut output, coupling) = batch.output(background.value, self.config.is_some())?;
         if let Some(coupling) = coupling {
@@ -522,9 +690,22 @@ impl WorldPlanningSession<'_> {
                 world: next,
                 output,
                 characterization_seed,
+                relationships,
                 decision,
             },
         })
+    }
+    fn take_checked_recognition(
+        &self,
+        result: Recognition<RecognitionChecked>,
+        background: BackgroundAcceptanceId,
+    ) -> Result<CheckedRecognition> {
+        if result.state.origin != self.boundary || result.state.background != background {
+            return Err(invalid(
+                "recognition belongs to a different planning boundary or background",
+            ));
+        }
+        Ok(result.state.prepared)
     }
     /// Check an external aggregate through the same single-component acceptance path.
     fn prepare_update(&self, value: WorldPlanningUpdate) -> Result<WorldUpdate<UpdateReady>> {
@@ -563,6 +744,14 @@ impl WorldPlanningSession<'_> {
         &self.decision
     }
     pub(crate) fn into_plan(mut self) -> Result<(StoryContext, PlannedWorld)> {
+        if self.relationships.enabled
+            && (!self.relationship_finalized
+                || self.state.relationships.last_advanced_turn != self.context.transcript.len() + 1)
+        {
+            return Err(invalid(
+                "relationship characterization has not been finalized",
+            ));
+        }
         let start = self
             .state
             .through_time
@@ -685,7 +874,9 @@ impl PlanReview {
             .map(|p| p.inputs.writing_view(Some(&p.snapshot), self.turn))
     }
     pub fn review_view(&self) -> Option<ReviewView<'_>> {
-        self.plan.as_ref().map(|p| p.snapshot.review_view())
+        self.plan
+            .as_ref()
+            .map(|p| p.snapshot.review_view(self.turn))
     }
 }
 
@@ -844,6 +1035,34 @@ impl WorldPlanningSession<'_> {
     }
 }
 
+struct RelationshipPending {
+    origin: PlanningBoundaryId,
+    input: RelationshipInputReady,
+}
+
+struct RelationshipInputReady {
+    opportunities: Vec<crate::components::planning::relationship::Opportunity>,
+    block_new_reason: Option<String>,
+}
+
+fn ordinary_relationship_group_is_assigned(
+    group: &crate::components::planning::relationship::Group,
+    selections: &[&crate::components::planning::drama::Selection],
+) -> bool {
+    selections.iter().any(|selection| {
+        selection.actor == group.actor
+            && selection.realization.counterpart() == Some(&group.counterpart)
+            && selection
+                .characterization
+                .as_ref()
+                .is_some_and(|chosen| group.candidate_ids.contains(&chosen.id))
+    })
+}
+
+#[cfg(test)]
+#[path = "relationship_tests.rs"]
+mod relationship_tests;
+
 pub struct WorldPlanningSession<'cfg> {
     state: PlanningState,
     boundary: PlanningBoundaryId,
@@ -859,6 +1078,9 @@ pub struct WorldPlanningSession<'cfg> {
     input: String,
     seed_material: String,
     characterization_seed: Option<String>,
+    pub(super) relationships: &'cfg crate::components::planning::relationship::Config,
+    relationship_pending: Option<RelationshipPending>,
+    relationship_finalized: bool,
     decision: super::super::drama::RoundDecision,
     drama_start_time: String,
     output: Option<WorldPlanningUpdate>,
@@ -894,6 +1116,22 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     /// Diagnostic serialization does not expose the mutable state representation to workflow.
     pub(crate) fn draw_diagnostic(&self) -> Result<String> {
         Ok(serde_json::to_string(&self.state.drama)?)
+    }
+    /// A current-turn policy trace for workflow diagnostics; it never drives scheduling.
+    pub fn relationship_diagnostic(&self) -> Result<Option<serde_json::Value>> {
+        if !self.relationships.enabled
+            || !self.relationship_finalized
+            || self.state.relationships.last_advanced_turn != self.context.transcript.len() + 1
+        {
+            return Ok(None);
+        }
+        self.state
+            .relationships
+            .trace
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(Into::into)
     }
     pub fn context(&self) -> &StoryContext {
         &self.context
@@ -931,7 +1169,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     ) -> Result<Self> {
         let planning = settings.planner();
         let config = settings.drama();
-        if state.version != 17
+        if state.version != 18
             || state
                 .through_time
                 .as_ref()
@@ -976,6 +1214,9 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             input,
             seed_material,
             characterization_seed: None,
+            relationships: settings.relationships(),
+            relationship_pending: None,
+            relationship_finalized: false,
             decision: super::super::drama::RoundDecision::default(),
             drama_start_time,
             output: None,
@@ -1000,12 +1241,90 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             .collect()
     }
 
+    /// Consume checked opportunities once, after ordinary characterization assignment.
+    pub fn finalize_relationship_characterization(&mut self) -> Result<()> {
+        if !self.relationships.enabled {
+            return Ok(());
+        }
+        let pending = self
+            .relationship_pending
+            .as_ref()
+            .ok_or_else(|| invalid("relationship recognition has not been accepted"))?;
+        if pending.origin != self.boundary {
+            return Err(invalid(
+                "relationship recognition belongs to an obsolete planning boundary",
+            ));
+        }
+        let prohibited = pending.input.block_new_reason.is_some();
+        let jumped = self
+            .output
+            .as_ref()
+            .ok_or_else(|| invalid("planning endpoint has not been accepted"))?
+            .background
+            .advances_time_from(&self.context.current_time)?;
+        let ordinary = self.drawn_characterization_selections();
+        let opportunities: Vec<_> = pending
+            .input
+            .opportunities
+            .iter()
+            .filter(|opportunity| {
+                if prohibited || jumped {
+                    return false;
+                }
+                self.relationships.groups.iter().any(|group| {
+                    group.id == opportunity.group_id
+                        && self.state.background.foreground.contains(&group.actor)
+                        && (group.counterpart == self.context.session.player_character
+                            || self
+                                .state
+                                .background
+                                .foreground
+                                .contains(&group.counterpart))
+                        && !ordinary_relationship_group_is_assigned(group, &ordinary)
+                })
+            })
+            .cloned()
+            .collect();
+        let seed = crate::components::planning::drama::projection::sampling_seed(
+            &format!("{}:relationship-characterizations", self.seed_material),
+            self.context.session.last_turn_id.as_deref(),
+            &self.input,
+        )?;
+        let mut next = self.state.relationships.clone();
+        next.advance(
+            self.relationships,
+            &self.relationships.candidates,
+            &opportunities,
+            self.context.transcript.len() + 1,
+            &seed,
+        )?;
+        self.state.relationships = next;
+        self.relationship_pending = None;
+        self.relationship_finalized = true;
+        self.boundary = PlanningBoundaryId::new();
+        Ok(())
+    }
+
     pub(crate) fn apply_draw_characterizations(
         &mut self,
         verdicts: crate::components::planning::recognition::DrawVerdicts<
             crate::components::planning::recognition::DrawChecked,
         >,
     ) -> Result<()> {
+        if self.relationships.enabled && self.relationship_finalized {
+            return Err(invalid(
+                "ordinary characterization must precede relationship finalization",
+            ));
+        }
+        if self
+            .relationship_pending
+            .as_ref()
+            .is_some_and(|pending| pending.origin != self.boundary)
+        {
+            return Err(invalid(
+                "relationship recognition belongs to an obsolete planning boundary",
+            ));
+        }
         let verdicts = verdicts.into_values_for(self.boundary)?.characterizations;
         let config = self.config.ok_or_else(|| invalid("drama is disabled"))?;
         let turn = self.context.transcript.len() + 1;
@@ -1051,6 +1370,9 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             }
         }
         self.boundary = PlanningBoundaryId::new();
+        if let Some(pending) = &mut self.relationship_pending {
+            pending.origin = self.boundary;
+        }
         Ok(())
     }
 
@@ -1209,7 +1531,7 @@ mod tests {
         let (reviewed, records) = review.into_parts();
         assert_eq!(records.len(), 1);
         let document = reviewed.unwrap().into_commit().into_document().unwrap();
-        let committed: PlanningState = document.decode(17).unwrap();
+        let committed: PlanningState = document.decode(18).unwrap();
         let creative = &committed.drama.unwrap().creative;
         let before = &original.drama.unwrap().creative;
         assert_eq!(creative.events, before.events);
@@ -1255,7 +1577,7 @@ mod tests {
             let decoded = world.map(|p| {
                 p.into_document()
                     .unwrap()
-                    .decode::<PlanningState>(17)
+                    .decode::<PlanningState>(18)
                     .unwrap()
             });
             assert_eq!(decoded, original);

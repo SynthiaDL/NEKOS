@@ -129,6 +129,16 @@ impl CharacterizationTemplate {
     }
 }
 impl DrawCharacterizations {
+    pub(crate) fn check_output(
+        &self,
+        value: CharacterizationsResult,
+    ) -> Result<DrawVerdicts<DrawChecked>> {
+        DrawVerdicts {
+            value,
+            state: crate::contracts::state::Unchecked,
+        }
+        .check(self)
+    }
     pub(crate) async fn recognize<C: crate::inference::types::StructuredClient + ?Sized>(
         &self,
         call: &PlanningCallExecutor<'_, C>,
@@ -136,11 +146,7 @@ impl DrawCharacterizations {
         events: &mut Vec<CallEvent>,
     ) -> Result<DrawVerdicts<DrawChecked>> {
         call.finish(&self.task, raw, events, |raw| {
-            DrawVerdicts {
-                value: raw.decode()?,
-                state: crate::contracts::state::Unchecked,
-            }
-            .check(self)
+            self.check_output(raw.decode()?)
         })
         .await
     }

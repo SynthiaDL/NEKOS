@@ -58,7 +58,7 @@ impl FakeWriter {
     pub(crate) fn successful(count: usize) -> Self {
         Self::new(
             (0..count)
-                .map(|_| Ok(draft(1, "巧克力：主人，欢迎回来！")))
+                .map(|_| Ok(draft("巧克力：主人，欢迎回来！")))
                 .collect(),
         )
     }
@@ -322,9 +322,9 @@ pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
     prompts
 }
 
-pub(crate) fn draft(elapsed_minutes: u32, narrative: &str) -> TurnDraft {
+pub(crate) fn draft(narrative: &str) -> TurnDraft {
     TurnDraft {
-        elapsed_minutes,
+        elapsed_minutes: 0,
         narrative: narrative.into(),
         options: Vec::new(),
     }

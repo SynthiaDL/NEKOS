@@ -850,20 +850,22 @@ mod tests {
             .apply(planner)
             .unwrap();
     }
+    fn creative_test_settings() -> crate::components::planning::config::CheckedPlanningConfig {
+        let prompts =
+            crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
+        let mut planning = prompts.planner().as_ref().unwrap().planner().clone();
+        planning.relationships.enabled = false;
+        crate::components::planning::config::CheckedPlanningConfig::new(
+            planning,
+            prompts.drama_designer().cloned(),
+        )
+        .unwrap()
+    }
     fn settled_planner(payoff: bool) -> WorldPlanningSession<'static> {
         static SETTINGS: std::sync::OnceLock<
             crate::components::planning::config::CheckedPlanningConfig,
         > = std::sync::OnceLock::new();
-        let settings = SETTINGS.get_or_init(|| {
-            let prompts =
-                crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml"))
-                    .unwrap();
-            crate::components::planning::config::CheckedPlanningConfig::new(
-                prompts.planner().as_ref().unwrap().planner().clone(),
-                prompts.drama_designer().cloned(),
-            )
-            .unwrap()
-        });
+        let settings = SETTINGS.get_or_init(creative_test_settings);
         let mut world = crate::components::planning::state::PlanningState::default();
         if payoff {
             world
@@ -946,11 +948,9 @@ mod tests {
     }
     #[test]
     fn diagnostics_and_prompt_edits_do_not_change_creative_selection() {
-        let prompts =
-            crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
-        let planning = prompts.planner().as_ref().unwrap();
+        let planning = creative_test_settings();
         let characters = planning.characters.clone();
-        let first = prompts.drama_designer().cloned().unwrap();
+        let first = planning.drama().cloned().unwrap();
         let mut second: DramaConfig = first.clone().into_unchecked();
         second.event_designer_mut().payoff.instructions = "independent replacement prompt".into();
         let second = second.check(&characters).unwrap();
@@ -970,7 +970,7 @@ mod tests {
         state.creative.opening_trace = Some(json!({"diagnostic_only":"also changed"}));
         let mut left = WorldPlanningSession::new(
             world,
-            planning,
+            &planning,
             context.clone(),
             "continue".into(),
             "root".into(),

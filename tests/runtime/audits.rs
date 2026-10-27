@@ -12,25 +12,42 @@ use std::{
 };
 
 #[tokio::test]
-async fn passing_continuity_audit_overrides_writer_elapsed_time() {
+async fn passing_continuity_audit_supplies_committed_story_time() {
     let (_directory, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let runtime = fixture_runtime(
-        storage.clone(),
-        FakeWriter::new(vec![Ok(draft(99, "香草：很快就好。"))]),
-        FakeCorrector::passing(1),
-        prompts(),
-    )
-    .unwrap();
-
-    let turn = runtime
-        .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
-        .await
+    for (minutes, expected_time) in [
+        (0, "2026-09-03T12:00:00+09:00"),
+        (7, "2026-09-03T12:07:00+09:00"),
+    ] {
+        let corrector = FakeCorrector::passing(1);
+        for audit in corrector.audits.lock().unwrap().iter_mut() {
+            audit.as_mut().unwrap().elapsed_minutes = Some(minutes);
+        }
+        let runtime = fixture_runtime(
+            storage.clone(),
+            FakeWriter::new(vec![Ok(draft("香草：很快就好。"))]),
+            corrector,
+            prompts(),
+        )
         .unwrap();
-
-    assert_eq!(turn.end_time, "2026-09-03T12:01:00+09:00");
+        let turn = runtime
+            .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
+            .await
+            .unwrap();
+        assert_eq!(turn.end_time, expected_time);
+        assert_eq!(
+            storage
+                .history(&session.id)
+                .await
+                .unwrap()
+                .last()
+                .unwrap()
+                .end_time,
+            expected_time
+        );
+    }
 }
 
 #[tokio::test]
