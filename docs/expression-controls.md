@@ -30,7 +30,7 @@ writer_model = "gemini-4-argon-low"
 ruleset_file = "prompts/review/expression-frequency-default.toml"
 ```
 
-这不修改 Writer 正向 expression signs 的目录或抽签。第一版仍只检测发言，不扩展动作、旁白或新增干预模式。
+Writer 独立表达签抽签、正向候选目录和 `expression_draw` 诊断阶段已移除；人物指南中的 Expression style 描述保留。这里的 ExpressionStyle 是独立的漂移识别与修复功能，仍只检测发言，不扩展动作、旁白或新增干预模式。旧存档中已提交的正文、原生历史与诊断记录保持原样，不重新生成；移除抽签不需要数据迁移。
 
 ExpressionFrequency 是独立的识别能力，返回结构化识别结果；它不是审校 verdict，也不要求 backend 认识“ExpressionFrequency”。ExpressionFrequency 部件根据识别结果和领域规则形成结构化压制决定；Review 将它与独立审校的 Finding 合并为返修要求。标签、speaker、类别、关系及证据在决策结束前保留为数据，不通过搜索 prompt 判断状态。
 

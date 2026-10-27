@@ -42,7 +42,6 @@ struct Turn {
 }
 #[derive(Deserialize)]
 struct Fixture {
-    root_session_id: String,
     session: Session,
     transcript: Vec<Turn>,
     current_time: String,
@@ -160,19 +159,12 @@ async fn main() -> nekos::Result<()> {
         writer_prompt.suggested_options_enabled = options;
         writer_prompt.turn_reminder.clone_from(&turn_reminder);
         let writer_prompt = writer_prompt.check()?;
-        let boundary = format!(
-            "{}:{}",
-            fixture.root_session_id,
-            context.session.last_turn_id.as_deref().unwrap_or("initial")
-        );
         let input = nekos::components::writing::requests::writer_draft_input(
             &context,
             &fixture.current_input,
             &world,
             &writer_prompt,
-            &boundary,
-        )?
-        .text;
+        );
         std::fs::write(dir.join(format!("input-{variant}-{name}.txt")), &input)?;
         std::fs::write(
             dir.join(format!("instructions-{variant}.txt")),
@@ -222,7 +214,7 @@ async fn main() -> nekos::Result<()> {
                 }
                 (history, revision)
             } else {
-                // Per-run signs: `variant-<v>-<fixture>-<run>.append.txt` goes before the turn
+                // Per-run extra input: `variant-<v>-<fixture>-<run>.append.txt` goes before the turn
                 // reminder; with `variant-<v>.per-run`, runs without such a file are skipped.
                 let per_run = dir.join(format!("variant-{variant}-{name}-{run}.append.txt"));
                 match std::fs::read_to_string(&per_run) {
@@ -233,9 +225,7 @@ async fn main() -> nekos::Result<()> {
                             &fixture.current_input,
                             &run_world,
                             &writer_prompt,
-                            &boundary,
-                        )?
-                        .text;
+                        );
                         (history.clone(), run_input)
                     }
                     Err(_) if dir.join(format!("variant-{variant}.per-run")).exists() => continue,
@@ -269,7 +259,7 @@ async fn main() -> nekos::Result<()> {
                     serde_json::to_string_pretty(
                         &serde_json::json!({"instructions":instructions,"fixed":logical.fixed,
                         "history":logical.history,"input":logical.input.text(),"authority":logical.authority,
-                        "boundary":boundary,"options_enabled":options,"thinking_enabled":thinking}),
+                        "options_enabled":options,"thinking_enabled":thinking}),
                     )?,
                 )?;
                 continue;

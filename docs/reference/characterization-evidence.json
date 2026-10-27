@@ -1,11 +1,12 @@
 {
   "schema_version": 1,
-  "purpose": "Source evidence for the adopted characterization candidates and facet interpretations; not a runtime input or a record of model experiments.",
+  "purpose": "Source evidence for the adopted characterization candidates, facet interpretations and character guide interpretations; not a runtime input or a record of model experiments.",
   "limits": [
     "Source excerpts support an interpretation of character motives, not canon frequencies or proven generation quality.",
     "Candidate wording and weights live only in prompts/drama-characterizations.json; facet definitions live only in prompts/drama-facets.json.",
     "Transcript paths identify the local source corpus. Embedded excerpts make this evidence readable without that corpus.",
-    "Facet adoption records explain the adopted interpretation; consult current prompts for the exact current wording."
+    "Facet adoption records explain the adopted interpretation; consult current prompts for the exact current wording.",
+    "Character guide interpretation records explain adopted relationship and performance readings; production wording lives only in prompts/nekopara-shared-sequence-guide.md."
   ],
   "candidates": [
     {
@@ -563,6 +564,15 @@
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
       "portability": "香草为有原作依据的初始对象；其他家人须按当前对象、机会与已知偏好实例化，不把未适配文本直接发送Writer。"
+    },
+    {
+      "id": "shigure_chocola:offer_company",
+      "source_refs": [
+        "chocola:V0P011_understanding_loneliness",
+        "twins_shigure:V0P002_invitation"
+      ],
+      "source_assessment_scope": "472–481行支持时雨以同样仰慕哥哥的心情理解巧克力并邀请陪伴；不证明安慰必定成功、当前频率或权重。",
+      "portability": "普通选角后的 characterization，触发须已发生且为时雨所知；不固定同睡，不代嘉祥承诺，不预定巧克力接受。未加入独立关系组；weight=1 为显式配置选择，生成效果未验证。"
     }
   ],
   "facet_interpretations": [
@@ -620,9 +630,16 @@
         "maple_cinnamon:V03_MC_11",
         "maple_cinnamon:V03_MC_12",
         "maple_cinnamon:V03_MC_13",
-        "maple_cinnamon:V03_MC_14"
+        "maple_cinnamon:V03_MC_14",
+        "maple:V0P003_arrange"
       ],
-      "reason": "原作复核与先前facet+characterization实验支持此一般语义；不要求对象配合。拆分后单人新措辞仍待生产评估。"
+      "reason": "原作复核与先前facet+characterization实验支持此一般语义；不要求对象配合。拆分后单人新措辞仍待生产评估。 V0P003 扩展到替亲近者安排她认为对方会喜欢的体验，允许对方单独受益；不将一般料理分工算作关系表达。",
+      "limits": [
+        "替对方安排体验可以让对方单独受益，不要求枫共同消费；她预想的喜好不保证对方喜欢，不能凭空确立对方偏好。",
+        "嫌麻烦与实际承担制作可以并存，不设固定掌厨职责，也不将普通合作都解释为表达亲近。",
+        "优雅等餐是具体语境中的人物说法，不建立必须处处优雅的形象义务；被挑衅后的热水与打架不成为固定手段。",
+        "受温柔称赞后的反应留待单独分析，本次未修改；不新增 facet，不调整调度参数或候选权重，生成效果尚未验证。"
+      ]
     },
     {
       "facet_id": "cinnamon_1",
@@ -709,9 +726,34 @@
       "facet_id": "shigure_3",
       "candidate": "next_five:s_admire",
       "source_refs": [
-        "next_five:S1"
+        "next_five:S1",
+        "twins_shigure:V0P002_bedding",
+        "chocola:V0P011_understanding_loneliness",
+        "twins_shigure:V0P002_invitation"
       ],
-      "reason": "原作复核与先前facet+characterization实验支持此一般语义；不要求对象配合。拆分后单人新措辞仍待生产评估。"
+      "reason": "原作复核与先前facet+characterization实验支持此一般语义；不要求对象配合。拆分后单人新措辞仍待生产评估。 已采纳 V0P002 的时雨侧解释：养育者与亲近参与者的位置可以交替、重叠。她会争取或分享哥哥相关的好处，也能从同样喜欢哥哥的心情出发理解猫娘的失落，提供自己的陪伴。人物指南与 shigure_3 同步承接；已增加普通 characterization 候选 shigure_chocola:offer_company，未加入独立关系调度。",
+      "limits": [
+        "不要求每场同时照料与争取，不推定时雨放弃自己的愿望或始终公平，也不保证安慰成功。",
+        "陪伴邀请随当前条件提出，不固定为同睡，不改变当前房间安排；不代嘉祥承诺，不推定他已回应或调整工作。",
+        "历史例子不决定当前出现频率，新措辞的生成效果尚未验证。"
+      ]
+    },
+    {
+      "facet_id": "vanilla_humor",
+      "source_refs": [
+        "vanilla_humor:V0P001_waking",
+        "vanilla_humor:V0P001_accident",
+        "vanilla_humor:V0P001_cleanup",
+        "vanilla_humor:V0P001_crowded_bed"
+      ],
+      "reason": "已采纳 V0P001：香草会把自己或大家正在经历的日常小事说得格外严重或郑重，表达不限于替私心找理由或逗巧克力；评论与提出收拾、回应办法等实际参与可以并存。此解释同时用于人物演出指南，不新增关系 stance，也不提高调度权重。",
+      "limits": [
+        "仅采用原作 Name/Dialogue，不使用附加语气或动作标注。起床台词带睡声，不能确定为清醒、有意的抵抗策略。",
+        "灾难旁白是对措辞的解释；136行的惊慌式停顿不支持声线始终冷静或置身事外。",
+        "369行明确提出收拾，不据此断言清理已经完成，也不建立每次说笑后必须做事的流程。",
+        "身体拉到最细长是人物的夸张说法，不是身体能力事实；死亡或阴影措辞不支持心理疾病判断。",
+        "这些历史例子不证明当前使用频率，也不支持新增缓解群体压力、看人出糗或逃避责任的固定动机。新措辞的生成效果尚未验证。"
+      ]
     }
   ],
   "sources": {
@@ -12221,6 +12263,978 @@
         }
       ],
       "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "vanilla_humor:V0P001_waking": {
+      "id": "vanilla_humor:V0P001_waking",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 3,
+      "end_line": 11,
+      "topic": "被叫起床时带睡声的夸张说法",
+      "excerpt": [
+        {
+          "line": 3,
+          "speaker": "时雨",
+          "text": "巧克力，香草，早上啰～该起床啰～"
+        },
+        {
+          "line": 4,
+          "speaker": "巧克力",
+          "text": "嗯啊……？时雨……已经早上了吗……？"
+        },
+        {
+          "line": 5,
+          "speaker": "香草",
+          "text": "嗯呣……踩著我的尸体前进吧……Ｚｚｚ……"
+        },
+        {
+          "line": 6,
+          "speaker": "时雨",
+          "text": "所以说你们俩还是小鬼头呢。老是要劳烦人家挖你们起来。"
+        },
+        {
+          "line": 7,
+          "speaker": "时雨",
+          "text": "──水无月流起床术三十二式，隔靴搔痒"
+        },
+        {
+          "line": 9,
+          "speaker": "巧克力＆香草",
+          "text": "喵哈哈哈，哈哈哈哈哈哈啊哈哈哈哈哈！！"
+        },
+        {
+          "line": 11,
+          "speaker": "巧克力＆香草",
+          "text": "喵──哈、哈哈嘻嘻嘻啊啊啊哈、哈、哈哈哈！！！！"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "vanilla_humor:V0P001_accident": {
+      "id": "vanilla_humor:V0P001_accident",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 124,
+      "end_line": 144,
+      "topic": "连锁事故的夸张评论、具体提醒与惊慌",
+      "excerpt": [
+        {
+          "line": 124,
+          "speaker": "巧克力",
+          "text": "啊，红豆？那不是桂的手，是冲水按钮──"
+        },
+        {
+          "line": 126,
+          "speaker": "巧克力",
+          "text": "喔喔，怎么会有这么惨的连锁事故……！这下事情大条了啦……！！ "
+        },
+        {
+          "line": 127,
+          "speaker": "香草",
+          "text": "真是一道悲哀的螺旋。我们实在无力对抗。"
+        },
+        {
+          "line": 129,
+          "speaker": "桂",
+          "text": "眼睛，眼睛看不见了啦～……！毛巾，我记得上面的柜子里有毛巾……！"
+        },
+        {
+          "line": 130,
+          "speaker": "香草",
+          "text": "桂，那边放的不是毛巾，是之前买起来放的卫生纸山……"
+        },
+        {
+          "line": 132,
+          "speaker": "巧克力",
+          "text": "喵──！卫生纸散得整个走廊都是──！"
+        },
+        {
+          "line": 133,
+          "speaker": "香草",
+          "text": "简直就像红毯一样，不断往外扩散。已经没有人能够阻止这道悲哀的螺旋了。"
+        },
+        {
+          "line": 134,
+          "speaker": "时雨",
+          "text": "你说悲哀的螺旋怎么了？"
+        },
+        {
+          "line": 135,
+          "speaker": "巧克力",
+          "text": "喵……！？时、时雨……！？"
+        },
+        {
+          "line": 136,
+          "speaker": "香草",
+          "text": "时、时雨……！？"
+        },
+        {
+          "line": 143,
+          "speaker": "时雨",
+          "text": "总之所有人先把这里整理干净，处罚待会再说。"
+        },
+        {
+          "line": 144,
+          "speaker": "全员",
+          "text": "知道了……对不起……"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "vanilla_humor:V0P001_cleanup": {
+      "id": "vanilla_humor:V0P001_cleanup",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 364,
+      "end_line": 370,
+      "topic": "夸张评论之后提出收拾",
+      "excerpt": [
+        {
+          "line": 364,
+          "speaker": "香草",
+          "text": "……喔喔，猫娘们的心灵蒙上了深深阴影。"
+        },
+        {
+          "line": 365,
+          "speaker": "巧克力",
+          "text": "嗯？气氛怎么这么沉重？老虎跟马怎么了吗？"
+        },
+        {
+          "line": 366,
+          "speaker": "香草",
+          "text": "嗯嗯，巧克力真可爱。希望你可以永远保持这份纯真。"
+        },
+        {
+          "line": 367,
+          "speaker": "巧克力",
+          "text": "嗯？嗯嗯嗯～？虽然搞不太懂，不过巧克力一直都很有精神所以不需要担心喔～♪"
+        },
+        {
+          "line": 368,
+          "speaker": "香草",
+          "text": "是啊，不担心不担心。"
+        },
+        {
+          "line": 369,
+          "speaker": "香草",
+          "text": "好了，我们先来收拾现场吧。反正大家待会就回神了。"
+        },
+        {
+          "line": 370,
+          "speaker": "巧克力",
+          "text": "好～我也来帮忙～♪"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "vanilla_humor:V0P001_crowded_bed": {
+      "id": "vanilla_humor:V0P001_crowded_bed",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 518,
+      "end_line": 523,
+      "topic": "挤床时的身体夸张与接受实际办法",
+      "excerpt": [
+        {
+          "line": 518,
+          "speaker": "枫",
+          "text": "红豆你再过去一点啦，这样我躺不下好不好。"
+        },
+        {
+          "line": 519,
+          "speaker": "红豆",
+          "text": "就算你这么说，这样已经是极限了啊。再过去点啦香草。"
+        },
+        {
+          "line": 520,
+          "speaker": "香草",
+          "text": "我已经把身体拉到最细长，没办法再拉了。"
+        },
+        {
+          "line": 521,
+          "speaker": "时雨",
+          "text": "等、等等……这样子、说实在的很不舒服……"
+        },
+        {
+          "line": 522,
+          "speaker": "巧克力",
+          "text": "那大家躺平以后抱在一起睡如何？"
+        },
+        {
+          "line": 523,
+          "speaker": "香草",
+          "text": "好主意耶，巧克力。这样可以省下不少空间。"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "twins_shigure:V0P002_bedding": {
+      "id": "twins_shigure:V0P002_bedding",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 25,
+      "end_line": 32,
+      "topic": "争用与分享主人的寝具，香草请求加入",
+      "excerpt": [
+        {
+          "line": 25,
+          "speaker": "香草",
+          "text": "一个人被排挤在外有点寂寞呢。分一点棉被给我。我钻我钻。"
+        },
+        {
+          "line": 26,
+          "speaker": "巧克力",
+          "text": "喵！枕头，枕头是巧克力的啦，时雨！"
+        },
+        {
+          "line": 27,
+          "speaker": "时雨",
+          "text": "嘻嘻。居然不晓得床单的好，看来巧克力功力还不够到家呢～"
+        },
+        {
+          "line": 28,
+          "speaker": "时雨",
+          "text": "待会拿张新的跟这张交换好了。"
+        },
+        {
+          "line": 29,
+          "speaker": "香草",
+          "text": "嗯～睡在主人被窝里的感觉也不错……开始想睡了……"
+        },
+        {
+          "line": 30,
+          "speaker": "巧克力",
+          "text": "这样说来巧克力也觉得……刚刚做的梦好像又在跟自己招手了……"
+        },
+        {
+          "line": 31,
+          "speaker": "时雨",
+          "text": "一切都是哥哥的魔性余香……惹的……祸……"
+        },
+        {
+          "line": 32,
+          "speaker": "巧克力＆香草＆时雨",
+          "text": "Ｚｚｚ、Ｚｚｚ"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "twins_shigure:V0P002_invitation": {
+      "id": "twins_shigure:V0P002_invitation",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 477,
+      "end_line": 484,
+      "topic": "接受时雨的同睡邀请，分别拥抱并表达喜欢",
+      "excerpt": [
+        {
+          "line": 477,
+          "speaker": "时雨",
+          "text": "好吧，今天要不要跟我一起睡？"
+        },
+        {
+          "line": 478,
+          "speaker": "香草",
+          "text": "喔喔，时雨真大方。那我也要一起睡。"
+        },
+        {
+          "line": 479,
+          "speaker": "时雨",
+          "text": "嗯，当然没问题。反正床够大呀。"
+        },
+        {
+          "line": 480,
+          "speaker": "巧克力",
+          "text": "呜哇～♪人家最喜欢时雨了～♪（抱紧紧～）"
+        },
+        {
+          "line": 481,
+          "speaker": "香草",
+          "text": "我也喜欢时雨。（抱紧紧～）"
+        },
+        {
+          "line": 482,
+          "speaker": "时雨",
+          "text": "行了行了，被你们俩这样抱著我很难过好不好？"
+        },
+        {
+          "line": 483,
+          "speaker": "时雨",
+          "text": "那我要关灯啰，快点进被窝去吧。"
+        },
+        {
+          "line": 484,
+          "speaker": "巧克力＆香草",
+          "text": "好～♪"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "twins:V0P003_latte_art": {
+      "id": "twins:V0P003_latte_art",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 219,
+      "end_line": 224,
+      "topic": "巧克力分享发现，香草想见识并欣赏拉花",
+      "excerpt": [
+        {
+          "line": 219,
+          "speaker": "巧克力",
+          "text": "奶泡拉花！这里有在帮客人做奶泡拉花耶，香草！"
+        },
+        {
+          "line": 220,
+          "speaker": "香草",
+          "text": "我还没看过奶泡拉花，有点想见识一下。"
+        },
+        {
+          "line": 221,
+          "speaker": "枫",
+          "text": "呵呵。我就知道你们会这么说，所以先帮你们点好了。"
+        },
+        {
+          "line": 222,
+          "speaker": "枫",
+          "text": "喔，才刚说完就来了呢。来，请用。"
+        },
+        {
+          "line": 223,
+          "speaker": "巧克力",
+          "text": "哇啊──！是巧克力，跟巧克力一模一样的拉花耶！好棒喔！"
+        },
+        {
+          "line": 224,
+          "speaker": "香草",
+          "text": "这杯是我的长相……！不得了，真是太艺术了……！"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "twins:V0P003_cooking": {
+      "id": "twins:V0P003_cooking",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 294,
+      "end_line": 302,
+      "topic": "香草接受共同制作分工，枫说明两人的主要贡献",
+      "excerpt": [
+        {
+          "line": 294,
+          "speaker": "枫",
+          "text": "巧克力还真有自己的一套步调呢。"
+        },
+        {
+          "line": 295,
+          "speaker": "香草",
+          "text": "我就爱这样的巧克力。"
+        },
+        {
+          "line": 296,
+          "speaker": "枫",
+          "text": "哎，我看我们还是赶快把咖哩煮一煮，不然靠她们大概是做不出什么正常食物了。"
+        },
+        {
+          "line": 297,
+          "speaker": "香草",
+          "text": "遵旨。一切就交给小妹我吧。"
+        },
+        {
+          "line": 298,
+          "speaker": "椰子＆桂",
+          "text": "下午６点，嘉祥少爷归宅。"
+        },
+        {
+          "line": 299,
+          "speaker": "巧克力",
+          "text": "哼哼哼～哼哼～哼～♪"
+        },
+        {
+          "line": 300,
+          "speaker": "巧克力",
+          "text": "越煮越香啰～♪好想快点吃到大家一起做的咖哩喵～♪"
+        },
+        {
+          "line": 301,
+          "speaker": "枫",
+          "text": "几乎都是我跟香草在动手做就是了。"
+        },
+        {
+          "line": 302,
+          "speaker": "香草",
+          "text": "没办法，每个人负责的项目不同。看来晚上可以吃到正常点的东西，太好了。"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "vanilla:V0P010_meal_comment": {
+      "id": "vanilla:V0P010_meal_comment",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 189,
+      "end_line": 199,
+      "topic": "香草直接评价点餐量，椰子辩解与时雨安抚",
+      "excerpt": [
+        {
+          "line": 189,
+          "speaker": "椰子",
+          "text": "我要……猪排盖饭好了。"
+        },
+        {
+          "line": 190,
+          "speaker": "时雨",
+          "text": "哎呀，椰子吃这样够吗？不用跟我客气喔？"
+        },
+        {
+          "line": 191,
+          "speaker": "椰子",
+          "text": "那、那……可以再加一份天妇罗荞麦凉面吗？"
+        },
+        {
+          "line": 192,
+          "speaker": "时雨",
+          "text": "只要这两样就好吗？"
+        },
+        {
+          "line": 193,
+          "speaker": "椰子",
+          "text": "……对不起，其实我还想加一份年糕乌龙面。"
+        },
+        {
+          "line": 194,
+          "speaker": "枫",
+          "text": "椰子真的很会吃呢。"
+        },
+        {
+          "line": 195,
+          "speaker": "香草",
+          "text": "一般猫娘根本吃不了那么多。"
+        },
+        {
+          "line": 196,
+          "speaker": "椰子",
+          "text": "呜哇啊────！人家只是肌肉多了点，所以基础代谢比较快嘛──！"
+        },
+        {
+          "line": 197,
+          "speaker": "时雨",
+          "text": "这没什么好哭的啊，椰子。好乖好乖喔～"
+        },
+        {
+          "line": 198,
+          "speaker": "椰子",
+          "text": "麻烦帮我全部点大碗的呜哇啊啊啊──！！"
+        },
+        {
+          "line": 199,
+          "speaker": "巧克力",
+          "text": "不愧是椰子，有够精明！"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "chocola:V0P011_understanding_loneliness": {
+      "id": "chocola:V0P011_understanding_loneliness",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 464,
+      "end_line": 476,
+      "topic": "巧克力理解体谅的理由，仍感到寂寞并希望延长相处",
+      "excerpt": [
+        {
+          "line": 464,
+          "speaker": "巧克力",
+          "text": "嗯～不能再多待一会吗？"
+        },
+        {
+          "line": 465,
+          "speaker": "时雨",
+          "text": "倒是没什么不行啦……怎么了吗？"
+        },
+        {
+          "line": 466,
+          "speaker": "巧克力",
+          "text": "其实也没什么……"
+        },
+        {
+          "line": 467,
+          "speaker": "香草",
+          "text": "因为最近主人都不太理巧克力，让她寂寞得很。"
+        },
+        {
+          "line": 468,
+          "speaker": "巧克力",
+          "text": "喵──！不要说得那么白啦！"
+        },
+        {
+          "line": 469,
+          "speaker": "时雨",
+          "text": "嘻嘻。这是真的吗，巧克力？"
+        },
+        {
+          "line": 470,
+          "speaker": "巧克力",
+          "text": "喵……谁叫主人都这么晚了还窝在厨房做蛋糕……"
+        },
+        {
+          "line": 471,
+          "speaker": "香草",
+          "text": "的确，最近不要说陪我们玩了，连态度都很冷淡。"
+        },
+        {
+          "line": 472,
+          "speaker": "时雨",
+          "text": "我想哥哥应该有他自己的想法，"
+        },
+        {
+          "line": 473,
+          "speaker": "时雨",
+          "text": "身为他的家人，我们不多体谅点怎么行呢。"
+        },
+        {
+          "line": 474,
+          "speaker": "巧克力",
+          "text": "这点人家不是不懂啦……"
+        },
+        {
+          "line": 475,
+          "speaker": "香草",
+          "text": "巧克力好像还是不太能接受的样子。"
+        },
+        {
+          "line": 476,
+          "speaker": "时雨",
+          "text": "嘻嘻。同样身为仰慕哥哥的同好，我也不是不了解你的心情。"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "maple:V0P003_arrange": {
+      "id": "maple:V0P003_arrange",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 214,
+      "end_line": 230,
+      "topic": "枫推荐店家并提前替妹妹们安排画像拉花",
+      "excerpt": [
+        {
+          "line": 214,
+          "speaker": "枫",
+          "text": "这里就是我最近最推荐的店了。"
+        },
+        {
+          "line": 215,
+          "speaker": "枫",
+          "text": "现在这个时间我建议点蛋糕套餐比较好。照人头点没问题吧？"
+        },
+        {
+          "line": 216,
+          "speaker": "桂",
+          "text": "哇啊♪枫真的知道好多时髦的店喔～♪"
+        },
+        {
+          "line": 217,
+          "speaker": "椰子",
+          "text": "是啊。真是间气氛清静的好店。"
+        },
+        {
+          "line": 218,
+          "speaker": "时雨",
+          "text": "不愧是我养的猫娘，真有眼光。"
+        },
+        {
+          "line": 219,
+          "speaker": "巧克力",
+          "text": "奶泡拉花！这里有在帮客人做奶泡拉花耶，香草！"
+        },
+        {
+          "line": 220,
+          "speaker": "香草",
+          "text": "我还没看过奶泡拉花，有点想见识一下。"
+        },
+        {
+          "line": 221,
+          "speaker": "枫",
+          "text": "呵呵。我就知道你们会这么说，所以先帮你们点好了。"
+        },
+        {
+          "line": 222,
+          "speaker": "枫",
+          "text": "喔，才刚说完就来了呢。来，请用。"
+        },
+        {
+          "line": 223,
+          "speaker": "巧克力",
+          "text": "哇啊──！是巧克力，跟巧克力一模一样的拉花耶！好棒喔！"
+        },
+        {
+          "line": 224,
+          "speaker": "香草",
+          "text": "这杯是我的长相……！不得了，真是太艺术了……！"
+        },
+        {
+          "line": 225,
+          "speaker": "枫",
+          "text": "呵呵，谁叫你们是我可爱的么妹呢。偶尔也该让你们享受享受。"
+        },
+        {
+          "line": 226,
+          "speaker": "椰子",
+          "text": "那、那个……枫，那个……人家也想……"
+        },
+        {
+          "line": 227,
+          "speaker": "枫",
+          "text": "嘻嘻，别担心。我知道椰子你一定会想要，所以也帮你点好啰。"
+        },
+        {
+          "line": 228,
+          "speaker": "枫",
+          "text": "看，这不是来了吗。"
+        },
+        {
+          "line": 229,
+          "speaker": "椰子",
+          "text": "哇～是人家、是人家耶！枫人最好了！谢谢你！好开心！"
+        },
+        {
+          "line": 230,
+          "speaker": "枫",
+          "text": "啊哈哈，看你高兴的。椰子果然还是个小鬼头呢～"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "maple:V0P003_chores": {
+      "id": "maple:V0P003_chores",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 34,
+      "end_line": 37,
+      "topic": "枫抱怨家事并以优雅等餐形容自己",
+      "excerpt": [
+        {
+          "line": 34,
+          "speaker": "枫",
+          "text": "唉──为什么人家非得负责帮大家做早餐不可嘛，真麻烦～"
+        },
+        {
+          "line": 35,
+          "speaker": "红豆",
+          "text": "照你这样讲，那我又为啥得待在这做什么鬼早饭才行啊，麻烦死了～"
+        },
+        {
+          "line": 36,
+          "speaker": "枫",
+          "text": "可是我的形象明明跟家事什么的无缘不是吗？真要说的话，优雅地坐在桌边等上菜比较适合我。"
+        },
+        {
+          "line": 37,
+          "speaker": "红豆",
+          "text": "我看是连家事都做不好才对吧。你倒是说说看你还会做些什么？"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "maple:V0P003_dinner": {
+      "id": "maple:V0P003_dinner",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 269,
+      "end_line": 274,
+      "topic": "枫嫌做晚餐麻烦但同意参与",
+      "excerpt": [
+        {
+          "line": 269,
+          "speaker": "时雨",
+          "text": "好好好，晚点我们再一起做吧。要大家一起喔。"
+        },
+        {
+          "line": 270,
+          "speaker": "桂",
+          "text": "是呀，我也觉得这样比较好～"
+        },
+        {
+          "line": 271,
+          "speaker": "巧克力",
+          "text": "咦？不用啦，巧克力会加油的！"
+        },
+        {
+          "line": 272,
+          "speaker": "枫",
+          "text": "虽然做完早餐又得做晚餐麻烦得要命，不过既然是偶尔一次那就算了吧。"
+        },
+        {
+          "line": 273,
+          "speaker": "红豆",
+          "text": "哎──毕竟没晚餐吃可叫人受不了嘛。"
+        },
+        {
+          "line": 274,
+          "speaker": "椰子",
+          "text": "对不起，巧克力……只有晚饭，只有晚饭我绝不能退让……"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "coconut:V0P004_remind": {
+      "id": "coconut:V0P004_remind",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 209,
+      "end_line": 213,
+      "topic": "椰子提醒桂与时雨在外顾及场合",
+      "excerpt": [
+        {
+          "line": 209,
+          "speaker": "桂",
+          "text": "偷、偷偷摸摸……！？居然自己偷偷摸摸躲起来搞，这怎么行啦～……♪"
+        },
+        {
+          "line": 210,
+          "speaker": "桂",
+          "text": "嘉祥少爷要是真的忍不住，可以找桂嘛……♪稍、稍微露个点人家又不在意……♪"
+        },
+        {
+          "line": 211,
+          "speaker": "椰子",
+          "text": "桂，在外面麻烦你稍微控制一下。"
+        },
+        {
+          "line": 212,
+          "speaker": "时雨",
+          "text": "就是说啊。况且就算要提供身体，也应该由我这个妹妹来负责才对嘛♪（脸红）"
+        },
+        {
+          "line": 213,
+          "speaker": "椰子",
+          "text": "时雨小姐也是，在外面请您克制点。"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "shigure:V0P004_remind": {
+      "id": "shigure:V0P004_remind",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 247,
+      "end_line": 256,
+      "topic": "时雨两次提醒桂在外控制话题",
+      "excerpt": [
+        {
+          "line": 247,
+          "speaker": "桂",
+          "text": "不行，不可以三个人一起施展这么猛的舌技啦～～～～……♪"
+        },
+        {
+          "line": 248,
+          "speaker": "红豆",
+          "text": "呜哇，这边也有个坏掉的人在。"
+        },
+        {
+          "line": 249,
+          "speaker": "时雨",
+          "text": "桂，记得我们现在在外面喔？"
+        },
+        {
+          "line": 250,
+          "speaker": "桂",
+          "text": "好、好的……♪不、不要紧……我还记得……♪"
+        },
+        {
+          "line": 251,
+          "speaker": "红豆",
+          "text": "嗯？这个味道是……嗅嗅，嗅嗅……"
+        },
+        {
+          "line": 252,
+          "speaker": "红豆",
+          "text": "咖哩！是咖哩的味道！"
+        },
+        {
+          "line": 253,
+          "speaker": "枫",
+          "text": "确实是有咖哩香传来呢。"
+        },
+        {
+          "line": 254,
+          "speaker": "桂",
+          "text": "哗～真是让人性欲……不对，食欲大开的香味～♪"
+        },
+        {
+          "line": 255,
+          "speaker": "时雨",
+          "text": "桂，这是第二次啰？"
+        },
+        {
+          "line": 256,
+          "speaker": "桂",
+          "text": "对、对不起～……♪没办法一教就会真的很对不起～……♪"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "cinnamon:V0P004_intervene": {
+      "id": "cinnamon:V0P004_intervene",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 451,
+      "end_line": 457,
+      "topic": "桂劝和后被捉弄并出声抗议",
+      "excerpt": [
+        {
+          "line": 451,
+          "speaker": "桂",
+          "text": "都已经洗好澡了，你们就别再吵了嘛～都已经是大人了，不是吗？"
+        },
+        {
+          "line": 452,
+          "speaker": "红豆",
+          "text": "什么～？不要以为胸部大说话就大声好不好，你这只奶子猫！（啪）"
+        },
+        {
+          "line": 453,
+          "speaker": "枫",
+          "text": "虽然说你也只有这点能拿出来说嘴，不过每次都用同一招有时候看了也挺烦的。（啪）"
+        },
+        {
+          "line": 454,
+          "speaker": "桂",
+          "text": "呀！不、不可以打人家的胸部啦～！"
+        },
+        {
+          "line": 455,
+          "speaker": "红豆",
+          "text": "喔喔～（啪啪）真的会摇呢（啪啪）。我看这震度至少有８吧（啪啪啪）？"
+        },
+        {
+          "line": 456,
+          "speaker": "枫",
+          "text": "真亏你可以顶著这两颗活到现在（啪啪），看起来实在很碍手碍脚呢（啪啪啪）。"
+        },
+        {
+          "line": 457,
+          "speaker": "桂",
+          "text": "喵～为什么人家老是被这种对待啦～～～不要啊～～♪♪♪"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
     }
-  }
+  },
+  "guide_interpretations": [
+    {
+      "id": "twins_shigure:V0P002",
+      "characters": [
+        "巧克力",
+        "香草"
+      ],
+      "source_refs": [
+        "twins_shigure:V0P002_bedding",
+        "twins_shigure:V0P002_invitation"
+      ],
+      "reason": "已采纳 V0P002：两猫争取主人相关的东西与喜欢时雨、接受她的亲近照料可以并存。巧克力争枕头并热烈回应邀请；香草直接表达被落在外面的寂寞、请求分被子，也主动加入时雨的邀请。人物指南在各自 Relationship 和香草的 Appraisal priors 承接，不新增 facet 或 stance，不调整调度。",
+      "limits": [
+        "仅采用原作 Name/Dialogue，包括对白自身的拥抱括注，不采用附加语气或动作标注。",
+        "争抢、分享和拥抱是可选的关系表达，不是每次相处的义务；历史例子不证明始终竞争、始终退让或当前使用频率。",
+        "同睡属于 Vol0 的具体历史情境，不改变 Post-Vol.4 的固定房间安排，也不延续当时主人冷淡或陪伴不足的状态。",
+        "香草一次请求加入的寂寞不支持普遍的被抛弃焦虑；时雨照料与争宠的双重位置不迁移为两猫的性格。",
+        "新措辞的实际生成效果尚未验证。"
+      ]
+    },
+    {
+      "id": "twins:V0P003",
+      "characters": [
+        "巧克力",
+        "香草"
+      ],
+      "source_refs": [
+        "twins:V0P003_latte_art",
+        "twins:V0P003_cooking"
+      ],
+      "reason": "已采纳 V0P003：香草可以按实际分工承担具体制作，人物指南的协作表述由搭手、交接与提醒拓宽到动手完成自己负责的部分。拉花对白作为巧克力分享发现、香草自己想见识并欣赏的既有倾向例证；不新增 facet 或 stance，不调整调度。",
+      "limits": [
+        "仅采用原作 Name/Dialogue，不采用附加语气或动作标注。",
+        "主要制作贡献来自枫301行的说明及香草302行对分工的回应；不补写未展示的全部工序，不确立香草固定掌厨、统筹或替全场收拾的职责。",
+        "拉花对白支持分享眼前发现，不证明巧克力事先知道香草喜欢拉花，不能据此满足已知对方偏好的候选前提。",
+        "一次想见识与赞叹不支持稳定艺术偏好或艺术专长；枫的形象诉求、照料方式和偏好不迁移为两猫的特征。",
+        "历史例子不证明当前使用频率，行动倾向不保证每次发生或成功。新措辞的实际生成效果尚未验证。"
+      ]
+    },
+    {
+      "id": "vanilla:V0P010",
+      "characters": [
+        "香草"
+      ],
+      "source_refs": [
+        "vanilla:V0P010_meal_comment"
+      ],
+      "reason": "已采纳 V0P010 的局部表达补充：195行对点餐量的评价支持香草用日常词直接说出对眼前事情的判断。人物指南将此纳入 Expression style，与夸张说笑分开；不新增 facet 或 stance。",
+      "limits": [
+        "仅采用 Name/Dialogue，不采用附加语气或动作标注。",
+        "原文没有明确标示该评论是玩笑、故意逗弄、安慰或有意伤人，不将这些意图写成固定动机。",
+        "一句食量判断不建立刻薄、不顾他人感受或擅长安慰的稳定特质，也不保证香草的判断正确。",
+        "椰子的代谢解释属于人物自述；时雨的安抚不归给香草。",
+        "新措辞的实际生成效果尚未验证。"
+      ]
+    },
+    {
+      "id": "chocola:V0P011",
+      "characters": [
+        "巧克力"
+      ],
+      "source_refs": [
+        "chocola:V0P011_understanding_loneliness",
+        "twins_shigure:V0P002_invitation"
+      ],
+      "reason": "已采纳 V0P011：巧克力明确说并非不懂体谅嘉祥的理由，同时仍难接受陪伴不足。人物指南在对嘉祥的 Relationship 中补充理解与寂寞、陪伴愿望可以并存；不新增 facet 或 stance，不将这一明确心理过程迁移给香草。477行之后接受时雨邀请的证据复用 V0P002 摘录。",
+      "limits": [
+        "仅采用原作 Name/Dialogue，不采用附加语气或动作标注。",
+        "当卷的工作安排不延续为当前状态；态度冷淡是香草的评价，嘉祥的想法并未由本人确认。",
+        "时雨提供陪伴不等于嘉祥已经回应或调整工作，也不将家人陪伴确立为永久替代嘉祥回应的办法。",
+        "接受安慰不证明对嘉祥的陪伴需求已全部满足，也不能反过来规定巧克力必须持续失落。",
+        "此为条件性的关系描述，不建立持续陪伴不足的前提或新的出现频率。新措辞的实际生成效果尚未验证。"
+      ]
+    },
+    {
+      "id": "shigure:V0P002",
+      "characters": [
+        "水无月时雨"
+      ],
+      "source_refs": [
+        "twins_shigure:V0P002_bedding",
+        "chocola:V0P011_understanding_loneliness",
+        "twins_shigure:V0P002_invitation"
+      ],
+      "reason": "已采纳 V0P002 的时雨侧解释：养育者与亲近参与者的位置可以交替、重叠。她会争取或分享哥哥相关的好处，也能从同样喜欢哥哥的心情出发理解猫娘的失落，提供自己的陪伴。人物指南与 shigure_3 同步承接；已增加普通 characterization 候选 shigure_chocola:offer_company，未加入独立关系调度。",
+      "limits": [
+        "不要求每场同时照料与争取，不推定时雨放弃自己的愿望或始终公平，也不保证安慰成功。",
+        "陪伴邀请随当前条件提出，不固定为同睡，不改变当前房间安排；不代嘉祥承诺，不推定他已回应或调整工作。",
+        "历史例子不决定当前出现频率，新措辞的生成效果尚未验证。"
+      ]
+    },
+    {
+      "id": "maple:V0P003",
+      "characters": [
+        "枫"
+      ],
+      "source_refs": [
+        "maple:V0P003_arrange",
+        "maple:V0P003_chores",
+        "maple:V0P003_dinner",
+        "twins:V0P003_cooking"
+      ],
+      "reason": "已采纳全人物复核：枫会用推荐、选择与安排让妹妹们享受好东西；嫌家事麻烦也能实际参与制作。关系性安排扩展现有 maple_4，料理合作仅进入行动指南。",
+      "limits": [
+        "替对方安排体验可以让对方单独受益，不要求枫共同消费；她预想的喜好不保证对方喜欢，不能凭空确立对方偏好。",
+        "嫌麻烦与实际承担制作可以并存，不设固定掌厨职责，也不将普通合作都解释为表达亲近。",
+        "优雅等餐是具体语境中的人物说法，不建立必须处处优雅的形象义务；被挑衅后的热水与打架不成为固定手段。",
+        "受温柔称赞后的反应留待单独分析，本次未修改；不新增 facet，不调整调度参数或候选权重，生成效果尚未验证。"
+      ]
+    },
+    {
+      "id": "family:V0P004",
+      "characters": [
+        "椰子",
+        "桂",
+        "水无月时雨"
+      ],
+      "source_refs": [
+        "coconut:V0P004_remind",
+        "shigure:V0P004_remind",
+        "cinnamon:V0P004_intervene",
+        "vanilla_humor:V0P001_accident"
+      ],
+      "reason": "已采纳全人物复核：椰子的提醒可面向桂与时雨，不限红豆；桂能在家人争吵时劝和，被不喜欢的捉弄卷入时会抗议。时雨的提醒与要求清理由既有制止、安排、照料条目承接，本次只补证据。",
+      "limits": [
+        "具体场合的提醒不建立全员纪律规则或固定管理职责；劝和不保证奏效，也不固定导致劝和者被捉弄。",
+        "桂的抗议不因喜剧语尾而被抹去；枫、红豆此幕的行为不新增为固定捉弄身体或拒绝劝阻的倾向。",
+        "集体答应清理与道歉不证明各人责任相同、清理完成或处罚执行。",
+        "不新增 facet、characterization 或独立关系调度，不主动制造冲突来展示管束。新措辞的生成效果尚未验证。"
+      ]
+    }
+  ]
 }

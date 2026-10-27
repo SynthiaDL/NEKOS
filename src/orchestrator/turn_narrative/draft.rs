@@ -1,7 +1,7 @@
 //! Schedule draft generation alongside committed-label backfill.
 use super::{
-    AttemptTrace, ModelMetrics, NarrativeTurn, Result, ReviewFeedback, TurnNarrativePipeline,
-    WriterOutput, log_writer_completion,
+    AttemptTrace, NarrativeTurn, Result, ReviewFeedback, TurnNarrativePipeline, WriterOutput,
+    log_writer_completion,
 };
 use crate::components::expression_frequency::History;
 use crate::components::expression_frequency::persistence as expression_frequency_storage;
@@ -28,17 +28,6 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         let mut session = writing
             .prepare(&scope.writing(&feedback.writer_world_input))
             .await?;
-        if let Some(draws) = &session.expression_draws {
-            trace
-                .record_stage(
-                    "expression_draw",
-                    "local",
-                    "equal_weight_rng",
-                    serde_json::to_string(draws)?,
-                    ModelMetrics::default(),
-                )
-                .await?;
-        }
         let turn = scope.turn();
         let expression_frequency = self.review.expression_frequency.policy.as_ref();
         let mut expression_frequency_history = match expression_frequency {

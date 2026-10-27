@@ -51,7 +51,7 @@ Final request options remain subject to inference and backend call validation.
 | `corrector_backend_probe` | `DIR deepseek\|codex\|claude MODEL EFFORT LABEL PARALLEL_SESSIONS` | Full-context audit lanes run concurrently; attempts within a session run in order. Results live under `DIR/runs/LABEL`. |
 | `corrector_latency_probe` | `DIR` | Three rounds of Claude full/sliding audits, native-session reuse, per-lane metrics; independent ExpressionStyle recognition is outside this audit-only experiment. |
 | `stable_character_probe` | `DIR REPEAT FIXTURE…` | A/B prompt comparisons on one selected audit, using the production per-audit history and request builder. |
-| `writer_draft_probe` | `DIR VARIANT REPEAT FIXTURE… [--export-only]` | Writer first drafts or revisions with production world projection, feedback filtering, expression draws and committed native history. |
+| `writer_draft_probe` | `DIR VARIANT REPEAT FIXTURE… [--export-only]` | Writer first drafts or revisions with production world projection, feedback filtering and committed native history. |
 | `expression_frequency_recognition_probe` | `--context FILE --catalog FILE --output FILE [--turns N]` | Reclassify frozen committed speech with a selected catalog. Input is `ContextDraft` JSON, not a database path. |
 | `brief_dump` | JSONL on stdin | Emit `{key,directions:[{actor,facet,new}]}` from `{key,turn,world}`. Incompatible or malformed snapshots fail with a line number. |
 
@@ -86,7 +86,7 @@ not by themselves establish current business validity.
 reads `DIR/latency-cases.json`: `[{key,input:<opening payload>}]`. Candidate count is
 a configuration value; the tool never edits production prompt sentences.
 
-Writer fixtures are `fixture-NAME.json`, with `root_session_id`, `session`, `transcript`, `current_time`,
+Writer fixtures are `fixture-NAME.json`, with `session`, `transcript`, `current_time`,
 `scene_context`, `current_input`, `world` and `background`.
 `writer-history.json` maps committed turn IDs to native `ModelContent` responses.
 Supported `variant-VARIANT` files:
@@ -104,8 +104,7 @@ Writer `--export-only` writes `request-VARIANT-NAME-RUN.json` without opening a 
 session database or calling a model. It also supports revision export from a native draft artifact.
 Writer results include validation, native response context, model, backend and usage.
 A/B controls change explicit inputs; they do not patch serialized world briefs.
-`root_session_id` pins expression draws to the same root boundary used by production,
-including when the frozen session is a fork.
+Writer no longer draws independent expression signs; fixtures do not need a root sampling identity.
 
 Corrector latency reads `fixture-1.json` through `fixture-3.json`; its per-audit
 result records use `id` for the selected audit identity. Single-audit comparisons read

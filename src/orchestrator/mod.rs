@@ -53,11 +53,6 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
         review: CheckedReviewConfig,
     ) -> Result<Self> {
         use strum::VariantArray;
-        for writer in [&writer, &revision_writer] {
-            if let (Some(styles), Some(planner)) = (&writer.expression_styles, &planner) {
-                styles.validate_actors(&planner.characters)?;
-            }
-        }
         if let Some(planner) = &planner {
             for &task in crate::components::planning::PlanningTask::VARIANTS {
                 if planner.enabled(task) && !clients.planning.contains_key(&task) {

@@ -55,7 +55,6 @@ impl<'a> NarrativeTurn<'a> {
         WritingInput {
             turn: self.turn(),
             world_input,
-            sampling_key: &self.sampling_key,
         }
     }
 }

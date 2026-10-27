@@ -102,11 +102,6 @@ impl<State> StartupConfig<State> {
                 frequency.validate_actors(&planner.characters)?;
             }
         }
-        for writer in [&self.writer, &self.revision_writer] {
-            if let (Some(styles), Some(planner)) = (&writer.expression_styles, &self.planner) {
-                styles.validate_actors(&planner.characters)?;
-            }
-        }
         Ok(())
     }
 }

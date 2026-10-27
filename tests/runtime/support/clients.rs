@@ -235,7 +235,6 @@ pub(crate) fn prompts() -> StartupFixture {
         planner: None,
         writer: WritingConfig {
             instructions: "writer style".into(),
-            expression_styles: None,
             suggested_options_enabled: false,
             thinking_enabled: true,
             revision_thought_signatures: true,
@@ -243,7 +242,6 @@ pub(crate) fn prompts() -> StartupFixture {
         },
         revision_writer: WritingConfig {
             instructions: "writer style".into(),
-            expression_styles: None,
             suggested_options_enabled: false,
             thinking_enabled: true,
             revision_thought_signatures: true,
@@ -448,13 +446,4 @@ impl ExplicitCache for FakeWriter {
     fn count_tokens<'a>(&'a self, contents: &'a [&'a ModelContent]) -> CacheFuture<'a, u64> {
         Box::pin(FakeWriter::count_tokens(self, contents))
     }
-}
-
-pub(crate) fn expression_config() -> nekos::components::writing::expression::ExpressionConfig {
-    nekos::components::writing::config::expression::load_expression(
-        std::path::Path::new("prompts/nekomimi-expression-styles.json"),
-        &["chocola", "vanilla", "azuki", "fraise"]
-            .map(|name| std::path::PathBuf::from(format!("prompts/{name}-expression-styles.json"))),
-    )
-    .unwrap()
 }

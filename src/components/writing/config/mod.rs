@@ -1,11 +1,9 @@
 //! Writer prompt and generation policies.
-pub mod expression;
 pub mod file;
 use crate::config::{Error, Result};
 #[derive(Debug, Clone)]
 pub struct WritingConfig {
     pub instructions: String,
-    pub expression_styles: Option<crate::components::writing::expression::ExpressionConfig>,
     pub suggested_options_enabled: bool,
     pub thinking_enabled: bool,
     pub revision_thought_signatures: bool,
@@ -55,6 +53,16 @@ impl CheckedWritingConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removed_expression_draw_configuration_is_rejected() {
+        let source = format!(
+            "{}\n[writer.expression_styles]\nenabled = false\nshared_catalog_file = \"missing.json\"\ncharacter_catalog_files = []\n",
+            include_str!("../../../../writing.toml")
+        );
+        let error = file::WritingConfigFile::parse(&source).err().unwrap();
+        assert!(error.to_string().contains("expression_styles"));
+    }
 
     #[test]
     fn changing_checked_instructions_requires_validation_again() {

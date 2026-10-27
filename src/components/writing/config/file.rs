@@ -25,14 +25,6 @@ struct RawWriter {
     thinking_enabled: bool,
     revision_thought_signatures: bool,
     turn_reminder_file: String,
-    expression_styles: RawExpression,
-}
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawExpression {
-    enabled: bool,
-    shared_catalog_file: PathBuf,
-    character_catalog_files: Vec<PathBuf>,
 }
 fn writer(base: &Path, r: &RawWriter) -> Result<WritingConfig> {
     Ok(WritingConfig {
@@ -44,20 +36,6 @@ fn writer(base: &Path, r: &RawWriter) -> Result<WritingConfig> {
             None
         } else {
             Some(read(base, Path::new(&r.turn_reminder_file))?)
-        },
-        expression_styles: if r.expression_styles.enabled {
-            Some(
-                crate::components::writing::config::expression::load_expression(
-                    &base.join(&r.expression_styles.shared_catalog_file),
-                    &r.expression_styles
-                        .character_catalog_files
-                        .iter()
-                        .map(|p| base.join(p))
-                        .collect::<Vec<_>>(),
-                )?,
-            )
-        } else {
-            None
         },
     })
 }
@@ -107,6 +85,5 @@ fn revision(base: &Path, r: &RawRevision) -> Result<WritingConfig> {
         } else {
             Some(read(base, Path::new(&r.turn_reminder_file))?)
         },
-        expression_styles: None,
     })
 }

@@ -1,6 +1,5 @@
 //! Writing owns prompts, history, output validation and native continuation.
 mod draft;
-pub mod expression;
 pub mod persistence;
 
 pub use draft::{SuggestedOption, TurnDraft};
@@ -30,7 +29,6 @@ use crate::storage::Storage;
 pub(crate) struct WritingInput<'a> {
     pub(crate) turn: TurnContext<'a>,
     pub(crate) world_input: &'a str,
-    pub(crate) sampling_key: &'a str,
 }
 /// Candidate and explicit repair instructions supplied by the workflow.
 pub(crate) struct RevisionInput<'a> {
@@ -47,7 +45,6 @@ pub(crate) struct WritingSession {
     pub(crate) history_model: String,
     pub(crate) history_backend: &'static str,
     pub(crate) draft_input: String,
-    pub(crate) expression_draws: Option<Vec<crate::components::writing::expression::Draw>>,
 }
 pub(crate) struct Written {
     pub(crate) output: WriterOutput<TurnDraft>,
@@ -62,21 +59,17 @@ impl<W: StructuredClient> Writing<'_, W> {
         }
         .load_committed_history(scope.context, 0)
         .await?;
-        let prepared = self::requests::writer_draft_input(
+        let text = self::requests::writer_draft_input(
             scope.context,
             scope.input,
             input.world_input,
             self.prompt,
-            input.sampling_key,
-        )?;
-        let text = prepared.text;
-        let expression_draws = prepared.expression_draws;
+        );
         Ok(WritingSession {
             history_model: self.client.model_name().to_owned(),
             history_backend: self.client.backend_name(),
             history,
             draft_input: text,
-            expression_draws,
         })
     }
     pub(crate) async fn draft(

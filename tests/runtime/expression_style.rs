@@ -70,7 +70,6 @@ async fn expression_style_monitor_revises_repetition_and_keeps_audit_configurati
         .unwrap();
     let mut config = prompts();
     let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
-    assert!(production.writer.expression_styles.is_none());
     config.review = production.review;
     config.review.expression_style.writer_model = "fake-writer".into();
     config.review.expression_frequency.policy = None;

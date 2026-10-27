@@ -1,6 +1,4 @@
-use super::support::{
-    FakeCorrector, FakeWriter, database, draft, expression_config, output, prompts,
-};
+use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
 use crate::common::fixture_runtime;
 use nekos::components::sessions::create_session;
 use nekos::components::writing::persistence::writer_response;
@@ -57,8 +55,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
             review: "通过。".into(),
         })]))),
     };
-    let mut config = prompts();
-    config.writer.expression_styles = Some(expression_config());
+    let config = prompts();
     let runtime = fixture_runtime(storage.clone(), writer, corrector, config).unwrap();
     let turn = runtime
         .run_turn(&session.id, "hello", &uuid::Uuid::now_v7().to_string())
@@ -69,6 +66,11 @@ async fn revision_is_written_once_and_verified_before_commit() {
     {
         let write_inputs = write_inputs.lock().unwrap();
         assert_eq!(write_inputs.len(), 2);
+        assert!(
+            write_inputs
+                .iter()
+                .all(|input| !input.contains("## 本轮独立表达签"))
+        );
         assert!(write_inputs[1].contains("## [audit_0]"));
         assert!(write_inputs[1].contains("需要修复。"));
         assert!(!write_inputs[1].contains("## [audit_1]"));
@@ -81,7 +83,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
             histories[1][1].parts[0]["text"]
                 .as_str()
                 .unwrap()
-                .contains("## 本轮独立表达签")
+                .contains("hello")
         );
         assert_eq!(
             histories[1][2].parts[0]["thoughtSignature"],
@@ -93,17 +95,6 @@ async fn revision_is_written_once_and_verified_before_commit() {
         .unwrap()
         .unwrap();
     assert!(stored.parts[0].get("thoughtSignature").is_none());
-    let stages = storage
-        .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
-        .await
-        .unwrap();
-    assert_eq!(
-        stages
-            .iter()
-            .filter(|s| s.stage == "expression_draw")
-            .count(),
-        1
-    );
 }
 
 #[tokio::test]
