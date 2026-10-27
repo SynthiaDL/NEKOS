@@ -1,9 +1,8 @@
 //! Runtime `expression_frequency` of shared registers and narrative functions (see docs/expression-controls.md).
-//! Relation recognition is retained; positive absence-based supplements are no longer run.
 //!
 //! Every committed speech block is recognized once and its labels are cached per turn. All
 //! suppression decisions read stored labels and deterministic seeds only, using recent
-//! per-speaker and all-speaker category frequency. Relations are recognition labels only.
+//! per-speaker and all-speaker category frequency.
 use crate::components::error::Error;
 use crate::components::error::Result;
 
@@ -30,16 +29,16 @@ pub struct Settings {
 /// `ExpressionFrequency` policy validated and fingerprinted at construction.
 ///
 /// ```compile_fail
-/// use nekos::components::`expression_frequency`::policy::Config;
+/// use nekos::components::expression_frequency::policy::Config;
 /// fn change_policy(config: &mut Config) {
 ///     config.speaker_speech_window = 0;
 /// }
 /// ```
 ///
 /// ```compile_fail
-/// use nekos::components::`expression_frequency`::policy::Config;
+/// use nekos::components::expression_frequency::policy::Config;
 /// fn change_catalog(config: &mut Config) {
-///     config.catalog().relations.clear();
+///     config.catalog().categories.clear();
 /// }
 /// ```
 #[derive(Debug, Clone)]
@@ -62,7 +61,6 @@ pub struct Catalog {
     pub aliases: BTreeMap<String, String>,
     pub recognition: String,
     pub categories: Vec<Category>,
-    pub relations: Vec<Relation>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,15 +86,6 @@ impl Category {
         self.speakers.is_empty() || self.speakers.iter().any(|s| s == speaker)
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Relation {
-    pub id: String,
-    pub actor: String,
-    pub target: String,
-    pub definition: String,
-}
-
 impl Config {
     pub fn validate_actors(&self, actors: &[String]) -> Result<()> {
         for speaker in &self.catalog.speakers {
@@ -152,10 +141,9 @@ impl Config {
                 "speakers": catalog.speakers, "aliases": catalog.aliases,
                 "recognition": catalog.recognition,
                 "categories": catalog.categories.iter().map(|c| (&c.id, &c.definition, &c.speakers)).collect::<Vec<_>>(),
-                "relations": catalog.relations.iter().map(|r| (&r.id, &r.actor, &r.target, &r.definition)).collect::<Vec<_>>(),
             });
             let digest = Sha256::digest(definitions.to_string());
-            format!("balance-v2:{}", hex(&digest[..8]))
+            format!("balance-v3:{}", hex(&digest[..8]))
         };
         let config = Self {
             speaker_speech_window: raw.speaker_speech_window,
@@ -218,17 +206,6 @@ impl Config {
                 );
             }
         }
-        for relation in &c.relations {
-            if relation.id.trim().is_empty()
-                || !ids.insert(relation.id.as_str())
-                || !speakers.contains(&relation.actor)
-                || !speakers.contains(&relation.target)
-                || relation.actor == relation.target
-                || relation.definition.trim().is_empty()
-            {
-                return bad("relations need unique ids, two different listed speakers, definition");
-            }
-        }
         Ok(())
     }
 }
@@ -253,11 +230,11 @@ pub struct Speech {
 
 /// Cached recognition of one speech block.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Label {
     pub index: usize,
     pub speaker: String,
     pub categories: Vec<String>,
-    pub relations: Vec<String>,
 }
 
 fn strip_actions(text: &str) -> String {
@@ -315,7 +292,7 @@ impl Catalog {
         result
     }
 
-    /// Question for the recognition lane: the shared definitions plus every listed relation.
+    /// Question for the recognition lane: the configured category definitions.
     pub fn recognition_question(&self) -> String {
         let mut text = self.recognition.trim().to_owned();
         text.push_str("\n\n## 共享类别（categories）\n");
@@ -332,17 +309,6 @@ impl Catalog {
                 );
             }
         }
-        text.push_str("\n## 关系立场（relations，只标在对应说话者的台词上）\n");
-        for r in &self.relations {
-            let _ = writeln!(
-                text,
-                "- {}（{} → {}）：{}",
-                r.id,
-                r.actor,
-                r.target,
-                r.definition.trim()
-            );
-        }
         text
     }
 }
@@ -358,7 +324,6 @@ pub struct Recognition {
 pub struct RecognizedItem {
     pub id: String,
     pub categories: Vec<String>,
-    pub relations: Vec<String>,
 }
 
 /// Labels of committed turns by turn id, and of the candidate.
@@ -436,26 +401,10 @@ impl Request {
                     .iter()
                     .any(|k| &k.id == c && k.applies_to(&speech.speaker))
             });
-            let mut relations = item.relations.clone();
-            relations.sort();
-            relations.dedup();
-            if let Some(unknown) = relations
-                .iter()
-                .find(|r| !catalog.relations.iter().any(|k| &&k.id == r))
-            {
-                return Err(invalid(format!("unknown relation {unknown} on {id}")));
-            }
-            relations.retain(|r| {
-                catalog
-                    .relations
-                    .iter()
-                    .any(|k| &k.id == r && k.actor == speech.speaker)
-            });
             let label = Label {
                 index: speech.index,
                 speaker: speech.speaker.clone(),
                 categories: item_categories,
-                relations,
             };
             match turn {
                 Some(turn) => turns.entry(turn.clone()).or_default().push(label),
@@ -624,12 +573,11 @@ mod tests {
         )
         .unwrap()
     }
-    fn label(index: usize, speaker: &str, categories: &[&str], relations: &[&str]) -> Label {
+    fn label(index: usize, speaker: &str, categories: &[&str]) -> Label {
         Label {
             index,
             speaker: speaker.into(),
             categories: categories.iter().map(|s| (*s).into()).collect(),
-            relations: relations.iter().map(|s| (*s).into()).collect(),
         }
     }
 
@@ -648,11 +596,11 @@ mod tests {
     #[test]
     fn production_catalog_loads_and_versions_definitions() {
         let c = config();
-        assert!(c.recognition_fingerprint.starts_with("balance-v2:"));
+        assert!(c.recognition_fingerprint.starts_with("balance-v3:"));
         assert!(
             c.catalog
                 .recognition_question()
-                .contains("vanilla_chocola_fond（香草 → 巧克力）")
+                .contains("peer_supervision")
         );
     }
 
@@ -676,25 +624,6 @@ mod tests {
         let mut invalid = catalog.clone();
         invalid.categories[0].id.clear();
         assert!(Config::from_catalog(&settings, invalid).is_err());
-        let mut invalid = catalog;
-        invalid.relations[0].id.clear();
-        assert!(Config::from_catalog(&settings, invalid).is_err());
-    }
-
-    #[test]
-    fn relation_target_changes_recognition_cache_identity() {
-        let original = config();
-        let fingerprint = original.recognition_fingerprint().to_owned();
-        let (settings, mut catalog) = original.into_parts();
-        let relation = &mut catalog.relations[0];
-        relation.target = catalog
-            .speakers
-            .iter()
-            .find(|speaker| **speaker != relation.actor && **speaker != relation.target)
-            .unwrap()
-            .clone();
-        let rebuilt = Config::from_catalog(&settings, catalog).unwrap();
-        assert_ne!(rebuilt.recognition_fingerprint(), fingerprint);
     }
 
     #[test]
@@ -761,39 +690,27 @@ mod tests {
             None,
             c.catalog.speeches("红豆：大家快走。", "嘉祥").remove(0),
         ));
-        let item = |id: &str, categories: &[&str], relations: &[&str]| RecognizedItem {
+        let item = |id: &str, categories: &[&str]| RecognizedItem {
             id: id.into(),
             categories: categories.iter().map(|s| (*s).into()).collect(),
-            relations: relations.iter().map(|s| (*s).into()).collect(),
         };
         let valid = Recognition {
-            items: vec![
-                item("u0", &[], &["vanilla_chocola_fond"]),
-                item("u1", &["dispatch"], &[]),
-            ],
+            items: vec![item("u0", &[]), item("u1", &["dispatch"])],
         };
         let (turns, candidate) = request.labels(&valid, &c.catalog).unwrap();
-        assert_eq!(turns["t1"][0].relations, vec!["vanilla_chocola_fond"]);
+        assert!(turns["t1"][0].categories.is_empty());
         assert_eq!(candidate[0].categories, vec!["dispatch"]);
         // Labels scoped to another speaker are dropped, not fatal.
         let slipped = Recognition {
-            items: vec![
-                item("u0", &[], &[]),
-                item("u1", &["vanilla_chocola_expose"], &["vanilla_chocola_fond"]),
-            ],
+            items: vec![item("u0", &[]), item("u1", &["vanilla_chocola_expose"])],
         };
         let (_, candidate) = request.labels(&slipped, &c.catalog).unwrap();
-        assert!(candidate[0].categories.is_empty() && candidate[0].relations.is_empty());
+        assert!(candidate[0].categories.is_empty());
         for bad in [
-            vec![item("u0", &[], &[])],
-            vec![item("u0", &[], &[]), item("u1", &["nope"], &[])],
-            vec![item("u0", &[], &[]), item("u1", &[], &["nope"])],
-            vec![
-                item("u0", &[], &[]),
-                item("u1", &[], &[]),
-                item("u2", &[], &[]),
-            ],
-            vec![item("u0", &[], &[]), item("u0", &[], &[])],
+            vec![item("u0", &[])],
+            vec![item("u0", &[]), item("u1", &["nope"])],
+            vec![item("u0", &[]), item("u1", &[]), item("u2", &[])],
+            vec![item("u0", &[]), item("u0", &[])],
         ] {
             assert!(
                 request
@@ -804,16 +721,26 @@ mod tests {
     }
 
     #[test]
+    fn removed_relation_fields_are_rejected_in_catalog_and_model_output() {
+        let mut catalog = serde_json::to_value(config().catalog()).unwrap();
+        catalog["relations"] = serde_json::json!([]);
+        assert!(serde_json::from_value::<Catalog>(catalog).is_err());
+        let old = serde_json::json!({"items":[{"id":"u0","categories":[],"relations":[]}]});
+        assert!(serde_json::from_value::<Recognition>(old).is_err());
+        let schema = serde_json::to_value(schemars::schema_for!(Recognition)).unwrap();
+        let properties = &schema["$defs"]["RecognizedItem"]["properties"];
+        assert!(properties.get("categories").is_some());
+        assert!(properties.get("relations").is_none());
+    }
+
+    #[test]
     fn suppression_needs_excess_in_the_window_and_candidate_evidence() {
         let c = config();
         let speeches = c.catalog.speeches("红豆：大家快走。\n红豆：嗯。", "嘉祥");
-        let candidate = vec![
-            label(0, "红豆", &["dispatch"], &[]),
-            label(1, "红豆", &[], &[]),
-        ];
+        let candidate = vec![label(0, "红豆", &["dispatch"]), label(1, "红豆", &[])];
         // Three earlier blocks are below minimum_speech_samples: never judged.
         let short: Vec<_> = (0..3)
-            .map(|i| vec![label(i, "红豆", &["dispatch"], &[])])
+            .map(|i| vec![label(i, "红豆", &["dispatch"])])
             .collect();
         assert!(c.suppress(&short, &candidate, &speeches, "b").is_empty());
         for count in 2..=6 {
@@ -823,7 +750,6 @@ mod tests {
                         0,
                         "红豆",
                         if i < count { &["dispatch"] } else { &[] },
-                        &[],
                     )]
                 })
                 .collect();
@@ -839,26 +765,20 @@ mod tests {
         let rotated: Vec<_> = ["红豆", "时雨", "椰子", "枫", "桂", "巧克力"]
             .iter()
             .flat_map(|s| {
-                (0..4)
-                    .map(move |i| vec![label(0, s, if i == 0 { &["dispatch"] } else { &[] }, &[])])
+                (0..4).map(move |i| vec![label(0, s, if i == 0 { &["dispatch"] } else { &[] })])
             })
             .collect();
         let d = c.suppress(&rotated, &candidate, &speeches, "b");
         assert_eq!((d[0].actor_count, d[0].total_count), (1, 6));
         assert_eq!(d[0].probability, 0.5);
-        let quiet = c.suppress(&rotated, &[label(1, "红豆", &[], &[])], &speeches, "b");
+        let quiet = c.suppress(&rotated, &[label(1, "红豆", &[])], &speeches, "b");
         assert!(!quiet[0].requires_revision);
         // A speaker without a dispatch block of her own is not reached by the all-speaker excess.
-        let fresh = c.suppress(
-            &rotated,
-            &[label(1, "草莓", &["dispatch"], &[])],
-            &speeches,
-            "b",
-        );
+        let fresh = c.suppress(&rotated, &[label(1, "草莓", &["dispatch"])], &speeches, "b");
         assert!(fresh.is_empty());
         // Character violations are revised on every occurrence, for their speaker only.
         let speeches = c.catalog.speeches("香草：昨天巧克力吃了两份蛋糕。", "嘉祥");
-        let expose = [label(0, "香草", &["vanilla_chocola_expose"], &[])];
+        let expose = [label(0, "香草", &["vanilla_chocola_expose"])];
         let d = c.suppress(&[] as &[Vec<Label>], &expose, &speeches, "b");
         assert_eq!(d.len(), 1);
         assert!(d[0].requires_revision && d[0].probability == 1.0);

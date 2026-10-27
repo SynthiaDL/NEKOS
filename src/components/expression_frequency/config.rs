@@ -13,7 +13,7 @@ pub struct ExpressionFrequencySettings {
     /// All-speaker window for categories with a `total_limit`.
     pub total_window: usize,
     pub rejection_step: f64,
-    /// Committed turns looked back for windows and absences; unlabeled ones are recognized.
+    /// Committed turns looked back for frequency windows; unlabeled ones are recognized.
     pub horizon_turns: usize,
     pub catalog_file: PathBuf,
 }

@@ -62,7 +62,7 @@ Relationships 的近期机会、正文实现 backlog 与当前玩家约束各有
 
 各功能自身的 `enabled` 开关及 workflow 条件决定是否执行；配置缺失不会被当作关闭开关。表达风格禁用、无回合提醒及按分支抽样分别以 `enabled = false`、`turn_reminder_file = "none"`、`sampling_seed = "branch"` 明确表示。
 
-ExpressionStyle 和 ExpressionFrequency 在 review 文件中分别显式声明 `enabled`、精确匹配初稿模型的 `writer_model` 和完整 `ruleset_file`。所选文件各自包含完整策略参数及目录路径；目录路径相对于规则集文件。禁用时仍检查完整规则集，运行时不发出调用；不存在模型家族推断或配置继承。完整示例和关闭方式见[表达控制](expression-controls.md)。旧的内嵌窗口与目录字段应迁移到规则集文件，不提供兼容别名。
+ExpressionStyle 和 ExpressionFrequency 在 review 文件中分别显式声明 `enabled`、精确匹配初稿模型的 `writer_model` 和完整 `ruleset_file`。所选文件各自包含完整策略参数及目录路径；目录路径相对于规则集文件。禁用时仍检查完整规则集，运行时不发出调用；不存在模型家族推断或配置继承。完整示例和关闭方式见[表达控制](expression-controls.md)。 ExpressionFrequency 目录仅声明负向类别，旧目录须删除 `relations` 并将识别指令改为只输出类别；完整生产目录见 [expression_frequency.json](../prompts/expression_frequency.json)。旧的内嵌窗口与目录字段应迁移到规则集文件，不提供兼容别名。
 
 ExpressionStyle 文件开关在加载边界转换为 `monitoring: Option<expression_style_monitor::Config>`，启用的运行态配置不再携带第二个 `enabled`。Writer 独立表达签抽签已移除，写作配置不再接受 `[writer.expression_styles]`，旧配置须删除整个段落；人物指南中的 Expression style 描述继续作为显式加载的写作与审校输入。
 

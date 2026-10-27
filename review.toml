@@ -49,20 +49,6 @@ question_file = "prompts/review/stable_character-question.md"
 history_window = 5
 
 [[audits]]
-id = "response_selection_drift"
-task = "general"
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/response_selection_drift-instructions.md"]
-question_file = "prompts/review/response_selection_drift-question.md"
-history_window = 5
-
-[[audits]]
-id = "conditional_performance"
-task = "general"
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/conditional_performance-instructions.md"]
-question_file = "prompts/review/conditional_performance-question.md"
-history_window = 5
-
-[[audits]]
 id = "interaction_continuity"
 task = "general"
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/interaction_continuity-instructions.md"]

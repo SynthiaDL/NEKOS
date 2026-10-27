@@ -2,7 +2,7 @@
 
 待人工审查，尚未采纳为人物设定。保留全部原题、模型解释及未答部分；审查注与原答案分开。范围与policy基线见[总说明](../README.md)。
 
-[逐题policy比较](qa-policy-comparison.md) · [原文补充](source-additions.md)
+[逐题policy比较](comparison.md) · [原文补充](source-additions.md)
 
 <a id="V0P001"></a>
 ## V0P001 · 香草的夸张死志式冷幽默在其他日常情境如何变化？
@@ -23,7 +23,7 @@
 
 **推断边界**：冷幽默的作用是对台词的解释，不能据死亡或阴影用语推断心理疾病。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P001)
+[查看本题policy比较](comparison.md#V0P001)
 
 <a id="V0P002"></a>
 ## V0P002 · 时雨既照料众猫又参与争宠的双重位置会在哪些场景被强调？
@@ -48,7 +48,7 @@
 
 **推断边界**：这些身份在不同场合交替、重叠，不等于她已放弃争宠或始终公平。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P002)
+[查看本题policy比较](comparison.md#V0P002)
 
 <a id="V0P003"></a>
 ## V0P003 · 枫的优雅形象诉求会在独处或合作情境里得到怎样的补充？
@@ -75,7 +75,7 @@
 
 - 本卷未展示可供比较的明确独处情境。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P003)
+[查看本题policy比较](comparison.md#V0P003)
 
 <a id="V0P004"></a>
 ## V0P004 · 群体容忍打闹的边界何时出现，谁来提出？
@@ -102,7 +102,7 @@
 
 - 时雨预告的处罚内容及执行情况未交代。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P004)
+[查看本题policy比较](comparison.md#V0P004)
 
 <a id="V0P005"></a>
 ## V0P005 · 椰子获得认可时的投入，会如何与她自称不灵光并置？
@@ -123,7 +123,7 @@
 
 **推断边界**：改用自己的碗可理解为顾及风险，但原文没有说明她对此的完整考虑。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P005)
+[查看本题policy比较](comparison.md#V0P005)
 
 <a id="V0P006"></a>
 ## V0P006 · 桂的情色联想如何与实际照料、认真交流共存？
@@ -144,7 +144,7 @@
 
 **推断边界**：善意及偏题是结合对话作出的解释；不能把她的兴奋等同于缺乏认真交流能力。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P006)
+[查看本题policy比较](comparison.md#V0P006)
 
 <a id="V0P007"></a>
 ## V0P007 · 椰子的我/人家切换在何种压力或放松状态出现？
@@ -171,7 +171,7 @@
 
 - 椰子为何主动纠正自称，未由本人说明。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P007)
+[查看本题policy比较](comparison.md#V0P007)
 
 <a id="V0P008"></a>
 ## V0P008 · 双子的旁观解说与实际参与责任如何在群体场面中切换？
@@ -192,7 +192,7 @@
 
 **推断边界**：全员认错不证明双子造成了同等程度的事故，也不等于原文逐项判定了责任。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P008)
+[查看本题policy比较](comparison.md#V0P008)
 
 <a id="V0P009"></a>
 ## V0P009 · 椰子怎样理解优秀猫娘与大人，是否总要求压住猫的本能？
@@ -215,7 +215,7 @@
 
 - 本人没有进一步说明优秀猫娘或成熟的完整标准。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P009)
+[查看本题policy比较](comparison.md#V0P009)
 
 <a id="V0P010"></a>
 ## V0P010 · 椰子在体型、能力、食量上的敏感是否有不同表达和不同应对者？
@@ -238,7 +238,7 @@
 
 **推断边界**：肌肉与代谢是椰子的自我解释；不能把它当本卷已验证的生理结论。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P010)
+[查看本题policy比较](comparison.md#V0P010)
 
 <a id="V0P011"></a>
 ## V0P011 · 嘉祥工作与众人陪伴期待的张力，后续是继续作日常背景还是得到认真回应？
@@ -261,7 +261,7 @@
 
 - 本卷未展示嘉祥对此的直接回应或工作安排变化。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P011)
+[查看本题policy比较](comparison.md#V0P011)
 
 <a id="V0P012"></a>
 ## V0P012 · 枫愿意主动展示品味，与被直赞温柔时转开话题之间有怎样的场合差异？
@@ -282,7 +282,7 @@
 
 **推断边界**：转话题可以读作不自在，但台词没有直接承认害羞；趁热喝也确实是实际提醒，不必只解释成掩饰。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P012)
+[查看本题policy比较](comparison.md#V0P012)
 
 <a id="V0P013"></a>
 ## V0P013 · 香草对巧克力偏差知识的欣赏与实际纠正，何时相互转换？
@@ -309,7 +309,7 @@
 
 - 约定的国字练习未在本卷出现。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P013)
+[查看本题policy比较](comparison.md#V0P013)
 
 <a id="V0P014"></a>
 ## V0P014 · 桂的实际家事能力在黄腔之外如何被看见？
@@ -330,7 +330,7 @@
 
 **推断边界**：这里只确认台词呈现的建议与分工，不借外部知识验证方法，也不推定她完成了未展示的家事。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P014)
+[查看本题policy比较](comparison.md#V0P014)
 
 <a id="V0P015"></a>
 ## V0P015 · 同一种救助连锁事故在不同组合间，分别显出哪些照料姿态？
@@ -349,7 +349,7 @@
 
 **推断边界**：厨房只明确写出椰子也被洋葱汁刺激，不能补出具体接触动作；厕所的感谢是玩笑语气，不足以判定红豆不知感恩。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P015)
+[查看本题policy比较](comparison.md#V0P015)
 
 <a id="V0P016"></a>
 ## V0P016 · 时雨的服务式邀请和巧克力被照料式邀请，后续是否继续区分她们的亲近方式？
@@ -374,7 +374,7 @@
 
 - 本卷未交代归宅时两项洗背邀请的直接结果。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P016)
+[查看本题policy比较](comparison.md#V0P016)
 
 <a id="V0P017"></a>
 ## V0P017 · 劳动与归功的不对齐在本篇只是包袱，还是也影响角色间的反馈？
@@ -397,7 +397,7 @@
 
 - 时雨的归功说法是否被嘉祥或其他人纠正，未展示。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P017)
+[查看本题policy比较](comparison.md#V0P017)
 
 <a id="V0P018"></a>
 ## V0P018 · 时雨把家庭内亲近与外部恋人区别对待的界线，会如何被其他角色回应？
@@ -422,7 +422,7 @@
 
 - 众人对嘉祥真实拥有外部恋人的态度，本卷未实际检验。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P018)
+[查看本题policy比较](comparison.md#V0P018)
 
 <a id="V0P019"></a>
 ## V0P019 · 这些被说破的关系边界之后是否被修复、淡化或再触及？
@@ -447,7 +447,7 @@
 
 - 羞耻照片、身材评价及礼物威胁没有得到逐项修复的明确交代。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P019)
+[查看本题policy比较](comparison.md#V0P019)
 
 <a id="V0P020"></a>
 ## V0P020 · 香草从担心离家到安然带巧克力收拾，显示的是怎样的理解与误判范围？
@@ -466,7 +466,7 @@
 
 **推断边界**：离家是香草的猜测，绝非巧克力实际意图；对众人恢复的预计也不能当即时已证实的事实。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P020)
+[查看本题policy比较](comparison.md#V0P020)
 
 <a id="V0P021"></a>
 ## V0P021 · 香草对海洋大型动物的向往，在以巧克力为中心的台词之外还能展开哪些独立兴趣？
@@ -491,7 +491,7 @@
 
 - 这些兴趣在本卷之后如何展开，本卷没有答案。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P021)
+[查看本题policy比较](comparison.md#V0P021)
 
 <a id="V0P022"></a>
 ## V0P022 · 电视中的野外自由与家庭安全，分别满足或触动了哪些角色？
@@ -514,7 +514,7 @@
 
 - 雨林观光及亲见鲸鱼的愿望未在本卷落实。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P022)
+[查看本题policy比较](comparison.md#V0P022)
 
 <a id="V0P023"></a>
 ## V0P023 · 巧克力的成熟期待与仍求同浴的愿望，如何在后续得到解释？
@@ -539,7 +539,7 @@
 
 - 嘉祥停止同浴的实际原因，以及巧克力如何理解成熟，本卷未进一步说明。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P023)
+[查看本题policy比较](comparison.md#V0P023)
 
 <a id="V0P024"></a>
 ## V0P024 · 桂赞帅气与椰子想可爱的错位，后续会如何被其他人补足或理解？
@@ -564,7 +564,7 @@
 
 - 椰子想可爱的愿望未在本卷得到直接理解或明确化解。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P024)
+[查看本题policy比较](comparison.md#V0P024)
 
 <a id="V0P025"></a>
 ## V0P025 · 自称变化与投入游戏的同步，能否补充此前椰子在人家/我之间的选择？
@@ -591,7 +591,7 @@
 
 - 自称选择的确切动机未明说。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P025)
+[查看本题policy比较](comparison.md#V0P025)
 
 <a id="V0P026"></a>
 ## V0P026 · 桂抗议、兴奋和旁人捉弄的组合，在哪些条件下与她明确提出的限度相容或紧张？
@@ -616,7 +616,7 @@
 
 - 桂如何具体区分有爱的捉弄与过界行为，以及旁人是否理解，未被谈清。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P026)
+[查看本题policy比较](comparison.md#V0P026)
 
 <a id="V0P027"></a>
 ## V0P027 · 时雨理解并安抚同样仰慕者，与此前失控排斥外部女人的边界如何并置？
@@ -639,7 +639,7 @@
 
 - 对外部恋人的态度未被重新讨论或实际检验。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P027)
+[查看本题policy比较](comparison.md#V0P027)
 
 <a id="V0P028"></a>
 ## V0P028 · 童年故事愿望与时雨对年龄差的复杂感受，分别指向哪些尚未共享的时间？
@@ -662,7 +662,7 @@
 
 - 具体童年故事及各人未共享时间的详细范围，本卷没有交代。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P028)
+[查看本题policy比较](comparison.md#V0P028)
 
 <a id="V0P029"></a>
 ## V0P029 · 全员以不同话语承认不愿被排外，如何与白日争执、身体玩笑留下的界限并存？
@@ -687,4 +687,4 @@
 
 - 白日各项冒犯是否得到个别道歉与谅解，本卷没有明确答案。
 
-[查看本题policy比较](qa-policy-comparison.md#V0P029)
+[查看本题policy比较](comparison.md#V0P029)

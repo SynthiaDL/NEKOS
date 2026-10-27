@@ -2,7 +2,7 @@
 
 待人工审查，尚未采纳为人物设定。保留全部原题、模型解释及未答部分；审查注与原答案分开。范围与policy基线见[总说明](../README.md)。
 
-[逐题policy比较](qa-policy-comparison.md) · [原文补充](source-additions.md)
+[逐题policy比较](comparison.md) · [原文补充](source-additions.md)
 
 <a id="V3P001"></a>
 ## V3P001 · 工作确认与讨夸如何在红豆的反复互动中并存？
@@ -19,7 +19,7 @@
 
 **推断边界**：反复检查的频率由椰子指出；不能据此认定讨夸始终是主要动机。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P001)
+[查看本题policy比较](comparison.md#V3P001)
 
 <a id="V3P002"></a>
 ## V3P002 · 桂的辅助工作会在何种具体互动中得到展示？
@@ -38,7 +38,7 @@
 
 **推断边界**：代做体现帮助，也产生时间负担，不等于这种安排始终合适。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P002)
+[查看本题policy比较](comparison.md#V3P002)
 
 <a id="V3P003"></a>
 ## V3P003 · 枫对营业中亲密表现的界线后来如何变化？
@@ -59,7 +59,7 @@
 
 **推断边界**：亲近愿望增加，不足以证明她允许营业中任何形式的亲密。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P003)
+[查看本题policy比较](comparison.md#V3P003)
 
 <a id="V3P004"></a>
 ## V3P004 · 今后的成长叙述如何分配自身努力、同伴帮助和恋爱关系的作用？
@@ -80,7 +80,7 @@
 
 **推断边界**：各人的归功是角色评价，不能化约成恋爱必然促人成熟的规律。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P004)
+[查看本题policy比较](comparison.md#V3P004)
 
 <a id="V3P005"></a>
 ## V3P005 · 椰子何时从被照顾的一方转成替姐姐收拾场面的人？
@@ -99,7 +99,7 @@
 
 **推断边界**：这是具体场合的互相照应，不代表照顾关系从此永久倒转。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P005)
+[查看本题policy比较](comparison.md#V3P005)
 
 <a id="V3P006"></a>
 ## V3P006 · 桂对他人的迁就还会以什么不同方式出现？
@@ -120,7 +120,7 @@
 
 **推断边界**：不同举动也含她自己的乐趣，不能一概解释为毫无自我意愿。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P006)
+[查看本题policy比较](comparison.md#V3P006)
 
 <a id="V3P007"></a>
 ## V3P007 · 枫的吐槽和体贴如何在具体场合衔接？
@@ -137,7 +137,7 @@
 
 **推断边界**：体贴不能自动把她所有责骂都解释成善意。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P007)
+[查看本题policy比较](comparison.md#V3P007)
 
 <a id="V3P008"></a>
 ## V3P008 · 博客在热闹展示之外如何承担关系与回忆的保存？
@@ -154,7 +154,7 @@
 
 **推断边界**：本次询问许可的安排，不能替其他拍摄自动补上同意。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P008)
+[查看本题policy比较](comparison.md#V3P008)
 
 <a id="V3P009"></a>
 ## V3P009 · 时雨对哥哥目标的理解如何通过具体经营经验改变？
@@ -171,7 +171,7 @@
 
 **推断边界**：她说的是稍微体会，不是已经完全理解哥哥的一切目标。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P009)
+[查看本题policy比较](comparison.md#V3P009)
 
 <a id="V3P010"></a>
 ## V3P010 · 认真谈话之后的夸张笑料如何保留而非冲淡情感？
@@ -188,7 +188,7 @@
 
 **推断边界**：这是叙事节奏的分析，不表示嘉祥认同她提出的扩张目标。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P010)
+[查看本题policy比较](comparison.md#V3P010)
 
 <a id="V3P011"></a>
 ## V3P011 · 枫为何在追梦话题后停步，后文会提供哪些具体愿望？
@@ -211,7 +211,7 @@
 
 - 停步当刻未经本人说明的具体心理内容。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P011)
+[查看本题policy比较](comparison.md#V3P011)
 
 <a id="V3P012"></a>
 ## V3P012 · 自主与顾虑他人在她的行动中如何同时体现？
@@ -230,7 +230,7 @@
 
 **推断边界**：嘉祥认为她的要求未越界，不是对以后全部行动的保证。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P012)
+[查看本题policy比较](comparison.md#V3P012)
 
 <a id="V3P013"></a>
 ## V3P013 · 食物与临时要求怎样成为众人亲密关系的具体媒介？
@@ -245,7 +245,7 @@
 
 **推断边界**：这次答应要求体现亲近，不表示嘉祥必须满足所有临时要求。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P013)
+[查看本题policy比较](comparison.md#V3P013)
 
 <a id="V3P014"></a>
 ## V3P014 · 支持工作与争取陪伴如何通过双子的玩笑与行动协商？
@@ -262,7 +262,7 @@
 
 **推断边界**：嘉祥猜测订单内容，原文并未在此核实购买清单。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P014)
+[查看本题policy比较](comparison.md#V3P014)
 
 <a id="V3P015"></a>
 ## V3P015 · 手艺与照料的身体细节如何在不同关系中被赋予吸引力？
@@ -279,7 +279,7 @@
 
 **推断边界**：费洛蒙、甜蜜来源是角色的调情说法，不是生理事实。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P015)
+[查看本题policy比较](comparison.md#V3P015)
 
 <a id="V3P016"></a>
 ## V3P016 · 全体相处和情人专属亲密在后续休假中如何交织？
@@ -296,7 +296,7 @@
 
 **推断边界**：集体出游不是每一位成员都获同等专属时间的证明。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P016)
+[查看本题policy比较](comparison.md#V3P016)
 
 <a id="V3P017"></a>
 ## V3P017 · 后续有哪些具体材料回应或修正旁白对猫娘梦想的猜想？
@@ -315,7 +315,7 @@
 
 **推断边界**：个体差异修正旁白推测，不贬低相伴或当下幸福本身。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P017)
+[查看本题policy比较](comparison.md#V3P017)
 
 <a id="V3P018"></a>
 ## V3P018 · 相伴愿望在不同角色那里如何获得各自的分量？
@@ -334,7 +334,7 @@
 
 **推断边界**：不能以是否拥有职业目标给各人的幸福愿望排高低。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P018)
+[查看本题policy比较](comparison.md#V3P018)
 
 <a id="V3P019"></a>
 ## V3P019 · 相同设施将怎样显出各人自述与实际反应的距离？
@@ -357,7 +357,7 @@
 
 - 全员在同一设施上的逐一反应比较。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P019)
+[查看本题policy比较](comparison.md#V3P019)
 
 <a id="V3P020"></a>
 ## V3P020 · 桂反复选择枫作伴的关系细节还有哪些？
@@ -376,7 +376,7 @@
 
 **推断边界**：关系亲密不等于枫默认每次邀约或情色玩笑。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P020)
+[查看本题policy比较](comparison.md#V3P020)
 
 <a id="V3P021"></a>
 ## V3P021 · 时雨如何在集体活动里兼顾组织者和参与者的位置？
@@ -393,7 +393,7 @@
 
 **推断边界**：跨越兄妹界线是时雨的解读，嘉祥明确说这是家人出游。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P021)
+[查看本题policy比较](comparison.md#V3P021)
 
 <a id="V3P022"></a>
 ## V3P022 · 香草在游玩时的外放表达与平日调侃口吻怎样相互补充？
@@ -410,7 +410,7 @@
 
 **推断边界**：这是游玩情境中的表达，不意味着平日口吻被永久改变。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P022)
+[查看本题policy比较](comparison.md#V3P022)
 
 <a id="V3P023"></a>
 ## V3P023 · 椰子解释的控制感差异如何在其他能力与怕处中出现？
@@ -431,7 +431,7 @@
 
 - 其他具体恐惧与控制感之间未经原文说明的因果联系。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P023)
+[查看本题policy比较](comparison.md#V3P023)
 
 <a id="V3P024"></a>
 ## V3P024 · 桂的安慰与欣赏受惊反应如何影响枫对她的信任和界线？
@@ -448,7 +448,7 @@
 
 **推断边界**：未证明枫真实失禁，也未证明她因此永久不信任桂。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P024)
+[查看本题policy比较](comparison.md#V3P024)
 
 <a id="V3P025"></a>
 ## V3P025 · 被拍者的体验与时雨分享可爱的热情会怎样相互协调？
@@ -469,7 +469,7 @@
 
 - 这批游园照片最终发布与许可协商的结果。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P025)
+[查看本题policy比较](comparison.md#V3P025)
 
 <a id="V3P026"></a>
 ## V3P026 · 枫想呈现的形象与熟人欣赏她的方式如何共存？
@@ -486,7 +486,7 @@
 
 **推断边界**：接受私人纪念照不等于接受任何照片公开传播。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P026)
+[查看本题policy比较](comparison.md#V3P026)
 
 <a id="V3P027"></a>
 ## V3P027 · 时雨怎样谈自己的事业，与为哥哥做的事情有何联系？
@@ -509,7 +509,7 @@
 
 - 时雨本人未详述的公司规划与事业目标。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P027)
+[查看本题policy比较](comparison.md#V3P027)
 
 <a id="V3P028"></a>
 ## V3P028 · 嘉祥对熟悉家人的了解有哪些经行动才被修正的部分？
@@ -526,7 +526,7 @@
 
 **推断边界**：博客是否比蛋糕店赚得多仍只是嘉祥的猜测。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P028)
+[查看本题policy比较](comparison.md#V3P028)
 
 <a id="V3P029"></a>
 ## V3P029 · 枫现在怎样看待歌唱本身和被观看？
@@ -545,7 +545,7 @@
 
 **推断边界**：对评价的不安是综合解读，不等于已知每位观众都只看身份。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P029)
+[查看本题policy比较](comparison.md#V3P029)
 
 <a id="V3P030"></a>
 ## V3P030 · 桂当年的一起当愿望后来如何延续？
@@ -564,7 +564,7 @@
 
 **推断边界**：不能据此断言桂从幼年至今一直维持明确的职业歌手计划。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P030)
+[查看本题policy比较](comparison.md#V3P030)
 
 <a id="V3P031"></a>
 ## V3P031 · 枫仍会哼歌却不愿应求演唱，这两种情境有何差别？
@@ -581,7 +581,7 @@
 
 **推断边界**：评价压力是基于上下文的解释，不应把每次拒绝都归为同一心理。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P031)
+[查看本题policy比较](comparison.md#V3P031)
 
 <a id="V3P032"></a>
 ## V3P032 · 桂促成演唱的方式给两人的互动带来哪些获得与不适？
@@ -600,7 +600,7 @@
 
 **推断边界**：桂未承认事先设计，不能把枫的怀疑写成已证实的计划。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P032)
+[查看本题policy比较](comparison.md#V3P032)
 
 <a id="V3P033"></a>
 ## V3P033 · 枫怎样理解这次掌声，又如何继续区分歌唱与猫娘身份带来的关注？
@@ -619,7 +619,7 @@
 
 **推断边界**：她未逐一解释所有掌声；身份与歌声也不必是互斥的观看因素。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P033)
+[查看本题policy比较](comparison.md#V3P033)
 
 <a id="V3P034"></a>
 ## V3P034 · 枫在保护身体界线时如何回应别人的善意？
@@ -634,7 +634,7 @@
 
 **推断边界**：喜欢孩子不等于同意耳尾触摸；旁人评价不替代她的明确要求。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P034)
+[查看本题policy比较](comparison.md#V3P034)
 
 <a id="V3P035"></a>
 ## V3P035 · 桂这次想带动什么反应，她如何察觉并回应枫的心情？
@@ -657,7 +657,7 @@
 
 - 桂对每次逗引所期待的具体反应。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P035)
+[查看本题policy比较](comparison.md#V3P035)
 
 <a id="V3P036"></a>
 ## V3P036 · 枫的营业正常与独处叹气如何分别展开？
@@ -676,7 +676,7 @@
 
 **推断边界**：营业正常是同伴观察，不等于她没有承受情绪负担。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P036)
+[查看本题policy比较](comparison.md#V3P036)
 
 <a id="V3P037"></a>
 ## V3P037 · 枫想从嘉祥的开店经历听见哪些内容，她会如何再谈？
@@ -697,7 +697,7 @@
 
 - 枫当时希望从回答中得到的具体心理满足。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P037)
+[查看本题policy比较](comparison.md#V3P037)
 
 <a id="V3P038"></a>
 ## V3P038 · 枫为何在追梦问题之后谈猫娘与人的区别？
@@ -718,7 +718,7 @@
 
 - 枫转题时未明说的确切意图。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P038)
+[查看本题policy比较](comparison.md#V3P038)
 
 <a id="V3P039"></a>
 ## V3P039 · 她如何判断别人对猫娘身份与个体能力的关注？
@@ -737,7 +737,7 @@
 
 **推断边界**：枫的归因与桂的推测都不是观众真实动机的全知说明。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P039)
+[查看本题policy比较](comparison.md#V3P039)
 
 <a id="V3P040"></a>
 ## V3P040 · 枫会如何亲自说明身份前提的评价及这次演唱？
@@ -756,7 +756,7 @@
 
 **推断边界**：可确认她的自我表述变化，不能替她补写对全部评论的详细心理解释。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P040)
+[查看本题policy比较](comparison.md#V3P040)
 
 <a id="V3P041"></a>
 ## V3P041 · 桂怎样在盼她开心唱歌与尊重她当前意愿之间行动？
@@ -775,7 +775,7 @@
 
 **推断边界**：枫的感谢不构成以后再次强推上台的许可。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P041)
+[查看本题policy比较](comparison.md#V3P041)
 
 <a id="V3P042"></a>
 ## V3P042 · 桂想一直当好朋友具体意味着哪些相处与支持方式？
@@ -794,7 +794,7 @@
 
 **推断边界**：这是本卷中逐步展开的意义，不是好朋友必须遵守的普遍定义。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P042)
+[查看本题policy比较](comparison.md#V3P042)
 
 <a id="V3P043"></a>
 ## V3P043 · 文本如何让桂的情色习惯与认真友爱互不取代？
@@ -813,7 +813,7 @@
 
 **推断边界**：嘉祥的伤脑筋评价是他的视角，不足以否定桂认真行动的价值。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P043)
+[查看本题policy比较](comparison.md#V3P043)
 
 <a id="V3P044"></a>
 ## V3P044 · 枫如何自己重新表述她与歌唱的持续关系？
@@ -832,7 +832,7 @@
 
 **推断边界**：嘉祥说唱得好必练过仍是他的判断，不单独证明全部练习历史。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P044)
+[查看本题policy比较](comparison.md#V3P044)
 
 <a id="V3P045"></a>
 ## V3P045 · 重新肯定兴趣后，枫会怎样把自主选择化为实际尝试？
@@ -853,7 +853,7 @@
 
 **推断边界**：她最初希望自费，实际吉他由嘉祥赠送，不能写成始终独力承担。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P045)
+[查看本题policy比较](comparison.md#V3P045)
 
 <a id="V3P046"></a>
 ## V3P046 · 桂得知枫未厌弃自己后，会如何调整今后的帮助？
@@ -874,7 +874,7 @@
 
 **推断边界**：一次获得谅解不等于她以后不再冒进或过度付出。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P046)
+[查看本题policy比较](comparison.md#V3P046)
 
 <a id="V3P047"></a>
 ## V3P047 · 时雨划分支持、约束与等待的具体标准会怎样体现？
@@ -893,7 +893,7 @@
 
 **推断边界**：这些是此处展示的尺度，不应推成所有情况下都不介入。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P047)
+[查看本题policy比较](comparison.md#V3P047)
 
 <a id="V3P048"></a>
 ## V3P048 · 为自己与不让大家失望在枫后续学习中如何共存？
@@ -912,7 +912,7 @@
 
 **推断边界**：不能由她强调为自己，就否定他人期待也会形成压力。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P048)
+[查看本题policy比较](comparison.md#V3P048)
 
 <a id="V3P049"></a>
 ## V3P049 · 枫对帅气的想象如何参与她实际选乐器与练习？
@@ -931,7 +931,7 @@
 
 **推断边界**：喜爱帅气不是她学习的唯一动机，也不等于虚荣压倒全部兴趣。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P049)
+[查看本题policy比较](comparison.md#V3P049)
 
 <a id="V3P050"></a>
 ## V3P050 · 桂说两边都羡慕，后续会以什么行动说明？
@@ -954,7 +954,7 @@
 
 - 两边都羡慕在当时分别指哪些具体感受。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P050)
+[查看本题policy比较](comparison.md#V3P050)
 
 <a id="V3P051"></a>
 ## V3P051 · 枫怎样逐渐以初学者身份表达需求而仍保留对帅气的喜爱？
@@ -973,7 +973,7 @@
 
 **推断边界**：一次承认需求不表示她以后完全不再逞强。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P051)
+[查看本题policy比较](comparison.md#V3P051)
 
 <a id="V3P052"></a>
 ## V3P052 · 这把赠送的吉他在练习和献唱约定中将获得哪些意义？
@@ -992,7 +992,7 @@
 
 **推断边界**：献唱是她主动提出的回应，不应写成礼物购买了她的感情。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P052)
+[查看本题policy比较](comparison.md#V3P052)
 
 <a id="V3P053"></a>
 ## V3P053 · 细小成功与困难怎样继续影响枫练习的情绪节奏？
@@ -1011,7 +1011,7 @@
 
 **推断边界**：投入不证明身体负担已经得到妥善处理。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P053)
+[查看本题policy比较](comparison.md#V3P053)
 
 <a id="V3P054"></a>
 ## V3P054 · 众人的支持如何在不抢走枫主动权的情况下持续？
@@ -1030,7 +1030,7 @@
 
 **推断边界**：这些支持不代表全卷每次劝说都没有压力，邀演时仍有分寸问题。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P054)
+[查看本题policy比较](comparison.md#V3P054)
 
 <a id="V3P055"></a>
 ## V3P055 · 枫如何在投入练习、身体负担和休息之间寻找自己的节奏？
@@ -1047,7 +1047,7 @@
 
 **推断边界**：不能把这次练到饭好认定为长期有效或健康的训练方案。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P055)
+[查看本题policy比较](comparison.md#V3P055)
 
 <a id="V3P056"></a>
 ## V3P056 · 两人在练习与照料中的互相打趣如何继续增添熟稔？
@@ -1062,7 +1062,7 @@
 
 **推断边界**：嘉祥关于性格的疑问不是对枫内心的确定诊断。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P056)
+[查看本题policy比较](comparison.md#V3P056)
 
 <a id="V3P057"></a>
 ## V3P057 · 桂如何表达自己的需要，与替枫求助时有哪些差异？
@@ -1079,7 +1079,7 @@
 
 **推断边界**：这里的表达差异不能证明她在所有场合都压抑自我。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P057)
+[查看本题policy比较](comparison.md#V3P057)
 
 <a id="V3P058"></a>
 ## V3P058 · 正式购物中的猫娘身份限制将怎样具体呈现？
@@ -1096,7 +1096,7 @@
 
 **推断边界**：不能把有些店的规定扩成所有正式店统一法律，也不能虚构本店查验。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P058)
+[查看本题policy比较](comparison.md#V3P058)
 
 <a id="V3P059"></a>
 ## V3P059 · 桂如何把受照顾的机会转成相处邀请？
@@ -1113,7 +1113,7 @@
 
 **推断边界**：不能把入店限制写成她为约会捏造的借口。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P059)
+[查看本题policy比较](comparison.md#V3P059)
 
 <a id="V3P060"></a>
 ## V3P060 · 家人理由与约会式调侃在这次同行中会怎样相互作用？
@@ -1130,7 +1130,7 @@
 
 **推断边界**：嘉祥对双子说工作是事实；秘密约会和外遇是桂的比喻。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P060)
+[查看本题policy比较](comparison.md#V3P060)
 
 <a id="V3P061"></a>
 ## V3P061 · 桂的主动戏弄与真诚高兴如何在后续表达中区分又交织？
@@ -1149,7 +1149,7 @@
 
 **推断边界**：不能用惯常戏弄否定所有告白，也不能把每句笑话都当隐秘真心。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P061)
+[查看本题policy比较](comparison.md#V3P061)
 
 <a id="V3P062"></a>
 ## V3P062 · 桂怎样理解自己胸部以外的优点，文本会给出哪些她自己的说法？
@@ -1172,7 +1172,7 @@
 
 - 桂如何明确命名、评价自己胸部以外的优点。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P062)
+[查看本题policy比较](comparison.md#V3P062)
 
 <a id="V3P063"></a>
 ## V3P063 · 她提成为情人的准备如何接续此前的家人关照？
@@ -1189,7 +1189,7 @@
 
 **推断边界**：关系接续不等于单次买内衣直接造成爱情，也不等于嘉祥已经答应。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P063)
+[查看本题policy比较](comparison.md#V3P063)
 
 <a id="V3P064"></a>
 ## V3P064 · 桂如何回应关照的许可与性关系界线之间的差别？
@@ -1206,7 +1206,7 @@
 
 **推断边界**：继续挽臂说明亲近未中断，不证明双方已就所有界线达成共识。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P064)
+[查看本题policy比较](comparison.md#V3P064)
 
 <a id="V3P065"></a>
 ## V3P065 · 桂所说的当下幸福包含哪些具体事物，她会如何谈未来？
@@ -1229,7 +1229,7 @@
 
 - 超出共同前进愿望的长期人生规划。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P065)
+[查看本题policy比较](comparison.md#V3P065)
 
 <a id="V3P066"></a>
 ## V3P066 · 桂代做工作的帮助如何被枫和其他同伴持续理解？
@@ -1248,7 +1248,7 @@
 
 **推断边界**：好意有反效果最初是嘉祥的判断，后文双方说出寂寞才进一步得到支持。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P066)
+[查看本题policy比较](comparison.md#V3P066)
 
 <a id="V3P067"></a>
 ## V3P067 · 好朋友称呼在桂行动中带来哪些具体安排？
@@ -1265,7 +1265,7 @@
 
 **推断边界**：这是桂当时对好朋友的实践，不是枫要求她独揽。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P067)
+[查看本题policy比较](comparison.md#V3P067)
 
 <a id="V3P068"></a>
 ## V3P068 · 这种代做会持续多久，桂与枫将怎样感受其时间成本？
@@ -1290,7 +1290,7 @@
 
 - 代做的确切持续天数、逐次耗时及最后一次日期。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P068)
+[查看本题policy比较](comparison.md#V3P068)
 
 <a id="V3P069"></a>
 ## V3P069 · 桂为什么选择独自做完而不请其他人帮忙？
@@ -1307,7 +1307,7 @@
 
 **推断边界**：回答限于本人给出的理由，不把潜在恐惧或讨好心理当已证实动机。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P069)
+[查看本题policy比较](comparison.md#V3P069)
 
 <a id="V3P070"></a>
 ## V3P070 · 桂所说能够挺胸称好朋友需要怎样的行动，她会怎样重新衡量？
@@ -1326,7 +1326,7 @@
 
 **推断边界**：新选择不表示她从此完全摆脱以付出衡量自我的习惯。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P070)
+[查看本题policy比较](comparison.md#V3P070)
 
 <a id="V3P071"></a>
 ## V3P071 · 桂与枫本人怎样说明近期相处减少？
@@ -1343,7 +1343,7 @@
 
 **推断边界**：不能把椰子的像在躲着判断直接等同桂想疏远关系。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P071)
+[查看本题policy比较](comparison.md#V3P071)
 
 <a id="V3P072"></a>
 ## V3P072 · 红豆的经验会如何影响她帮助他人的界线？
@@ -1364,7 +1364,7 @@
 
 - 她所指既往经验的完整经过。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P072)
+[查看本题policy比较](comparison.md#V3P072)
 
 <a id="V3P073"></a>
 ## V3P073 · 桂把哪段旧日帮助视为现在想报答的事？
@@ -1383,7 +1383,7 @@
 
 **推断边界**：枫不知道也未追索桂此前遭遇，不能据怯生状态编造创伤经历。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P073)
+[查看本题policy比较](comparison.md#V3P073)
 
 <a id="V3P074"></a>
 ## V3P074 · 报答与当下相处的价值会如何由两人共同谈论？
@@ -1402,7 +1402,7 @@
 
 **推断边界**：报答不是因此被取消，改变的是未经沟通的付出方式。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P074)
+[查看本题policy比较](comparison.md#V3P074)
 
 <a id="V3P075"></a>
 ## V3P075 · 桂如何记住这段强调自己站起的帮助，并在当下支持枫时使用它？
@@ -1419,7 +1419,7 @@
 
 **推断边界**：枫称其为借口是角色判断；桂否认，不能直接断为有意逃避。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P075)
+[查看本题policy比较](comparison.md#V3P075)
 
 <a id="V3P076"></a>
 ## V3P076 · 二人怎样把各自的希望变为共同商议的相处方式？
@@ -1438,7 +1438,7 @@
 
 **推断边界**：一次谈开不能保证此后不再出现沟通错位。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P076)
+[查看本题policy比较](comparison.md#V3P076)
 
 <a id="V3P077"></a>
 ## V3P077 · 旧约会如何补充或改变桂对当年伸手的理解？
@@ -1455,7 +1455,7 @@
 
 **推断边界**：这是旧约意义的分析，不表示过去桂只把友情当交换。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P077)
+[查看本题policy比较](comparison.md#V3P077)
 
 <a id="V3P078"></a>
 ## V3P078 · 两人会如何在现在重读用自己脚跟上与一直牵手的约定？
@@ -1472,7 +1472,7 @@
 
 **推断边界**：一直牵手是人物承诺，不是叙事对未来永无冲突的保证。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P078)
+[查看本题policy比较](comparison.md#V3P078)
 
 <a id="V3P079"></a>
 ## V3P079 · 回到身边的支持会怎样兼顾枫的练习与桂的陪伴愿望？
@@ -1491,7 +1491,7 @@
 
 **推断边界**：共同练习是具体兼顾办法，不意味着所有陪伴需要都因此满足。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P079)
+[查看本题policy比较](comparison.md#V3P079)
 
 <a id="V3P080"></a>
 ## V3P080 · 二人认可各自生活后，会如何实际分配时间？
@@ -1512,7 +1512,7 @@
 
 **推断边界**：不能由这些实例编造固定日程或代工正式终止的日期。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P080)
+[查看本题policy比较](comparison.md#V3P080)
 
 <a id="V3P081"></a>
 ## V3P081 · 这样的安慰方式与此前吵闹黏人的日常如何相互补充？
@@ -1529,7 +1529,7 @@
 
 **推断边界**：安慰中的亲近不自动授权日常所有突袭式接触。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P081)
+[查看本题policy比较](comparison.md#V3P081)
 
 <a id="V3P082"></a>
 ## V3P082 · 共同练习如何成为二人各自选择而非单方面成全？
@@ -1546,7 +1546,7 @@
 
 **推断边界**：以辅助朋友为兴趣的一部分，不等于缺乏自主。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P082)
+[查看本题policy比较](comparison.md#V3P082)
 
 <a id="V3P083"></a>
 ## V3P083 · 桂的大幅畅想与枫较近的目标会怎样协同？
@@ -1565,7 +1565,7 @@
 
 **推断边界**：卷内演出成功不是桂所畅想的职业传说已经实现。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P083)
+[查看本题policy比较](comparison.md#V3P083)
 
 <a id="V3P084"></a>
 ## V3P084 · 工作散步与短暂吃点心如何维持已有恋人的亲密？
@@ -1582,7 +1582,7 @@
 
 **推断边界**：这里以不影响生意为条件，并非将工作时间全部视作爱人相处时间。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P084)
+[查看本题policy比较](comparison.md#V3P084)
 
 <a id="V3P085"></a>
 ## V3P085 · 红豆的许可口吻如何为享受陪伴留下空间？
@@ -1599,7 +1599,7 @@
 
 **推断边界**：不能因她最终享受，就把前面的工作顾虑全视为虚假。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P085)
+[查看本题policy比较](comparison.md#V3P085)
 
 <a id="V3P086"></a>
 ## V3P086 · 重复的小照料怎样帮助红豆表达喜欢并主动回馈？
@@ -1616,7 +1616,7 @@
 
 **推断边界**：本次接受喂食不代表红豆以后总愿意被同样对待。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P086)
+[查看本题policy比较](comparison.md#V3P086)
 
 <a id="V3P087"></a>
 ## V3P087 · 椰子热情照料与他人的界线如何在日常玩闹中被协调？
@@ -1633,7 +1633,7 @@
 
 **推断边界**：嘉祥感谢担心，不等于追认强行锁脸和舔脸的方式。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P087)
+[查看本题policy比较](comparison.md#V3P087)
 
 <a id="V3P088"></a>
 ## V3P088 · 椰子怎样在逗姐姐和替她争取关照之间切换？
@@ -1650,7 +1650,7 @@
 
 **推断边界**：红豆顾虑大家是椰子的理解，不能替红豆说明每次不撒娇的原因。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P088)
+[查看本题policy比较](comparison.md#V3P088)
 
 <a id="V3P089"></a>
 ## V3P089 · 购物和保养如何表达时雨对住处不同的猫娘的持续照顾？
@@ -1667,7 +1667,7 @@
 
 **推断边界**：报告的具体内容没有在此展开，不能补造其全部范围。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P089)
+[查看本题policy比较](comparison.md#V3P089)
 
 <a id="V3P090"></a>
 ## V3P090 · 香草把巧克力置于照顾中心的表达在什么场合会变换形式？
@@ -1686,7 +1686,7 @@
 
 **推断边界**：离婚与抚养是玩笑，不能当作实际关系或经济安排。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P090)
+[查看本题policy比较](comparison.md#V3P090)
 
 <a id="V3P091"></a>
 ## V3P091 · 红豆在公开与独处时选择怎样不同的亲密表达？
@@ -1705,7 +1705,7 @@
 
 **推断边界**：场合比较不应化成她只在无人时才会主动的固定规律。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P091)
+[查看本题policy比较](comparison.md#V3P091)
 
 <a id="V3P092"></a>
 ## V3P092 · 已存在的多方恋人关系如何让各人说出羡慕并争取陪伴？
@@ -1722,7 +1722,7 @@
 
 **推断边界**：一次共同相处不能证明多方关系没有资源分配或情绪冲突。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P092)
+[查看本题policy比较](comparison.md#V3P092)
 
 <a id="V3P093"></a>
 ## V3P093 · 红豆对过程不甘与对结果满意的并存，还会以什么方式表达？
@@ -1739,7 +1739,7 @@
 
 **推断边界**：结果幸福不是对他人所有安排的无条件认可。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P093)
+[查看本题policy比较](comparison.md#V3P093)
 
 <a id="V3P094"></a>
 ## V3P094 · 共同练习如何让辅助与各自兴趣同时得到发展？
@@ -1758,7 +1758,7 @@
 
 **推断边界**：兴趣相连不等于双方需求始终一致，合作仍需沟通。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P094)
+[查看本题policy比较](comparison.md#V3P094)
 
 <a id="V3P095"></a>
 ## V3P095 · 各自生活的认可与恢复旧日亲密的愿望如何同时成立？
@@ -1775,7 +1775,7 @@
 
 **推断边界**：桂把自己的习惯归因于枫是角色说法，不能据此认定枫负有补偿性亲密义务。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P095)
+[查看本题policy比较](comparison.md#V3P095)
 
 <a id="V3P096"></a>
 ## V3P096 · 后续文本会怎样呈现枫的主动意愿及桂的回应？
@@ -1798,7 +1798,7 @@
 
 - 桂与枫是否就被拒绝的旧式接触重新达成明确约定。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P096)
+[查看本题policy比较](comparison.md#V3P096)
 
 <a id="V3P097"></a>
 ## V3P097 · 亲密效果是双方共享还是仍有落差，后续如何回应这些拒绝？
@@ -1819,7 +1819,7 @@
 
 - 拒绝再次亲热、共浴之后的明确协商与执行结果。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P097)
+[查看本题policy比较](comparison.md#V3P097)
 
 <a id="V3P098"></a>
 ## V3P098 · 枫的标准、他人期待与她自己的愿望如何重新协调？
@@ -1838,7 +1838,7 @@
 
 **推断边界**：接受邀请不表示恐惧消失，也不证明桂对退缩的所有评价客观正确。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P098)
+[查看本题policy比较](comparison.md#V3P098)
 
 <a id="V3P099"></a>
 ## V3P099 · 桂会如何以好朋友身份介入枫的选择？
@@ -1855,7 +1855,7 @@
 
 **推断边界**：一定办得到是桂的鼓励，不是事前已验证的能力保证。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P099)
+[查看本题policy比较](comparison.md#V3P099)
 
 <a id="V3P100"></a>
 ## V3P100 · 桂自己害怕时，这种支持如何互换？
@@ -1874,7 +1874,7 @@
 
 **推断边界**：枫说愿帮忙不等于原文显示该动作实际发生；专注也不等于恐惧全消失。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P100)
+[查看本题policy比较](comparison.md#V3P100)
 
 <a id="V3P101"></a>
 ## V3P101 · 曲目如何在两人的喜爱与外部场合期待之间选定？
@@ -1895,7 +1895,7 @@
 
 **推断边界**：正式场合不宜动画歌是角色判断，未见主办方下达禁令。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P101)
+[查看本题policy比较](comparison.md#V3P101)
 
 <a id="V3P102"></a>
 ## V3P102 · 成果问题会如何从抽象要求变成两人的具体演奏方向？
@@ -1914,7 +1914,7 @@
 
 **推断边界**：嘉祥的专业原则是角色经验，不是任何创作都必须服从的普遍规则。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P102)
+[查看本题policy比较](comparison.md#V3P102)
 
 <a id="V3P103"></a>
 ## V3P103 · 听众喜悦如何落实到实际曲目和演奏安排？
@@ -1933,7 +1933,7 @@
 
 **推断边界**：观众全体沉浸由旁白呈现，不是逐个来宾的独立自述。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P103)
+[查看本题policy比较](comparison.md#V3P103)
 
 <a id="V3P104"></a>
 ## V3P104 · 这次明确要求离开之后，文本怎样处理两人的尴尬与边界？
@@ -1952,7 +1952,7 @@
 
 **推断边界**：枫分担未关门的责任，不等于允许继续看；嘉祥担心是其解释。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P104)
+[查看本题policy比较](comparison.md#V3P104)
 
 <a id="V3P105"></a>
 ## V3P105 · 感谢听众与追梦自我实现怎样在最终演出汇合？
@@ -1969,7 +1969,7 @@
 
 **推断边界**：后来表白不能倒推整个学习和演出只为恋爱。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P105)
+[查看本题policy比较](comparison.md#V3P105)
 
 <a id="V3P106"></a>
 ## V3P106 · 演奏会如何回应此处尊严受到质疑，而不只把价值系于对方认可？
@@ -1988,7 +1988,7 @@
 
 **推断边界**：一次改变一个来宾，不代表身份歧视被全面消除；尊重也不应以杰出演出为条件。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P106)
+[查看本题policy比较](comparison.md#V3P106)
 
 <a id="V3P107"></a>
 ## V3P107 · 成功之后她们会如何理解仍需练习的部分？
@@ -2011,7 +2011,7 @@
 
 - 成功后本人对具体弱项的详细分析与训练安排。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P107)
+[查看本题policy比较](comparison.md#V3P107)
 
 <a id="V3P108"></a>
 ## V3P108 · 日后在更大舞台上，安心感会怎样由家人支持转为自我支持？
@@ -2032,7 +2032,7 @@
 
 - 日后更大舞台的实际经历，以及自我支持与家人支持如何变化。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P108)
+[查看本题policy比较](comparison.md#V3P108)
 
 <a id="V3P109"></a>
 ## V3P109 · 桂等待枫先表白的安排，对两人同时进入关系意味着什么？
@@ -2051,7 +2051,7 @@
 
 **推断边界**：告白时醉酒是明确条件；不能以事后确认抹掉当时压力，也不能因此否定全部本人表述。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P109)
+[查看本题policy比较](comparison.md#V3P109)
 
 <a id="V3P110"></a>
 ## V3P110 · 时雨希望变猫娘的表达，在笑闹之外还保留了哪些加入关系的愿望？
@@ -2074,7 +2074,7 @@
 
 - 她期望的具体加入方式，以及哭泣的完整原因。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P110)
+[查看本题policy比较](comparison.md#V3P110)
 
 <a id="V3P111"></a>
 ## V3P111 · 枫如何把亲密要求从暗示转为双方理解的话？
@@ -2095,7 +2095,7 @@
 
 **推断边界**：说出同行不等于目的地已提前解释清楚，不能省略中间的信息落差。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P111)
+[查看本题policy比较](comparison.md#V3P111)
 
 <a id="V3P112"></a>
 ## V3P112 · 桂的欣赏会怎样转成实际帮助，让枫的要求被嘉祥理解？
@@ -2112,7 +2112,7 @@
 
 **推断边界**：代问本次有效，不意味着桂有权替枫决定所有需要或公开其秘密。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P112)
+[查看本题policy比较](comparison.md#V3P112)
 
 <a id="V3P113"></a>
 ## V3P113 · 实际照顾与她们希望的亲密表达，之后如何对接？
@@ -2131,7 +2131,7 @@
 
 **推断边界**：物质和手艺上的用心不能自动替代她们希望的专属亲近。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P113)
+[查看本题policy比较](comparison.md#V3P113)
 
 <a id="V3P114"></a>
 ## V3P114 · 此后枫能否自己开口，或仍需要桂做中介？
@@ -2150,7 +2150,7 @@
 
 **推断边界**：一次主动不证明性格永久改变，也不否定提示的帮助。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P114)
+[查看本题policy比较](comparison.md#V3P114)
 
 <a id="V3P115"></a>
 ## V3P115 · 直接请求与过度拉着对方走，文本怎样区分可爱的任性和对方的回应空间？
@@ -2169,7 +2169,7 @@
 
 **推断边界**：桂的强迫评价带玩笑语气，但信息不足与嘉祥追问是明确事实。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P115)
+[查看本题policy比较](comparison.md#V3P115)
 
 <a id="V3P116"></a>
 ## V3P116 · 竞争与好朋友支持在后续具体选择中如何平衡？
@@ -2190,7 +2190,7 @@
 
 - 卷末之后遇到具体竞争冲突时的实际选择与协调结果。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P116)
+[查看本题policy比较](comparison.md#V3P116)
 
 <a id="V3P117"></a>
 ## V3P117 · 当下幸福的收束怎样容纳时雨仍未被满足的期待？
@@ -2211,4 +2211,4 @@
 
 - 时雨个人期待将来是否、如何获得回应。
 
-[查看本题policy比较](qa-policy-comparison.md#V3P117)
+[查看本题policy比较](comparison.md#V3P117)

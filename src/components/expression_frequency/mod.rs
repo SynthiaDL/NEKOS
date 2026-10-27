@@ -356,7 +356,6 @@ mod tests {
             index: 0,
             speaker: "香草".into(),
             categories: vec![],
-            relations: vec![],
         };
         let mut history = History {
             turn_ids: vec!["old".into(), "silent".into(), "recent".into()],

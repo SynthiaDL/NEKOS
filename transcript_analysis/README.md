@@ -1,63 +1,69 @@
 # Transcript 人工审查入口
 
-这里保存 Vol0–4 的场景定位数据，以及需要人工审查的逐场答案、policy比较和原文补充候选。**人物分析均为待审材料，尚未采纳到现有character policy。** 原文、当时的policy原句和审查注优先于模型的分类或自评。
+这里保存 Vol0–4 的场景定位、逐场答案、全人物 policy 比较和原文补充候选。**人物分析均为待审材料，尚未采纳到 character policy。** 原文和审查注优先于模型分类或自评。
 
 ## 阅读入口
 
 | 卷 | 原题数 | 原文首轮／次轮候选 | 答案 | 逐题比较 | 原文补充 |
 | --- | ---: | ---: | --- | --- | --- |
-| Vol0 | 29 | 3／0 | [answers.md](vol0/answers.md) | [qa-policy-comparison.md](vol0/qa-policy-comparison.md) | [source-additions.md](vol0/source-additions.md) |
-| Vol1 | 59 | 6／2 | [answers.md](vol1/answers.md) | [qa-policy-comparison.md](vol1/qa-policy-comparison.md) | [source-additions.md](vol1/source-additions.md) |
-| Vol2 | 43 | 6／1 | [answers.md](vol2/answers.md) | [qa-policy-comparison.md](vol2/qa-policy-comparison.md) | [source-additions.md](vol2/source-additions.md) |
-| Vol3 | 117 | 8／2 | [answers.md](vol3/answers.md) | [qa-policy-comparison.md](vol3/qa-policy-comparison.md) | [source-additions.md](vol3/source-additions.md) |
-| Vol4 | 138 | 6／2 | [answers.md](vol4/answers.md) | [qa-policy-comparison.md](vol4/qa-policy-comparison.md) | [source-additions.md](vol4/source-additions.md) |
+| Vol0 | 29 | 4／1 | [answers.md](vol0/answers.md) | [comparison.md](vol0/comparison.md) | [source-additions.md](vol0/source-additions.md) |
+| Vol1 | 59 | 7／2 | [answers.md](vol1/answers.md) | [comparison.md](vol1/comparison.md) | [source-additions.md](vol1/source-additions.md) |
+| Vol2 | 43 | 20／5 | [answers.md](vol2/answers.md) | [comparison.md](vol2/comparison.md) | [source-additions.md](vol2/source-additions.md) |
+| Vol3 | 117 | 11／8 | [answers.md](vol3/answers.md) | [comparison.md](vol3/comparison.md) | [source-additions.md](vol3/source-additions.md) |
+| Vol4 | 138 | 6／3 | [answers.md](vol4/answers.md) | [comparison.md](vol4/comparison.md) | [source-additions.md](vol4/source-additions.md) |
 
-共386道问题与逐题比较，36个原文候选；数量不是已采纳条目数。Vol1另保留第三轮零新增时的排除判断，供检查漏项，没有将它算为新增候选。
+共 386 道问题与逐题比较，67 个原文候选。数量不是已采纳条目数。
 
-## 如何审查
+## 本轮范围与阅读方法
 
-- `answers.md` 保留全部原题、答案、原文定位、推断边界与未答部分；未将已客观回答的题目删除。问题涉及所有原作人物。
-- `qa-policy-comparison.md` 的增量目标是巧克力和香草。已覆盖、无新增和范围外判断同样保留，不把模型筛选当最终结论。各题链接回完整答案，不重复存一份旧答案。
-- `source-additions.md` 保留两轮候选和未采用理由；按轮次排列，不跨卷合并、不做新的语义汇总。Vol1还保留一次额外排除复核。
-- 审查注紧邻对应条目；保留模型原说法，明确指出需要改写、收窄或重新判断之处。已知问题不意味着其余未标条目全部正确。
-- 审查时区分人物自述、旁人判断、实际行动、请求与已完成事项，以及历史阶段和Vol4后仍成立的倾向。单场例证不自动成为稳定性格。
+2026-10-27 重新生成全部五卷的逐题比较和两轮原文补充，使用 gpt-6.1-sol、medium，Codex 后端。范围是各卷全部人物，包括嘉祥、时雨、六猫、草莓及有证据的其他角色；没有现有 policy 条目不构成排除理由。比较文件统一命名为 `comparison.md`。
 
-## 已完成的审查与待办
+- `answers.md` 复用既有逐场 QA，保留全部原题、原文定位、推断边界和既有审查注；本轮没有重新生成 QA。
+- `comparison.md` 先提供完整 policy，再提供本卷 QA，逐题保留人物、已覆盖内容、增量、限制及 policy 引用。无新增判断也保留，不把筛选当最终结论。
+- `source-additions.md` 的首轮输入为完整 policy、本轮全部逐题比较、本卷完整 Name/Dialogue 原文及场景定位；次轮再加入首轮完整输出，包括未采用理由。每轮独立请求，两轮均完整提供原文，不输入旧双子比较、其他卷候选或人工指出的遗漏。
+- 每卷只跑两轮原文补充，不跨轮或跨卷合并。正文保留原始候选和排除理由；人工发现的问题放在对应条目旁，不回灌补漏轮。Vol0 比较的一处多字引文明确校正后用于后续输入，见 V0P018 审查注。
+- 审查时区分本人自述、旁人判断、实际行动、请求与已完成事项，以及原作历史阶段和 Vol4 后当前状态。具体日常例证不必形成稳定人格才有价值；“已有大类特征”也不一定覆盖了具体事实。
 
-| 卷 | 既有审查范围 | 特别需要留意 |
-| --- | --- | --- |
-| Vol0 | 29题答案及全部补充候选回读 | V0P013比较批评了原答案并未犯的归属错误，首轮排除判断也继承了它。 |
-| Vol1 | 59题已有逐题审查及修订；后续两轮候选回读 | 仍需查漏。第三轮把明确的美乃滋喜好与单次点单混同，零新增不能视为完成。 |
-| Vol2 | 抽查6／43题，全部补充候选回读 | V2P007阅读日志缺题号登记；DVD“选择”归因需保留推断边界。 |
-| Vol3 | 抽查9／117题，全部补充候选回读 | V3P100施受归因不稳；缝补能力、他人恶意和劳动满足的措辞需收窄。 |
-| Vol4 | 抽查12／138题，全部补充候选回读 | 原文首轮01／02的纠错口径过强；V4P060引文路径已核正。 |
+## 已完成的审查与限制
 
-Vol2抽查：V2P001、007、009、024、029、043。Vol3抽查：V3P001、003、021、040、060、080、090、100、117。其他未逐题回读的答案不宣称语义验证通过。回读也不保证解释唯一或覆盖完整。
+本轮核对了 15 份输入的统一 policy 和完整原文覆盖；全部请求使用指定模型与 effort，没有工具调用或上下文压缩。结构检查不能证明模型读全、归属正确或覆盖完整。
 
-## Policy基线
+既有 QA 的审查范围：Vol0 的 29 题、Vol1 的 59 题已有审查；Vol2 抽查 6／43 题，Vol3 抽查 9／117 题，Vol4 抽查 12／138 题。既有审查注继续随答案保留，尤其是 V3P100 的施受归因歧义。未宣称本轮再次逐行回读所有 QA 或所有比较。
 
-Vol1使用2026-10-26对照时的policy；其他四卷使用2026-10-27冻结的同一份policy。每卷两轮沿用该卷同一基线，没有先采纳别卷候选再筛本卷。以下为文件内容SHA256；各条目同时保留实际引用原句。链接指向仓库当前文件，若文件已变化，应重新核对覆盖判断。运行时间按Vol4后处理，原作各卷的历史状态不自动当现状。
+本轮两轮原文候选由负责该卷的 agent 逐项回读所引证据，已知问题以旁注保留。Vol2 的姐姐数目、DVD 选择归因及错误引用路径，Vol3 的合成 policy 引文，Vol4 的非精确引文或错误路径都需要人工处理。另有排除理由仍可能漏掉轻松日常：不能因为没有形成稳定性格，就直接排除具体愿望、选择或行动。没有旁注不代表已经完全正确。
+
+Vol2 既有 QA 抽查：V2P001、007、009、024、029、043。Vol3 既有 QA 抽查：V3P001、003、021、040、060、080、090、100、117。回读不保证解释唯一或覆盖完整；零新增也不代表找全。
+
+## Policy 基线
+
+五卷使用同一份 2026-10-27 冻结的 13 文件基线，包含人物指南、characterizations、facets、关系与 stance 规则，以及提供的全部表达目录。每卷两轮沿用同一基线，没有先采纳别卷候选再筛本卷。原作事件按各卷历史阶段理解，policy 当前时间为 Vol4 后。
+
+**版本差异：本轮冻结输入后，仓库新增 `dc02839`（remove expression style）。五份表达目录已移除，人物编写规范、人物指南、facets 和 writing.toml 也与本轮快照不同。因此本轮比较针对下列冻结基线，不是对该提交后最新 policy 的重新比较；受影响的覆盖判断需要复核。**
+
+以下为文件内容 SHA256。正文保留模型引用及必要的审查纠正；链接指向仓库当前文件，文件变化后应重新核对覆盖判断。
 
 <details>
-<summary>生成时的policy文件与内容指纹</summary>
+<summary>生成时的 policy 文件与内容指纹</summary>
 
-| 文件 | Vol1基线SHA256 | 其他四卷基线SHA256 |
-| --- | --- | --- |
-| [docs/authoring/characters.md](../docs/authoring/characters.md) | `d69199b5e312e43ced6e105a63a64a4723fb75f886e317a41fdff8b0ff0e76e6` | `d69199b5e312e43ced6e105a63a64a4723fb75f886e317a41fdff8b0ff0e76e6` |
-| [prompts/nekopara-shared-sequence-guide.md](../prompts/nekopara-shared-sequence-guide.md) | `9aa6bf415be27a868357e311a237ed25008deea2ef12976453b19e807ea2141e` | `9aa6bf415be27a868357e311a237ed25008deea2ef12976453b19e807ea2141e` |
-| [prompts/drama-facets.json](../prompts/drama-facets.json) | `769fc67fb686103d5fb891329002ed3acc2b3b3514ec818737a6e641a9980f18` | `769fc67fb686103d5fb891329002ed3acc2b3b3514ec818737a6e641a9980f18` |
-| [prompts/drama-characterizations.json](../prompts/drama-characterizations.json) | `d5934633e57c9f88e4d2b153d712acdf456380243fd58d9a35cae4835e1aa095` | `d5934633e57c9f88e4d2b153d712acdf456380243fd58d9a35cae4835e1aa095` |
-| [prompts/relationship-groups.json](../prompts/relationship-groups.json) | `2b00abb28d210579b70b9722ff2cd588c2ad4080b68e785487c20e1e9c1ea315` | `2b00abb28d210579b70b9722ff2cd588c2ad4080b68e785487c20e1e9c1ea315` |
-| [prompts/chocola-expression-styles.json](../prompts/chocola-expression-styles.json) | `6803844bdcdb968e278c10d2390a98d953c14dd4f92155aa0ad3bd8fb06ae617` | `6803844bdcdb968e278c10d2390a98d953c14dd4f92155aa0ad3bd8fb06ae617` |
-| [prompts/vanilla-expression-styles.json](../prompts/vanilla-expression-styles.json) | `5e5c1fffa244adb67fbc989781bf4dc5d4e5aa7ab4b75d71fad7fbf1f0d7ce87` | `5e5c1fffa244adb67fbc989781bf4dc5d4e5aa7ab4b75d71fad7fbf1f0d7ce87` |
-| [prompts/nekomimi-expression-styles.json](../prompts/nekomimi-expression-styles.json) | `516e28cdca9d6143bf518e98814fc68fc6aab1349c96d31a2d5d0a7dfdd7d360` | `516e28cdca9d6143bf518e98814fc68fc6aab1349c96d31a2d5d0a7dfdd7d360` |
-| [prompts/planning/characterizations.md](../prompts/planning/characterizations.md) | `1d57c4ee8dd04ad89dda1d6977496a9bbbf6858818e0c5f93be28dee94d87d20` | `1d57c4ee8dd04ad89dda1d6977496a9bbbf6858818e0c5f93be28dee94d87d20` |
-| [planning.toml](../planning.toml) | `6cccd9734250887f72fac34e01dbc0443f0d5fbd4f894b655454bfc458d7f32b` | `6cccd9734250887f72fac34e01dbc0443f0d5fbd4f894b655454bfc458d7f32b` |
-| [writing.toml](../writing.toml) | `2763368a73b007b5639058c8a93e6de4aea47813c10288e4a5357df0f8eee497` | `2763368a73b007b5639058c8a93e6de4aea47813c10288e4a5357df0f8eee497` |
+| 文件 | SHA256 |
+| --- | --- |
+| [docs/authoring/characters.md](../docs/authoring/characters.md) | `50525fb4cc49f625a6b0eca9cabf9bc1ba2f40758adeed10d34cc6a8ec89f2e0` |
+| [prompts/nekopara-shared-sequence-guide.md](../prompts/nekopara-shared-sequence-guide.md) | `80e2ce26dbbb3eaf09d97cc37e8f0c09a46ea79acbcb663e33dc4e57fbc04990` |
+| [prompts/drama-facets.json](../prompts/drama-facets.json) | `24d2f5b01ad44749e63229e963f62b299cf5c6dcbf440ef26b8aad0334e9332b` |
+| [prompts/drama-characterizations.json](../prompts/drama-characterizations.json) | `86508c32b9356cdbc5f3945d2fb1c8443a7e5b9b2fb5ba1ed7eefbe1816bb535` |
+| [prompts/relationship-groups.json](../prompts/relationship-groups.json) | `2b00abb28d210579b70b9722ff2cd588c2ad4080b68e785487c20e1e9c1ea315` |
+| `prompts/chocola-expression-styles.json`（当前已移除） | `6803844bdcdb968e278c10d2390a98d953c14dd4f92155aa0ad3bd8fb06ae617` |
+| `prompts/vanilla-expression-styles.json`（当前已移除） | `5e5c1fffa244adb67fbc989781bf4dc5d4e5aa7ab4b75d71fad7fbf1f0d7ce87` |
+| `prompts/nekomimi-expression-styles.json`（当前已移除） | `516e28cdca9d6143bf518e98814fc68fc6aab1349c96d31a2d5d0a7dfdd7d360` |
+| [prompts/planning/characterizations.md](../prompts/planning/characterizations.md) | `1d57c4ee8dd04ad89dda1d6977496a9bbbf6858818e0c5f93be28dee94d87d20` |
+| [planning.toml](../planning.toml) | `6cccd9734250887f72fac34e01dbc0443f0d5fbd4f894b655454bfc458d7f32b` |
+| [writing.toml](../writing.toml) | `2763368a73b007b5639058c8a93e6de4aea47813c10288e4a5357df0f8eee497` |
+| `prompts/azuki-expression-styles.json`（当前已移除） | `e58bdffc45df0d0b8be1fe61ba906baef1c561594fe23ebeacb4319153636b6d` |
+| `prompts/fraise-expression-styles.json`（当前已移除） | `dc16964288a07b74e53f8c949f59a208c321aedc2892727f365b84c688525a03` |
 
 </details>
 
-本文档与各卷正文不依赖本地实验文件才能阅读。原始响应、输入快照、脚本、配置、计量和验证日志仍保留在本地worklog，不复制为审查材料。
+本文档与各卷正文不依赖本地实验文件才能阅读。原始响应、输入快照、旧版备份、脚本、计量和验证日志留在本地 worklog，不复制为审查材料。
 
 ## 原文与场景定位
 

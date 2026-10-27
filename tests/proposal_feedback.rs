@@ -89,7 +89,7 @@ fn rejected_payoff_preserves_real_facts_and_another_recovery_opportunity() {
         &mut records,
         &proposals,
         &[rejection(RejectionScope::CurrentProposal)],
-        "audit:conditional_performance",
+        "audit:stable_character",
         3,
     )
     .unwrap();

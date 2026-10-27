@@ -11,8 +11,8 @@ use nekos::{
 };
 use std::sync::{Arc, Mutex};
 
-/// Specialists pass independently; speech recognition labels "最可爱" as Vanilla's
-/// fondness and "快走" as dispatch through its dedicated result contract.
+/// Specialists pass independently; speech recognition labels "快走" as dispatch
+/// through its dedicated category-only result contract.
 #[derive(Clone, Default)]
 struct ExpressionFrequencyCorrector {
     lanes: Arc<Mutex<Vec<String>>>,
@@ -93,8 +93,7 @@ async fn expression_frequency_revises_frequent_categories_without_positive_relat
         )
         .unwrap()
         .unwrap();
-    // Relation recognition is independent of category suppression, which still revises
-    // the third turn after an earlier dispatch.
+    // Category suppression revises the third turn after an earlier dispatch.
     let (settings, mut catalog) = expression_frequency.into_parts();
     for category in &mut catalog.categories {
         category.limit = 0;
@@ -246,12 +245,7 @@ async fn expression_frequency_never_draws_positive_signs_even_when_relation_is_a
         )
         .unwrap()
         .unwrap();
-    let (settings, mut catalog) = expression_frequency.into_parts();
-    catalog.relations.truncate(1);
-    config.review.expression_frequency.policy = Some(
-        nekos::components::expression_frequency::policy::Config::from_catalog(&settings, catalog)
-            .unwrap(),
-    );
+    config.review.expression_frequency.policy = Some(expression_frequency);
     let writer = FakeWriter::new(vec![
         Ok(draft("香草：我想喝茶。\n巧克力：好呀。")),
         Ok(draft("香草：我要冰淇淋。\n巧克力：我也要。")),
@@ -456,15 +450,85 @@ impl ExpressionFrequencyCorrector {
                         } else {
                             vec![]
                         },
-                        relations: if line.contains("最可爱") {
-                            vec!["vanilla_chocola_fond".into()]
-                        } else {
-                            vec![]
-                        },
                     }
                 })
                 .collect(),
         };
         output(serde_json::json!({"expression_frequency": recognition}))
     }
+}
+
+#[tokio::test]
+async fn category_only_cache_ignores_legacy_relation_labels_and_round_trips() {
+    use nekos::components::expression_frequency::{
+        persistence::save_expression_frequency_labels, policy::Label,
+    };
+    use nekos::contracts::persistence::Document;
+    let (_directory, storage) = database().await;
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let runtime = fixture_runtime(
+        storage.clone(),
+        FakeWriter::successful(1),
+        FakeCorrector::passing(1),
+        prompts(),
+    )
+    .unwrap();
+    let turn = runtime
+        .run_turn(&session.id, "继续", "legacy-frequency-cache")
+        .await
+        .unwrap();
+    let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let policy = production
+        .review
+        .expression_frequency
+        .policy
+        .as_ref()
+        .unwrap();
+    let version = policy.recognition_fingerprint();
+    assert!(version.starts_with("balance-v3:"));
+    let legacy_version = version.replacen("balance-v3:", "balance-v2:", 1);
+    let old = serde_json::json!([{"index":0,"speaker":"香草","categories":[],"relations":["vanilla_chocola_fond"]}]);
+    assert!(serde_json::from_value::<Vec<Label>>(old.clone()).is_err());
+    let legacy = std::collections::BTreeMap::from([(
+        turn.turn_id.clone(),
+        Document::encode("nekos.balance", 1, &old).unwrap(),
+    )]);
+    storage
+        .cache_documents(&format!("nekos.balance/{legacy_version}"), &legacy)
+        .await
+        .unwrap();
+    let ids = vec![turn.turn_id.clone()];
+    assert!(
+        expression_frequency_labels(&storage, version, &ids)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let labels = std::collections::BTreeMap::from([(
+        turn.turn_id,
+        vec![Label {
+            index: 0,
+            speaker: "香草".into(),
+            categories: vec![],
+        }],
+    )]);
+    save_expression_frequency_labels(&storage, version, &labels)
+        .await
+        .unwrap();
+    assert_eq!(
+        expression_frequency_labels(&storage, version, &ids)
+            .await
+            .unwrap(),
+        labels
+    );
+    assert_eq!(
+        storage
+            .cached_documents(&format!("nekos.balance/{legacy_version}"), &ids)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }

@@ -123,22 +123,6 @@ thinking = "backend"
 provider = ""
 max_output_tokens = 0
 
-[audits.response_selection_drift]
-backend = "codex-app-server"
-model = "gpt-6.1-sol"
-reasoning_effort = "medium"
-thinking = "backend"
-provider = ""
-max_output_tokens = 0
-
-[audits.conditional_performance]
-backend = "codex-app-server"
-model = "gpt-6.1-sol"
-reasoning_effort = "medium"
-thinking = "backend"
-provider = ""
-max_output_tokens = 0
-
 [audits.interaction_continuity]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"

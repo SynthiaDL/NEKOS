@@ -52,7 +52,7 @@ Final request options remain subject to inference and backend call validation.
 | `corrector_latency_probe` | `DIR` | Three rounds of Claude full/sliding audits, native-session reuse, per-lane metrics; independent ExpressionStyle recognition is outside this audit-only experiment. |
 | `stable_character_probe` | `DIR REPEAT FIXTURE…` | A/B prompt comparisons on one selected audit, using the production per-audit history and request builder. |
 | `writer_draft_probe` | `DIR VARIANT REPEAT FIXTURE… [--export-only]` | Writer first drafts or revisions with production world projection, feedback filtering and committed native history. |
-| `expression_frequency_recognition_probe` | `--context FILE --catalog FILE --output FILE [--turns N]` | Reclassify frozen committed speech with a selected catalog. Input is `ContextDraft` JSON, not a database path. |
+| `expression_frequency_recognition_probe` | `--context FILE --catalog FILE --output FILE [--turns N]` | Reclassify frozen committed speech with a selected catalog. Input is `ContextDraft` JSON, not a database path. Exports turn, speaker, line and categories; no positive relation labels. |
 | `brief_dump` | JSONL on stdin | Emit `{key,directions:[{actor,facet,new}]}` from `{key,turn,world}`. Incompatible or malformed snapshots fail with a line number. |
 
 `planner_latency_probe --component drama_characterizations` 显式构造隔离的完整 offered-pool 请求，复用生产快照渲染和候选 ID 校验；它不运行选角或应用角色化结果。生产 workflow 只在实际选角收窄后渲染和接受该功能。

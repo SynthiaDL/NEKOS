@@ -120,8 +120,7 @@ async fn main() -> nekos::Result<()> {
         .zip(&labels)
         .map(|(source, label)| {
             serde_json::json!({"turn": source.turn, "speaker": source.speaker, "line": source.text,
-                "categories": label.as_ref().map(|l| &l.categories),
-                "relations": label.as_ref().map(|l| &l.relations)})
+                "categories": label.as_ref().map(|l| &l.categories)})
         })
         .collect();
     std::fs::write(out, serde_json::to_string_pretty(&rows)?)?;
