@@ -27,6 +27,45 @@ struct Fixture {
     draft: TurnDraft,
 }
 
+fn frozen_inputs(fixture: Fixture) -> nekos::Result<(StoryContext, String, String, TurnDraft)> {
+    let context = StoryContext {
+        session: fixture.session,
+        transcript: fixture
+            .transcript
+            .into_iter()
+            .map(|t| TranscriptTurn {
+                turn: t.turn,
+                narrative: t.narrative,
+            })
+            .collect(),
+        current_time: fixture.current_time,
+        scene_context: fixture.scene_context,
+    };
+    let state: nekos::components::planning::state::PlanningState =
+        nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
+    let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
+    Ok((context, world, fixture.current_input, fixture.draft))
+}
+
+fn export_request(
+    request: &nekos::components::review::requests::AuditRequest,
+    path: &std::path::Path,
+) -> nekos::Result<()> {
+    let artifact = serde_json::json!({
+        "instructions": request.instructions,
+        "question": request.question,
+        "context": {
+            "fixed": request.context.fixed,
+            "history": request.context.history,
+            "input": request.context.input.text(),
+            "authority": request.context.authority,
+        },
+        "schema": nekos::components::review::client::audit_schema(request.task)?,
+    });
+    std::fs::write(path, serde_json::to_string_pretty(&artifact)?)?;
+    Ok(())
+}
+
 fn selected_audit_id() -> nekos::Result<AuditId> {
     std::env::var("PROBE_AUDIT")
         .map_err(|error| {
@@ -45,11 +84,12 @@ async fn main() -> nekos::Result<()> {
         .expect("explicit repeat count")
         .parse()
         .expect("repeat count");
-    let names: Vec<String> = args.collect();
+    let mut names: Vec<String> = args.collect();
+    let export_only = names.iter().any(|arg| arg == "--export-only");
+    names.retain(|arg| arg != "--export-only");
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.review();
-    let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
     // Select an audit explicitly; instruction and question variants are independent controls.
     let audit_id = selected_audit_id()?;
     let audit = prompts
@@ -61,9 +101,20 @@ async fn main() -> nekos::Result<()> {
                 "PROBE_AUDIT selects unknown audit id {audit_id}"
             ))
         })?;
-    let client = runtime
-        .prepare_selected_client(nekos::config::StartupClient::Audit(audit_id))?
-        .build_structured(Some(&store))?;
+    let store = if export_only {
+        None
+    } else {
+        Some(nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?)
+    };
+    let client = if export_only {
+        None
+    } else {
+        Some(
+            runtime
+                .prepare_selected_client(nekos::config::StartupClient::Audit(audit_id))?
+                .build_structured(store.as_ref())?,
+        )
+    };
     // Variant B: PROBE_APPEND names a file appended to the production question.
     let variant = std::env::var("PROBE_VARIANT").expect("PROBE_VARIANT must label the experiment");
     let variant_audit = variant_audit(audit)?;
@@ -72,22 +123,7 @@ async fn main() -> nekos::Result<()> {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{name}.json")),
         )?)?;
-        let context = StoryContext {
-            session: fixture.session,
-            transcript: fixture
-                .transcript
-                .into_iter()
-                .map(|t| TranscriptTurn {
-                    turn: t.turn,
-                    narrative: t.narrative,
-                })
-                .collect(),
-            current_time: fixture.current_time,
-            scene_context: fixture.scene_context,
-        };
-        let state: nekos::components::planning::state::PlanningState =
-            nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
-        let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
+        let (context, world, current_input, draft) = frozen_inputs(fixture)?;
 
         for run in 1..=repeat {
             let out = dir.join(format!("run-{variant}-{name}-{run}.json"));
@@ -99,14 +135,21 @@ async fn main() -> nekos::Result<()> {
                 &variant_audit,
                 nekos::components::review::requests::AuditInput {
                     context: &context,
-                    user_input: &fixture.current_input,
-                    draft: &fixture.draft,
+                    user_input: &current_input,
+                    draft: &draft,
                     world_context_text: &world,
                     attempt_id: &attempt,
                     request_id: &attempt,
                 },
             );
-            let client = &client;
+            if export_only {
+                export_request(
+                    &request,
+                    &dir.join(format!("request-{variant}-{name}-{run}.json")),
+                )?;
+                continue;
+            }
+            let client = client.as_ref().expect("call mode prepared its client");
             pending.push(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(300),

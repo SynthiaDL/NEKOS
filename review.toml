@@ -42,6 +42,13 @@ question_file = "prompts/review/provenance_authority-question.md"
 history_window = "full"
 
 [[audits]]
+id = "self_reference"
+task = "general"
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/self_reference-instructions.md"]
+question_file = "prompts/review/self_reference-question.md"
+history_window = 5
+
+[[audits]]
 id = "stable_character"
 task = "character"
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/stable_character-instructions.md"]

@@ -13103,6 +13103,66 @@
         }
       ],
       "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "common:V1_cat_identity": {
+      "id": "common:V1_cat_identity",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 398,
+      "end_line": 399,
+      "topic": "巧克力自称猫，香草以猫娘典范回应",
+      "excerpt": [
+        {
+          "line": 398,
+          "speaker": "巧克力",
+          "text": "反正我们是猫，睡觉的时候可以缩成一团。"
+        },
+        {
+          "line": 399,
+          "speaker": "香草",
+          "text": "看我们两个多没有要求，多惹人怜爱。简直就是猫娘的典范。"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
+    "common:V2_cat_identity": {
+      "id": "common:V2_cat_identity",
+      "file": "raw_transcripts/v18713_zh_no_h.tsv",
+      "start_line": 2893,
+      "end_line": 2895,
+      "topic": "香草解释猫娘是养育方式与人类相近的猫",
+      "excerpt": [
+        {
+          "line": 2893,
+          "speaker": "香草",
+          "text": "本来猫这种动物就没有所谓“夫妻”的观念。"
+        },
+        {
+          "line": 2894,
+          "speaker": "香草",
+          "text": "而像我们这种有家、有主人、有知识的猫娘其实也只不过是养育方式跟人类一样的猫，"
+        },
+        {
+          "line": 2895,
+          "speaker": "香草",
+          "text": "所以就算有嫉妒心，也不会有排他性。猫娘的爱是很深奥，很崇高的。"
+        }
+      ],
+      "transcript_sha256": "4f0fcb833fe209867b01340dd452daf0e3cfdd89ac8b433df546bef8b9853a35"
+    },
+    "common:V2_not_human": {
+      "id": "common:V2_not_human",
+      "file": "raw_transcripts/v18713_zh_no_h.tsv",
+      "start_line": 3449,
+      "end_line": 3449,
+      "topic": "香草直接区分猫娘与人",
+      "excerpt": [
+        {
+          "line": 3449,
+          "speaker": "香草",
+          "text": "我们是猫娘不是人，用不著紧张得像个外遇被抓到的老公一样吧。"
+        }
+      ],
+      "transcript_sha256": "4f0fcb833fe209867b01340dd452daf0e3cfdd89ac8b433df546bef8b9853a35"
     }
   },
   "guide_interpretations": [
@@ -13234,6 +13294,32 @@
         "桂的抗议不因喜剧语尾而被抹去；枫、红豆此幕的行为不新增为固定捉弄身体或拒绝劝阻的倾向。",
         "集体答应清理与道歉不证明各人责任相同、清理完成或处罚执行。",
         "不新增 facet、characterization 或独立关系调度，不主动制造冲突来展示管束。新措辞的生成效果尚未验证。"
+      ]
+    },
+    {
+      "id": "common:cat_identity",
+      "characters": [
+        "巧克力",
+        "香草",
+        "红豆",
+        "椰子",
+        "枫",
+        "桂",
+        "草莓"
+      ],
+      "source_refs": [
+        "common:V1_cat_identity",
+        "common:V2_cat_identity",
+        "common:V2_not_human",
+        "twins_shigure:V0P002_bedding"
+      ],
+      "reason": "共同 Self-model 采纳猫娘对猫／猫娘身份的认同，与人类区分。用户另明确要求生成时不用把猫娘自身称为人的表达，具体自称与计数用语约束归入固定称呼，不与身份认知重复维护；这是当前采用的措辞约束，不是对原作所有口语用法的统计结论。",
+      "limits": [
+        "只采用人物名与原始对白，不采用转录附加的情绪或动作解释。",
+        "原作 V0P002 中香草也说“一个人被排挤在外有点寂寞呢”；因此不使用人的自称是用户指定的生成口径，不宣称原作绝无此类口语。",
+        "我、我们、人家等普通代词保留；猫、家猫、猫生等说法可选，不要求每次强调身份。",
+        "猫娘身份与家人、恋人、成年生活成员和自主选择并存；不据此推导肉垫、全身覆毛或四足身体，不改变时雨和嘉祥的人类身份。",
+        "不新增 facet、表达频率类别、专项审校或调度规则；生成效果尚未实测。"
       ]
     }
   ]
