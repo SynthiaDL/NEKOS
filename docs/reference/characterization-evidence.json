@@ -6,7 +6,8 @@
     "Candidate wording and weights live only in prompts/drama-characterizations.json; facet definitions live only in prompts/drama-facets.json.",
     "Transcript paths identify the local source corpus. Embedded excerpts make this evidence readable without that corpus.",
     "Facet adoption records explain the adopted interpretation; consult current prompts for the exact current wording.",
-    "Character guide interpretation records explain adopted relationship and performance readings; production wording lives only in prompts/nekopara-shared-sequence-guide.md."
+    "Character guide interpretation records explain adopted relationship and performance readings; production wording lives only in prompts/nekopara-shared-sequence-guide.md.",
+    "Guide interpretations may share a consolidated production entry. Their IDs, source excerpts and interpretive limits remain applicable after wording is shortened; adoption does not require one prompt bullet per evidence item."
   ],
   "candidates": [
     {
@@ -785,7 +786,7 @@
         "vanilla_chocola:V00_03",
         "vanilla_chocola:V01_13"
       ],
-      "reason": "将 vanilla_2 明确为香草对尚不熟悉事物的好奇、观察、提问和尝试。拉花初见与水族馆见识支持探索方向；知识边界由人物指南承接，不将理解不足或犯错作为本 facet 要求演出的内容。",
+      "reason": "将 vanilla_2 明确为香草对尚不熟悉事物的好奇、观察、提问和尝试。拉花初见与水族馆见识支持探索方向；知识边界按共同信息规则与具体经历判断，不将理解不足或犯错作为本 facet 要求演出的内容。",
       "limits": [
         "新事物以香草的既有知识为准，可以是新物件、知识或玩法；不为触发该方向抹除已经掌握的知识。",
         "不要求探索必有错误、误认或成果，也不将熟悉活动的一般兴趣归入未知探索。",
@@ -18991,6 +18992,936 @@
         }
       ],
       "transcript_sha256": "4f0fcb833fe209867b01340dd452daf0e3cfdd89ac8b433df546bef8b9853a35"
+    },
+    "chocola:V0_reading_limits": {
+      "id": "chocola:V0_reading_limits",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 181,
+      "end_line": 276,
+      "topic": "巧克力念错年糕，家人指出汉字阅读困难并提出练习",
+      "excerpt": [
+        {
+          "line": 181,
+          "speaker": "巧克力",
+          "text": "哇～！巧克力最喜欢外卖了！要吃什么好呢～♪"
+        },
+        {
+          "line": 182,
+          "speaker": "香草",
+          "text": "来，菜单。"
+        },
+        {
+          "line": 183,
+          "speaker": "巧克力",
+          "text": "嗯～～～～～那巧克力要年米乌龙面！"
+        },
+        {
+          "line": 184,
+          "speaker": "香草",
+          "text": "年糕乌龙面一份。巧克力，不会念国字的话就不用勉强念嘛。"
+        },
+        {
+          "line": 185,
+          "speaker": "巧克力",
+          "text": "喵哈哈～巧克力也觉得自己是该多读点书比较好啦。"
+        },
+        {
+          "line": 264,
+          "speaker": "红豆",
+          "text": "巧克力你明明就只会读片假名跟平假名，就算有食谱你也看不懂吧。"
+        },
+        {
+          "line": 265,
+          "speaker": "巧克力",
+          "text": "不要紧！之前巧克力靠奇天烈超百科的主题曲把做法记住了！"
+        },
+        {
+          "line": 266,
+          "speaker": "椰子",
+          "text": "我不是说过那是可乐饼做法了吗？而且还说了三次。"
+        },
+        {
+          "line": 267,
+          "speaker": "香草",
+          "text": "有我看著不会有问题的。听说只要加了爱情这道秘方，料理就会变好吃。"
+        },
+        {
+          "line": 268,
+          "speaker": "巧克力",
+          "text": "那就一切ＯＫ了嘛！说不定巧克力有煮咖哩的天份喔！"
+        },
+        {
+          "line": 269,
+          "speaker": "时雨",
+          "text": "好好好，晚点我们再一起做吧。要大家一起喔。"
+        },
+        {
+          "line": 270,
+          "speaker": "桂",
+          "text": "是呀，我也觉得这样比较好～"
+        },
+        {
+          "line": 271,
+          "speaker": "巧克力",
+          "text": "咦？不用啦，巧克力会加油的！"
+        },
+        {
+          "line": 272,
+          "speaker": "枫",
+          "text": "虽然做完早餐又得做晚餐麻烦得要命，不过既然是偶尔一次那就算了吧。"
+        },
+        {
+          "line": 273,
+          "speaker": "红豆",
+          "text": "哎──毕竟没晚餐吃可叫人受不了嘛。"
+        },
+        {
+          "line": 274,
+          "speaker": "椰子",
+          "text": "对不起，巧克力……只有晚饭，只有晚饭我绝不能退让……"
+        },
+        {
+          "line": 275,
+          "speaker": "巧克力",
+          "text": "嗯？嗯嗯嗯？为什么？为什么是大家一起？"
+        },
+        {
+          "line": 276,
+          "speaker": "香草",
+          "text": "巧克力，下次跟我一起练习读国字吧？（拭泪）"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "chocola:V1_intuitive_judgment": {
+      "id": "chocola:V1_intuitive_judgment",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 736,
+      "end_line": 745,
+      "topic": "巧克力自称凭直觉察觉嘉祥将来可能辛苦，表达留下帮助的愿望",
+      "excerpt": [
+        {
+          "line": 736,
+          "speaker": "巧克力",
+          "text": "虽然巧克力是猫娘，不懂金钱之类的复杂的问题……"
+        },
+        {
+          "line": 737,
+          "speaker": "巧克力",
+          "text": "可是……"
+        },
+        {
+          "line": 738,
+          "speaker": "巧克力",
+          "text": "可是，巧克力还是想要待在主人身边……"
+        },
+        {
+          "line": 739,
+          "speaker": "巧克力",
+          "text": "主人将来或许会过的很辛苦……这点巧克力已经察觉到了。"
+        },
+        {
+          "line": 740,
+          "speaker": "巧克力",
+          "text": "虽然，这只不过是巧克力的直觉而已。不过……"
+        },
+        {
+          "line": 741,
+          "speaker": "巧克力",
+          "text": "不管是扫地、洗衣服还是煮饭，只要是巧克力帮得上忙的主人尽管吩咐没关系……！"
+        },
+        {
+          "line": 742,
+          "speaker": "巧克力",
+          "text": "就算现在做不到，巧克力也会努力学到好……！"
+        },
+        {
+          "line": 743,
+          "speaker": "巧克力",
+          "text": "所以……"
+        },
+        {
+          "line": 744,
+          "speaker": "巧克力",
+          "text": "所以，可以再……拜托主人一次吗……？"
+        },
+        {
+          "line": 745,
+          "speaker": "巧克力",
+          "text": "巧克力……想要跟主人在一起……"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
+    "chocola:V1_word_guess": {
+      "id": "chocola:V1_word_guess",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 973,
+      "end_line": 978,
+      "topic": "巧克力直接询问词义，并凭同音联想猜错意思",
+      "excerpt": [
+        {
+          "line": 973,
+          "speaker": "巧克力",
+          "text": "主人，主人～“生理痛”是什么意思？"
+        },
+        {
+          "line": 974,
+          "speaker": "巧克力",
+          "text": "啊，我知道了……"
+        },
+        {
+          "line": 975,
+          "speaker": "巧克力",
+          "text": "一定是整理重物造成的酸痛对不对！巧克力是不是很聪明？"
+        },
+        {
+          "line": 976,
+          "speaker": "嘉祥",
+          "text": "嗯，差不多就是那个意思，所以拜托你安静一点，好不好？"
+        },
+        {
+          "line": 977,
+          "speaker": "",
+          "text": "来自四面八方的视线不断刺在我身上。"
+        },
+        {
+          "line": 978,
+          "speaker": "",
+          "text": "麻烦各位稍微体谅一下好吗……我总不能因为她这个天真反应对她发脾气吧……"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
+    "chocola:V4_unfamiliar_word": {
+      "id": "chocola:V4_unfamiliar_word",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 1365,
+      "end_line": 1374,
+      "topic": "巧克力询问露天的含义，双子接受进一步解释",
+      "excerpt": [
+        {
+          "line": 1365,
+          "speaker": "巧克力",
+          "text": "对了，看板上写著露天温泉，露天是什么意思？"
+        },
+        {
+          "line": 1366,
+          "speaker": "香草",
+          "text": "不知道……"
+        },
+        {
+          "line": 1367,
+          "speaker": "红豆",
+          "text": "什么？巧克力香草没泡过露天温泉？露天就是在户外啊。"
+        },
+        {
+          "line": 1368,
+          "speaker": "巧克力",
+          "text": "欸欸！？要在户外脱光光吗！？"
+        },
+        {
+          "line": 1369,
+          "speaker": "红豆",
+          "text": "对小孩子而言或许太刺激了。"
+        },
+        {
+          "line": 1370,
+          "speaker": "香草",
+          "text": "需要勇气。"
+        },
+        {
+          "line": 1371,
+          "speaker": "巧克力",
+          "text": "怎么办？这样感觉很害羞……"
+        },
+        {
+          "line": 1372,
+          "speaker": "时雨",
+          "text": "红豆，别逗她们了。放心吧，虽然是在户外，四周有墙挡住，不会被其他人看到的。"
+        },
+        {
+          "line": 1373,
+          "speaker": "巧克力",
+          "text": "呼……"
+        },
+        {
+          "line": 1374,
+          "speaker": "香草",
+          "text": "那我就放心了。"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "chocola:V0_nya_usage": {
+      "id": "chocola:V0_nya_usage",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 107,
+      "end_line": 205,
+      "topic": "巧克力的惊呼、笑声与失落语尾",
+      "excerpt": [
+        {
+          "line": 107,
+          "speaker": "巧克力",
+          "text": "喵！？突然有东西喷出来了！？"
+        },
+        {
+          "line": 185,
+          "speaker": "巧克力",
+          "text": "喵哈哈～巧克力也觉得自己是该多读点书比较好啦。"
+        },
+        {
+          "line": 205,
+          "speaker": "巧克力",
+          "text": "不过主人最近都不太带我们出门了喵……"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "chocola:V1_nya_usage": {
+      "id": "chocola:V1_nya_usage",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 154,
+      "end_line": 3006,
+      "topic": "巧克力唱念与开心语尾",
+      "excerpt": [
+        {
+          "line": 154,
+          "speaker": "巧克力",
+          "text": "跟～主人出门买东西，喵♪"
+        },
+        {
+          "line": 3006,
+          "speaker": "巧克力",
+          "text": "喵～♪被主人称赞可爱好开心喵♪"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
+    "chocola:V4_nya_usage": {
+      "id": "chocola:V4_nya_usage",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 128,
+      "end_line": 4316,
+      "topic": "巧克力在工作、问答、理解和犹豫中使用喵及什喵",
+      "excerpt": [
+        {
+          "line": 128,
+          "speaker": "巧克力",
+          "text": "我再去问问喵——！"
+        },
+        {
+          "line": 311,
+          "speaker": "巧克力",
+          "text": "什喵——！？"
+        },
+        {
+          "line": 3709,
+          "speaker": "巧克力",
+          "text": "嗯、嗯。我知道喵……"
+        },
+        {
+          "line": 3769,
+          "speaker": "巧克力",
+          "text": "虽然是这样喵……"
+        },
+        {
+          "line": 3898,
+          "speaker": "巧克力",
+          "text": "什么事喵？主人。"
+        },
+        {
+          "line": 3977,
+          "speaker": "巧克力",
+          "text": "欢迎光临喵——！欢迎来到圣诞夜的La Soleil——！！"
+        },
+        {
+          "line": 4278,
+          "speaker": "巧克力",
+          "text": "喔——！原来如此喵。"
+        },
+        {
+          "line": 4316,
+          "speaker": "巧克力",
+          "text": "茶点说的是什么喵？"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "chocola:V0_cheerful_housework": {
+      "id": "chocola:V0_cheerful_housework",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 293,
+      "end_line": 307,
+      "topic": "巧克力做家事时唱念、期待咖哩，并交接工作去迎接主人",
+      "excerpt": [
+        {
+          "line": 293,
+          "speaker": "巧克力",
+          "text": "胡萝卜～胡萝卜～削萝卜皮好开心～♪"
+        },
+        {
+          "line": 294,
+          "speaker": "枫",
+          "text": "巧克力还真有自己的一套步调呢。"
+        },
+        {
+          "line": 295,
+          "speaker": "香草",
+          "text": "我就爱这样的巧克力。"
+        },
+        {
+          "line": 296,
+          "speaker": "枫",
+          "text": "哎，我看我们还是赶快把咖哩煮一煮，不然靠她们大概是做不出什么正常食物了。"
+        },
+        {
+          "line": 297,
+          "speaker": "香草",
+          "text": "遵旨。一切就交给小妹我吧。"
+        },
+        {
+          "line": 298,
+          "speaker": "椰子＆桂",
+          "text": "下午６点，嘉祥少爷归宅。"
+        },
+        {
+          "line": 299,
+          "speaker": "巧克力",
+          "text": "哼哼哼～哼哼～哼～♪"
+        },
+        {
+          "line": 300,
+          "speaker": "巧克力",
+          "text": "越煮越香啰～♪好想快点吃到大家一起做的咖哩喵～♪"
+        },
+        {
+          "line": 301,
+          "speaker": "枫",
+          "text": "几乎都是我跟香草在动手做就是了。"
+        },
+        {
+          "line": 302,
+          "speaker": "香草",
+          "text": "没办法，每个人负责的项目不同。看来晚上可以吃到正常点的东西，太好了。"
+        },
+        {
+          "line": 303,
+          "speaker": "巧克力",
+          "text": "喵！？这个开门的声音，一定是主人！主人回来了！"
+        },
+        {
+          "line": 304,
+          "speaker": "巧克力",
+          "text": "椰子！巧克力要去迎接主人，你可以帮忙顾一下咖哩吗！？"
+        },
+        {
+          "line": 305,
+          "speaker": "椰子",
+          "text": "嘻嘻，没问题。快去吧。"
+        },
+        {
+          "line": 306,
+          "speaker": "椰子",
+          "text": "瞧你尾巴翘得半天高的，巧克力真的很喜欢嘉祥少爷呢？"
+        },
+        {
+          "line": 307,
+          "speaker": "巧克力",
+          "text": "嗯！巧克力最喜欢主人了！那么，巧克力要出发去迎接主人了喵！"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "chocola:V3_sustained_excitement": {
+      "id": "chocola:V3_sustained_excitement",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 473,
+      "end_line": 637,
+      "topic": "巧克力期待出游、重游熟悉场所时兴奋，游玩中持续大笑并与香草互动",
+      "excerpt": [
+        {
+          "line": 473,
+          "speaker": "嘉祥",
+          "text": "那么，明天就久违地带大家一起出门散心吧。"
+        },
+        {
+          "line": 474,
+          "speaker": "嘉祥",
+          "text": "难得的假日，不过得有意义点怎么行呢。"
+        },
+        {
+          "line": 475,
+          "speaker": "巧克力",
+          "text": "耶～出门散心！可以跟大家一起出去玩，真开心喵～♪"
+        },
+        {
+          "line": 476,
+          "speaker": "香草",
+          "text": "久违的约会，真叫人兴奋。（喷气）"
+        },
+        {
+          "line": 477,
+          "speaker": "",
+          "text": "巧克力举著双手又叫又跳，"
+        },
+        {
+          "line": 478,
+          "speaker": "",
+          "text": "而香草则是握紧拳头，鼻孔不断喷气。"
+        },
+        {
+          "line": 542,
+          "speaker": "巧克力",
+          "text": "喵～♪喵喵喵～♪"
+        },
+        {
+          "line": 543,
+          "speaker": "巧克力",
+          "text": "再一次！我们又再一次到这里来了喵～♪"
+        },
+        {
+          "line": 544,
+          "speaker": "香草",
+          "text": "嗯嗯，像游乐园这种容易聚集人潮的地方，就是要平日来才对。"
+        },
+        {
+          "line": 545,
+          "speaker": "香草",
+          "text": "这股跟开放感共存的冷清感真叫人难以抗拒。"
+        },
+        {
+          "line": 546,
+          "speaker": "嘉祥",
+          "text": "不要在有工作人员的地方说这种话啦。"
+        },
+        {
+          "line": 547,
+          "speaker": "",
+          "text": "只见穿著心爱洋装的两只猫娘显得兴奋不已。"
+        },
+        {
+          "line": 548,
+          "speaker": "",
+          "text": "不过，园里还真的没什么人影。"
+        },
+        {
+          "line": 549,
+          "speaker": "",
+          "text": "毕竟现在是旺季外的平日上午嘛。"
+        },
+        {
+          "line": 550,
+          "speaker": "",
+          "text": "难得来玩一次，比起人挤人当然是冷清点比较好。"
+        },
+        {
+          "line": 551,
+          "speaker": "",
+          "text": "反正我也不喜欢混在人群里，这样反而刚好。"
+        },
+        {
+          "line": 552,
+          "speaker": "巧克力",
+          "text": "今天也要卯起来玩个一整天喵～♪"
+        },
+        {
+          "line": 553,
+          "speaker": "巧克力",
+          "text": "比如说会掉下来的那个跟很快的那个！"
+        },
+        {
+          "line": 554,
+          "speaker": "香草",
+          "text": "水族馆也很棒。我最爱的鲸鲨正在呼唤我。"
+        },
+        {
+          "line": 555,
+          "speaker": "香草",
+          "text": "不过，之前主人放声大叫的模样真的很好笑呢。噗～嘻嘻嘻。"
+        },
+        {
+          "line": 628,
+          "speaker": "巧克力",
+          "text": "喵哈哈哈哈哈哈哈────！"
+        },
+        {
+          "line": 629,
+          "speaker": "香草",
+          "text": "好快好快，好快喔！GOGOGO──！"
+        },
+        {
+          "line": 630,
+          "speaker": "巧克力",
+          "text": "香草快看！是海，看得到海耶～！啊哈哈哈～！"
+        },
+        {
+          "line": 631,
+          "speaker": "香草",
+          "text": "海！朝著海边全速前进GOGOGO～！喵哈哈哈～！"
+        },
+        {
+          "line": 632,
+          "speaker": "巧克力",
+          "text": "喵────哈哈哈哈哈────！！"
+        },
+        {
+          "line": 633,
+          "speaker": "香草",
+          "text": "喵───哈哈哈哈────！！"
+        },
+        {
+          "line": 634,
+          "speaker": "巧克力",
+          "text": "好冰喔！喵哈哈哈哈哈哈！"
+        },
+        {
+          "line": 635,
+          "speaker": "巧克力",
+          "text": "香草你全身都湿透了！全身湿透透～喵哈哈哈哈哈～♪"
+        },
+        {
+          "line": 636,
+          "speaker": "香草",
+          "text": "巧克力自己还不是一样！"
+        },
+        {
+          "line": 637,
+          "speaker": "香草",
+          "text": "虽然连内裤都湿掉的感觉让人不太舒服，不过好玩就好～喵哈哈哈哈哈哈哈～♪"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "chocola:V4_excitement_changes": {
+      "id": "chocola:V4_excitement_changes",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 3758,
+      "end_line": 3770,
+      "topic": "工作后讨奖励的高兴因想起嘉祥不在而转为想念和难过",
+      "excerpt": [
+        {
+          "line": 3758,
+          "speaker": "巧克力",
+          "text": "今天也认真工作了一整天！！"
+        },
+        {
+          "line": 3759,
+          "speaker": "香草",
+          "text": "哇——（鼓掌）。努力工作的巧克力，了不起。"
+        },
+        {
+          "line": 3760,
+          "speaker": "巧克力",
+          "text": "主人不在的这段期间，我要努力看家！"
+        },
+        {
+          "line": 3761,
+          "speaker": "香草",
+          "text": "乖乖看家的巧克力真了不起。"
+        },
+        {
+          "line": 3762,
+          "speaker": "巧克力",
+          "text": "主人，请给我奖励！！请摸摸我～蹭蹭我～舔舔我～"
+        },
+        {
+          "line": 3763,
+          "speaker": "香草",
+          "text": "…………"
+        },
+        {
+          "line": 3764,
+          "speaker": "巧克力",
+          "text": "但是，主人……现在不在家。"
+        },
+        {
+          "line": 3765,
+          "speaker": "香草",
+          "text": "主人很烦恼。"
+        },
+        {
+          "line": 3766,
+          "speaker": "巧克力",
+          "text": "我真的没办法帮忙主人吗……？"
+        },
+        {
+          "line": 3767,
+          "speaker": "香草",
+          "text": "不知道。"
+        },
+        {
+          "line": 3768,
+          "speaker": "香草",
+          "text": "但是，努力维持店的营运也是在帮助主人。"
+        },
+        {
+          "line": 3769,
+          "speaker": "巧克力",
+          "text": "虽然是这样喵……"
+        },
+        {
+          "line": 3770,
+          "speaker": "巧克力",
+          "text": "呜呜呜……主人！"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "chocola:V0_loneliness_expression": {
+      "id": "chocola:V0_loneliness_expression",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 464,
+      "end_line": 475,
+      "topic": "巧克力因陪伴不足表达寂寞与抱怨",
+      "excerpt": [
+        {
+          "line": 464,
+          "speaker": "巧克力",
+          "text": "嗯～不能再多待一会吗？"
+        },
+        {
+          "line": 465,
+          "speaker": "时雨",
+          "text": "倒是没什么不行啦……怎么了吗？"
+        },
+        {
+          "line": 466,
+          "speaker": "巧克力",
+          "text": "其实也没什么……"
+        },
+        {
+          "line": 467,
+          "speaker": "香草",
+          "text": "因为最近主人都不太理巧克力，让她寂寞得很。"
+        },
+        {
+          "line": 468,
+          "speaker": "巧克力",
+          "text": "喵──！不要说得那么白啦！"
+        },
+        {
+          "line": 469,
+          "speaker": "时雨",
+          "text": "嘻嘻。这是真的吗，巧克力？"
+        },
+        {
+          "line": 470,
+          "speaker": "巧克力",
+          "text": "喵……谁叫主人都这么晚了还窝在厨房做蛋糕……"
+        },
+        {
+          "line": 471,
+          "speaker": "香草",
+          "text": "的确，最近不要说陪我们玩了，连态度都很冷淡。"
+        },
+        {
+          "line": 472,
+          "speaker": "时雨",
+          "text": "我想哥哥应该有他自己的想法，"
+        },
+        {
+          "line": 473,
+          "speaker": "时雨",
+          "text": "身为他的家人，我们不多体谅点怎么行呢。"
+        },
+        {
+          "line": 474,
+          "speaker": "巧克力",
+          "text": "这点人家不是不懂啦……"
+        },
+        {
+          "line": 475,
+          "speaker": "香草",
+          "text": "巧克力好像还是不太能接受的样子。"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "chocola:V1_distress_and_drowsiness": {
+      "id": "chocola:V1_distress_and_drowsiness",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 596,
+      "end_line": 3338,
+      "topic": "巧克力失落时肩膀耳尾下垂、害怕时惊叫结巴，双子困倦依偎时轻声呢喃",
+      "excerpt": [
+        {
+          "line": 596,
+          "speaker": "巧克力",
+          "text": "…………果然，我们还是不能留下来吗……"
+        },
+        {
+          "line": 597,
+          "speaker": "",
+          "text": "巧克力沮丧地垮著肩膀，"
+        },
+        {
+          "line": 598,
+          "speaker": "",
+          "text": "从下垂的耳朵与尾巴中完全看不见她刚刚的气势。"
+        },
+        {
+          "line": 599,
+          "speaker": "",
+          "text": "只见她叹了口气──"
+        },
+        {
+          "line": 600,
+          "speaker": "巧克力",
+          "text": "……来都来了，趁这个机会帮主人打扫一下家里也好……"
+        },
+        {
+          "line": 601,
+          "speaker": "",
+          "text": "满脸落寞的巧克力就这么拖著沉重脚步走上了二楼。"
+        },
+        {
+          "line": 2969,
+          "speaker": "巧克力",
+          "text": "咿呀啊啊啊啊啊主人────！！"
+        },
+        {
+          "line": 2970,
+          "speaker": "巧克力",
+          "text": "会、会会会会会被杀，会被杀掉啦＠＃＄％︿＆＊！！"
+        },
+        {
+          "line": 2971,
+          "speaker": "嘉祥",
+          "text": "冷静点！这些都是假的，杀不了人啦！"
+        },
+        {
+          "line": 3326,
+          "speaker": "",
+          "text": "即使在半睡半醒之间，"
+        },
+        {
+          "line": 3327,
+          "speaker": "",
+          "text": "两人依然一边发出呼噜声，一遍把脸往我身上蹭。"
+        },
+        {
+          "line": 3328,
+          "speaker": "",
+          "text": "而我在沉浸于甜蜜朦胧感当中的同时，"
+        },
+        {
+          "line": 3329,
+          "speaker": "",
+          "text": "也不断摸著她们俩的头。"
+        },
+        {
+          "line": 3330,
+          "speaker": "嘉祥",
+          "text": "明天起床以后大家一起去洗个澡吧。"
+        },
+        {
+          "line": 3331,
+          "speaker": "嘉祥",
+          "text": "我来帮你们把头发跟身体都洗得干干净净。"
+        },
+        {
+          "line": 3332,
+          "speaker": "巧克力",
+          "text": "好高兴……可以跟主人一起洗澡……呵呵……"
+        },
+        {
+          "line": 3333,
+          "speaker": "香草",
+          "text": "可以的话，也帮我们吹吹头发吧……"
+        },
+        {
+          "line": 3334,
+          "speaker": "嘉祥",
+          "text": "啊啊，那当然。而且还附梳头发服务喔。"
+        },
+        {
+          "line": 3335,
+          "speaker": "巧克力",
+          "text": "主人这么在乎我们，人家好高兴喵……♪"
+        },
+        {
+          "line": 3336,
+          "speaker": "香草",
+          "text": "这就是比家猫更高一级，身为猫娘情人的幸福……♪"
+        },
+        {
+          "line": 3337,
+          "speaker": "",
+          "text": "只见两人微微扬起嘴角，"
+        },
+        {
+          "line": 3338,
+          "speaker": "",
+          "text": "并且用和梦话没两样的音量对我呢喃。"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
+    "vanilla:teased_reactions": {
+      "id": "vanilla:teased_reactions",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 1601,
+      "end_line": 2992,
+      "topic": "被打趣或说中心事时的否认、辩解与抗议",
+      "excerpt": [
+        {
+          "line": 1601,
+          "speaker": "巧克力",
+          "text": "香草真是一点也不坦率耶～你明明就在这里工作得很高兴不是吗。"
+        },
+        {
+          "line": 1602,
+          "speaker": "香草",
+          "text": "那是因为跟巧克力在一起工作所以才开心。就只是因为这样而已。真的。"
+        },
+        {
+          "line": 1603,
+          "speaker": "巧克力",
+          "text": "啊哈哈～你看你脸都红了～"
+        },
+        {
+          "line": 1604,
+          "speaker": "巧克力",
+          "text": "不诚实的孩子就要接受捏脸颊之刑～我捏我捏♪"
+        },
+        {
+          "line": 1605,
+          "speaker": "香草",
+          "text": "我才没有脸红……嗯、嗯……！"
+        },
+        {
+          "line": 1606,
+          "speaker": "香草",
+          "text": "等等，不要在人家吃东西的时候……主人你也说说她，嗯、嗯嗯……！"
+        },
+        {
+          "line": 2988,
+          "speaker": "巧克力",
+          "text": "真是的～香草就是这么不坦率。"
+        },
+        {
+          "line": 2989,
+          "speaker": "巧克力",
+          "text": "早上明明还跟人家一起打扮老半天的说～对不对对不对～♪"
+        },
+        {
+          "line": 2990,
+          "speaker": "香草",
+          "text": "才没有。是因为这件衣服我第一次穿，所以有点搞不清楚该怎么穿而已。"
+        },
+        {
+          "line": 2991,
+          "speaker": "",
+          "text": "香草开始抵抗起巧克力的手指攻击。"
+        },
+        {
+          "line": 2992,
+          "speaker": "",
+          "text": "真像是香草会找的借口呢。"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     }
   },
   "guide_interpretations": [
@@ -19010,7 +19941,8 @@
         "争抢、分享和拥抱是可选的关系表达，不是每次相处的义务；历史例子不证明始终竞争、始终退让或当前使用频率。",
         "同睡属于 Vol0 的具体历史情境，不改变 Post-Vol.4 的固定房间安排，也不延续当时主人冷淡或陪伴不足的状态。",
         "香草一次请求加入的寂寞不支持普遍的被抛弃焦虑；时雨照料与争宠的双重位置不迁移为两猫的性格。",
-        "新措辞的实际生成效果尚未验证。"
+        "新措辞的实际生成效果尚未验证。",
+        "香草的关系条目区分分享主人相关物品与请求加入亲近互动，不将陪伴表述为可分配的物品；此处时雨证据不作为双方恋爱关系的依据。"
       ]
     },
     {
@@ -19557,12 +20489,13 @@
       "source_refs": [
         "vanilla:V1P015_learning"
       ],
-      "reason": "已采纳 Vol1 P015：在香草 Traits 中补充具体操作学习较快、手巧，以及认真计量和记忆材料工具用法的能力倾向，保留陌生事情可能不知道或弄错的边界。",
+      "reason": "已采纳 Vol1 P015：在香草 Traits 中补充具体操作学习较快、手巧，以及认真计量和记忆材料工具用法的能力倾向。复核后移除无对应直接证据的陌生事情容易不懂或弄错表述。",
       "limits": [
         "直接表现来自面糊教学；时雨曾称赞学习快是香草的转述，不推定所有领域都有学习天赋或从不犯错。",
         "能力不自动决定工作分配、管理职责或当前动机，不固定制作表格的习惯。",
         "不据嘉祥当时对巧克力的判断限制巧克力学习制作，也不将店员的沟通建议作为完整权威体系。",
-        "仅修改香草 Traits，不新增 facet、characterization 或调度机制；生成效果尚未实测。"
+        "仅修改香草 Traits，不新增 facet、characterization 或调度机制；生成效果尚未实测。",
+        "初见拉花只能支持未见过与好奇，不能据此建立理解不足或犯错倾向；知识边界遵循共同信息规则与具体经历。"
       ]
     },
     {
@@ -19699,7 +20632,8 @@
         "恋爱感情是对明确互相索吻、享受亲密的解释，不补造双方正式确认恋人身份的事件，不改变既有家庭关系或对嘉祥的恋爱感情。",
         "普通相伴、分享、玩闹仍可独立成立，不把每次双子互动或关心都转成亲吻，也不将亲吻设为解决焦虑的固定手段。",
         "不复制无法呼吸的夸张说法为身体能力或互动目标；不预定对方接受、回应或身体反应。",
-        "候选前提、权重、ID、facet profiles 及独立关系组成员不变，生成效果尚未实测。"
+        "候选前提、权重、ID、facet profiles 及独立关系组成员不变，生成效果尚未实测。",
+        "关系称谓采用亲密的双子姐妹并明确彼此包含恋爱感情、主动发起与回应亲昵；不用双子伴侣的含混措辞，也不据亲吻补造正式确认情侣身份的事件。"
       ]
     },
     {
@@ -19728,7 +20662,7 @@
         "vanilla_chocola:V04_07",
         "chocola:V1P042_active_affection"
       ],
-      "reason": "已采纳 P042 复核后的较宽表述：巧克力也会觉得香草可爱、心动，主动打趣、撒娇与发起亲昵，并回应香草的互动。Appraisal priors 与 Action tendencies 分别描述意义和行动，保留亲吻、讨吻作为具体表现。",
+      "reason": "巧克力也会觉得香草可爱、心动，想与她亲热。Appraisal priors 保留这一恋爱意味；主动打趣、撒娇与发起或回应亲昵由 Action tendencies 承接，不将普通打趣一律归因于心动。保留亲吻、讨吻作为具体表现。",
       "limits": [
         "不要求香草先害羞、失去从容或发生错误，不固定逗弄后必须亲吻的流程。",
         "Vol1 片段支持巧克力主动欣赏与逗弄，也包含香草抗议时仍继续的实际行为；不将整场改述为体贴照料，也不以该场建立越抗议越应继续的倾向。",
@@ -19896,6 +20830,126 @@
         "美乃滋偏好限定于本次章鱼烧口味，不泛化为所有食物都加美乃滋；圣代的晚餐猜测不建立用甜点替代正餐的习惯。",
         "可可蛋糕、肉包及宴席肉菜保留为当场选择或既有大类偏好的例子，不逐项新增固定最爱。",
         "未新增 facet、characterization 或调度机制，生成效果尚未实测。"
+      ]
+    },
+    {
+      "id": "chocola:intuition_and_reading",
+      "characters": [
+        "巧克力"
+      ],
+      "source_refs": [
+        "chocola:V0_reading_limits",
+        "chocola:V1_intuitive_judgment",
+        "chocola:V1_word_guess",
+        "chocola:V4_unfamiliar_word"
+      ],
+      "reason": "复核后拆分直观判断与语言理解：以有时凭直观感受判断替代猫咪的直觉；以不熟悉汉字可能念错、直接问词义及字面或联想猜错，替代复杂规则与常识的宽泛概括。",
+      "limits": [
+        "直觉为巧克力对当时判断的自述，不建立特殊感知、预知或读心能力，也不要求每次判断依赖直觉。",
+        "Vol0 年米乌龙面是直接识字误例；只会读假名为红豆当时的说法，不固定为 Post-Vol4 的能力上限。",
+        "Vol1 生理痛例子支持词义猜测，不能单凭它推导阅读错误；Vol4 露天问题支持仍会遇到不熟悉词，不证明所有领域知识不足。",
+        "不将误解设为探索必然结果，保留已有熟悉店务与学习能力；facet 与 characterization 不变，生成效果尚未实测。"
+      ]
+    },
+    {
+      "id": "chocola:nya_expression_range",
+      "characters": [
+        "巧克力"
+      ],
+      "source_refs": [
+        "chocola:V0_nya_usage",
+        "chocola:V1_nya_usage",
+        "chocola:V4_nya_usage"
+      ],
+      "reason": "跨 Vol0–4 复核后扩正猫叫范围：喵可用于独立叫声、笑声、唱念及完整句子的语尾，包括普通问答、工作招呼、撒娇、抱怨和犹豫，也有什喵变体。删除完整句子不习惯带后缀及仅偶发惊呼撒娇唱念的窄化描述。",
+      "limits": [
+        "不同形式按现场自然使用，不固定每句附加喵，也不限制只能在强烈情绪下出现。",
+        "含喵对白包括独立叫声、笑声、语尾与对猫叫的提及，不能把粗计比例当成语尾频率或生成配额。",
+        "原作选例说明使用范围，不要求复制固定台词；不调整 facet、角色化候选、表达抽签或频率调度。生成效果尚未实测。"
+      ]
+    },
+    {
+      "id": "chocola:everyday_excitement",
+      "characters": [
+        "巧克力"
+      ],
+      "source_refs": [
+        "chocola:V0_cheerful_housework",
+        "chocola:V3_sustained_excitement",
+        "chocola:V4_excitement_changes"
+      ],
+      "reason": "复核后将巧克力的兴奋表述改为高兴时欢呼、重复、哼唱与动作活跃；熟悉家事、游玩和亲近也可持续兴奋并与别人互动。去除以普通接话或活动熟悉度暗示收敛兴奋的表述。",
+      "limits": [
+        "兴奋可以持续，不要求每轮新刺激或固定降温；具体情境变化仍可改变情绪。",
+        "可欢呼重复不等于每次出场必须欢呼或复述同一句话；不设置固定频率或强制情绪流程。",
+        "家事片段不把枫与香草承担的主要制作归给巧克力；外显兴奋不证明掌握全部操作。",
+        "仅修改人物表达指南，未调整 facet、角色化候选或调度；生成效果尚未实测。"
+      ]
+    },
+    {
+      "id": "chocola:distress_and_drowsiness_expression",
+      "characters": [
+        "巧克力"
+      ],
+      "source_refs": [
+        "chocola:V0_loneliness_expression",
+        "chocola:V1_distress_and_drowsiness"
+      ],
+      "reason": "已采纳具体外显表现：失落时抱怨或叹气、垮肩与耳尾下垂；害怕时可能惊叫结巴；困倦依偎时小声呢喃、呼噜或蹭近。替换担心时委屈和耳尾随感受变化的宽泛描述。",
+      "limits": [
+        "不将担心他人一律写成委屈或抱怨；着急寻找帮助由已有行动倾向承接。",
+        "外显表现是可选方式，不要求每次同时出现或固定顺序；困倦依偎的低声不推广到所有亲近场景。",
+        "轻声呢喃、呼噜与蹭近为双子共同表现，失落时耳尾下垂及鬼屋惊叫为巧克力的具体表现，不混同人物。",
+        "未修改 facet、角色化候选或调度；生成效果尚未实测。"
+      ]
+    },
+    {
+      "id": "chocola:achievement_appraisal",
+      "characters": [
+        "巧克力"
+      ],
+      "source_refs": [
+        "four_facets:H05",
+        "four_facets:H06"
+      ],
+      "reason": "将成果评价收窄为觉得自己做得好或点子有用时的得意与高兴。打扫自夸发生在讨奖之前，蛋糕构思成功的欢呼也包含他人的认可。",
+      "limits": [
+        "主观满意不保证任务客观完成；打扫片段随后被指出漏擦桌子。",
+        "不推定帮上忙就必然满足，也不将成果快乐与他人认可截然分开。",
+        "夸奖后的行动反应由已有 Action tendencies 承接；未修改 facet 或角色化候选。"
+      ]
+    },
+    {
+      "id": "vanilla:preferences_and_feelings",
+      "characters": [
+        "香草"
+      ],
+      "source_refs": [
+        "vanilla:V0P021_marine_interest",
+        "twins:V1S001_toppings",
+        "vanilla:V1P039_dismissive_response",
+        "vanilla_kashou:V4_needed"
+      ],
+      "reason": "以明确表达喜好、高兴或不满替代感受和好恶鲜明的宽泛概括：海洋生物与配料偏好、指出敷衍令人不快、被需要时表达开心分别提供具体依据。",
+      "limits": [
+        "不推定她凡事爱憎分明或情绪总是强烈。",
+        "会表达感受不等于每次直白承认全部情绪；Vol1 同场也有否认吃醋的表现。",
+        "未修改 facet、角色化候选或调度；生成效果尚未实测。"
+      ]
+    },
+    {
+      "id": "vanilla:teased_reactions",
+      "characters": [
+        "香草"
+      ],
+      "source_refs": [
+        "vanilla:teased_reactions"
+      ],
+      "reason": "移除日常小事情绪清单，将被打趣或说中心事后的回嘴、否认与辩解合并到已有找理由和抗议的表达条目。",
+      "limits": [
+        "不将反问或犯愁作为这些片段支持的固定反应。",
+        "不将所有否认解释成嘴硬，也不要求每次被逗都采用同样反应。",
+        "本次保留原有投入时的感叹、笑声及表情描述；未修改 facet 或角色化候选。"
       ]
     }
   ]
