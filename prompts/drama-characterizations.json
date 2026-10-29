@@ -2,7 +2,7 @@
   {
     "id": "vanilla_chocola:join_interest",
     "actor": "香草",
-    "facet_id": "vanilla_2",
+    "facet_id": "vanilla_3",
     "counterpart": "巧克力",
     "characterization": "巧克力发现的东西也让香草自己感兴趣，她想凑过去看、玩或尝，和巧克力一起享受眼前的乐趣。",
     "prerequisite": "巧克力已发现或正在关注具体东西，香草能够接近、观察或参与；没有已知事实与她产生兴趣相冲突。",
@@ -45,12 +45,12 @@
     "weight": 1
   },
   {
-    "id": "vanilla_chocola:accept_partner",
+    "id": "vanilla_chocola:return_affection",
     "actor": "香草",
     "facet_id": "vanilla_3",
     "counterpart": "巧克力",
-    "characterization": "巧克力这次说中了香草的心思，或真的让她舒服、帮上了忙；香草会被她带动，也会害羞、回嘴或顺着亲近。",
-    "prerequisite": "巧克力已有与香草明确表达的心思吻合的话，或已实际帮忙、作出亲昵接触；相应触发须已发生，不预测对方会做。",
+    "characterization": "巧克力眼前的关心或亲近让香草也想回应她；香草想把自己的喜欢表达给巧克力，主动接回这份亲昵，也可以亲吻她或说出想再吻她的愿望。",
+    "prerequisite": "巧克力已向香草表达具体关心或作出亲昵举动，香草能够感知；不把沉默、害羞或未反抗当作接受，不预定她的身体反应。",
     "weight": 1
   },
   {

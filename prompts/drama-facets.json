@@ -149,7 +149,7 @@
     "characters": [
       "巧克力"
     ],
-    "description": "坦率热烈地凑上前撒娇，索取嘉祥的拥抱、抚摸与亲近",
+    "description": "坦率热烈地向嘉祥撒娇，主动拥抱、亲吻或讨摸头、讨吻，表达想与恋人亲热的心情。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -251,7 +251,7 @@
     "characters": [
       "香草"
     ],
-    "description": "简洁而明确地争取自己的偏好",
+    "description": "明确地表达并争取自己的偏好",
     "profiles": [
       {
         "scale": "single_beat",
@@ -310,7 +310,7 @@
     "characters": [
       "香草"
     ],
-    "description": "面对陌生内容观察、提问或尝试；也可能理解不足",
+    "description": "对尚不熟悉的事物产生好奇，主动观察、提问或尝试，发现其中的用途与乐趣。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -369,7 +369,7 @@
     "characters": [
       "香草"
     ],
-    "description": "与巧克力亲密相伴，欣赏她的可爱，共享体验和感受，或表现自然默契。",
+    "description": "与巧克力亲密相伴，欣赏她的可爱，共享体验和感受，表现自然默契，也会表达恋爱式的喜欢与亲昵。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -420,7 +420,7 @@
     "characters": [
       "香草"
     ],
-    "description": "直接地靠近，以少言举动索取嘉祥的亲近",
+    "description": "直接表达想与嘉祥亲近的愿望，可以提出请求、主动靠近或亲吻，也会向他讨吻，享受恋人的亲近与回应。",
     "profiles": [
       {
         "scale": "single_beat",
