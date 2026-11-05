@@ -40,7 +40,7 @@ async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_hist
     let storage = Storage::open(&path).await.unwrap();
     let session = storage.get_session("session").await.unwrap();
     let migrated = planning_state(&storage, &session).await.unwrap();
-    assert_eq!(migrated.version, 18);
+    assert_eq!(migrated.version, 19);
     assert_eq!(migrated.drama.as_ref().unwrap().persona_evidence_floor, 1);
     assert_eq!(json!(migrated.drama.as_ref().unwrap().pressure), json!(3.5));
     let stored = storage

@@ -156,13 +156,12 @@ pub fn validate_persona(
     eligibility: &[super::Eligibility],
     player: &str,
     turn: usize,
-) -> Result<BTreeSet<String>> {
+) -> Result<()> {
     validate_eligibility(config, eligibility, config.characters(), player)?;
-    let mut protected_actors: BTreeSet<String> = BTreeSet::new();
     for e in eligibility {
         let mut active_ids = BTreeSet::new();
         for active in &e.active_facets {
-            let facet = config
+            config
                 .facets()
                 .iter()
                 .find(|f| f.id == active.facet_id && f.characters.contains(&e.actor))
@@ -178,12 +177,9 @@ pub fn validate_persona(
                     "active facets need unique IDs and committed evidence",
                 ));
             }
-            if !facet.planner_interruptible {
-                protected_actors.insert(e.actor.clone());
-            }
         }
     }
-    Ok(protected_actors)
+    Ok(())
 }
 
 pub fn validate_required_actors(

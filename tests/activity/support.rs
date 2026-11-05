@@ -42,7 +42,6 @@ pub(super) fn fixture(
             description: "play".into(),
             boundary: None,
             impact: Impact::SingleOrMultiBeat,
-            planner_interruptible: true,
             profiles: default_profiles()
                 .into_iter()
                 .filter(|p| p.scale == Scale::SingleBeat)
@@ -158,7 +157,10 @@ pub(super) fn chain_scenes(
         )
         .unwrap();
     let starts: Vec<String> = starts.iter().map(|s| (*s).into()).collect();
-    state.stamp(&|turn| Some(starts.get(turn - 1).cloned().unwrap_or(LONG_AGO.into())));
+    state.stamp(
+        &|turn| Some(starts.get(turn - 1).cloned().unwrap_or(LONG_AGO.into())),
+        &|_| None,
+    );
     state
 }
 

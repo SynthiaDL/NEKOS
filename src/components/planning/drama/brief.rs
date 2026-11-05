@@ -1,7 +1,5 @@
 //! Model projections exclude sampling pools and legacy progress fields by construction.
-use super::{
-    ActivityCoupling, BTreeSet, Direction, DramaState, Evidence, Facet, Impact, Serialize, Status,
-};
+use super::{ActivityCoupling, Direction, DramaState, Evidence, Facet, Impact, Serialize, Status};
 use crate::components::planning::drama::events::ActualEvent;
 use crate::components::planning::drama::events::EventStatus;
 use crate::components::planning::drama::events::Hook;
@@ -16,7 +14,6 @@ pub struct FacetBrief<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     boundary: Option<&'a str>,
     impact: Impact,
-    planner_interruptible: bool,
 }
 impl<'a> From<&'a Facet> for FacetBrief<'a> {
     fn from(f: &'a Facet) -> Self {
@@ -26,7 +23,6 @@ impl<'a> From<&'a Facet> for FacetBrief<'a> {
             description: &f.description,
             boundary: f.boundary.as_deref(),
             impact: f.impact,
-            planner_interruptible: f.planner_interruptible,
         }
     }
 }
@@ -117,7 +113,6 @@ pub struct WriterBrief<'a> {
     optional_setups: Vec<&'a Hook>,
     payoff: Option<&'a Hook>,
     payoff_opening: Option<&'a Opening>,
-    protected_actors: &'a BTreeSet<String>,
     activity_coupling: Option<&'a ActivityCoupling>,
     proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
     contract: &'static str,
@@ -143,11 +138,11 @@ impl DramaState {
             replaced_actors: self.replaced.iter().map(|r| ReplacedActor { actor: &r.actor, reason: "该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。" }).collect(),
             optional_setups: self.creative.hooks.iter().filter(|h| h.status == HookStatus::Proposed && h.created_turn == turn && !self.creative.hook_plan_blocked(&h.id)).collect(),
             payoff: self.creative.selected_payoff.as_ref().and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id)),
-            payoff_opening: self.creative.selected_payoff.as_ref().map(|p| &p.opening), protected_actors: &self.protected_actors,
+            payoff_opening: self.creative.selected_payoff.as_ref().map(|p| &p.opening),
             activity_coupling: self.activity_coupling.as_ref(), proposal_rejections: crate::components::planning::proposals::feedback_input(&self.creative.proposal_rejections),
             contract: CONTRACT,
         }
     }
 }
 
-const CONTRACT: &str = "先承接玩家。directions_by_actor 按人物列出当前创作强调，每人至多一项，new=true 为本轮新增。受保护人物可以自然回应，但新方向不得让她放弃当前驱动行动的意图。本轮新增强调至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；有 stays_in 的人物所在场合尚未到可以离开的时候：她留在该场合里，就地表现这一强调，不起身离开、不前往别处；不要求全员兑现或完成。single_beat 的行动和具体往返必须在本 beat 内收束，不得以该侧面开启新的跨 beat 待办、约定或事件。首次展开的 multi_beat 建立实际跨 beat 活动或有具体后续事项的事件；旧开端不重复履行。paused_events 只保留暂停事实与真实请求，不要求恢复；suspended_directions 与 replaced_actors 不承担本轮创作要求，不为保留旧活动新增返回安排或交代去向。不用机械轮数规定结束。旧方向里的 single_beat 侧面不再承担创作要求。未列出的人物可以参与。旧方向不必重演，退出创作要求不撤销事实、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。";
+const CONTRACT: &str = "内部字段、标签、抽签与约束理由仅用于指导生成，不得进入旁白、台词或选项，也不作为剧情内的行动原因。先承接玩家。directions_by_actor 按人物列出当前创作强调，每人至多一项，new=true 为本轮新增。本轮新增强调至少让一个选中侧面产生可辨认的行动或互动，不只宣告意愿；有 stays_in 的人物留在指定场合中表现，不借新强调离开该场合开展别处的活动；它不锁定座位或姿势，场合内转身、靠近、起身或换位仍按实际空间、行动条件和玩家边界判断；不要求全员兑现或完成。single_beat 的行动和具体往返必须在本 beat 内收束，不得以该侧面开启新的跨 beat 待办、约定或事件。首次展开的 multi_beat 建立实际跨 beat 活动或有具体后续事项的事件；旧开端不重复履行。paused_events 只保留暂停事实与真实请求，不要求恢复；suspended_directions 与 replaced_actors 不承担本轮创作要求，不为保留旧活动新增返回安排或交代去向。不用机械轮数规定结束。旧方向里的 single_beat 侧面不再承担创作要求。未列出的人物可以参与。旧方向不必重演，退出创作要求不撤销事实、愿望和承诺；真实冲突时事实、人设和玩家边界优先，不伪造落实。";

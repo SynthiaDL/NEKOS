@@ -166,7 +166,7 @@ fn sharing_breakfast_with_the_player_does_not_hold_everyone_in_a_direct_interact
         trace["self_leave"]["a"]["reason"]
             .as_str()
             .unwrap()
-            .contains("with the player")
+            .contains("leave chance 0‰")
     );
     for actor in ["b", "c"] {
         assert_eq!(trace["self_leave"][actor]["turn_away"], true);
@@ -174,30 +174,41 @@ fn sharing_breakfast_with_the_player_does_not_hold_everyone_in_a_direct_interact
 }
 
 #[test]
-fn npcs_with_the_player_stay_until_the_activity_outlasts_its_longest() {
+fn player_activities_can_release_before_the_longest_but_more_slowly() {
     let (config, assessment, mut initial, actors) = fixture(&["a", "b"]);
-    let reason = |state: &DramaState| {
-        let mut next = state.clone();
-        advance(&config, &assessment, &mut next, &actors, 0);
-        next.last_trace.unwrap()["self_leave"]["a"]["reason"]
-            .as_str()
-            .unwrap()
-            .to_string()
+    let count = |state: &DramaState| {
+        (0..300)
+            .filter(|seed| {
+                let mut next = state.clone();
+                advance(&config, &assessment, &mut next, &actors, *seed);
+                next.last_trace.unwrap()["self_leave"]["a"]["turn_away"] == true
+            })
+            .count()
     };
-    let with_player = || vec![activity(&["a", "player"], 1)];
-    // Few minutes to a quarter hour, five minutes in: she stays with the player.
-    initial.activities = chain_from(
-        vec![with_player(), with_player()],
-        &["a", "b", "c", "player"],
-        &["2026-10-04T09:55:00Z", "2026-10-04T09:57:00Z"],
-    );
-    assert!(reason(&initial).contains("with the player"));
-    // Hours past its longest plausible length, she may turn away like anyone else.
+    let build = |partner: &str| {
+        chain_from(
+            vec![
+                vec![activity(&["a", partner], 1)],
+                vec![activity(&["a", partner], 2)],
+            ],
+            &["a", "b", "c", "player"],
+            &["2026-10-04T09:55:00Z", "2026-10-04T09:57:00Z"],
+        )
+    };
+    initial.activities = build("player");
+    let player_count = count(&initial);
+    initial.activities = build("b");
+    let ordinary_count = count(&initial);
+    assert!(player_count > 0 && player_count < ordinary_count);
+    assert!(ordinary_count < 300);
     initial.activities = chain(
-        vec![with_player(), with_player()],
+        vec![
+            vec![activity(&["a", "player"], 1)],
+            vec![activity(&["a", "player"], 2)],
+        ],
         &["a", "b", "c", "player"],
     );
-    assert!(!reason(&initial).contains("with the player"));
+    assert_eq!(count(&initial), 300);
 }
 
 #[test]

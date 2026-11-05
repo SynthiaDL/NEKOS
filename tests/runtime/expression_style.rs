@@ -71,6 +71,7 @@ async fn expression_style_monitor_revises_repetition_and_keeps_audit_configurati
     let mut config = prompts();
     let production = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     config.review = production.review;
+    config.review.repetition.enabled = false;
     config.review.expression_style.writer_model = "fake-writer".into();
     config.review.expression_frequency.policy = None;
     // Force the second draw to reject without relying on a random session ID.
@@ -122,6 +123,7 @@ async fn expression_style_monitor_revises_repetition_and_keeps_audit_configurati
         revision_continuity: audit_client,
         expression_frequency: None,
         expression_style: Some(expression_style_client),
+        repetition: None,
         planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
     };
     let runtime = nekos::orchestrator::Orchestrator::new(
@@ -204,6 +206,7 @@ async fn missing_expression_style_client_is_rejected_before_generating_a_candida
     config.review = crate::common::load_config(std::path::Path::new("runtime.toml"))
         .unwrap()
         .review;
+    config.review.repetition.enabled = false;
     config.review.expression_frequency.policy = None;
     let error = fixture_runtime(
         storage.clone(),

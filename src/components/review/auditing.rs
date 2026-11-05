@@ -60,6 +60,7 @@ pub(crate) struct LocalDecisions {
     pub(crate) expression_style: Option<crate::components::expression_style::policy::Decision>,
     pub(crate) expression_frequency:
         Option<Vec<crate::components::expression_frequency::policy::Suppression>>,
+    repetition_present: bool,
     findings: Vec<Finding>,
     notes: Vec<String>,
 }
@@ -127,6 +128,7 @@ impl ReviewAdjudicator {
     pub(crate) fn decide(
         expression_style: Option<crate::components::expression_style::Decision>,
         expression_frequency: Option<crate::components::expression_frequency::Decision>,
+        repetition: Option<super::repetition::RepetitionAssessment>,
     ) -> LocalDecisions {
         let mut findings = Vec::new();
         let mut notes = Vec::new();
@@ -153,9 +155,14 @@ impl ReviewAdjudicator {
             }
             b.suppressions
         });
+        let repetition_present = repetition.is_some();
+        if let Some(repetition) = repetition {
+            findings.push(repetition.finding());
+        }
         LocalDecisions {
             expression_style,
             expression_frequency,
+            repetition_present,
             findings,
             notes,
         }
@@ -168,6 +175,12 @@ impl ReviewReport {
         mut decisions: LocalDecisions,
         feedback: &mut ReviewFeedback,
     ) -> Result<ReviewReport> {
+        if config.repetition.enabled != decisions.repetition_present {
+            return Err(ComponentError::InvalidModelOutput(
+                "repetition result must match explicit enabled configuration".into(),
+            )
+            .into());
+        }
         // The workflow returns one assessment per checked task in configuration order.
         let elapsed_minutes = audits[config.continuity_index()].elapsed_minutes()?;
         let mut findings = audits.into_iter().map(|a| a.finding).collect::<Vec<_>>();

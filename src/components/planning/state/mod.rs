@@ -1,6 +1,6 @@
 //! Persistent Planning component state: background facts, recognition progress, and
 //! dramatic proposals/control state. This is not a complete world-fact database.
-//! v18 is current; v16/v17 migrate only at this stored-document boundary.
+//! v19 is current; v16/v17/v18 migrate only at this stored-document boundary.
 use crate::components::error::Error;
 use crate::components::error::Result;
 mod migrate;
@@ -19,7 +19,7 @@ pub struct PlanningState {
 impl Default for PlanningState {
     fn default() -> Self {
         Self {
-            version: 18,
+            version: 19,
             through_time: None,
             observed_through_turn_id: None,
             background: crate::components::planning::background::BackgroundState::default(),
@@ -35,7 +35,7 @@ impl PlanningState {
 
     pub(crate) fn decode_at(raw: &str, committed_turn: Option<usize>) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(raw)?;
-        if !matches!(value["version"].as_u64(), Some(16..=18)) || !value["background"].is_object() {
+        if !matches!(value["version"].as_u64(), Some(16..=19)) || !value["background"].is_object() {
             return Err(Error::IncompatiblePlanningState);
         }
         let value = if value["version"] == 16 {
@@ -45,6 +45,11 @@ impl PlanningState {
         };
         let value = if value["version"] == 17 {
             migrate::relationships_to_current(value, committed_turn)?
+        } else {
+            value
+        };
+        let value = if value["version"] == 18 {
+            migrate::activity_protection_to_current(value, committed_turn)?
         } else {
             value
         };

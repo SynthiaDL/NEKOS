@@ -120,7 +120,7 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
             let assessment = serde_json::json!({"metrics":metrics,"reviews":reviews,
                 "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
                 "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-                "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"pending_requests":[],"activity_turns":input["drama"]["activity_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"scenes":[],"activities":[]})).collect::<Vec<_>>()});
+                "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"pending_requests":[],"activity_recheck":null,"activity_turns":input["drama"]["activity_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"scenes":[],"activities":[]})).collect::<Vec<_>>()});
             let mut fields = assessment.as_object().unwrap().clone();
             fields.insert(
                 "appearances".into(),

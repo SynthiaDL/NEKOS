@@ -35,6 +35,12 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
                 &turn,
                 &draft.output.value,
             );
+        let repetition_check = crate::components::review::repetition::RepetitionCheck::prepare(
+            &self.review.repetition,
+            &turn,
+            feedback,
+            &draft.output.value,
+        )?;
         let expression_frequency = self.expression_frequency();
         let recognition = async {
             match &self.review.expression_frequency.policy {
@@ -70,11 +76,33 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
                 Ok(None)
             }
         };
-        let (audits, recognition, expression_style) = futures::join!(
+        let repetition = async {
+            if let Some(check) = &repetition_check {
+                let client = self
+                    .repetition_client
+                    .expect("enabled repetition was bound at assembly");
+                check.assess(client).await.map(Some)
+            } else {
+                Ok(None)
+            }
+        };
+        let (audits, recognition, expression_style, repetition) = futures::join!(
             self.run_audits(scope, feedback, draft, trace),
             recognition,
-            expression_style
+            expression_style,
+            repetition
         );
+        if let Ok(Some(output)) = &repetition {
+            let client = self.repetition_client.expect("assessed repetition");
+            trace
+                .record_model_stage(
+                    "repetition",
+                    client.backend_name(),
+                    client.model_name(),
+                    output,
+                )
+                .await?;
+        }
         if let Ok(Some(output)) = &expression_style {
             let client = self
                 .expression_style_client
@@ -126,6 +154,7 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         let decisions = crate::components::review::auditing::ReviewAdjudicator::decide(
             expression_style_decision,
             expression_frequency_decision,
+            repetition?.map(|output| output.value),
         );
         if let Some(expression_style) = &decisions.expression_style {
             trace

@@ -284,6 +284,22 @@ pub struct EventHooks {
 pub struct HookProposals {
     pub events: Vec<EventHooks>,
 }
+
+impl HookProposals {
+    /// Bind output IDs and cardinality to the exact setup batch, not recent reference events.
+    pub fn schema(event_ids: &[&str], candidate_count: usize) -> Result<serde_json::Value> {
+        let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
+        schema["properties"]["events"]["minItems"] = event_ids.len().into();
+        schema["properties"]["events"]["maxItems"] = event_ids.len().into();
+        if !event_ids.is_empty() {
+            schema["$defs"]["EventHooks"]["properties"]["event_id"]["enum"] =
+                serde_json::json!(event_ids);
+        }
+        schema["$defs"]["EventHooks"]["properties"]["candidates"]["maxItems"] =
+            candidate_count.into();
+        Ok(schema)
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Hook {
     pub id: String,
@@ -578,13 +594,31 @@ impl CreativeState {
             .iter()
             .map(|e| e.event_id.as_str())
             .collect();
-        if actual != expected
-            || actual.len() != proposals.events.len()
-            || proposals.events.iter().any(|e| e.candidates.len() > count)
-        {
-            return Err(invalid(
-                "setup proposals must cover exactly the newly closed events",
-            ));
+        if actual != expected || actual.len() != proposals.events.len() {
+            let mut observed_ids = BTreeSet::new();
+            let duplicates: BTreeSet<_> = proposals
+                .events
+                .iter()
+                .filter_map(|e| {
+                    (!observed_ids.insert(e.event_id.as_str())).then_some(e.event_id.as_str())
+                })
+                .collect();
+            return Err(invalid(&format!(
+                "setup event coverage mismatch: expected={expected:?}; missing={:?}; unexpected={:?}; duplicates={duplicates:?}. Return one entry per task event, with candidates=[] when no useful setup exists; recent_events is reference only",
+                expected.difference(&actual).collect::<Vec<_>>(),
+                actual.difference(&expected).collect::<Vec<_>>()
+            )));
+        }
+        let excessive: Vec<_> = proposals
+            .events
+            .iter()
+            .filter(|e| e.candidates.len() > count)
+            .map(|e| (e.event_id.as_str(), e.candidates.len()))
+            .collect();
+        if !excessive.is_empty() {
+            return Err(invalid(&format!(
+                "setup candidate limit exceeded: maximum={count}; event candidate counts={excessive:?}"
+            )));
         }
         for p in &proposals.events {
             let mut details = BTreeSet::new();
@@ -633,43 +667,6 @@ impl CreativeState {
     }
 }
 
-pub fn validate_direction_events(
-    status: &crate::components::planning::drama::Status,
-    events: &[&crate::components::planning::drama::events::ActualEvent],
-) -> Result<()> {
-    use crate::components::planning::drama::Status;
-    use crate::components::planning::drama::events::EventStatus;
-    // Activity state is independent of outstanding requests. Pausing releases
-    // creative emphasis without closing the event or withdrawing its requests.
-    let live = |event: &&crate::components::planning::drama::events::ActualEvent| {
-        matches!(event.status, EventStatus::Active | EventStatus::Waiting)
-    };
-    let valid = match status {
-        Status::Active => events.iter().any(live),
-        Status::Paused => {
-            events
-                .iter()
-                .any(|event| event.status == EventStatus::Paused)
-                && !events.iter().any(live)
-        }
-        Status::Waiting => events.iter().any(|event| {
-            event.status == EventStatus::Waiting
-                && !event.unresolved.is_empty()
-                && event
-                    .player_dependency
-                    .as_ref()
-                    .is_some_and(|s| !s.trim().is_empty())
-        }),
-        _ => true,
-    };
-    if !valid {
-        return Err(invalid(
-            "direction status must match related activity; paused cannot have live events, and waiting needs a player dependency",
-        ));
-    }
-    Ok(())
-}
-
 impl Serialize for OpeningReview {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -704,50 +701,6 @@ impl Serialize for CreativeState {
         )?;
         state.serialize_field("opening_trace", &self.opening_trace)?;
         state.end()
-    }
-}
-
-#[cfg(test)]
-mod direction_event_tests {
-    use super::*;
-    use crate::components::planning::drama::Status;
-    use crate::components::planning::drama::events::ActualEvent;
-    use crate::components::planning::drama::events::EventStatus;
-
-    #[test]
-    fn direction_status_tracks_activity_and_waiting_needs_player_choice() {
-        assert!(validate_direction_events(&Status::Completed, &[]).is_ok());
-        assert!(validate_direction_events(&Status::Active, &[]).is_err());
-        assert!(validate_direction_events(&Status::Waiting, &[]).is_err());
-        let mut event = ActualEvent {
-            id: "event".into(),
-            source_direction: Some("direction".into()),
-            actors: vec!["香草".into()],
-            cause: "询问床位".into(),
-            matter: "比较住宿安排".into(),
-            changes: vec![],
-            unresolved: vec!["等待回答".into()],
-            player_dependency: None,
-            status: EventStatus::Active,
-            evidence: vec![],
-        };
-        assert!(validate_direction_events(&Status::Active, &[&event]).is_ok());
-        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
-        event.status = EventStatus::Waiting;
-        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
-        event.player_dependency = Some("嘉祥选择床型".into());
-        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_ok());
-        // Ending creative emphasis does not cancel the outstanding event.
-        assert!(validate_direction_events(&Status::Completed, &[&event]).is_ok());
-        event.unresolved.clear();
-        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
-        event.status = EventStatus::Active;
-        assert!(validate_direction_events(&Status::Active, &[&event]).is_ok());
-        event.status = EventStatus::Paused;
-        assert!(validate_direction_events(&Status::Paused, &[&event]).is_ok());
-        assert!(validate_direction_events(&Status::Active, &[&event]).is_err());
-        event.status = EventStatus::Completed;
-        assert!(validate_direction_events(&Status::Waiting, &[&event]).is_err());
     }
 }
 

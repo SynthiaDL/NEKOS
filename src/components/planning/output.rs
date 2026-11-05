@@ -67,6 +67,35 @@ pub struct WritingView<'a> {
     pub relationship_characterization: Option<RelationshipView<'a>>,
 }
 
+/// Read-only provenance for repetition review. Directions remain creative requirements;
+/// proposal references identify uncommitted implementations, never cancellation authority.
+#[derive(Serialize)]
+pub struct RepetitionView<'a> {
+    pub writing: WritingView<'a>,
+    pub proposals: &'a [super::proposals::Proposal],
+}
+impl RepetitionView<'_> {
+    pub fn references(&self) -> Vec<&str> {
+        self.proposals
+            .iter()
+            .map(|p| p.reference.as_str())
+            .collect()
+    }
+    pub fn pending_opening_references(&self) -> Vec<&str> {
+        self.proposals
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p.kind(),
+                    super::proposals::ProposalKind::Opening
+                        | super::proposals::ProposalKind::Payoff
+                )
+            })
+            .map(|p| p.reference.as_str())
+            .collect()
+    }
+}
+
 /// One turn's relationship intent, without probability counters or recognition diagnostics.
 #[derive(Serialize)]
 pub struct RelationshipView<'a> {
@@ -181,5 +210,76 @@ mod tests {
             );
         }
         assert!(state.drama.unwrap().directions.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod repetition_tests {
+    use super::*;
+    use crate::components::planning::{
+        drama::events::{HookCandidate, Opening},
+        proposals::{Proposal, ProposalContent},
+    };
+
+    #[test]
+    fn only_concrete_uncommitted_openings_grant_opening_edit_scope() {
+        let opening = Opening {
+            beginning: "香草伸手拨弄小旗".into(),
+            new_details: vec![],
+            actors: vec!["香草".into()],
+            selection_actors: vec!["香草".into()],
+            unresolved: "眼前互动".into(),
+        };
+        let proposals = vec![
+            Proposal {
+                reference: "opening:d1:turn-4".into(),
+                content: ProposalContent::Opening {
+                    direction_id: "d1".into(),
+                    opening: opening.clone(),
+                },
+            },
+            Proposal {
+                reference: "payoff:h1:turn-4".into(),
+                content: ProposalContent::Payoff {
+                    hook_id: "h1".into(),
+                    opening,
+                },
+            },
+            Proposal {
+                reference: "setup:h2:turn-4".into(),
+                content: ProposalContent::Setup {
+                    hook_id: "h2".into(),
+                    candidate: HookCandidate {
+                        detail: "远处的海报".into(),
+                        existing_evidence: None,
+                        future_direction: "另一个机会".into(),
+                        earliest_time: None,
+                        required_conditions: vec![],
+                        invalidating_conditions: vec![],
+                    },
+                },
+            },
+        ];
+        let inputs = WorldInputs::from_background(super::super::background::BackgroundUpdate {
+            target_time: "2026-01-01T00:00:00Z".into(),
+            foreground: vec!["香草".into()],
+            updates: vec![],
+            visible: vec![],
+        });
+        let view = RepetitionView {
+            writing: inputs.writing_view(None, 4),
+            proposals: &proposals,
+        };
+        assert_eq!(
+            view.references(),
+            vec!["opening:d1:turn-4", "payoff:h1:turn-4", "setup:h2:turn-4"]
+        );
+        assert_eq!(
+            view.pending_opening_references(),
+            vec!["opening:d1:turn-4", "payoff:h1:turn-4"]
+        );
+        let payload = serde_json::to_value(&view).unwrap();
+        assert_eq!(payload["proposals"][0]["reference"], "opening:d1:turn-4");
+        assert!(payload["writing"].get("appearances").is_none());
     }
 }

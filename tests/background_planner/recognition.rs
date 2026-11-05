@@ -114,7 +114,12 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
         (PlanningTask::Persona, vec!["appearances", "eligibility"]),
         (
             PlanningTask::Interaction,
-            vec!["activity_turns", "pending_requests", "required_actors"],
+            vec![
+                "activity_recheck",
+                "activity_turns",
+                "pending_requests",
+                "required_actors",
+            ],
         ),
         (
             PlanningTask::Events,
@@ -262,7 +267,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
         visible: vec![],
     };
     let persona = json!({"appearances":[],"eligibility":characters.iter().map(|actor| json!({"actor":actor,"available":false,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()});
-    let interaction = json!({"activity_turns":[],"required_actors":[],"pending_requests":[]});
+    let interaction = json!({"activity_recheck":null,"activity_turns":[],"required_actors":[],"pending_requests":[]});
     let events = json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":"no new direction"});
     let parts = vec![
         RecognitionResult::decode(PlanningTask::Persona, persona.clone()).unwrap(),
@@ -382,7 +387,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     assert_eq!(planner.state(), &before);
     assert!(planner.state().drama.as_ref().unwrap().last_trace.is_none());
     let invalid = RecognitionResult::decode(PlanningTask::Interaction, serde_json::json!({
-        "activity_turns":[],"required_actors":[{"actor":"嘉祥","reason":"player must not be allocated"}],"pending_requests":[]
+        "activity_recheck":null,"activity_turns":[],"required_actors":[{"actor":"嘉祥","reason":"player must not be allocated"}],"pending_requests":[]
     })).unwrap();
     assert!(
         planner
@@ -392,7 +397,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
     assert_eq!(planner.state(), &before);
     let interaction = RecognitionResult::decode(
         PlanningTask::Interaction,
-        serde_json::json!({"activity_turns":[],"required_actors":[],"pending_requests":[]}),
+        serde_json::json!({"activity_recheck":null,"activity_turns":[],"required_actors":[],"pending_requests":[]}),
     )
     .unwrap();
     let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":null})).unwrap();
@@ -437,7 +442,7 @@ fn checked_results_are_bound_to_the_planner_snapshot_and_background() {
         Recognition::new(
             RecognitionResult::decode(
                 PlanningTask::Interaction,
-                serde_json::json!({"activity_turns":[],"required_actors":[],"pending_requests":[]}),
+                serde_json::json!({"activity_recheck":null,"activity_turns":[],"required_actors":[],"pending_requests":[]}),
             )
             .unwrap(),
         )
@@ -488,4 +493,120 @@ fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
     let after = planner.state().clone();
     assert!(stale.apply(&mut planner).is_err());
     assert_eq!(planner.state(), &after);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // One split-path fixture checks migration input, rejection and atomic application.
+fn migration_recheck_is_explicit_atomic_and_feeds_new_activity_continuations() {
+    use nekos::components::context::TranscriptTurn;
+    use nekos::components::planning::RecognitionResult;
+    use nekos::contracts::persistence::ArchivedTurn;
+    use serde_json::json;
+    let history = (1..=12)
+        .map(|turn| TranscriptTurn {
+            turn: ArchivedTurn {
+                id: format!("turn-{turn}"),
+                session_id: "session".into(),
+                parent_turn_id: None,
+                request_id: format!("r-{turn}"),
+                turn_sequence: turn,
+                user_input: String::new(),
+                end_time: "2026-01-01T00:00:00Z".into(),
+            },
+            narrative: format!("已提交证据-{turn}"),
+        })
+        .collect();
+    let mut planner = planner_with_history(true, history);
+    let config = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let cast = config.planner.unwrap().characters;
+    let activity = json!({"matter":"实际牵手","participants":["巧克力","嘉祥"],"shortest":"few_minutes","longest":"quarter_hour","duration_basis":"common_sense","continues":null});
+    super::support::edit_initial_state(&mut planner, |state| {
+        let drama = state.drama.as_mut().unwrap();
+        drama.activities.recognized_through_turn = 11;
+        drama.activities.recheck_required = true;
+        drama.activities.turns = vec![
+            serde_json::from_value(json!({"turn":11,"activities":[activity.clone()],"scenes":[]}))
+                .unwrap(),
+        ];
+        drama.appearances_through_turn = 12;
+        state.observed_through_turn_id = Some("turn-12".into());
+    });
+    let task = planner
+        .recognition_tasks()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.task == PlanningTask::Interaction)
+        .unwrap();
+    let input: serde_json::Value = serde_json::from_str(&task.request.input.text()).unwrap();
+    assert_eq!(input["drama"]["activity_recheck"]["turn"], 11);
+    assert_eq!(input["committed_turns"].as_array().unwrap().len(), 12);
+    let before = planner.state().clone();
+    let background = planner
+        .check_background(Background::new(BackgroundUpdate {
+            target_time: "2026-01-01T00:00:00Z".into(),
+            foreground: cast.clone(),
+            updates: vec![],
+            visible: vec![],
+        }))
+        .unwrap();
+    let mut continued = activity.clone();
+    continued["continues"] = json!(0);
+    let mut wire = json!({"activity_recheck":null,"activity_turns":[{"turn":12,"activities":[continued],"scenes":[]}],"required_actors":[],"pending_requests":[]});
+    let decode = |wire| {
+        Recognition::new(RecognitionResult::decode(PlanningTask::Interaction, wire).unwrap())
+    };
+    assert!(
+        planner
+            .check_recognition(decode(wire.clone()), &background)
+            .is_err()
+    );
+    assert_eq!(planner.state(), &before);
+    wire["activity_recheck"] = json!({"turn":11,"activities":[{"activity":activity,"previous":0,"start_confirmed":false}],"scenes":[]});
+    let interaction = planner
+        .check_recognition(decode(wire.clone()), &background)
+        .unwrap();
+    assert_eq!(planner.state(), &before);
+
+    let persona = RecognitionResult::decode(PlanningTask::Persona,json!({"appearances":[],"eligibility":cast.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()})).unwrap();
+    let events = RecognitionResult::decode(PlanningTask::Events,json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":null})).unwrap();
+    let persona = planner
+        .check_recognition(Recognition::new(persona), &background)
+        .unwrap();
+    let events = planner
+        .check_recognition(Recognition::new(events), &background)
+        .unwrap();
+    let metrics = RecognitionResult::decode(PlanningTask::Metrics, json!({"metrics":{"actors":cast.iter().map(|actor|json!({"actor":actor,"persona_facets":"mostly_changing","evidence":[]})).collect::<Vec<_>>()}})).unwrap();
+    let metrics = planner
+        .check_recognition(Recognition::new(metrics), &background)
+        .unwrap();
+    planner
+        .prepare_recognitions(background, vec![persona, interaction, events, metrics])
+        .unwrap()
+        .apply(&mut planner)
+        .unwrap();
+    let activities = &planner.state().drama.as_ref().unwrap().activities;
+    assert!(!activities.recheck_required);
+    assert_eq!(activities.recognized_through_turn, 12);
+    assert_eq!(
+        activities.turns.last().unwrap().activities[0]
+            .since
+            .as_ref()
+            .unwrap()
+            .turn,
+        None
+    );
+    super::support::edit_initial_state(&mut planner, |_| {});
+    let background = planner
+        .check_background(Background::new(BackgroundUpdate {
+            target_time: "2026-01-01T00:00:00Z".into(),
+            foreground: cast.clone(),
+            updates: vec![],
+            visible: vec![],
+        }))
+        .unwrap();
+    assert!(
+        planner
+            .check_recognition(decode(wire), &background)
+            .is_err()
+    );
 }

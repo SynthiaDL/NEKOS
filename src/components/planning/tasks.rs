@@ -93,6 +93,9 @@ pub struct PersonaResult {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionResult {
+    #[schemars(required, schema_with = "nullable_recheck_schema")]
+    #[serde(deserialize_with = "required_nullable_recheck")]
+    pub activity_recheck: Option<crate::components::planning::drama::activity::ActivityRecheck>,
     pub activity_turns: Vec<crate::components::planning::drama::activity::Turn>,
     pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
     pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
@@ -179,4 +182,19 @@ fn required_nullable_reason<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<Option<String>, D::Error> {
     Option::<String>::deserialize(deserializer)
+}
+
+fn required_nullable_recheck<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<
+    Option<crate::components::planning::drama::activity::ActivityRecheck>,
+    D::Error,
+> {
+    Option::<crate::components::planning::drama::activity::ActivityRecheck>::deserialize(
+        deserializer,
+    )
+}
+
+fn nullable_recheck_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    <Option<crate::components::planning::drama::activity::ActivityRecheck> as schemars::JsonSchema>::json_schema(generator)
 }

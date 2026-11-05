@@ -17,7 +17,6 @@ pub(super) struct DramaTrace {
     /// Distinguishes a current repeated label from a newly consumed pressure contribution.
     pub repetition_pressure_increment: f64,
     pub repeating_actors: BTreeSet<String>,
-    pub protected_actors: BTreeSet<String>,
     pub probability: f64,
     pub roll: Option<f64>,
     #[serde(rename = "self_leave")]
@@ -62,7 +61,6 @@ impl DramaTrace {
         a: &InterventionAssessment,
         state: &super::DramaState,
         repeating_actors: BTreeSet<String>,
-        protected_actors: BTreeSet<String>,
     ) -> Self {
         let super::DramaAdvanceContext {
             turn, window_turns, ..
@@ -78,7 +76,6 @@ impl DramaTrace {
             increment: 0.0,
             repetition_pressure_increment: 0.0,
             repeating_actors,
-            protected_actors,
             probability: 0.0,
             roll: None,
             draw_departure_permissions: BTreeMap::new(),

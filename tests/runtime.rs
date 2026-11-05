@@ -24,6 +24,8 @@ mod planning;
 mod proposal_feedback;
 #[path = "runtime/relationship.rs"]
 mod relationship;
+#[path = "runtime/repetition.rs"]
+mod repetition;
 #[path = "runtime/revision.rs"]
 mod revision;
 #[path = "runtime/routing.rs"]

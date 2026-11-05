@@ -1,5 +1,6 @@
 //! Audit contracts and the review workflow's explicitly configured capability collection.
 pub mod review;
+pub use super::repetition::RepetitionConfig;
 use super::{AuditId, client::AuditTask};
 use crate::{
     components::{
@@ -11,6 +12,7 @@ use crate::{
 use serde::Deserialize;
 #[derive(Debug, Clone)]
 pub struct ReviewConfig {
+    pub repetition: super::repetition::RepetitionConfig,
     pub expression_style: ExpressionStyleConfig,
     pub expression_frequency: ExpressionFrequencyConfig,
     pub audits: Vec<AuditConfig>,
@@ -71,6 +73,7 @@ impl ReviewConfig {
                 "revision continuity must declare continuity task".into(),
             ));
         }
+        self.repetition.validate()?;
         self.expression_style.validate()?;
         self.expression_frequency.validate()?;
         if self.verification.instructions.trim().is_empty()

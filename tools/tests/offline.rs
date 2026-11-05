@@ -210,7 +210,7 @@ fn brief_dump_distinguishes_valid_empty_worlds_from_incompatible_snapshots() {
 }
 
 #[test]
-fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
+fn writer_export_keeps_fork_authority_and_strips_committed_thought_signatures() {
     use nekos::components::context::StoryContext;
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::background::BackgroundUpdate;
@@ -246,7 +246,6 @@ fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
         }],
     };
     let mut fixture = serde_json::to_value(context).unwrap();
-    fixture["root_session_id"] = "root".into();
     fixture["current_input"] = "继续".into();
     fixture["world"] = serde_json::to_value(PlanningState::default()).unwrap();
     fixture["background"] = serde_json::to_value(BackgroundUpdate {
@@ -282,7 +281,9 @@ fn writer_export_keeps_fork_root_and_strips_committed_thought_signatures() {
     );
     let raw = std::fs::read_to_string(dir.path().join("request-A-fork-1.json")).unwrap();
     let request: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(request["boundary"], "root:turn-1");
+    assert_eq!(request["authority"]["session_id"], "fork");
+    assert_eq!(request["authority"]["parent_turn_id"], "turn-1");
+    assert_eq!(request["authority"]["context_revision"], 1);
     assert_eq!(
         request["authority"]["committed_turn_ids"],
         json!(["turn-1"])

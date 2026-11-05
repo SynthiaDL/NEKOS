@@ -372,3 +372,112 @@ fn hook_deltas_preserve_establishment_and_recovery_still_needs_new_proof() {
         .unwrap();
     assert_eq!(state.hooks[0].evidence.len(), 2);
 }
+
+#[test]
+fn setup_coverage_errors_identify_missing_unexpected_and_duplicate_ids_without_mutation() {
+    let mut old = event(EventStatus::Completed);
+    old.id = "old-outing".into();
+    let mut current = event(EventStatus::Interrupted);
+    current.id = "recent-show".into();
+    let mut active = event(EventStatus::Waiting);
+    active.id = "snack-invitation".into();
+    let mut state = CreativeState {
+        events: vec![old, current, active],
+        ..Default::default()
+    };
+    let before = state.clone();
+    let proposals = HookProposals {
+        events: vec![
+            EventHooks {
+                event_id: "recent-show".into(),
+                candidates: vec![],
+            },
+            EventHooks {
+                event_id: "recent-show".into(),
+                candidates: vec![],
+            },
+            EventHooks {
+                event_id: "snack-invitation".into(),
+                candidates: vec![],
+            },
+        ],
+    };
+    let message = state
+        .accept_hooks(&proposals, &[], 5, "seed", 3)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("missing=[\"old-outing\"]"), "{message}");
+    assert!(
+        message.contains("unexpected=[\"snack-invitation\"]"),
+        "{message}"
+    );
+    assert!(
+        message.contains("duplicates={\"recent-show\"}"),
+        "{message}"
+    );
+    assert!(message.contains("candidates=[]"));
+    assert_eq!(state, before);
+    let empty = HookProposals {
+        events: vec![
+            EventHooks {
+                event_id: "old-outing".into(),
+                candidates: vec![],
+            },
+            EventHooks {
+                event_id: "recent-show".into(),
+                candidates: vec![],
+            },
+        ],
+    };
+    state.accept_hooks(&empty, &[], 5, "seed", 3).unwrap();
+    assert!(state.hooks.is_empty());
+    assert!(state.closed_unattempted().is_empty());
+    assert_eq!(state.setup_attempted_event_ids.len(), 2);
+}
+
+#[test]
+fn setup_schema_binds_ids_count_and_candidate_limit_but_semantics_check_duplicate_ids() {
+    let schema = HookProposals::schema(&["old-outing", "recent-show"], 1).unwrap();
+    let good = serde_json::json!({"events":[
+        {"event_id":"old-outing","candidates":[]},
+        {"event_id":"recent-show","candidates":[]}
+    ]});
+    assert!(jsonschema::validate(&schema, &good).is_ok());
+    let mut missing = good.clone();
+    missing["events"].as_array_mut().unwrap().pop();
+    assert!(jsonschema::validate(&schema, &missing).is_err());
+    let mut active = good.clone();
+    active["events"][0]["event_id"] = serde_json::json!("snack-invitation");
+    assert!(jsonschema::validate(&schema, &active).is_err());
+    let candidate = serde_json::to_value(&hook_candidates(None).events[0].candidates[0]).unwrap();
+    let mut excessive = good;
+    excessive["events"][0]["candidates"] = serde_json::json!([candidate, candidate]);
+    assert!(jsonschema::validate(&schema, &excessive).is_err());
+    assert!(
+        jsonschema::validate(
+            &HookProposals::schema(&[], 1).unwrap(),
+            &serde_json::json!({"events":[]})
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn setup_candidate_limit_error_is_distinct_from_event_coverage() {
+    let mut state = CreativeState {
+        events: vec![event(EventStatus::Completed)],
+        ..Default::default()
+    };
+    let before = state.clone();
+    let mut proposals = hook_candidates(None);
+    let candidate = proposals.events[0].candidates[0].clone();
+    proposals.events[0].candidates.push(candidate);
+    let message = state
+        .accept_hooks(&proposals, &[], 1, "seed", 2)
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("candidate limit exceeded"));
+    assert!(message.contains("actual-1"));
+    assert!(message.contains("maximum=1"));
+    assert_eq!(state, before);
+}

@@ -39,6 +39,8 @@ instructions_files = ["prompts/nekopara-activity-coupling.md"]
 
 [drama_designer.intervention.activity_time]
 approach_floor_permille = 150
+ordinary_activity_release_rate = 1.0
+player_activity_release_rate = 0.5
 
 [drama_designer.intervention.activity_time.shortest_minutes]
 few_minutes = 2

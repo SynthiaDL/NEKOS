@@ -13,6 +13,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     use nekos::components::planning::drama::ExitKind;
     use nekos::components::planning::drama::InterventionAssessment;
     use nekos::components::planning::drama::Review;
+    use nekos::components::planning::drama::ReviewStatus;
     use nekos::components::planning::drama::Selection;
     use nekos::components::planning::drama::Status;
     use nekos::components::planning::drama::events::ActualEvent;
@@ -126,7 +127,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
             metrics: None,
             reviews: vec![Review {
                 episode_id: "game-direction".into(),
-                status: Status::Paused,
+                status: ReviewStatus::Interrupted,
                 evidence: vec![],
             }],
             eligibility: actors
@@ -161,14 +162,14 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         }),
     };
     let mut inconsistent = output.clone();
-    inconsistent.drama.as_mut().unwrap().reviews[0].status = Status::Active;
+    inconsistent.drama.as_mut().unwrap().reviews[0].status = ReviewStatus::Completed;
     let before = planner.state().clone();
     assert!(crate::typestate::accept_world(&mut planner, inconsistent.clone()).is_err());
     assert_eq!(*planner.state(), before);
     crate::typestate::accept_world(&mut planner, output.clone()).unwrap();
     let state = planner.state().drama.as_ref().unwrap();
     assert!(state.directions.is_empty());
-    assert_eq!(state.ended[0].exit, ExitKind::Paused);
+    assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
     let brief =
         serde_json::to_value(state.writer_projection(planner.context().transcript.len() + 1))
             .unwrap();

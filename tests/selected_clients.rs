@@ -57,6 +57,9 @@ max_attempts = 1
     if config.review().expression_style.monitoring.is_some() {
         bindings.push((StartupClient::ExpressionStyle, config.expression_style()));
     }
+    if config.review().repetition.enabled {
+        bindings.push((StartupClient::Repetition, config.repetition()));
+    }
 
     for (selected, raw) in bindings {
         let selected = config.prepare_selected_client(selected).unwrap();
@@ -102,14 +105,17 @@ fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present
         fixture.drama_designer = None;
         fixture.review.expression_frequency.policy = None;
         fixture.review.expression_style.monitoring = None;
+        fixture.review.repetition.enabled = false;
         fixture.expression_frequency.model_mut().clear();
         fixture.expression_style.model_mut().clear();
+        fixture.repetition.model_mut().clear();
         if disable_planner {
             fixture.planner = None;
         }
         let mut disabled = vec![
             StartupClient::ExpressionFrequency,
             StartupClient::ExpressionStyle,
+            StartupClient::Repetition,
         ];
         for (task, client) in &mut fixture.planning {
             if disable_planner || *task != PlanningTask::Background {

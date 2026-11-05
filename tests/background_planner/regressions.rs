@@ -181,7 +181,6 @@ fn capacity_limits_new_batch() {
         description: "simple".into(),
         boundary: None,
         impact: Impact::SingleOrMultiBeat,
-        planner_interruptible: true,
         profiles: vec![Profile {
             scale: Scale::SingleBeat,
             scale_weight: 1,
@@ -253,6 +252,7 @@ fn capacity_limits_new_batch() {
                 },
             }),
             RecognitionResult::Interaction(nekos::components::planning::InteractionResult {
+                activity_recheck: None,
                 activity_turns: if existing {
                     vec![nekos::components::planning::drama::activity::Turn {
                         turn: 1,
@@ -269,7 +269,7 @@ fn capacity_limits_new_batch() {
                 reviews: if existing {
                     vec![Review {
                         episode_id: "existing".into(),
-                        status: Status::Pending,
+                        status: nekos::components::planning::drama::ReviewStatus::Pending,
                         evidence: vec![],
                     }]
                 } else {

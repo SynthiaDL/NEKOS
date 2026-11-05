@@ -6,6 +6,8 @@
 
 ## 当前文档
 
+已实施的设计与取舍：[活动保护与方向记账简化提案](activity-protection-proposal.md)。
+
 已批准的跨功能变更及取舍见 [Planning 简化设计](planning-simplification-proposal.md)：重复证据去重、移除拓扑及内部选择降重、表达控制配置化。
 
 | 文档 | 内容 | 应随哪些变化更新 |
@@ -16,6 +18,7 @@
 | [持久化](persistence.md) | 提交边界、分支读取、版本与迁移 | 文档存取、事务、分支、数据库迁移 |
 | [Drama 规划](drama-designer.md) | 识别、选角、方向、事件与创作 | 规划阶段、领域约束、抽样与 creative 生命周期 |
 | [人物表现平衡](expression-controls.md) | 独立 ExpressionStyle、ExpressionFrequency 组件、识别缓存及压制 | 识别类别、窗口、修订接线 |
+| [正文重复修正](repetition.md) | 单次逐人物作用与完整桥段判断、规划保护及 SOFT 返修 | 重复输入、保护范围、反馈及 workflow 接线 |
 | [台词密度](line-density.md) | 回合提醒的作用与边界 | Writer 提醒及其注入方式 |
 | [后端](backends.md) | CLI/HTTP 协议、会话复用、失败与计量 | 传输、认证、会话策略、超时 |
 | [命令行](cli.md) | 配置装配、继续、分支、导出 | CLI 参数、命令与交互语义 |

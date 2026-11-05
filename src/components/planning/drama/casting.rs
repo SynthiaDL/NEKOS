@@ -212,9 +212,6 @@ impl DramaState {
         // Filter active actor/facet pairs without reweighting by other selected facets.
         let mut eligibility = candidates.to_vec();
         for e in &mut eligibility {
-            if trace.protected_actors.contains(&e.facts().actor) {
-                e.exclude();
-            }
             // Not ready to turn from what she is doing: others may still approach her.
             if !leave.get(&e.facts().actor).is_some_and(|l| l.turn_away) {
                 e.restrict_initiation();
@@ -302,7 +299,7 @@ impl DramaState {
                 kept_in_scene.push(s.actor.clone());
                 return false;
             }
-            let busy = self.partner_weights(config, &local, at, &s.actor);
+            let busy = self.partner_weights(config, &local, at, &s.actor, player);
             s.realization = crate::components::planning::drama::realization::sample_weighted(
                 &s.facet, &s.actor, &local, player, seed, &busy,
             );

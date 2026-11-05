@@ -94,6 +94,12 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             )
             .into());
         }
+        if review.repetition.enabled && clients.repetition.is_none() {
+            return Err(ConfigError::InvalidConfiguration(
+                "enabled repetition requires its own client".into(),
+            )
+            .into());
+        }
         Ok(Self::assembled(
             storage,
             clients,
@@ -258,6 +264,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             revision_continuity_client: &self.clients.revision_continuity,
             expression_frequency_client: self.clients.expression_frequency.as_deref(),
             expression_style_client: self.clients.expression_style.as_deref(),
+            repetition_client: self.clients.repetition.as_deref(),
             workflow: &self.workflow,
             writer: &self.writer,
             revision_writer: &self.revision_writer,
@@ -388,6 +395,14 @@ impl
                 .transpose()?,
             expression_style: bindings
                 .expression_style
+                .map(|binding| {
+                    binding
+                        .build_structured(Some(&storage))
+                        .map(|client| Box::new(client) as Box<dyn StructuredClient>)
+                })
+                .transpose()?,
+            repetition: bindings
+                .repetition
                 .map(|binding| {
                     binding
                         .build_structured(Some(&storage))

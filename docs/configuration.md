@@ -1,6 +1,6 @@
 # 显式配置与装配
 
-配置按所有者组织：[runtime.toml](../runtime.toml) 声明启动、基础设施、各功能模型绑定及 `[workflow]` 调度策略；[planning.toml](../planning.toml) 声明规划和 Drama 的指令来源与策略；[writing.toml](../writing.toml) 分别声明初稿和返修的指令来源与写作策略；[review.toml](../review.toml) 声明审校、终验、ExpressionStyle 和 ExpressionFrequency 的指令来源与策略。所有文件提供完整取值，运行时不继承其他功能，也不补齐缺失配置。
+配置按所有者组织：[runtime.toml](../runtime.toml) 声明启动、基础设施、各功能模型绑定及 `[workflow]` 调度策略；[planning.toml](../planning.toml) 声明规划和 Drama 的指令来源与策略；[writing.toml](../writing.toml) 分别声明初稿和返修的指令来源与写作策略；[review.toml](../review.toml) 声明审校、终验、重复修正、ExpressionStyle 和 ExpressionFrequency 的指令来源与策略。所有文件提供完整取值，运行时不继承其他功能，也不补齐缺失配置。
 
 ## 启动与来源
 
@@ -14,7 +14,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 启动配置不再提供 `character_canon`；该旧字段作为未知字段明确拒绝。场景上下文由 scene 提供，空白 `:new` 不携带额外设定。
 
-`runtime.toml` 为 v4，planning 为 v3，writing 为 v1，review 为 v2；世界存档为 v18（v16/v17 在读取边界迁移）。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
+`runtime.toml` 为 v4，planning 为 v3，writing 为 v1，review 为 v2；世界存档为 v19（v16/v17/v18 在读取边界迁移）。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
 
 [RuntimeConfigFile](../src/config/load.rs) 将文件解析与凭据解析分开。凭据通过各 HTTP 后端的 `api_key_env` 明确引用环境变量，真实值不写入 Git，也不进入 Debug 或错误诊断。未启用功能不要求其 HTTP 凭据。配置来源只用于错误诊断：加载失败的错误链携带已知配置文件路径、字段或功能绑定；凭据缺失时报告 `api_key_env` 实际指定的变量名；直接解析内存字符串只报告字段/位置，不虚构文件路径。底层 I/O、TOML 和 inference 错误保留在错误链中。配置不进行隐式覆盖或继承。
 
@@ -22,7 +22,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 ## 功能模型绑定
 
-`draft`、`revision`、`verification`、`revision_continuity`、`expression_frequency`、`expression_style` 分别声明模型调用配置；`audits.<id>` 与 review 配置中 `[[audits]].id` 一一对应。`id` 是稳定的审校实例标识，运行态通过 [`AuditId`](../src/components/review/audit_id.rs) 表达；审校语义由独立的 `AuditTask` 决定。同一任务类型可以配置多项审校，每项拥有独立的 ID、prompt、窗口和模型绑定。
+`draft`、`revision`、`verification`、`revision_continuity`、`repetition`、`expression_frequency`、`expression_style` 分别声明模型调用配置；`audits.<id>` 与 review 配置中 `[[audits]].id` 一一对应。`id` 是稳定的审校实例标识，运行态通过 [`AuditId`](../src/components/review/audit_id.rs) 表达；审校语义由独立的 `AuditTask` 决定。同一任务类型可以配置多项审校，每项拥有独立的 ID、prompt、窗口和模型绑定。
 
 `AuditId` 在配置表键、review 字段和工具选择入口解析时拒绝空串或纯空白，保留其余文本原值，不自动裁剪或改写。审校列表拒绝重复 ID；启动装配要求审校 ID 与客户端表键完全匹配，缺失或多余绑定均报错。内部客户端映射使用 `BTreeMap<AuditId, …>`，到日志、lane 和反馈文本边界才显式渲染为字符串。`PlanningTask` 则同时唯一标识规划能力及其单份客户端绑定，因此规划映射仍按任务枚举索引。
 
@@ -54,6 +54,8 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 各项审校、终验及返修后 continuity 的 `history_window` 独立配置：`"full"` 表示完整已提交历史，正整数表示最近回合窗口。ExpressionFrequency 识别拥有自己的近期窗口；ExpressionStyle 与 ExpressionFrequency 的频率统计窗口也分别配置。ExpressionStyle 的模型绑定为 `runtime.toml` 的 `[expression_style]`，指令和识别问题在 review 文件的 `[expression_style_recognition]` 明确声明；它不再是人物审校的返回字段，也不要求配置某项 character 审校。
 
+重复修正由 review 文件中独立的 `[repetition]` 显式声明 `enabled`、`actors`、`instructions_files`、`question_file`、`recent_window`、`focus_window` 和 `episode_window`；完整推荐取值只在 [review.toml](../review.toml) 维护。人物名单须非空、无重复且不得包含空白名，窗口满足 `1 <= focus_window <= recent_window <= episode_window <= 1000`。禁用仍需完整配置并校验资源与窗口，但不准备或调用客户端；启用须有 runtime 的独立 `[repetition]` 绑定。缺失新字段的旧配置明确拒绝，配置版本保持 runtime v4、review v2；迁移时补齐两个文件的独立段，不继承其他审校、表达识别或 Planning 的设置。该功能没有 ExpressionFrequency/ExpressionStyle 的 `writer_model` 或 ruleset 绑定。保护条件、证据与 SOFT 返修契约见 [正文重复修正](repetition.md)。
+
 规划的 `intervention.window` 只定义指标统计所需范围；`planner.input_windows` 分别定义各规划功能的近期上下文，由 `PlanningConfig` 持有；Drama 的统计窗口与这些模型输入窗口独立。`0` 明确表示不额外添加近期正文。未处理事件、互动记录和指标证据属于必要输入，不会为了满足近期窗口而被截掉；事件任务的 `event_turns` 始终只标记尚未识别的事实，额外上下文不会扩大处理范围。Persona 与 Metrics 的证据始终只来自已提交历史；开关 Characterization 不会加入本轮输入或改变这两项能力的证据范围。内部选择历史不再参与权重；仅正文实际侧面出现次数由 `intervention.diversity.appearance_window` 控制窗口。
 
 Opening、Setups、Payoff、Opening review 和 Opening revision 各有指令、候选数量、近期事件数、历史窗口及期限。Review/revision 处理已经选定的一项 opening，候选数量必须为 1。Opening 的候选数量不再改变 Setups 或 Payoff。Workflow 的 Writer 返修预算由 `workflow.max_revision_rounds` 明确给出，范围为 1..10。
@@ -84,7 +86,7 @@ Draft 与 revision 可使用不同模型。跨模型时，仅以可见文本传�
 
 ## 运行态配置与加载边界
 
-运行态类型按职责归属：[`PlanningConfig`](../src/components/planning/config/mod.rs) 属于规划部件；[`WritingConfig`](../src/components/writing/config/mod.rs) 属于写作部件；[`ReviewConfig`、`AuditConfig` 与 `VerificationConfig`](../src/components/review/config/mod.rs) 属于审校部件；[`ExpressionStyleConfig`](../src/components/expression_style/config.rs) 和 [`ExpressionFrequencyConfig`](../src/components/expression_frequency/config.rs) 分属 ExpressionStyle、ExpressionFrequency 部件；[`WorkflowConfig`](../src/orchestrator/config.rs) 属于编排层。`ReviewConfig` 保留本轮审校流程所需的 ExpressionStyle/ExpressionFrequency 配置集合，但这些类型及其加载边界由各能力自己拥有。领域目录及领域校验由所属组件内部模块持有。
+运行态类型按职责归属：[`PlanningConfig`](../src/components/planning/config/mod.rs) 属于规划部件；[`WritingConfig`](../src/components/writing/config/mod.rs) 属于写作部件；[`ReviewConfig`、`AuditConfig` 与 `VerificationConfig`](../src/components/review/config/mod.rs) 及 [`RepetitionConfig`](../src/components/review/repetition.rs) 属于审校部件；[`ExpressionStyleConfig`](../src/components/expression_style/config.rs) 和 [`ExpressionFrequencyConfig`](../src/components/expression_frequency/config.rs) 分属 ExpressionStyle、ExpressionFrequency 部件；[`WorkflowConfig`](../src/orchestrator/config.rs) 属于编排层。`ReviewConfig` 保留本轮审校流程所需的重复修正及 ExpressionStyle/ExpressionFrequency 配置集合，后两者的类型及加载边界仍由各能力自己拥有。领域目录及领域校验由所属组件内部模块持有。
 
 共享的 [`TurnContext` 和 `HistorySelection`](../src/components/context.rs) 只表达已提交上下文、调用身份和明确的历史选择，不保存某项能力的模型设置、输入窗口或抽签策略。各能力选择自身输入；单项 `audit_request` 只接收 `AuditConfig` 和具名 `AuditInput`，`Verification` 只持有 `VerificationConfig`。独立调用审校或写作无需准备 ExpressionStyle/ExpressionFrequency 配置。
 
@@ -106,3 +108,5 @@ Writing、Review 与 workflow 的原始配置分别经 `check()` 转为 `Checked
 ## 表达能力命名迁移
 
 Balance 与 Voice 已分别改名为 ExpressionFrequency、ExpressionStyle。runtime 中的 `[balance]`、`[voice]` 改为 `[expression_frequency]`、`[expression_style]`；review 中的 `[balance]`、`[balance_recognition]`、`[voice_monitor]`、`[voice_recognition]` 分别改为 `[expression_frequency]`、`[expression_frequency_recognition]`、`[expression_style_monitor]`、`[expression_style_recognition]`。配置版本保持 runtime v4、review v2；旧字段会明确拒绝，不提供别名。独立模型设置、prompt、窗口与策略值保持原值，资源路径按完整示例同步改名。模型输出外层字段分别使用 `expression_frequency`、`expression_style`，调用标签及工具入口同步改名；存储标识的保留范围见[表达能力](expression-controls.md)。
+
+Facet 目录不再接受 `planner_interruptible`；方向和 Persona 活跃 facet 不产生人物硬保护。目录随运行时契约一并迁移，旧字段在当前配置中拒绝，历史存档仅在版本迁移边界移除。既有活动时间档位保持原值；activity_time 必须另显式配置 ordinary_activity_release_rate 和 player_activity_release_rate，两者均为有限正数且互不继承。推荐值分别为 1.0 和 0.5；小于1放开更慢，大于1更快，最大时长不变，场合不受其影响。缺失新参数的旧配置明确拒绝，不提供静默缺省。存档版本仍为 v19，无须重置既有活动计时。具体提案与活动规则见 [Drama 规划](drama-designer.md)。

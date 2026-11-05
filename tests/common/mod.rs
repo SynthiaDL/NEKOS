@@ -37,6 +37,7 @@ pub fn fixture_runtime<
         verification: corrector.clone(),
         revision_continuity: corrector,
         expression_style: None,
+        repetition: None,
         expression_frequency: None,
         planning: unused_planning_clients(),
     };
@@ -162,6 +163,7 @@ pub fn fixture_expression_frequency_runtime<
         verification: corrector.clone(),
         revision_continuity: corrector.clone(),
         expression_style: None,
+        repetition: None,
         expression_frequency: Some(Box::new(corrector)),
         planning: unused_planning_clients(),
     };
@@ -223,6 +225,7 @@ pub struct StartupFixture {
     pub revision_continuity: nekos::config::ClientConfig,
     pub expression_frequency: nekos::config::ClientConfig,
     pub expression_style: nekos::config::ClientConfig,
+    pub repetition: nekos::config::ClientConfig,
     pub planning: std::collections::BTreeMap<PlanningTask, nekos::config::ClientConfig>,
 }
 #[allow(dead_code)]
@@ -255,6 +258,7 @@ impl StartupFixture {
             self.revision_continuity,
             self.expression_frequency,
             self.expression_style,
+            self.repetition,
             self.planning,
         ))
     }
@@ -286,6 +290,7 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
             revision_continuity: config.revision_continuity().clone(),
             expression_frequency: config.expression_frequency().clone(),
             expression_style: config.expression_style().clone(),
+            repetition: config.repetition().clone(),
             planning: config.planning().clone(),
         }
     }

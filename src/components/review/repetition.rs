@@ -1,0 +1,659 @@
+//! One post-draft repetition assessment. Evidence and edit authority stay typed until rendering.
+use crate::{
+    Result,
+    components::{
+        context::{StoryContext, TurnContext, authority_for_turn_ids, context_cache_prefix},
+        error::Error as ComponentError,
+        planning::RepetitionView,
+        prompt::render_player_character,
+        writing::TurnDraft,
+    },
+    inference::{
+        ContextKind, InputBinding, LogicalContext,
+        types::{
+            CallInput, CallOptions, ModelContent, ModelOutput, StructuredClient, StructuredRequest,
+            execute_typed,
+        },
+    },
+};
+use schemars::{JsonSchema, schema_for};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, fmt::Write as _};
+
+#[derive(Debug, Clone)]
+pub struct RepetitionConfig {
+    pub enabled: bool,
+    pub actors: Vec<String>,
+    pub instructions: String,
+    pub question: String,
+    pub recent_window: usize,
+    pub focus_window: usize,
+    pub episode_window: usize,
+}
+impl RepetitionConfig {
+    pub(crate) fn validate(&self) -> crate::config::Result<()> {
+        let actors: BTreeSet<_> = self.actors.iter().collect();
+        if actors.is_empty()
+            || actors.len() != self.actors.len()
+            || actors.iter().any(|a| a.trim().is_empty())
+        {
+            return Err(crate::config::Error::InvalidConfiguration(
+                "repetition.actors requires unique, nonempty NPC names".into(),
+            ));
+        }
+        if self.instructions.trim().is_empty() || self.question.trim().is_empty() {
+            return Err(crate::config::Error::InvalidConfiguration(
+                "repetition requires independent instructions and question".into(),
+            ));
+        }
+        if self.focus_window == 0
+            || self.focus_window > self.recent_window
+            || self.recent_window > self.episode_window
+            || self.episode_window > 1000
+        {
+            return Err(crate::config::Error::InvalidConfiguration("repetition windows must satisfy 1 <= focus_window <= recent_window <= episode_window <= 1000".into()));
+        }
+        Ok(())
+    }
+}
+
+pub struct RepetitionInput<'a> {
+    pub context: &'a StoryContext,
+    pub user_input: &'a str,
+    pub draft: &'a TurnDraft,
+    pub planner_context: Option<RepetitionView<'a>>,
+    pub attempt_id: &'a str,
+    pub request_id: &'a str,
+}
+/// Prepared request keeps the evidence boundaries needed to accept its response.
+pub struct RepetitionRequest {
+    pub instructions: String,
+    pub question: String,
+    pub context: LogicalContext,
+    actors: BTreeSet<String>,
+    recent_turns: BTreeSet<u64>,
+    episode_turns: BTreeSet<u64>,
+    planner_refs: BTreeSet<String>,
+    pending_opening_refs: BTreeSet<String>,
+    narrative: String,
+}
+
+pub fn prepare(
+    config: &RepetitionConfig,
+    input: &RepetitionInput<'_>,
+) -> Result<RepetitionRequest> {
+    let history = &input.context.transcript;
+    let recent = &history[history.len().saturating_sub(config.recent_window)..];
+    let episode = &history[history.len().saturating_sub(config.episode_window)..];
+    let turns = |entries: &[crate::components::context::TranscriptTurn]| {
+        entries.iter().map(|t| {
+        serde_json::json!({"turn":t.turn.turn_sequence,"turn_id":t.turn.id,"time":t.turn.end_time,"user_input":t.turn.user_input,"narrative":t.narrative})
+    }).collect::<Vec<_>>()
+    };
+    let planner_refs = input
+        .planner_context
+        .as_ref()
+        .map_or_else(BTreeSet::new, |v| {
+            v.references().into_iter().map(str::to_owned).collect()
+        });
+    let pending_opening_refs = input
+        .planner_context
+        .as_ref()
+        .map_or_else(BTreeSet::new, |v| {
+            v.pending_opening_references()
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        });
+    let payload = serde_json::json!({
+        "actors":config.actors,
+        "recent_history":turns(recent),
+        "replay_history":turns(episode),
+        "current":{"turn":history.last().map_or(1, |t| t.turn.turn_sequence + 1),"time":input.context.current_time,"user_input":input.user_input,"narrative":input.draft.narrative,"options":input.draft.options},
+        "planner_context":input.planner_context,
+        "policy":{"recent_window":config.recent_window,"focus_window":config.focus_window,"episode_window":config.episode_window},
+    });
+    Ok(RepetitionRequest {
+        instructions: render_player_character(
+            &config.instructions,
+            &input.context.session.player_character,
+        ),
+        question: render_player_character(
+            &config.question,
+            &input.context.session.player_character,
+        ),
+        context: LogicalContext {
+            input_binding: InputBinding::Whole,
+            authority: Some(authority_for_turn_ids(
+                input.context,
+                input.attempt_id,
+                input.request_id,
+                "repetition",
+                episode.iter().map(|t| t.turn.id.clone()).collect(),
+            )),
+            kind: ContextKind::Snapshot,
+            fixed: vec![ModelContent::user_text(context_cache_prefix(input.context))],
+            history: vec![],
+            input: CallInput::Text(serde_json::to_string_pretty(&payload)?),
+        },
+        actors: config.actors.iter().cloned().collect(),
+        recent_turns: recent.iter().map(|t| t.turn.turn_sequence).collect(),
+        episode_turns: episode.iter().map(|t| t.turn.turn_sequence).collect(),
+        planner_refs,
+        pending_opening_refs,
+        narrative: input.draft.narrative.clone(),
+    })
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Dimension {
+    Recent,
+    Replay,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EditableScope {
+    RewriteRealization,
+    ReviseUncommittedOpening,
+    ContinueCommittedEventOnly,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Feedback {
+    #[schemars(length(min = 1))]
+    pub fragment: String,
+    #[schemars(length(min = 1))]
+    pub instruction: String,
+    #[schemars(length(min = 1))]
+    pub actors: Vec<String>,
+    #[schemars(length(min = 1))]
+    pub evidence: Vec<Evidence>,
+    pub planner_refs: Vec<String>,
+    #[schemars(length(min = 1))]
+    pub preserve: Vec<String>,
+    pub editable_scope: EditableScope,
+}
+/// Each evidence group belongs to its own configured window, even in merged feedback.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    pub dimension: Dimension,
+    #[schemars(length(min = 1))]
+    pub turns: Vec<u64>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RepetitionResult {
+    pub feedback: Vec<Feedback>,
+}
+/// Only request-bound, validated feedback may authorize a revision.
+#[derive(Debug, Clone, Serialize)]
+pub struct RepetitionAssessment {
+    result: RepetitionResult,
+}
+impl RepetitionAssessment {
+    pub fn result(&self) -> &RepetitionResult {
+        &self.result
+    }
+    pub fn requires_revision(&self) -> bool {
+        !self.result.feedback.is_empty()
+    }
+    pub(crate) fn finding(&self) -> super::requirements::Finding {
+        let mut review = String::from(
+            "只调整以下当前未提交片段，保留有效方向、已提交事实、玩家未回应请求、必要承接及首次选择后果。若去重必须取消有效方向，保留方向。允许省略重复片段并处理依赖它的回应，不设计替代事件，不重抽规划。\n",
+        );
+        for feedback in &self.result.feedback {
+            let _ = write!(
+                review,
+                "\n{}\n",
+                serde_json::to_string(feedback).expect("feedback is serializable")
+            );
+        }
+        super::requirements::Finding::adjustment("repetition", self.requires_revision(), review)
+    }
+}
+
+pub async fn assess(
+    client: &(impl StructuredClient + ?Sized),
+    request: &RepetitionRequest,
+) -> Result<ModelOutput<RepetitionAssessment>> {
+    let task = StructuredRequest {
+        logical_context: Some(request.context.clone()),
+        name: "repetition".into(),
+        instructions: request.instructions.clone(),
+        developer_instructions: request.question.clone(),
+        input: request.context.input.clone(),
+        schema: serde_json::to_value(schema_for!(RepetitionResult))?,
+        options: CallOptions::default(),
+    };
+    execute_typed::<RepetitionResult>(client, task)
+        .await?
+        .into_completion()
+        .try_map(|result| request.accept(result))
+}
+fn invalid(message: impl Into<String>) -> anyhow::Error {
+    ComponentError::InvalidModelOutput(format!("repetition: {}", message.into())).into()
+}
+fn unique<T: Ord>(values: &[T]) -> bool {
+    values.iter().collect::<BTreeSet<_>>().len() == values.len()
+}
+impl RepetitionRequest {
+    pub fn accept(&self, result: RepetitionResult) -> Result<RepetitionAssessment> {
+        let mut fragments = BTreeSet::new();
+        for feedback in &result.feedback {
+            if !fragments.insert(&feedback.fragment) {
+                return Err(invalid("feedback must consolidate duplicate fragments"));
+            }
+            self.check_feedback(feedback)?;
+        }
+        Ok(RepetitionAssessment { result })
+    }
+    fn check_feedback(&self, feedback: &Feedback) -> Result<()> {
+        if feedback.fragment.trim().is_empty() || !self.narrative.contains(&feedback.fragment) {
+            return Err(invalid(
+                "feedback.fragment must be a nonempty exact current narrative excerpt",
+            ));
+        }
+        if feedback.instruction.trim().is_empty() {
+            return Err(invalid(
+                "feedback.instruction must explain the repetition and requested adjustment",
+            ));
+        }
+        if feedback.preserve.is_empty() || feedback.preserve.iter().any(|s| s.trim().is_empty()) {
+            return Err(invalid(
+                "feedback.preserve requires explicit preservation constraints",
+            ));
+        }
+        if feedback.actors.is_empty()
+            || !unique(&feedback.actors)
+            || feedback
+                .actors
+                .iter()
+                .any(|actor| !self.actors.contains(actor))
+        {
+            return Err(invalid("feedback.actors must name unique configured NPCs"));
+        }
+        self.check_evidence(&feedback.evidence)?;
+        if !unique(&feedback.planner_refs)
+            || feedback
+                .planner_refs
+                .iter()
+                .any(|r| !self.planner_refs.contains(r))
+        {
+            return Err(invalid(
+                "feedback.planner_refs contains duplicate or unknown references",
+            ));
+        }
+        if feedback.editable_scope == EditableScope::ReviseUncommittedOpening
+            && !feedback
+                .planner_refs
+                .iter()
+                .any(|r| self.pending_opening_refs.contains(r))
+        {
+            return Err(invalid(
+                "opening feedback requires a currently pending opening reference",
+            ));
+        }
+        Ok(())
+    }
+    fn check_evidence(&self, evidence: &[Evidence]) -> Result<()> {
+        if evidence.is_empty() {
+            return Err(invalid("feedback.evidence requires committed evidence"));
+        }
+        let mut dimensions = BTreeSet::new();
+        for group in evidence {
+            if !dimensions.insert(group.dimension) {
+                return Err(invalid("feedback.evidence must consolidate each dimension"));
+            }
+            let window = match group.dimension {
+                Dimension::Recent => &self.recent_turns,
+                Dimension::Replay => &self.episode_turns,
+            };
+            if group.turns.is_empty()
+                || !unique(&group.turns)
+                || group.turns.iter().any(|turn| !window.contains(turn))
+            {
+                return Err(invalid(format!(
+                    "feedback.evidence {:?} requires unique committed turns inside its own window",
+                    group.dimension
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct RepetitionCheck {
+    request: RepetitionRequest,
+}
+impl RepetitionCheck {
+    pub(crate) fn prepare(
+        config: &RepetitionConfig,
+        turn: &TurnContext<'_>,
+        feedback: &super::feedback::ReviewFeedback,
+        draft: &TurnDraft,
+    ) -> Result<Option<Self>> {
+        if !config.enabled {
+            return Ok(None);
+        }
+        let request = prepare(
+            config,
+            &RepetitionInput {
+                context: turn.context,
+                user_input: turn.input,
+                draft,
+                planner_context: feedback.repetition_view(),
+                attempt_id: turn.attempt_id,
+                request_id: turn.request_id,
+            },
+        )?;
+        Ok(Some(Self { request }))
+    }
+    pub(crate) async fn assess(
+        &self,
+        client: &dyn StructuredClient,
+    ) -> Result<ModelOutput<RepetitionAssessment>> {
+        assess(client, &self.request).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        components::context::TranscriptTurn,
+        contracts::persistence::{ArchivedTurn, Session},
+    };
+    fn config() -> RepetitionConfig {
+        RepetitionConfig {
+            enabled: true,
+            actors: vec!["npc".into()],
+            instructions: "for {{PLAYER_CHARACTER}}".into(),
+            question: "check".into(),
+            recent_window: 8,
+            focus_window: 4,
+            episode_window: 16,
+        }
+    }
+    fn context() -> StoryContext {
+        StoryContext {
+            session: Session {
+                id: "session".into(),
+                player_character: "player".into(),
+                scene_id: None,
+                fork_origin: None,
+                last_turn_id: Some("t20".into()),
+                context_revision: 0,
+            },
+            current_time: "2026-11-05T00:00:00Z".into(),
+            scene_context: "scene".into(),
+            transcript: (1..=20)
+                .map(|n| TranscriptTurn {
+                    turn: ArchivedTurn {
+                        id: format!("t{n}"),
+                        session_id: "session".into(),
+                        parent_turn_id: None,
+                        request_id: format!("r{n}"),
+                        turn_sequence: n,
+                        user_input: format!("input-{n}"),
+                        end_time: "2026-11-05T00:00:00Z".into(),
+                    },
+                    narrative: format!("narrative-{n}"),
+                })
+                .collect(),
+        }
+    }
+    fn request(context: &StoryContext) -> RepetitionRequest {
+        prepare(
+            &config(),
+            &RepetitionInput {
+                context,
+                user_input: "current input",
+                draft: &TurnDraft {
+                    elapsed_minutes: 99,
+                    narrative: "npc repeats the extra comment".into(),
+                    options: vec![],
+                },
+                planner_context: None,
+                attempt_id: "attempt",
+                request_id: "request",
+            },
+        )
+        .unwrap()
+    }
+    fn result() -> RepetitionResult {
+        RepetitionResult {
+            feedback: vec![Feedback {
+                fragment: "extra comment".into(),
+                instruction: "concentrated writer-added commentary; omit the extra comment".into(),
+                actors: vec!["npc".into()],
+                evidence: vec![Evidence {
+                    dimension: Dimension::Recent,
+                    turns: vec![19, 20],
+                }],
+                planner_refs: vec![],
+                preserve: vec![
+                    "valid direction, player request and first choice consequence".into(),
+                ],
+                editable_scope: EditableScope::RewriteRealization,
+            }],
+        }
+    }
+    #[test]
+    fn request_exposes_independent_windows_with_explicit_committed_identity() {
+        let request = request(&context());
+        let input: serde_json::Value = serde_json::from_str(&request.context.input.text()).unwrap();
+        assert_eq!(input["recent_history"][0]["turn"], 13);
+        assert_eq!(input["recent_history"].as_array().unwrap().len(), 8);
+        assert_eq!(input["replay_history"][0]["turn"], 5);
+        assert_eq!(input["replay_history"].as_array().unwrap().len(), 16);
+        assert_eq!(input["policy"]["focus_window"], 4);
+        assert_eq!(input["current"]["turn"], 21);
+        assert!(input["current"].get("elapsed_minutes").is_none());
+        assert!(input["planner_context"].is_null());
+        assert_eq!(request.instructions, "for player");
+        assert_eq!(
+            request.context.authority.unwrap().committed_turn_ids,
+            (5..=20).map(|n| format!("t{n}")).collect::<Vec<_>>()
+        );
+    }
+    #[test]
+    fn merged_evidence_keeps_independent_windows() {
+        let request = request(&context());
+        let mut older = result();
+        older.feedback[0].evidence[0].turns = vec![5];
+        assert!(request.accept(older.clone()).is_err());
+        older.feedback[0].evidence[0].dimension = Dimension::Replay;
+        assert!(request.accept(older.clone()).is_ok());
+        older.feedback[0].evidence.push(Evidence {
+            dimension: Dimension::Recent,
+            turns: vec![5],
+        });
+        assert!(request.accept(older.clone()).is_err());
+        older.feedback[0].evidence[1].turns = vec![19];
+        assert!(request.accept(older.clone()).is_ok());
+        older.feedback[0].evidence[0].turns = vec![21];
+        assert!(request.accept(older).is_err());
+    }
+    #[test]
+    fn final_feedback_needs_no_redundant_judgment_or_pattern() {
+        let wire = serde_json::to_value(result()).unwrap();
+        assert_eq!(wire.as_object().unwrap().len(), 1);
+        let parsed: RepetitionResult = serde_json::from_value(wire.clone()).unwrap();
+        assert!(
+            request(&context())
+                .accept(parsed)
+                .unwrap()
+                .requires_revision()
+        );
+        let schema = serde_json::to_value(schema_for!(RepetitionResult)).unwrap();
+        assert!(schema["properties"].get("recent").is_none());
+        assert!(schema["properties"].get("replay").is_none());
+        let mut obsolete = wire;
+        obsolete["recent"] = serde_json::json!([]);
+        assert!(serde_json::from_value::<RepetitionResult>(obsolete).is_err());
+    }
+    #[test]
+    fn final_feedback_rejects_missing_content_unknown_actors_and_duplicates() {
+        let request = request(&context());
+        for field in ["fragment", "instruction", "preserve", "actors", "evidence"] {
+            let mut value = serde_json::to_value(result()).unwrap();
+            value["feedback"][0][field] = if matches!(field, "fragment" | "instruction") {
+                serde_json::json!("")
+            } else {
+                serde_json::json!([])
+            };
+            assert!(
+                request
+                    .accept(serde_json::from_value(value).unwrap())
+                    .is_err(),
+                "{field}"
+            );
+        }
+        let mut unknown = result();
+        unknown.feedback[0].actors = vec!["unknown".into()];
+        assert!(request.accept(unknown).is_err());
+        let mut duplicate = result();
+        duplicate.feedback.push(duplicate.feedback[0].clone());
+        assert!(request.accept(duplicate).is_err());
+        let mut duplicate = result();
+        let group = duplicate.feedback[0].evidence[0].clone();
+        duplicate.feedback[0].evidence.push(group);
+        assert!(request.accept(duplicate).is_err());
+    }
+    #[test]
+    fn feedback_must_locate_current_text_not_paraphrase_or_history() {
+        let request = request(&context());
+        let mut unrelated = result();
+        unrelated.feedback[0].fragment = "a paraphrase of the comment".into();
+        assert!(request.accept(unrelated).is_err());
+        let mut wider = result();
+        wider.feedback[0].fragment = "npc repeats the extra comment".into();
+        assert!(request.accept(wider).is_ok());
+    }
+    #[test]
+    fn edit_scope_cannot_erase_committed_facts_or_invent_pending_openings() {
+        let request = request(&context());
+        let mut committed = result();
+        committed.feedback[0].editable_scope = EditableScope::ContinueCommittedEventOnly;
+        assert!(request.accept(committed).is_ok());
+        let mut pending = result();
+        pending.feedback[0].editable_scope = EditableScope::ReviseUncommittedOpening;
+        assert!(request.accept(pending.clone()).is_err());
+        pending.feedback[0].planner_refs = vec!["invented-opening".into()];
+        assert!(request.accept(pending).is_err());
+    }
+    #[test]
+    fn empty_history_allows_clear_verdict_without_fabricated_evidence() {
+        let mut context = context();
+        context.transcript.clear();
+        context.session.last_turn_id = None;
+        let request = request(&context);
+        let mut clear = result();
+        clear.feedback.clear();
+        assert!(!request.accept(clear).unwrap().requires_revision());
+        assert!(
+            request
+                .context
+                .authority
+                .unwrap()
+                .committed_turn_ids
+                .is_empty()
+        );
+    }
+    #[test]
+    fn opening_edit_authority_uses_typed_pending_proposals_not_reference_spelling() {
+        use crate::components::planning::{
+            WritingView,
+            drama::events::{HookCandidate, Opening},
+            proposals::{Proposal, ProposalContent},
+        };
+        let context = context();
+        let proposals = vec![
+            Proposal {
+                reference: "renamed-current-proposal".into(),
+                content: ProposalContent::Opening {
+                    direction_id: "d".into(),
+                    opening: Opening {
+                        beginning: "extra comment".into(),
+                        new_details: vec![],
+                        actors: vec!["npc".into()],
+                        selection_actors: vec!["npc".into()],
+                        unresolved: "response".into(),
+                    },
+                },
+            },
+            Proposal {
+                reference: "opening:misleading-label".into(),
+                content: ProposalContent::Setup {
+                    hook_id: "h".into(),
+                    candidate: HookCandidate {
+                        detail: "detail".into(),
+                        existing_evidence: None,
+                        future_direction: "later".into(),
+                        earliest_time: None,
+                        required_conditions: vec![],
+                        invalidating_conditions: vec![],
+                    },
+                },
+            },
+        ];
+        let request = prepare(
+            &config(),
+            &RepetitionInput {
+                context: &context,
+                user_input: "current input",
+                draft: &TurnDraft {
+                    elapsed_minutes: 99,
+                    narrative: "npc repeats the extra comment".into(),
+                    options: vec![],
+                },
+                planner_context: Some(RepetitionView {
+                    writing: WritingView {
+                        current_time: &context.current_time,
+                        foreground: &[],
+                        visible_changes: &[],
+                        drama_directions: None,
+                        relationship_characterization: None,
+                    },
+                    proposals: &proposals,
+                }),
+                attempt_id: "attempt",
+                request_id: "request",
+            },
+        )
+        .unwrap();
+        let mut pending = result();
+        pending.feedback[0].editable_scope = EditableScope::ReviseUncommittedOpening;
+        pending.feedback[0].planner_refs = vec!["opening:misleading-label".into()];
+        assert!(request.accept(pending.clone()).is_err());
+        pending.feedback[0].planner_refs = vec!["renamed-current-proposal".into()];
+        assert!(request.accept(pending).is_ok());
+        assert_eq!(proposals[0].reference, "renamed-current-proposal");
+    }
+    #[test]
+    fn feedback_authorizes_adjustment_without_enforcing_aesthetic_goal_in_verification() {
+        let assessment = request(&context()).accept(result()).unwrap();
+        let finding = assessment.finding();
+        assert_eq!(
+            finding.scope,
+            super::super::requirements::RequirementScope::AuthorizedAdjustment
+        );
+        let requirements =
+            super::super::requirements::RepairRequirements::new(vec![finding], vec![], &[])
+                .unwrap();
+        let verification = requirements.verification();
+        let (required, authorized) = verification.split_once("## 已授权的软调整").unwrap();
+        assert!(!required.contains("extra comment"));
+        assert!(authorized.contains("extra comment"));
+        assert!(authorized.contains("软约束残留不判失败"));
+        assert!(
+            requirements
+                .repair()
+                .contains("若去重必须取消有效方向，保留方向")
+        );
+    }
+}

@@ -22,8 +22,8 @@ fn assessment_input_keeps_catalog_semantics_without_sampling_configuration() {
         assert_eq!(entry["characters"], serde_json::json!(facet.characters));
         assert_eq!(entry["boundary"], serde_json::json!(facet.boundary));
         assert_eq!(entry["impact"], serde_json::json!(facet.impact));
-        assert_eq!(entry["planner_interruptible"], facet.planner_interruptible);
         assert!(entry.get("profiles").is_none());
+        assert!(entry.get("planner_interruptible").is_none());
     }
     for task in &tasks {
         let input = task.request.input.text();
@@ -140,6 +140,14 @@ fn parallel_schemas_omit_redundant_evidence_text() {
             }
         }
         if task.task == nekos::components::planning::PlanningTask::Interaction {
+            let valid = serde_json::json!({"activity_recheck":null,"activity_turns":[],"required_actors":[],"pending_requests":[]});
+            jsonschema::validate(&task.request.schema, &valid).unwrap();
+            let mut missing = valid;
+            missing.as_object_mut().unwrap().remove("activity_recheck");
+            assert!(jsonschema::validate(&task.request.schema, &missing).is_err());
+            assert!(
+                nekos::components::planning::RecognitionResult::decode(task.task, missing).is_err()
+            );
             assert!(
                 task.request.schema["$defs"]["Activity"]["properties"]
                     .get("matter")

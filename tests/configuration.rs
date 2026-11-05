@@ -960,3 +960,80 @@ fn expression_ruleset_selection_is_explicit_and_disabled_policies_are_still_vali
     let no_binding = source.replacen("writer_model = \"gemini-4-argon-low\"", "", 1);
     assert!(ReviewConfigFile::parse(&no_binding).is_err());
 }
+
+#[test]
+fn repetition_configuration_and_binding_are_explicit_and_independent() {
+    let source = include_str!("../review.toml");
+    let config = ReviewConfigFile::parse(source)
+        .unwrap()
+        .resolve(Path::new("."))
+        .unwrap();
+    assert!(config.repetition.enabled);
+    assert_eq!(
+        (
+            config.repetition.recent_window,
+            config.repetition.focus_window,
+            config.repetition.episode_window
+        ),
+        (8, 4, 16)
+    );
+    for field in [
+        "enabled",
+        "actors",
+        "instructions_files",
+        "question_file",
+        "recent_window",
+        "focus_window",
+        "episode_window",
+    ] {
+        let mut edited: toml::Value = toml::from_str(source).unwrap();
+        edited["repetition"]["enabled"] = false.into();
+        edited["repetition"].as_table_mut().unwrap().remove(field);
+        assert!(
+            ReviewConfigFile::parse(&toml::to_string(&edited).unwrap()).is_err(),
+            "{field} must stay explicit even when disabled"
+        );
+    }
+    for (field, value) in [
+        ("focus_window", 0),
+        ("focus_window", 9),
+        ("recent_window", 17),
+        ("episode_window", 1001),
+    ] {
+        let mut edited: toml::Value = toml::from_str(source).unwrap();
+        edited["repetition"][field] = value.into();
+        assert!(
+            ReviewConfigFile::parse(&toml::to_string(&edited).unwrap())
+                .unwrap()
+                .resolve(Path::new("."))
+                .is_err()
+        );
+    }
+    let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    runtime.as_table_mut().unwrap().remove("repetition");
+    assert!(RuntimeConfigFile::parse(&toml::to_string(&runtime).unwrap()).is_err());
+    let mut startup = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    *startup.repetition.model_mut() = "independent-repetition-model".into();
+    let checked = startup.into_unchecked().unwrap().check().unwrap();
+    assert_eq!(checked.repetition().model(), "independent-repetition-model");
+    assert_ne!(checked.repetition().model(), checked.verification().model());
+    assert_ne!(
+        checked.repetition().model(),
+        checked.expression_frequency().model()
+    );
+}
+
+#[test]
+fn disabled_repetition_still_validates_policy_but_does_not_validate_its_client() {
+    let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    config.review.repetition.enabled = false;
+    config.repetition.model_mut().clear();
+    let checked = config.clone().into_unchecked().unwrap().check().unwrap();
+    assert!(
+        checked
+            .prepare_selected_client(nekos::config::StartupClient::Repetition)
+            .is_err()
+    );
+    config.review.repetition.focus_window = 0;
+    assert!(config.into_unchecked().is_err());
+}

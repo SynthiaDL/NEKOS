@@ -8,7 +8,6 @@ use crate::components::planning::proposals::HookView;
 use crate::components::planning::proposals::feedback_input;
 use crate::components::planning::proposals::hook_projection;
 use serde::Serialize;
-use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CreativeView<'a> {
@@ -67,7 +66,6 @@ pub struct StateView<'a> {
     ended: &'a Vec<RetiredDirection>,
     window_turns: &'a Vec<usize>,
     metrics: &'a Option<Metrics>,
-    protected_actors: &'a BTreeSet<String>,
 }
 impl DramaState {
     pub fn model_view(&self) -> StateView<'_> {
@@ -86,7 +84,6 @@ impl DramaState {
             ended: &self.ended,
             window_turns: &self.window_turns,
             metrics: &self.metrics,
-            protected_actors: &self.protected_actors,
         }
     }
 }

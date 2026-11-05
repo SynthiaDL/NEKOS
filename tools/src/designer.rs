@@ -68,8 +68,11 @@ pub fn designer_request(
             candidate_count: config.candidate_count,
         })?
         .into(),
-        schema: match phase {
-            DesignerPhase::Setups => serde_json::to_value(schemars::schema_for!(HookProposals))?,
+        schema: match &payload.state {
+            PhaseChecked::Setups { events } => HookProposals::schema(
+                &events.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+                config.candidate_count,
+            )?,
             _ => serde_json::to_value(schemars::schema_for!(Openings))?,
         },
         options: CallOptions::default(),
@@ -360,6 +363,35 @@ pub fn validate_designer_output(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn setup_request_schema_uses_task_ids_not_recent_reference_events() {
+        let input: DesignerInput = serde_json::from_value(json!({
+            "player_character":"嘉祥", "committed_turns":[],
+            "recent_events":[{"id":"active-snack-invitation"}],
+            "task":[{
+                "id":"old-outing", "source_direction":null, "actors":["椰子"],
+                "cause":"outing", "matter":"ended", "changes":[], "unresolved":[],
+                "player_dependency":null, "status":"completed", "evidence":[]
+            }]
+        }))
+        .unwrap();
+        let checked = input.check(DesignerPhase::Setups).unwrap();
+        let request = designer_request(&CreativePlanningConfig::default(), &checked).unwrap();
+        assert!(
+            request
+                .check_output(json!({"events":[{"event_id":"old-outing","candidates":[]}]}))
+                .is_ok()
+        );
+        assert!(
+            request
+                .check_output(
+                    json!({"events":[{"event_id":"active-snack-invitation","candidates":[]}]})
+                )
+                .is_err()
+        );
+        assert!(request.check_output(json!({"events":[]})).is_err());
+    }
 
     #[test]
     fn checked_input_preserves_reference_fields_and_removes_envelope_metadata() {

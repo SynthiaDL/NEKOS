@@ -26,8 +26,7 @@ pub struct DramaAdvanceContext<'a> {
 impl crate::components::planning::planner::PreparedAdvance<'_> {
     /// Consume the checked snapshot; no caller can substitute a different state or context.
     pub(in crate::components::planning) fn advance(self) -> Result<(DramaState, RoundDecision)> {
-        let (assessment, foreground, ctx, mut snapshot, protected_actors, reviews) =
-            self.into_advance_parts();
+        let (assessment, foreground, ctx, mut snapshot, reviews) = self.into_advance_parts();
         crate::components::turns::time::timestamp(ctx.at)?;
         if ctx.turn == 0 {
             return Err(invalid("turn numbers start at one"));
@@ -38,8 +37,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             .iter()
             .map(|e| super::Candidate::at_boundary(e, foreground.contains(&e.actor)))
             .collect();
-        let decision =
-            snapshot.advance_inner(&ctx, assessment, &candidates, protected_actors, reviews)?;
+        let decision = snapshot.advance_inner(&ctx, assessment, &candidates, reviews)?;
         Ok((snapshot, decision))
     }
 }
@@ -73,7 +71,6 @@ impl DramaState {
         ctx: &DramaAdvanceContext<'_>,
         a: &super::InterventionAssessment,
         candidates: &[super::Candidate],
-        mut protected_actors: BTreeSet<String>,
         reviews: Vec<super::DirectionReview<super::ReviewChecked>>,
     ) -> Result<RoundDecision> {
         let DramaAdvanceContext {
@@ -94,22 +91,13 @@ impl DramaState {
             .filter(|m| m.repeating())
             .map(|m| m.actor.clone())
             .collect();
-        for s in self.directions().flat_map(|d| &d.core.selections) {
-            if !s.facet.planner_interruptible
-                && s.realization.scale
-                    == crate::components::planning::drama::realization::Scale::MultiBeat
-            {
-                protected_actors.insert(s.actor.clone());
-            }
-        }
-        self.protected_actors.clone_from(&protected_actors);
-        let mut trace = DramaTrace::new(ctx, a, self, repeating_actors, protected_actors.clone());
+        let mut trace = DramaTrace::new(ctx, a, self, repeating_actors);
         trace.assessment.eligibility = candidates
             .iter()
             .map(super::Candidate::projection)
             .collect();
         self.replaced.clear();
-        let leave = self.draw_departure_permissions(ctx, a, candidates, &protected_actors);
+        let leave = self.draw_departure_permissions(ctx, a, candidates);
         trace.draw_departure_permissions = leave.clone();
         let setups = !self.strongly_coupled();
         let payoff = (setups && a.block_new_reason.is_none())

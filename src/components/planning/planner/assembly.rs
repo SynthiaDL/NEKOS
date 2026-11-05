@@ -37,7 +37,6 @@ enum CheckedRecognition {
     Coupling(crate::components::planning::drama::ActivityCoupling),
     Persona {
         value: PersonaResult,
-        protected: std::collections::BTreeSet<String>,
         appearances: Vec<crate::components::planning::drama::AppearanceBatch>,
         through: usize,
     },
@@ -293,7 +292,7 @@ impl WorldPlanningSession<'_> {
             }
             RecognitionResult::Persona(value) => {
                 let state = state.ok_or_else(|| invalid("missing drama state"))?;
-                let protected = crate::components::planning::drama::validate::validate_persona(
+                crate::components::planning::drama::validate::validate_persona(
                     self.drama_config()?,
                     &value.eligibility,
                     player,
@@ -317,14 +316,26 @@ impl WorldPlanningSession<'_> {
                 )?;
                 CheckedRecognition::Persona {
                     value,
-                    protected,
                     appearances,
                     through,
                 }
             }
             RecognitionResult::Interaction(value) => {
                 let state = state.ok_or_else(|| invalid("missing drama state"))?;
-                let activities = state.activities.clone();
+                let activities = match (&value.activity_recheck, state.activities.recheck_required)
+                {
+                    (Some(recheck), true) => {
+                        let mut characters = self.characters.clone();
+                        characters.push(player.clone());
+                        state.activities.clone().rechecked(recheck, &characters)?
+                    }
+                    (None, false) => state.activities.clone(),
+                    _ => {
+                        return Err(invalid(
+                            "activity recheck must match the migration requirement",
+                        ));
+                    }
+                };
                 let mut characters = self.characters.clone();
                 characters.push(player.clone());
                 let activities =
@@ -563,15 +574,6 @@ impl WorldPlanningSession<'_> {
             }) {
                 return Err(invalid("drama evidence outside committed branch"));
             }
-            let related = creative
-                .events
-                .iter()
-                .filter(|e| e.source_direction.as_deref() == Some(review.episode_id.as_str()))
-                .collect::<Vec<_>>();
-            crate::components::planning::drama::events::validate_direction_events(
-                &review.status,
-                &related,
-            )?;
         }
         let mut reviews = Vec::new();
         for direction in state.directions() {
@@ -607,7 +609,6 @@ impl WorldPlanningSession<'_> {
         }
         let mut batch = Recognitions::default();
         let mut next = self.state.clone();
-        let mut protected = std::collections::BTreeSet::new();
         let mut reviews = Vec::new();
         for result in values {
             let prepared = self.take_checked_recognition(result, background.state.identity)?;
@@ -625,7 +626,6 @@ impl WorldPlanningSession<'_> {
                 CheckedRecognition::Coupling(value) => batch.coupling.replace(value).is_some(),
                 CheckedRecognition::Persona {
                     value,
-                    protected: actors,
                     appearances,
                     through,
                 } => {
@@ -633,7 +633,6 @@ impl WorldPlanningSession<'_> {
                         .drama
                         .as_mut()
                         .ok_or_else(|| invalid("missing drama state"))?;
-                    protected = actors;
                     drama.appearances = appearances;
                     drama.appearances_through_turn = through;
                     batch.persona.replace(value).is_some()
@@ -679,10 +678,7 @@ impl WorldPlanningSession<'_> {
             &mut next,
             &mut output,
             background.state.next,
-            AdvanceChecks {
-                protected_actors: protected,
-                reviews,
-            },
+            AdvanceChecks { reviews },
         )?;
         Ok(WorldUpdate {
             state: UpdateReady {
@@ -717,6 +713,7 @@ impl WorldPlanningSession<'_> {
                 appearances: value.appearances,
             }));
             values.push(RecognitionResult::Interaction(InteractionResult {
+                activity_recheck: None,
                 activity_turns: a.activity_turns,
                 required_actors: a.required_actors,
                 pending_requests: a.pending_requests,
@@ -873,6 +870,13 @@ impl PlanReview {
             .as_ref()
             .map(|p| p.inputs.writing_view(Some(&p.snapshot), self.turn))
     }
+    pub fn repetition_view(&self) -> Option<crate::components::planning::RepetitionView<'_>> {
+        self.writing_view()
+            .map(|writing| crate::components::planning::RepetitionView {
+                writing,
+                proposals: &self.proposals,
+            })
+    }
     pub fn review_view(&self) -> Option<ReviewView<'_>> {
         self.plan
             .as_ref()
@@ -910,7 +914,6 @@ pub(in crate::components::planning) struct PreparedAdvance<'a> {
     checks: AdvanceChecks,
 }
 struct AdvanceChecks {
-    protected_actors: BTreeSet<String>,
     reviews: Vec<
         crate::components::planning::drama::DirectionReview<
             crate::components::planning::drama::ReviewChecked,
@@ -922,7 +925,6 @@ type AdvanceParts<'a> = (
     &'a [String],
     DramaAdvanceContext<'a>,
     DramaState,
-    BTreeSet<String>,
     Vec<
         crate::components::planning::drama::DirectionReview<
             crate::components::planning::drama::ReviewChecked,
@@ -939,14 +941,7 @@ impl<'a> PreparedAdvance<'a> {
             snapshot,
             checks,
         } = self;
-        (
-            assessment,
-            foreground,
-            context,
-            snapshot,
-            checks.protected_actors,
-            checks.reviews,
-        )
+        (assessment, foreground, context, snapshot, checks.reviews)
     }
 }
 
@@ -991,12 +986,20 @@ impl WorldPlanningSession<'_> {
                 .ok_or_else(|| invalid("missing drama state; use :new"))?;
             // A turn begins when the previous one ended; the first turn's start is unknown.
             let transcript = &self.context.transcript;
-            state.activities.stamp(&|turn| {
-                transcript
-                    .iter()
-                    .find(|t| t.turn.turn_sequence.checked_add(1) == u64::try_from(turn).ok())
-                    .map(|t| t.turn.end_time.clone())
-            });
+            state.activities.stamp(
+                &|turn| {
+                    transcript
+                        .iter()
+                        .find(|t| t.turn.turn_sequence.checked_add(1) == u64::try_from(turn).ok())
+                        .map(|t| t.turn.end_time.clone())
+                },
+                &|turn| {
+                    transcript
+                        .iter()
+                        .find(|t| u64::try_from(turn).ok() == Some(t.turn.turn_sequence))
+                        .map(|t| t.turn.end_time.clone())
+                },
+            );
             let minutes = (timestamp(&value.background.target_time)?
                 - timestamp(&self.drama_start_time)?)
             .as_seconds_f64()
@@ -1169,7 +1172,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     ) -> Result<Self> {
         let planning = settings.planner();
         let config = settings.drama();
-        if state.version != 18
+        if state.version != 19
             || state
                 .through_time
                 .as_ref()
@@ -1531,7 +1534,7 @@ mod tests {
         let (reviewed, records) = review.into_parts();
         assert_eq!(records.len(), 1);
         let document = reviewed.unwrap().into_commit().into_document().unwrap();
-        let committed: PlanningState = document.decode(18).unwrap();
+        let committed: PlanningState = document.decode(19).unwrap();
         let creative = &committed.drama.unwrap().creative;
         let before = &original.drama.unwrap().creative;
         assert_eq!(creative.events, before.events);
@@ -1577,7 +1580,7 @@ mod tests {
             let decoded = world.map(|p| {
                 p.into_document()
                     .unwrap()
-                    .decode::<PlanningState>(18)
+                    .decode::<PlanningState>(19)
                     .unwrap()
             });
             assert_eq!(decoded, original);

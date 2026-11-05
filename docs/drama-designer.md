@@ -14,17 +14,19 @@ Persona、Metrics、Characterizations 的输入只包含已提交回合；首轮
 
 任务由 `PlanningTask` 直接选择其独立配置的客户端。Background、Persona、Interaction、Events、Metrics、Characterizations、Coupling 及各项 creative 分别绑定，不存在 Persona→Assessment→Planner 回退。
 
-`DramaConfig<ConfigChecked>` 固定已校验配置与人物名册；单项识别接受后，聚合在私有 `PreparedAdvance` 中固定世界快照和 `DramaAdvanceContext`，消费式推进保留已算出的保护角色、必需角色及方向 review。生产和算法测试复用同一接受入口。状态转换规则见 [运行时架构](runtime-architecture.md#已验证状态的传递)。校验、选角、生命周期、调度、brief 和 trace 分开实现；trace 和 brief 有类型。不能从 trace JSON 反推运行时决策。
+`DramaConfig<ConfigChecked>` 固定已校验配置与人物名册；单项识别接受后，聚合在私有 `PreparedAdvance` 中固定世界快照和 `DramaAdvanceContext`，消费式推进保留已校验的必需角色及方向提案 review。生产和算法测试复用同一接受入口。状态转换规则见 [运行时架构](runtime-architecture.md#已验证状态的传递)。校验、选角、生命周期、调度、brief 和 trace 分开实现；trace 和 brief 有类型。不能从 trace JSON 反推运行时决策。
 
 ## 方向与事实
 
-方向是供 Writer 表现的约束与机会，不是已发生事实。实际事件依据已提交终稿识别；方向没有实现不能直接记为人物已经做过。一个 NPC 至多属于一个 live direction，包括作为必要 counterpart 的占位；方向人数受配置上限约束。
+方向是尚待 Writer 演出的创作提案，不是已发生事实。实际事件依据已提交终稿识别；方向没有演出不能直接记为人物已经做过。方向实际演出后转入历史记账，不再作为持续强调，不等待目标满足或全部对象参与。逐项 realized 仍按实际参与核对，不把请求当作对象已配合；未落实项与来源证据保留。single_beat 沿用一次性强调到期规则，退出标为 superseded，不冒充实际落实；multi_beat 未演出提案继续待处理或按真实原因中止。一个 NPC 至多属于一个尚待处理的 live direction，包括作为必要 counterpart 的占位；方向人数受配置上限约束。
 
-保护、在场、是否可离场、具体玩家互动和现有义务共同决定合法选角。不可中断的有效方向或活跃 facet 可保护整个 actor。省略人物只限制本轮 Writer 表现，不删除其意图、承诺或真实事件。方向占用的释放在临时推进中准备，只有终稿提交才生效。
+当前方向反馈仅接受 pending、completed、interrupted；actual event 仍使用自身的 active/waiting/paused 等状态。方向 evidence 的 turn 表示实际已演出的侧面依据，realized 独立说明指定对象及 required 条件是否满足。已演出但对象未参与可记录 realized=false 并交接归档，不以完成提案伪造对象配合；无实际表现依据的 completed 拒绝。历史方向状态仅在存档中保留，模型输出不走历史兼容映射。
+
+在场、是否可转换活动或离场、具体玩家互动和现有义务共同决定合法选角。方向和活跃 facet 不再产生整个人物硬保护；目录不含 planner_interruptible，运行态不维护 protected_actors。Persona 的 active_facets 仅保留当前驱动侧面的事实诊断，不参与选角保护或表现计数；实际表现计数仍消费 appearances。事实连续性及本轮 required_actors 仍由当前互动契约保障。方向占用的释放在临时推进中准备，只有终稿提交才生效。
 
 `max_direction_actors` 是 live directions 中作为 selection actor 的不同 NPC 的容量。普通选角按已有占用计算剩余名额并限制本次人数。已有占用达到或超过配置容量时停止新增，不追溯删除已提交方向。必要 counterpart 仍按独占成员规则处理，不单独消耗 selection actor 名额。
 
-识别接受后的 `Eligibility` 保持原始事实；内部 `Candidate` 将“能够主动行动”、最终现场成员事实与“允许发起”“允许被接近”分开。保护、离场许可和场景限制仅收窄候选视图，不修改识别结果。普通选角通过基础视图和过滤操作保持活动与场景约束；不可主动行动但在场的人物仍可被接近。历史统计、权重与 realization 消费候选视图。临时视图不存档，trace 和 pending allocation 在边界显式投影为既有 `Eligibility` 格式。
+识别接受后的 `Eligibility` 保持原始事实；内部 `Candidate` 将“能够主动行动”、最终现场成员事实与“允许发起”“允许被接近”分开。活动许可和场景限制仅收窄候选视图，不修改识别结果。普通选角通过基础视图和过滤操作保持活动与场景约束；不可主动行动但在场的人物仍可被接近。历史统计、权重与 realization 消费候选视图。临时视图不存档，trace 和 pending allocation 在边界显式投影为既有 `Eligibility` 格式。
 
 生命周期模块统一提供容量预算和分配准备。普通选角按预算限制人数；成员安装统一释放旧占用并记录替换与来源。准备结果私有并绑定所属状态，安装只消费准备结果。替换不预先回收名额。Opening 成功或失败必须携带对应的 pending direction ID，身份不匹配时不得取走待分配状态；失败不安装该待分配方向，不增加省略或改组要求。
 
@@ -42,6 +44,8 @@ Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可
 
 重复识别比较人物实际采用的侧面、目标与作用；正常任务推进、新选择或实际作用改变不因同一性格持续出现而判重复。当前没有引入玩家意图或审美分类。模型判断仍可能误判，消费水位只防止同一批证据连续收费。 诊断中的 `repetition_pressure_increment` 单独记录本轮实际增加的重复压力；即使 `repeating_actors` 仍非空，该值也可以为零，便于核对旧证据是否被再次消费。
 
+初稿后的 [正文重复修正](repetition.md) 与此处的 Metrics 识别及压力消费独立，不重抽或改写规划计数。它消费 Planning 明确提供的当前方向、角色化、独立关系取向、未发生 opening 和已提交事实投影；保护有效选中方向，允许调整重复的具体演法及未提交 opening 细节，不能撤销已提交事件或通过去重取消方向。保护边界及 SOFT 返修规则由该文档统一维护。
+
 人物抽签使用等权，不再使用被选择次数或重复人物加倍。侧面权重仅保留正文实际出现次数反馈：`max(1, 1000 / (1 + 出现次数 × appearance_penalty))`，窗口由 `appearance_window` 独立配置；同轮同人物同侧面最多计一次。选中但未写出的侧面不计，不保留内部选择历史惩罚或未选中补偿。对象关系、忙碌程度、合法性及目录中的非降重权重仍由各自规则负责。
 
 ## 活动事实与普通选角
@@ -50,9 +54,13 @@ Interaction 只识别实际进行中的具体直接互动、场合、合理持�
 
 `activities` 保留旧直接互动的占用范围，至少两名人物实际相互参与；共同用餐、共同参观或各自喝茶等一般处境只记录为 `scenes`，不把场合参与者复制成共同互动。只有具体互动包含玩家时，才适用原有的玩家活动保护；场合包含玩家本身不阻止普通选角发起新表现。直接喂食、依偎或共同协作仍按原有活动规则处理。此语义由互动识别指令明确要求，接受操作验证至少两名不同参与者；不扫描事项文字猜测是否为早餐，也不新增审美或玩家意图分类。早期 v17 存档中的单人活动不再进入直接互动占用计算。
 
+请求与受邀活动分开：仅提出牵手、拥抱等邀请不建立该项双方活动，不启动其时间保护；实际开始后才记录。请求时已发生的其他持续互动可单独记录，普通短暂动作不自动建立跨轮活动。真实意愿与请求依附实际事件保存，不从 opening 或性格推导隐藏目标；未表达意愿不产生对象回应义务。实际活动已开始但有附加请求尚未回应时，不把整项活动写成尚未开始，也不将后来的不同请求无限追加进同一旧事件。
+
+具体活动转换使用对数均匀基准曲线 F(t)，按独立速度 r 得到 G(t)=1-(1-F(t))^r，再按两次推进时间计算条件释放概率。普通活动与包含玩家的活动分别显式配置 ordinary_activity_release_rate、player_activity_release_rate；玩家活动不再保护到最长时长。最小时间前不释放，区间内按概率释放，到最大时间完全释放；速度不改变原时间区间。被接近权重也使用对应 G(t)，保留 approach_floor_permille 下限。场合计时和离场抽签使用原基准曲线，不继承具体活动速度。多个活动仍取最约束值；许可只表示可以调度，不宣告实际活动结束，不新增冲突预测。
+
 活动和场合分别通过上一提交边界的 `continues` index 延续。参与者相同但事情变化会建立新计时；明确延续必须至少保留一名参与者，引用不能跨过缺失轮次，也不能一项旧活动重复分裂成多个延续。接受操作原子校验引用、参与者和有序时长；活动起点仅由程序携带。首次估计沿用，之后正文明说的整个活动时长才更新估计。起点时间仍沿用已提交回合的开始边界；不重建同轮内部旅行、到达与活动开始的精确时刻，因此时间粒度仍有限制。
 
-普通选角保留原有活动转移、离场概率、忙碌对象权重、强耦合限制及保护。`required_actors` 是本轮必须回应的事实；原先只用于拓扑的排除策略已删除，不新增普通选角过滤策略。未回应 NPC 请求仍按当前活动伙伴关系限制自主转向。旧存档的 live 方向保留人物、opening 和来源，移除其拓扑特权；迁移见 [持久化](persistence.md)。
+普通选角保留原有活动转移、离场概率、忙碌对象权重和强耦合限制。`required_actors` 是本轮必须回应的事实；原先只用于拓扑的排除策略已删除，不新增普通选角过滤策略。未回应 NPC 请求仍按当前活动伙伴关系限制自主转向。旧存档的已展开方向转为历史来源记账；未展开提案保留人物、opening 和来源。活动重核及迁移见 [持久化](persistence.md)。
 
 ## 抽签身份
 
@@ -88,7 +96,9 @@ Interaction 只识别实际进行中的具体直接互动、场合、合理持�
 
 Creative 包含 opening、为新关闭实际事件生成的 setups、已有 hook 的 payoff。Setup 和 opening/payoff 可基于同一设计前状态并发，但新 hooks 不能在同批立即被选择 payoff。强活动耦合可限制本轮 facet 池并推迟 creative，已有事实仍保留。
 
-推进操作一次产出 `RoundDecision`。先应用方向 review，再更新保护和活动许可；优先选择非强耦合且未禁止的 ready payoff，然后处理冷却递减、禁止、容量和普通抽签。只有实际进入普通抽签才增加压力；普通方向安装后重置压力与冷却。决定携带 setups 是否允许以及 opening、payoff 或无创作的目标身份；创作模块不重算优先级。强耦合关闭 setups 和 opening/payoff，角色化仍在选角后进行。Setups 与 opening/payoff 基于同一批次准备，已有 hook 的选择在接受新 setups 前完成。
+Setups 的 `task` 是已结束且尚未尝试生成伏笔的完整事件清单，与用于创作参考的 `recent_events` 窗口无关。每个 task 事件必须恰好返回一项，无适合伏笔时显式给空 candidates；不允许遗漏旧的长期事件，也不为活跃事件临时新增条目。请求 schema 按该批次约束事件 ID 枚举、条目数量和每项候选上限；语义校验仍检查事件 ID 唯一且完整。覆盖错误分别列出 expected、missing、unexpected、duplicates；候选超限单独报告事件与数量，供既有协议纠错预算使用。该校验在任何伏笔或尝试标记写入前完成，不自动补齐漏项或吞掉多余条目，不增加模型调用预算。生产请求和独立 designer 工具共用 Planning 拥有的 schema 生成函数。
+
+推进操作一次产出 `RoundDecision`。先应用方向提案 review，再更新活动许可；优先选择非强耦合且未禁止的 ready payoff，然后处理冷却递减、禁止、容量和普通抽签。只有实际进入普通抽签才增加压力；普通方向安装后重置压力与冷却。决定携带 setups 是否允许以及 opening、payoff 或无创作的目标身份；创作模块不重算优先级。强耦合关闭 setups 和 opening/payoff，角色化仍在选角后进行。Setups 与 opening/payoff 基于同一批次准备，已有 hook 的选择在接受新 setups 前完成。
 
 创作准备从 session 读取已检查配置、上下文、输入和角色化后的方向。Setup 准备、候选选择和 opening 修订各绑定所属准备身份；修订接受后旧修订结果失效。完整 `CreativeUpdate` 绑定来源边界，应用返回 `Result`，先核对身份再安装快照；跨计划、过期和重复应用均拒绝。Workflow 仍负责调用并发、超时及返修预算，不由创作组件自行调度。
 
@@ -105,3 +115,5 @@ Creative 包含 opening、为新关闭实际事件生成的 setups、已有 hook
 拒绝记录及临时计划变更随可接受终稿原子提交。失败与冲突不留下 gameplay 改动，fork 按原有提交边界继承。
 
 验证入口：[drama](../tests/drama.rs)、[activity availability](../tests/activity_availability.rs)、[characterization](../tests/characterization.rs)、[proposal_feedback](../tests/proposal_feedback.rs)、[runtime planning](../tests/runtime/planning.rs)。真实表现质量通过 [评估方法](authoring/evaluation.md) 单独判断。
+
+`stays_in` 是新创作强调的场合范围约束，由现有场合及离场许可生成，不是固定座位或姿势的要求；场合内的转身、靠近、起身和换位仍按实际空间、行动条件与玩家权限判断。Writer 与 Revision Writer 以及规划 brief 的契约保持这一语义。内部规划字段、侧面标签、抽签结果与约束理由只指导创作，不作为正文、台词或选项中的内容或行动原因；来源／权限审校负责判定这类信息边界泄露，终验检查原修复残留及返修新引入的泄露。修复仅移除元说明、保留相容动作，不靠字段词语黑名单误伤剧情内正常用语，不改变响应结构或调度算法。离线验证覆盖配置加载及场合规划回归；生成效果待重放验证。

@@ -4,10 +4,10 @@
 恰好核对 state.directions 中每个 episode，输出 episode_id/status/evidence。每名 NPC 至多属于一条方向；人物被新方向取代时，程序已把她从旧方向移出。单 beat 方向已经由程序到期移出，不必复核；混合方向中旧 single_beat 项不需继续强调。
 
 - evidence 只输出新增的 actor/facet_id/realized/turn；本轮同一人物/侧面最多一项，没有新增依据时 evidence=[]。程序保留并合并已有证据，不重抄历史，也不为没有新表现逐人输出 realized=false。realized=true 必须依据创建后已提交轮次的实际表现，不能擦掉已成立的表现。按指定 counterpart 和 required 核对实际参与，不把邀请误记为对方已配合。
-- pending 尚未展开；active 有具体往返或事项在推进；paused 对应活动已实际暂时停下，本方向停止创作强调；waiting 有真实未决玩家选择；completed 具体事项已收束；interrupted 原事项因真实事实变化而终止。暂停不等于结束，也不预定必须恢复。尚可落实的 pending 不因漏写完成，不用机械轮数决定结束。
-- active/waiting/paused 方向须在事件账本中有 source_direction 对应本方向且状态相符的事件；paused 时相关事件不得仍有 active/waiting 项。waiting 还须有具体未决玩家选择与 player_dependency。持续活动本身可以 active 且 unresolved=[]，不能为维持方向编造待办。paused 反馈会结束该方向的创作强调，事件和真实请求仍保留；之后恢复事件不要求重新抽中侧面，也不恢复旧 opening 或旧创作任务。已提交表现已收束、没有留下跨轮事项时，可以直接 completed，不为补事件记录把它退回 pending；方向结束不要求关联事件也同时结束。人物暂离后回到原来的活动，视为她暂离期间那条方向自然收束。
-- multi_beat 必须实际建立有具体后续事项的事件，并在 facts.events 登记；一句侧面表现或意愿不足以证明事件已启动。具体尚未回应的请求、明确意愿或承诺写入实际事件的 unresolved/player_dependency，不能用“游戏尚未收束”等活动标签充当待办；方向反馈不重复描述，不以整场生活尚未结束维持方向。
-- 组合不要求每项兑现才结束，未用项如实保留。创作强调结束不撤销事实、愿望或承诺；方向被程序取代不等于实际事件完成。
+- pending 仅表示提案尚未在已提交正文中演出；completed 表示创作提案已经演出并交接给事实账本，不代表请求已得到回应、对象已参与或实际事件已完成。提出真实请求或已表现侧面，即使 required 对象尚未参与，也应结束该创作提案的持续强调。真实拒绝、失去适用前提等使未演出提案无法继续时 interrupted；不按经过轮数伪造落实。
+- evidence.turn 仅指创建后正文中实际演出的侧面表现。若人物已提出具体请求、对象未参与，可提供 turn 且 realized=false，精确保留未落实项；没有实际演出时 turn=null。completed 须有至少一条实际演出依据，不要求每项 realized=true。不要把当前未提交输入或纯后台提案作为表现证据。
+- active/waiting/paused 是历史方向状态；新反馈用 pending/completed/interrupted。方向状态与实际事件状态分别判断，结束创作提案不结束实际活动、请求、明确意愿或承诺。方向归档后不恢复旧 opening 或持续任务；后续事实仍由事件账本承接。
+- multi_beat 的具体实际活动、请求、明确意愿或承诺按事实登记，不为侧面已经表现而编造跨轮活动；一句意愿本身不证明受邀活动已启动。组合不要求每项兑现才结束，未用项如实保留。
 - block_new_reason 仅用于玩家明确拒绝新介入或真实禁令。普通指定互动、已有 pending/waiting 不自动阻止新抽签。
 
 ## 实际事件与伏笔 facts
@@ -16,8 +16,9 @@
 
 facts={events,event_updates,hooks}，三个数组只包含新增或变化的事项，没有新增或变化时为空。省略表示保留，不表示结束或删除。实际事件、伏笔与创作方向相互独立。
 
-- events 只创建此前不存在的实际跨 beat 事件，包括 Writer 自发建立的事件。按 schema 写稳定 id、source_direction、actors、cause、matter、changes、unresolved、player_dependency、status、evidence。source_direction 仅在确实由已知方向引入时填写，否则 null。只登记正文已经开始的跨 beat 活动或具有具体后续事项的事件，不将感想或意向自动登记为事件。已有事件不要重新创建；稳定来源、人物、起因和事项由程序保留，已归档事件不重新开启。
+- events 只创建此前不存在的实际跨 beat 事件，包括 Writer 自发建立的事件。按 schema 写稳定 id、source_direction、actors、cause、matter、changes、unresolved、player_dependency、status、evidence。source_direction 仅在确实由已知方向引入时填写，否则 null。只登记正文已经开始的跨 beat 活动或具有具体后续事项的事件，不将感想或抽象长期愿望自动登记为事件。只登记已提交正文明确体现、依附具体事件的意愿；未向对象表达的意愿须在事实中注明尚未表达，不构成对象回应义务，也不产生 player_dependency。已有事件不要重新创建；稳定来源、人物、起因和事项由程序保留，已归档事件不重新开启。
 - event_updates 只更新已有事件，每项 id/status/changes/unresolved/player_dependency/evidence。changes 和 evidence 只给新增内容，程序追加去重；status/unresolved/player_dependency 给当前值，unresolved 仅保存具体未回应请求、已明确表达而未落实的意愿/承诺；不把邀请记成对方已答应，不把仍可继续的活动记成必须回来。unresolved=[] 表示没有具体待办，不表示活动已经结束；player_dependency=null 表示不再依赖玩家。无变化不输出，不重抄来源、人物、起因或事项。事实变化须有终稿证据。
+- 实际发生的亲近活动、尚未回应的具体邀请和后来新增的独立要求分别准确登记；独立请求建立各自事件，不用一个笼统亲近事项把它们永久捆成 waiting。实际活动可以 active 且有 unresolved；它结束时按实际情况结束，另一个尚未回应的请求仍独立保留。邀请本身不是受邀活动，牵手请求未得到实际参与时不能登记成双方牵手。
 - 不同的未回应请求与返回意愿分别保留，不用新意愿覆盖原请求。暂停、换话题、拿到食物或笼统说以后继续，不代表某个具体角色分工请求已回应或兑现；只有正文实际回应、落实、修改或撤回该请求时才更新或移出。不要为保留旧请求额外创造人物回应。
 - 事件 status=active/paused/waiting/completed/interrupted。active 表示实际正在推进；paused 表示正文已有松手、交回物件、暂离或转做其他事情等停下活动的过程，双方当前没有继续该活动。只因本轮没写到它不算暂停。active/paused 均可 unresolved=[]；waiting 必须有具体 unresolved 且实际依赖玩家选择。暂停保留真实请求及已经说出的返回意愿，不需要新增口头返回保证，也不默认必须恢复。实际重新参与后才恢复 active；不因时间经过、方向变化或仍有邀请而自动恢复。双方收束/明确不再继续时 completed；事实变化终止原事项时 interrupted，不把暂离直接当永久终止。具体事项收束就结束，不等整个场景结束，也不将后来的同类谈话不断追加进旧事件。不按经过轮数完成，不因无台词认定消失。
 - hooks 只输出状态、条件判断或证据发生变化的未回收/失效伏笔：id/status/evidence/reason。proposed 尚未建立；established 已由终稿建立；ready 已满足 earliest_time 与实际条件，且当前玩家输入未明确拒绝；recovered 新终稿实际展开回收；invalidated 已提交变化已经消解、替代其前提或使原来的展开机会过去。提案不是事实，future_direction 不是保证发生的结果。

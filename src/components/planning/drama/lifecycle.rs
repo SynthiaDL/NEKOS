@@ -1,6 +1,7 @@
 use super::{
     BTreeMap, BTreeSet, ConfigChecked, Direction, DirectionCore, DramaConfig, DramaState,
-    Eligibility, ExitKind, Replacement, Result, RetiredDirection, Review, Status, invalid,
+    Eligibility, ExitKind, Replacement, Result, RetiredDirection, Review, ReviewStatus, Status,
+    invalid,
 };
 
 impl DramaState {
@@ -226,14 +227,13 @@ impl DirectionCore {
                 "each realized review evidence item needs a valid committed turn",
             ));
         }
-        if e.status != Status::Pending && r.status == Status::Pending {
+        if e.status != Status::Pending && r.status == ReviewStatus::Pending {
             return Err(invalid("cannot reset a started episode to pending"));
         }
-        if r.status == Status::Completed
-            && e.status == Status::Pending
-            && !evidence.iter().any(|x| x.realized)
-        {
-            return Err(invalid("unperformed pending episode cannot be completed"));
+        if r.status == ReviewStatus::Completed && !evidence.iter().any(|x| x.turn.is_some()) {
+            return Err(invalid(
+                "unperformed proposal cannot be handed off as completed",
+            ));
         }
         Ok(evidence)
     }
@@ -260,7 +260,15 @@ impl DirectionReview {
         Ok(DirectionReview {
             state: ReviewChecked {
                 id: core.id.clone(),
-                status: review.status,
+                status: if evidence.iter().any(|e| e.turn.is_some()) {
+                    Status::Completed
+                } else {
+                    match review.status {
+                        ReviewStatus::Pending => Status::Pending,
+                        ReviewStatus::Completed => Status::Completed,
+                        ReviewStatus::Interrupted => Status::Interrupted,
+                    }
+                },
                 evidence,
             },
         })
@@ -305,7 +313,12 @@ impl DramaState {
                     Status::Paused => ExitKind::Paused,
                     _ => ExitKind::Interrupted,
                 };
-                self.retire(d, exit, turn, "direction lifecycle review");
+                self.retire(
+                    d,
+                    exit,
+                    turn,
+                    "proposal handed off or ended; event facts and unfulfilled selections remain",
+                );
             } else {
                 self.directions.push(d);
             }

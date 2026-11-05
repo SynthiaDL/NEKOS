@@ -68,6 +68,7 @@ pub(super) struct TurnNarrativePipeline<'a, W, C> {
     pub(super) revision_continuity_client: &'a C,
     pub(super) expression_frequency_client: Option<&'a dyn StructuredClient>,
     pub(super) expression_style_client: Option<&'a dyn StructuredClient>,
+    pub(super) repetition_client: Option<&'a dyn StructuredClient>,
     pub(super) workflow: &'a super::config::CheckedWorkflowConfig,
     pub(super) writer: &'a CheckedWritingConfig,
     pub(super) revision_writer: &'a CheckedWritingConfig,

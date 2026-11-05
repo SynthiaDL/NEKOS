@@ -248,6 +248,15 @@ pub(crate) fn prompts() -> StartupFixture {
             turn_reminder: None,
         },
         review: ReviewConfig {
+            repetition: nekos::components::review::repetition::RepetitionConfig {
+                enabled: false,
+                actors: vec!["巧克力".into(), "香草".into()],
+                instructions: "repetition instructions".into(),
+                question: "review repetition".into(),
+                recent_window: 8,
+                focus_window: 4,
+                episode_window: 16,
+            },
             expression_style: nekos::components::expression_style::config::ExpressionStyleConfig {
                 writer_model: "fake-writer".into(),
                 recognition:

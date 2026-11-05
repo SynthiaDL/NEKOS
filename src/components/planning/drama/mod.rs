@@ -268,7 +268,6 @@ pub struct DramaState {
     pub ended: Vec<RetiredDirection>,
     pub window_turns: Vec<usize>,
     pub metrics: Option<Metrics>,
-    pub protected_actors: BTreeSet<String>,
     pub last_trace: Option<serde_json::Value>,
 }
 
@@ -294,7 +293,6 @@ pub struct Facet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
     pub impact: Impact,
-    pub planner_interruptible: bool,
     pub profiles: Vec<crate::components::planning::drama::realization::Profile>,
 }
 
@@ -318,15 +316,25 @@ pub struct Evidence {
     pub actor: String,
     pub facet_id: String,
     pub realized: bool,
-    /// Committed turn number, or null when reporting only the current explicit input.
+    /// Committed facet performance, even if the required counterpart did not participate.
+    /// Null means no committed performance; it cannot establish proposal handoff.
     pub turn: Option<usize>,
+}
+
+/// Current recognition verdict; historical direction states remain in `Status`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    Pending,
+    Completed,
+    Interrupted,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Review {
     pub episode_id: String,
-    pub status: Status,
+    pub status: ReviewStatus,
     /// New evidence only; omitted actor/facet pairs retain their stored evidence.
     pub evidence: Vec<Evidence>,
 }
@@ -619,7 +627,7 @@ mod tests {
             .directions()
             .map(|d| Review {
                 episode_id: d.core.id.clone(),
-                status: d.core.status.clone(),
+                status: ReviewStatus::Pending,
                 evidence: d
                     .core
                     .selections
@@ -701,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn paused_review_releases_emphasis_without_closing_its_event() {
+    fn interrupted_review_releases_emphasis_without_closing_its_event() {
         let (config, mut assessment, actors) = intervention_fixture();
         let mut direction = test_direction(&config, "a", "playing");
         direction.core.status = Status::Active;
@@ -725,11 +733,11 @@ mod tests {
                 evidence: vec![crate::components::planning::drama::events::Citation { turn: 1 }],
             });
         review_intervention(&state, &mut assessment);
-        assessment.reviews[0].status = Status::Paused;
+        assessment.reviews[0].status = ReviewStatus::Interrupted;
         assessment.block_new_reason = Some("test: no new allocation".into());
         advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();
         assert!(state.directions.is_empty());
-        assert_eq!(state.ended[0].exit, ExitKind::Paused);
+        assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
         let brief = serde_json::to_value(state.writer_projection(2)).unwrap();
         assert_eq!(brief["actual_events"], serde_json::json!([]));
         assert_eq!(
@@ -915,50 +923,30 @@ mod tests {
     }
 
     #[test]
-    fn organic_protected_facet_blocks_cast_and_counterpart_until_released() {
+    fn organic_active_facet_does_not_exclude_actor_or_block_departure() {
         let (mut c, mut a, actors) = intervention_fixture();
         *c.turn_pressure_mut() = 12.0;
-        c.facets_mut()[0].planner_interruptible = false;
         a.metrics = Some(all_repeating());
         a.eligibility[0].active_facets.push(ActiveFacet {
             facet_id: "f0".into(),
-            evidence: vec![crate::components::planning::drama::events::Citation { turn: 1 }],
+            evidence: vec![events::Citation { turn: 1 }],
         });
-        for seed in 0..100 {
-            let mut state = DramaState::default();
-            {
-                crate::planning_test_support::advance(
-                    &state,
-                    &a,
-                    crate::planning_test_support::Boundary {
-                        config: &(c).clone().check(&actors).unwrap(),
-                        player: "player",
-                        seed_material: &seed.to_string(),
-                        turn: 4,
-                        at: "2026-09-06T08:00:00+09:00",
-                        minutes: 0.0,
-                    },
-                )
-                .map(|next| state = next)
-            }
-            .unwrap();
-            for selected in &state.directions[0].core.selections {
-                assert_ne!(selected.actor, "a");
-                assert_ne!(
-                    selected.realization.counterpart().map(String::as_str),
-                    Some("a")
-                );
-            }
-        }
-        for e in &mut a.eligibility[1..] {
-            e.available = false;
+        for entry in &mut a.eligibility[1..] {
+            entry.available = false;
         }
         let mut state = DramaState::default();
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert!(state.directions.is_empty());
-        a.eligibility[0].active_facets.clear();
-        advance_intervention(&mut state, &c, &a, &actors, 5, 0.0).unwrap();
         assert_eq!(state.directions[0].core.selections[0].actor, "a");
+        assert_eq!(
+            state.last_trace.as_ref().unwrap()["self_leave"]["a"]["turn_away"],
+            true
+        );
+        assert!(
+            serde_json::to_value(state.writer_projection(4))
+                .unwrap()
+                .get("protected_actors")
+                .is_none()
+        );
     }
 
     #[test]
@@ -1068,12 +1056,10 @@ mod tests {
             state.last_trace.as_ref().unwrap()["skip"],
             "direction capacity full"
         );
-        // A local protected member in a mixed direction loses its emphasis next beat.
-        c.facets_mut()[0].planner_interruptible = false;
+        // A single-beat member in a mixed direction loses its emphasis next beat.
         let mut mixed = test_direction(&c, "a", "mixed");
         mixed.core.selections[0].realization.scale =
             crate::components::planning::drama::realization::Scale::SingleBeat;
-        c.facets_mut()[0].planner_interruptible = true;
         mixed
             .core
             .selections
@@ -1085,11 +1071,10 @@ mod tests {
         a.block_new_reason = Some("no new allocation".into());
         review_intervention(&state, &mut a);
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert!(!state.protected_actors.contains("a"));
     }
 
     #[test]
-    fn single_beat_expires_without_claiming_fact_completion_and_multi_beat_waits() {
+    fn performed_multi_beat_is_archived_without_closing_waiting_event() {
         let (c, mut a, actors) = intervention_fixture();
         let mut state = DramaState::default();
         let mut local = test_direction(&c, "a", "local");
@@ -1113,18 +1098,23 @@ mod tests {
             evidence: vec![events::Citation { turn: 1 }],
         });
         review_intervention(&state, &mut a);
-        a.reviews[0].status = Status::Waiting;
+        a.reviews[0].status = ReviewStatus::Completed;
         a.reviews[0].evidence[0].realized = true;
         a.reviews[0].evidence[0].turn = Some(1);
         a.metrics = Some(all_repeating());
-        // The long-lived direction has no arbitrary expiry; metrics use current window evidence.
+        // Performance hands off the proposal while the actual request remains waiting.
         for m in &mut a.metrics.as_mut().unwrap().actors {
             m.evidence[0].turn = 92;
             m.evidence[1].turn = 93;
         }
         a.block_new_reason = Some("no new direction".into());
         advance_intervention(&mut state, &c, &a, &actors, 100, 10000.0).unwrap();
-        assert_eq!(state.directions[0].core.status, Status::Waiting);
+        assert!(state.directions.is_empty());
+        assert_eq!(state.ended.last().unwrap().exit, ExitKind::Completed);
+        assert_eq!(
+            state.creative.events[0].status,
+            events::EventStatus::Waiting
+        );
     }
 
     #[test]
@@ -1204,7 +1194,6 @@ mod tests {
                     description: "a desire".into(),
                     boundary: Some("facts first".into()),
                     impact: Impact::SingleOrMultiBeat,
-                    planner_interruptible: true,
                     profiles: crate::components::planning::drama::realization::default_profiles()
                         .into_iter()
                         .take(1)
@@ -1244,7 +1233,7 @@ mod tests {
         let mut episode = test_direction(&config, "a", "delta").core;
         let mut review = Review {
             episode_id: "delta".into(),
-            status: Status::Active,
+            status: ReviewStatus::Completed,
             evidence: vec![Evidence {
                 actor: "a".into(),
                 facet_id: "f0".into(),
@@ -1257,7 +1246,7 @@ mod tests {
             .map(|review| review.apply(&mut episode))
             .unwrap();
         review.evidence.clear();
-        review.status = Status::Waiting;
+        review.status = ReviewStatus::Completed;
         DirectionReview::new(review.clone())
             .check(&episode, 3)
             .map(|review| review.apply(&mut episode))
@@ -1280,7 +1269,7 @@ mod tests {
             .unwrap();
         assert_eq!(episode.evidence.len(), 2);
         review.evidence.clear();
-        review.status = Status::Completed;
+        review.status = ReviewStatus::Completed;
         DirectionReview::new(review.clone())
             .check(&episode, 4)
             .map(|review| review.apply(&mut episode))
@@ -1289,7 +1278,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_review_requires_realization_but_not_an_interaction_summary() {
+    fn completed_review_accepts_performed_facet_without_claiming_required_participation() {
         let (config, _, _) = intervention_fixture();
         let mut episode = test_direction(&config, "a", "completed").core;
         let mut review: Review = serde_json::from_value(serde_json::json!({
@@ -1305,7 +1294,7 @@ mod tests {
         review.evidence.push(Evidence {
             actor: "a".into(),
             facet_id: "f0".into(),
-            realized: true,
+            realized: false,
             turn: Some(1),
         });
         let original = episode.clone();
@@ -1323,6 +1312,64 @@ mod tests {
             .map(|review| review.apply(&mut episode))
             .unwrap();
         assert_eq!(episode.status, Status::Completed);
+    }
+
+    #[test]
+    fn current_review_wire_rejects_historical_activity_states() {
+        for status in ["active", "waiting", "paused"] {
+            assert!(
+                serde_json::from_value::<Review>(serde_json::json!({
+                    "episode_id": "proposal", "status": status, "evidence": []
+                }))
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn partial_handoff_releases_capacity_and_retains_unfulfilled_required_selection() {
+        let (config, _, actors) = intervention_fixture();
+        let mut direction = test_direction(&config, "a", "partial");
+        direction.core.selections[0].realization.relationship =
+            realization::Relationship::Required {
+                relation: realization::Relation::Interaction,
+                counterpart: realization::Counterpart::Player("player".into()),
+            };
+        let mut state = DramaState {
+            directions: vec![direction],
+            ..Default::default()
+        };
+        let evidence = Evidence {
+            actor: "a".into(),
+            facet_id: "f0".into(),
+            realized: false,
+            turn: Some(1),
+        };
+        let review = DirectionReview::new(Review {
+            episode_id: "partial".into(),
+            status: ReviewStatus::Completed,
+            evidence: vec![evidence.clone()],
+        })
+        .check(&state.directions[0].core, 2)
+        .unwrap();
+        state.apply_reviews(vec![review], 2);
+        assert!(state.directions.is_empty());
+        assert!(state.occupancy("player").is_empty());
+        assert_eq!(state.ended[0].direction.core.evidence, vec![evidence]);
+        assert!(
+            state.ended[0].direction.core.selections[0]
+                .realization
+                .required()
+        );
+        let checked = config.check(&actors).unwrap();
+        assert_eq!(
+            state.allocation_budget(&checked).remaining(),
+            checked.intervention().max_direction_actors
+        );
+        assert_eq!(
+            serde_json::to_value(state.writer_projection(2)).unwrap()["directions_by_actor"],
+            serde_json::json!([])
+        );
     }
 
     #[test]
@@ -1354,13 +1401,18 @@ mod tests {
         assert!(advance_intervention(&mut state, &config, &duplicate, &actors, 2, 0.0).is_err());
         assert_eq!(state, original);
         let mut unperformed = assessment.clone();
-        unperformed.reviews[0].status = Status::Completed;
+        unperformed.reviews[0].status = ReviewStatus::Completed;
         assert!(advance_intervention(&mut state, &config, &unperformed, &actors, 2, 0.0).is_err());
-        assessment.reviews[0].status = Status::Active;
+        assessment.reviews[0].status = ReviewStatus::Completed;
         assessment.reviews[0].evidence[0].realized = true;
         assessment.reviews[0].evidence[0].turn = Some(1);
         advance_intervention(&mut state, &config, &assessment, &actors, 2, 0.0).unwrap();
-        review_intervention(&state, &mut assessment);
+        assert!(
+            state
+                .ended
+                .iter()
+                .any(|d| d.direction.core.id == "cumulative")
+        );
         let original = state.clone();
         assert!(advance_intervention(&mut state, &config, &assessment, &actors, 3, 0.0).is_err());
         assert_eq!(state, original);

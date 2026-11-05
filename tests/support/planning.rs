@@ -81,6 +81,7 @@ pub fn advance(
             appearances,
         }),
         RecognitionResult::Interaction(nekos::components::planning::InteractionResult {
+            activity_recheck: None,
             activity_turns: assessment.activity_turns,
             required_actors: assessment.required_actors,
             pending_requests: assessment.pending_requests,

@@ -76,8 +76,8 @@ documents must not require a local experiment directory to be understandable.
 
 ## Artifacts and variants
 
-Current business replay fixtures require v18 planning snapshots and the current typed response
-contracts. Gameplay loading migrates supported v16/v17 stored documents at the component boundary; raw typed tool fixtures must be exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do
+Current business replay fixtures require v19 planning snapshots and the current typed response
+contracts. Gameplay loading migrates supported v16/v17/v18 stored documents at the component boundary; raw typed tool fixtures must be exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do
 not by themselves establish current business validity.
 
 `persona_probe` takes `{scene, foreground, turns:[{user,narrative}]}`.

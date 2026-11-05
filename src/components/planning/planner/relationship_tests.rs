@@ -348,6 +348,7 @@ fn accept_with_ordinary_drama(
             .collect(),
     };
     let interaction = InteractionResult {
+        activity_recheck: None,
         activity_turns: (1..=3)
             .map(|turn| crate::components::planning::drama::activity::Turn {
                 turn,

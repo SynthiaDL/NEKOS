@@ -30,6 +30,7 @@ pub struct RuntimeConfigFile {
     revision_continuity: ClientFile,
     expression_frequency: ClientFile,
     expression_style: ClientFile,
+    repetition: ClientFile,
     // Keep validation and client assembly iteration deterministic by task order.
     planning: BTreeMap<PlanningTask, ClientFile>,
 }
@@ -144,6 +145,7 @@ impl RuntimeConfigFile {
             resolve_client("revision_continuity", self.revision_continuity)?,
             resolve_client("expression_frequency", self.expression_frequency)?,
             resolve_client("expression_style", self.expression_style)?,
+            resolve_client("repetition", self.repetition)?,
             self.planning
                 .into_iter()
                 .map(|(task, client)| {

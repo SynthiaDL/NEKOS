@@ -1,3 +1,4 @@
+use super::time::ReleaseScope;
 use super::{
     BTreeMap, BTreeSet, Candidate, ConfigChecked, DeparturePermission, DramaAdvanceContext,
     DramaConfig, DramaState, Exclusion, InterventionAssessment, pick,
@@ -9,7 +10,7 @@ impl DramaState {
         since: Option<&crate::components::planning::drama::activity::ActivityStart>,
         at: &str,
     ) -> (f64, f64) {
-        let start = since.and_then(|s| s.at.as_deref());
+        let start = since.and_then(|s| s.at.as_deref().or(s.observed_at.as_deref()));
         let elapsed = |to: &str| -> Option<f64> {
             crate::components::planning::drama::time::minutes_between(start?, to)
                 .map(|m| m.max(0.0))
@@ -38,15 +39,13 @@ impl DramaState {
 
     /// What each NPC may do on her own initiative this beat: turn to someone else, judged on
     /// her most binding current activity, and walk away from her scene, judged on the
-    /// scene's own length. She must be able to act and be unprotected; an activity with the
-    /// player holds her until it outlasts its longest plausible length; an unanswered request
-    /// from a current partner holds her.
+    /// scene's own length. Concrete activities use independently configured release rates;
+    /// an unanswered request from a current partner still holds her.
     pub(super) fn draw_departure_permissions(
         &self,
         ctx: &DramaAdvanceContext<'_>,
         assessment: &InterventionAssessment,
         candidates: &[Candidate],
-        protected: &BTreeSet<String>,
     ) -> BTreeMap<String, DeparturePermission> {
         let DramaAdvanceContext {
             config,
@@ -86,17 +85,6 @@ impl DramaState {
                 let partners = self.activity_partners(actor);
                 let verdict = if !e.can_initiate() {
                     held("cannot act on her own".into())
-                } else if protected.contains(actor) {
-                    held("protected".into())
-                } else if let Some((_, _, _, minutes)) =
-                    activities.iter().find(|(s, estimate, _, minutes)| {
-                        s.participants.iter().any(|p| p == player)
-                            && !time.overdue(*estimate, *minutes)
-                    })
-                {
-                    held(format!(
-                        "with the player for {minutes:.0} min, within its plausible length"
-                    ))
                 } else if let Some(r) = assessment
                     .pending_requests
                     .iter()
@@ -106,8 +94,16 @@ impl DramaState {
                 } else {
                     let (turn_away, mut reason) = match activities
                         .iter()
-                        .map(|(_, estimate, t1, t2)| {
-                            (time.leave_permille(*estimate, *t1, *t2), *t2)
+                        .map(|(activity, estimate, t1, t2)| {
+                            (
+                                time.leave_permille(
+                                    *estimate,
+                                    *t1,
+                                    *t2,
+                                    ReleaseScope::activity(&activity.participants, player),
+                                ),
+                                *t2,
+                            )
                         })
                         .min_by_key(|(p, _)| *p)
                     {
@@ -123,7 +119,7 @@ impl DramaState {
                             let (t1, t2) =
                                 self.activity_minutes(scene.since.as_ref(), current_time);
                             let estimate = scene.since.as_ref().and_then(|x| x.estimate);
-                            let p = time.leave_permille(estimate, t1, t2);
+                            let p = time.leave_permille(estimate, t1, t2, ReleaseScope::Scene);
                             reason = format!(
                                 "{reason}; scene \"{}\" running {t2:.0} min, leave chance {p}‰",
                                 scene.matter
@@ -152,12 +148,13 @@ impl DramaState {
         eligibility: &[Candidate],
         at: &str,
         approacher: &str,
+        player: &str,
     ) -> BTreeMap<String, u64> {
         let time = &config.intervention().activity_time;
         let approach =
-            |since: Option<&crate::components::planning::drama::activity::ActivityStart>| {
+            |since: Option<&crate::components::planning::drama::activity::ActivityStart>, scope| {
                 let (_, now) = self.activity_minutes(since, at);
-                time.approach_permille(since.and_then(|x| x.estimate), now)
+                time.approach_permille(since.and_then(|x| x.estimate), now, scope)
             };
         let approacher_scene = self.activities.scene_of(approacher);
         let mut busy = BTreeMap::new();
@@ -167,11 +164,11 @@ impl DramaState {
                     .activities
                     .scene_of(&e.facts().actor)
                     .filter(|s| approacher_scene != Some(*s))
-                    .map(|s| approach(s.since.as_ref()));
+                    .map(|s| approach(s.since.as_ref(), ReleaseScope::Scene));
                 self.activities
                     .current_activities()
                     .filter(|s| s.participants.iter().any(|p| p == &e.facts().actor))
-                    .map(|s| approach(s.since()))
+                    .map(|s| approach(s.since(), ReleaseScope::activity(&s.participants, player)))
                     .chain(scene)
                     .min()
             } else {

@@ -58,6 +58,7 @@ pub struct StartupConfig<State = StartupChecked> {
     revision_continuity: ClientConfig,
     expression_frequency: ClientConfig,
     expression_style: ClientConfig,
+    repetition: ClientConfig,
     planning: BTreeMap<PlanningTask, ClientConfig>,
     #[access(skip)]
     state: State,
@@ -124,6 +125,7 @@ pub enum StartupClient {
     RevisionContinuity,
     ExpressionFrequency,
     ExpressionStyle,
+    Repetition,
     Planning(PlanningTask),
 }
 
@@ -141,6 +143,7 @@ pub struct ClientBindings {
     pub revision_continuity: PreparedBinding,
     pub expression_frequency: Option<PreparedBinding>,
     pub expression_style: Option<PreparedBinding>,
+    pub repetition: Option<PreparedBinding>,
     pub planning: BTreeMap<PlanningTask, PreparedBinding>,
 }
 impl StartupConfig<Unchecked> {
@@ -162,6 +165,7 @@ impl StartupConfig<Unchecked> {
         revision_continuity: ClientConfig,
         expression_frequency: ClientConfig,
         expression_style: ClientConfig,
+        repetition: ClientConfig,
         planning: BTreeMap<PlanningTask, ClientConfig>,
     ) -> Self {
         Self {
@@ -181,6 +185,7 @@ impl StartupConfig<Unchecked> {
             revision_continuity,
             expression_frequency,
             expression_style,
+            repetition,
             planning,
             state: Unchecked,
         }
@@ -233,6 +238,9 @@ impl StartupConfig<Unchecked> {
         if self.review.expression_style.monitoring.is_some() {
             check("expression_style".into(), &self.expression_style)?;
         }
+        if self.review.repetition.enabled {
+            check("repetition".into(), &self.repetition)?;
+        }
         Ok(StartupConfig {
             database: self.database,
             workflow: self.workflow,
@@ -250,6 +258,7 @@ impl StartupConfig<Unchecked> {
             revision_continuity: self.revision_continuity,
             expression_frequency: self.expression_frequency,
             expression_style: self.expression_style,
+            repetition: self.repetition,
             planning: self.planning,
 
             state: StartupChecked { _private: () },
@@ -273,6 +282,9 @@ impl StartupConfig<StartupChecked> {
             }
             StartupClient::ExpressionStyle if self.review.expression_style.monitoring.is_some() => {
                 ("expression_style".into(), &self.expression_style)
+            }
+            StartupClient::Repetition if self.review.repetition.enabled => {
+                ("repetition".into(), &self.repetition)
             }
             StartupClient::Audit(id) => {
                 let field = format!("audits.{id}");
@@ -352,6 +364,12 @@ impl StartupConfig<StartupChecked> {
             } else {
                 (self.expression_style, None)
             };
+        let (repetition, repetition_binding) = if self.review.repetition.enabled {
+            let (config, binding) = prepare("repetition".into(), self.repetition)?;
+            (config, Some(binding))
+        } else {
+            (self.repetition, None)
+        };
         let clients = ClientBindings {
             draft: draft_binding,
             revision: revision_binding,
@@ -361,6 +379,7 @@ impl StartupConfig<StartupChecked> {
             planning: planning_bindings,
             expression_frequency: expression_frequency_binding,
             expression_style: expression_style_binding,
+            repetition: repetition_binding,
         };
         Ok(StartupConfig {
             database: self.database,
@@ -379,6 +398,7 @@ impl StartupConfig<StartupChecked> {
             revision_continuity,
             expression_frequency,
             expression_style,
+            repetition,
             planning,
 
             state: StartupReady { clients },

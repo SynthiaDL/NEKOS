@@ -328,6 +328,7 @@ async fn offline_runtime(
     let mut review = prompts.review().clone().into_unchecked();
     review.expression_frequency.policy = None;
     review.expression_style.monitoring = None;
+    review.repetition.enabled = false;
     let clients = nekos::orchestrator::Clients {
         draft: OfflineClient,
         revision: OfflineClient,
@@ -339,6 +340,7 @@ async fn offline_runtime(
         verification: OfflineClient,
         revision_continuity: OfflineClient,
         expression_style: None,
+        repetition: None,
         expression_frequency: None,
         planning: BTreeMap::new(),
     };

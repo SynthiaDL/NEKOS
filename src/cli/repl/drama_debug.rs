@@ -107,7 +107,6 @@ fn label(key: &str) -> &str {
         "active_facets" => "正在表现的侧面",
         "diversity_weights" => "多样性权重",
         "repeating_actors" => "表现重复的人物",
-        "protected_actors" => "受保护人物",
         "self_leave" => "自主转向与离场",
         "turn_away" => "可转向",
         "leave_scene" => "可离场",
@@ -132,7 +131,6 @@ fn label(key: &str) -> &str {
         "stays_in" => "所在活动",
         "profiles" => "抽选配置",
         "impact" => "表现规模限制",
-        "planner_interruptible" => "可被替换",
         "boundary" => "边界",
         "characters" => "适用人物",
         "exit" => "退出类型",
@@ -514,14 +512,15 @@ mod tests {
                 "selections":[{
                     "actor":"巧克力",
                     "facet":{"id":"attention", "characters":["巧克力"], "description":"争取关注",
-                        "impact":"single_or_multi_beat", "planner_interruptible":true, "profiles":[]},
+                        "impact":"single_or_multi_beat", "profiles":[]},
                     "realization":{"scale":"multi_beat", "required":true, "relation":"interaction",
                         "counterpart":"嘉祥", "player_dependent":true},
                     "characterization":{"id":"c1", "characterization":"主动展示刚完成的工作"}
                 }],
                 "evidence":[{"actor":"巧克力", "facet_id":"attention", "realized":true, "turn":24}]
             }, "opening":null
-        })).unwrap();
+        }))
+        .unwrap();
         let mut s = DramaState::default();
         s.directions.push(direction);
         s.creative.events.push(ActualEvent {

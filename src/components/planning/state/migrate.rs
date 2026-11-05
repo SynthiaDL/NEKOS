@@ -28,6 +28,97 @@ pub(super) fn relationships_to_current(
     Ok(world)
 }
 
+fn remove_protection(value: &mut Value) {
+    match value {
+        Value::Object(row) => {
+            row.remove("planner_interruptible");
+            if row.contains_key("at") && row.contains_key("turn") && row.contains_key("estimate") {
+                row.entry("observed_at").or_insert(Value::Null);
+            }
+            for child in row.values_mut() {
+                remove_protection(child);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                remove_protection(child);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Archive old deployed directions without treating unfulfilled evidence as success.
+pub(super) fn activity_protection_to_current(
+    mut world: Value,
+    committed_turn: Option<usize>,
+) -> crate::components::error::Result<Value> {
+    let inferred = world["drama"]["window_turns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .max()
+        .unwrap_or(0)
+        .max(world["drama"]["appearances_through"].as_u64().unwrap_or(0));
+    let turn = committed_turn.unwrap_or(
+        usize::try_from(inferred)
+            .map_err(|_| crate::components::error::Error::IncompatiblePlanningState)?,
+    );
+    if let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) {
+        drama.remove("protected_actors");
+        let directions = drama
+            .get_mut("directions")
+            .and_then(Value::as_array_mut)
+            .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+        let mut pending = Vec::new();
+        let mut archived = Vec::new();
+        for direction in std::mem::take(directions) {
+            let status = direction["episode"]["status"]
+                .as_str()
+                .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+            let expressed = direction["episode"]["evidence"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|e| e["realized"] == true && e["turn"].is_u64());
+            if status == "pending" && !expressed {
+                pending.push(direction);
+            } else {
+                let exit = match status {
+                    "pending" | "active" | "waiting" | "completed" => "completed",
+                    "paused" => "paused",
+                    "interrupted" => "interrupted",
+                    _ => return Err(crate::components::error::Error::IncompatiblePlanningState),
+                };
+                archived.push(json!({"direction": direction, "exit": exit, "turn": turn,
+                    "reason": "Legacy direction retained as historical bookkeeping; evidence and unmet selections remain unchanged."}));
+            }
+        }
+        *directions = pending;
+        drama
+            .get_mut("ended")
+            .and_then(Value::as_array_mut)
+            .ok_or(crate::components::error::Error::IncompatiblePlanningState)?
+            .extend(archived);
+        let activities = drama
+            .get_mut("activities")
+            .and_then(Value::as_object_mut)
+            .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+        let needs_recheck = activities.get("through").and_then(Value::as_u64) != Some(0)
+            || activities
+                .get("turns")
+                .and_then(Value::as_array)
+                .is_some_and(|t| !t.is_empty());
+        activities.insert("recheck_required".into(), json!(needs_recheck));
+    }
+    // Facets occur in live, pending, retired and diagnostic projections. Remove only
+    // the explicitly retired protection key, never derive facts from their text.
+    remove_protection(&mut world);
+    world["version"] = json!(19);
+    Ok(world)
+}
+
 pub(super) fn normalize(mut world: Value) -> Value {
     let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) else {
         return world;
@@ -313,13 +404,61 @@ mod tests {
     }
 
     #[test]
+    fn v17_and_v18_archive_deployed_directions_without_fabricating_evidence() {
+        for version in [17, 18] {
+            let mut old = serde_json::to_value(PlanningState::default()).unwrap();
+            old["version"] = json!(version);
+            let direction = |id, status| {
+                json!({"episode":{"id":id,"selections":[],"created_turn":1,
+                "created_at":"2026-10-01T12:00:00Z","status":status,"reason":"source",
+                "evidence":[{"actor":"a","facet_id":"f","realized":false,"turn":3}]},"opening":null})
+            };
+            old["drama"]["directions"] = json!([
+                direction("pending", "pending"),
+                direction("mixed", "waiting"),
+                direction("active", "active")
+            ]);
+            old["drama"]["protected_actors"] = json!(["a"]);
+            old["drama"]["activities"] = json!({"through":3,"turns":[{"turn":3,"activities":[{
+                "matter":"an invitation is not proof of execution", "participants":["a","player"],
+                "shortest":"few_minutes","longest":"hour","duration_basis":"common_sense","continues":null,
+                "since":{"turn":2,"at":"2026-10-01T12:00:00Z","estimate":{"shortest":"few_minutes","longest":"hour"}}
+            }],"scenes":[]}]});
+            let creative = old["drama"]["creative"].clone();
+            let decoded = PlanningState::decode_at(&old.to_string(), Some(4)).unwrap();
+            let drama = decoded.drama.as_ref().unwrap();
+            assert_eq!(drama.directions.len(), 1);
+            assert_eq!(drama.directions[0].core.id, "pending");
+            assert_eq!(drama.ended.len(), 2);
+            assert!(!drama.ended[0].direction.core.evidence[0].realized);
+            assert_eq!(drama.ended[0].direction.core.evidence[0].turn, Some(3));
+            assert!(drama.activities.recheck_required);
+            assert_eq!(
+                drama.activities.turns[0].activities[0]
+                    .since
+                    .as_ref()
+                    .unwrap()
+                    .turn,
+                Some(2)
+            );
+            let saved = serde_json::to_value(&decoded).unwrap();
+            assert_eq!(saved["drama"]["creative"], creative);
+            assert!(saved["drama"].get("protected_actors").is_none());
+            assert_eq!(
+                saved["drama"]["activities"]["turns"][0]["activities"][0]["since"]["observed_at"],
+                Value::Null
+            );
+            assert_eq!(PlanningState::decode(&saved.to_string()).unwrap(), decoded);
+        }
+    }
+    #[test]
     fn migration_preserves_pressure_and_stops_historical_evidence_recharging() {
         let mut old = historical();
         old["drama"]["pressure"] = json!(8.5);
         old["drama"]["last_trace"] =
             json!({"turn":9000,"topology_adjustments":["diagnostic only"]});
         let decoded = PlanningState::decode_at(&old.to_string(), Some(20)).unwrap();
-        assert_eq!(decoded.version, 18);
+        assert_eq!(decoded.version, 19);
         let drama = decoded.drama.as_ref().unwrap();
         assert_eq!(json!(drama.pressure), json!(8.5));
         assert_eq!(drama.persona_evidence_floor, 20);
@@ -341,14 +480,14 @@ mod tests {
             "topology_allocation":true,"opening":{"beginning":"a asks b","new_details":[],"actors":["a","b"],"selection_actors":["a"],"unresolved":"waiting"}});
         old["drama"].as_object_mut().unwrap().remove("directions");
         let state = PlanningState::decode_at(&old.to_string(), Some(2)).unwrap();
-        let direction = &state.drama.as_ref().unwrap().directions[0];
+        let direction = &state.drama.as_ref().unwrap().ended[0].direction;
         assert_eq!(direction.core.id, "topology-old");
         assert_eq!(direction.core.evidence[0].turn, Some(1));
         assert_eq!(direction.opening.as_ref().unwrap().beginning, "a asks b");
         let saved = serde_json::to_value(&state).unwrap();
         assert!(saved["drama"].get("main").is_none());
         assert!(
-            saved["drama"]["directions"][0]
+            saved["drama"]["ended"][0]["direction"]
                 .get("topology_allocation")
                 .is_none()
         );
@@ -368,7 +507,7 @@ mod tests {
         assert_eq!(activities.turns[0].activities.len(), 1);
         let activity = &activities.turns[0].activities[0];
         assert!(activity.continues.is_none());
-        assert_eq!(activity.since.as_ref().unwrap().turn, 2);
+        assert_eq!(activity.since.as_ref().unwrap().turn, Some(2));
         assert_eq!(activity.matter, "making tea");
     }
 

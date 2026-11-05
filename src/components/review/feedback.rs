@@ -32,6 +32,11 @@ impl ReviewFeedback {
         self.plan.merge_feedback(source, rejections)?;
         Ok(())
     }
+    pub(crate) fn repetition_view(
+        &self,
+    ) -> Option<crate::components::planning::RepetitionView<'_>> {
+        self.plan.repetition_view()
+    }
     pub(crate) fn proposals(&self) -> &ProposalCatalog {
         self.plan.proposals()
     }

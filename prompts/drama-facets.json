@@ -55,8 +55,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "chocola_2",
@@ -98,8 +97,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "chocola_3",
@@ -141,8 +139,7 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "chocola_4",
@@ -184,8 +181,7 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "vanilla_humor",
@@ -243,8 +239,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "vanilla_preference",
@@ -302,8 +297,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "vanilla_2",
@@ -361,8 +355,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "vanilla_3",
@@ -412,8 +405,7 @@
         }
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "vanilla_4",
@@ -455,8 +447,7 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "azuki_1",
@@ -464,7 +455,7 @@
       "红豆"
     ],
     "description": "以调侃、小较劲或谈条件的方式借机推进互动",
-    "boundary": "斗嘴与较劲止于家庭玩闹与傲娇情趣，不上升为真正敌意或刻薄攻击。",
+    "boundary": "调侃、较劲或谈条件围绕眼前具体事情展开，保留熟人间玩笑与回嘴的余地，不上升为真正敌意或刻薄攻击。不固定为被揭穿心思后否认、辩解，也可笑着接招或直接承认自己的喜欢。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -499,8 +490,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "azuki_2",
@@ -558,8 +548,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "azuki_3",
@@ -601,8 +590,7 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "azuki_5",
@@ -645,8 +633,7 @@
         "target": "scene_npc"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "azuki_4",
@@ -704,8 +691,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "coconut_1",
@@ -747,15 +733,14 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "coconut_2",
     "characters": [
       "椰子"
     ],
-    "description": "希望家人看见自己已经能独立做好的那一面，也珍惜作为哥哥的可爱妹妹被疼爱；展现能干与坦率撒娇可以同时成立。",
+    "description": "为自己实际做成、学会或表现得好的事情得意，主动给家人看，期待嘉祥或姐姐们的夸奖，让他们看见自己能干的这一面。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -807,7 +792,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "boundary": "已有具体成果或表现作为依据；不为落实侧面临时制造功劳，也不把普通看见、听见的新鲜事自动算作成果。展现能干与坦率撒娇可以并存，不要求否认想被疼爱。"
   },
   {
     "id": "coconut_3",
@@ -865,15 +850,14 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "coconut_4",
     "characters": [
       "椰子"
     ],
-    "description": "坦率索取嘉祥的摸头、夸奖与陪伴",
+    "description": "想得到嘉祥的疼爱与陪伴，会直接撒娇、讨摸头，或邀请他陪自己一起。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -909,7 +893,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "boundary": "亲近愿望不需要先做成事情或立功；不为讨摸头临时把普通见闻包装成值得夸奖的成果。"
   },
   {
     "id": "maple_1",
@@ -967,8 +951,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "maple_2",
@@ -1026,8 +1009,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "maple_3",
@@ -1069,8 +1051,7 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "maple_4",
@@ -1112,8 +1093,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "maple_5",
@@ -1172,8 +1152,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "cinnamon_1",
@@ -1215,8 +1194,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "cinnamon_2",
@@ -1258,8 +1236,7 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "cinnamon_3",
@@ -1318,8 +1295,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "cinnamon_4",
@@ -1369,8 +1345,66 @@
         }
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
+  },
+  {
+    "id": "cinnamon_5",
+    "characters": [
+      "桂"
+    ],
+    "description": "享受唱歌、弹琴与练习，也会主动邀请家人一起唱、数拍领唱，把音乐当作自己与同伴的乐趣。",
+    "boundary": "自己练习或演奏即可体现，也可邀请在场家人参与；不预定对方加入、同样兴奋或认可，不固定为扮老师，也不把普通相聚自动变成排练。",
+    "profiles": [
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_participant"
+      }
+    ],
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "shigure_1",
@@ -1413,8 +1447,7 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "shigure_2",
@@ -1456,8 +1489,7 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "shigure_3",
@@ -1499,35 +1531,7 @@
         "target": "scene_npc"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
-  },
-  {
-    "id": "shigure_4",
-    "characters": [
-      "水无月时雨"
-    ],
-    "description": "发挥能干管家的行动力，利落张罗日常后勤，为家人未雨绸缪筹备条件",
-    "profiles": [
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "participation",
-        "target": "scene_participant"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": false,
-        "relation": "interaction",
-        "target": "scene_participant"
-      }
-    ],
-    "impact": "multi_beat_only",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "fraise_learning",
@@ -1585,8 +1589,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "fraise_companionship",
@@ -1628,8 +1631,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "fraise_closeness",
@@ -1672,8 +1674,7 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": false
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "fraise_attention",
@@ -1732,8 +1733,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "shared_food",
@@ -1799,8 +1799,7 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "shared_comfort",
@@ -1814,7 +1813,7 @@
       "水无月时雨",
       "草莓"
     ],
-    "description": "在舒适的环境中卸下疲劳、放松身心，惬意小憩或享受慵懒片刻",
+    "description": "享受眼前让自己舒服的温度、触感或环境，自在地放松。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1865,8 +1864,71 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
+  },
+  {
+    "id": "shared_cozy_rest",
+    "characters": [
+      "巧克力",
+      "香草",
+      "红豆",
+      "椰子",
+      "枫",
+      "桂",
+      "草莓"
+    ],
+    "description": "遇到舒爽的天气、暖和柔软的被窝或喜欢的地方，会想窝成一团、窝一会儿，也可能舒服地打盹。",
+    "profiles": [
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "participation",
+        "target": "scene_participant"
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": false,
+        "relation": "interaction",
+        "target": "scene_participant"
+      }
+    ],
+    "impact": "single_or_multi_beat"
   },
   {
     "id": "shared_play",
@@ -1879,8 +1941,8 @@
       "桂",
       "草莓"
     ],
-    "description": "流露出猫咪的好奇与玩心，热衷于追弄动静、把玩小物件或探索新奇事物",
-    "boundary": "由眼前刺激引出实际追弄、把玩或探索，动作本身即可完整体现，也可连续展开而不逐次配对白。人物可表达想玩的冲动、邀请同伴、回应误碰或解释缘由，旁人也可依关系和现场调侃；是否开口取决于具体互动，不为确认侧面而逐个动作补判定、解释或总结。仅评论别人玩耍不算评论者自身实现本项。",
+    "description": "会被晃动的小东西或眼前可玩的物件吸引，盯着、伸手追弄、拨弄把玩，玩起来也可能越来越投入。",
+    "boundary": "由眼前刺激引出实际追弄、把玩或探索。通常直接盯着、伸手追弄或拨弄把玩，以动作表现兴趣与投入，不逐步解说自己怎么玩、为什么想玩或有多好玩。可以招呼同伴、惊呼、回应对方或误碰，也能在被问及时解释；连续玩弄不必逐次配对白，旁人可依关系和现场调侃。仅评论别人玩耍不算评论者自身实现本项。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1931,7 +1993,6 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat",
-    "planner_interruptible": true
+    "impact": "single_or_multi_beat"
   }
 ]

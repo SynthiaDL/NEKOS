@@ -59,6 +59,11 @@ fn clients(config: &StartupFixture) -> Bindings {
             .monitoring
             .as_ref()
             .map(|_| Box::new(UncalledClient) as Box<dyn StructuredClient>),
+        repetition: config
+            .review
+            .repetition
+            .enabled
+            .then(|| Box::new(UncalledClient) as Box<dyn StructuredClient>),
         planning: PlanningTask::VARIANTS
             .iter()
             .copied()
@@ -162,11 +167,12 @@ async fn enabled_recognition_capabilities_require_clients_at_custom_assembly() {
     let config = settings();
     assert!(config.review.expression_frequency.policy.is_some());
     assert!(config.review.expression_style.monitoring.is_some());
-    for capability in ["ExpressionFrequency", "ExpressionStyle"] {
+    for capability in ["ExpressionFrequency", "ExpressionStyle", "repetition"] {
         let mut bindings = clients(&config);
         match capability {
             "ExpressionFrequency" => bindings.expression_frequency = None,
             "ExpressionStyle" => bindings.expression_style = None,
+            "repetition" => bindings.repetition = None,
             _ => unreachable!(),
         }
         let error = assemble(storage.clone(), config.clone(), bindings)

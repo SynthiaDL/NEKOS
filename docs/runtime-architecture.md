@@ -16,7 +16,7 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 组件通过各自的持久化自由函数将领域对象编码为存储文档，函数显式接收 `&Storage`；具体归属见 [持久化](persistence.md#业务读写归属)。这些函数依赖中立存储，不含 SQL 或 provider 协议；`Storage` 不附带业务便捷方法。`contracts/` 保存共享的持久化、usage 和中立后端会话/缓存记录；Storage 不依赖 inference。
 
-数据库布局与历史升级独立于业务 runtime。轻量包 [storage-schema/](../storage-schema/) 持有当前 SQL 和 SQLite 布局版本，runtime 仅初始化空库及检查已有库；[storage-migrate/](../storage-migrate/README.md) 持有历史布局识别、升级和备份操作，通过显式命令运行，不依赖 runtime 或模型配置。规划状态 v16/v17 至 v18 的迁移由组件加载边界拥有，数据库升级不会增加已移除世界版本的支持。
+数据库布局与历史升级独立于业务 runtime。轻量包 [storage-schema/](../storage-schema/) 持有当前 SQL 和 SQLite 布局版本，runtime 仅初始化空库及检查已有库；[storage-migrate/](../storage-migrate/README.md) 持有历史布局识别、升级和备份操作，通过显式命令运行，不依赖 runtime 或模型配置。规划状态 v16/v17/v18 至 v19 的迁移由组件加载边界拥有，数据库升级不会增加已移除世界版本的支持。
 
 这一拆分让历史业务数据转换退出中立 storage 的启动路径。当前布局由共同包维护，避免工具复制 SQL 后与 runtime 漂移，也避免工具反向依赖整个 runtime。只增加 CLI 包装但继续由 `Storage::open` 迁移，无法形成显式升级边界；将维护工具放入现有实验 `nekos-tools` 则会改变其不打开 gameplay 数据库的约定，因此单独建包。提交原子性、分支 parent 链及 tombstone 语义保持不变；迁移的操作限制与验证见 [持久化](persistence.md#版本与迁移)。
 
@@ -47,10 +47,10 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 ## 一轮执行
 
 1. `plan_world` 组织背景、人物、互动、事件和指标识别；并发结果保留各自诊断，完成后原子组装到临时状态。角色化判断在选角后按实际候选收窄。仅在需要时执行 opening、setups 或 payoff 创作。
-2. `TurnNarrativePipeline::generate` 生成当前轮故事正文：先生成 draft，并发运行配置的审校，按配置并行执行 ExpressionFrequency 与独立 ExpressionStyle 识别，按显式预算进行 Writer 返修。每次返修后的 verification 和 continuity 并发执行；两者必须通过，continuity 提供最终经过时间。
+2. `TurnNarrativePipeline::generate` 生成当前轮故事正文：先生成 draft，并发运行配置的审校，按配置并行执行单次重复修正、ExpressionFrequency 与独立 ExpressionStyle 识别，按显式预算进行 Writer 返修。重复修正一次合并逐人物的两种判断，只提供 SOFT 调整授权，不在返修后重跑。每次返修后的 verification 和 continuity 并发执行；两者必须通过，continuity 提供最终经过时间，不以去重未完全落实为失败理由。
 3. 外层 attempt 生命周期一次提交终稿、规划状态文档、usage 和请求身份。生成、审校或提交失败不推进 gameplay head；已记录诊断和准备结果可保留。
 
-`TurnNarrativePipeline` 由外层 workflow 显式注入初稿、返修、审校、验证、返修连续性检查以及可选 ExpressionStyle、ExpressionFrequency 的客户端引用；各功能绑定独立，正文流程不持有完整 `Clients`，也不依赖 Planning 客户端类型。
+`TurnNarrativePipeline` 由外层 workflow 显式注入初稿、返修、审校、验证、返修连续性检查以及可选重复修正、ExpressionStyle、ExpressionFrequency 的客户端引用；各功能绑定独立，正文流程不持有完整 `Clients`，也不依赖 Planning 客户端类型。
 
 [turn_narrative/](../src/orchestrator/turn_narrative/) 分为 draft、audit、revision 和 verification 阶段；workflow 的 `NarrativeTurn` 固定调用上下文和本轮抽样身份。业务能力分属 [Writing](../src/components/writing/)、[Review](../src/components/review/)、[ExpressionStyle](../src/components/expression_style/) 和 [ExpressionFrequency](../src/components/expression_frequency/)。Planning 的 `PlanReview` 按值接收暂存计划，拥有提案目录身份、否决记录，负责检查反馈归属、合并并应用调整；审校完成后消费式返回同一份调整后的计划和本轮新反馈，供 workflow 提交，不再另存完整计划副本并重新应用反馈；Review 的 `ReviewFeedback` 委托这些操作，显式调用 Writing 与 Review 各自的世界输入渲染器，并为两方附上提案否决指导；`RevisionState` 保留后续候选和验证反馈，首轮直接借用固定原稿；Writing 使用自己的初稿/返修输入契约，workflow 将候选和修复要求传入，Writing 自行构造模型请求。
 
@@ -96,7 +96,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 | --- | --- |
 | Drama 与 Planning 配置 | `DramaConfig<Unchecked> → DramaConfig<ConfigChecked>` 固定已检查名册；`CheckedPlanningConfig` 同时固定规划名册、窗口、指令及可选 Drama 的配对 |
 | Writing、Review 与 workflow 配置 | 各自原始配置消费为不可变 `Checked*Config`，Review 保留由显式任务确定的唯一 Continuity 绑定；执行时不重验静态配置 |
-| 规划识别 | `Background`、`Recognition` 的检查状态保留背景预览、appearance/activity/creative 更新、保护/必需角色集合和已规范化方向 review；聚合直接使用这些结果 |
+| 规划识别 | `Background`、`Recognition` 的检查状态保留背景预览、appearance/activity/creative 更新、必需角色集合和已规范化方向 review；聚合直接使用这些结果 |
 | 世界推进 | `WorldUpdate<UpdatePending> → WorldUpdate<UpdateReady> → apply`；单项识别的已检查结果在聚合内构造私有 `PreparedAdvance`，绑定快照和推进上下文 |
 | 选角后角色化 | `DrawVerdicts<Unchecked> → DrawVerdicts<DrawChecked>`，保留实际候选检查和规划边界身份 |
 | 审校反馈 | `ReviewResult<T, Unchecked> → ReviewResult<T, FeedbackChecked>`，携带 `Rejections<RejectionsChecked>`；proposal 引用在目录边界解析一次，合并保留解析结果 |
@@ -114,7 +114,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 边界检查按契约区分：单项合法性、聚合完整性、存储并发边界以及 provider 协议不是同一项检查。准备缓存中的 JSON 从外部边界重新进入检查；同一次调用得到的检查状态在内部保留。CLI provider 规范化 schema 和业务原始 schema 可能不同，两者仍各自检查。typestate 不用于删除这些独立约束，也不持久化进存档。隔离工具的输入 DTO 和检查状态由 `tools` 持有，候选接受仍复用生产领域校验。
 
-验证包括跨规划快照、跨背景、过期世界更新和跨 proposal 目录的拒绝测试，以及编译失败示例，确保未检查输入不能直接应用或构造客户端、已检查配置不能原地修改或重复转换、序列化数据不能伪造检查状态。这些状态检查保持抽样输入、事务与重试预算；配置版本及迁移以 [配置设计](configuration.md) 为准，规划状态存档为 v18，v16/v17 在读取边界迁移。
+验证包括跨规划快照、跨背景、过期世界更新和跨 proposal 目录的拒绝测试，以及编译失败示例，确保未检查输入不能直接应用或构造客户端、已检查配置不能原地修改或重复转换、序列化数据不能伪造检查状态。这些状态检查保持抽样输入、事务与重试预算；配置版本及迁移以 [配置设计](configuration.md) 为准，规划状态存档为 v19，v16/v17/v18 在读取边界迁移。
 
 ## 错误边界
 
@@ -148,7 +148,7 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 新增能力本身不要求给每个 backend 加方法，或给 SQLite 增加领域字段。新增模型协议或改变事务语义才涉及这两层自己的扩展。共享抽象应从真实重复中提取；当前不引入预设 workflow 图或插件注册表。
 
-配置版本和升级步骤以 [配置设计与迁移](configuration.md) 为准，世界版本为 v18。旧配置形状拒绝；v16/v17 存储形状升级集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
+配置版本和升级步骤以 [配置设计与迁移](configuration.md) 为准，世界版本为 v19。旧配置形状拒绝；v16/v17/v18 存储形状升级集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
 
 验证入口：[组件边界](../tests/component_boundaries.rs)、[通用结构化调用](../tests/structured_calls.rs)、[推理](../tests/inference.rs)、[运行时](../tests/runtime.rs)、[存储文档迁移](../tests/document_migration.rs)。离线测试验证接线与不变量，不证明模型输出的文学质量。
 
@@ -160,9 +160,11 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 模型审校由 `AuditExecutor` 执行，单项请求只接收 `AuditConfig` 与具名 `AuditInput`；`Verification` 只持有所需 `VerificationConfig`。ExpressionStyle 的 `ExpressionStyleCheck` 拥有配置目录中的逐规则发言窗口、单次批量识别请求和独立抽签裁决；ExpressionFrequency 拥有候选台词、识别与历史标签缓存、频率压制及修复文字。它们返回独立的结构化决定，Review 将决定转换为 Finding 并合并修复要求。Review 不再执行 ExpressionStyle/ExpressionFrequency 专属的抽签或拼写它们的修复说明。
 
+Review 内的 [重复修正](repetition.md) 拥有独立的 `RepetitionConfig`、请求、逐人物结果与语义接受边界，使用独立客户端直接调用通用 inference。Planning 的 [`RepetitionView`](../src/components/planning/output.rs) 只投影当前写作方向、关系取向、事实和本轮提案引用，不含抽签计数或诊断；Review 不访问 Planning 内部状态。已检查反馈保留来源与 `EditableScope`，以 `AuthorizedAdjustment` Finding 合并；无需扫描反馈文字或 lane 恢复权限。workflow 只安排初稿后的这一次调用并记录诊断，返修和最终提交仍由原有预算及边界负责。
+
 各能力调用时才渲染自己的指令。历史范围保留 `HistorySelection::Full | Recent { turns }`，正文选择和 authority 使用同一选择规则；ExpressionFrequency 的两者均来自自身识别窗口。Full 只表示完整已提交历史。Persona 与 Metrics 始终只使用已提交证据，Characterization 的开关不改变它们的输入范围。
 
-`DramaState` 保持一个原子 aggregate。`CreativeState` 的事件账本、hook 生命周期和本轮选择在临时拥有值上组合后一次应用；内部消费式操作在失败时丢弃暂存值，对外可变入口仍保持失败不改状态。Hook 候选接受先完成覆盖与数量检查，后续筛选和抽签不再返回错误，因此在该检查后直接追加结果。方向的生命周期组合称为 `DirectionCore`。普通选角消费活动、场合、转移许可及保护事实，不再存在拓扑重复调度路径。Metrics 的重复证据仅在普通抽签加压时消费一次；选择历史和未选中计数不再影响权重，侧面降重只使用正文实际出现。
+`DramaState` 保持一个原子 aggregate。`CreativeState` 的事件账本、hook 生命周期和本轮选择在临时拥有值上组合后一次应用；内部消费式操作在失败时丢弃暂存值，对外可变入口仍保持失败不改状态。Hook 候选接受先完成覆盖与数量检查，后续筛选和抽签不再返回错误，因此在该检查后直接追加结果。方向的生命周期组合称为 `DirectionCore`。普通选角消费活动、场合和转移许可，不再存在拓扑重复调度路径。Metrics 的重复证据仅在普通抽签加压时消费一次；选择历史和未选中计数不再影响权重，侧面降重只使用正文实际出现。
 
 业务验证只在调用期间借用已提交正文，不在识别与创作准备对象中重复持有完整正文。审校结果在记录诊断后按值转为 Finding；返修判定在拒绝时归还同一候选，固定原稿始终留给 verification。ExpressionFrequency 回填先补齐无发言回合，借用标签写入缓存后再将标签移入窗口；候选台词只由识别请求持有，频率判定局部借用。只有实际需要识别时才渲染 ExpressionFrequency 的共享候选与历史上下文；禁用状态不为候选标签保留正文。Writer 解码消费已有正文和选项字符串，仅在需要修正转义换行时重建文本。
 

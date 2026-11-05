@@ -117,7 +117,6 @@ struct CreativeInput<'a, T> {
     recent_events: Vec<&'a crate::components::planning::drama::events::ActualEvent>,
     proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
     candidate_count: usize,
-    protected_actors: &'a BTreeSet<String>,
     phase: &'static str,
     task: &'a T,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -252,10 +251,6 @@ impl<'a> CreativePlanning<'a> {
                 .filter(|s| s.realization.required())
                 .filter_map(|s| s.realization.counterpart().cloned())
                 .collect();
-            let foreground = foreground
-                .into_iter()
-                .filter(|a| !state.protected_actors.contains(a))
-                .collect();
             Some(OpeningPlan::Opening {
                 direction: pending.direction.clone(),
                 constraints: super::designer::OpeningConstraints {
@@ -360,7 +355,6 @@ impl<'a> CreativePlanning<'a> {
                 &self.state.creative.proposal_rejections,
             ),
             candidate_count: settings.candidate_count,
-            protected_actors: &self.state.protected_actors,
             phase: match kind {
                 PlanningTask::Setups => "setups",
                 PlanningTask::Payoff => "payoff",
@@ -372,7 +366,16 @@ impl<'a> CreativePlanning<'a> {
             diagnosis,
         };
         let schema = match kind {
-            PlanningTask::Setups => serde_json::to_value(schemars::schema_for!(HookProposals))?,
+            PlanningTask::Setups => HookProposals::schema(
+                &self
+                    .state
+                    .creative
+                    .closed_unattempted()
+                    .iter()
+                    .map(|e| e.id.as_str())
+                    .collect::<Vec<_>>(),
+                settings.candidate_count,
+            )?,
             PlanningTask::OpeningReview => {
                 serde_json::to_value(schemars::schema_for!(OpeningReview))?
             }
@@ -664,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
+    fn setup_prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
         let prompts =
             crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
         let config = prompts.drama_designer().cloned().unwrap();
@@ -699,6 +702,36 @@ mod tests {
             request_id: "request",
             opening: None,
         };
+        // A long-running completed event may be older than the reference window.
+        for index in 0..=config.event_designer().setups.recent_events {
+            let mut recent = creative.state.creative.events[0].clone();
+            recent.id = format!("active-{index}");
+            recent.status = EventStatus::Active;
+            recent.evidence = vec![Citation { turn: index + 2 }];
+            creative.state.creative.events.push(recent);
+        }
+        let setup_request = creative.setup_task().unwrap().unwrap();
+        let payload: Value = serde_json::from_str(&setup_request.request.input.text()).unwrap();
+        assert_eq!(payload["task"][0]["id"], "event");
+        assert!(
+            payload["recent_events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["id"] != "event")
+        );
+        assert!(
+            setup_request
+                .request
+                .check_output(json!({"events":[{"event_id":"active-0","candidates":[]}]}))
+                .is_err()
+        );
+        assert!(
+            setup_request
+                .request
+                .check_output(json!({"events":[{"event_id":"event","candidates":[]}]}))
+                .is_ok()
+        );
         let prepared = creative.prepare_setups(checked::<HookProposals>(json!({"events":[{"event_id":"event","candidates":[{"detail":"a note","existing_evidence":null,"future_direction":"read the note later","earliest_time":null,"required_conditions":[],"invalidating_conditions":[]}]}]}))).unwrap();
         assert!(creative.state.creative.hooks.is_empty());
         let duplicate = PreparedSetups {
