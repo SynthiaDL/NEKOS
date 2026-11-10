@@ -20,8 +20,6 @@ enum Component {
     Interaction,
     #[value(name = "drama_events")]
     Events,
-    #[value(name = "drama_metrics")]
-    Metrics,
     #[value(name = "drama_characterizations")]
     Characterizations,
     #[value(name = "relationships")]
@@ -33,7 +31,6 @@ impl Component {
             Self::Persona => PlanningTask::Persona,
             Self::Interaction => PlanningTask::Interaction,
             Self::Events => PlanningTask::Events,
-            Self::Metrics => PlanningTask::Metrics,
             Self::Characterizations => PlanningTask::Characterizations,
             Self::Relationships => PlanningTask::Relationships,
         }

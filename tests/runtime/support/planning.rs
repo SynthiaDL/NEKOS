@@ -58,10 +58,7 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
             {
                 return Ok(output(serde_json::json!({"background_pipeline":{}})));
             }
-            if matches!(
-                r.name.as_str(),
-                "drama_persona" | "drama_metrics" | "drama_characterizations"
-            ) {
+            if matches!(r.name.as_str(), "drama_persona" | "drama_characterizations") {
                 assert!(
                     input.get("current_input").is_none(),
                     "committed recognition must not use the uncommitted turn, including at the first boundary"
@@ -104,20 +101,7 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
             let reviews = state["directions"].as_array().into_iter().flatten().filter_map(|d| d.get("episode")).map(|e| {
                 serde_json::json!({"episode_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null})).collect::<Vec<_>>()})
             }).collect::<Vec<_>>();
-            let metrics = if input["drama"]["metrics_ready"] == true {
-                let evidence: Vec<_> = input["drama"]["metric_window"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .take(2)
-                    .map(|t| serde_json::json!({"turn":t["turn"]}))
-                    .collect();
-                serde_json::json!({"actors":chars.iter().map(|a|serde_json::json!({"actor":a,
-                    "persona_facets":"mostly_repeating","evidence":evidence})).collect::<Vec<_>>()})
-            } else {
-                serde_json::Value::Null
-            };
-            let assessment = serde_json::json!({"metrics":metrics,"reviews":reviews,
+            let assessment = serde_json::json!({"reviews":reviews,
                 "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
                 "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
                 "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"pending_requests":[],"activity_recheck":null,"activity_turns":input["drama"]["activity_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"scenes":[],"activities":[]})).collect::<Vec<_>>()});
@@ -184,7 +168,6 @@ pub(crate) async fn warmup_drama(
     crate::typestate::edit_drama(&mut warmup, |config| {
         *config.turn_pressure_mut() = 0.0;
         *config.minute_cap_mut() = 0.0;
-        config.intervention_mut().persona_pressure = 0.0;
     });
     let runtime = fixture_runtime(
         storage.clone(),

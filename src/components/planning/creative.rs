@@ -20,6 +20,35 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+/// One opening opportunity, independent of casting and candidate selection RNG streams.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub(crate) struct OpeningComedyDraw {
+    enabled: bool,
+    probability: f64,
+    roll: Option<f64>,
+    requested: bool,
+}
+impl OpeningComedyDraw {
+    fn prepare(
+        config: &crate::components::planning::drama::events::OpeningComedyConfig,
+        seed: &str,
+    ) -> Self {
+        use rand::{Rng, SeedableRng, rngs::StdRng};
+        use sha2::{Digest, Sha256};
+        let roll = config.enabled.then(|| {
+            let mut rng =
+                StdRng::from_seed(Sha256::digest(format!("{seed}\nopening-comedy-v1")).into());
+            rng.random::<f64>()
+        });
+        Self {
+            enabled: config.enabled,
+            probability: config.probability,
+            requested: roll.is_some_and(|value| value < config.probability),
+            roll,
+        }
+    }
+}
+
 fn same_origin<T: PartialEq>(actual: &T, expected: &T) -> Result<()> {
     if actual != expected {
         return Err(ComponentError::InvalidModelOutput(
@@ -54,6 +83,7 @@ pub(crate) enum OpeningPlan {
     Opening {
         direction: crate::components::planning::drama::Direction,
         constraints: super::designer::OpeningConstraints,
+        comedy: OpeningComedyDraw,
     },
     Payoff {
         hook: crate::components::planning::drama::events::Hook,
@@ -61,6 +91,12 @@ pub(crate) enum OpeningPlan {
     },
 }
 impl OpeningPlan {
+    fn comedy(&self) -> Option<&OpeningComedyDraw> {
+        match self {
+            Self::Opening { comedy, .. } => Some(comedy),
+            Self::Payoff { .. } => None,
+        }
+    }
     fn kind(&self) -> OpeningKind {
         match self {
             Self::Opening { .. } => OpeningKind::Opening,
@@ -105,6 +141,15 @@ enum CreativeRequest<'a> {
         diagnosis: &'a OpeningReview,
     },
 }
+impl<'a> CreativeRequest<'a> {
+    fn opening_comedy(self) -> Option<&'a OpeningComedyDraw> {
+        match self {
+            Self::Setups(_) => None,
+            Self::Generate(plan) => plan.comedy(),
+            Self::Review(selected) | Self::Revise { selected, .. } => selected.plan.comedy(),
+        }
+    }
+}
 #[derive(Serialize)]
 struct CreativeInput<'a, T> {
     scene: &'a str,
@@ -119,6 +164,8 @@ struct CreativeInput<'a, T> {
     candidate_count: usize,
     phase: &'static str,
     task: &'a T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opening_comedy: Option<&'a OpeningComedyDraw>,
     #[serde(skip_serializing_if = "Option::is_none")]
     selected_opening: Option<&'a Opening>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -253,6 +300,7 @@ impl<'a> CreativePlanning<'a> {
                 .collect();
             Some(OpeningPlan::Opening {
                 direction: pending.direction.clone(),
+                comedy: OpeningComedyDraw::prepare(&config.event_designer().opening_comedy, &seed),
                 constraints: super::designer::OpeningConstraints {
                     foreground,
                     required,
@@ -362,6 +410,7 @@ impl<'a> CreativePlanning<'a> {
                 _ => "opening",
             },
             task: &task_payload,
+            opening_comedy: request.opening_comedy(),
             selected_opening,
             diagnosis,
         };
@@ -467,7 +516,7 @@ impl<'a> CreativePlanning<'a> {
         )?;
         let valid = indices;
         let phase = plan.kind().phase();
-        let (trace, outcome) = if valid.is_empty() {
+        let (mut trace, outcome) = if valid.is_empty() {
             (
                 json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate; allocation not consumed"}),
                 OpeningOutcome::Empty {
@@ -491,6 +540,9 @@ impl<'a> CreativePlanning<'a> {
                 })),
             )
         };
+        if let Some(comedy) = plan.comedy() {
+            trace["opening_comedy"] = serde_json::to_value(comedy)?;
+        }
         Ok(OpeningSelection {
             origin: self.preparation,
             trace,
@@ -667,6 +719,58 @@ mod tests {
     }
 
     #[test]
+    fn comedy_draw_is_stable_bounded_and_independent_of_candidate_selection() {
+        use crate::components::planning::drama::events::OpeningComedyConfig;
+        let mut results = BTreeSet::new();
+        for n in 0..128 {
+            let seed = format!("branch:parent:{n}");
+            let before = crate::components::planning::drama::pick(&seed, "opening", &[1; 5]);
+            let config = OpeningComedyConfig {
+                enabled: true,
+                probability: 0.25,
+            };
+            let draw = OpeningComedyDraw::prepare(&config, &seed);
+            assert_eq!(draw, OpeningComedyDraw::prepare(&config, &seed));
+            assert!((0.0..1.0).contains(&draw.roll.unwrap()));
+            results.insert(draw.requested);
+            assert!(
+                !OpeningComedyDraw::prepare(
+                    &OpeningComedyConfig {
+                        enabled: true,
+                        probability: 0.0
+                    },
+                    &seed
+                )
+                .requested
+            );
+            assert!(
+                OpeningComedyDraw::prepare(
+                    &OpeningComedyConfig {
+                        enabled: true,
+                        probability: 1.0
+                    },
+                    &seed
+                )
+                .requested
+            );
+            let disabled = OpeningComedyDraw::prepare(
+                &OpeningComedyConfig {
+                    enabled: false,
+                    probability: 1.0,
+                },
+                &seed,
+            );
+            assert!(disabled.roll.is_none());
+            assert!(!disabled.requested);
+            assert_eq!(
+                before,
+                crate::components::planning::drama::pick(&seed, "opening", &[1; 5])
+            );
+        }
+        assert_eq!(results.len(), 2);
+    }
+
+    #[test]
     fn setup_prepared_hooks_apply_the_checked_transition_without_reinterpreting_the_proposal() {
         let prompts =
             crate::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
@@ -767,6 +871,13 @@ mod tests {
             origin: CreativePreparationId::new(),
             revision: OpeningRevisionId::new(),
             plan: OpeningPlan::Opening {
+                comedy: OpeningComedyDraw::prepare(
+                    &crate::components::planning::drama::events::OpeningComedyConfig {
+                        enabled: true,
+                        probability: 0.25,
+                    },
+                    "test",
+                ),
                 direction: crate::components::planning::drama::Direction {
                     opening: None,
                     core: crate::components::planning::drama::DirectionCore {
@@ -859,7 +970,6 @@ mod tests {
                     active_facets: vec![],
                 })
                 .collect(),
-            metrics: None,
             reviews: vec![],
             block_new_reason: None,
             facts: crate::components::planning::drama::events::FactReview::default(),

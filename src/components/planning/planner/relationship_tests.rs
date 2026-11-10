@@ -369,20 +369,6 @@ fn accept_with_ordinary_drama(
         RecognitionResult::Persona(persona),
         RecognitionResult::Interaction(interaction),
         RecognitionResult::Events(events),
-        RecognitionResult::Metrics(MetricsResult {
-            metrics: crate::components::planning::drama::Metrics {
-                actors: planner
-                    .characters
-                    .iter()
-                    .map(|actor| crate::components::planning::drama::ActorMetrics {
-                        actor: actor.clone(),
-                        persona_facets:
-                            crate::components::planning::drama::Repetition::MostlyChanging,
-                        evidence: vec![],
-                    })
-                    .collect(),
-            },
-        }),
     ]
     .into_iter()
     .map(|value| {

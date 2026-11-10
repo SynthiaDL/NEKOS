@@ -76,9 +76,9 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 3 {
+        if file.version != 4 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v3 is supported",
+                "unsupported planning config version {}; only v4 is supported",
                 file.version
             )));
         }
@@ -230,6 +230,7 @@ struct RawCreative {
 #[serde(deny_unknown_fields)]
 struct RawDesigner {
     opening_review_enabled: bool,
+    opening_comedy: crate::components::planning::drama::events::OpeningComedyConfig,
     opening: RawCreative,
     setups: RawCreative,
     payoff: RawCreative,
@@ -254,9 +255,11 @@ fn designer(
     base: &Path,
     r: &RawDesigner,
 ) -> Result<crate::components::planning::drama::events::CreativePlanningConfig> {
+    r.opening_comedy.validate()?;
     Ok(
         crate::components::planning::drama::events::CreativePlanningConfig {
             opening_review_enabled: r.opening_review_enabled,
+            opening_comedy: r.opening_comedy.clone(),
             opening: creative(base, &r.opening)?,
             setups: creative(base, &r.setups)?,
             payoff: creative(base, &r.payoff)?,
@@ -278,9 +281,6 @@ struct RawCoupling {
 struct RawIntervention {
     activity_coupling: RawCoupling,
     diversity: crate::components::planning::drama::DiversityConfig,
-    window: usize,
-    minimum_samples: usize,
-    persona_pressure: f64,
     cooldown_turns: usize,
     activity_time: crate::components::planning::drama::time::ActivityTimeConfig,
     max_direction_actors: usize,
@@ -296,9 +296,6 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
             instructions: instructions(base, &v.activity_coupling.instructions_files)?,
         },
         diversity: v.diversity,
-        window: v.window,
-        minimum_samples: v.minimum_samples,
-        persona_pressure: v.persona_pressure,
         cooldown_turns: v.cooldown_turns,
         activity_time: v.activity_time,
         max_direction_actors: v.max_direction_actors,

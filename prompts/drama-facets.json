@@ -593,49 +593,6 @@
     "impact": "single_or_multi_beat"
   },
   {
-    "id": "azuki_5",
-    "characters": [
-      "红豆"
-    ],
-    "description": "极其介意被当作小孩子对待，在身高、年龄或长女威严受挑战时迅速炸毛较劲",
-    "boundary": "止于家庭姐妹间的气急败坏与滑稽较劲（如踩脚、跳起来喊叫），不产生真正的恶意争吵。",
-    "profiles": [
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "single_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "participation",
-        "target": "scene_npc"
-      },
-      {
-        "scale": "multi_beat",
-        "scale_weight": 1,
-        "relation_weight": 1,
-        "required": true,
-        "relation": "interaction",
-        "target": "scene_npc"
-      }
-    ],
-    "impact": "single_or_multi_beat"
-  },
-  {
     "id": "azuki_4",
     "characters": [
       "红豆"
@@ -1994,5 +1951,107 @@
       }
     ],
     "impact": "single_or_multi_beat"
+  },
+  {
+    "id": "chocola_5",
+    "characters": [
+      "巧克力"
+    ],
+    "description": "觉得香草可爱，想与她亲昵，主动靠近、亲吻或表达想继续亲近的愿望。",
+    "profiles": [
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "香草"
+        }
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "香草"
+        }
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "香草"
+        }
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "香草"
+        }
+      }
+    ],
+    "impact": "single_or_multi_beat",
+    "boundary": "不要求香草先亲近、害羞或出错，不预定她的回应；不把普通相伴都解释成亲热，也不以抗议作为继续的理由。"
+  },
+  {
+    "id": "coconut_5",
+    "characters": [
+      "椰子"
+    ],
+    "description": "享受与红豆说笑、逗弄的乐趣，主动拿眼前的事情逗姐姐，也会接着她的回应继续玩闹。",
+    "profiles": [
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "红豆"
+        }
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "红豆"
+        }
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": {
+          "specific": "红豆"
+        }
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": {
+          "specific": "红豆"
+        }
+      }
+    ],
+    "impact": "single_or_multi_beat",
+    "boundary": "围绕现场实际话题或表现，不为逗弄制造红豆害羞、出错或身材受嘲的情境，不预定她回嘴或接受；不把普通否认当作隐藏心意的证明。"
   }
 ]

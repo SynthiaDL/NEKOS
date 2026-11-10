@@ -109,8 +109,9 @@ fn production_targets_preserve_specific_relationships_and_reach_characterization
     for (id, target) in [
         ("maple_3", Target::Player),
         ("shigure_3", Target::SceneNpc),
-        ("azuki_5", Target::SceneNpc),
         ("vanilla_3", Target::Specific("巧克力".into())),
+        ("chocola_5", Target::Specific("香草".into())),
+        ("coconut_5", Target::Specific("红豆".into())),
         ("cinnamon_4", Target::Specific("枫".into())),
     ] {
         let f = c.facets().iter().find(|f| f.id == id).unwrap();

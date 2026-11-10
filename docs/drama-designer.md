@@ -4,15 +4,15 @@
 
 ## 识别与规划
 
-背景规划负责稀疏的后台活动终点；人物、互动、事件、指标与 coupling 分为显式任务。识别依据已提交上下文，玩家本轮尚未提交的输入不能充当已发生事件的证据。部件校验结果后才组装临时规划，后续失败不会推进世界。
+背景规划负责稀疏的后台活动终点；人物、互动、事件与 coupling 分为显式任务。识别依据已提交上下文，玩家本轮尚未提交的输入不能充当已发生事件的证据。部件校验结果后才组装临时规划，后续失败不会推进世界。
 
 规划窗口由 `PlanningConfig.input_windows` 按任务独立拥有，文件中位于 v2 `[planner.input_windows]`。Background 可仅使用规划配置与显式禁用的 Drama 运行；禁用 Drama 时不加载其目录及创作 prompt。`WorldPlanningSession` 接收规划配置和可选的已校验 Drama 配置，背景更新仍与启用的识别结果原子接受。
 
-Persona、Metrics、Characterizations 的输入只包含已提交回合；首轮同样不包含 `current_input`，Characterization 开关不会改变其他任务的输入。Interaction、Events 及 Background 可读取本轮输入作为意图或创作约束，不能将其当作已发生证据。
+Persona、Characterizations 的输入只包含已提交回合；首轮同样不包含 `current_input`，Characterization 开关不会改变其他任务的输入。Interaction、Events 及 Background 可读取本轮输入作为意图或创作约束，不能将其当作已发生证据。
 
 规划结果以 `WorldInputs` 暴露结构化背景与可选计时契约；Writer 和连续性审校分别拥有其请求文字的渲染。
 
-任务由 `PlanningTask` 直接选择其独立配置的客户端。Background、Persona、Interaction、Events、Metrics、Characterizations、Coupling 及各项 creative 分别绑定，不存在 Persona→Assessment→Planner 回退。
+任务由 `PlanningTask` 直接选择其独立配置的客户端。Background、Persona、Interaction、Events、Characterizations、Coupling 及各项 creative 分别绑定，不存在 Persona→Assessment→Planner 回退。
 
 `DramaConfig<ConfigChecked>` 固定已校验配置与人物名册；单项识别接受后，聚合在私有 `PreparedAdvance` 中固定世界快照和 `DramaAdvanceContext`，消费式推进保留已校验的必需角色及方向提案 review。生产和算法测试复用同一接受入口。状态转换规则见 [运行时架构](runtime-architecture.md#已验证状态的传递)。校验、选角、生命周期、调度、brief 和 trace 分开实现；trace 和 brief 有类型。不能从 trace JSON 反推运行时决策。
 
@@ -38,13 +38,13 @@ Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可
 
 ## 普通抽签压力与正文降重
 
-只有实际进入普通抽签才累加基础回合压力、剧情时间压力和新重复证据压力。冷却、禁止、容量及 payoff 优先级挡住时不消费重复证据，也不补发先前跳过的压力。至少一个人物被判重复且引用了高于自身已消费水位的正文轮次，本轮才增加一次 `persona_pressure`，多人不叠加。进入抽签即消费各重复人物的最新证据轮次，概率未命中或没有合法候选也不退回消费。
+只有实际进入普通抽签才累加基础回合压力与剧情时间压力：`turn_pressure + min(minutes, minute_cap) / minutes_per_pressure`；概率为 `min(累计压力 / probability_divisor, 1)`。冷却、禁止、容量及 payoff 优先级挡住时不加压、不补发跳过轮次的压力。成功安装普通方向后按既有规则重置压力和冷却。
 
-逐人物水位随可接受正文原子提交，压力重置、窗口滑动、证据重排或删减、标签消失后恢复均不清空水位。失败、取消和提交冲突不推进；fork 继承父边界。旧存档迁移将提交边界之前的证据设为已消费，保留已有压力。
+已移除 Planner Metrics 人物重复识别及其加压机制。实际记录中，Metrics 将人物持续享受新食物判为作用单一，而正文 corrector 可以合理保留首次体验；全局加压随后可能给其他人物安排 opening，无法定向解决原人物的重复，反而使事件更密集。没有选择继续收紧 Metrics 或增加去重反馈同步，因为这会保留两套重叠判断及间接调度反馈。现在只保留正文实际 facet 出现次数降权，以及初稿后的 [正文重复修正](repetition.md)。不引入 opening 固定间隔，不改变独立关系调度、方向容量、活动许可、随机种子或原子提交边界；仍可能连续抽中 opening，不保证无重复。
 
-重复识别比较人物实际采用的侧面、目标与作用；正常任务推进、新选择或实际作用改变不因同一性格持续出现而判重复。当前没有引入玩家意图或审美分类。模型判断仍可能误判，消费水位只防止同一批证据连续收费。 诊断中的 `repetition_pressure_increment` 单独记录本轮实际增加的重复压力；即使 `repeating_actors` 仍非空，该值也可以为零，便于核对旧证据是否被再次消费。
+移除范围包括模型任务、独立配置、prompt、结果契约、证据水位和诊断字段。旧存档混合压力在 v20 加载迁移时一次清零，详见 [持久化](persistence.md)。验证覆盖请求列表、配置拒绝旧字段、基础/时间压力、失败重放、旧状态迁移及保留的 facet 降权；实际质量和延迟效果须在后续运行观察。
 
-初稿后的 [正文重复修正](repetition.md) 与此处的 Metrics 识别及压力消费独立，不重抽或改写规划计数。它消费 Planning 明确提供的当前方向、角色化、独立关系取向、未发生 opening 和已提交事实投影；保护有效选中方向，允许调整重复的具体演法及未提交 opening 细节，不能撤销已提交事件或通过去重取消方向。保护边界及 SOFT 返修规则由该文档统一维护。
+正文重复修正保护有效选中方向，允许调整重复演法及未提交 opening 细节，不重抽、不取消方向、不回溯已提交事件。其 SOFT 返修权限保持不变。
 
 人物抽签使用等权，不再使用被选择次数或重复人物加倍。侧面权重仅保留正文实际出现次数反馈：`max(1, 1000 / (1 + 出现次数 × appearance_penalty))`，窗口由 `appearance_window` 独立配置；同轮同人物同侧面最多计一次。选中但未写出的侧面不计，不保留内部选择历史惩罚或未选中补偿。对象关系、忙碌程度、合法性及目录中的非降重权重仍由各自规则负责。
 
@@ -117,3 +117,19 @@ Setups 的 `task` 是已结束且尚未尝试生成伏笔的完整事件清单�
 验证入口：[drama](../tests/drama.rs)、[activity availability](../tests/activity_availability.rs)、[characterization](../tests/characterization.rs)、[proposal_feedback](../tests/proposal_feedback.rs)、[runtime planning](../tests/runtime/planning.rs)。真实表现质量通过 [评估方法](authoring/evaluation.md) 单独判断。
 
 `stays_in` 是新创作强调的场合范围约束，由现有场合及离场许可生成，不是固定座位或姿势的要求；场合内的转身、靠近、起身和换位仍按实际空间、行动条件与玩家权限判断。Writer 与 Revision Writer 以及规划 brief 的契约保持这一语义。内部规划字段、侧面标签、抽签结果与约束理由只指导创作，不作为正文、台词或选项中的内容或行动原因；来源／权限审校负责判定这类信息边界泄露，终验检查原修复残留及返修新引入的泄露。修复仅移除元说明、保留相容动作，不靠字段词语黑名单误伤剧情内正常用语，不改变响应结构或调度算法。离线验证覆盖配置加载及场合规划回归；生成效果待重放验证。
+
+## 新 opening 的喜剧机会
+
+新普通 opening 的喜剧机会是 Planning 的独立创作策略，参数由 [planning.toml](../planning.toml) 的 `drama_designer.event_designer.opening_comedy` 显式声明。只在 `RoundDecision` 已决定生成新普通 opening 时准备一次抽取；不按对话回合抽取，不建立跨轮挂起请求、冷却或累计补偿。payoff、setups 和已展开事件不抽取；未抽中时仍允许自然出现喜剧。候选数、模型和窗口仍使用 opening 自身独立配置，不增加模型阶段。
+
+`OpeningPlan::Opening` 持有固定的 `OpeningComedyDraw`。随机流使用既有语义种子与独立标签 `opening-comedy-v1`，不改变原有选角或候选选择随机流。关闭功能时不生成随机值；启用时比较 `[0,1)` 随机值与已校验概率。生成、review、revision 请求的 `opening_comedy` 显式携带 enabled、probability、roll、requested，不从提示词或候选文字反推模式。它进入请求/缓存身份；同边界技术重试、协议纠错和返修不重抽。抽取率描述创作机会，不保证相同比例的正文实际好笑。
+
+请求喜剧时，整批候选的 `beginning` 包含具体触发点与简短喜剧构思，允许提出 NPC 的可能理解、回应和笑点走向。候选应有实质不同的内容和展开，不只换名字；不限定成夸张宣言、全员吐槽或不断升级的往返。这是对普通 opening“不写后续反应链”契约的限定放宽，普通 opening 与 payoff 仍保持原范围。`new_details` 和 `unresolved` 的用途不变，不增加 `Opening` 存储字段。
+
+喜剧发展仍是可调整的未发生提案，不建立角色知识、意愿、承诺或实际事件，不预定玩家的新对白、行动与决定。Writer 初稿和返修只澄清提案读取权限，不追加全局喜剧或承接要求；不要求当轮演完全部发展。Opening review 仍只审既有行动的因果衔接，不评分笑点；revision 局部修复并保留相容构思，冲突部分可调整或放弃。实际状态仍仅由已提交正文建立。
+
+候选按原资格检查与抽签选择。没有合法候选时保留原空候选处理，不补发喜剧、不重新抽取、不另调一次普通生成；未来机会根据自己的边界决定。`opening_trace.opening_comedy` 保存本次模式及抽样，与已有选中结果随正常提交落盘。失败不提交世界变化，不记录“喜剧成功”；旧世界无需新增调度状态或迁移。
+
+采用本策略的依据是不同具体构思能给正文提供不同演法，并不说明已能稳定判断喜剧质量。没有选择全局增强 Writer（影响所有场景）、固定套路（排除其他有效演法）、仅写起手动作（不能表达简短构思）、模型评分调频（缺少可靠判定）或按轮抽取挂起（与实际创作机会脱节）。组件所有权、workflow 调度与原子提交规则保持不变；Inference/Storage 无喜剧业务分支。
+
+验证覆盖显式配置及概率边界、独立抽样、生成/审校/返修一致、失败重放、配置改变后的缓存失效、空候选不补发，以及 setups/payoff 隔离。真实效果须分别观察构思差异、人物吻合和正文表现，不以触发率或模型自评分代替质量评估。

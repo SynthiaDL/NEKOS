@@ -208,11 +208,7 @@ mod tests {
 
     #[test]
     fn checked_settings_require_every_enabled_instruction_at_the_boundary() {
-        for task in [
-            PlanningTask::Background,
-            PlanningTask::Persona,
-            PlanningTask::Metrics,
-        ] {
+        for task in [PlanningTask::Background, PlanningTask::Persona] {
             let (mut planning, drama) = loaded();
             planning.instructions.remove(&task);
             let error = CheckedPlanningConfig::new(planning, drama).unwrap_err();

@@ -224,6 +224,7 @@ impl DramaConfig {
 impl DramaConfigData {
     fn validate(&self, characters: &[String]) -> Result<()> {
         self.characterizations.validate(&self.facets, characters)?;
+        self.event_designer.opening_comedy.validate()?;
         for c in [
             &self.event_designer.opening,
             &self.event_designer.setups,

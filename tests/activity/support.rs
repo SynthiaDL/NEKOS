@@ -54,7 +54,6 @@ pub(super) fn fixture(
         [1, 2, 1],
     );
     let assessment = InterventionAssessment {
-        metrics: None,
         reviews: vec![],
         block_new_reason: None,
         facts: nekos::components::planning::drama::events::FactReview::default(),

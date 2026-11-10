@@ -71,7 +71,6 @@ pub trait PlanningFixture: Sized {
                         | Persona
                         | Interaction
                         | Events
-                        | Metrics
                         | Characterizations
                         | Relationships
                         | OpeningReview
@@ -95,7 +94,7 @@ pub trait PlanningFixture: Sized {
             PlanningTask::VARIANTS.iter().copied().filter(|task| {
                 matches!(
                     task,
-                    Persona | Events | Metrics | Characterizations | Relationships | OpeningReview
+                    Persona | Events | Characterizations | Relationships | OpeningReview
                 )
             }),
             client,
@@ -107,9 +106,10 @@ pub trait PlanningFixture: Sized {
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
-            PlanningTask::VARIANTS.iter().copied().filter(|task| {
-                matches!(task, Persona | Metrics | Characterizations | Relationships)
-            }),
+            PlanningTask::VARIANTS
+                .iter()
+                .copied()
+                .filter(|task| matches!(task, Persona | Characterizations | Relationships)),
             client,
         )
     }

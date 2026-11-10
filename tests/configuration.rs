@@ -563,15 +563,18 @@ fn complete_configuration_is_required_and_credentials_are_not_defaults() {
 #[test]
 fn function_models_are_independent_and_missing_bindings_never_inherit() {
     let source = include_str!("../runtime.toml").replace(
-        "[planning.metrics]\nbackend = \"codex-app-server\"\nmodel = \"gpt-6.1-sol\"",
-        "[planning.metrics]\nbackend = \"codex-app-server\"\nmodel = \"metrics-model\"",
+        "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"gpt-6.1-sol\"",
+        "[planning.interaction]\nbackend = \"codex-app-server\"\nmodel = \"interaction-model\"",
     );
     let mut c: crate::common::StartupFixture = RuntimeConfigFile::parse(&source)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap()
         .into();
-    assert_eq!(c.planning[&PlanningTask::Metrics].model(), "metrics-model");
+    assert_eq!(
+        c.planning[&PlanningTask::Interaction].model(),
+        "interaction-model"
+    );
     assert_eq!(c.planning[&PlanningTask::Persona].model(), "gpt-6.1-sol");
     assert_eq!(c.planning[&PlanningTask::Events].model(), "gpt-6.1-sol");
     for &task in PlanningTask::VARIANTS {
@@ -602,7 +605,7 @@ fn function_prompts_are_loaded_without_heading_conventions() {
     let p = crate::common::config_with_source("planning_config", &source, Path::new(".")).unwrap();
     let map = &p.planner.unwrap().instructions;
     assert!(map[&PlanningTask::Persona].contains("entirely independent"));
-    assert!(!map[&PlanningTask::Metrics].contains("entirely independent"));
+    assert!(!map[&PlanningTask::Interaction].contains("entirely independent"));
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -618,7 +621,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("version = 3", "version = 0", 1),
+            &source.replacen("version = 4", "version = 0", 1),
             Path::new(".")
         )
         .is_err()
@@ -712,7 +715,7 @@ async fn assembled_planning_client_keeps_its_explicit_store_and_native_session()
         .await
         .unwrap();
     let prepared = prepare_client(
-        config.planning[&PlanningTask::Metrics].clone(),
+        config.planning[&PlanningTask::Interaction].clone(),
         &config.llm_backends,
     )
     .unwrap();
@@ -1036,4 +1039,80 @@ fn disabled_repetition_still_validates_policy_but_does_not_validate_its_client()
     );
     config.review.repetition.focus_window = 0;
     assert!(config.into_unchecked().is_err());
+}
+
+#[test]
+fn retired_planner_metrics_configuration_is_rejected() {
+    use nekos::components::planning::config::file::PlanningConfigFile;
+    let planning = include_str!("../planning.toml");
+    for field in [
+        "window = 8",
+        "minimum_samples = 3",
+        "persona_pressure = 2.0",
+    ] {
+        let legacy = planning.replace(
+            "[drama_designer.intervention]",
+            &format!("[drama_designer.intervention]\n{field}"),
+        );
+        assert!(PlanningConfigFile::parse(&legacy).is_err(), "{field}");
+    }
+    let legacy =
+        include_str!("../runtime.toml").replace("[planning.persona]", "[planning.metrics]");
+    assert!(RuntimeConfigFile::parse(&legacy).is_err());
+    assert!(serde_json::from_value::<PlanningTask>(serde_json::json!("metrics")).is_err());
+}
+
+#[test]
+fn opening_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
+    let source = include_str!("../planning.toml");
+    let config =
+        crate::common::config_with_source("planning_config", source, Path::new(".")).unwrap();
+    let policy = &config
+        .drama_designer
+        .as_ref()
+        .unwrap()
+        .event_designer()
+        .opening_comedy;
+    assert!(policy.enabled);
+    assert!((policy.probability - 0.25).abs() < f64::EPSILON);
+    for enabled in [true, false] {
+        let source = source.replace(
+            "[drama_designer.event_designer.opening_comedy]\nenabled = true",
+            &format!("[drama_designer.event_designer.opening_comedy]\nenabled = {enabled}"),
+        );
+        for probability in ["-0.1", "1.1", "nan", "inf", "-inf"] {
+            let bad = source.replace(
+                "probability = 0.25",
+                &format!("probability = {probability}"),
+            );
+            assert!(
+                crate::common::config_with_source("planning_config", &bad, Path::new(".")).is_err()
+            );
+        }
+        for probability in ["0.0", "1.0"] {
+            let valid = source.replace(
+                "probability = 0.25",
+                &format!("probability = {probability}"),
+            );
+            assert!(
+                crate::common::config_with_source("planning_config", &valid, Path::new("."))
+                    .is_ok()
+            );
+        }
+    }
+    for missing in [
+        source.replace(
+            "[drama_designer.event_designer.opening_comedy]\nenabled = true\nprobability = 0.25\n",
+            "",
+        ),
+        source.replace("probability = 0.25\n", ""),
+        source.replace(
+            "[drama_designer.event_designer.opening_comedy]\nenabled = true\n",
+            "[drama_designer.event_designer.opening_comedy]\n",
+        ),
+    ] {
+        assert!(
+            crate::common::config_with_source("planning_config", &missing, Path::new(".")).is_err()
+        );
+    }
 }

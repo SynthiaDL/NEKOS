@@ -1,7 +1,7 @@
 //! Each function selects typed business inputs before rendering a transport request.
 use super::{
-    EventsResult, InteractionResult, MetricsResult, PersonaResult, PlanningRequest, PlanningTask,
-    Result, StructuredRequest, WorldPlanningSession, invalid,
+    EventsResult, InteractionResult, PersonaResult, PlanningRequest, PlanningTask, Result,
+    StructuredRequest, WorldPlanningSession, invalid,
 };
 use crate::components::context::TranscriptTurn;
 use crate::components::planning::characterization::Candidate;
@@ -120,12 +120,6 @@ struct EventInput<'a> {
     enabled: bool,
     event_turns: Vec<TurnRef>,
     state: RecognitionState<'a, EventCreative<'a>>,
-}
-#[derive(Serialize)]
-struct MetricInput {
-    enabled: bool,
-    metric_window: Vec<TurnRef>,
-    metrics_ready: bool,
 }
 #[derive(Serialize)]
 struct CharacterizationContext<'a> {
@@ -363,7 +357,7 @@ impl WorldPlanningSession<'_> {
     ) -> Result<PlanningRequest> {
         let include_input = !matches!(
             task,
-            PlanningTask::Persona | PlanningTask::Metrics | PlanningTask::Characterizations
+            PlanningTask::Persona | PlanningTask::Characterizations
         );
         let input = RecognitionInput {
             common: self.common(task.label(), drama, &turns, include_input),
@@ -578,28 +572,6 @@ impl WorldPlanningSession<'_> {
             rules,
         )
     }
-    fn metric_request(&self, rules: &str) -> Result<PlanningRequest> {
-        let mut turns: BTreeSet<_> = self
-            .recent_turns(PlanningTask::Metrics)
-            .into_iter()
-            .collect();
-        let window: Vec<_> = self
-            .metric_window(self.drama_config()?.intervention().window)
-            .into_iter()
-            .map(|t| t.turn)
-            .collect();
-        turns.extend(&window);
-        self.recognition_request::<_, MetricsResult>(
-            PlanningTask::Metrics,
-            MetricInput {
-                enabled: true,
-                metric_window: turn_refs(window),
-                metrics_ready: true,
-            },
-            turns,
-            rules,
-        )
-    }
     fn relationships_request(&self) -> Result<PlanningRequest> {
         let opportunity_turns = self.recent_turns(PlanningTask::Relationships);
         let through = u64::try_from(self.state().relationships.through)
@@ -661,15 +633,6 @@ impl WorldPlanningSession<'_> {
             self.interaction_request(state, rules(PlanningTask::Interaction))?,
             self.event_request(state, rules(PlanningTask::Events))?,
         ]);
-        if self
-            .context()
-            .transcript
-            .len()
-            .min(self.drama_config()?.intervention().window)
-            >= self.drama_config()?.intervention().minimum_samples
-        {
-            requests.push(self.metric_request(rules(PlanningTask::Metrics))?);
-        }
         Ok(requests)
     }
 }

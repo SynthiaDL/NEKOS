@@ -1,4 +1,4 @@
-version = 3
+version = 4
 
 [planner]
 enabled = true
@@ -9,7 +9,6 @@ background = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/bac
 persona = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/persona.md"]
 interaction = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/interaction.md"]
 events = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/events.md"]
-metrics = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/metrics.md"]
 characterizations = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/characterizations.md"]
 relationships = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/relationships.md"]
 
@@ -25,9 +24,6 @@ probability_divisor = 12.0
 cast_weights = [1, 2, 1]
 
 [drama_designer.intervention]
-window = 8
-minimum_samples = 3
-persona_pressure = 2.0
 cooldown_turns = 0
 max_direction_actors = 4
 sampling_seed = "branch"
@@ -62,6 +58,10 @@ appearance_penalty = 2
 
 [drama_designer.event_designer]
 opening_review_enabled = true
+
+[drama_designer.event_designer.opening_comedy]
+enabled = true
+probability = 0.25
 
 [drama_designer.event_designer.opening]
 candidate_count = 5
@@ -103,7 +103,6 @@ background = 8
 persona = 8
 interaction = 0
 events = 0
-metrics = 8
 characterizations = 8
 relationships = 8
 coupling = 8

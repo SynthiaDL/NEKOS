@@ -16,7 +16,7 @@ pub async fn planning_state(storage: &Storage, session: &Session) -> Result<Plan
         .await?
         .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
     let (_, version, payload) = document.into_parts();
-    if !matches!(version, 16..=19) {
+    if !matches!(version, 16..=20) {
         return Err(crate::components::error::Error::IncompatiblePlanningState.into());
     }
     let payload = payload.ok_or(crate::components::error::Error::IncompatiblePlanningState)?;

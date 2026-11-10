@@ -15,7 +15,6 @@ impl PlanningTask {
             Self::Persona => "drama_persona",
             Self::Interaction => "drama_interaction",
             Self::Events => "drama_events",
-            Self::Metrics => "drama_metrics",
             Self::Characterizations => "drama_characterizations",
             Self::Relationships => "relationship_characterizations",
             Self::Coupling => "activity_coupling",
@@ -110,11 +109,6 @@ pub struct EventsResult {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct MetricsResult {
-    pub metrics: crate::components::planning::drama::Metrics,
-}
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct CharacterizationsResult {
     pub characterizations: Vec<String>,
 }
@@ -150,7 +144,6 @@ pub enum RecognitionResult {
     Persona(PersonaResult),
     Interaction(InteractionResult),
     Events(EventsResult),
-    Metrics(MetricsResult),
     Relationships(RelationshipsResult),
     Coupling(crate::components::planning::drama::ActivityCoupling),
 }
@@ -160,7 +153,6 @@ impl RecognitionResult {
             PlanningTask::Persona => Self::Persona(serde_json::from_value(value)?),
             PlanningTask::Interaction => Self::Interaction(serde_json::from_value(value)?),
             PlanningTask::Events => Self::Events(serde_json::from_value(value)?),
-            PlanningTask::Metrics => Self::Metrics(serde_json::from_value(value)?),
             PlanningTask::Relationships => Self::Relationships(serde_json::from_value(value)?),
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
             _ => {

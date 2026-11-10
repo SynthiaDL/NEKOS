@@ -124,7 +124,6 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
             },
         ],
         drama: Some(InterventionAssessment {
-            metrics: None,
             reviews: vec![Review {
                 episode_id: "game-direction".into(),
                 status: ReviewStatus::Interrupted,
@@ -215,17 +214,6 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         scenes: vec![],
         activities: vec![],
     }];
-    assessment.metrics = Some(nekos::components::planning::drama::Metrics {
-        actors: assessment
-            .eligibility
-            .iter()
-            .map(|e| nekos::components::planning::drama::ActorMetrics {
-                actor: e.actor.clone(),
-                persona_facets: nekos::components::planning::drama::Repetition::MostlyChanging,
-                evidence: vec![],
-            })
-            .collect(),
-    });
     let update = &mut assessment.facts.event_updates[0];
     update.status = EventStatus::Active;
     update.unresolved.clear();

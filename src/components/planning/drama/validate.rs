@@ -1,25 +1,16 @@
 use super::{
-    AppearanceBatch, BTreeSet, ConfigChecked, DramaConfig, DramaState, InterventionAssessment,
-    Result, advance::DramaAdvanceContext, invalid,
+    AppearanceBatch, BTreeSet, ConfigChecked, DramaConfig, DramaState, Result,
+    advance::DramaAdvanceContext, invalid,
 };
 
 /// Aggregate conditions depend on the complete batch and are checked once at advancement.
-pub(super) fn check_boundary(
-    state: &DramaState,
-    a: &InterventionAssessment,
-    ctx: &DramaAdvanceContext<'_>,
-) -> Result<()> {
-    let v = ctx.config.intervention();
+pub(super) fn check_boundary(state: &DramaState, ctx: &DramaAdvanceContext<'_>) -> Result<()> {
     if !ctx.minutes.is_finite()
         || ctx.minutes < 0.0
         || !state.pressure.is_finite()
         || state.pressure < 0.0
-        || ctx.window_turns.len() > v.window
-        || ctx.window_turns.iter().any(|t| *t == 0 || *t >= ctx.turn)
-        || ctx.window_turns.windows(2).any(|w| w[0] >= w[1])
-        || (ctx.window_turns.len() >= v.minimum_samples) != a.metrics.is_some()
     {
-        return Err(invalid("invalid metric window, readiness, or pressure"));
+        return Err(invalid("invalid elapsed minutes or pressure"));
     }
     Ok(())
 }
@@ -113,44 +104,6 @@ fn validate_eligibility(
     Ok(())
 }
 
-impl super::Metrics {
-    pub fn validate(
-        &self,
-        config: &super::DramaConfig<super::ConfigChecked>,
-        player: &str,
-        window_turns: &[usize],
-    ) -> Result<()> {
-        let characters = config.characters();
-        let metrics = self;
-        {
-            let expected: BTreeSet<_> =
-                characters.iter().filter(|c| c.as_str() != player).collect();
-            let actual: BTreeSet<_> = metrics.actors.iter().map(|m| &m.actor).collect();
-            if expected != actual
-                || actual.len() != metrics.actors.len()
-                || metrics.actors.iter().any(|m| {
-                    m.repeating()
-                        && m.evidence
-                            .iter()
-                            .map(|e| e.turn)
-                            .collect::<BTreeSet<_>>()
-                            .len()
-                            < 2
-                })
-                || metrics
-                    .actors
-                    .iter()
-                    .flat_map(|m| &m.evidence)
-                    .any(|e| !window_turns.contains(&e.turn))
-            {
-                return Err(invalid(
-                    "metrics must cover every NPC once; repetition needs evidence from at least two window turns",
-                ));
-            }
-        }
-        Ok(())
-    }
-}
 pub fn validate_persona(
     config: &super::DramaConfig<super::ConfigChecked>,
     eligibility: &[super::Eligibility],

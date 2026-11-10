@@ -36,7 +36,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(runtime.run_turn(&session.id, "", "failed").await.is_err());
     assert_eq!(planning_state(&storage, &session).await.unwrap(), initial);
-    assert_eq!(planner.calls.lock().unwrap().len(), 5);
+    assert_eq!(planner.calls.lock().unwrap().len(), 4);
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
@@ -46,7 +46,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
     let first = runtime.run_turn(&session.id, "", "first").await.unwrap();
-    assert_eq!(planner.calls.lock().unwrap().len(), 5);
+    assert_eq!(planner.calls.lock().unwrap().len(), 4);
     let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
@@ -130,21 +130,13 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
 }
 
 #[tokio::test]
-async fn repetition_watermarks_replay_after_failure_and_fork_with_world_boundary() {
+async fn planning_state_replays_after_failure_and_forks_with_world_boundary() {
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
     let before = planning_state(&storage, &session).await.unwrap();
-    assert!(
-        before
-            .drama
-            .as_ref()
-            .unwrap()
-            .persona_evidence_watermarks
-            .is_empty()
-    );
     let planner = EndpointClient::default();
     let config = endpoint_prompts();
     let runtime = fixture_runtime(
@@ -177,13 +169,12 @@ async fn repetition_watermarks_replay_after_failure_and_fork_with_world_boundary
         .run_turn(&session.id, "", "repetition-retry")
         .await
         .unwrap();
-    assert_eq!(planner.calls.lock().unwrap().len(), 5);
+    assert_eq!(planner.calls.lock().unwrap().len(), 4);
     let boundary = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
-    let watermarks = &boundary.drama.as_ref().unwrap().persona_evidence_watermarks;
-    assert_eq!(watermarks.len(), 8);
-    assert!(watermarks.values().all(|turn| *turn == 2));
+    let saved = serde_json::to_value(&boundary).unwrap();
+    assert!(saved["drama"].get("persona_evidence_watermarks").is_none());
     let second = runtime
         .run_turn(&session.id, "", "repetition-next")
         .await
@@ -244,8 +235,8 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    // Background, four recognition tasks (metrics ready), and the Gemini gate start together.
-    let barrier = Arc::new(Barrier::new(6));
+    // Background, three recognition tasks, and the Gemini gate start together.
+    let barrier = Arc::new(Barrier::new(5));
     let planner = EndpointClient {
         ready: Some(barrier.clone()),
         ..Default::default()

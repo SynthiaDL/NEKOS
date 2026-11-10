@@ -228,7 +228,6 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         .into_iter()
         .collect();
     let mut assessment = InterventionAssessment {
-        metrics: None,
         reviews: vec![],
         facts: FactReview::default(),
         activity_turns: vec![],

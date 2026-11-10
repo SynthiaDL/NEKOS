@@ -171,13 +171,6 @@ thinking = "backend"
 provider = ""
 max_output_tokens = 0
 
-[planning.metrics]
-backend = "codex-app-server"
-model = "gpt-6.1-sol"
-reasoning_effort = "medium"
-thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [planning.characterizations]
 backend = "codex-app-server"

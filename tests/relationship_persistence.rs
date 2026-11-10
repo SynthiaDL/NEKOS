@@ -68,13 +68,13 @@ async fn v17_migrates_at_visible_head_including_inherited_documents_and_forks() 
     let one = commit(&storage, &session, 1, vec![document.clone()]).await;
     let two = commit(&storage, &one, 2, vec![]).await;
     let migrated = planning_state(&storage, &two).await.unwrap();
-    assert_eq!(migrated.version, 19);
+    assert_eq!(migrated.version, 20);
     assert_eq!(migrated.relationships.through, 2);
     assert_eq!(migrated.relationships.last_advanced_turn, 2);
     assert!(migrated.relationships.groups.is_empty());
     assert!(migrated.relationships.choice.is_none());
     assert!(migrated.relationships.trace.is_none());
-    assert_eq!(json!(migrated.drama.as_ref().unwrap().pressure), json!(8.5));
+    assert_eq!(json!(migrated.drama.as_ref().unwrap().pressure), json!(0.0));
     let fork = fork_before_validating_planning(&storage, &two.id, "turn-2")
         .await
         .unwrap();
@@ -104,7 +104,7 @@ async fn v17_migrates_at_visible_head_including_inherited_documents_and_forks() 
 }
 
 #[tokio::test]
-async fn v16_chain_migration_preserves_prior_pressure_and_evidence_consumption_fix() {
+async fn v16_chain_migration_removes_legacy_repetition_pressure() {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("planning.db")).await.unwrap();
     let mut source = legacy_state(16);
@@ -117,14 +117,12 @@ async fn v16_chain_migration_preserves_prior_pressure_and_evidence_consumption_f
         .unwrap();
     let current = commit(&storage, &session, 1, vec![document.clone()]).await;
     let migrated = planning_state(&storage, &current).await.unwrap();
-    assert_eq!(migrated.version, 19);
+    assert_eq!(migrated.version, 20);
     assert_eq!(migrated.relationships.through, 1);
     assert_eq!(migrated.relationships.last_advanced_turn, 1);
     assert!(migrated.relationships.groups.is_empty());
     let drama = migrated.drama.as_ref().unwrap();
-    assert_eq!(json!(drama.pressure), json!(6.25));
-    assert_eq!(drama.persona_evidence_floor, 1);
-    assert!(drama.persona_evidence_watermarks.is_empty());
+    assert_eq!(json!(drama.pressure), json!(0.0));
     let migrated_json = serde_json::to_value(migrated).unwrap();
     for removed in ["topology", "history", "facet_history", "missed_facets"] {
         assert!(migrated_json["drama"].get(removed).is_none());

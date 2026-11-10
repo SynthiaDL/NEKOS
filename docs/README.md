@@ -8,7 +8,7 @@
 
 已实施的设计与取舍：[活动保护与方向记账简化提案](activity-protection-proposal.md)。
 
-已批准的跨功能变更及取舍见 [Planning 简化设计](planning-simplification-proposal.md)：重复证据去重、移除拓扑及内部选择降重、表达控制配置化。
+已批准的跨功能变更及取舍见 [Planning 简化设计](planning-simplification-proposal.md)：移除 Planner 重复加压、拓扑及内部选择降重、表达控制配置化。
 
 | 文档 | 内容 | 应随哪些变化更新 |
 | --- | --- | --- |

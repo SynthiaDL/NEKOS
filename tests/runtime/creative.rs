@@ -49,7 +49,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     let first = runtime.run_turn(&session.id, "", "retry").await.unwrap();
     let second = runtime.run_turn(&session.id, "继续", "next").await.unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
-    assert_eq!(planner.calls.lock().unwrap().len(), 10);
+    assert_eq!(planner.calls.lock().unwrap().len(), 8);
     let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap();
@@ -78,7 +78,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
 }
 
 #[tokio::test]
-async fn no_opening_candidates_keeps_pressure_and_consumes_repetition_evidence() {
+async fn no_opening_candidates_keeps_base_and_time_pressure() {
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -88,25 +88,33 @@ async fn no_opening_candidates_keeps_pressure_and_consumes_repetition_evidence()
         empty: true,
         ..Default::default()
     };
+    let mut config = event_prompts();
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.event_designer_mut().opening_comedy.enabled = true;
+        drama.event_designer_mut().opening_comedy.probability = 1.0;
+    });
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
         FakeCorrector::passing(1),
-        event_prompts(),
+        config,
     )
     .unwrap()
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
-    .with_fixture_creative(Arc::new(creator));
+    .with_fixture_creative(Arc::new(creator.clone()));
     runtime.run_turn(&session.id, "", "one").await.unwrap();
     let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
         .unwrap();
-    assert!((state.pressure - 14.2).abs() < f64::EPSILON);
+    assert!((state.pressure - 12.2).abs() < f64::EPSILON);
     assert!(state.directions.is_empty());
-    assert!(!state.persona_evidence_watermarks.is_empty());
     assert!(state.pending_allocation.is_none());
+    assert_eq!(creator.calls.lock().unwrap().len(), 1);
+    let trace = state.creative.opening_trace.unwrap();
+    assert_eq!(trace["opening_comedy"]["requested"], true);
+    assert!(trace["selected_index"].is_null());
 }
 
 #[tokio::test]
@@ -214,6 +222,14 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     runtime.run_turn(&session.id, "", "payoff").await.unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 2);
     assert_eq!(creator.calls.lock().unwrap()[1]["phase"], "payoff");
+    assert!(
+        creator
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|input| input.get("opening_comedy").is_none())
+    );
     let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -250,7 +266,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         .unwrap();
     assert_eq!(state.creative.hooks[0].status, HookStatus::Recovered);
     assert_eq!(creator.calls.lock().unwrap().len(), 2);
-    assert_eq!(planner.calls.lock().unwrap().len(), 22);
+    assert_eq!(planner.calls.lock().unwrap().len(), 20);
 }
 
 #[tokio::test]
@@ -321,4 +337,89 @@ async fn designer_setups_and_opening_run_concurrently() {
     assert_eq!(calls.len(), 2);
     assert!(calls.iter().any(|c| c["phase"] == "setups"));
     assert!(calls.iter().any(|c| c["phase"] == "opening"));
+    assert!(
+        calls
+            .iter()
+            .find(|c| c["phase"] == "setups")
+            .unwrap()
+            .get("opening_comedy")
+            .is_none()
+    );
+    assert!(calls.iter().find(|c| c["phase"] == "opening").unwrap()["opening_comedy"].is_object());
+}
+
+#[tokio::test]
+async fn comedy_policy_change_invalidates_preparation_without_changing_candidate_draw() {
+    let (_dir, storage) = database().await;
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let session = warmup_drama(&storage, &session).await;
+    let creator = CreativeClient::default();
+    let planner = EndpointClient::default();
+    let mut config = event_prompts();
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.event_designer_mut().opening_comedy.enabled = true;
+        drama.event_designer_mut().opening_comedy.probability = 0.0;
+    });
+    let first_writer = FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
+        "writer failed".into(),
+    )
+    .into())]);
+    let first_inputs = first_writer.writes.clone();
+    let runtime = fixture_runtime(
+        storage.clone(),
+        first_writer,
+        FakeCorrector::passing(1),
+        config.clone(),
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(planner.clone()))
+    .with_fixture_creative(Arc::new(creator.clone()));
+    let before = planning_state(&storage, &session).await.unwrap();
+    assert!(
+        runtime
+            .run_turn(&session.id, "", "ordinary-failed")
+            .await
+            .is_err()
+    );
+    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    crate::typestate::edit_drama(&mut config, |drama| {
+        drama.event_designer_mut().opening_comedy.probability = 1.0;
+    });
+    let writer = FakeWriter::successful(1);
+    let inputs = writer.writes.clone();
+    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
+        .unwrap()
+        .with_fixture_recognition(Arc::new(planner))
+        .with_fixture_creative(Arc::new(creator.clone()));
+    runtime
+        .run_turn(&session.id, "", "comedy-retry")
+        .await
+        .unwrap();
+    let calls = creator.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2); // Old ordinary candidate batch must not be replayed.
+    assert_eq!(calls[0]["opening_comedy"]["requested"], false);
+    assert_eq!(calls[1]["opening_comedy"]["requested"], true);
+    assert_eq!(
+        calls[0]["opening_comedy"]["roll"],
+        calls[1]["opening_comedy"]["roll"]
+    );
+    // Fixture returns the same candidates; only the creative request mode changed.
+    let before_writer = first_inputs.lock().unwrap()[0].clone();
+    let after_writer = inputs.lock().unwrap()[0].clone();
+    for n in 0..5 {
+        let marker = format!("相容细节{n}");
+        assert_eq!(
+            before_writer.contains(&marker),
+            after_writer.contains(&marker)
+        );
+    }
+    let committed = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        committed.drama.unwrap().creative.opening_trace.unwrap()["opening_comedy"],
+        calls[1]["opening_comedy"]
+    );
 }

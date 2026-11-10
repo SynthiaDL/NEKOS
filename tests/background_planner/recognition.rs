@@ -54,7 +54,7 @@ fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns(
             assert_eq!(text.matches(&format!("正文标记-{turn:02}。")).count(), 1);
         }
         match task.task {
-            PlanningTask::Persona | PlanningTask::Metrics => {
+            PlanningTask::Persona => {
                 assert_eq!(turns, (5..=12).collect::<Vec<_>>());
                 assert!(input.get("current_input").is_none());
             }
@@ -156,10 +156,7 @@ fn recognition_tasks_have_disjoint_contracts_and_scoped_context() {
             request.request.instructions.contains("### 逐轮活动"),
             kind == PlanningTask::Interaction
         );
-        assert_eq!(
-            request.request.instructions.contains("### 逐人物侧面重复"),
-            kind == PlanningTask::Metrics
-        );
+        assert!(!request.request.instructions.contains("### 逐人物侧面重复"));
         assert!(
             request.request.schema["$defs"]
                 .get("InterventionAssessment")
@@ -278,7 +275,7 @@ fn typed_recognition_assembly_is_order_independent_and_rejects_partial_or_duplic
     crate::typestate::accept_world(
         &mut expected,
         serde_json::from_value(json!({"background":background,"appearances":[],"drama":{
-            "metrics":null,"eligibility":persona["eligibility"],
+            "eligibility":persona["eligibility"],
             "activity_turns":[],"required_actors":[],"pending_requests":[],
             "reviews":[],"facts":events["facts"],"block_new_reason":events["block_new_reason"]
         }}))
@@ -575,12 +572,8 @@ fn migration_recheck_is_explicit_atomic_and_feeds_new_activity_continuations() {
     let events = planner
         .check_recognition(Recognition::new(events), &background)
         .unwrap();
-    let metrics = RecognitionResult::decode(PlanningTask::Metrics, json!({"metrics":{"actors":cast.iter().map(|actor|json!({"actor":actor,"persona_facets":"mostly_changing","evidence":[]})).collect::<Vec<_>>()}})).unwrap();
-    let metrics = planner
-        .check_recognition(Recognition::new(metrics), &background)
-        .unwrap();
     planner
-        .prepare_recognitions(background, vec![persona, interaction, events, metrics])
+        .prepare_recognitions(background, vec![persona, interaction, events])
         .unwrap()
         .apply(&mut planner)
         .unwrap();

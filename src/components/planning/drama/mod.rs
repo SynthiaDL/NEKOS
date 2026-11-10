@@ -24,9 +24,6 @@ pub struct InterventionConfig {
     pub activity_coupling: ActivityCouplingConfig,
     /// Actual appearance feedback for dramatic casting.
     pub diversity: DiversityConfig,
-    pub window: usize,
-    pub minimum_samples: usize,
-    pub persona_pressure: f64,
     pub cooldown_turns: usize,
     /// How long recognized activities typically last; governs leaving and approaching.
     pub activity_time: crate::components::planning::drama::time::ActivityTimeConfig,
@@ -41,9 +38,6 @@ impl Default for InterventionConfig {
         Self {
             activity_coupling: ActivityCouplingConfig::default(),
             diversity: DiversityConfig::default(),
-            window: 8,
-            minimum_samples: 3,
-            persona_pressure: 2.0,
             cooldown_turns: 2,
             activity_time: crate::components::planning::drama::time::ActivityTimeConfig::default(),
             max_direction_actors: 4,
@@ -58,14 +52,7 @@ impl InterventionConfig {
         if d.appearance_window == 0 || d.appearance_window > 1000 || d.appearance_penalty > 1000 {
             return Err(invalid("invalid diversity configuration"));
         }
-        if self.minimum_samples == 0
-            || self.minimum_samples > self.window
-            || self.window > 1000
-            || self.max_direction_actors == 0
-            || [self.persona_pressure]
-                .iter()
-                .any(|p| !p.is_finite() || *p < 0.0)
-        {
+        if self.max_direction_actors == 0 {
             return Err(invalid("invalid intervention configuration"));
         }
         Ok(())
@@ -108,40 +95,6 @@ impl ActivityCoupling {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Repetition {
-    MostlyRepeating,
-    MostlyChanging,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Metrics {
-    /// One assessment per NPC; fresh repetition evidence contributes global trigger pressure.
-    pub actors: Vec<ActorMetrics>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ActorMetrics {
-    pub actor: String,
-    pub persona_facets: Repetition,
-    /// Committed-window turn references supporting the per-actor comparison.
-    pub evidence: Vec<MetricEvidence>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct MetricEvidence {
-    pub turn: usize,
-}
-
-impl ActorMetrics {
-    fn repeating(&self) -> bool {
-        self.persona_facets == Repetition::MostlyRepeating
-    }
-}
-
 /// Editorial constraint, independent of the current model assessment.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -180,7 +133,6 @@ pub struct AppearanceBatch {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct InterventionAssessment {
-    pub metrics: Option<Metrics>,
     pub reviews: Vec<Review>,
     pub eligibility: Vec<Eligibility>,
     pub block_new_reason: Option<String>,
@@ -252,10 +204,6 @@ pub struct DramaState {
     pub appearances: Vec<AppearanceBatch>,
     #[serde(rename = "appearances_through")]
     pub appearances_through_turn: usize,
-    /// Latest committed evidence consumed by ordinary trigger pressure, per actor.
-    pub persona_evidence_watermarks: BTreeMap<String, usize>,
-    /// Legacy evidence at or before this committed boundary was consumed before migration.
-    pub persona_evidence_floor: usize,
     pub pressure: f64,
     pub cooldown_remaining: usize,
     /// Live creative directions in creation order. Each NPC belongs to at most one, as a
@@ -266,8 +214,6 @@ pub struct DramaState {
     /// NPCs whose old emphasis a new direction replaced in the latest draw.
     pub replaced: Vec<Replacement>,
     pub ended: Vec<RetiredDirection>,
-    pub window_turns: Vec<usize>,
-    pub metrics: Option<Metrics>,
     pub last_trace: Option<serde_json::Value>,
 }
 
@@ -554,7 +500,6 @@ mod tests {
                 activity_turns: vec![],
                 required_actors: vec![],
                 pending_requests: vec![],
-                metrics: None,
                 reviews: vec![],
                 eligibility: a.eligibility,
                 block_new_reason: None,
@@ -565,13 +510,12 @@ mod tests {
 
     #[test]
     fn strongly_coupled_draws_use_subset_single_beats_and_allow_empty_pool() {
-        let (mut config, mut assessment, actors) = intervention_fixture();
+        let (mut config, assessment, actors) = intervention_fixture();
         *config.turn_pressure_mut() = 100.0;
         config.intervention_mut().activity_coupling.enabled = true;
         config.intervention_mut().activity_coupling.verbal_facets = vec!["f0".into()];
         config.facets_mut()[0].profiles =
             crate::components::planning::drama::realization::default_profiles();
-        assessment.metrics = Some(all_repeating());
         let gate = ActivityCoupling {
             current_step: "共同操作".into(),
             strong_coupling: true,
@@ -666,19 +610,6 @@ mod tests {
                 },
             )
             .map(|next| *s = next)
-        }
-    }
-
-    fn all_repeating() -> Metrics {
-        Metrics {
-            actors: ["a", "b", "c"]
-                .into_iter()
-                .map(|actor| ActorMetrics {
-                    actor: actor.into(),
-                    persona_facets: Repetition::MostlyRepeating,
-                    evidence: vec![MetricEvidence { turn: 1 }, MetricEvidence { turn: 2 }],
-                })
-                .collect(),
         }
     }
 
@@ -780,32 +711,9 @@ mod tests {
     }
 
     #[test]
-    fn persona_repetition_pressure() {
-        let (c, mut a, actors) = intervention_fixture();
-        a.metrics = Some(all_repeating());
-        for e in &mut a.eligibility {
-            e.available = false;
-        }
-        let mut s = DramaState::default();
-        advance_intervention(&mut s, &c, &a, &actors, 4, 45.0).unwrap();
-        assert_eq!(s.pressure, 9.0);
-        for m in &mut a.metrics.as_mut().unwrap().actors[1..] {
-            m.persona_facets = Repetition::MostlyChanging;
-        }
-        let mut state = DramaState::default();
-        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert_eq!(state.pressure, 3.0);
-        assert_eq!(
-            state.last_trace.unwrap()["repeating_actors"],
-            serde_json::json!(["a"])
-        );
-    }
-
-    #[test]
     fn failed_pressure_application_does_not_consume_evidence() {
-        let (mut config, mut assessment, actors) = intervention_fixture();
+        let (mut config, assessment, actors) = intervention_fixture();
         *config.turn_pressure_mut() = f64::MAX;
-        assessment.metrics = Some(all_repeating());
         let mut state = DramaState {
             pressure: f64::MAX,
             ..Default::default()
@@ -816,44 +724,10 @@ mod tests {
     }
 
     #[test]
-    fn repetition_pressure_is_once_per_fresh_evidence_even_without_a_legal_cast() {
-        let (mut c, mut a, actors) = intervention_fixture();
-        a.metrics = Some(all_repeating());
-        for e in &mut a.eligibility {
-            e.available = false;
-        }
-        *c.turn_pressure_mut() = 0.0;
-        let mut state = DramaState::default();
-        advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
-        assert_eq!(state.pressure, c.intervention().persona_pressure);
-        let consumed = state.persona_evidence_watermarks.clone();
-        advance_intervention(&mut state, &c, &a, &actors, 5, 0.0).unwrap();
-        assert_eq!(state.pressure, c.intervention().persona_pressure);
-        assert_eq!(state.persona_evidence_watermarks, consumed);
-        let mut blocked = DramaState {
-            cooldown_remaining: 1,
-            ..Default::default()
-        };
-        advance_intervention(&mut blocked, &c, &a, &actors, 4, 0.0).unwrap();
-        assert!(blocked.persona_evidence_watermarks.is_empty());
-        assert_eq!(blocked.pressure, 0.0);
-        a.block_new_reason = Some("explicit prohibition".into());
-        advance_intervention(&mut blocked, &c, &a, &actors, 5, 0.0).unwrap();
-        assert!(blocked.persona_evidence_watermarks.is_empty());
-        a.block_new_reason = None;
-        advance_intervention(&mut blocked, &c, &a, &actors, 6, 0.0).unwrap();
-        assert_eq!(blocked.pressure, c.intervention().persona_pressure);
-    }
-
-    #[test]
-    fn ordinary_cast_uses_equal_actor_weights_regardless_of_repetition() {
-        let (mut c, mut a, actors) = intervention_fixture();
+    fn ordinary_cast_uses_equal_actor_weights() {
+        let (mut c, a, actors) = intervention_fixture();
         *c.turn_pressure_mut() = 12.0;
         *c.cast_size_weights_mut() = [1, 0, 0];
-        a.metrics = Some(all_repeating());
-        for m in &mut a.metrics.as_mut().unwrap().actors[1..] {
-            m.persona_facets = Repetition::MostlyChanging;
-        }
         let mut drawn = BTreeSet::new();
         for seed in 0..100 {
             let mut state = DramaState::default();
@@ -888,12 +762,27 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_cast_accumulates_base_pressure_without_repetition_or_metrics() {
-        let (mut c, mut a, actors) = intervention_fixture();
-        a.metrics = Some(all_repeating());
-        for m in &mut a.metrics.as_mut().unwrap().actors {
-            m.persona_facets = Repetition::MostlyChanging;
+    fn pressure_uses_only_base_and_capped_time_and_skips_blocked_turns() {
+        let (config, mut assessment, actors) = intervention_fixture();
+        for actor in &mut assessment.eligibility {
+            actor.available = false;
         }
+        let mut state = DramaState::default();
+        advance_intervention(&mut state, &config, &assessment, &actors, 4, 45.0).unwrap();
+        assert_eq!(state.pressure, 7.0);
+        assessment.block_new_reason = Some("player prohibition".into());
+        advance_intervention(&mut state, &config, &assessment, &actors, 5, 45.0).unwrap();
+        assert_eq!(state.pressure, 7.0);
+        assessment.block_new_reason = None;
+        advance_intervention(&mut state, &config, &assessment, &actors, 6, 5.0).unwrap();
+        assert_eq!(state.pressure, 9.0);
+        let trace = state.last_trace.unwrap();
+        assert!(trace.get("repetition_pressure_increment").is_none());
+    }
+
+    #[test]
+    fn ordinary_cast_accumulates_base_pressure() {
+        let (mut c, a, actors) = intervention_fixture();
         let mut state = DramaState::default();
         // Keep the first roll below the trigger threshold so pressure remains visible.
         *c.probability_divisor_mut() = 1e12;
@@ -911,8 +800,7 @@ mod tests {
             serde_json::json!([1000, 1000, 1000])
         );
 
-        // Before the recognition window is ready, all legal actors retain base weight.
-        a.metrics = None;
+        // The first turn also uses the same base actor weights.
         let mut state = DramaState::default();
         advance_intervention(&mut state, &c, &a, &actors, 1, 0.0).unwrap();
         assert!(!state.directions.is_empty());
@@ -926,7 +814,6 @@ mod tests {
     fn organic_active_facet_does_not_exclude_actor_or_block_departure() {
         let (mut c, mut a, actors) = intervention_fixture();
         *c.turn_pressure_mut() = 12.0;
-        a.metrics = Some(all_repeating());
         a.eligibility[0].active_facets.push(ActiveFacet {
             facet_id: "f0".into(),
             evidence: vec![events::Citation { turn: 1 }],
@@ -1039,7 +926,6 @@ mod tests {
             ..Default::default()
         };
         review_intervention(&state, &mut a);
-        a.metrics = Some(all_repeating());
         advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).unwrap();
         assert_eq!(
             state
@@ -1050,7 +936,6 @@ mod tests {
             ["one", "two"],
         );
         assert!(state.pending_allocation.is_none());
-        assert!(state.persona_evidence_watermarks.is_empty());
         assert_eq!(state.pressure, 0.0);
         assert_eq!(
             state.last_trace.as_ref().unwrap()["skip"],
@@ -1101,12 +986,7 @@ mod tests {
         a.reviews[0].status = ReviewStatus::Completed;
         a.reviews[0].evidence[0].realized = true;
         a.reviews[0].evidence[0].turn = Some(1);
-        a.metrics = Some(all_repeating());
         // Performance hands off the proposal while the actual request remains waiting.
-        for m in &mut a.metrics.as_mut().unwrap().actors {
-            m.evidence[0].turn = 92;
-            m.evidence[1].turn = 93;
-        }
         a.block_new_reason = Some("no new direction".into());
         advance_intervention(&mut state, &c, &a, &actors, 100, 10000.0).unwrap();
         assert!(state.directions.is_empty());
@@ -1118,17 +998,9 @@ mod tests {
     }
 
     #[test]
-    fn invalid_actor_metrics_and_active_facets_are_atomic() {
+    fn invalid_active_facets_are_atomic() {
         let (c, mut a, actors) = intervention_fixture();
-        a.metrics = Some(all_repeating());
         let mut state = DramaState::default();
-        a.metrics.as_mut().unwrap().actors.pop();
-        assert!(advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).is_err());
-        assert_eq!(state, DramaState::default());
-        a.metrics = Some(all_repeating());
-        a.metrics.as_mut().unwrap().actors[0].evidence.truncate(1);
-        assert!(advance_intervention(&mut state, &c, &a, &actors, 4, 0.0).is_err());
-        a.metrics = Some(all_repeating());
         a.eligibility[0].active_facets.push(ActiveFacet {
             facet_id: "unknown".into(),
             evidence: vec![],
@@ -1211,7 +1083,6 @@ mod tests {
             activity_turns: vec![],
             required_actors: vec![],
             pending_requests: vec![],
-            metrics: None,
             reviews: vec![],
             eligibility: actors
                 .iter()

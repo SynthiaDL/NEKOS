@@ -12,7 +12,8 @@
       "vanilla_chocola:allied_wants",
       "vanilla_chocola:return_affection",
       "vanilla_chocola:choose_together",
-      "vanilla_chocola:share_joy"
+      "vanilla_chocola:share_joy",
+      "vanilla_chocola:initiate_affection"
     ]
   },
   {
@@ -25,7 +26,8 @@
       "azuki_coconut:shared_enjoyment:azuki",
       "azuki_coconut:invite_and_accept:azuki",
       "azuki_coconut:different_wants:azuki",
-      "azuki_coconut:friendly_dare:azuki"
+      "azuki_coconut:friendly_dare:azuki",
+      "azuki_coconut:invite_company"
     ]
   },
   {
@@ -39,7 +41,9 @@
       "azuki_coconut:different_wants:coconut",
       "azuki_coconut:friendly_dare:coconut",
       "four_facets:c_capability_display",
-      "four_facets:c_capable_and_cute"
+      "four_facets:c_capable_and_cute",
+      "coconut_azuki:playful_company",
+      "coconut_azuki:fond_tease"
     ]
   },
   {
@@ -97,56 +101,10 @@
     ]
   },
   {
-    "id": "shigure_chocola_admiration",
-    "actor": "水无月时雨",
-    "counterpart": "巧克力",
-    "definition": "时雨实际欣赏巧克力眼前开心满足的模样，表达喜爱或想多看、记录；仅提到巧克力或一般照料不够。",
-    "candidate_ids": [
-      "next_five:s_admire"
-    ]
-  },
-  {
-    "id": "shigure_coconut_play",
-    "actor": "水无月时雨",
-    "counterpart": "椰子",
-    "definition": "时雨实际被椰子眼前有趣的模样吸引，带着欣赏或自己的玩心逗她；一般纠正或管理不够。",
-    "candidate_ids": [
-      "next_five:s_tease"
-    ]
-  },
-  {
-    "id": "shigure_vanilla_interest",
-    "actor": "水无月时雨",
-    "counterpart": "香草",
-    "definition": "时雨实际对香草正在关注的节目或事物产生自己的兴趣，想加入观看或分享见识；只报状态、安排活动或仅同场不够。",
-    "candidate_ids": [
-      "next_five:s_join"
-    ]
-  },
-  {
-    "id": "shigure_azuki_record",
-    "actor": "水无月时雨",
-    "counterpart": "红豆",
-    "definition": "时雨实际欣赏红豆眼前的模样，主动拍照、提出记录或表达想记录的愿望；仅携带相机或提及红豆不够。",
-    "candidate_ids": [
-      "next_five:s_record"
-    ]
-  },
-  {
-    "id": "maple_player_taste",
-    "actor": "枫",
-    "counterpart": "嘉祥",
-    "definition": "枫实际享受自己的茶饮偏好，向嘉祥表达自己喜欢的具体一处、分享或邀请他体验；只端茶报温度或替全场评审不够。",
-    "candidate_ids": [
-      "next_five:m_taste",
-      "next_five:m_invite"
-    ]
-  },
-  {
     "id": "vanilla_player_interest",
     "actor": "香草",
     "counterpart": "嘉祥",
-    "definition": "香草实际向嘉祥表达自己的食物偏好、做出取舍，或分享自己对鲸鱼等图鉴内容的兴趣与发现；一般解释事实或只替别人作决定不够。",
+    "definition": "香草实际向嘉祥表达自己的食物偏好、做出取舍，或分享动物影像、生物图鉴及海洋生物内容中的兴趣与发现；一般解释事实或只替别人作决定不够。",
     "candidate_ids": [
       "next_five:v_choose",
       "next_five:v_share"
@@ -161,6 +119,15 @@
       "chocola:share_own_interest",
       "chocola:notice_family_interest",
       "chocola:curious_engagement"
+    ]
+  },
+  {
+    "id": "chocola_vanilla_affection",
+    "actor": "巧克力",
+    "counterpart": "香草",
+    "definition": "巧克力实际表达对香草的喜欢、觉得她可爱或想与她亲昵，主动靠近、亲吻或讨吻；普通分享、合作或仅仅同场不够。",
+    "candidate_ids": [
+      "chocola_vanilla:affection"
     ]
   }
 ]

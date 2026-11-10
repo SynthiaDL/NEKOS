@@ -19,10 +19,27 @@ pub struct CreativeTaskConfig {
     pub timeout_seconds: u64,
     pub instructions: String,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningComedyConfig {
+    pub enabled: bool,
+    pub probability: f64,
+}
+impl OpeningComedyConfig {
+    pub fn validate(&self) -> Result<()> {
+        if !self.probability.is_finite() || !(0.0..=1.0).contains(&self.probability) {
+            return Err(invalid(
+                "opening_comedy.probability must be finite and in [0, 1]",
+            ));
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CreativePlanningConfig {
     pub opening_review_enabled: bool,
+    pub opening_comedy: OpeningComedyConfig,
     pub opening: CreativeTaskConfig,
     pub setups: CreativeTaskConfig,
     pub payoff: CreativeTaskConfig,
@@ -44,6 +61,10 @@ impl Default for CreativePlanningConfig {
         };
         Self {
             opening_review_enabled: false,
+            opening_comedy: OpeningComedyConfig {
+                enabled: false,
+                probability: 0.25,
+            },
             opening: generation.clone(),
             setups: CreativeTaskConfig {
                 instructions: include_str!(concat!(

@@ -321,7 +321,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results() {
+async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results() {
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -333,10 +333,9 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         drama.characterizations_mut().enabled = true;
         *drama.turn_pressure_mut() = 0.0;
         *drama.minute_cap_mut() = 0.0;
-        drama.intervention_mut().persona_pressure = 0.0;
     });
-    // Background + interaction + events + appearance and repetition tasks.
-    let barrier = Arc::new(Barrier::new(5));
+    // Background + interaction + events + appearance task.
+    let barrier = Arc::new(Barrier::new(4));
     let planner = EndpointClient {
         model: Some("split-planning"),
         ready: Some(barrier.clone()),
@@ -350,7 +349,7 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
     let persona = EndpointClient {
         model: Some("split-persona"),
         ready: Some(barrier),
-        invalid_component: Some("drama_metrics"),
+        invalid_component: Some("drama_persona"),
         persistent_invalid: true,
         ..Default::default()
     };
@@ -387,16 +386,9 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
     assert_eq!(
         calls
             .iter()
-            .filter(|v| v["phase"] == "drama_metrics")
-            .count(),
-        3
-    );
-    assert_eq!(
-        calls
-            .iter()
             .filter(|v| v["phase"] == "drama_persona")
             .count(),
-        1
+        3
     );
     assert_eq!(
         calls
@@ -445,7 +437,7 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         assert_eq!(calls.len(), 1);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&calls[0]).unwrap()["phase"],
-            "drama_metrics"
+            "drama_persona"
         );
     }
     let attempts = storage.attempts(&session.id).await.unwrap();
@@ -455,34 +447,18 @@ async fn split_persona_tasks_are_parallel_and_failed_metrics_reuse_other_results
         .unwrap();
     let stages = storage.stages(&attempt.id).await.unwrap();
     assert!(!stages.iter().any(|s| s.stage == "drama_characterizations"));
-    for name in ["drama_persona", "drama_metrics"] {
-        let stage_name = if name == "drama_persona" {
-            "drama_persona_replay"
-        } else {
-            name
-        };
-        let stage = stages.iter().find(|s| s.stage == stage_name).unwrap();
-        if name == "drama_persona" {
-            assert_eq!(stage.model, "prepared_cache");
-            assert_eq!(stage.backend, "local");
-            assert_eq!(stage.usage, nekos::contracts::Usage::ZERO);
-        } else {
-            assert_eq!(stage.model, "split-persona");
-        }
-        let value: serde_json::Value = serde_json::from_str(&stage.output).unwrap();
-        let expected = match name {
-            "drama_persona" => vec!["appearances", "eligibility"],
-            "drama_metrics" => vec!["metrics"],
-            _ => vec!["characterizations"],
-        };
-        let actual: std::collections::BTreeSet<_> = value
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(actual, expected.into_iter().collect());
+    let persona_stage = stages.iter().find(|s| s.stage == "drama_persona").unwrap();
+    assert_eq!(persona_stage.model, "split-persona");
+    for name in [
+        "background_update_replay",
+        "drama_interaction_replay",
+        "drama_events_replay",
+    ] {
+        let stage = stages.iter().find(|s| s.stage == name).unwrap();
+        assert_eq!(stage.model, "prepared_cache");
+        assert_eq!(stage.usage, nekos::contracts::Usage::ZERO);
     }
+    assert!(!stages.iter().any(|s| s.stage.starts_with("drama_metrics")));
 }
 
 #[tokio::test]

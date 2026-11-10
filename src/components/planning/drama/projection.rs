@@ -1,7 +1,7 @@
 //! Explicit model and sampling projections; archival and diagnostic data stay out.
 use super::{
-    ActivityCoupling, AppearanceBatch, Direction, DramaState, Metrics, PendingAllocation,
-    Replacement, RetiredDirection, events,
+    ActivityCoupling, AppearanceBatch, Direction, DramaState, PendingAllocation, Replacement,
+    RetiredDirection, events,
 };
 use crate::components::planning::proposals::FeedbackView;
 use crate::components::planning::proposals::HookView;
@@ -64,8 +64,6 @@ pub struct StateView<'a> {
     decided_at: &'a Option<String>,
     replaced: &'a Vec<Replacement>,
     ended: &'a Vec<RetiredDirection>,
-    window_turns: &'a Vec<usize>,
-    metrics: &'a Option<Metrics>,
 }
 impl DramaState {
     pub fn model_view(&self) -> StateView<'_> {
@@ -82,8 +80,6 @@ impl DramaState {
             decided_at: &self.decided_at,
             replaced: &self.replaced,
             ended: &self.ended,
-            window_turns: &self.window_turns,
-            metrics: &self.metrics,
         }
     }
 }

@@ -175,6 +175,8 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     let mut config = event_prompts();
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.event_designer_mut().opening_review_enabled = true;
+        drama.event_designer_mut().opening_comedy.enabled = true;
+        drama.event_designer_mut().opening_comedy.probability = 1.0;
     });
     let runtime = fixture_runtime(
         storage.clone(),
@@ -205,6 +207,20 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     assert_eq!(
         reviewer.calls.lock().unwrap()[0]["selected_opening"],
         creator.revisions.lock().unwrap()[0]["selected_opening"]
+    );
+    let comedy = creator.creator.calls.lock().unwrap()[0]["opening_comedy"].clone();
+    assert_eq!(comedy["requested"], true);
+    assert_eq!(reviewer.calls.lock().unwrap()[0]["opening_comedy"], comedy);
+    assert_eq!(
+        creator.revisions.lock().unwrap()[0]["opening_comedy"],
+        comedy
+    );
+    let committed = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        committed.drama.unwrap().creative.opening_trace.unwrap()["opening_comedy"],
+        comedy
     );
     assert!(inputs.lock().unwrap()[0].contains("原事项暂缓"));
     assert!(!inputs.lock().unwrap()[0].contains("原事项状态悬空"));

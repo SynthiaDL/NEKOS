@@ -665,11 +665,21 @@ impl Runtime {
                         || configuration_fingerprint(&json!(
                             &messages[..r.history_count.min(messages.len())]
                         )) != r.history_digest));
-            let rotate = r.last_input_tokens.saturating_add(r.growth_tokens) >= limit
+            let clean_tokens =
+                r.cold_input_tokens.saturating_mul(clean_chars as u64) / r.seed_chars.max(1);
+            // A reused snapshot appends the complete current input. In particular,
+            // after the first call there is no observed growth yet. Use the cold
+            // request's measured token density as a conservative estimate (including
+            // fixed instructions), and retain larger observed growth when available.
+            let next_growth = if context.kind == ContextKind::Snapshot {
+                r.growth_tokens.max(clean_tokens)
+            } else {
+                r.growth_tokens
+            };
+            let rotate = r.last_input_tokens.saturating_add(next_growth) >= limit
                 || self.policy.cache_read_ratio.is_some_and(|ratio| {
                     crate::inference::sessions::economic_period_for(
-                        r.cold_input_tokens.saturating_mul(clean_chars as u64)
-                            / r.seed_chars.max(1),
+                        clean_tokens,
                         r.growth_tokens,
                         ratio,
                     )

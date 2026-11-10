@@ -9,7 +9,6 @@ pub enum PlanningTask {
     Persona,
     Interaction,
     Events,
-    Metrics,
     Characterizations,
     Relationships,
     Coupling,
@@ -28,7 +27,6 @@ impl PlanningTask {
             | Self::Persona
             | Self::Interaction
             | Self::Events
-            | Self::Metrics
             | Self::Characterizations
             | Self::Relationships => true,
             Self::Coupling
@@ -47,7 +45,6 @@ impl PlanningTask {
             | Self::Persona
             | Self::Interaction
             | Self::Events
-            | Self::Metrics
             | Self::Characterizations
             | Self::Relationships
             | Self::Coupling => true,
@@ -66,7 +63,6 @@ impl PlanningTask {
             Self::Persona => "persona",
             Self::Interaction => "interaction",
             Self::Events => "events",
-            Self::Metrics => "metrics",
             Self::Characterizations => "characterizations",
             Self::Relationships => "relationships",
             Self::Coupling => "coupling",

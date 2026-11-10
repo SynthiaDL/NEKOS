@@ -40,9 +40,8 @@ async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_hist
     let storage = Storage::open(&path).await.unwrap();
     let session = storage.get_session("session").await.unwrap();
     let migrated = planning_state(&storage, &session).await.unwrap();
-    assert_eq!(migrated.version, 19);
-    assert_eq!(migrated.drama.as_ref().unwrap().persona_evidence_floor, 1);
-    assert_eq!(json!(migrated.drama.as_ref().unwrap().pressure), json!(3.5));
+    assert_eq!(migrated.version, 20);
+    assert_eq!(json!(migrated.drama.as_ref().unwrap().pressure), json!(0.0));
     let stored = storage
         .document_at(&Boundary::from(&session), "nekos.planning")
         .await
@@ -56,7 +55,7 @@ async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_hist
         .await
         .unwrap();
     let initial = planning_state(&storage, &fork).await.unwrap();
-    assert_eq!(initial.drama.as_ref().unwrap().persona_evidence_floor, 0);
+    assert_eq!(json!(initial.drama.as_ref().unwrap().pressure), json!(0.0));
     assert_eq!(planning_state(&storage, &session).await.unwrap(), migrated);
 }
 
@@ -229,4 +228,41 @@ fn legacy_database(path: &std::path::Path) -> Connection {
         INSERT INTO session_last_turns(session_id) VALUES ('session');
         INSERT INTO character_canon(session_id, natural_language_text) VALUES ('session', 'canon');").unwrap();
     db
+}
+
+#[test]
+fn v19_metrics_removal_preserves_gameplay_and_resets_only_legacy_pressure() {
+    let mut expected = PlanningState::default();
+    let drama = expected.drama.as_mut().unwrap();
+    drama.cooldown_remaining = 2;
+    drama.appearances_through_turn = 42;
+    drama
+        .appearances
+        .push(nekos::components::planning::drama::AppearanceBatch {
+            turn: 42,
+            facets: vec![nekos::components::planning::drama::Appearance {
+                actor: "巧克力".into(),
+                facet_id: "shared_food".into(),
+            }],
+        });
+    expected.relationships.through = 42;
+    let mut old = serde_json::to_value(&expected).unwrap();
+    old["version"] = json!(19);
+    old["drama"]["pressure"] = json!(7.8);
+    old["drama"]["metrics"] = json!({"actors":[]});
+    old["drama"]["window_turns"] = json!([41, 42]);
+    old["drama"]["persona_evidence_floor"] = json!(30);
+    old["drama"]["persona_evidence_watermarks"] = json!({"巧克力":42});
+    old["drama"]["last_trace"] = json!({"repetition_pressure_increment":2});
+    let migrated = PlanningState::decode(&old.to_string()).unwrap();
+    assert_eq!(migrated, expected);
+    let mut current = migrated;
+    current.drama.as_mut().unwrap().pressure = 3.4;
+    assert_eq!(
+        PlanningState::decode(&serde_json::to_string(&current).unwrap()).unwrap(),
+        current
+    );
+    let mut corrupt = old;
+    corrupt["drama"]["unknown_gameplay_field"] = json!(true);
+    assert!(PlanningState::decode(&corrupt.to_string()).is_err());
 }

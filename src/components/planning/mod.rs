@@ -15,9 +15,9 @@ pub use planner::{
     WorldUpdate,
 };
 pub use tasks::{
-    CharacterizationsResult, EventsResult, InteractionResult, MetricsResult, PersonaResult,
-    PlanningRequest, PlanningTask, RecognitionResult, RelationshipEvidence,
-    RelationshipOpportunity, RelationshipRealization, RelationshipsResult,
+    CharacterizationsResult, EventsResult, InteractionResult, PersonaResult, PlanningRequest,
+    PlanningTask, RecognitionResult, RelationshipEvidence, RelationshipOpportunity,
+    RelationshipRealization, RelationshipsResult,
 };
 
 pub mod designer;

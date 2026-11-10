@@ -1,22 +1,17 @@
 //! Typed draw diagnostics. JSON is produced only at the persistence/debug boundary.
 use super::{
-    ActivityCoupling, BTreeMap, BTreeSet, DeparturePermission, Eligibility, InterventionAssessment,
-    Metrics, Selection, Serialize,
+    ActivityCoupling, BTreeMap, DeparturePermission, Eligibility, InterventionAssessment,
+    Selection, Serialize,
 };
 
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct DramaTrace {
     pub turn: usize,
-    pub window_turns: Vec<usize>,
-    pub metrics: Option<Metrics>,
     pub assessment: InterventionAssessment,
     pub activity_coupling: Option<ActivityCoupling>,
     pub pressure_before: f64,
     pub cooldown_before: usize,
     pub increment: f64,
-    /// Distinguishes a current repeated label from a newly consumed pressure contribution.
-    pub repetition_pressure_increment: f64,
-    pub repeating_actors: BTreeSet<String>,
     pub probability: f64,
     pub roll: Option<f64>,
     #[serde(rename = "self_leave")]
@@ -60,22 +55,15 @@ impl DramaTrace {
         ctx: &super::DramaAdvanceContext<'_>,
         a: &InterventionAssessment,
         state: &super::DramaState,
-        repeating_actors: BTreeSet<String>,
     ) -> Self {
-        let super::DramaAdvanceContext {
-            turn, window_turns, ..
-        } = *ctx;
+        let super::DramaAdvanceContext { turn, .. } = *ctx;
         Self {
             turn,
-            window_turns: window_turns.to_vec(),
-            metrics: a.metrics.clone(),
             assessment: a.clone(),
             activity_coupling: state.activity_coupling.clone(),
             pressure_before: state.pressure,
             cooldown_before: state.cooldown_remaining,
             increment: 0.0,
-            repetition_pressure_increment: 0.0,
-            repeating_actors,
             probability: 0.0,
             roll: None,
             draw_departure_permissions: BTreeMap::new(),

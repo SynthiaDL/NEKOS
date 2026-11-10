@@ -12,6 +12,8 @@
 
 整轮 attempt 由 `SessionReuseCleanupGuard` 保持取消兜底。Workflow 显式决定提交通知：本次提交成功传入 turn ID，失败或复用已有提交结果传入 `None`。消费 guard 的 `finish(...).await` 等待各 Runtime 收尾后解除兜底；通知失败只记录警告，未完成的 pending context 在下次调用重建。未调用 finish 或等待收尾期间被取消时，Drop 在运行时仍可用的情况下启动后台失效清理。
 
+可复用 Snapshot 的输入阈值在发送前检查：上次物理输入加上本次完整快照的预计追加量。追加量取历史增长估计与当前冷请求估计的较大值；后者按首轮实测输入 tokens 与首轮字符数的比例估算当前请求，包含固定指令，因此偏保守。这样首轮之后增长样本仍为零、或当前快照突然增大时，也不会仅因上次输入低于阈值而继续复用。History 仍按已有增长估计判断；经济轮换公式保持不变。此估算不做精确分词，不截断权威输入，也不能保证单次冷请求本身低于阈值。离线回归覆盖第二次快照达到阈值、低于阈值继续复用和快照增大后重建。
+
 lane 锁注册表仅保留弱引用；活跃调用和等待者共享同一把锁，后续查找清理已无持有者的键，避免已结束会话永久累积。
 
 有效调用选项在配置覆盖解析完成后，通过 `Invocation<Unchecked>::check()` 进入 `Invocation<OptionsChecked>`。Runtime、session 准备和 backend 传递同一检查状态；backend 仅另查自己的能力限制，不重复通用选项检查。直接 HTTP/Codex 调用也先经过此转换。业务原始 schema 检查产生 `SchemaValue<SchemaChecked>`，规划执行器保留它到类型解码；provider 规范化 schema 属于不同协议约束，不能代替原始 schema。详见 [状态传递](runtime-architecture.md#已验证状态的传递)。

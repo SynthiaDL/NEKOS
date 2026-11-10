@@ -299,6 +299,34 @@ async fn limit_rotation_rebuilds_using_only_current_selected_context() {
     assert!(!calls.closed.lock().unwrap().is_empty());
 }
 #[tokio::test]
+async fn snapshot_rotation_accounts_for_the_next_input_before_growth_is_observed() {
+    // Each cold fixture call reports 100 tokens. The first request is below
+    // the limit, but appending another complete snapshot reaches it.
+    for (limit, expanded, should_rotate) in
+        [(200, false, true), (201, false, false), (250, true, true)]
+    {
+        let (mut rt, calls) = runtime("codex-app-server", None);
+        let mut policy = rt.policy().clone();
+        policy.snapshot_input_limit = limit;
+        policy.cache_read_ratio = None;
+        rt = rt.with_policy(policy).unwrap();
+        let mut c = context("one", "audit", "a");
+        let first = rt.execute(request(), &c).await.unwrap().handle;
+        if expanded {
+            c.input = "larger current snapshot ".repeat(1000).into();
+        }
+        let second = rt.execute(request(), &c).await.unwrap();
+        assert_eq!(first != second.handle, should_rotate);
+        assert_eq!(calls.calls.lock().unwrap()[1].1.is_none(), should_rotate);
+        assert_eq!(!calls.closed.lock().unwrap().is_empty(), should_rotate);
+        assert_eq!(
+            second.output.value["answer"].as_str(),
+            Some(c.input.text().as_ref())
+        );
+    }
+}
+
+#[tokio::test]
 async fn same_scope_serializes_and_distinct_lanes_overlap_across_managers() {
     for same in [true, false] {
         let calls = Arc::new(Calls::default());

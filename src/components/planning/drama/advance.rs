@@ -1,5 +1,5 @@
 //! Atomic boundary advancement and ordinary casting orchestration.
-use super::{BTreeSet, DramaState, DramaTrace, Result, invalid};
+use super::{DramaState, DramaTrace, Result, invalid};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RoundDecision {
@@ -20,7 +20,6 @@ pub struct DramaAdvanceContext<'a> {
     pub turn: usize,
     pub at: &'a str,
     pub minutes: f64,
-    pub window_turns: &'a [usize],
 }
 
 impl crate::components::planning::planner::PreparedAdvance<'_> {
@@ -31,7 +30,7 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
         if ctx.turn == 0 {
             return Err(invalid("turn numbers start at one"));
         }
-        super::validate::check_boundary(&snapshot, assessment, &ctx)?;
+        super::validate::check_boundary(&snapshot, &ctx)?;
         let candidates: Vec<_> = assessment
             .eligibility
             .iter()
@@ -42,30 +41,6 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
     }
 }
 impl DramaState {
-    /// Consume evidence only when ordinary casting actually adds pressure. The enclosing
-    /// prepared snapshot makes errors, cancellation and rejected commits atomic.
-    fn consume_persona_evidence(&mut self, assessment: &super::InterventionAssessment) -> bool {
-        let mut fresh = false;
-        for actor in assessment
-            .metrics
-            .iter()
-            .flat_map(|metrics| &metrics.actors)
-            .filter(|actor| actor.repeating())
-        {
-            if let Some(latest) = actor.evidence.iter().map(|evidence| evidence.turn).max() {
-                let watermark = self
-                    .persona_evidence_watermarks
-                    .entry(actor.actor.clone())
-                    .or_insert(self.persona_evidence_floor);
-                if latest > *watermark {
-                    *watermark = latest;
-                    fresh = true;
-                }
-            }
-        }
-        fresh
-    }
-
     fn advance_inner(
         &mut self,
         ctx: &DramaAdvanceContext<'_>,
@@ -78,20 +53,10 @@ impl DramaState {
             turn,
             at,
             minutes,
-            window_turns,
             ..
         } = *ctx;
         self.apply_reviews(reviews, turn);
-        self.window_turns = window_turns.to_vec();
-        self.metrics.clone_from(&a.metrics);
-        let repeating_actors: BTreeSet<_> = a
-            .metrics
-            .iter()
-            .flat_map(|m| &m.actors)
-            .filter(|m| m.repeating())
-            .map(|m| m.actor.clone())
-            .collect();
-        let mut trace = DramaTrace::new(ctx, a, self, repeating_actors);
+        let mut trace = DramaTrace::new(ctx, a, self);
         trace.assessment.eligibility = candidates
             .iter()
             .map(super::Candidate::projection)
@@ -113,15 +78,8 @@ impl DramaState {
         } else if self.allocation_budget(config).remaining() == 0 {
             trace.skip = Some("direction capacity full".into());
         } else {
-            let fresh_repetition = self.consume_persona_evidence(a);
-            trace.repetition_pressure_increment = if fresh_repetition {
-                config.intervention().persona_pressure
-            } else {
-                0.0
-            };
             let increment = *config.turn_pressure()
-                + minutes.min(*config.minute_cap()) / *config.minutes_per_pressure()
-                + trace.repetition_pressure_increment;
+                + minutes.min(*config.minute_cap()) / *config.minutes_per_pressure();
             self.draw_ordinary(ctx, candidates, &leave, &mut trace, increment)?;
         }
         trace.pressure_after = self.pressure;
@@ -138,71 +96,5 @@ impl DramaState {
             None
         };
         Ok(RoundDecision { setups, target })
-    }
-}
-
-#[cfg(test)]
-mod evidence_tests {
-    use super::*;
-    use crate::components::planning::drama::{ActorMetrics, MetricEvidence, Metrics, Repetition};
-
-    fn repetition(
-        assessment: &mut super::super::InterventionAssessment,
-        actor: &str,
-        turns: &[usize],
-    ) {
-        let metrics = assessment
-            .metrics
-            .get_or_insert_with(|| Metrics { actors: vec![] });
-        metrics.actors.retain(|entry| entry.actor != actor);
-        metrics.actors.push(ActorMetrics {
-            actor: actor.into(),
-            persona_facets: Repetition::MostlyRepeating,
-            evidence: turns
-                .iter()
-                .map(|turn| MetricEvidence { turn: *turn })
-                .collect(),
-        });
-    }
-
-    #[test]
-    fn old_evidence_cannot_be_recharged_by_reordering_subsets_or_label_reappearance() {
-        let (_, mut assessment, _) = super::super::tests::intervention_fixture();
-        let mut state = DramaState::default();
-        repetition(&mut assessment, "a", &[1, 3, 2]);
-        assert!(state.consume_persona_evidence(&assessment));
-        for turns in [&[3, 2, 1][..], &[1, 3], &[1, 2]] {
-            repetition(&mut assessment, "a", turns);
-            assert!(!state.consume_persona_evidence(&assessment));
-        }
-        assessment.metrics = None;
-        assert!(!state.consume_persona_evidence(&assessment));
-        repetition(&mut assessment, "a", &[1, 3]);
-        assert!(!state.consume_persona_evidence(&assessment));
-        state.pressure = 0.0;
-        repetition(&mut assessment, "a", &[3, 4]);
-        assert!(state.consume_persona_evidence(&assessment));
-        assert_eq!(state.persona_evidence_watermarks["a"], 4);
-    }
-
-    #[test]
-    fn each_actor_consumes_fresh_evidence_and_migration_floor_blocks_old_evidence() {
-        let (_, mut assessment, _) = super::super::tests::intervention_fixture();
-        let mut state = DramaState {
-            persona_evidence_floor: 10,
-            ..Default::default()
-        };
-        repetition(&mut assessment, "a", &[8, 10]);
-        assert!(!state.consume_persona_evidence(&assessment));
-        repetition(&mut assessment, "a", &[10, 11]);
-        repetition(&mut assessment, "b", &[10, 12]);
-        assert!(state.consume_persona_evidence(&assessment));
-        assert_eq!(state.persona_evidence_watermarks["a"], 11);
-        assert_eq!(state.persona_evidence_watermarks["b"], 12);
-        assert!(!state.consume_persona_evidence(&assessment));
-        let mut branch = state.clone();
-        repetition(&mut assessment, "b", &[12, 13]);
-        assert!(branch.consume_persona_evidence(&assessment));
-        assert_eq!(state.persona_evidence_watermarks["b"], 12);
     }
 }

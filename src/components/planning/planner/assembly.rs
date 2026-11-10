@@ -1,6 +1,6 @@
 //! Typed recognition assembly and semantic checks over a disposable world preview.
 use super::{
-    EventsResult, InteractionResult, MetricsResult, PersonaResult, PlanningRequest, PlanningTask,
+    EventsResult, InteractionResult, PersonaResult, PlanningRequest, PlanningTask,
     RecognitionResult, Result, WorldPlanningUpdate, invalid,
 };
 use crate::components::context::StoryContext;
@@ -33,7 +33,6 @@ enum CheckedRecognition {
         observations: Vec<crate::components::planning::relationship::Observation>,
         through: usize,
     },
-    Metrics(MetricsResult),
     Coupling(crate::components::planning::drama::ActivityCoupling),
     Persona {
         value: PersonaResult,
@@ -134,7 +133,6 @@ struct Recognitions {
     persona: Option<PersonaResult>,
     interaction: Option<InteractionResult>,
     events: Option<EventsResult>,
-    metrics: Option<MetricsResult>,
     coupling: Option<crate::components::planning::drama::ActivityCoupling>,
 }
 impl Recognitions {
@@ -150,7 +148,6 @@ impl Recognitions {
             if self.persona.is_some()
                 || self.interaction.is_some()
                 || self.events.is_some()
-                || self.metrics.is_some()
                 || self.coupling.is_some()
             {
                 return Err(invalid("disabled drama must not return assessments"));
@@ -185,7 +182,6 @@ impl Recognitions {
                     reviews: events.reviews,
                     facts: events.facts,
                     block_new_reason: events.block_new_reason,
-                    metrics: self.metrics.map(|v| v.metrics),
                 }),
             },
             self.coupling,
@@ -350,7 +346,6 @@ impl WorldPlanningSession<'_> {
                 }
                 CheckedRecognition::Interaction { value, activities }
             }
-            RecognitionResult::Metrics(value) => self.prepare_metrics(value, player)?,
             RecognitionResult::Events(value) => self.prepare_events(value, &background.value)?,
         };
         Ok(Recognition {
@@ -360,25 +355,6 @@ impl WorldPlanningSession<'_> {
                 prepared,
             },
         })
-    }
-    fn prepare_metrics(&self, value: MetricsResult, player: &str) -> Result<CheckedRecognition> {
-        let config = self.drama_config()?;
-        let window = self.metric_window(config.intervention().window);
-        if window.len() < config.intervention().minimum_samples {
-            return Err(invalid("metrics returned before window ready"));
-        }
-        let turns = window
-            .iter()
-            .map(|t| {
-                usize::try_from(t.turn).map_err(|_| {
-                    StorageError::InvalidStoredDocument(
-                        "turn sequence exceeds platform index range".into(),
-                    )
-                })
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        value.metrics.validate(config, player, &turns)?;
-        Ok(CheckedRecognition::Metrics(value))
     }
     fn prepare_relationships(
         &self,
@@ -622,7 +598,6 @@ impl WorldPlanningSession<'_> {
                         .observe(self.relationships, &observations, through)?;
                     batch.relationships.replace(input).is_some()
                 }
-                CheckedRecognition::Metrics(value) => batch.metrics.replace(value).is_some(),
                 CheckedRecognition::Coupling(value) => batch.coupling.replace(value).is_some(),
                 CheckedRecognition::Persona {
                     value,
@@ -723,9 +698,6 @@ impl WorldPlanningSession<'_> {
                 reviews: a.reviews,
                 block_new_reason: a.block_new_reason,
             }));
-            if let Some(metrics) = a.metrics {
-                values.push(RecognitionResult::Metrics(MetricsResult { metrics }));
-            }
         } else if !value.appearances.is_empty() {
             return Err(invalid("appearances require drama assessment"));
         }
@@ -963,17 +935,6 @@ impl WorldPlanningSession<'_> {
                 .ok_or_else(|| invalid("missing independent drama assessment"))?;
             // Recognition ran concurrently against committed facts. Final endpoint
             // membership is enforced locally, never inferred from the other call.
-            let window = self.metric_window(v.window);
-            let turns: Vec<_> = window
-                .iter()
-                .map(|t| {
-                    usize::try_from(t.turn).map_err(|_| {
-                        StorageError::InvalidStoredDocument(
-                            "turn sequence exceeds platform index range".into(),
-                        )
-                    })
-                })
-                .collect::<std::result::Result<_, StorageError>>()?;
             let seed = crate::components::planning::drama::projection::sampling_seed(
                 v.sampling_seed.as_deref().unwrap_or(&self.seed_material),
                 self.context.session.last_turn_id.as_deref(),
@@ -1014,7 +975,6 @@ impl WorldPlanningSession<'_> {
                     turn: self.context.transcript.len() + 1,
                     at: &value.background.target_time,
                     minutes,
-                    window_turns: &turns,
                 },
                 snapshot: state,
                 checks,
@@ -1172,7 +1132,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     ) -> Result<Self> {
         let planning = settings.planner();
         let config = settings.drama();
-        if state.version != 19
+        if state.version != 20
             || state
                 .through_time
                 .as_ref()
@@ -1534,7 +1494,7 @@ mod tests {
         let (reviewed, records) = review.into_parts();
         assert_eq!(records.len(), 1);
         let document = reviewed.unwrap().into_commit().into_document().unwrap();
-        let committed: PlanningState = document.decode(19).unwrap();
+        let committed: PlanningState = document.decode(20).unwrap();
         let creative = &committed.drama.unwrap().creative;
         let before = &original.drama.unwrap().creative;
         assert_eq!(creative.events, before.events);
@@ -1580,7 +1540,7 @@ mod tests {
             let decoded = world.map(|p| {
                 p.into_document()
                     .unwrap()
-                    .decode::<PlanningState>(19)
+                    .decode::<PlanningState>(20)
                     .unwrap()
             });
             assert_eq!(decoded, original);

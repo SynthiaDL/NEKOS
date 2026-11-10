@@ -117,7 +117,7 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession<'static
 fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams() {
     let cfg = config();
     let cs = cfg.characterizations();
-    assert_eq!(cs.candidates.len(), 53);
+    assert_eq!(cs.candidates.len(), 71);
     let offered = cs.offered(&["红豆".into(), "椰子".into()], "嘉祥");
     let verdicts: Vec<_> = offered.iter().map(|c| c.id.clone()).collect();
     let mut ss = vec![selection(
@@ -364,7 +364,7 @@ fn ordinary_allocations_wait_for_post_draw_characterizations() {
     *cfg.probability_divisor_mut() = 0.00001;
     *cfg.cast_size_weights_mut() = [1, 0, 0];
     let chars = vec!["红豆".into(), "椰子".into()];
-    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"metrics":null,"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"activity_turns":[],"required_actors":[]})).unwrap();
+    let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"activity_turns":[],"required_actors":[]})).unwrap();
     let mut ordinary = DramaState::default();
     {
         crate::planning_test_support::advance(
@@ -480,7 +480,7 @@ fn characterization_toggle_preserves_other_recognition_inputs_at_first_and_later
                 .filter(|task| task.task != PlanningTask::Characterizations)
                 .map(|task| {
                     let input: Value = serde_json::from_str(&task.request.input.text()).unwrap();
-                    if matches!(task.task, PlanningTask::Persona | PlanningTask::Metrics) {
+                    if matches!(task.task, PlanningTask::Persona) {
                         assert!(input.get("current_input").is_none());
                     }
                     (task.task, input)
@@ -491,6 +491,5 @@ fn characterization_toggle_preserves_other_recognition_inputs_at_first_and_later
         let disabled = inputs(false);
         assert_eq!(enabled, disabled);
         assert!(enabled.contains_key(&PlanningTask::Persona));
-        assert_eq!(enabled.contains_key(&PlanningTask::Metrics), turns > 0);
     }
 }

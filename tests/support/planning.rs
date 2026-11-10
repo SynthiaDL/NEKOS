@@ -92,11 +92,6 @@ pub fn advance(
             block_new_reason: assessment.block_new_reason,
         }),
     ];
-    if let Some(metrics) = assessment.metrics {
-        raw.push(RecognitionResult::Metrics(
-            nekos::components::planning::MetricsResult { metrics },
-        ));
-    }
     if let Some(coupling) = &state.activity_coupling {
         raw.push(RecognitionResult::Coupling(coupling.clone()));
     }
@@ -127,7 +122,6 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 PlanningTask::Persona,
                 PlanningTask::Interaction,
                 PlanningTask::Events,
-                PlanningTask::Metrics,
                 PlanningTask::Characterizations,
             ]
             .into_iter()
@@ -138,7 +132,6 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 (PlanningTask::Persona, 8),
                 (PlanningTask::Interaction, 8),
                 (PlanningTask::Events, 8),
-                (PlanningTask::Metrics, 8),
                 (PlanningTask::Characterizations, 8),
                 (PlanningTask::Relationships, 8),
                 (PlanningTask::Coupling, 8),

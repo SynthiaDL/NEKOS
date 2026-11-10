@@ -36,9 +36,9 @@ Review 将反馈作为显式的 `AuthorizedAdjustment` 合并进同一返修流�
 
 ## 归属、限制与验证
 
-本功能的请求、schema、输入选择、语义校验和反馈由 Review 拥有；Planning 拥有其只读规划投影；workflow 决定初稿后的并发调用、返修次数、诊断记录和最终提交。模型绑定、prompt 和各窗口独立声明，不继承 ExpressionFrequency、ExpressionStyle、Metrics 或其他审校配置。禁用是显式配置，不能以缺失字段代替；完整设置仍需通过加载校验。
+本功能的请求、schema、输入选择、语义校验和反馈由 Review 拥有；Planning 拥有其只读规划投影；workflow 决定初稿后的并发调用、返修次数、诊断记录和最终提交。模型绑定、prompt 和各窗口独立声明，不继承 ExpressionFrequency、ExpressionStyle 或其他审校配置。禁用是显式配置，不能以缺失字段代替；完整设置仍需通过加载校验。
 
-[ExpressionFrequency 与 ExpressionStyle](expression-controls.md) 继续按自己的类别、窗口及策略处理表达问题；规划的重复证据仍只影响其自身抽签压力。正文重复修正不修改这些计数和抽签，也不以泛化重复问题扩大稳定人物或连续性审校的职责。正文与规划状态的原子提交边界保持不变，诊断不能冒充已提交事实，无需为这项无持久业务状态的判断迁移世界存档。
+[ExpressionFrequency 与 ExpressionStyle](expression-controls.md) 继续按自己的类别、窗口及策略处理表达问题；Planner Metrics 重复加压已移除，规划保留基础/剧情时间压力及实际 facet 出现次数降权。正文重复修正不修改这些计数和抽签，也不以泛化重复问题扩大稳定人物或连续性审校的职责。正文与规划状态的原子提交边界保持不变，诊断不能冒充已提交事实，无需为这项无持久业务状态的判断迁移世界存档。
 
 选择一次正文后判断，是因为具体重复常由一般方向、opening 细节和 Writer 自行添加的往返共同形成；先只审规划无法覆盖实际实现，按人物或任务分别返修又会给同一片段多次指令。保留 SOFT 权限和原有终验，是为了允许局部尝试而不建立审美合规循环。未采用回到规划重抽、整个人物豁免、硬性次数配额或返修后再次去重。
 

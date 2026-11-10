@@ -375,8 +375,8 @@
         "four_facets:S06",
         "four_facets:S11"
       ],
-      "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
+      "source_assessment_scope": "原作支持相伴、帮忙和享用哥哥料理带来的真心喜悦，也支持直接表达幸福；不同场景包含愿望实现后的激动、回应感谢和简短称赞，不代表固定表达步骤或发生频率。",
+      "portability": "候选已按原作复核改写：保留坦率满足、兴奋夸张与理直气壮的表达空间，不要求复述当前活动后总结幸福，也不限定为安心柔和的收尾。适用仍须满足当前场景前提。"
     },
     {
       "id": "four_facets:s2_direct_request",
@@ -465,20 +465,12 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "next_five:s_admire",
-      "source_refs": [
-        "next_five:S1"
-      ],
-      "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "Scene-bound; at least one known final input mismatch. Preserve exact evidence; adapt and retest before runtime use."
-    },
-    {
       "id": "next_five:s_tease",
       "source_refs": [
         "next_five:S2"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "Scene-bound; at least one known final input mismatch. Preserve exact evidence; adapt and retest before runtime use."
+      "portability": "Vol3 游乐园片段直接支持时雨欣赏并打趣包括椰子在内的多只猫娘，不支持椰子专属性。抱鱼靠垫属于实验场景，已从候选移除；按眼前实际可感知的有趣表现迁移，不预设回嘴，不再设独立关系组。"
     },
     {
       "id": "next_five:s_join",
@@ -487,7 +479,7 @@
         "next_five:H4"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "Scene-bound; at least one known final input mismatch. Preserve exact evidence; adapt and retest before runtime use."
+      "portability": "Vol0 动物节目片段中时雨提议大家一起去看野生动物；Vol3 支持她想陪巧克力和香草出游。加入香草观看节目是结合两段证据的合理迁移，不是原作直接展示的固定配对或香草专属兴趣。不再设独立关系组，普通候选仍须已有可一起看的节目。"
     },
     {
       "id": "next_five:s_record",
@@ -504,7 +496,7 @@
         "next_five:M1"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
+      "portability": "Vol4 枫向嘉祥推荐自己中意的茶，也邀请椰子品尝并交流风味，支持自己的茶饮偏好与分享，不支持嘉祥专属性。普通候选保留此具体对象，不要求多杯比较、先说明理由再喝一口等固定流程，不再设独立关系组。"
     },
     {
       "id": "next_five:m_invite",
@@ -513,7 +505,7 @@
         "next_five:M2"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "Scene-bound; at least one known final input mismatch. Preserve exact evidence; adapt and retest before runtime use."
+      "portability": "Vol4 直接展示枫邀请嘉祥及椰子品茶；Vol0 推荐店铺、为妹妹们点咖啡提供跨对象分享的补充。支持分享自己的品味，不支持只对嘉祥或需要定期补充茶饮互动。保留普通候选与现场事实前提，不再设独立关系组。"
     },
     {
       "id": "next_five:v_choose",
@@ -531,7 +523,7 @@
         "next_five:V3"
       ],
       "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "Scene-bound; at least one known final input mismatch. Preserve exact evidence; adapt and retest before runtime use."
+      "portability": "从仅限鲸鱼画册扩至当前指南已覆盖的动物影像、图鉴与海洋生物兴趣；需现场有具体内容，不新增物件或将所有动物理解为食物。"
     },
     {
       "id": "chocola:share_own_interest",
@@ -570,6 +562,168 @@
       ],
       "source_assessment_scope": "472–481行支持时雨以同样仰慕哥哥的心情理解巧克力并邀请陪伴；不证明安慰必定成功、当前频率或权重。",
       "portability": "普通选角后的 characterization，触发须已发生且为时雨所知；不固定同睡，不代嘉祥承诺，不预定巧克力接受。未加入独立关系组；weight=1 为显式配置选择，生成效果未验证。"
+    },
+    {
+      "id": "chocola_vanilla:affection",
+      "source_refs": [
+        "chocola:V1P042_active_affection",
+        "vanilla_chocola:V04_07"
+      ],
+      "source_assessment_scope": "原作支持动机解释，不证明频率或生成效果。",
+      "portability": "只按当前 prerequisite 采用，不把原作场景作为必演脚本或预定对方回应。"
+    },
+    {
+      "id": "vanilla_chocola:initiate_affection",
+      "source_refs": [
+        "vanilla_chocola:V04_07"
+      ],
+      "source_assessment_scope": "原作支持动机解释，不证明频率或生成效果。",
+      "portability": "只按当前 prerequisite 采用，不把原作场景作为必演脚本或预定对方回应。"
+    },
+    {
+      "id": "coconut_azuki:playful_company",
+      "source_refs": [
+        "coconut:V3_requests_and_teasing"
+      ],
+      "source_assessment_scope": "原作支持动机解释，不证明频率或生成效果。",
+      "portability": "只按当前 prerequisite 采用，不把原作场景作为必演脚本或预定对方回应。"
+    },
+    {
+      "id": "coconut_azuki:fond_tease",
+      "source_refs": [
+        "coconut:V3_tease_azuki_romantic_shyness"
+      ],
+      "source_assessment_scope": "原作支持动机解释，不证明频率或生成效果。",
+      "portability": "只按当前 prerequisite 采用，不把原作场景作为必演脚本或预定对方回应。"
+    },
+    {
+      "id": "azuki_coconut:invite_company",
+      "source_refs": [
+        "azuki_coconut:V03_03",
+        "azuki_coconut:V03_07"
+      ],
+      "source_assessment_scope": "原作支持动机解释，不证明频率或生成效果。",
+      "portability": "主动愿望可在本次形成，现场对象与触发须已有依据，不制造对方反应。红豆主动邀请是对共同玩兴与分享的有限提炼，不将来源中的接邀改述为她首先邀请。"
+    },
+    {
+      "id": "shigure_chocola:admire_cuteness",
+      "source_refs": [
+        "next_five:S1"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_chocola:share_happiness",
+      "source_refs": [
+        "shigure:V1_twins_happiness",
+        "shigure:V3_family_enthusiasm"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_vanilla:admire_cuteness",
+      "source_refs": [
+        "next_five:S1"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_vanilla:share_happiness",
+      "source_refs": [
+        "shigure:V1_twins_happiness",
+        "shigure:V3_family_enthusiasm"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_azuki:admire_cuteness",
+      "source_refs": [
+        "next_five:S1",
+        "next_five:S2"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "Vol3 游乐园中时雨直接称红豆游玩后的模样“丑得很可爱”，支持欣赏并打趣红豆；初见草莓提供跨对象的欣赏倾向。此证据不支持红豆专属拍摄频率或定期补拍，也不要求每次欣赏都触碰、拍照或说出评价。"
+    },
+    {
+      "id": "shigure_azuki:share_happiness",
+      "source_refs": [
+        "shigure:V1_twins_happiness",
+        "shigure:V3_family_enthusiasm"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_coconut:admire_cuteness",
+      "source_refs": [
+        "next_five:S1"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_coconut:share_happiness",
+      "source_refs": [
+        "shigure:V1_twins_happiness",
+        "shigure:V3_family_enthusiasm"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_maple:admire_cuteness",
+      "source_refs": [
+        "next_five:S1"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_maple:share_happiness",
+      "source_refs": [
+        "shigure:V1_twins_happiness",
+        "shigure:V3_family_enthusiasm"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_cinnamon:admire_cuteness",
+      "source_refs": [
+        "next_five:S1"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_cinnamon:share_happiness",
+      "source_refs": [
+        "shigure:V1_twins_happiness",
+        "shigure:V3_family_enthusiasm"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_fraise:admire_cuteness",
+      "source_refs": [
+        "next_five:S1"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
+    },
+    {
+      "id": "shigure_fraise:share_happiness",
+      "source_refs": [
+        "shigure:V1_twins_happiness",
+        "shigure:V3_family_enthusiasm"
+      ],
+      "source_assessment_scope": "区分原作直接对象与跨对象动机提炼，不作为频率或生成质量证明。",
+      "portability": "欣赏可爱的直接证据是初见草莓；因家人快乐而高兴的证据来自双子相处和游乐园群体。按当前指南泛化到在场猫娘，不宣称每个配对都有独立原作场景。两种动机不构成连续演出步骤，不要求触碰、固定台词或对方回应。"
     }
   ],
   "facet_interpretations": [
@@ -723,14 +877,15 @@
     },
     {
       "facet_id": "shigure_3",
-      "candidate": "next_five:s_admire",
       "source_refs": [
         "next_five:S1",
         "twins_shigure:V0P002_bedding",
         "chocola:V0P011_understanding_loneliness",
-        "twins_shigure:V0P002_invitation"
+        "twins_shigure:V0P002_invitation",
+        "shigure:V1_twins_happiness",
+        "shigure:V3_family_enthusiasm"
       ],
-      "reason": "原作复核与先前facet+characterization实验支持此一般语义；不要求对象配合。拆分后单人新措辞仍待生产评估。 已采纳 V0P002 的时雨侧解释：养育者与亲近参与者的位置可以交替、重叠。她会争取或分享哥哥相关的好处，也能从同样喜欢哥哥的心情出发理解猫娘的失落，提供自己的陪伴。人物指南与 shigure_3 同步承接；已增加普通 characterization 候选 shigure_chocola:offer_company，未加入独立关系调度。",
+      "reason": "shigure_3 承接时雨与猫娘亲近、欣赏和相伴的动机。旧 next_five:s_admire 将初见草莓的欣赏过度限定到巧克力，并写成评论、接话、享受的流程，现拆为欣赏可爱及因对方快乐而高兴两种取向，按七只猫娘显式列出。养育者与亲近参与者的位置可以交替、重叠；同样喜欢哥哥也使她能理解猫娘的失落、提出陪伴，offer_company 保留在普通角色化入口。",
       "limits": [
         "不要求每场同时照料与争取，不推定时雨放弃自己的愿望或始终公平，也不保证安慰成功。",
         "陪伴邀请随当前条件提出，不固定为同睡，不改变当前房间安排；不代嘉祥承诺，不推定他已回应或调整工作。",
@@ -837,6 +992,30 @@
         "cinnamon:V3S005_music_with_family"
       ],
       "reason": "桂自己享受音乐，并能发起其他姐妹参与的领唱活动，不仅作为枫的伴奏或面对嘉祥表现；设为自身参与或面向在场同伴的独立音乐方向，枫专属相伴保留在 cinnamon_4。"
+    },
+    {
+      "facet_id": "chocola_5",
+      "source_refs": [
+        "chocola:V1P042_active_affection",
+        "vanilla_chocola:V04_07"
+      ],
+      "reason": "巧克力对香草的主动亲昵独立于分享兴趣；Vol1 支持主动发起，Vol4 支持主动续吻，不概括为日常高频撒娇。",
+      "limits": [
+        "不预定对象回应，不制造触发条件。",
+        "新增目录项及关系候选会改变抽样机会，原作不提供应有频率；生成效果待重放验证。"
+      ]
+    },
+    {
+      "facet_id": "coconut_5",
+      "source_refs": [
+        "coconut:V3_requests_and_teasing",
+        "coconut:V3_tease_azuki_romantic_shyness"
+      ],
+      "reason": "椰子主动享受与姐姐说笑；恋爱害羞由既有现场证据限定的候选承接，身材回击仍只保留人物指南，不恢复 azuki_5。",
+      "limits": [
+        "不预定对象回应，不制造触发条件。",
+        "新增目录项及关系候选会改变抽样机会，原作不提供应有频率；生成效果待重放验证。"
+      ]
     }
   ],
   "sources": {
@@ -28351,6 +28530,2056 @@
         }
       ],
       "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "coconut:V3R2S003_dress_reassurance": {
+      "id": "coconut:V3R2S003_dress_reassurance",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 4104,
+      "end_line": 4141,
+      "topic": "椰子礼服不自信，红豆请嘉祥评价，椰子确认并稍有信心",
+      "excerpt": [
+        {
+          "line": 4104,
+          "speaker": "红豆",
+          "text": "椰子，快进去啦。"
+        },
+        {
+          "line": 4105,
+          "speaker": "红豆",
+          "text": "不要在那边躲躲藏藏的，很挡路你知不知道？"
+        },
+        {
+          "line": 4106,
+          "speaker": "椰子",
+          "text": "就、就算你这么说……！"
+        },
+        {
+          "line": 4107,
+          "speaker": "椰子",
+          "text": "可是人家一点也不适合这么漂亮的洋装……！"
+        },
+        {
+          "line": 4108,
+          "speaker": "红豆",
+          "text": "少废话，像你这种大块头，再怎么躲都一样明显啦。"
+        },
+        {
+          "line": 4109,
+          "speaker": "红豆",
+          "text": "好了快点进去，快点快点～"
+        },
+        {
+          "line": 4110,
+          "speaker": "椰子",
+          "text": "啊，姊姊！等一下，不要推人家嘛！"
+        },
+        {
+          "line": 4111,
+          "speaker": "椰子",
+          "text": "人家还没做好心理准备……！"
+        },
+        {
+          "line": 4112,
+          "speaker": "嘉祥",
+          "text": "喔，椰子还有红豆。"
+        },
+        {
+          "line": 4113,
+          "speaker": "椰子",
+          "text": "啊……哥、哥哥……！"
+        },
+        {
+          "line": 4114,
+          "speaker": "椰子",
+          "text": "啊……不，这是……"
+        },
+        {
+          "line": 4115,
+          "speaker": "椰子",
+          "text": "……总之对不起。"
+        },
+        {
+          "line": 4116,
+          "speaker": "嘉祥",
+          "text": "……呃，对不起什么？"
+        },
+        {
+          "line": 4117,
+          "speaker": "椰子",
+          "text": "没有啦，那个……该怎么说……就是这样吧？"
+        },
+        {
+          "line": 4118,
+          "speaker": "红豆",
+          "text": "啊～你真的很麻烦耶。"
+        },
+        {
+          "line": 4119,
+          "speaker": "红豆",
+          "text": "欸，嘉祥。用你的嘴巴告诉她。"
+        },
+        {
+          "line": 4120,
+          "speaker": "嘉祥",
+          "text": "等一下，要告诉她什么？"
+        },
+        {
+          "line": 4121,
+          "speaker": "红豆",
+          "text": "椰子穿上礼服的模样。你觉得如何？"
+        },
+        {
+          "line": 4122,
+          "speaker": "嘉祥",
+          "text": "咦？很好看啊。"
+        },
+        {
+          "line": 4123,
+          "speaker": "椰子",
+          "text": "真、真的……？真的吗……？"
+        },
+        {
+          "line": 4124,
+          "speaker": "椰子",
+          "text": "哥哥不是在安慰人家，也不是在骗人家……？"
+        },
+        {
+          "line": 4125,
+          "speaker": "嘉祥",
+          "text": "等一下，为什么你会觉得我在安慰你或骗你？"
+        },
+        {
+          "line": 4126,
+          "speaker": "椰子",
+          "text": "太好了～……既然哥哥这么说的话，那个……"
+        },
+        {
+          "line": 4127,
+          "speaker": "椰子",
+          "text": "……耶嘿嘿♪总觉得好开心喔，耶嘿嘿……♪"
+        },
+        {
+          "line": 4128,
+          "speaker": "红豆",
+          "text": "明明我一直告诉她很合适，她就是不相信。"
+        },
+        {
+          "line": 4129,
+          "speaker": "红豆",
+          "text": "真的是麻烦到家了。"
+        },
+        {
+          "line": 4130,
+          "speaker": "椰子",
+          "text": "可、可是……！像人家这样的猫娘，就算再怎么打扮……！"
+        },
+        {
+          "line": 4131,
+          "speaker": "椰子",
+          "text": "而且，人家想要的明明是朴素点的礼服……"
+        },
+        {
+          "line": 4132,
+          "speaker": "红豆",
+          "text": "笨耶你。不穿得华丽点，在这种地方反而会更显眼啦。"
+        },
+        {
+          "line": 4133,
+          "speaker": "时雨",
+          "text": "椰子，你应该对自己更有自信点。"
+        },
+        {
+          "line": 4134,
+          "speaker": "时雨",
+          "text": "身为我们家的猫娘，不可以那么没出息。"
+        },
+        {
+          "line": 4135,
+          "speaker": "时雨",
+          "text": "椰子不论身高或身材都高人一等，穿起礼服来怎么可能会不好看？"
+        },
+        {
+          "line": 4136,
+          "speaker": "椰子",
+          "text": "可是～……"
+        },
+        {
+          "line": 4137,
+          "speaker": "嘉祥",
+          "text": "别担心。这样很适合你啊，椰子。"
+        },
+        {
+          "line": 4138,
+          "speaker": "嘉祥",
+          "text": "难得穿得那么漂亮，你这样弯腰驼背的反而不好看喔？"
+        },
+        {
+          "line": 4139,
+          "speaker": "椰子",
+          "text": "嗯、嗯……！知道了，人家会加油……！"
+        },
+        {
+          "line": 4140,
+          "speaker": "椰子",
+          "text": "既然哥哥这么说，人家好像稍微有点自信了……♪"
+        },
+        {
+          "line": 4141,
+          "speaker": "椰子",
+          "text": "嘿嘿……♪耶嘿嘿～……♪"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "shigure:V3R2S004_own_enjoyment": {
+      "id": "shigure:V3R2S004_own_enjoyment",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 591,
+      "end_line": 4103,
+      "topic": "时雨自己期待游乐园、拉哥哥参与，以及盛装赴宴和享受称赞",
+      "excerpt": [
+        {
+          "line": 591,
+          "speaker": "时雨",
+          "text": "别这么说，哥哥的邀约实在让我开心地不得了。"
+        },
+        {
+          "line": 592,
+          "speaker": "时雨",
+          "text": "我开心到昨晚跟猫娘们一起大肆庆祝呢。"
+        },
+        {
+          "line": 593,
+          "speaker": "嘉祥",
+          "text": "咦，大肆庆祝？"
+        },
+        {
+          "line": 594,
+          "speaker": "时雨",
+          "text": "啊啊，哥哥居然会邀请我到游乐园私会……！"
+        },
+        {
+          "line": 595,
+          "speaker": "时雨",
+          "text": "天底下有哪个妹妹接到如此邀约能不乐到翻天呢……！"
+        },
+        {
+          "line": 596,
+          "speaker": "时雨",
+          "text": "哥哥您、哥哥您终于也做好跨越兄妹之线的觉悟了……！"
+        },
+        {
+          "line": 621,
+          "speaker": "时雨",
+          "text": "嗯嗯，看到大家这么有干劲，我也很开心♪"
+        },
+        {
+          "line": 622,
+          "speaker": "时雨",
+          "text": "哥哥，我们也不能输给她们！"
+        },
+        {
+          "line": 623,
+          "speaker": "时雨",
+          "text": "让大家好好见识一下哥哥跟我的兄妹魂吧！"
+        },
+        {
+          "line": 4096,
+          "speaker": "嘉祥",
+          "text": "喔，时雨也穿新的和服来啊？"
+        },
+        {
+          "line": 4097,
+          "speaker": "嘉祥",
+          "text": "很好看的颜色。很适合你喔。"
+        },
+        {
+          "line": 4098,
+          "speaker": "时雨",
+          "text": "因为今天是枫、桂，还有哥哥的大日子嘛。"
+        },
+        {
+          "line": 4099,
+          "speaker": "时雨",
+          "text": "所以我也稍微奋发了一下。"
+        },
+        {
+          "line": 4100,
+          "speaker": "时雨",
+          "text": "要是只有我一个人穿得跟平常一样，那不是很寂寞吗。"
+        },
+        {
+          "line": 4101,
+          "speaker": "时雨",
+          "text": "而且，只要能得到哥哥的称赞，那我这些钱就花得有价值了。（喷气）"
+        },
+        {
+          "line": 4102,
+          "speaker": "嘉祥",
+          "text": "别在这里摆胜利姿势啦。"
+        },
+        {
+          "line": 4103,
+          "speaker": "",
+          "text": "我连忙阻止时雨继续兴奋下去。"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "cinnamon:V3R2S006_arrival_order": {
+      "id": "cinnamon:V3R2S006_arrival_order",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 2309,
+      "end_line": 2313,
+      "topic": "嘉祥回忆桂是继红豆与枫之后第三位来到家中的猫娘",
+      "excerpt": [
+        {
+          "line": 2309,
+          "speaker": "嘉祥",
+          "text": "……嗯，我记得很清楚。"
+        },
+        {
+          "line": 2310,
+          "speaker": "",
+          "text": "桂是继红豆跟枫之后第三个到我们家来的猫娘。"
+        },
+        {
+          "line": 2311,
+          "speaker": "",
+          "text": "我们是第一次收养到这么内向的猫娘，所以花了很多工夫还是没办法跟桂拉近距离。"
+        },
+        {
+          "line": 2312,
+          "speaker": "",
+          "text": "当时的她似乎总是在窥探我们的脸色，"
+        },
+        {
+          "line": 2313,
+          "speaker": "",
+          "text": "那张怯生生的表情让我到现在都还印象深刻。"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "family:V3R2S007_audience_emotion": {
+      "id": "family:V3R2S007_audience_emotion",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 4388,
+      "end_line": 4746,
+      "topic": "姐妹们观看枫与桂演出后的感动、自豪与翌日接话",
+      "excerpt": [
+        {
+          "line": 4388,
+          "speaker": "巧克力",
+          "text": "超、超棒的～……！！"
+        },
+        {
+          "line": 4389,
+          "speaker": "巧克力",
+          "text": "枫跟桂都表演得好棒喔喔喔喔～……！"
+        },
+        {
+          "line": 4390,
+          "speaker": "香草",
+          "text": "嗯，老实说真的很棒……"
+        },
+        {
+          "line": 4391,
+          "speaker": "香草",
+          "text": "身体直到现在还沉浸在余韵里……"
+        },
+        {
+          "line": 4392,
+          "speaker": "椰子",
+          "text": "人家、人家真的感动到不行……呜呜……"
+        },
+        {
+          "line": 4393,
+          "speaker": "椰子",
+          "text": "虽然没有巧克力那么夸张，不过眼泪还是不由自主地跑出来……呜呜呜呜……"
+        },
+        {
+          "line": 4394,
+          "speaker": "红豆",
+          "text": "是啊，身为她们老姊的我，也觉得挺光荣的。"
+        },
+        {
+          "line": 4395,
+          "speaker": "红豆",
+          "text": "不过这下又少了两个爱找麻烦的妹妹，真要说的话其实有点寂寞呢。"
+        },
+        {
+          "line": 4737,
+          "speaker": "巧克力",
+          "text": "枫！还有桂！"
+        },
+        {
+          "line": 4738,
+          "speaker": "巧克力",
+          "text": "你们两个昨天好帅喔～！真────的超帅气的～！"
+        },
+        {
+          "line": 4739,
+          "speaker": "香草",
+          "text": "嗯嗯，你们都是我最自豪的姊姊。"
+        },
+        {
+          "line": 4740,
+          "speaker": "香草",
+          "text": "老实说，我感动到差点没有跑去卡拉OK呢。"
+        },
+        {
+          "line": 4741,
+          "speaker": "红豆",
+          "text": "嗯，你们确实干得不错啊？而且还大受全场来宾欢迎。"
+        },
+        {
+          "line": 4742,
+          "speaker": "红豆",
+          "text": "至少那个时候，没有半个人因为你们是猫娘就批评你们的表演差劲。嘿嘿嘿。"
+        },
+        {
+          "line": 4743,
+          "speaker": "椰子",
+          "text": "不要听姊姊这样说，她当时在派对上可是嚎啕大哭喔？"
+        },
+        {
+          "line": 4744,
+          "speaker": "椰子",
+          "text": "还一边哭一边说什么『我们家的妹妹居然变得这么优秀了～！』呢。嘻嘻。"
+        },
+        {
+          "line": 4745,
+          "speaker": "红豆",
+          "text": "少、少胡说！那时我的香槟里一定被下了什么药！！"
+        },
+        {
+          "line": 4746,
+          "speaker": "红豆",
+          "text": "喂，椰子！不准看著我偷笑！喂！！"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "shigure:V1_twins_happiness": {
+      "id": "shigure:V1_twins_happiness",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 2854,
+      "end_line": 2859,
+      "topic": "时雨看双子幸福相处，露出温柔笑容",
+      "excerpt": [
+        {
+          "line": 2854,
+          "speaker": "时雨",
+          "text": "不过，巧克力跟香草看起来都很幸福的样子，真是太好了。"
+        },
+        {
+          "line": 2855,
+          "speaker": "时雨",
+          "text": "自从来到哥哥身边以后，她们两个不仅拿到了铃铛，"
+        },
+        {
+          "line": 2856,
+          "speaker": "时雨",
+          "text": "而且心灵上似乎也有很大的成长呢。"
+        },
+        {
+          "line": 2857,
+          "speaker": "",
+          "text": "见到两只猫娘顶著惺忪睡眼互相梳头发的模样，"
+        },
+        {
+          "line": 2858,
+          "speaker": "",
+          "text": "时雨脸上露出了母亲般的温柔笑容。"
+        },
+        {
+          "line": 2859,
+          "speaker": "时雨",
+          "text": "你看她们，明明不久之前还对外表一点也不在意呢。"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
+    "shigure:V3_family_enthusiasm": {
+      "id": "shigure:V3_family_enthusiasm",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 610,
+      "end_line": 624,
+      "topic": "时雨因大家游玩有干劲而开心，并主动邀哥哥参与",
+      "excerpt": [
+        {
+          "line": 610,
+          "speaker": "香草",
+          "text": "我就赌上性命好好玩他个一整天吧。"
+        },
+        {
+          "line": 611,
+          "speaker": "椰子",
+          "text": "全部设施坐一轮可是基本中的基本哟～♪"
+        },
+        {
+          "line": 612,
+          "speaker": "椰子",
+          "text": "姊姊不用怕，有人家陪著你尽管放心！"
+        },
+        {
+          "line": 613,
+          "speaker": "红豆",
+          "text": "什么一轮，当然是能坐几轮就坐几轮。"
+        },
+        {
+          "line": 614,
+          "speaker": "红豆",
+          "text": "你才是，可别途中就吓到软脚啦？"
+        },
+        {
+          "line": 615,
+          "speaker": "桂",
+          "text": "枫，要不要一起……坐旋转木马？好不好？跟我一起去吧……？"
+        },
+        {
+          "line": 616,
+          "speaker": "桂",
+          "text": "来跟我一起在木马上做上下运动吧？哈啊哈啊，哈啊哈啊哈啊哈啊……♪"
+        },
+        {
+          "line": 617,
+          "speaker": "枫",
+          "text": "讲认真的，你别再靠近我了行不行……？"
+        },
+        {
+          "line": 618,
+          "speaker": "枫",
+          "text": "再说为什么只找我一个？想坐的话是不会找其他人去喔……！"
+        },
+        {
+          "line": 619,
+          "speaker": "桂",
+          "text": "我跟枫的感情不是很好吗？好啦～好嘛～拜托啦～"
+        },
+        {
+          "line": 620,
+          "speaker": "枫",
+          "text": "那边的！来个人好好盯著桂行不行！我说真的！"
+        },
+        {
+          "line": 621,
+          "speaker": "时雨",
+          "text": "嗯嗯，看到大家这么有干劲，我也很开心♪"
+        },
+        {
+          "line": 622,
+          "speaker": "时雨",
+          "text": "哥哥，我们也不能输给她们！"
+        },
+        {
+          "line": 623,
+          "speaker": "时雨",
+          "text": "让大家好好见识一下哥哥跟我的兄妹魂吧！"
+        },
+        {
+          "line": 624,
+          "speaker": "嘉祥",
+          "text": "虽然不太懂那是什么魂，不过今天就好好玩吧。"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "kashou:V3R2S008_time_for_partners": {
+      "id": "kashou:V3R2S008_time_for_partners",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 5050,
+      "end_line": 5093,
+      "topic": "嘉祥重视恋人相处时间、调整非紧急行程并兑现陪伴",
+      "excerpt": [
+        {
+          "line": 5050,
+          "speaker": "桂",
+          "text": "嘉祥，我们最近想到乐器行去买点耗材……"
+        },
+        {
+          "line": 5051,
+          "speaker": "桂",
+          "text": "不管是下次休假还是什么时候都好，有空陪我们一起去吗～？"
+        },
+        {
+          "line": 5052,
+          "speaker": "枫",
+          "text": "啊，等一下啦……桂……！"
+        },
+        {
+          "line": 5053,
+          "speaker": "嘉祥",
+          "text": "下次休假啊……"
+        },
+        {
+          "line": 5054,
+          "speaker": "",
+          "text": "我侧眼看了一下枫刚才偷瞄的月历。"
+        },
+        {
+          "line": 5055,
+          "speaker": "嘉祥",
+          "text": "可以啊，就这么决定了。"
+        },
+        {
+          "line": 5056,
+          "speaker": "枫",
+          "text": "咦……"
+        },
+        {
+          "line": 5057,
+          "speaker": "枫",
+          "text": "可是，嘉祥你不是有其他事要办……"
+        },
+        {
+          "line": 5058,
+          "speaker": "嘉祥",
+          "text": "其实也不是什么急事啦。"
+        },
+        {
+          "line": 5059,
+          "speaker": "嘉祥",
+          "text": "如果枫跟桂想找我出去的话，我可以把原本的行程往后延。"
+        },
+        {
+          "line": 5060,
+          "speaker": "枫",
+          "text": "嘉祥……"
+        },
+        {
+          "line": 5061,
+          "speaker": "枫",
+          "text": "……那个，真的……可以吗？"
+        },
+        {
+          "line": 5062,
+          "speaker": "",
+          "text": "枫抬起头，露出有些过意不去，又有些开心的表情看著我。"
+        },
+        {
+          "line": 5063,
+          "speaker": "嘉祥",
+          "text": "当然。你大可不必为我操心的。"
+        },
+        {
+          "line": 5064,
+          "speaker": "嘉祥",
+          "text": "虽然跟绝对不能延的行程冲到的话我也没办法……"
+        },
+        {
+          "line": 5065,
+          "speaker": "嘉祥",
+          "text": "不过对我来说，跟自己情人相处的时间也是很重要的行程喔。"
+        },
+        {
+          "line": 5066,
+          "speaker": "嘉祥",
+          "text": "再说，我刚好也开始觉得自己不能只把重心放在工作上呢。"
+        },
+        {
+          "line": 5067,
+          "speaker": "枫",
+          "text": "嘉祥……"
+        },
+        {
+          "line": 5068,
+          "speaker": "枫",
+          "text": "……谢谢你。我很高兴喔……真的。"
+        },
+        {
+          "line": 5069,
+          "speaker": "",
+          "text": "像是在忍住不绽放出笑容似的，"
+        },
+        {
+          "line": 5070,
+          "speaker": "",
+          "text": "枫低著头，小小地微笑起来。"
+        },
+        {
+          "line": 5071,
+          "speaker": "桂",
+          "text": "嘻嘻。我就说吧～？"
+        },
+        {
+          "line": 5072,
+          "speaker": "桂",
+          "text": "要是不坦率点，吃亏的一定是自己喔？"
+        },
+        {
+          "line": 5073,
+          "speaker": "桂",
+          "text": "最后决定要不要接受我们任性要求的人，毕竟还是嘉祥……"
+        },
+        {
+          "line": 5074,
+          "speaker": "桂",
+          "text": "这跟好朋友之间相处的道理不是一模一样吗？嘻嘻。"
+        },
+        {
+          "line": 5075,
+          "speaker": "枫",
+          "text": "桂……"
+        },
+        {
+          "line": 5076,
+          "speaker": "枫",
+          "text": "……嗯，你说的或许没有错。"
+        },
+        {
+          "line": 5077,
+          "speaker": "枫",
+          "text": "因为我们是嘉祥的猫娘情人嘛。"
+        },
+        {
+          "line": 5078,
+          "speaker": "",
+          "text": "枫跟桂相视而笑。"
+        },
+        {
+          "line": 5079,
+          "speaker": "嘉祥",
+          "text": "那，就约在下次休假啰。"
+        },
+        {
+          "line": 5080,
+          "speaker": "枫",
+          "text": "嗯，麻烦你了。"
+        },
+        {
+          "line": 5081,
+          "speaker": "桂",
+          "text": "好～到时请多多指教～♪"
+        },
+        {
+          "line": 5082,
+          "speaker": "",
+          "text": "像是被两人的笑容给影响般，"
+        },
+        {
+          "line": 5083,
+          "speaker": "",
+          "text": "我也满心雀跃地改写起月历上的行程来。"
+        },
+        {
+          "line": 5084,
+          "speaker": "桂",
+          "text": "这一带人潮果然很多呢～"
+        },
+        {
+          "line": 5085,
+          "speaker": "枫",
+          "text": "毕竟是县内最热闹的一站嘛。"
+        },
+        {
+          "line": 5086,
+          "speaker": "",
+          "text": "下一个休假日，"
+        },
+        {
+          "line": 5087,
+          "speaker": "",
+          "text": "我依照约定，陪两人前往乐器行所在的横滨车站。"
+        },
+        {
+          "line": 5088,
+          "speaker": "枫",
+          "text": "抱歉喔，老是要你陪我们来。"
+        },
+        {
+          "line": 5089,
+          "speaker": "嘉祥",
+          "text": "纯粹是我自己想陪你们来而已啦。"
+        },
+        {
+          "line": 5090,
+          "speaker": "嘉祥",
+          "text": "虽然你们俩都有带铃资格，完全不需要我操心就是了。"
+        },
+        {
+          "line": 5091,
+          "speaker": "桂",
+          "text": "有嘉祥陪著我们，我们也比较安心嘛～"
+        },
+        {
+          "line": 5092,
+          "speaker": "枫",
+          "text": "毕竟有些店不太适合猫娘自己去。"
+        },
+        {
+          "line": 5093,
+          "speaker": "",
+          "text": "我们三个就这么肩并著肩，一面聊天一面走在路上。"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "azuki:V3P001_work_and_praise": {
+      "id": "azuki:V3P001_work_and_praise",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 46,
+      "end_line": 63,
+      "topic": "红豆确认圣代成果，强调检查必要性并承认也期待嘉祥夸奖",
+      "excerpt": [
+        {
+          "line": 46,
+          "speaker": "红豆",
+          "text": "嘉祥，巧克力水果圣代做好了，确认一下成果吧。"
+        },
+        {
+          "line": 47,
+          "speaker": "嘉祥",
+          "text": "喔～装饰得很不错嘛。"
+        },
+        {
+          "line": 48,
+          "speaker": "嘉祥",
+          "text": "红豆的学习速度真的很快，帮了我大忙呢。"
+        },
+        {
+          "line": 49,
+          "speaker": "红豆",
+          "text": "反正嘉祥做什么我就做什么，跟学习速度没有关系吧。"
+        },
+        {
+          "line": 50,
+          "speaker": "红豆",
+          "text": "这点小事又不用我自己动脑。"
+        },
+        {
+          "line": 51,
+          "speaker": "嘉祥",
+          "text": "我佩服的就是你这个现学现卖的工夫啊。"
+        },
+        {
+          "line": 52,
+          "speaker": "嘉祥",
+          "text": "这可是我经过长年修行才学成的技术耶。"
+        },
+        {
+          "line": 53,
+          "speaker": "红豆",
+          "text": "哎，总之我的贡献有抵过薪水就好。"
+        },
+        {
+          "line": 54,
+          "speaker": "椰子",
+          "text": "明明就是因为被哥哥夸奖很开心，才会每次都叫哥哥来看～"
+        },
+        {
+          "line": 55,
+          "speaker": "红豆",
+          "text": "呃、喂，椰子！你别乱说！"
+        },
+        {
+          "line": 56,
+          "speaker": "红豆",
+          "text": "确认工作是最基本的步骤！没确认过就端出去给客人可是会出问题的！"
+        },
+        {
+          "line": 57,
+          "speaker": "椰子",
+          "text": "啊哈哈♪有什么关系，别害羞嘛～♪"
+        },
+        {
+          "line": 58,
+          "speaker": "椰子",
+          "text": "反正我们是猫娘情人，会想要被喜欢的人夸奖也很正常啊？"
+        },
+        {
+          "line": 59,
+          "speaker": "红豆",
+          "text": "我、我又不是为了受夸奖才……"
+        },
+        {
+          "line": 60,
+          "speaker": "红豆",
+          "text": "……好啦，其实……是有一点。"
+        },
+        {
+          "line": 61,
+          "speaker": "红豆",
+          "text": "不、不过这绝对不是我的主要目的喔……！"
+        },
+        {
+          "line": 62,
+          "speaker": "嘉祥",
+          "text": "嗯，红豆帮了我很多忙喔。谢谢你。"
+        },
+        {
+          "line": 63,
+          "speaker": "红豆",
+          "text": "啊、喔……你能这么说，我就满足了……"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "cinnamon:V3P002_shop_work": {
+      "id": "cinnamon:V3P002_shop_work",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 7,
+      "end_line": 2185,
+      "topic": "桂推荐茶点搭配、聊天时打鲜奶油及清点存货后收拾账目单",
+      "excerpt": [
+        {
+          "line": 7,
+          "speaker": "枫",
+          "text": "如果觉得春茶合口味，也推荐尝试看看我们的大吉岭夏茶。"
+        },
+        {
+          "line": 8,
+          "speaker": "枫",
+          "text": "想品尝到大吉岭真正的风味，夏茶是最合适的。"
+        },
+        {
+          "line": 9,
+          "speaker": "桂",
+          "text": "跟我们限期供应的水果蛋糕十分搭配哟～♪"
+        },
+        {
+          "line": 10,
+          "speaker": "桂",
+          "text": "也很适合搭上起士或巧克力等口味较重的蛋糕享用～♪"
+        },
+        {
+          "line": 1882,
+          "speaker": "桂",
+          "text": "是啊，她现在很有精神～"
+        },
+        {
+          "line": 1883,
+          "speaker": "桂",
+          "text": "说到最近的枫，就算在家里也总是兴致勃勃地抱著吉他练习，"
+        },
+        {
+          "line": 1884,
+          "speaker": "桂",
+          "text": "看得出她每天都过得很充实呢～♪"
+        },
+        {
+          "line": 1885,
+          "speaker": "桂",
+          "text": "这都是托了嘉祥的福喔～？"
+        },
+        {
+          "line": 1886,
+          "speaker": "嘉祥",
+          "text": "就说了没那回事嘛。"
+        },
+        {
+          "line": 1887,
+          "speaker": "",
+          "text": "我们重复著不知道已经重复过几次的对话，"
+        },
+        {
+          "line": 1888,
+          "speaker": "",
+          "text": "同时桂一边用电动搅拌机打著盆里的鲜奶油。"
+        },
+        {
+          "line": 2171,
+          "speaker": "嘉祥",
+          "text": "咦，桂？你还在啊？"
+        },
+        {
+          "line": 2172,
+          "speaker": "桂",
+          "text": "啊，今天辛苦了，嘉祥。"
+        },
+        {
+          "line": 2173,
+          "speaker": "桂",
+          "text": "因为清点存货花了不少时间嘛～"
+        },
+        {
+          "line": 2174,
+          "speaker": "",
+          "text": "桂歪起头，对我吐吐舌头。"
+        },
+        {
+          "line": 2175,
+          "speaker": "",
+          "text": "想当然，店里看不见其他人的影子，"
+        },
+        {
+          "line": 2176,
+          "speaker": "",
+          "text": "只有桂一个人在。"
+        },
+        {
+          "line": 2177,
+          "speaker": "嘉祥",
+          "text": "做不完怎么不找我帮忙呢？"
+        },
+        {
+          "line": 2178,
+          "speaker": "桂",
+          "text": "别在意别在意，是我自己想一个人做完它的～"
+        },
+        {
+          "line": 2179,
+          "speaker": "桂",
+          "text": "而且差不多也已经结束了。"
+        },
+        {
+          "line": 2180,
+          "speaker": "",
+          "text": "的确，桂似乎已经清点完存货，"
+        },
+        {
+          "line": 2181,
+          "speaker": "",
+          "text": "现在正在收拾桌上散乱的帐目单。"
+        },
+        {
+          "line": 2182,
+          "speaker": "嘉祥",
+          "text": "只要找枫帮忙，应该不用一半时间就能做完了吧？"
+        },
+        {
+          "line": 2183,
+          "speaker": "桂",
+          "text": "可是，我想要全力支持好朋友去实现自己的梦想嘛。"
+        },
+        {
+          "line": 2184,
+          "speaker": "桂",
+          "text": "虽然我只帮得上这点小忙就是了。"
+        },
+        {
+          "line": 2185,
+          "speaker": "",
+          "text": "桂露出有点困惑的微笑。"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "family:V3P004_growth_and_thanks": {
+      "id": "family:V3P004_growth_and_thanks",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 106,
+      "end_line": 3934,
+      "topic": "嘉祥与桂肯定枫自身意志和勇气，并承认相互帮助带来的改变与快乐",
+      "excerpt": [
+        {
+          "line": 106,
+          "speaker": "时雨",
+          "text": "再说枫也还不够成熟呢，看她总是摆出一副反抗态度。"
+        },
+        {
+          "line": 107,
+          "speaker": "时雨",
+          "text": "啊，对了！干脆把桂跟枫也收编进哥哥的猫娘情人行列如何？"
+        },
+        {
+          "line": 108,
+          "speaker": "时雨",
+          "text": "既然红豆跟椰子都在哥哥带领下登上了大人的阶梯……"
+        },
+        {
+          "line": 109,
+          "speaker": "时雨",
+          "text": "要是让桂跟枫也接受哥哥的宠爱，说不定也会也有所成长喔！？"
+        },
+        {
+          "line": 110,
+          "speaker": "嘉祥",
+          "text": "不，事情不是你想的那样……"
+        },
+        {
+          "line": 111,
+          "speaker": "",
+          "text": "老实说红豆跟椰子在成为猫娘情人前就已经有不少成长，"
+        },
+        {
+          "line": 112,
+          "speaker": "",
+          "text": "只是因为各种巧合让这两件事刚好发生在一起而已……"
+        },
+        {
+          "line": 113,
+          "speaker": "",
+          "text": "至于巧克力跟香草，她们俩之所以能成长也是靠自己的力量，"
+        },
+        {
+          "line": 114,
+          "speaker": "",
+          "text": "我其实什么都……没有帮她们做呢。嗯。"
+        },
+        {
+          "line": 3370,
+          "speaker": "枫",
+          "text": "唉～让你们看到我丢脸的模样了呢。"
+        },
+        {
+          "line": 3371,
+          "speaker": "枫",
+          "text": "不过也托了你们两个的福，我才能再振作起来。"
+        },
+        {
+          "line": 3372,
+          "speaker": "枫",
+          "text": "真的很谢谢你们。"
+        },
+        {
+          "line": 3373,
+          "speaker": "桂",
+          "text": "不不，我没有做什么值得道谢的事啦～"
+        },
+        {
+          "line": 3374,
+          "speaker": "桂",
+          "text": "毕竟枫跟嘉祥之前也帮忙过我打起精神呀。"
+        },
+        {
+          "line": 3375,
+          "speaker": "桂",
+          "text": "而且，我也很高兴能帮上枫的忙。"
+        },
+        {
+          "line": 3376,
+          "speaker": "",
+          "text": "脸上带著明朗笑容的两人，"
+        },
+        {
+          "line": 3377,
+          "speaker": "",
+          "text": "互相看了对方一眼后又轻轻微笑起来。"
+        },
+        {
+          "line": 3378,
+          "speaker": "嘉祥",
+          "text": "我也只是说说自己过去的故事而已，"
+        },
+        {
+          "line": 3379,
+          "speaker": "嘉祥",
+          "text": "枫能够振作起来，完全是靠自己的意志不是吗。"
+        },
+        {
+          "line": 3666,
+          "speaker": "时雨",
+          "text": "哥哥真的变温柔了呢。"
+        },
+        {
+          "line": 3667,
+          "speaker": "时雨",
+          "text": "这想必也是巧克力跟香草的功劳吧。嘻嘻。"
+        },
+        {
+          "line": 3668,
+          "speaker": "嘉祥",
+          "text": "或许吧。毕竟直到不久前为止，我实在没有余力顾及周遭。"
+        },
+        {
+          "line": 3669,
+          "speaker": "嘉祥",
+          "text": "也给时雨添了不少麻烦呢。抱歉。"
+        },
+        {
+          "line": 3670,
+          "speaker": "时雨",
+          "text": "不，我一点也不觉得哥哥有给我添什么麻烦。"
+        },
+        {
+          "line": 3671,
+          "speaker": "嘉祥",
+          "text": "我能变成现在这样，时雨也有一部份功劳喔。"
+        },
+        {
+          "line": 3672,
+          "speaker": "嘉祥",
+          "text": "谢谢你。"
+        },
+        {
+          "line": 3927,
+          "speaker": "枫",
+          "text": "……老实说，我还真没想到事情会演变成这样。"
+        },
+        {
+          "line": 3928,
+          "speaker": "枫",
+          "text": "直到前阵子为止，我还想像不到自己居然会有在观众前高歌的一天呢。"
+        },
+        {
+          "line": 3929,
+          "speaker": "枫",
+          "text": "居然想忘掉自己的梦想，我还真是笨。"
+        },
+        {
+          "line": 3930,
+          "speaker": "枫",
+          "text": "也谢谢你啰，桂。"
+        },
+        {
+          "line": 3931,
+          "speaker": "桂",
+          "text": "我什么都没有做啦～"
+        },
+        {
+          "line": 3932,
+          "speaker": "桂",
+          "text": "是枫自己拿出勇气来的～"
+        },
+        {
+          "line": 3933,
+          "speaker": "桂",
+          "text": "而且，我对枫也是感谢得不得了。"
+        },
+        {
+          "line": 3934,
+          "speaker": "桂",
+          "text": "我还得谢谢你愿意跟我一起分享这份乐趣喔？"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "coconut:V3P005_guest_reception": {
+      "id": "coconut:V3P005_guest_reception",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 153,
+      "end_line": 192,
+      "topic": "椰子急忙劝阻红豆对客人发难并接话感谢远道而来的粉丝母女",
+      "excerpt": [
+        {
+          "line": 153,
+          "speaker": "红豆",
+          "text": "啊？说什么废话，店员不在店里面还能干嘛？"
+        },
+        {
+          "line": 154,
+          "speaker": "红豆",
+          "text": "倒是你，别在店里大声嚷嚷的，会吵到其他客人。"
+        },
+        {
+          "line": 155,
+          "speaker": "椰子",
+          "text": "姊、姊姊！？"
+        },
+        {
+          "line": 156,
+          "speaker": "椰子",
+          "text": "怎么可以对小朋友用这种口气说话嘛！"
+        },
+        {
+          "line": 157,
+          "speaker": "女孩子",
+          "text": "啊哈哈！红豆口气好差～！身高好矮喔～！啊哈哈哈哈！"
+        },
+        {
+          "line": 158,
+          "speaker": "红豆",
+          "text": "……看来她好像很想激怒我。"
+        },
+        {
+          "line": 159,
+          "speaker": "红豆",
+          "text": "我现在送她一记猫拳当作社会教育应该没问题吧？"
+        },
+        {
+          "line": 160,
+          "speaker": "椰子",
+          "text": "不、不可以啦！忍住！忍耐点，姊姊！"
+        },
+        {
+          "line": 161,
+          "speaker": "椰子",
+          "text": "真打下去一定会被告到倒店啦！拜托你忍住啊姊姊！！"
+        },
+        {
+          "line": 183,
+          "speaker": "母亲",
+          "text": "是的，这孩子平常最喜欢看的就是Soleil部落格，是各位的忠实粉丝呢。"
+        },
+        {
+          "line": 184,
+          "speaker": "母亲",
+          "text": "因为她说什么都想来这里玩，所以今天我们才专程从大阪到横滨来。"
+        },
+        {
+          "line": 185,
+          "speaker": "巧克力",
+          "text": "大阪！两位是从大阪来的吗！？"
+        },
+        {
+          "line": 186,
+          "speaker": "巧克力",
+          "text": "哇啊，谢谢你们特地从大阪过来看我们！"
+        },
+        {
+          "line": 187,
+          "speaker": "巧克力",
+          "text": "话说大阪在哪里啊？"
+        },
+        {
+          "line": 188,
+          "speaker": "香草",
+          "text": "不愧是我心爱的巧克力，那股总之先答腔再说的气势我实在不讨厌。"
+        },
+        {
+          "line": 189,
+          "speaker": "红豆",
+          "text": "喔～欢迎欢迎。你就是这个笨小孩的妈妈呀。"
+        },
+        {
+          "line": 190,
+          "speaker": "红豆",
+          "text": "那就麻烦你代替女儿吃我一记猫拳呣嘎嘎嘎咕嘎嘎啊嘎嘎嘎嘎！？"
+        },
+        {
+          "line": 191,
+          "speaker": "椰子",
+          "text": "总之！两位是特地从远方过来的对不对！？"
+        },
+        {
+          "line": 192,
+          "speaker": "椰子",
+          "text": "居然连大家的名字都记得清清楚楚，真的很谢谢你喔～！"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "maple:V3P007_comfort_cinnamon": {
+      "id": "maple:V3P007_comfort_cinnamon",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 1514,
+      "end_line": 1532,
+      "topic": "枫安慰担心被讨厌的桂，拥抱摸头后因鼻涕乱流抱怨并递纸",
+      "excerpt": [
+        {
+          "line": 1514,
+          "speaker": "桂",
+          "text": "我一直好担心枫是不是讨厌我了……！呜、呜呜……！"
+        },
+        {
+          "line": 1515,
+          "speaker": "枫",
+          "text": "我怎么会因为这点小事就讨厌你呢？"
+        },
+        {
+          "line": 1516,
+          "speaker": "枫",
+          "text": "都相处这么久了，这点你应该不会不知道吧。"
+        },
+        {
+          "line": 1517,
+          "speaker": "桂",
+          "text": "可、可是……可是……！呜、呜、呜哇～……！"
+        },
+        {
+          "line": 1518,
+          "speaker": "",
+          "text": "枫抱住呜咽个不停的桂，摸著她的头。"
+        },
+        {
+          "line": 1519,
+          "speaker": "",
+          "text": "两人的关系让我心里涌起一阵暖意，"
+        },
+        {
+          "line": 1520,
+          "speaker": "",
+          "text": "所以我也笑著加入两人，并摸摸她们俩的头。"
+        },
+        {
+          "line": 1521,
+          "speaker": "枫",
+          "text": "……也谢谢嘉祥啰。"
+        },
+        {
+          "line": 1522,
+          "speaker": "枫",
+          "text": "时雨那边，我会自己去跟她谈的。"
+        },
+        {
+          "line": 1523,
+          "speaker": "嘉祥",
+          "text": "嗯，那就好。"
+        },
+        {
+          "line": 1524,
+          "speaker": "",
+          "text": "我对露出温柔微笑的枫轻轻点点头，"
+        },
+        {
+          "line": 1525,
+          "speaker": "",
+          "text": "然后拍拍两人的背后。"
+        },
+        {
+          "line": 1526,
+          "speaker": "嘉祥",
+          "text": "那，我们回去吧。"
+        },
+        {
+          "line": 1527,
+          "speaker": "枫",
+          "text": "也对，是该回去了。"
+        },
+        {
+          "line": 1528,
+          "speaker": "桂",
+          "text": "呜啊啊～！枫～嘉祥～！呜哇啊啊～！"
+        },
+        {
+          "line": 1529,
+          "speaker": "枫",
+          "text": "等一下，桂！鼻涕！你的鼻涕流得乱七八糟啦！"
+        },
+        {
+          "line": 1530,
+          "speaker": "枫",
+          "text": "受不了你耶～好啦，快打起精神，别一直哭哭啼啼的。来，面纸。"
+        },
+        {
+          "line": 1531,
+          "speaker": "桂",
+          "text": "呜哇～！对不起～对不起啦～！"
+        },
+        {
+          "line": 1532,
+          "speaker": "枫",
+          "text": "好好好，我没有生气，所以你别再哭了行不行？"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "kashou:V3P008_visit_memories": {
+      "id": "kashou:V3P008_visit_memories",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 217,
+      "end_line": 239,
+      "topic": "嘉祥请时雨以博客保存客人的来访回忆，时雨提出询问合照发布许可，母亲感谢记录",
+      "excerpt": [
+        {
+          "line": 217,
+          "speaker": "时雨",
+          "text": "哥哥，有什么我可以帮忙的吗？"
+        },
+        {
+          "line": 218,
+          "speaker": "嘉祥",
+          "text": "我想想喔，那……"
+        },
+        {
+          "line": 219,
+          "speaker": "嘉祥",
+          "text": "蛋糕这边我来负责就好，可以请你把今天的事写在部落格上吗？"
+        },
+        {
+          "line": 220,
+          "speaker": "时雨",
+          "text": "部落格是吗？"
+        },
+        {
+          "line": 221,
+          "speaker": "嘉祥",
+          "text": "要是今天的回忆能留在我们的部落格上，我想她们应该也会很高兴才对。"
+        },
+        {
+          "line": 222,
+          "speaker": "嘉祥",
+          "text": "可惜这方面我不擅长，所以可以麻烦时雨吗？"
+        },
+        {
+          "line": 223,
+          "speaker": "时雨",
+          "text": "哥哥……"
+        },
+        {
+          "line": 224,
+          "speaker": "时雨",
+          "text": "知道了，我想那孩子一定会很开心的。"
+        },
+        {
+          "line": 225,
+          "speaker": "时雨",
+          "text": "机会难得，我去询问一下可不可以把跟猫娘们的合照放上部落格好了。"
+        },
+        {
+          "line": 226,
+          "speaker": "嘉祥",
+          "text": "嗯，拜托你了。"
+        },
+        {
+          "line": 227,
+          "speaker": "嘉祥",
+          "text": "……好。"
+        },
+        {
+          "line": 228,
+          "speaker": "嘉祥",
+          "text": "那么，我也该来发挥一下手艺了吧。"
+        },
+        {
+          "line": 229,
+          "speaker": "女孩子",
+          "text": "谢谢招待！我下次还会再来哟！"
+        },
+        {
+          "line": 230,
+          "speaker": "巧克力",
+          "text": "嗯，一定要再来喔！我们约好了！"
+        },
+        {
+          "line": 231,
+          "speaker": "香草",
+          "text": "到时候再请你吃我做的蛋糕。"
+        },
+        {
+          "line": 232,
+          "speaker": "女孩子",
+          "text": "嗯，约好了！我绝对会再来喔！"
+        },
+        {
+          "line": 233,
+          "speaker": "母亲",
+          "text": "今天真的很谢谢你们。"
+        },
+        {
+          "line": 234,
+          "speaker": "母亲",
+          "text": "而且还劳烦你们把今天的事放上部落格，真不好意思……"
+        },
+        {
+          "line": 235,
+          "speaker": "时雨",
+          "text": "不不，这只是哥哥的……咳咳。"
+        },
+        {
+          "line": 236,
+          "speaker": "时雨",
+          "text": "这只是我们店长的一点心意而已。"
+        },
+        {
+          "line": 237,
+          "speaker": "时雨",
+          "text": "今后也请多惠顾本店喔。"
+        },
+        {
+          "line": 238,
+          "speaker": "母亲",
+          "text": "好的。我女儿今天也玩得很开心，"
+        },
+        {
+          "line": 239,
+          "speaker": "母亲",
+          "text": "有机会我们一定会再来光顾的。"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "shigure:V3P010_early_playful_expression": {
+      "id": "shigure:V3P010_early_playful_expression",
+      "file": "raw_transcripts/v17763_zh.tsv",
+      "start_line": 3,
+      "end_line": 10,
+      "topic": "时雨以夸张招式名叫双子起床",
+      "excerpt": [
+        {
+          "line": 3,
+          "speaker": "时雨",
+          "text": "巧克力，香草，早上啰～该起床啰～"
+        },
+        {
+          "line": 4,
+          "speaker": "巧克力",
+          "text": "嗯啊……？时雨……已经早上了吗……？"
+        },
+        {
+          "line": 5,
+          "speaker": "香草",
+          "text": "嗯呣……踩著我的尸体前进吧……Ｚｚｚ……"
+        },
+        {
+          "line": 6,
+          "speaker": "时雨",
+          "text": "所以说你们俩还是小鬼头呢。老是要劳烦人家挖你们起来。"
+        },
+        {
+          "line": 7,
+          "speaker": "时雨",
+          "text": "──水无月流起床术三十二式，隔靴搔痒"
+        },
+        {
+          "line": 8,
+          "speaker": "时雨",
+          "text": "我搔我搔我搔我搔我搔我搔"
+        },
+        {
+          "line": 9,
+          "speaker": "巧克力＆香草",
+          "text": "喵哈哈哈，哈哈哈哈哈哈啊哈哈哈哈哈！！"
+        },
+        {
+          "line": 10,
+          "speaker": "时雨",
+          "text": "我搔我搔我搔搔搔～"
+        }
+      ],
+      "transcript_sha256": "39b1d4990a628678fd54a6d5d99f437582801a43aab19cb4783b78e5b56762fc"
+    },
+    "shigure:V3P010_early_work_expression": {
+      "id": "shigure:V3P010_early_work_expression",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 1748,
+      "end_line": 3771,
+      "topic": "时雨以豪华客船比喻保证安排，并夸张表达共同工作的幸福",
+      "excerpt": [
+        {
+          "line": 1748,
+          "speaker": "时雨",
+          "text": "我记得红豆跟椰子都是以几乎满分的成绩通过考试的不是吗……啊咧～？"
+        },
+        {
+          "line": 1749,
+          "speaker": "",
+          "text": "我看她们两个好像一点也没办法独立行动啊。"
+        },
+        {
+          "line": 1750,
+          "speaker": "时雨",
+          "text": "哥哥，这次保证不会再有任何问题了。"
+        },
+        {
+          "line": 1751,
+          "speaker": "时雨",
+          "text": "请您抱著坐上豪华客船的心情，安心交给我们吧。"
+        },
+        {
+          "line": 1752,
+          "speaker": "枫",
+          "text": "哈啰～虽然很麻烦，不过我们还是来了。"
+        },
+        {
+          "line": 1753,
+          "speaker": "桂",
+          "text": "午安啊，嘉祥～。我们来帮忙啰～"
+        },
+        {
+          "line": 1754,
+          "speaker": "嘉祥",
+          "text": "不好意思，小枫、小桂。还麻烦你们特地过来。"
+        },
+        {
+          "line": 1755,
+          "speaker": "枫",
+          "text": "就是说啊。人家可是特地为了你跑来，你可要好好感谢我才行喔？"
+        },
+        {
+          "line": 1756,
+          "speaker": "桂",
+          "text": "这也是为了可爱的妹妹们嘛～请不用在意♪"
+        },
+        {
+          "line": 1757,
+          "speaker": "时雨",
+          "text": "我请小枫跟小桂来帮她们两个准备笔记测验了。"
+        },
+        {
+          "line": 3770,
+          "speaker": "时雨",
+          "text": "啊啊，没想到我居然有一天能够跟哥哥站在一起做蛋糕……！"
+        },
+        {
+          "line": 3771,
+          "speaker": "时雨",
+          "text": "时雨真是，时雨真是全银河第一幸福的妹妹了……！"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
+    "shigure:V3P010_early_promotion_expression": {
+      "id": "shigure:V3P010_early_promotion_expression",
+      "file": "raw_transcripts/v18713_zh_no_h.tsv",
+      "start_line": 43,
+      "end_line": 46,
+      "topic": "博客宣传见效后时雨得意畅想进军世界",
+      "excerpt": [
+        {
+          "line": 43,
+          "speaker": "时雨",
+          "text": "刚刚我更新过部落格，想必还可以再冲不少点击率。"
+        },
+        {
+          "line": 44,
+          "speaker": "时雨",
+          "text": "不过是传几张咱们家乖猫娘的照片上去炫耀一下而已，访客数就不断往上跳……"
+        },
+        {
+          "line": 45,
+          "speaker": "时雨",
+          "text": "啊啊，没想到世上居然会有这么简单又有趣的广告方式……♪"
+        },
+        {
+          "line": 46,
+          "speaker": "时雨",
+          "text": "看来哥哥的Soleil要进军世界也是迟早的事了！呵──呵呵呵～♪"
+        }
+      ],
+      "transcript_sha256": "4f0fcb833fe209867b01340dd452daf0e3cfdd89ac8b433df546bef8b9853a35"
+    },
+    "shigure:V3P010_promotion_expression": {
+      "id": "shigure:V3P010_promotion_expression",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 263,
+      "end_line": 288,
+      "topic": "时雨认真感谢与高兴后夸张畅想经营扩张，双子起哄，嘉祥珍惜来访痕迹",
+      "excerpt": [
+        {
+          "line": 263,
+          "speaker": "嘉祥",
+          "text": "谢谢你帮我那么多忙。"
+        },
+        {
+          "line": 264,
+          "speaker": "时雨",
+          "text": "哥哥……"
+        },
+        {
+          "line": 265,
+          "speaker": "时雨",
+          "text": "嗯，能帮忙哥哥实现梦想，我打从心底觉得开心。"
+        },
+        {
+          "line": 266,
+          "speaker": "",
+          "text": "我一把将恭敬地对我鞠躬的时雨抱了过来，"
+        },
+        {
+          "line": 267,
+          "speaker": "",
+          "text": "把她小小的头抱在怀里轻轻抚摸。"
+        },
+        {
+          "line": 268,
+          "speaker": "时雨",
+          "text": "能见到人们的笑容，真的是很令人开心的一件事。"
+        },
+        {
+          "line": 269,
+          "speaker": "时雨",
+          "text": "我好像能稍微体会到，哥哥为什么会这么醉心于糕点师之路了。"
+        },
+        {
+          "line": 270,
+          "speaker": "嘉祥",
+          "text": "是啊。"
+        },
+        {
+          "line": 271,
+          "speaker": "嘉祥",
+          "text": "刚刚那两位客人也是托时雨的福，才能绽放出笑容喔。"
+        },
+        {
+          "line": 272,
+          "speaker": "嘉祥",
+          "text": "今后也请你多多指教。"
+        },
+        {
+          "line": 273,
+          "speaker": "时雨",
+          "text": "好的，就交给妹妹时雨我吧。"
+        },
+        {
+          "line": 274,
+          "speaker": "时雨",
+          "text": "我一定会将这家Soleil打造成世界第一的蛋糕店。"
+        },
+        {
+          "line": 275,
+          "speaker": "嘉祥",
+          "text": "等等，我的目标不在那里啊？"
+        },
+        {
+          "line": 276,
+          "speaker": "时雨",
+          "text": "巧克力！香草！为了宣传Soleil，我们要多拍点更可爱的照片！"
+        },
+        {
+          "line": 277,
+          "speaker": "时雨",
+          "text": "接著是提升集客力！首先我们该做的就是建设一栋超高层哥哥大楼！"
+        },
+        {
+          "line": 278,
+          "speaker": "巧克力",
+          "text": "喔喔～！虽然不知道怎么回事，不过时雨好像燃起斗志来了！"
+        },
+        {
+          "line": 279,
+          "speaker": "香草",
+          "text": "一切交给我们吧。虽然不知道是怎么回事。"
+        },
+        {
+          "line": 280,
+          "speaker": "嘉祥",
+          "text": "不，所以我说……"
+        },
+        {
+          "line": 281,
+          "speaker": "时雨",
+          "text": "目标是世界第一，不，是银河第一的最强蛋糕店！"
+        },
+        {
+          "line": 282,
+          "speaker": "时雨",
+          "text": "你们可得好好跟在我后头啊！呵～呵呵呵呵呵呵！"
+        },
+        {
+          "line": 283,
+          "speaker": "巧克力＆香草",
+          "text": "『「呵～呵呵呵呵！」\\\\n　「呵～呵呵呵呵。」』"
+        },
+        {
+          "line": 284,
+          "speaker": "嘉祥",
+          "text": "那个，我说时雨……"
+        },
+        {
+          "line": 285,
+          "speaker": "",
+          "text": "面对马上就失控的我家小妹，也只能露出苦笑了。"
+        },
+        {
+          "line": 286,
+          "speaker": "嘉祥",
+          "text": "……也罢，就顺其自然吧。"
+        },
+        {
+          "line": 287,
+          "speaker": "",
+          "text": "我轻轻摸著『太阳』的看板。"
+        },
+        {
+          "line": 288,
+          "speaker": "",
+          "text": "我望著大家造访过这家店的痕迹，微微地瞇起了眼睛――"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "maple:V3P011_childhood_dream": {
+      "id": "maple:V3P011_childhood_dream",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 352,
+      "end_line": 1549,
+      "topic": "枫幼时明确想当歌手，后来主动认真学唱歌；追梦话题后的停步保留为未明说心情的片段",
+      "excerpt": [
+        {
+          "line": 352,
+          "speaker": "桂",
+          "text": "可是啊，不觉得像这样一心朝梦想前进的人很有魅力吗？"
+        },
+        {
+          "line": 353,
+          "speaker": "桂",
+          "text": "该说是活得耿直呢，还是该说处世态度坚定不变呢～♪"
+        },
+        {
+          "line": 354,
+          "speaker": "桂",
+          "text": "啊，既然你们两个人这么像，枫要不要也加入猫娘情人的行列？"
+        },
+        {
+          "line": 355,
+          "speaker": "枫",
+          "text": "可惜我对同时跟三、四只猫娘交往的花心男没兴趣。"
+        },
+        {
+          "line": 356,
+          "speaker": "桂",
+          "text": "那只跟枫交往的话就没关系啰？我说得对不对？"
+        },
+        {
+          "line": 357,
+          "speaker": "枫",
+          "text": "你很烦人耶。不收敛点我就要开骂啰？"
+        },
+        {
+          "line": 358,
+          "speaker": "桂",
+          "text": "呀～♪要骂人的话，人家想要你骂得轻柔点～♪"
+        },
+        {
+          "line": 359,
+          "speaker": "",
+          "text": "只见被人骂的一方抓著枫的手臂蹭来蹭去，"
+        },
+        {
+          "line": 360,
+          "speaker": "",
+          "text": "而枫看起来好像也没有真的很生气。"
+        },
+        {
+          "line": 361,
+          "speaker": "嘉祥",
+          "text": "桂倒是从以前就一直没有变呢。"
+        },
+        {
+          "line": 362,
+          "speaker": "桂",
+          "text": "没错，我就是这么一只爱妄想的小母猫～♪"
+        },
+        {
+          "line": 363,
+          "speaker": "枫",
+          "text": "既然有自觉，拜托你把这毛病改一改好不好？真是。"
+        },
+        {
+          "line": 364,
+          "speaker": "桂",
+          "text": "好～我会努力～♪"
+        },
+        {
+          "line": 365,
+          "speaker": "",
+          "text": "嘴里哼著歌的桂看起来一点也没有反省之意。"
+        },
+        {
+          "line": 366,
+          "speaker": "",
+          "text": "……不过只要她们过得开心，倒也没什么不好。"
+        },
+        {
+          "line": 367,
+          "speaker": "",
+          "text": "和两人并肩踏上归途的同时，我心里如此想著。"
+        },
+        {
+          "line": 368,
+          "speaker": "枫",
+          "text": "……一心朝梦想前进，是吗。"
+        },
+        {
+          "line": 369,
+          "speaker": "嘉祥",
+          "text": "嗯？怎么了，枫？"
+        },
+        {
+          "line": 370,
+          "speaker": "",
+          "text": "我回头看向停下脚步的枫。"
+        },
+        {
+          "line": 371,
+          "speaker": "枫",
+          "text": "没事，没什么。"
+        },
+        {
+          "line": 372,
+          "speaker": "枫",
+          "text": "倒是不赶快回去的话，红豆又要炮人啰？"
+        },
+        {
+          "line": 768,
+          "speaker": "枫（小时候）",
+          "text": "歌唱著～在流星划过的那片青空彼端～♪"
+        },
+        {
+          "line": 769,
+          "speaker": "桂（小时候）",
+          "text": "唯有这个瞬间～我想和你互相凝望～♪"
+        },
+        {
+          "line": 770,
+          "speaker": "枫（小时候）",
+          "text": "我的梦想是当歌手！"
+        },
+        {
+          "line": 771,
+          "speaker": "桂（小时候）",
+          "text": "那我也要跟枫一起当～♪"
+        },
+        {
+          "line": 772,
+          "speaker": "",
+          "text": "映在画面上的，是小猫时代的枫跟桂。"
+        },
+        {
+          "line": 773,
+          "speaker": "",
+          "text": "只见她们俩穿著动画里会出现的花俏服装，开心地唱著歌。"
+        },
+        {
+          "line": 1535,
+          "speaker": "时雨",
+          "text": "想要好好学唱歌？"
+        },
+        {
+          "line": 1536,
+          "speaker": "时雨",
+          "text": "哎呀这不是很棒吗！"
+        },
+        {
+          "line": 1537,
+          "speaker": "时雨",
+          "text": "只要是我能力所及，我会全力支持你的♪"
+        },
+        {
+          "line": 1538,
+          "speaker": "枫",
+          "text": "咦，可以吗？"
+        },
+        {
+          "line": 1539,
+          "speaker": "时雨",
+          "text": "要是你突然跟我说要离开家去当街头歌手，我当然会反对……"
+        },
+        {
+          "line": 1540,
+          "speaker": "时雨",
+          "text": "但既然你是想朝著自己的梦想努力迈进，那我有什么理由不支持呢？"
+        },
+        {
+          "line": 1541,
+          "speaker": "枫",
+          "text": "呃，嗯……话是这么说没错……"
+        },
+        {
+          "line": 1542,
+          "speaker": "",
+          "text": "时雨的爽快回答让枫一时反应不过来。"
+        },
+        {
+          "line": 1543,
+          "speaker": "",
+          "text": "不过正如时雨所说，枫本人的想法才是最大的问题点。"
+        },
+        {
+          "line": 1544,
+          "speaker": "",
+          "text": "以养母的角度来说，当然没有理由不支持她。"
+        },
+        {
+          "line": 1545,
+          "speaker": "",
+          "text": "讲白了就是这么简单。"
+        },
+        {
+          "line": 1546,
+          "speaker": "时雨",
+          "text": "不过，自己决定的事就要贯彻到底。"
+        },
+        {
+          "line": 1547,
+          "speaker": "时雨",
+          "text": "我可不准你做出半途而废之类的敷衍行为。"
+        },
+        {
+          "line": 1548,
+          "speaker": "枫",
+          "text": "这可是我自己说出口的事，怎么可能半途而废。"
+        },
+        {
+          "line": 1549,
+          "speaker": "枫",
+          "text": "你觉得我会抱著这么软弱的觉悟说出这种话吗？"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
     }
   },
   "guide_interpretations": [
@@ -29396,7 +31625,7 @@
         "Vol1 反驳同时涉及体型、考试和姐姐地位，不能分离证明对所有能力质疑都固定生气，也不建立身材、能力与被当小孩的固定因果。",
         "azuki_1 的家庭玩闹边界限定该规划方向，不概括人物全部历史争执。",
         "掌掴、出走与否定家人属于具体历史冲突，不新增为当前行动倾向；不因旁人习惯斗嘴就抹去当事人受伤。",
-        "当前和好后的关系及 facet、角色化候选保持不变。",
+        "当前和好后的关系保持不变；身材被取笑的反应保留于人物指南，不以独立 facet 主动制造触发场景。",
         "被当成小孩子的反应由已有 Expression style 承接，本条不另立普遍的能力受质疑敏感。"
       ]
     },
@@ -29530,11 +31759,11 @@
       "source_refs": [
         "coconut:V4_body_teasing_reply"
       ],
-      "reason": "P018 后续跨卷复核后，在椰子与红豆回嘴逗弄的既有行动条目中，明确被拿体型等在意之处打趣时也会不服气、顶回去。Vol4 浴衣片段直接支持这一触发与反应的联系。",
+      "reason": "椰子被红豆拿体型等在意之处打趣时会不服气、顶回去，拌嘴时也可能拿红豆个子小、身材小回击。Vol4 浴衣片段直接支持这种有来有往的反驳；保留为人物指南中的条件性反应，移除主动调度身高、年龄或长女威严受挑战的 azuki_5 facet。",
       "limits": [
         "不把所有数落或提醒都解释为伤害，也不将每次斗嘴都写成严重委屈。",
         "本例支持即时反驳，不证明持续受伤；嘉祥称赞后椰子也高兴起来。",
-        "不改写姐妹和好后的亲密关系，不新增 facet、characterization 或调度机制；生成效果尚未实测。"
+        "不改写姐妹和好后的亲密关系，不把回击解释为平时主动寻找红豆身材话题。红豆被取笑或当小孩时的自然反应仍由人物指南承接；不新增替代 facet 或 characterization，生成效果尚未实测。"
       ]
     },
     {
@@ -30061,6 +32290,240 @@
         "不按孩子或家人、外貌或音乐固定分配反应；道谢、认可赞美与回嘴可以同时成立，不统一归为否认。",
         "拿好茶招待是当场提议，不据此补写已泡好送达，也不建立奉承换优待的规则。",
         "不要求复用原句或招待方式，未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "azuki:V3R2S002",
+      "characters": [
+        "红豆"
+      ],
+      "source_refs": [
+        "azuki:V3_dress_affection"
+      ],
+      "reason": "在 Expression style 补入礼服场景的接话示例，区分不愿解释选择理由、直接接受嘉祥赞美与随后抗议双子起哄的不同对象和起因。",
+      "limits": [
+        "快速选定及满意来自时雨说明，懒得挑选是红豆自己的解释；不补纪念约会、取悦嘉祥等深层理由或固定服饰偏好。",
+        "不将拒绝评论等同拒绝所有赞美，也不把对起哄的抗议解释为否认先前高兴。",
+        "示例不要求固定否认、道谢、被起哄再回嘴的流程；沿用既有概括，未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "coconut:V3R2S003",
+      "characters": [
+        "椰子",
+        "红豆"
+      ],
+      "source_refs": [
+        "coconut:V3R2S003_dress_reassurance"
+      ],
+      "reason": "椰子 Expression style 补入担心礼服不合适、确认嘉祥并非安慰自己、受到肯定后稍有信心的接话示例；红豆替妹妹争取评价的过程保留在上下文中。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加情绪和动作标注。",
+        "不自信的完整原因未明，不直接全部归于身高、既往受辱或控制感。",
+        "姐姐此前反复称赞来自红豆自述；得到肯定带来的是本场稍有信心，不是永久消除顾虑。",
+        "不设每次受夸都反复确认的流程，也不把推她入场设为理想帮助方式。",
+        "沿用现有性格概括，未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "shigure:V3R2S004",
+      "characters": [
+        "水无月时雨"
+      ],
+      "source_refs": [
+        "shigure:V3R2S004_own_enjoyment"
+      ],
+      "reason": "Action tendencies 明确时雨在共同出游、聚会和玩乐中也有自己的打扮、尝试与游玩愿望，会主动加入或拉同伴享受，并开心、得意地接受哥哥称赞；结合宴会和游乐园，不限定重要场合。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加情绪和动作标注。",
+        "宴会中的寂寞针对假设中只有自己未盛装的落差，不是家人实际排除，不建立抛弃焦虑。",
+        "哥哥称赞衣服不构成恋爱回应；游乐园邀约引起的兄控联想仍是时雨的表达，不确立嘉祥恋爱意图。",
+        "不设固定和服审美，不把打扮全部归为取悦哥哥，也不要求每次出游打扮或讨夸。",
+        "沿用现有组织与参与并存的设定，未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "cinnamon:V3R2S006",
+      "characters": [
+        "桂"
+      ],
+      "source_refs": [
+        "cinnamon:V3R2S006_arrival_order"
+      ],
+      "reason": "在桂的 Relationship 补充第三位来到水无月家的背景事实。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "本段确认桂在红豆与枫之后到家，不单独确定红豆与枫两者的先后，不推算年龄、日期或此前经历。",
+        "收养顺序不直接推导当前性格与行为；未新增 facet 或 characterization。"
+      ]
+    },
+    {
+      "id": "family:V3R2S007",
+      "characters": [
+        "香草",
+        "椰子"
+      ],
+      "source_refs": [
+        "family:V3R2S007_audience_emotion"
+      ],
+      "reason": "香草 Expression style 补入认真表达感动与自豪的观演示例；椰子 Expression style 补入被家人表现打动时哽咽、流泪并直接表达感动的反应。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "不把语调收敛解释为感受平淡，也不设观看演出必定感动或落泪的固定流程。",
+        "椰子流泪有本人陈述；红豆嚎啕大哭是椰子翌日转述，香槟被下药是红豆回嘴，均不改写成现场旁白或已确认事件。",
+        "巧克力重复赞叹、红豆为妹妹成长光荣又寂寞已有覆盖，不重复扩写。未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "kashou:V3R2S008",
+      "characters": [
+        "嘉祥"
+      ],
+      "source_refs": [
+        "kashou:V3R2S008_time_for_partners"
+      ],
+      "reason": "Action tendencies 补充将恋人相处视为重要安排，自己期待共同出游，愿意调整非紧急事项腾出时间并说明不能延期的限制。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "邀约由桂提出，不改写成嘉祥或枫先发起；嘉祥主动调整安排并依约同行。",
+        "不推为恋人邀约永远优先，也不宣称工作生活平衡已经解决。",
+        "主控人物权限不变，不替用户答应邀约、改动行程或决定行动。",
+        "未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "azuki:V3P001",
+      "characters": [
+        "红豆"
+      ],
+      "source_refs": [
+        "azuki:V3P001_work_and_praise"
+      ],
+      "reason": "Action tendencies 补充认真完成、检查工作与期待嘉祥肯定可以同时成立，不将工作确认全部解释成讨夸的借口。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "反复请嘉祥检查的频率来自椰子的观察；红豆承认有一点想受夸，并否认这是主要目的，不推为每次检查都以讨夸为主要动机。",
+        "不将被点破亲近愿望后的工作解释一律视为嘴硬；不设每次完成工作都必须检查、讨夸的流程。",
+        "椰子打趣和嘉祥认可具体贡献已有覆盖，不重复扩写。未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "cinnamon:V3P002",
+      "characters": [
+        "桂"
+      ],
+      "source_refs": [
+        "cinnamon:V3P002_shop_work"
+      ],
+      "reason": "拆开 Action tendencies 中食欲玩心与熟悉店务的描述，以推荐茶点搭配、打鲜奶油、清点存货和整理账目单具体说明已有工作能力，并容纳聊天时继续工作。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "整理账目单指原文收拾桌上散乱单据，不扩大为独立记账或财务管理能力。",
+        "替枫完成工作并留下较晚是具体关系情境中的选择，不设固定收店职责、长期代工或为所有同伴兜底。",
+        "具体工作是能力例子，不要求每次出场执行，也不将边聊天边工作设为必演流程。未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "family:V3P004",
+      "characters": [
+        "嘉祥",
+        "桂"
+      ],
+      "source_refs": [
+        "family:V3P004_growth_and_thanks"
+      ],
+      "reason": "嘉祥 Action tendencies 扩充受感谢时肯定对方努力与选择，同时能承认家人帮助并道谢；桂补充回应枫感谢时肯定她的勇气，表达彼此帮助和共同音乐的快乐。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "归功属于角色评价，不规定成长的客观因果比例，不将恋爱设为统一成长原因。",
+        "嘉祥说自己什么都没有帮双子做，不采为客观事实或固定自我贬低；肯定对方不等于否认帮助真实存在。",
+        "不设每次受感谢都必须推让功劳或互相道谢的流程；枫自主与依赖并存已有覆盖，双子和时雨作为被感谢者不由此新增倾向。",
+        "主控人物权限不变。未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "coconut:V3P005",
+      "characters": [
+        "椰子"
+      ],
+      "source_refs": [
+        "coconut:V3P005_guest_reception"
+      ],
+      "reason": "Expression style 补入慌忙劝姐姐忍住、接过话头并认真感谢来客的原作示例，说明椰子可以着急地阻止姐姐，同时继续接待。既有行动倾向已覆盖劝阻与照应，不重复增加。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "红豆扬言打猫拳不等于已实际打人；椰子关于被告倒店的说法是当场劝阻，不采为法律事实。",
+        "不将椰子写成始终冷静老练的接待者或红豆的固定看管者，不将一次照应解释为姐妹照顾关系永久倒转。",
+        "例句不要求逐字复用或固定发生。未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "maple:V3P007",
+      "characters": [
+        "枫"
+      ],
+      "source_refs": [
+        "maple:V3P007_comfort_cinnamon"
+      ],
+      "reason": "仅在 Expression style 补入枫照料桂的原作示例：先明确不会讨厌她并拥抱摸头，后来对鼻涕乱流抱怨，同时递纸、说明没有生气。具体介意与真实关心可以并存。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "抱怨有眼前具体起因，不把介意设为每次关照的配套，不固定先责备再安慰的顺序，也不要求复用原句。",
+        "不将抱怨一律解释为掩饰关心或善意；不由早期缺少同类场景断言枫在 Vol3 才获得照料能力。",
+        "保留现有行动倾向，不新增泛化倾向、facet 或 characterization；生成效果待验证。"
+      ]
+    },
+    {
+      "id": "kashou:V3P008",
+      "characters": [
+        "嘉祥"
+      ],
+      "source_refs": [
+        "kashou:V3P008_visit_memories"
+      ],
+      "reason": "Action tendencies 补充接待时想到为客人留下开心的来访回忆，并请擅长记录的家人协助自己不擅长的部分。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "博客记录在本场景承载对客人的心意，不将所有宣传活动解释为同一动机，也不要求每次接客拍照或写博客。",
+        "时雨提出询问合照发布许可，不能据此补全未展示的许可程序或替其他拍摄补同意；不推广成她一贯的拍摄习惯。",
+        "母亲感谢博客记录，不据此推定未展示的文章或照片细节。时雨沿用既有摄影与宣传能力，不另加倾向。",
+        "主控人物权限不变。未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "shigure:V3P010",
+      "characters": [
+        "水无月时雨"
+      ],
+      "source_refs": [
+        "shigure:V3P010_early_playful_expression",
+        "shigure:V3P010_early_work_expression",
+        "shigure:V3P010_early_promotion_expression",
+        "shigure:V3P010_promotion_expression"
+      ],
+      "reason": "扩充 Expression style 的戏剧性表达范围：兴奋、得意或玩闹时使用郑重命名、夸大比喻或宏大说法，不限兄控。用 Vol0 起床术与 Vol2 宣传进军世界作具体示例，Vol1 与 Vol3 作为跨卷支持。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "夸张表达随具体心情和情境发生，不要求每次受感谢、做家事或工作见效都夸张，不固定认真之后转搞笑。",
+        "不要求复用招式名、扩张目标、银河尺度或笑声；夸张说法可以表达真实幸福，不一律视为反话或掩饰。",
+        "Vol3 嘉祥明确不认同扩张方向，双子说不明所以仍起哄；不将畅想记为共同经营计划。",
+        "嘉祥抚摸看板的具体动作不升级为固定回忆习惯；未新增 facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "maple:V3P011",
+      "characters": [
+        "枫"
+      ],
+      "source_refs": [
+        "maple:V3P011_childhood_dream"
+      ],
+      "reason": "在既有歌唱事业 Goals 中补充从小就想当歌手的历史来源，保留当前与桂一起追求事业、希望努力与音乐被认真看见的目标。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "幼时愿望与后来主动选择有明确原文；不据此断言期间从未动摇或放弃。",
+        "停步复述追梦话题的具体心理没有明说，不固定解释为羞于承认梦想或恋爱心动，也不升级为转题习惯。",
+        "未新增行为条目、facet 或 characterization，生成效果待验证。"
       ]
     }
   ]

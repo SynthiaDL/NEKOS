@@ -4,7 +4,7 @@ use nekos::components::planning::output::WorldPlanningUpdate;
 use nekos::contracts::persistence::Session;
 
 #[test]
-fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
+fn active_facet_citations_must_belong_to_the_committed_branch() {
     use nekos::components::context::TranscriptTurn;
     use nekos::contracts::persistence::ArchivedTurn;
     let transcript = (1..=3)
@@ -27,38 +27,12 @@ fn repeated_and_active_facet_citations_must_belong_to_the_committed_branch() {
     let characters = input["characters"].as_array().unwrap();
     let mut result:WorldPlanningUpdate=serde_json::from_value(serde_json::json!({
         "background":{"target_time":"2026-01-01T00:00:00Z","foreground":characters,"updates":[],"visible":[]},
-        "drama":{"metrics":{"actors":characters.iter().map(|a|serde_json::json!({"actor":a,
-            "persona_facets":if a=="巧克力" {"mostly_repeating"} else {"mostly_changing"},
-
-            "evidence":if a=="巧克力" {serde_json::json!([{"turn":1},{"turn":2}])} else {serde_json::json!([])}})).collect::<Vec<_>>()},
-            "reviews":[],"eligibility":characters.iter().map(|a|serde_json::json!({"actor":a,"available":true,
+        "drama":{"reviews":[],"eligibility":characters.iter().map(|a|serde_json::json!({"actor":a,"available":true,
                 "exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
             "block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"required_actors":[],"activity_turns":(1..=3).map(|turn|serde_json::json!({"turn":turn,"activities":[],"scenes":[]})).collect::<Vec<_>>()},
         "appearances":(1..=3).map(|turn|serde_json::json!({"turn":turn,"facets":[]})).collect::<Vec<_>>()
     })).unwrap();
     let original = planner.state().clone();
-    result
-        .drama
-        .as_mut()
-        .unwrap()
-        .metrics
-        .as_mut()
-        .unwrap()
-        .actors[0]
-        .evidence[0]
-        .turn = 4;
-    assert!(crate::typestate::accept_world(&mut planner, result.clone()).is_err());
-    assert_eq!(*planner.state(), original);
-    result
-        .drama
-        .as_mut()
-        .unwrap()
-        .metrics
-        .as_mut()
-        .unwrap()
-        .actors[0]
-        .evidence[0]
-        .turn = 1;
     result.drama.as_mut().unwrap().eligibility[0]
         .active_facets
         .push(nekos::components::planning::drama::ActiveFacet {

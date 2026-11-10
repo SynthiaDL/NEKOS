@@ -381,6 +381,25 @@ pub(super) fn to_current(
     Ok(world)
 }
 
+/// Drop retired repetition scheduling at the stored-document boundary.
+pub(super) fn remove_metrics(mut world: Value) -> Value {
+    if let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) {
+        for key in [
+            "metrics",
+            "window_turns",
+            "persona_evidence_floor",
+            "persona_evidence_watermarks",
+        ] {
+            drama.remove(key);
+        }
+        // Legacy pressure mixes base and repetition contributions; start a fresh cycle.
+        drama.insert("pressure".into(), json!(0.0));
+        drama.insert("last_trace".into(), Value::Null);
+    }
+    world["version"] = json!(20);
+    world
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,21 +471,20 @@ mod tests {
         }
     }
     #[test]
-    fn migration_preserves_pressure_and_stops_historical_evidence_recharging() {
+    fn migration_removes_legacy_pressure_and_diagnostics() {
         let mut old = historical();
         old["drama"]["pressure"] = json!(8.5);
         old["drama"]["last_trace"] =
             json!({"turn":9000,"topology_adjustments":["diagnostic only"]});
         let decoded = PlanningState::decode_at(&old.to_string(), Some(20)).unwrap();
-        assert_eq!(decoded.version, 19);
+        assert_eq!(decoded.version, 20);
         let drama = decoded.drama.as_ref().unwrap();
-        assert_eq!(json!(drama.pressure), json!(8.5));
-        assert_eq!(drama.persona_evidence_floor, 20);
+        assert_eq!(json!(drama.pressure), json!(0.0));
         let saved = serde_json::to_value(&decoded).unwrap();
         for key in ["history", "facet_history", "missed_facets", "topology"] {
             assert!(saved["drama"].get(key).is_none());
         }
-        assert_eq!(saved["drama"]["last_trace"], old["drama"]["last_trace"]);
+        assert!(saved["drama"]["last_trace"].is_null());
         assert_eq!(PlanningState::decode(&saved.to_string()).unwrap(), decoded);
         assert!(serde_json::from_value::<PlanningState>(old).is_err());
     }
