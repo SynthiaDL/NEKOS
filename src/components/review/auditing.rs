@@ -1,8 +1,8 @@
 //! Typed audit evidence and aggregation of independent capability decisions.
 use super::{
-    client::{AuditTask, CorrectorOutput},
-    config::{AuditConfig, CheckedReviewConfig},
-    feedback::ReviewFeedback,
+    client::{AuditTask, ReviewOutput},
+    config::{AuditConfig, CheckedReviewConfig, SingleReviewConfig},
+    feedback::ReviewWorldContext,
     protocol::{FeedbackChecked, ReviewResult, checked_audit},
     requests::{AuditInput, audit_request, continuity_request},
     requirements::{Finding, RepairRequirements, merge_findings},
@@ -13,8 +13,9 @@ use crate::components::context::TurnContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::TurnDraft;
 use crate::inference::types::StructuredClient;
+
 pub(crate) enum Evidence {
-    Continuity { elapsed_minutes: Option<u32> },
+    Continuity { elapsed_minutes: u32 },
     Character,
     General,
 }
@@ -24,37 +25,56 @@ pub(crate) struct Assessment {
 }
 impl Assessment {
     pub(crate) fn from_output(
-        prompt: &AuditConfig,
+        config: &AuditConfig,
         value: ReviewResult<AuditResult, FeedbackChecked>,
-    ) -> Self {
-        let evidence = match prompt.task {
+    ) -> Result<Self> {
+        let evidence = match config.task {
             AuditTask::Continuity => Evidence::Continuity {
-                elapsed_minutes: value.value().elapsed_minutes,
+                elapsed_minutes: value.value().elapsed_minutes.ok_or_else(|| {
+                    ComponentError::InvalidModelOutput(format!(
+                        "{} continuity audit did not return elapsed_minutes",
+                        config.id
+                    ))
+                })?,
             },
             AuditTask::Character => Evidence::Character,
             AuditTask::General => Evidence::General,
         };
-        Self {
-            finding: Finding::from_audit(prompt.id.as_str(), value),
+        Ok(Self {
+            finding: Finding::from_audit(config.id.as_str(), value),
             evidence,
-        }
+        })
+    }
+    pub(crate) fn from_revision_continuity(
+        value: ReviewResult<AuditResult, FeedbackChecked>,
+    ) -> Result<Self> {
+        let elapsed_minutes = value.value().elapsed_minutes.ok_or_else(|| {
+            ComponentError::InvalidModelOutput(
+                "revision_continuity continuity audit did not return elapsed_minutes".into(),
+            )
+        })?;
+        Ok(Self {
+            finding: Finding::from_audit("revision_continuity", value),
+            evidence: Evidence::Continuity { elapsed_minutes },
+        })
     }
     pub(crate) fn elapsed_minutes(&self) -> Result<u32> {
         match self.evidence {
-            Evidence::Continuity { elapsed_minutes } => Ok(elapsed_minutes.ok_or_else(|| {
-                ComponentError::InvalidModelOutput(
-                    "continuity_reality audit did not return elapsed_minutes".into(),
-                )
-            })?),
+            Evidence::Continuity { elapsed_minutes } => Ok(elapsed_minutes),
             _ => Err(
                 ComponentError::InvalidModelOutput("missing continuity assessment".into()).into(),
             ),
         }
     }
 }
-pub(crate) struct AuditExecutor<'a, C> {
-    pub(crate) client: &'a C,
-    pub(crate) prompt: &'a AuditConfig,
+
+pub(crate) struct AuditExecutor<'a, R> {
+    pub(crate) client: &'a R,
+    pub(crate) config: &'a AuditConfig,
+}
+pub(crate) struct RevisionContinuity<'a, R> {
+    pub(crate) client: &'a R,
+    pub(crate) config: &'a SingleReviewConfig,
 }
 pub(crate) struct LocalDecisions {
     repetition_present: bool,
@@ -71,47 +91,57 @@ impl ReviewReport {
         draft
     }
 }
-impl<C: StructuredClient> AuditExecutor<'_, C> {
+impl<R: StructuredClient> AuditExecutor<'_, R> {
     pub(crate) async fn audit(
         &self,
         turn: &TurnContext<'_>,
-        feedback: &ReviewFeedback,
+        world_context: &ReviewWorldContext,
         draft: &TurnDraft,
-    ) -> Result<CorrectorOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
-        self.execute(turn, feedback, draft, false).await
-    }
-    pub(crate) async fn continuity(
-        &self,
-        turn: &TurnContext<'_>,
-        feedback: &ReviewFeedback,
-        draft: &TurnDraft,
-    ) -> Result<CorrectorOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
-        self.execute(turn, feedback, draft, true).await
-    }
-    async fn execute(
-        &self,
-        turn: &TurnContext<'_>,
-        feedback: &ReviewFeedback,
-        draft: &TurnDraft,
-        continuity: bool,
-    ) -> Result<CorrectorOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
-        let input = AuditInput {
-            context: turn.context,
-            user_input: turn.input,
-            draft,
-            world_context_text: &feedback.review_world_input,
-            attempt_id: turn.attempt_id,
-            request_id: turn.request_id,
-        };
-        let request = if continuity {
-            continuity_request(self.prompt, input)
-        } else {
-            audit_request(self.prompt, input)
-        };
+    ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
+        let request = audit_request(
+            self.config,
+            AuditInput {
+                context: turn.context,
+                user_input: turn.input,
+                draft,
+                world_context_text: &world_context.review_world_input,
+                attempt_id: turn.attempt_id,
+                request_id: turn.request_id,
+            },
+        );
         checked_audit(
             self.client,
             request.task,
-            feedback.proposals(),
+            world_context.proposals(),
+            &request.instructions,
+            &request.question,
+            request.context,
+        )
+        .await
+    }
+}
+impl<R: StructuredClient> RevisionContinuity<'_, R> {
+    pub(crate) async fn check(
+        &self,
+        turn: &TurnContext<'_>,
+        world_context: &ReviewWorldContext,
+        draft: &TurnDraft,
+    ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
+        let request = continuity_request(
+            self.config,
+            AuditInput {
+                context: turn.context,
+                user_input: turn.input,
+                draft,
+                world_context_text: &world_context.review_world_input,
+                attempt_id: turn.attempt_id,
+                request_id: turn.request_id,
+            },
+        );
+        checked_audit(
+            self.client,
+            request.task,
+            world_context.proposals(),
             &request.instructions,
             &request.question,
             request.context,
@@ -120,8 +150,8 @@ impl<C: StructuredClient> AuditExecutor<'_, C> {
     }
 }
 /// Review combines capability decisions without owning their detection or frequency rules.
-pub(crate) struct ReviewAdjudicator;
-impl ReviewAdjudicator {
+pub(crate) struct CapabilityDecisions;
+impl CapabilityDecisions {
     pub(crate) fn decide(
         expression_tasks: Vec<crate::components::expression_tasks::policy::Decision>,
         repetition: Option<super::repetition::RepetitionAssessment>,
@@ -153,10 +183,11 @@ impl ReviewReport {
     pub(crate) fn conclude(
         audits: Vec<Assessment>,
         config: &CheckedReviewConfig,
+        player_character: &str,
         mut decisions: LocalDecisions,
-        feedback: &mut ReviewFeedback,
+        world_context: &mut ReviewWorldContext,
     ) -> Result<ReviewReport> {
-        if config.repetition.enabled != decisions.repetition_present {
+        if config.repetition.is_active_for(player_character) != decisions.repetition_present {
             return Err(ComponentError::InvalidModelOutput(
                 "repetition result must match explicit enabled configuration".into(),
             )
@@ -166,10 +197,14 @@ impl ReviewReport {
         let elapsed_minutes = audits[config.continuity_index()].elapsed_minutes()?;
         let mut findings = audits.into_iter().map(|a| a.finding).collect::<Vec<_>>();
         findings.append(&mut decisions.findings);
-        merge_findings(&findings, feedback)?;
+        merge_findings(&findings, world_context)?;
         Ok(ReviewReport {
             elapsed_minutes,
-            repair: RepairRequirements::new(findings, decisions.notes, feedback.new_rejections()),
+            repair: RepairRequirements::new(
+                findings,
+                decisions.notes,
+                world_context.new_rejections(),
+            ),
         })
     }
 }

@@ -89,7 +89,11 @@ fn npcs_not_ready_to_turn_from_their_activity_are_never_cast() {
             p
         })
         .collect();
-    *config.cast_size_weights_mut() = [1, 0, 0];
+    *config.cast_size_weights_mut() = nekos::components::planning::CastSizeWeights {
+        single: 1,
+        pair: 0,
+        trio: 0,
+    };
     // a and b just started playing; c holds a direction but is free of activities.
     initial.activities = chain_from(
         vec![vec![], vec![activity(&["a", "b"], 2)]],
@@ -214,7 +218,11 @@ fn player_activities_can_release_before_the_longest_but_more_slowly() {
 #[test]
 fn a_scene_too_young_to_leave_keeps_counterparts_inside_it() {
     let (mut config, assessment, mut initial, actors) = fixture(&["a", "b"]);
-    *config.cast_size_weights_mut() = [1, 0, 0];
+    *config.cast_size_weights_mut() = nekos::components::planning::CastSizeWeights {
+        single: 1,
+        pair: 0,
+        trio: 0,
+    };
     initial.pressure = 100.0;
     initial.cooldown_remaining = 0;
     let breakfast = |start: &str| {

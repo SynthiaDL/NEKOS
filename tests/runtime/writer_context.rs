@@ -1,4 +1,4 @@
-use super::support::{FakeCorrector, FakeWriter, database, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, prompts};
 use crate::common::fixture_runtime;
 use nekos::components::sessions::create_session;
 use nekos::components::writing::persistence::writer_response;
@@ -10,12 +10,11 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
         .await
         .unwrap();
     let writer = FakeWriter::successful(2).inline();
-    let creations = writer.cache_creations.clone();
     let histories = writer.histories.clone();
     let runtime = fixture_runtime(
         storage.clone(),
         writer,
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         prompts(),
     )
     .unwrap();
@@ -29,7 +28,6 @@ async fn inline_writer_skips_explicit_cache_and_replays_full_history() {
         .await
         .unwrap();
 
-    assert_eq!(*creations.lock().unwrap(), 0);
     {
         let histories = histories.lock().unwrap();
         assert!(!histories[0].is_empty());
@@ -62,7 +60,7 @@ async fn committed_signature_is_stripped_from_storage_and_later_history() {
     let runtime = fixture_runtime(
         storage.clone(),
         writer,
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         prompts(),
     )
     .unwrap();
@@ -92,13 +90,13 @@ async fn writer_component_context_is_independent_of_explicit_cache_capability() 
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let writer = FakeWriter::successful(2).with_cache_failure("cache API unavailable");
+    let writer = FakeWriter::successful(2);
     let captured_inputs = writer.writes.clone();
     let histories = writer.histories.clone();
     let runtime = fixture_runtime(
         storage.clone(),
         writer,
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         prompts(),
     )
     .unwrap();

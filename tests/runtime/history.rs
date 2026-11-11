@@ -1,4 +1,4 @@
-use super::support::{FakeCorrector, FakeWriter, database, draft, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, draft, prompts};
 use crate::common::fixture_runtime;
 use nekos::components::context::persistence::{load_context, search_history};
 use nekos::components::sessions::create_session;
@@ -12,7 +12,7 @@ async fn fork_excludes_target_turn_and_inherits_boundary() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         prompts(),
     )
     .unwrap();
@@ -49,8 +49,8 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
     let histories = writer.histories.clone();
     let runtime = fixture_runtime(
         storage.clone(),
-        writer.clone(),
-        FakeCorrector::passing(3),
+        writer,
+        FakeReviewClient::passing(3),
         prompts(),
     )
     .unwrap();
@@ -72,7 +72,6 @@ async fn fork_rebuilds_complete_writer_history_without_component_cache_selection
         .run_turn(&fork.id, "forked", "cache-fork-turn")
         .await
         .unwrap();
-    assert_eq!(*writer.cache_creations.lock().unwrap(), 0);
     assert_eq!(
         load_context(&storage, &fork.id).await.unwrap().transcript[0]
             .turn
@@ -93,7 +92,7 @@ async fn history_search_is_confined_to_turn_chain() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         prompts(),
     )
     .unwrap();

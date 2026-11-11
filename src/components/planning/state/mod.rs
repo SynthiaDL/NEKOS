@@ -39,22 +39,22 @@ impl PlanningState {
             return Err(Error::IncompatiblePlanningState);
         }
         let value = if value["version"] == 16 {
-            migrate::to_current(value, committed_turn)?
+            migrate::migrate_v16_to_v17(value, committed_turn)?
         } else {
             value
         };
         let value = if value["version"] == 17 {
-            migrate::relationships_to_current(value, committed_turn)?
+            migrate::migrate_v17_to_v18(value, committed_turn)?
         } else {
             value
         };
         let value = if value["version"] == 18 {
-            migrate::activity_protection_to_current(value, committed_turn)?
+            migrate::migrate_v18_to_v19(value, committed_turn)?
         } else {
             value
         };
         let value = if value["version"] == 19 {
-            migrate::remove_metrics(value)
+            migrate::migrate_v19_to_v20(value)
         } else {
             value
         };

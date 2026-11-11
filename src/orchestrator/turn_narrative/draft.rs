@@ -1,6 +1,6 @@
 //! Draft generation; classification requests are scheduled alongside audits afterwards.
 use super::{
-    AttemptTrace, NarrativeTurn, Result, ReviewFeedback, TurnNarrativePipeline, WriterOutput,
+    AttemptTrace, NarrativeTurn, Result, ReviewWorldContext, TurnNarrativePipeline, WriterOutput,
     log_writer_completion,
 };
 use crate::components::writing::{TurnDraft, WritingSession};
@@ -10,16 +10,16 @@ pub(super) struct Drafted {
     pub(super) response: ModelContent,
     pub(super) session: WritingSession,
 }
-impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
+impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     pub(super) async fn generate_draft(
         &self,
         scope: &NarrativeTurn<'_>,
-        feedback: &ReviewFeedback,
+        world_context: &ReviewWorldContext,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Drafted> {
         let writing = self.writing();
         let mut session = writing
-            .prepare(&scope.writing(&feedback.writer_world_input))
+            .prepare(&scope.writing(&world_context.writer_world_input))
             .await?;
         let turn = scope.turn();
         let output = writing.draft(&turn, &session).await?;

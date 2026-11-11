@@ -1,9 +1,8 @@
 //! Narrative drafts, suggested player actions and player-agency rules.
 /// Text following a named speaker at the start of a dialogue line.
 pub(crate) fn dialogue_text<'a>(line: &'a str, actor: &str) -> Option<&'a str> {
-    line.trim_start()
-        .strip_prefix(actor)?
-        .strip_prefix(['：', ':'])
+    let (speaker, utterance) = crate::components::prompt::split_dialogue_line(line)?;
+    (speaker == actor.trim()).then_some(utterance)
 }
 
 use schemars::JsonSchema;
@@ -64,5 +63,29 @@ impl TurnDraft {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TurnDraft;
+
+    #[test]
+    fn player_dialogue_prefix_is_rejected_even_with_whitespace_before_colon() {
+        for forbidden in ["嘉祥：我来说。", "  嘉祥 ：我来说。", "嘉祥 : 我来说。"]
+        {
+            let draft = TurnDraft {
+                elapsed_minutes: 0,
+                narrative: forbidden.into(),
+                options: vec![],
+            };
+            assert!(draft.validate(false, "嘉祥").is_err(), "{forbidden}");
+        }
+        let allowed = TurnDraft {
+            elapsed_minutes: 0,
+            narrative: "巧克力：嘉祥，欢迎回来！\n嘉祥身边的空气暖烘烘的。".into(),
+            options: vec![],
+        };
+        assert!(allowed.validate(false, "嘉祥").is_ok());
     }
 }

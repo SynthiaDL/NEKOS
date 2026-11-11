@@ -1,4 +1,4 @@
-version = 5
+version = 6
 database = ".nekos/nekos_v3.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -64,181 +64,135 @@ backend = "antigravity"
 model = "gemini-4-argon-low"
 reasoning_effort = "low"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [revision]
 backend = "antigravity"
 model = "gemini-4-argon-low"
 reasoning_effort = "low"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [verification]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [revision_continuity]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [expression_tasks.argon_expression]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [audits.continuity_reality]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [audits.provenance_authority]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [audits.self_reference]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [audits.stable_character]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [audits.interaction_continuity]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [planning.background]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [planning.persona]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [planning.interaction]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [planning.events]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [planning.characterizations]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [planning.relationships]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [planning.coupling]
 backend = "antigravity"
 model = "gemini-3.8-flash-low"
 reasoning_effort = "low"
 thinking = "enabled"
-provider = ""
-max_output_tokens = 0
 
 [planning.setups]
 backend = "antigravity"
 model = "gemini-3.8-flash-low"
 reasoning_effort = "low"
 thinking = "enabled"
-provider = ""
-max_output_tokens = 0
 
 [planning.opening]
 backend = "antigravity"
 model = "gemini-3.8-flash-low"
 reasoning_effort = "low"
 thinking = "enabled"
-provider = ""
-max_output_tokens = 0
 
 [planning.payoff]
 backend = "antigravity"
 model = "gemini-3.8-flash-low"
 reasoning_effort = "low"
 thinking = "enabled"
-provider = ""
-max_output_tokens = 0
 
 [planning.opening_review]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0
 
 [planning.opening_revision]
 backend = "antigravity"
 model = "gemini-3.8-flash-low"
 reasoning_effort = "low"
 thinking = "enabled"
-provider = ""
-max_output_tokens = 0
 
 [repetition]
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
 thinking = "backend"
-provider = ""
-max_output_tokens = 0

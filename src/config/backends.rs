@@ -127,68 +127,128 @@ pub(super) fn require_backend<'a, T>(config: Option<&'a T>, name: &str) -> Resul
     config.ok_or_else(|| Error::InvalidConfiguration(format!("LLM backend {name} is disabled")))
 }
 
+fn check_non_blank(field: &str, value: &str) -> Result<()> {
+    if value.trim().is_empty() {
+        Err(Error::InvalidConfiguration("value must not be blank".into()).at_field(field))
+    } else {
+        Ok(())
+    }
+}
+
+fn check_http(backend: BackendKind, api_base: &str, max_attempts: u32) -> Result<()> {
+    let table = backend.backends_table_key();
+    check_non_blank(&format!("llm_backends.{table}.api_base"), api_base)?;
+    if max_attempts == 0 {
+        return Err(
+            Error::InvalidConfiguration("max_attempts must be at least 1".into())
+                .at_field(format!("llm_backends.{table}.max_attempts")),
+        );
+    }
+    Ok(())
+}
+
+fn resolve_gemini(
+    config: GeminiFile,
+    key: &mut impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
+) -> Result<GeminiConfig> {
+    check_http(BackendKind::Gemini, &config.api_base, config.max_attempts)?;
+    let proxy = if config.proxy == "none" {
+        None
+    } else if config.proxy.trim().is_empty() {
+        return Err(
+            Error::InvalidConfiguration("proxy must be a URL or \"none\"".into())
+                .at_field("llm_backends.gemini.proxy"),
+        );
+    } else {
+        reqwest::Proxy::all(&config.proxy).map_err(|error| {
+            Error::InvalidConfiguration(format!("invalid proxy URL: {error}"))
+                .at_field("llm_backends.gemini.proxy")
+        })?;
+        Some(config.proxy)
+    };
+    let bind_address = if config.bind_address == "none" {
+        None
+    } else {
+        Some(config.bind_address.parse().map_err(|_| {
+            Error::InvalidConfiguration("invalid IP address".into())
+                .at_field("llm_backends.gemini.bind_address")
+        })?)
+    };
+    Ok(GeminiConfig {
+        api_key: key(BackendKind::Gemini, &config.api_key_env)?,
+        api_base: config.api_base,
+        max_attempts: config.max_attempts,
+        proxy,
+        bind_address,
+    })
+}
+
 impl LlmBackendsFile {
     pub(super) fn resolve(
         self,
         mut key: impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
     ) -> Result<LlmBackendsConfig> {
-        let i = self;
+        if let Some(config) = &self.claude_code.0 {
+            check_non_blank("llm_backends.claude_code.bin", &config.bin)?;
+        }
+        if let Some(config) = &self.antigravity.0 {
+            check_non_blank("llm_backends.antigravity.bin", &config.bin)?;
+        }
+        if let Some(config) = &self.codex_app_server.0 {
+            check_non_blank("llm_backends.codex_app_server.bin", &config.bin)?;
+            if !config.cache_read_ratio.is_finite()
+                || !(0.0..=1.0).contains(&config.cache_read_ratio)
+            {
+                return Err(Error::InvalidConfiguration(
+                    "cache_read_ratio must be within 0.0..=1.0".into(),
+                )
+                .at_field("llm_backends.codex_app_server.cache_read_ratio"));
+            }
+        }
         Ok(LlmBackendsConfig {
-            claude_code: i.claude_code.0,
-            antigravity: i.antigravity.0,
-            codex_app_server: i.codex_app_server.0,
-            gemini: i
+            claude_code: self.claude_code.0,
+            antigravity: self.antigravity.0,
+            codex_app_server: self.codex_app_server.0,
+            gemini: self
                 .gemini
                 .0
-                .map(|config| -> Result<GeminiConfig> {
-                    Ok(GeminiConfig {
-                        api_key: key(BackendKind::Gemini, &config.api_key_env)?,
-                        api_base: config.api_base,
-                        max_attempts: config.max_attempts,
-                        proxy: if config.proxy == "none" {
-                            None
-                        } else {
-                            Some(config.proxy)
-                        },
-                        bind_address: if config.bind_address == "none" {
-                            None
-                        } else {
-                            Some(config.bind_address.parse().map_err(|_| {
-                                Error::InvalidConfiguration("invalid IP address".into())
-                                    .at_field("llm_backends.gemini.bind_address")
-                            })?)
-                        },
-                    })
-                })
+                .map(|config| resolve_gemini(config, &mut key))
                 .transpose()?,
-            openai: i
+            openai: self
                 .openai
                 .0
                 .map(|config| -> Result<OpenAiConfig> {
+                    check_http(BackendKind::OpenAi, &config.api_base, config.max_attempts)?;
                     Ok(OpenAiConfig {
-                        api_key: key(BackendKind::Openai, &config.api_key_env)?,
+                        api_key: key(BackendKind::OpenAi, &config.api_key_env)?,
                         api_base: config.api_base,
                         max_attempts: config.max_attempts,
                     })
                 })
                 .transpose()?,
-            openrouter: i
+            openrouter: self
                 .openrouter
                 .0
                 .map(|config| -> Result<OpenRouterConfig> {
+                    check_http(
+                        BackendKind::OpenRouter,
+                        &config.api_base,
+                        config.max_attempts,
+                    )?;
                     Ok(OpenRouterConfig {
-                        api_key: key(BackendKind::Openrouter, &config.api_key_env)?,
+                        api_key: key(BackendKind::OpenRouter, &config.api_key_env)?,
                         api_base: config.api_base,
                         max_attempts: config.max_attempts,
                     })
                 })
                 .transpose()?,
-            deepseek: i
+            deepseek: self
                 .deepseek
                 .0
                 .map(|config| -> Result<DeepSeekConfig> {
+                    check_http(BackendKind::DeepSeek, &config.api_base, config.max_attempts)?;
                     Ok(DeepSeekConfig {
-                        api_key: key(BackendKind::Deepseek, &config.api_key_env)?,
+                        api_key: key(BackendKind::DeepSeek, &config.api_key_env)?,
                         api_base: config.api_base,
                         max_attempts: config.max_attempts,
                     })

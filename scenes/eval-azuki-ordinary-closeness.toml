@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-azuki-ordinary-closeness"
 title = "专项：红豆普通亲近的强度"
-current_time = "2026-09-07T16:10:00+09:00"
+initial_time = "2026-09-07T16:10:00+09:00"
 context = """
 ### 时间：2026-09-07T16:10:00+09:00
 

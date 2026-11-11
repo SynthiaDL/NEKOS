@@ -9,7 +9,7 @@ use nekos::components::planning::proposals::catalog;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::review::inputs::proposal_feedback_input;
 use nekos::components::review::inputs::render_world_input as review_world_input;
-use nekos::components::writing::inputs::render_world_input as writer_world_input;
+use nekos::components::writing::inputs::{TurnTiming, render_world_input as writer_world_input};
 use nekos::config::Error as ConfigError;
 
 /// Use the production projections and rejection filtering at this frozen boundary.
@@ -42,9 +42,10 @@ pub fn world_inputs(
         .as_ref()
         .map(|s| s.creative.proposal_rejections.as_slice())
         .unwrap_or_default();
-    let timing = inputs
-        .timing()
-        .map(|timing| (timing.previous_time(), timing.narrative_start()));
+    let timing = inputs.timing().map(|timing| TurnTiming {
+        previous_time: timing.previous_time(),
+        narrative_start: timing.narrative_start(),
+    });
     let writer = writer_world_input(inputs.writing_view(Some(state), turn), timing)?;
     let review = review_world_input(Some(&inputs), Some(&state.review_view(turn)))?;
     let feedback = proposal_feedback_input(&proposals, records);
@@ -80,26 +81,47 @@ pub fn reconfigure_client(
     config: &nekos::config::ClientConfig,
     backend: nekos::config::BackendKind,
     model: &str,
-    effort: &str,
+    effort: Option<&str>,
 ) -> Result<nekos::config::ClientConfig> {
     let settings = config.backend();
     let options = settings.call_options();
-    let provider = match settings {
-        nekos::config::BackendSettings::Openrouter { provider, .. }
-            if backend == nekos::config::BackendKind::Openrouter =>
-        {
-            provider.as_str()
+    let mut map = serde_json::Map::new();
+    map.insert("backend".into(), backend.wire_id().into());
+    map.insert("model".into(), model.into());
+    map.insert(
+        "thinking".into(),
+        match options.thinking_enabled {
+            None => "backend",
+            Some(true) => "enabled",
+            Some(false) => "disabled",
         }
-        _ => "",
-    };
-    Ok(serde_json::from_value(serde_json::json!({
-        "backend": backend.name(),
-        "model": model,
-        "reasoning_effort": effort,
-        "thinking": match options.thinking_enabled { None => "backend", Some(true) => "enabled", Some(false) => "disabled" },
-        "provider": provider,
-        "max_output_tokens": options.max_output_tokens.unwrap_or(0),
-    }))?)
+        .into(),
+    );
+    if let Some(effort) = effort {
+        map.insert("reasoning_effort".into(), effort.into());
+    }
+    if let nekos::config::BackendSettings::OpenRouter { provider, .. } = settings
+        && backend == nekos::config::BackendKind::OpenRouter
+    {
+        map.insert("provider".into(), provider.as_str().into());
+    }
+    match options.max_output_tokens {
+        Some(limit) => {
+            map.insert("max_output_tokens".into(), limit.into());
+        }
+        None if matches!(
+            backend,
+            nekos::config::BackendKind::Gemini
+                | nekos::config::BackendKind::OpenAi
+                | nekos::config::BackendKind::OpenRouter
+                | nekos::config::BackendKind::DeepSeek
+        ) =>
+        {
+            map.insert("max_output_tokens".into(), "unlimited".into());
+        }
+        None => {}
+    }
+    Ok(serde_json::from_value(serde_json::Value::Object(map))?)
 }
 
 #[cfg(test)]
@@ -107,29 +129,37 @@ mod client_override_tests {
     use super::*;
     use nekos::config::{BackendKind, ClientConfig};
 
-    fn http_client(thinking: &str, limit: u32) -> ClientConfig {
+    fn http_client(thinking: &str, limit: Option<u32>) -> ClientConfig {
         serde_json::from_value(serde_json::json!({
-            "backend": "gemini", "model": "fixture", "reasoning_effort": "none",
-            "thinking": thinking, "provider": "", "max_output_tokens": limit,
+            "backend": "gemini",
+            "model": "fixture",
+            "thinking": thinking,
+            "max_output_tokens": limit.map_or_else(|| serde_json::json!("unlimited"), serde_json::Value::from),
         }))
         .unwrap()
     }
 
     #[test]
     fn backend_override_rejects_inherited_options_that_cli_cannot_express() {
-        for config in [http_client("disabled", 0), http_client("backend", 512)] {
+        for config in [
+            http_client("disabled", None),
+            http_client("backend", Some(512)),
+        ] {
             assert!(
-                reconfigure_client(&config, BackendKind::Antigravity, "fixture", "none").is_err()
+                reconfigure_client(&config, BackendKind::Antigravity, "fixture", Some("low"))
+                    .is_err()
             );
         }
+        let source = http_client("backend", None);
+        assert!(reconfigure_client(&source, BackendKind::Gemini, "fixture", Some("low")).is_err());
     }
 
     #[test]
     fn backend_override_preserves_supported_explicit_options() {
-        let source = http_client("enabled", 512);
+        let source = http_client("enabled", Some(512));
         let expected = source.backend().call_options();
         let changed =
-            reconfigure_client(&source, BackendKind::Openai, "next-model", "high").unwrap();
+            reconfigure_client(&source, BackendKind::OpenAi, "next-model", Some("high")).unwrap();
         let (backend, model) = changed.into_parts();
         assert_eq!(
             serde_json::to_value(backend.call_options()).unwrap(),

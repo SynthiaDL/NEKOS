@@ -52,7 +52,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 `TurnNarrativePipeline` 由外层 workflow 显式注入初稿、返修、审校、验证、返修连续性检查以及可选重复修正、ExpressionTasks 的客户端引用；各功能绑定独立，正文流程不持有完整 `Clients`，也不依赖 Planning 客户端类型。
 
-[turn_narrative/](../src/orchestrator/turn_narrative/) 分为 draft、audit、revision 和 verification 阶段；workflow 的 `NarrativeTurn` 固定调用上下文和本轮抽样身份。业务能力分属 [Writing](../src/components/writing/)、[Review](../src/components/review/)、[ExpressionTasks](../src/components/expression_tasks/)。Planning 的 `PlanReview` 按值接收暂存计划，拥有提案目录身份、否决记录，负责检查反馈归属、合并并应用调整；审校完成后消费式返回同一份调整后的计划和本轮新反馈，供 workflow 提交，不再另存完整计划副本并重新应用反馈；Review 的 `ReviewFeedback` 委托这些操作，显式调用 Writing 与 Review 各自的世界输入渲染器，并为两方附上提案否决指导；`RevisionState` 保留后续候选和验证反馈，首轮直接借用固定原稿；Writing 使用自己的初稿/返修输入契约，workflow 将候选和修复要求传入，Writing 自行构造模型请求。
+[turn_narrative/](../src/orchestrator/turn_narrative/) 分为 draft、audit、revision 和 verification 阶段；workflow 的 `NarrativeTurn` 固定调用上下文和本轮抽样身份。业务能力分属 [Writing](../src/components/writing/)、[Review](../src/components/review/)、[ExpressionTasks](../src/components/expression_tasks/)。Planning 的 `PlanReview` 按值接收暂存计划，拥有提案目录身份、否决记录，负责检查反馈归属、合并并应用调整；审校完成后消费式返回同一份调整后的计划和本轮新反馈，供 workflow 提交，不再另存完整计划副本并重新应用反馈；Review 的 `ReviewWorldContext` 委托这些操作，显式调用 Writing 与 Review 各自的世界输入渲染器并为两方附上提案否决指导，同时为 ExpressionTasks 提供不带计时与否决包装的 `ReviewView` JSON；`RevisionState` 保留后续候选和验证反馈，首轮直接借用固定原稿；Writing 使用自己的初稿/返修输入契约，workflow 将候选和修复要求传入，Writing 自行构造模型请求。
 
 共享的 [`components::context`](../src/components/context.rs) 提供 `TurnContext`、`HistorySelection`、已提交文本渲染和调用 authority 构造。它只携带上下文与身份；各能力独立选择历史窗口、准备模型输入并拥有自身决策。`WorldInputs` 保留类型化背景和时间契约，Writing 与 Review 分别将这些数据渲染为自己的模型输入。
 
@@ -114,7 +114,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 边界检查按契约区分：单项合法性、聚合完整性、存储并发边界以及 provider 协议不是同一项检查。准备缓存中的 JSON 从外部边界重新进入检查；同一次调用得到的检查状态在内部保留。CLI provider 规范化 schema 和业务原始 schema 可能不同，两者仍各自检查。typestate 不用于删除这些独立约束，也不持久化进存档。隔离工具的输入 DTO 和检查状态由 `tools` 持有，候选接受仍复用生产领域校验。
 
-验证包括跨规划快照、跨背景、过期世界更新和跨 proposal 目录的拒绝测试，以及编译失败示例，确保未检查输入不能直接应用或构造客户端、已检查配置不能原地修改或重复转换、序列化数据不能伪造检查状态。这些状态检查保持抽样输入、事务与重试预算；配置版本及迁移以 [配置设计](configuration.md) 为准，规划状态存档为 v19，v16/v17/v18 在读取边界迁移。
+验证包括跨规划快照、跨背景、过期世界更新和跨 proposal 目录的拒绝测试，以及编译失败示例，确保未检查输入不能直接应用或构造客户端、已检查配置不能原地修改或重复转换、序列化数据不能伪造检查状态。这些状态检查保持抽样输入、事务与重试预算；配置版本及迁移以 [配置设计](configuration.md) 为准，规划状态存档为 v20，v16/v17/v18/v19 在读取边界迁移。
 
 ## 错误边界
 
@@ -130,7 +130,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 [StructuredRequest](../src/inference/types.rs) 承载指令、schema、输入、调用选项和可选 `LogicalContext`。业务组件直接通过 `StructuredClient` 调用通用 inference，并解码为自己的结果类型；backend 不理解 Writer、Audit 或新增业务结果。
 
-`ModelOutput` 区分值、usage、metrics 和附加上下文。原生模型响应通过可选 `ModelContent` 保留，供需要签名或原生消息历史的部件使用。没有原生内容的后端无需伪造。Writer 选择完整的已提交逻辑历史，`writer_context` 处理原生字段与跨 attempt 签名；通用 inference 管理物理会话。
+`ModelOutput` 区分值、usage、metrics 和附加上下文。原生模型响应通过可选 `ModelContent` 保留，供需要签名或原生消息历史的部件使用。没有原生内容的后端无需伪造。Writer 选择完整的已提交逻辑历史，`native_history` 处理原生字段与跨 attempt 签名；通用 inference 管理物理会话。
 
 `StructuredClient` 的结构化调用及 `Runtime` 执行入口按值接收请求；选项包装器修改自身拥有的请求，执行边界构造不可变的已检查 `Invocation`，transport 借用它。HTTP 渲染将当前输入及 cache key 作为明确参数传入，不为替换这些字段复制整个调用。`Runtime::execute_typed` 在同一调用所有者内检查输出并解码；通用 `execute_typed` 为独立客户端保留所需 schema 与名称。结构化输出解码消费已有 JSON，保留原 usage、metrics 和附加上下文，无需复制完整响应。文本输入可借用原字符串；拼接分段输入时才分配新字符串。Writer 的选项通过 `WriterOptions` 具名字段显式传递，各项选择独立。Writer、Review、ExpressionTasks 分别拥有请求构造和解码入口，直接接收通用 `StructuredClient`，不另设按业务角色划分的客户端 trait 或 Adapter 对象。业务请求、schema、语义校验和结果转换仍归所属组件；测试通过通用 inference 边界提供替身。统一配置工厂装配 `ConfiguredClient<InferenceClient>`，各功能配置互不继承。Review 由显式 `AuditTask` 选择自己拥有的 wire schema 和结果解码，所有 provider 使用相同的任务契约。普通与人物审校使用 `AuditWire`，连续性审校使用独立的 `ContinuityAuditWire`；两者共享审校字段，后者额外要求非空 `u32` 分钟数，缺失、`null`、负数及超范围值均拒绝。其他审校 schema 不包含时间字段；终验保留独立 `VerificationWire`，以 `passed` 表达结论。claim ledger 的 schema 扩展和诊断位于 `tools`，复用生产 `audit_schema(task)` 与 `decode_audit(task, value)`；先校验扩展 schema，再由 wire 解码允许该 schema 接受的工具字段。内部结果仍统一为 `AuditResult` / `VerificationResult`，持久化格式不变，无需存档或数据库迁移。
 
@@ -158,7 +158,7 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 `PlanningCallExecutor` 的两阶段接口支持先并发调用、后依赖背景完成语义校验。识别和创作复用相同的 schema/语义校验、局部协议纠错和竞争结果保存路径；`PreparedOutput` 独立携带来源，重放以 `local/prepared_cache` 记录且不新增用量。整个创作能力调用的 deadline 由 workflow 包围，组件不隐藏截止时间策略。
 
-模型审校由 `AuditExecutor` 执行，单项请求只接收 `AuditConfig` 与具名 `AuditInput`；`Verification` 只持有所需 `VerificationConfig`。ExpressionTasks 拥有按规则/人物/回合的识别、来源绑定缓存及个人/组统计决定；Review 将结构化决定转换为 Finding，不执行其专属统计或拼写修复文案。
+模型审校由 `AuditExecutor` 执行，单项请求只接收 `AuditConfig` 与具名 `AuditInput`；`Verification` 与 `RevisionContinuity` 各自只持有所需 `SingleReviewConfig`（`VerificationConfig`）。ExpressionTasks 拥有按规则/人物/回合的识别、来源绑定缓存及个人/组统计决定；Review 将结构化决定转换为 Finding，不执行其专属统计或拼写修复文案。
 
 Review 内的 [重复修正](repetition.md) 拥有独立的 `RepetitionConfig`、请求、逐人物结果与语义接受边界，使用独立客户端直接调用通用 inference。Planning 的 [`RepetitionView`](../src/components/planning/output.rs) 只投影当前写作方向、关系取向、事实和本轮提案引用，不含抽签计数或诊断；Review 不访问 Planning 内部状态。已检查反馈保留来源与 `EditableScope`，以 `AuthorizedAdjustment` Finding 合并；无需扫描反馈文字或 lane 恢复权限。workflow 只安排初稿后的这一次调用并记录诊断，返修和最终提交仍由原有预算及边界负责。
 
@@ -179,7 +179,7 @@ Planning 聚合持有完整临时状态，领域模块提供明确结果，不�
 | 部分 | 规则负责人 | 传递的结果 |
 | --- | --- | --- |
 | 识别接受 | 所属任务检查合法性、证据、来源；聚合检查完整性及方向与实际事件的一致性 | 已检查事实及更新 |
-| 本轮决策 | `drama/advance` 负责推进顺序与创作优先级；候选视图承载限制，算法负责抽样，`drama/lifecycle` 负责分配约束 | `RoundDecision`：setups 许可和 Opening/Payoff 目标身份 |
+| 本轮决策 | `drama/advance` 负责推进顺序与创作优先级；候选视图承载限制，算法负责抽样，`drama/lifecycle` 负责分配约束 | `RoundDecision`：事件设计许可和 Opening/Payoff 目标身份 |
 | 创作 | `creative` 根据决定生成、筛选、审校和修订 | 绑定 session 当前边界及创作准备身份的结果 |
 | 状态应用 | `drama/lifecycle` 安装分配、更新生命周期、维护占用、历史与否决来源 | 完整临时计划 |
 | Workflow | 调用顺序、并发、截止时间、诊断记录与最终提交 | 可提交终稿和计划 |

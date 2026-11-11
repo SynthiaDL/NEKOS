@@ -56,6 +56,24 @@ impl PlanningTask {
         }
     }
 
+    /// Diagnostic and lane label, independent of configuration keys and task dispatch.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Background => "background_update",
+            Self::Persona => "drama_persona",
+            Self::Interaction => "drama_interaction",
+            Self::Events => "drama_events",
+            Self::Characterizations => "drama_characterizations",
+            Self::Relationships => "relationship_characterizations",
+            Self::Coupling => "activity_coupling",
+            Self::Setups => "drama_setups",
+            Self::Opening => "drama_opening",
+            Self::Payoff => "drama_payoff",
+            Self::OpeningReview => "drama_opening_review",
+            Self::OpeningRevision => "drama_opening_revision",
+        }
+    }
+
     /// Field name in the explicit configuration, independent of diagnostic labels.
     pub fn configuration_key(self) -> &'static str {
         match self {

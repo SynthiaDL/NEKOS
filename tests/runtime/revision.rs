@@ -1,11 +1,11 @@
-use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, draft, output, prompts};
 use crate::common::fixture_runtime;
 use nekos::components::sessions::create_session;
 use nekos::components::writing::persistence::writer_response;
 use nekos::inference::types::{CacheFuture, StructuredClient, StructuredRequest};
 use nekos::{
     components::review::{
-        client::{AuditTask, CorrectorOutput},
+        client::{AuditTask, ReviewOutput},
         types::{AuditResult, VerificationResult},
     },
     inference::LogicalContext,
@@ -47,7 +47,7 @@ async fn revision_is_written_once_and_verified_before_commit() {
         review: "通过。".into(),
         elapsed_minutes: Some(7),
     }));
-    let corrector = FakeCorrector {
+    let corrector = FakeReviewClient {
         audits: Arc::new(Mutex::new(audits)),
         verification: Arc::new(Mutex::new(VecDeque::from([Ok(VerificationResult {
             proposal_rejections: Vec::new(),
@@ -138,7 +138,7 @@ async fn failed_verification_gets_another_targeted_revision() {
         review: "通过。".into(),
         elapsed_minutes: Some(9),
     }));
-    let corrector = FakeCorrector {
+    let corrector = FakeReviewClient {
         audits: Arc::new(Mutex::new(audits)),
         verification: Arc::new(Mutex::new(VecDeque::from([
             Ok(VerificationResult {
@@ -208,7 +208,7 @@ impl ParallelRevisionCorrector {
         &self,
         task: AuditTask,
         context: &LogicalContext,
-    ) -> nekos::inference::Result<CorrectorOutput<AuditResult>> {
+    ) -> nekos::inference::Result<ReviewOutput<AuditResult>> {
         let scope = context.authority.as_ref().unwrap();
 
         let revision = scope.lane == "revision_continuity";
@@ -234,7 +234,7 @@ impl ParallelRevisionCorrector {
     async fn verify_context(
         &self,
         _: &LogicalContext,
-    ) -> nekos::inference::Result<CorrectorOutput<VerificationResult>> {
+    ) -> nekos::inference::Result<ReviewOutput<VerificationResult>> {
         self.barrier.wait().await;
         Ok(output(VerificationResult {
             proposal_rejections: Vec::new(),
@@ -336,7 +336,7 @@ impl TypedAuditCorrector {
         &self,
         task: nekos::components::review::client::AuditTask,
         context: &nekos::inference::LogicalContext,
-    ) -> impl Future<Output = nekos::inference::Result<CorrectorOutput<AuditResult>>> + Send {
+    ) -> impl Future<Output = nekos::inference::Result<ReviewOutput<AuditResult>>> + Send {
         let lane = context.authority.as_ref().unwrap().lane.clone();
         self.tasks.lock().unwrap().push((task, lane.clone()));
         let revision = lane == "revision_continuity";
@@ -352,7 +352,7 @@ impl TypedAuditCorrector {
 
     fn verify_context(
         _: &LogicalContext,
-    ) -> impl Future<Output = nekos::inference::Result<CorrectorOutput<VerificationResult>>> + Send
+    ) -> impl Future<Output = nekos::inference::Result<ReviewOutput<VerificationResult>>> + Send
     {
         std::future::ready(Ok(output(VerificationResult {
             proposal_rejections: vec![],
@@ -483,12 +483,12 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
         };
         let revision_history = revision_writer.inner.histories.clone();
         let revision_instructions = revision_writer.instructions.clone();
-        let original = FakeCorrector::passing(1);
+        let original = FakeReviewClient::passing(1);
         original.audits.lock().unwrap()[0]
             .as_mut()
             .unwrap()
             .requires_revision = true;
-        let verify = FakeCorrector::passing(0);
+        let verify = FakeReviewClient::passing(0);
         verify
             .verification
             .lock()
@@ -498,10 +498,10 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
                 passed: true,
                 review: "通过".into(),
             }));
-        let continuity = FakeCorrector::passing(1);
+        let continuity = FakeReviewClient::passing(1);
         let mut p = prompts();
         p.revision_writer.instructions = "revision instructions only".into();
-        p.revision_writer.revision_thought_signatures = preserve_signatures;
+        p.revision_writer.retain_attempt_thought_signatures = preserve_signatures;
         let clients = nekos::orchestrator::Clients {
             draft: draft_writer,
             revision: revision_writer,

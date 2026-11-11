@@ -182,7 +182,7 @@ async fn main() -> nekos::Result<()> {
         }
     };
     let client_config =
-        nekos_tools::reconfigure_client(client_config, backend, &args.model, &args.effort)?;
+        nekos_tools::reconfigure_client(client_config, backend, &args.model, Some(&args.effort))?;
     let probe_store = nekos::storage::Storage::open(args.output_dir.join("probe.sqlite3")).await?;
     let client = nekos::config::prepare_client(client_config, runtime.llm_backends())?
         .build_structured(Some(&probe_store))?;

@@ -1,15 +1,15 @@
 //! Workflow owns the bounded revision policy, not the acceptance semantics.
 use super::{
-    AttemptTrace, Audited, Drafted, NarrativeTurn, Result, ReviewFeedback, RevisionCheck,
+    AttemptTrace, Audited, Drafted, NarrativeTurn, Result, ReviewWorldContext, RevisionCheck,
     RevisionDecision, RevisionState, TurnNarrative, TurnNarrativePipeline, log_writer_completion,
 };
 use crate::components::error::Error as ComponentError;
 use crate::inference::types::StructuredClient;
-impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
+impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     pub(super) async fn revise_and_verify(
         &self,
         scope: &NarrativeTurn<'_>,
-        mut feedback: ReviewFeedback,
+        mut world_context: ReviewWorldContext,
         mut draft: Drafted,
         mut audit: Audited,
         trace: &mut AttemptTrace<'_>,
@@ -22,7 +22,7 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
                 let written = self
                     .revision_writing()
                     .revise(
-                        &scope.writing(&feedback.writer_world_input),
+                        &scope.writing(&world_context.writer_world_input),
                         &super::RevisionInput {
                             candidate: state.candidate(&draft.output.value),
                             repair: &state.repair(),
@@ -47,7 +47,7 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
                 let (verification, continuity) = self
                     .verify_revision(
                         scope,
-                        &feedback,
+                        &world_context,
                         RevisionCheck {
                             original: &draft.output.value,
                             revised: &written.output.value,
@@ -61,7 +61,7 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
                     written.output.value,
                     verification,
                     continuity,
-                    &mut feedback,
+                    &mut world_context,
                 )? {
                     RevisionDecision::Accepted(value) => {
                         accepted = Some((value, written.response));
@@ -94,7 +94,7 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
             .into_iter()
             .filter(|c| c.matches(&final_result.narrative))
             .collect();
-        let (plan, proposal_rejections) = feedback.into_parts();
+        let (plan, proposal_rejections) = world_context.into_parts();
         Ok(TurnNarrative {
             writer_model,
             draft: final_result,

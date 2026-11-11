@@ -5,8 +5,10 @@ use nekos::{Result, inference::types::StructuredRequest};
 use std::path::PathBuf;
 #[derive(Clone, ValueEnum)]
 enum Backend {
-    Openai,
-    Openrouter,
+    #[value(name = "openai")]
+    OpenAi,
+    #[value(name = "openrouter")]
+    OpenRouter,
     Gemini,
     Codex,
     Antigravity,
@@ -18,7 +20,7 @@ struct Args {
     #[arg(long)]
     model: String,
     #[arg(long)]
-    effort: String,
+    effort: Option<String>,
     #[arg(long)]
     instructions: PathBuf,
     #[arg(long)]
@@ -34,7 +36,7 @@ struct Args {
     #[arg(long,value_parser=["backend","enabled","disabled"])]
     thinking: String,
     #[arg(long)]
-    max_output_tokens: u32,
+    max_output_tokens: Option<String>,
 }
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -54,37 +56,31 @@ async fn main() -> Result<()> {
         input: std::fs::read_to_string(args.input)?.into(),
         schema: serde_json::from_str(&std::fs::read_to_string(args.schema)?)?,
     };
-    if !matches!(args.backend, Backend::Openrouter) && args.provider.is_some() {
-        return Err(nekos::config::Error::InvalidConfiguration(
-            "provider is only supported for OpenRouter".into(),
-        )
-        .into());
-    }
     let backend = match args.backend {
-        Backend::Openai => "openai",
-        Backend::Openrouter => "openrouter",
+        Backend::OpenAi => "openai",
+        Backend::OpenRouter => "openrouter",
         Backend::Gemini => "gemini",
         Backend::Codex => "codex-app-server",
         Backend::Antigravity => "antigravity",
     };
-    let provider = match args.provider {
-        Some(provider) => provider,
-        None if backend == "openrouter" => {
-            return Err(nekos::config::Error::InvalidConfiguration(
-                "OpenRouter provider must be set".into(),
-            )
-            .into());
-        }
-        None => String::new(),
-    };
-    let config: ClientConfig = serde_json::from_value(serde_json::json!({
-        "backend": backend,
-        "model": args.model,
-        "reasoning_effort": args.effort,
-        "thinking": args.thinking,
-        "provider": provider,
-        "max_output_tokens": args.max_output_tokens,
-    }))?;
+    let mut map = serde_json::Map::new();
+    map.insert("backend".into(), backend.into());
+    map.insert("model".into(), args.model.into());
+    map.insert("thinking".into(), args.thinking.into());
+    if let Some(effort) = args.effort {
+        map.insert("reasoning_effort".into(), effort.into());
+    }
+    if let Some(provider) = args.provider {
+        map.insert("provider".into(), provider.into());
+    }
+    if let Some(limit) = args.max_output_tokens {
+        let value = limit.parse::<i64>().map_or_else(
+            |_| serde_json::Value::String(limit),
+            serde_json::Value::from,
+        );
+        map.insert("max_output_tokens".into(), value);
+    }
+    let config: ClientConfig = serde_json::from_value(serde_json::Value::Object(map))?;
     let client =
         nekos::config::prepare_client(config, runtime.llm_backends())?.build_structured(None)?;
     let result =

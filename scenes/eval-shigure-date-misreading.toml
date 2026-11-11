@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-shigure-date-misreading"
 title = "专项：时雨主动解释兄妹约会"
-current_time = "2026-09-07T09:20:00+09:00"
+initial_time = "2026-09-07T09:20:00+09:00"
 context = """
 ### 时间：2026-09-07T09:20:00+09:00
 

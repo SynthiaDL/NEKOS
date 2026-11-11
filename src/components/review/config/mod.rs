@@ -1,5 +1,5 @@
 //! Audit contracts and the review workflow's explicitly configured capability collection.
-pub mod review;
+pub mod file;
 pub use super::repetition::RepetitionConfig;
 use super::{AuditId, client::AuditTask};
 use crate::{
@@ -13,7 +13,7 @@ pub struct ReviewConfig {
     pub expression_tasks: Vec<TaskConfig>,
     pub audits: Vec<AuditConfig>,
     pub verification: VerificationConfig,
-    pub revision_continuity: AuditConfig,
+    pub revision_continuity: SingleReviewConfig,
 }
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,11 +25,12 @@ pub struct AuditConfig {
     pub history: HistorySelection,
 }
 #[derive(Debug, Clone)]
-pub struct VerificationConfig {
+pub struct SingleReviewConfig {
     pub question: String,
     pub instructions: String,
     pub history: HistorySelection,
 }
+pub type VerificationConfig = SingleReviewConfig;
 impl ReviewConfig {
     fn validate(&self) -> Result<usize> {
         let mut continuity = self
@@ -46,7 +47,7 @@ impl ReviewConfig {
             ));
         }
         let mut ids = std::collections::BTreeSet::new();
-        for a in self.audits.iter().chain([&self.revision_continuity]) {
+        for a in &self.audits {
             if a.instructions.trim().is_empty()
                 || a.question.trim().is_empty()
                 || !a.history.is_valid()
@@ -55,19 +56,18 @@ impl ReviewConfig {
                     "audit requires instructions, question and positive history_window".into(),
                 ));
             }
-        }
-        for a in &self.audits {
+            if matches!(a.id.as_str(), "revision_continuity" | "verification") {
+                return Err(Error::InvalidConfiguration(format!(
+                    "audit id {} is reserved for post-revision review stages",
+                    a.id
+                )));
+            }
             if !ids.insert(&a.id) {
                 return Err(Error::InvalidConfiguration(format!(
                     "duplicate audit id {}",
                     a.id
                 )));
             }
-        }
-        if self.revision_continuity.task != AuditTask::Continuity {
-            return Err(Error::InvalidConfiguration(
-                "revision continuity must declare continuity task".into(),
-            ));
         }
         self.repetition.validate()?;
         let mut task_ids = std::collections::BTreeSet::new();
@@ -80,13 +80,15 @@ impl ReviewConfig {
                 )));
             }
         }
-        if self.verification.instructions.trim().is_empty()
-            || self.verification.question.trim().is_empty()
-            || !self.verification.history.is_valid()
-        {
-            return Err(Error::InvalidConfiguration(
-                "review functions require instructions and positive windows".into(),
-            ));
+        for stage in [&self.verification, &self.revision_continuity] {
+            if stage.instructions.trim().is_empty()
+                || stage.question.trim().is_empty()
+                || !stage.history.is_valid()
+            {
+                return Err(Error::InvalidConfiguration(
+                    "review functions require instructions and positive windows".into(),
+                ));
+            }
         }
         Ok(continuity_index)
     }
@@ -137,7 +139,7 @@ mod tests {
     use super::*;
 
     fn config() -> ReviewConfig {
-        review::ReviewConfigFile::parse(include_str!("../../../../review.toml"))
+        file::ReviewConfigFile::parse(include_str!("../../../../review.toml"))
             .unwrap()
             .resolve(std::path::Path::new("."))
             .unwrap()
@@ -187,5 +189,15 @@ mod tests {
                 .to_string()
                 .contains("duplicate continuity")
         );
+    }
+
+    #[test]
+    fn audits_cannot_reuse_reserved_post_revision_source_ids() {
+        for reserved in ["revision_continuity", "verification"] {
+            let mut raw = config();
+            raw.audits[0].id = AuditId::new(reserved).unwrap();
+            let err = raw.check().unwrap_err();
+            assert!(err.to_string().contains("reserved"), "{reserved}: {err}");
+        }
     }
 }

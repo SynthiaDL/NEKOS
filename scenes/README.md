@@ -1,6 +1,6 @@
 # 专项场景
 
-`eval-*` 场景用于短上下文 prompt 回归。场景 `context` 中的方括号旁白是已经成立的历史与当前起始状态，不是在第一轮现场朗读的文字。每次比较 prompt 时从新 session 开始，避免前一次输出污染结果。
+`eval-*` 场景用于短上下文 prompt 回归。所有场景文件采用显式 `version = 2` 格式，声明 `id`、`title`、RFC 3339 起始时刻 `initial_time` 及 `context`（若 `context` 首个非空行包含 `### 时间：…` 标题，加载边界会校验其与 `initial_time` 严格一致）。场景 `context` 中的方括号旁白是已经成立的历史与当前起始状态，不是在第一轮现场朗读的文字。每次比较 prompt 时从新 session 开始，避免前一次输出污染结果。
 
 基本用法：
 

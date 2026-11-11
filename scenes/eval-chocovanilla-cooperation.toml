@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-chocovanilla-cooperation"
 title = "专项：巧克力与香草的平等共同活动"
-current_time = "2026-09-07T15:20:00+09:00"
+initial_time = "2026-09-07T15:20:00+09:00"
 context = """
 ### 时间：2026-09-07T15:20:00+09:00
 

@@ -1,14 +1,13 @@
 //! Business context and tentative/completed turn records.
 use crate::components::writing::SuggestedOption;
-use crate::contracts::Usage;
+use crate::contracts::{Usage, persistence::Boundary};
 use crate::inference::types::ModelContent;
 #[derive(Debug, Clone)]
 pub struct PendingTurn {
     pub content: PreparedTurn,
+    pub expected: Boundary,
     pub turn_id: String,
     pub request_id: String,
-    pub session_id: String,
-    pub parent_turn_id: Option<String>,
     pub turn_sequence: u64,
     pub user_input: String,
 
@@ -16,7 +15,6 @@ pub struct PendingTurn {
     pub attempt_id: String,
     pub writer_model: String,
     pub writer_response: ModelContent,
-    pub context_revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,3 +31,5 @@ pub mod time;
 
 mod prepared;
 pub use prepared::PreparedTurn;
+#[cfg(test)]
+pub(crate) use prepared::PreparedTurnParts;

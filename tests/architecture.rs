@@ -1,57 +1,4 @@
 //! Dependency checks keep new workflow/business features out of infrastructure implementations.
-#[test]
-fn infrastructure_has_no_gameplay_or_role_adapter_dependencies() {
-    let sources = [
-        ("llm", include_str!("../src/inference/types.rs")),
-        ("inference", include_str!("../src/inference/mod.rs")),
-        ("cli", include_str!("../src/inference/backends/cli.rs")),
-        (
-            "claude",
-            include_str!("../src/inference/backends/claude_code.rs"),
-        ),
-        (
-            "antigravity",
-            include_str!("../src/inference/backends/antigravity.rs"),
-        ),
-        (
-            "codex",
-            include_str!("../src/inference/backends/codex_app_server.rs"),
-        ),
-        ("http", include_str!("../src/inference/backends/http.rs")),
-        ("storage", include_str!("../src/storage/mod.rs")),
-        ("commit", include_str!("../src/storage/commit.rs")),
-        ("history", include_str!("../src/storage/history.rs")),
-        ("sessions", include_str!("../src/storage/sessions.rs")),
-        ("documents", include_str!("../src/storage/documents.rs")),
-        ("cache", include_str!("../src/storage/cache.rs")),
-        ("derived", include_str!("../src/storage/derived.rs")),
-    ];
-    for (name, source) in sources {
-        for dependency in [
-            "components::",
-            "world::",
-            "drama::",
-            "expression_frequency::",
-            "background::",
-            "orchestrator::",
-        ] {
-            assert!(
-                !source.contains(dependency),
-                "{name} depends on business module {dependency}"
-            );
-        }
-    }
-}
-
-#[test]
-fn durable_backend_records_do_not_depend_on_inference_execution() {
-    for source in [
-        include_str!("../src/storage/backend.rs"),
-        include_str!("../src/contracts/backend.rs"),
-    ] {
-        assert!(!source.contains("crate::inference"));
-    }
-}
 
 fn rust_sources(directory: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
     let mut sources = Vec::new();
@@ -65,6 +12,45 @@ fn rust_sources(directory: &std::path::Path) -> Vec<(std::path::PathBuf, String)
         }
     }
     sources
+}
+
+#[test]
+fn infrastructure_has_no_gameplay_or_role_adapter_dependencies() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for directory in ["src/inference", "src/storage"] {
+        let files = rust_sources(&root.join(directory));
+        assert!(!files.is_empty(), "missing sources in {directory}");
+        for (path, source) in files {
+            for dependency in [
+                "components::",
+                "planning::",
+                "writing::",
+                "review::",
+                "expression_tasks::",
+                "turns::",
+                "scenes::",
+                "orchestrator::",
+                "world::",
+                "drama::",
+            ] {
+                assert!(
+                    !source.contains(dependency),
+                    "{} depends on business module {dependency}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn durable_backend_records_do_not_depend_on_inference_execution() {
+    for source in [
+        include_str!("../src/storage/backend.rs"),
+        include_str!("../src/contracts/backend.rs"),
+    ] {
+        assert!(!source.contains("crate::inference"));
+    }
 }
 
 #[test]

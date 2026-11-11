@@ -244,7 +244,7 @@ impl CharacterizationSnapshot {
     }
 }
 impl WorldPlanningSession<'_> {
-    pub(super) fn metric_window(&self, limit: usize) -> Vec<CommittedTurn<'_>> {
+    pub(super) fn recent_committed_turns(&self, limit: usize) -> Vec<CommittedTurn<'_>> {
         self.context()
             .transcript
             .iter()
@@ -334,18 +334,17 @@ impl WorldPlanningSession<'_> {
         if !gate.enabled {
             return Ok(None);
         }
-        let mut request =
-            Self::request_for::<_, crate::components::planning::drama::ActivityCoupling>(
-                PlanningTask::Coupling,
-                &gate.instructions,
-                &CouplingInput {
-                    scene: &self.context().scene_context,
-                    player_character: &self.context().session.player_character,
-                    current_input: self.input(),
-                    committed_turns: self.metric_window(self.input_window(PlanningTask::Coupling)),
-                },
-            )?;
-        request.options.thinking_enabled = Some(true);
+        let request = Self::request_for::<_, crate::components::planning::drama::ActivityCoupling>(
+            PlanningTask::Coupling,
+            &gate.instructions,
+            &CouplingInput {
+                scene: &self.context().scene_context,
+                player_character: &self.context().session.player_character,
+                current_input: self.input(),
+                committed_turns: self
+                    .recent_committed_turns(self.input_window(PlanningTask::Coupling)),
+            },
+        )?;
         Ok(Some(request))
     }
     fn recognition_request<D: Serialize, O: schemars::JsonSchema>(

@@ -28,14 +28,16 @@ pub struct RepetitionConfig {
     pub question: String,
     pub recent_window: usize,
     pub focus_window: usize,
-    pub episode_window: usize,
+    pub replay_window: usize,
 }
 impl RepetitionConfig {
     pub(crate) fn validate(&self) -> crate::config::Result<()> {
         let actors: BTreeSet<_> = self.actors.iter().collect();
         if actors.is_empty()
             || actors.len() != self.actors.len()
-            || actors.iter().any(|a| a.trim().is_empty())
+            || actors
+                .iter()
+                .any(|a| a.is_empty() || a.trim() != a.as_str())
         {
             return Err(crate::config::Error::InvalidConfiguration(
                 "repetition.actors requires unique, nonempty NPC names".into(),
@@ -48,12 +50,30 @@ impl RepetitionConfig {
         }
         if self.focus_window == 0
             || self.focus_window > self.recent_window
-            || self.recent_window > self.episode_window
-            || self.episode_window > 1000
+            || self.recent_window > self.replay_window
+            || self.replay_window > 1000
         {
-            return Err(crate::config::Error::InvalidConfiguration("repetition windows must satisfy 1 <= focus_window <= recent_window <= episode_window <= 1000".into()));
+            return Err(crate::config::Error::InvalidConfiguration(
+                "repetition windows must satisfy 1 <= focus_window <= recent_window <= replay_window <= 1000"
+                    .into(),
+            ));
         }
         Ok(())
+    }
+    pub fn validate_actors(&self, characters: &[String]) -> crate::config::Result<()> {
+        let roster: BTreeSet<&str> = characters.iter().map(String::as_str).collect();
+        for actor in &self.actors {
+            if !roster.contains(actor.as_str()) {
+                return Err(crate::config::Error::InvalidConfiguration(format!(
+                    "repetition.actors contains unknown character {actor}"
+                )));
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn is_active_for(&self, player_character: &str) -> bool {
+        let player = player_character.trim();
+        self.enabled && self.actors.iter().any(|actor| actor.as_str() != player)
     }
 }
 
@@ -72,7 +92,7 @@ pub struct RepetitionRequest {
     pub context: LogicalContext,
     actors: BTreeSet<String>,
     recent_turns: BTreeSet<u64>,
-    episode_turns: BTreeSet<u64>,
+    replay_turns: BTreeSet<u64>,
     planner_refs: BTreeSet<String>,
     pending_opening_refs: BTreeSet<String>,
     narrative: String,
@@ -82,9 +102,16 @@ pub fn prepare(
     config: &RepetitionConfig,
     input: &RepetitionInput<'_>,
 ) -> Result<RepetitionRequest> {
+    let player = input.context.session.player_character.trim();
+    let actors: Vec<String> = config
+        .actors
+        .iter()
+        .filter(|actor| actor.as_str() != player)
+        .cloned()
+        .collect();
     let history = &input.context.transcript;
     let recent = &history[history.len().saturating_sub(config.recent_window)..];
-    let episode = &history[history.len().saturating_sub(config.episode_window)..];
+    let replay = &history[history.len().saturating_sub(config.replay_window)..];
     let turns = |entries: &[crate::components::context::TranscriptTurn]| {
         entries.iter().map(|t| {
         serde_json::json!({"turn":t.turn.turn_sequence,"turn_id":t.turn.id,"time":t.turn.end_time,"user_input":t.turn.user_input,"narrative":t.narrative})
@@ -106,12 +133,12 @@ pub fn prepare(
                 .collect()
         });
     let payload = serde_json::json!({
-        "actors":config.actors,
+        "actors":&actors,
         "recent_history":turns(recent),
-        "replay_history":turns(episode),
+        "replay_history":turns(replay),
         "current":{"turn":history.last().map_or(1, |t| t.turn.turn_sequence + 1),"time":input.context.current_time,"user_input":input.user_input,"narrative":input.draft.narrative,"options":input.draft.options},
         "planner_context":input.planner_context,
-        "policy":{"recent_window":config.recent_window,"focus_window":config.focus_window,"episode_window":config.episode_window},
+        "policy":{"recent_window":config.recent_window,"focus_window":config.focus_window,"replay_window":config.replay_window},
     });
     Ok(RepetitionRequest {
         instructions: render_player_character(
@@ -129,16 +156,16 @@ pub fn prepare(
                 input.attempt_id,
                 input.request_id,
                 "repetition",
-                episode.iter().map(|t| t.turn.id.clone()).collect(),
+                replay.iter().map(|t| t.turn.id.clone()).collect(),
             )),
             kind: ContextKind::Snapshot,
             fixed: vec![ModelContent::user_text(context_cache_prefix(input.context))],
             history: vec![],
             input: CallInput::Text(serde_json::to_string_pretty(&payload)?),
         },
-        actors: config.actors.iter().cloned().collect(),
+        actors: actors.into_iter().collect(),
         recent_turns: recent.iter().map(|t| t.turn.turn_sequence).collect(),
-        episode_turns: episode.iter().map(|t| t.turn.turn_sequence).collect(),
+        replay_turns: replay.iter().map(|t| t.turn.turn_sequence).collect(),
         planner_refs,
         pending_opening_refs,
         narrative: input.draft.narrative.clone(),
@@ -310,7 +337,7 @@ impl RepetitionRequest {
             }
             let window = match group.dimension {
                 Dimension::Recent => &self.recent_turns,
-                Dimension::Replay => &self.episode_turns,
+                Dimension::Replay => &self.replay_turns,
             };
             if group.turns.is_empty()
                 || !unique(&group.turns)
@@ -333,10 +360,10 @@ impl RepetitionCheck {
     pub(crate) fn prepare(
         config: &RepetitionConfig,
         turn: &TurnContext<'_>,
-        feedback: &super::feedback::ReviewFeedback,
+        world_context: &super::feedback::ReviewWorldContext,
         draft: &TurnDraft,
     ) -> Result<Option<Self>> {
-        if !config.enabled {
+        if !config.is_active_for(&turn.context.session.player_character) {
             return Ok(None);
         }
         let request = prepare(
@@ -345,7 +372,7 @@ impl RepetitionCheck {
                 context: turn.context,
                 user_input: turn.input,
                 draft,
-                planner_context: feedback.repetition_view(),
+                planner_context: world_context.repetition_view(),
                 attempt_id: turn.attempt_id,
                 request_id: turn.request_id,
             },
@@ -375,7 +402,7 @@ mod tests {
             question: "check".into(),
             recent_window: 8,
             focus_window: 4,
-            episode_window: 16,
+            replay_window: 16,
         }
     }
     fn context() -> StoryContext {
@@ -451,6 +478,7 @@ mod tests {
         assert_eq!(input["replay_history"][0]["turn"], 5);
         assert_eq!(input["replay_history"].as_array().unwrap().len(), 16);
         assert_eq!(input["policy"]["focus_window"], 4);
+        assert_eq!(input["policy"]["replay_window"], 16);
         assert_eq!(input["current"]["turn"], 21);
         assert!(input["current"].get("elapsed_minutes").is_none());
         assert!(input["planner_context"].is_null());
@@ -655,5 +683,39 @@ mod tests {
                 .repair()
                 .contains("若去重必须取消有效方向，保留方向")
         );
+    }
+    #[test]
+    fn runtime_player_character_is_excluded_from_repetition_actors_and_roster_is_validated() {
+        let mut cfg = config();
+        cfg.actors = vec!["npc".into(), "player".into()];
+        assert!(
+            cfg.validate_actors(&["npc".into(), "player".into()])
+                .is_ok()
+        );
+        assert!(cfg.validate_actors(&["npc".into()]).is_err());
+
+        let context = context();
+        let request = prepare(
+            &cfg,
+            &RepetitionInput {
+                context: &context,
+                user_input: "current input",
+                draft: &TurnDraft {
+                    elapsed_minutes: 99,
+                    narrative: "player and npc repeat the extra comment".into(),
+                    options: vec![],
+                },
+                planner_context: None,
+                attempt_id: "attempt",
+                request_id: "request",
+            },
+        )
+        .unwrap();
+        let input: serde_json::Value = serde_json::from_str(&request.context.input.text()).unwrap();
+        assert_eq!(input["actors"], serde_json::json!(["npc"]));
+
+        let mut targeting_player = result();
+        targeting_player.feedback[0].actors = vec!["player".into()];
+        assert!(request.accept(targeting_player).is_err());
     }
 }

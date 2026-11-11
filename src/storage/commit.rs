@@ -3,7 +3,9 @@ use super::{
     Storage,
     documents::{validate_documents, write_documents},
 };
-use crate::contracts::persistence::{ArchivedTurn, CommitBatch, CommitReceipt, CommitStore};
+use crate::contracts::persistence::{
+    ArchivedTurn, Boundary, CommitBatch, CommitReceipt, CommitStore,
+};
 use crate::storage::{Error, Result};
 use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
 
@@ -18,8 +20,23 @@ impl Storage {
                 tx.commit()?;
                 return Ok(Some(CommitReceipt{turn,inserted:false}));
             }
-            let (head,revision):(Option<String>,u64)=tx.query_row("SELECT h.last_turn_id,s.context_revision FROM session_last_turns h JOIN sessions s ON s.id=h.session_id WHERE h.session_id=?1",[&batch.expected.session_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-            if head!=batch.expected.head || revision!=batch.expected.context_revision { return Ok(None); }
+            let current = tx.query_row(
+                "SELECT h.last_turn_id, s.context_revision
+                 FROM session_last_turns h
+                 JOIN sessions s ON s.id = h.session_id
+                 WHERE h.session_id = ?1",
+                [&batch.expected.session_id],
+                |r| {
+                    Ok(Boundary {
+                        session_id: batch.expected.session_id.clone(),
+                        head: r.get(0)?,
+                        context_revision: r.get(1)?,
+                    })
+                },
+            )?;
+            if current != batch.expected {
+                return Ok(None);
+            }
             let turn=ArchivedTurn { id:batch.turn_id,session_id:batch.expected.session_id,parent_turn_id:batch.expected.head,request_id:batch.request_id,turn_sequence:batch.turn_sequence,user_input:batch.user_input,end_time:batch.end_time };
             tx.execute("INSERT INTO turns(id,session_id,parent_turn_id,request_id,turn_sequence,user_input,end_time,usage_json) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",rusqlite::params![turn.id,turn.session_id,turn.parent_turn_id,turn.request_id,turn.turn_sequence,turn.user_input,turn.end_time,usage])?;
             write_documents(&tx,&turn.id,false,&batch.documents)?;

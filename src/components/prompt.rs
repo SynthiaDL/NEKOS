@@ -3,6 +3,14 @@ pub fn render_player_character(instructions: &str, player_character: &str) -> St
     instructions.replace("{{PLAYER_CHARACTER}}", player_character.trim())
 }
 
+/// Split a dialogue line (`<speaker>：<utterance>` or `<speaker>:<utterance>`) and normalize
+/// surrounding whitespace on the speaker prefix so spacing cannot bypass speaker rules.
+pub(crate) fn split_dialogue_line(line: &str) -> Option<(&str, &str)> {
+    let (speaker, utterance) = line.trim_start().split_once(['：', ':'])?;
+    let speaker = speaker.trim();
+    (!speaker.is_empty()).then_some((speaker, utterance))
+}
+
 /// Compose exactly the instruction sources explicitly selected by one function.
 pub(crate) fn instructions(
     base: &std::path::Path,

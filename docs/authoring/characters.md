@@ -1,6 +1,6 @@
 # 人物指南、事实与来源
 
-当前固定人物指南由 Writer 与 Corrector 共享，正文维护在 [nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)。场景事实通过 scene 的 `context` 提供。本文维护编写原则，不复制完整人物 prompt。
+当前固定人物指南由 Writer 与 Review 共享，正文维护在 [nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)。场景事实通过 scene 的 `context` 提供。本文维护编写原则，不复制完整人物 prompt。
 
 ## 层次
 

@@ -14,7 +14,7 @@ use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::prompt::render_player_character;
-use nekos::components::writing::inputs::writer_revision_input;
+use nekos::components::writing::requests::writer_revision_turn_input;
 use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
 use nekos::inference::Authority;
@@ -196,22 +196,19 @@ async fn main() -> nekos::Result<()> {
                             "revision artifact must contain the original model context".into(),
                         )
                     })?)?;
-                history.push(if writer_prompt.revision_thought_signatures {
+                history.push(if writer_prompt.retain_attempt_thought_signatures {
                     response
                 } else {
                     response.without_thought_signatures()
                 });
-                let mut revision = writer_revision_input(
+                let revision = writer_revision_turn_input(
                     &context,
                     &fixture.current_input,
                     &draft,
                     revise["repair"].as_str().unwrap(),
+                    &world,
+                    &writer_prompt,
                 );
-                revision.push_str(&world);
-                if let Some(reminder) = &turn_reminder {
-                    revision.push_str("\n\n");
-                    revision.push_str(reminder.trim_end());
-                }
                 (history, revision)
             } else {
                 // Per-run extra input: `variant-<v>-<fixture>-<run>.append.txt` goes before the turn
@@ -259,7 +256,7 @@ async fn main() -> nekos::Result<()> {
                     serde_json::to_string_pretty(
                         &serde_json::json!({"instructions":instructions,"fixed":logical.fixed,
                         "history":logical.history,"input":logical.input.text(),"authority":logical.authority,
-                        "options_enabled":options,"thinking_enabled":thinking}),
+                        "suggested_options_enabled":options,"thinking_enabled":thinking}),
                     )?,
                 )?;
                 continue;

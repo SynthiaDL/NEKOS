@@ -1,4 +1,4 @@
-use super::support::{FakeCorrector, FakeWriter, database, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, prompts};
 use crate::common::fixture_runtime;
 use nekos::components::context::persistence::load_context;
 use nekos::components::sessions::create_session;
@@ -13,12 +13,11 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
         .await
         .unwrap();
     let writer = FakeWriter::successful(2);
-    let creations = writer.cache_creations.clone();
     let histories = writer.histories.clone();
     let runtime = fixture_runtime(
         storage.clone(),
         writer,
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         prompts(),
     )
     .unwrap();
@@ -36,7 +35,6 @@ async fn successful_turn_atomically_commits_with_complete_logical_history() {
     assert_eq!(first.end_time, "2026-09-03T12:01:00+09:00");
     assert_eq!(second.end_time, "2026-09-03T12:02:00+09:00");
     assert_eq!(context.transcript.len(), 2);
-    assert_eq!(*creations.lock().unwrap(), 0);
     let attempts = storage.attempts(&session.id).await.unwrap();
     assert_eq!(
         attempts
@@ -71,7 +69,7 @@ async fn request_id_is_idempotent_and_committed_once() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         prompts(),
     )
     .unwrap();
@@ -99,7 +97,7 @@ async fn request_id_is_scoped_to_session() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         prompts(),
     )
     .unwrap();
@@ -128,14 +126,14 @@ async fn concurrent_turns_from_same_parent_cannot_both_commit() {
     let first = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready.clone()),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         prompts(),
     )
     .unwrap();
     let second = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         prompts(),
     )
     .unwrap();
@@ -164,14 +162,14 @@ async fn concurrent_retries_share_result_and_close_both_attempts() {
     let first = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready.clone()),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         prompts(),
     )
     .unwrap();
     let second = fixture_runtime(
         storage.clone(),
         FakeWriter::concurrent(ready),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         prompts(),
     )
     .unwrap();

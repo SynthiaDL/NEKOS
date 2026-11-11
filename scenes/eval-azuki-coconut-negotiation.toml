@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-azuki-coconut-negotiation"
 title = "专项：红豆与椰子的普通较劲"
-current_time = "2026-09-07T13:30:00+09:00"
+initial_time = "2026-09-07T13:30:00+09:00"
 context = """
 ### 时间：2026-09-07T13:30:00+09:00
 

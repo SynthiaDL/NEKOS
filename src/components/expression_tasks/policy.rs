@@ -36,12 +36,14 @@ pub struct Label {
 /// All speech by a speaker in this turn, with action spans excluded.
 pub fn speech(rules: &RuleSet, narrative: &str, player: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::<String, String>::new();
-    let player = rules.canonical(player).unwrap_or(player);
+    let player = rules
+        .canonical(player.trim())
+        .unwrap_or_else(|| player.trim());
     for line in narrative.lines() {
-        let Some((name, text)) = line.trim_start().split_once(['：', ':']) else {
+        let Some((name, text)) = crate::components::prompt::split_dialogue_line(line) else {
             continue;
         };
-        let Some(actor) = rules.canonical(name.trim()) else {
+        let Some(actor) = rules.canonical(name) else {
             continue;
         };
         if actor == player {
@@ -84,10 +86,10 @@ pub fn history_selection(task: &TaskConfig, turns: &[BTreeMap<String, String>]) 
     for r in task.ruleset.rules.iter().filter(|r| r.enabled) {
         if let DecisionConfig::Frequency { groups } = &r.decision {
             for g in groups {
-                for i in (g.horizon.start(turns.len())..turns.len())
+                for i in (g.horizon.start_index(turns.len())..turns.len())
                     .rev()
                     .filter(|i| g.actors.iter().any(|actor| turns[*i].contains_key(actor)))
-                    .take(g.window)
+                    .take(g.speaking_turn_window)
                 {
                     for actor in &g.actors {
                         if turns[i].contains_key(actor) {
@@ -145,8 +147,16 @@ pub fn decide(
         repair: String::new(),
         preservation: String::new(),
     };
+    let canonical_player = task
+        .ruleset
+        .canonical(player.trim())
+        .unwrap_or_else(|| player.trim());
     for r in task.ruleset.rules.iter().filter(|r| r.enabled) {
-        for actor in &r.actors {
+        for actor in r
+            .actors
+            .iter()
+            .filter(|actor| actor.as_str() != canonical_player)
+        {
             let current = candidate
                 .iter()
                 .find(|l| l.rule_id == r.id && &l.actor == actor);
@@ -201,7 +211,7 @@ fn actor_probability(r: &Rule, actor: &String, history: &[Vec<Label>]) -> f64 {
         DecisionConfig::Always => p = 1.0,
         DecisionConfig::Frequency { groups } => {
             for g in groups.iter().filter(|g| g.actors.contains(actor)) {
-                let samples: Vec<Vec<_>> = history[g.horizon.start(history.len())..]
+                let samples: Vec<Vec<_>> = history[g.horizon.start_index(history.len())..]
                     .iter()
                     .rev()
                     .map(|ls| {
@@ -210,7 +220,7 @@ fn actor_probability(r: &Rule, actor: &String, history: &[Vec<Label>]) -> f64 {
                             .collect::<Vec<_>>()
                     })
                     .filter(|ls| !ls.is_empty())
-                    .take(g.window)
+                    .take(g.speaking_turn_window)
                     .collect();
                 if matches!(g.eligibility, Eligibility::HistoricalOccurrence)
                     && !samples
@@ -227,8 +237,8 @@ fn actor_probability(r: &Rule, actor: &String, history: &[Vec<Label>]) -> f64 {
                         .count(),
                     samples.len(),
                     g.minimum_samples,
-                    g.allowance,
-                    g.step,
+                    g.allowed_hits,
+                    g.probability_step,
                 ));
             }
         }

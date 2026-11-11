@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-maple-cinnamon-independent-plan"
 title = "专项：枫与桂独立安排共同时间"
-current_time = "2026-09-07T18:40:00+09:00"
+initial_time = "2026-09-07T18:40:00+09:00"
 context = """
 ### 时间：2026-09-07T18:40:00+09:00
 

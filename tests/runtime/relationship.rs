@@ -1,5 +1,5 @@
 use super::support::{
-    EndpointClient, FakeCorrector, FakeWriter, background_prompts, database, draft, output,
+    EndpointClient, FakeReviewClient, FakeWriter, background_prompts, database, draft, output,
 };
 use crate::common::{PlanningFixture, StartupFixture, fixture_runtime};
 use nekos::components::planning::{PlanningTask, persistence::planning_state, relationship::Group};
@@ -125,7 +125,7 @@ async fn seed(storage: &nekos::storage::Storage) -> nekos::contracts::persistenc
         FakeWriter::new(vec![Ok(draft(
             "巧克力：这页是草莓蛋糕！\n香草：旁边还有冰淇淋蛋糕。",
         ))]),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         background_prompts(),
     )
     .unwrap()
@@ -157,7 +157,7 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
         FakeWriter::new(vec![Err(
             nekos::components::error::Error::InvalidModelOutput("writer failed".into()).into(),
         )]),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config.clone(),
     )
     .unwrap()
@@ -179,7 +179,7 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
     let runtime = fixture_runtime(
         storage.clone(),
         writer.clone(),
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         config,
     )
     .unwrap()
@@ -253,7 +253,7 @@ async fn natural_prose_realization_resets_accumulation_without_a_selected_charac
     let runtime = fixture_runtime(
         storage.clone(),
         writer.clone(),
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         relationship_prompts(0.0, 0.0),
     )
     .unwrap()
@@ -294,7 +294,7 @@ async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
         fixture_runtime(
             storage.clone(),
             writer,
-            FakeCorrector::passing(1),
+            FakeReviewClient::passing(1),
             relationship_prompts(1.0, 0.05),
         )
         .unwrap()
@@ -339,7 +339,7 @@ async fn current_relationship_prohibition_blocks_scheduling_but_still_consumes_a
     let runtime = fixture_runtime(
         storage.clone(),
         writer.clone(),
-        FakeCorrector::passing(4),
+        FakeReviewClient::passing(4),
         relationship_prompts(1.0, 0.05),
     )
     .unwrap()

@@ -16,7 +16,10 @@ impl DramaState {
     ) -> BTreeMap<String, Vec<Facet>> {
         let mut pool = eligible_pool(config, eligibility, player);
         if self.strongly_coupled() {
-            let allowed = &config.intervention().activity_coupling.verbal_facets;
+            let allowed = &config
+                .intervention()
+                .activity_coupling
+                .strong_coupling_allowed_facets;
             for facets in pool.values_mut() {
                 facets.retain(|f| allowed.contains(&f.id));
                 for facet in facets.iter_mut() {
@@ -129,7 +132,7 @@ pub(super) fn sample_cast(
     let (size, size_roll) = pick(
         seed,
         "cast_size",
-        &config.cast_size_weights().map(u64::from),
+        &config.cast_size_weights().as_array().map(u64::from),
     );
     let size = (size + 1).min(pool.len()).min(remaining_slots);
     let mut selections = Vec::new();

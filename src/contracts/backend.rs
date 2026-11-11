@@ -10,6 +10,15 @@ pub struct Authority {
     pub request_id: String,
     pub committed_turn_ids: Vec<String>,
 }
+impl Authority {
+    pub fn boundary(&self) -> crate::contracts::persistence::Boundary {
+        crate::contracts::persistence::Boundary {
+            session_id: self.session_id.clone(),
+            head: self.parent_turn_id.clone(),
+            context_revision: self.context_revision,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ConversationState {

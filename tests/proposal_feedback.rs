@@ -17,7 +17,10 @@ fn render_inputs(
             inputs.writing_view(snapshot, turn),
             inputs
                 .timing()
-                .map(|t| (t.previous_time(), t.narrative_start())),
+                .map(|t| nekos::components::writing::inputs::TurnTiming {
+                    previous_time: t.previous_time(),
+                    narrative_start: t.narrative_start(),
+                }),
         )?,
         None => String::new(),
     };

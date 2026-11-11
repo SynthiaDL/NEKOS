@@ -4,6 +4,10 @@ use crate::components::planning::config::{CheckedPlanningConfig, file::load_plan
 use crate::components::planning::tasks::{
     RelationshipEvidence, RelationshipOpportunity, RelationshipRealization, RelationshipsResult,
 };
+use crate::components::planning::{
+    Background, BackgroundChecked, EventsResult, InteractionResult, PersonaResult, Recognition,
+    RecognitionResult,
+};
 use crate::contracts::persistence::{ArchivedTurn, Session};
 
 fn config() -> CheckedPlanningConfig {

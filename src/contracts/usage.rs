@@ -47,3 +47,25 @@ impl<'a> std::iter::Sum<&'a Self> for Usage {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Usage;
+
+    #[test]
+    fn usage_from_old_records_defaults_new_output_details() {
+        let usage: Usage = serde_json::from_str(
+            r#"{
+                "input_tokens": 10,
+                "cached_input_tokens": 5,
+                "output_tokens": 4,
+                "total_tokens": 14
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(usage.output_tokens, 4);
+        assert_eq!(usage.visible_output_tokens, 0);
+        assert_eq!(usage.reasoning_tokens, 0);
+    }
+}

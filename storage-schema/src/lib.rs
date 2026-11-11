@@ -17,6 +17,10 @@ pub enum DatabaseState {
 }
 
 /// Inspect without changing database contents or connection pragmas.
+///
+/// Callers opening or checking a `DatabaseState::Current` database must also run [`validate`] so
+/// they can classify missing/altered current-version tables as schema-incompatibility errors
+/// rather than raw SQLite query errors.
 pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
     let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if table_exists(db, "director_decisions")? {

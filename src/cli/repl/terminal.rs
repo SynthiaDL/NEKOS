@@ -291,7 +291,7 @@ fn print_stage_detail(out: &mut impl Write, stage: &GenerationStage) -> Result<(
             }
             return Ok(());
         }
-    } else if stage.stage.starts_with("audit_") {
+    } else if stage.stage.starts_with("audit_") || stage.stage.starts_with("revision_continuity_") {
         if let Ok(audit) = serde_json::from_str::<AuditResult>(&stage.output) {
             writeln!(
                 out,

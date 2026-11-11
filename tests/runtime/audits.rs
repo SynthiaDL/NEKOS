@@ -1,5 +1,5 @@
 use super::support::{
-    FakeCorrector, FakeWriter, database, draft, output, prompts, prompts_with_audit_count,
+    FakeReviewClient, FakeWriter, database, draft, output, prompts, prompts_with_audit_count,
 };
 use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
@@ -21,7 +21,7 @@ async fn passing_continuity_audit_supplies_committed_story_time() {
         (0, "2026-09-03T12:00:00+09:00"),
         (7, "2026-09-03T12:07:00+09:00"),
     ] {
-        let corrector = FakeCorrector::passing(1);
+        let corrector = FakeReviewClient::passing(1);
         for audit in corrector.audits.lock().unwrap().iter_mut() {
             audit.as_mut().unwrap().elapsed_minutes = Some(minutes);
         }
@@ -59,7 +59,7 @@ async fn every_configured_audit_is_executed_and_recorded() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector {
+        FakeReviewClient {
             audits: Arc::new(Mutex::new(VecDeque::from_iter((0..5).map(|_| {
                 Ok(AuditResult {
                     proposal_rejections: Vec::new(),
@@ -104,7 +104,7 @@ async fn required_stage_failure_commits_no_gameplay_but_keeps_attempt_diagnostic
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let corrector = FakeCorrector {
+    let corrector = FakeReviewClient {
         audits: Arc::new(Mutex::new(VecDeque::from([
             Err(ComponentError::InvalidModelOutput("audit failed".into()).into()),
             Ok(AuditResult {
@@ -162,7 +162,7 @@ async fn parallel_audit_failure_keeps_successful_sibling_diagnostics() {
             elapsed_minutes: Some(1),
         })
     };
-    let corrector = FakeCorrector {
+    let corrector = FakeReviewClient {
         audits: Arc::new(Mutex::new(VecDeque::from([
             pass(),
             Err(ComponentError::InvalidModelOutput("parallel audit failed".into()).into()),

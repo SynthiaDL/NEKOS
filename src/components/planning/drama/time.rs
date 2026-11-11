@@ -59,6 +59,7 @@ impl TryFrom<ActivityTimeFields> for ActivityTimeConfig {
     }
 }
 
+#[cfg(test)]
 impl Default for ActivityTimeConfig {
     fn default() -> Self {
         let (shortest_minutes, longest_minutes) = Span::VARIANTS

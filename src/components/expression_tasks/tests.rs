@@ -1,6 +1,8 @@
 use super::config::*;
 use super::policy::*;
 use super::*;
+use crate::components::context::HistorySelection;
+
 fn task() -> TaskConfig {
     TaskConfig {
         id: "arbitrary-task".into(),
@@ -11,11 +13,11 @@ fn task() -> TaskConfig {
         context: ContextConfig {
             scene: false,
             recent_turns: 1,
-            candidate: true,
+            include_target_narrative: true,
             world: WorldMode::None,
         },
         ruleset: RuleSet {
-            version: 1,
+            version: 2,
             speakers: vec!["红豆".into(), "香草".into()],
             aliases: BTreeMap::new(),
             rules: vec![Rule {
@@ -30,11 +32,11 @@ fn task() -> TaskConfig {
                         .map(|actor| Group {
                             id: GroupId::Personal(actor.into()),
                             actors: vec![actor.into()],
-                            horizon: Horizon::Full,
-                            window: 2,
+                            horizon: HistorySelection::Full,
+                            speaking_turn_window: 2,
                             minimum_samples: 0,
-                            allowance: 0,
-                            step: 0.25,
+                            allowed_hits: 0,
+                            probability_step: 0.25,
                             eligibility: Eligibility::CurrentMember,
                         })
                         .collect(),
@@ -55,15 +57,15 @@ fn label(actor: &str, present: bool) -> Label {
         },
     }
 }
-fn group(id: &str, step: f64) -> Group {
+fn group(id: &str, probability_step: f64) -> Group {
     Group {
         id: GroupId::Named(id.into()),
-        horizon: Horizon::Full,
+        horizon: HistorySelection::Full,
         actors: vec!["红豆".into(), "香草".into()],
-        window: 2,
+        speaking_turn_window: 2,
         minimum_samples: 0,
-        allowance: 0,
-        step,
+        allowed_hits: 0,
+        probability_step,
         eligibility: Eligibility::CurrentMember,
     }
 }
@@ -72,14 +74,17 @@ fn config_scope() -> StoryContext {
 }
 #[test]
 fn speech_counts_one_actor_turn_excludes_actions_player_and_silence() {
-    let t = task();
+    let mut t = task();
+    t.ruleset.aliases.insert("时雨".into(), "水无月时雨".into());
+    t.ruleset.speakers.push("水无月时雨".into());
     let speech = policy::speech(
         &t.ruleset,
-        "红豆：*挥手*台词一\n红豆：台词二\n香草：*点头*\n嘉祥：台词",
+        "红豆：*挥手*台词一\n红豆：台词二\n香草：*点头*\n时雨：别名台词\n嘉祥：台词",
         "嘉祥",
     );
-    assert_eq!(speech.len(), 1);
+    assert_eq!(speech.len(), 2);
     assert_eq!(speech["红豆"], "台词一\n台词二");
+    assert_eq!(speech["水无月时雨"], "别名台词");
 }
 #[test]
 fn all_groups_skip_silence_and_take_recent_speaking_turns() {
@@ -203,6 +208,9 @@ fn recognition_requires_exact_coverage_and_verbatim_actor_evidence() {
 fn configuration_rejects_unknown_members_duplicate_rules_and_missing_modes() {
     let t = task();
     t.validate().unwrap();
+    let mut v1 = t.clone();
+    v1.ruleset.version = 1;
+    assert!(v1.validate().is_err());
     let mut bad = t.clone();
     bad.ruleset.rules.push(bad.ruleset.rules[0].clone());
     assert!(bad.validate().is_err());
@@ -211,6 +219,21 @@ fn configuration_rejects_unknown_members_duplicate_rules_and_missing_modes() {
     g.actors.push("不存在".into());
     bad.ruleset.rules[0].decision = DecisionConfig::Frequency { groups: vec![g] };
     assert!(bad.validate().is_err());
+    let mut alias_only_roster = t.clone();
+    alias_only_roster
+        .ruleset
+        .aliases
+        .insert("小豆".into(), "红豆".into());
+    assert!(
+        alias_only_roster
+            .validate_actors(&["小豆".into(), "香草".into()])
+            .is_err()
+    );
+    assert!(
+        alias_only_roster
+            .validate_actors(&["红豆".into(), "香草".into()])
+            .is_ok()
+    );
     assert!(
         serde_json::from_value::<Rule>(json!({
             "id":"rule", "enabled":true, "actors":["红豆"],
@@ -218,6 +241,15 @@ fn configuration_rejects_unknown_members_duplicate_rules_and_missing_modes() {
         }))
         .is_err()
     );
+    let mut padded_speaker = t.clone();
+    padded_speaker.ruleset.speakers.push(" 时雨 ".into());
+    assert!(padded_speaker.validate().is_err());
+    let mut padded_alias = t.clone();
+    padded_alias
+        .ruleset
+        .aliases
+        .insert(" 小豆 ".into(), "红豆".into());
+    assert!(padded_alias.validate().is_err());
     let mut disabled = t;
     disabled.enabled = false;
     disabled.writer_model = "wrong".into();
@@ -244,10 +276,10 @@ fn load_expands_personal_without_colliding_with_named_groups() {
         "id":"arbitrary-rule", "enabled":true, "actors":["红豆", "香草"],
         "definition":"d", "repair":"r",
         "decision":{"mode":"frequency",
-            "personal":{"mode":"enabled", "horizon":{"mode":"recent", "turns":3},
-                "window":2, "minimum_samples":0, "allowance":0, "step":0.25},
-            "groups":[{"id":"红豆", "actors":["红豆"], "horizon":{"mode":"recent", "turns":3},
-                "window":2, "minimum_samples":0, "allowance":0, "step":0.25,
+            "personal":{"mode":"enabled", "horizon":3,
+                "speaking_turn_window":2, "minimum_samples":0, "allowed_hits":0, "probability_step":0.25},
+            "groups":[{"id":"红豆", "actors":["红豆"], "horizon":3,
+                "speaking_turn_window":2, "minimum_samples":0, "allowed_hits":0, "probability_step":0.25,
                 "eligibility":"current_member"}]}
     });
     t.ruleset.rules[0] = serde_json::from_value(raw.clone()).unwrap();
@@ -283,6 +315,9 @@ fn load_expands_personal_without_colliding_with_named_groups() {
         .unwrap()
         .remove("horizon");
     assert!(serde_json::from_value::<Rule>(missing).is_err());
+    let mut legacy_horizon = raw.clone();
+    legacy_horizon["decision"]["groups"][0]["horizon"] = json!({"mode": "full"});
+    assert!(serde_json::from_value::<Rule>(legacy_horizon).is_err());
     let mut invalid = raw;
     invalid["decision"]["groups"][0]["minimum_samples"] = json!(3);
     t.ruleset.rules[0] = serde_json::from_value(invalid).unwrap();
@@ -308,4 +343,22 @@ fn non_hits_age_out_group_hits_and_eligibility_uses_selected_turns() {
             .iter()
             .all(|g| g.probability.abs() < f64::EPSILON)
     );
+}
+#[test]
+fn runtime_player_character_is_excluded_from_expression_gates_and_preservation() {
+    let mut t = task();
+    t.ruleset.rules[0].decision = DecisionConfig::Always;
+    let decision = decide(
+        &t,
+        &[],
+        &[label("红豆", true), label("香草", false)],
+        "b",
+        "红豆",
+    );
+    assert_eq!(decision.gates.len(), 1);
+    assert_eq!(decision.gates[0].actor, "香草");
+    assert!(!decision.requires_revision());
+    assert!(!decision.repair.contains("红豆"));
+    assert!(!decision.preservation.contains("红豆"));
+    assert!(decision.preservation.contains("香草"));
 }

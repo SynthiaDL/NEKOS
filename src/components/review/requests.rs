@@ -1,8 +1,8 @@
 //! Independent audit request construction, also used by explicit component replay.
 use super::{
     client::AuditTask,
-    config::AuditConfig,
-    inputs::{corrector_candidate_input, corrector_shared_input},
+    config::{AuditConfig, SingleReviewConfig},
+    inputs::{review_candidate_input, review_shared_input},
 };
 use crate::components::context::HistorySelection;
 use crate::components::context::StoryContext;
@@ -35,7 +35,7 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
         input.attempt_id,
     );
     let shared = if audit.history == HistorySelection::Full {
-        corrector_shared_input(
+        review_shared_input(
             input.context,
             input.context.transcript.len(),
             input.user_input,
@@ -44,19 +44,41 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
     } else {
         candidate_input(&turn, input.world_context_text, input.draft)
     };
-    request_with_shared(audit, input, &format!("audit:{}", audit.id), shared)
+    request_with_shared(
+        audit.task,
+        &audit.instructions,
+        &audit.question,
+        audit.history,
+        input,
+        &format!("audit:{}", audit.id),
+        shared,
+    )
 }
-pub(crate) fn continuity_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest {
-    let shared = corrector_shared_input(
+pub(crate) fn continuity_request(
+    config: &SingleReviewConfig,
+    input: AuditInput<'_>,
+) -> AuditRequest {
+    let shared = review_shared_input(
         input.context,
         input.context.transcript.len(),
         input.user_input,
         input.draft,
     ) + input.world_context_text;
-    request_with_shared(audit, input, "revision_continuity", shared)
+    request_with_shared(
+        AuditTask::Continuity,
+        &config.instructions,
+        &config.question,
+        config.history,
+        input,
+        "revision_continuity",
+        shared,
+    )
 }
 fn request_with_shared(
-    audit: &AuditConfig,
+    task: AuditTask,
+    instructions: &str,
+    question: &str,
+    history: HistorySelection,
     input: AuditInput<'_>,
     lane: &str,
     shared: String,
@@ -68,21 +90,21 @@ fn request_with_shared(
         input.attempt_id,
     );
     AuditRequest {
-        task: audit.task,
+        task,
         instructions: render_player_character(
-            &audit.instructions,
+            instructions,
             &input.context.session.player_character,
         ),
-        question: render_player_character(&audit.question, &input.context.session.player_character),
+        question: render_player_character(question, &input.context.session.player_character),
         context: turn.snapshot(
             lane,
-            audit.history,
+            history,
             CallInput::Parts(vec![InputPart::cached(shared)]),
         ),
     }
 }
 fn candidate_input(turn: &TurnContext<'_>, world: &str, draft: &TurnDraft) -> String {
-    corrector_candidate_input(turn.context, turn.input, draft) + world
+    review_candidate_input(turn.context, turn.input, draft) + world
 }
 
 #[cfg(test)]
@@ -170,9 +192,7 @@ mod tests {
             narrative: "candidate".into(),
             options: vec![],
         };
-        let config = AuditConfig {
-            id: AuditId::new("arbitrary-name").unwrap(),
-            task: AuditTask::Continuity,
+        let config = SingleReviewConfig {
             instructions: "check".into(),
             question: "check".into(),
             history: HistorySelection::Recent { turns: 1 },

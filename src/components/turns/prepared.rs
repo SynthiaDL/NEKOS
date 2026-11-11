@@ -43,13 +43,17 @@ impl PreparedTurn {
     }
 
     /// The persistence adapter consumes already-checked component content.
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        Option<crate::components::planning::PlanningCommit>,
-        String,
-        TurnDraft,
-    ) {
-        (self.world_snapshot, self.end_time, self.result)
+    pub(crate) fn into_parts(self) -> PreparedTurnParts {
+        PreparedTurnParts {
+            world_snapshot: self.world_snapshot,
+            end_time: self.end_time,
+            result: self.result,
+        }
     }
+}
+
+pub(crate) struct PreparedTurnParts {
+    pub(crate) world_snapshot: Option<crate::components::planning::PlanningCommit>,
+    pub(crate) end_time: String,
+    pub(crate) result: TurnDraft,
 }

@@ -1,4 +1,4 @@
-version = 3
+version = 4
 
 [verification]
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/verification-instructions.md"]
@@ -6,8 +6,6 @@ question_file = "prompts/review/verification-question.md"
 history_window = "full"
 
 [revision_continuity]
-id = "revision_continuity"
-task = "continuity"
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/revision-continuity-instructions.md"]
 question_file = "prompts/review/revision-continuity-question.md"
 history_window = "full"
@@ -54,7 +52,7 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/revi
 question_file = "prompts/review/repetition-question.md"
 recent_window = 8
 focus_window = 4
-episode_window = 16
+replay_window = 16
 
 [[expression_tasks]]
 id = "argon_expression"
@@ -66,5 +64,5 @@ ruleset_file = "prompts/review/argon-expression-rules.json"
 [expression_tasks.context]
 scene = true
 recent_turns = 5
-candidate = true
+include_target_narrative = true
 world = "review"

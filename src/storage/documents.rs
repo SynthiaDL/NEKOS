@@ -60,6 +60,7 @@ fn decode_document(kind: &str, raw: Option<(u32, Option<String>)>) -> Result<Opt
 }
 
 enum DocumentLookup {
+    MissingSession,
     Invisible,
     Visible(Option<(u32, Option<String>)>),
 }
@@ -73,33 +74,80 @@ impl Storage {
     pub async fn document_at(&self, boundary: &Boundary, kind: &str) -> Result<Option<Document>> {
         let query_boundary = boundary.clone();
         let kind_owned = kind.to_owned();
-        let raw = self.connection.call(move |db| {
-            let boundary = query_boundary;
-            let head: Option<String> = db.query_row("SELECT last_turn_id FROM session_last_turns WHERE session_id=?1", [&boundary.session_id], |r| r.get(0))?;
-            if let Some(at) = &boundary.head && boundary.head != head {
-                let visible: bool = db.query_row("WITH RECURSIVE chain(id,parent_turn_id) AS (
-                    SELECT id,parent_turn_id FROM turns WHERE id=?1
-                    UNION ALL SELECT t.id,t.parent_turn_id FROM turns t JOIN chain c ON t.id=c.parent_turn_id
-                ) SELECT EXISTS(SELECT 1 FROM chain WHERE id=?2)", rusqlite::params![head, at], |r|r.get(0))?;
-                if !visible { return Ok(DocumentLookup::Invisible); }
-            }
-            if let Some(at)=&boundary.head {
-                let direct=db.query_row("SELECT version,payload_json FROM commit_documents WHERE turn_id=?1 AND kind=?2",rusqlite::params![at,kind_owned],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-                if direct.is_some() {return Ok(DocumentLookup::Visible(direct));}
-            }
-            let saved = if let Some(at) = &boundary.head {
-                db.query_row("WITH RECURSIVE chain(id,parent_turn_id,depth) AS (
-                    SELECT id,parent_turn_id,0 FROM turns WHERE id=?1
-                    UNION ALL SELECT t.id,t.parent_turn_id,c.depth+1 FROM turns t JOIN chain c ON t.id=c.parent_turn_id
-                ) SELECT d.version,d.payload_json FROM chain c JOIN commit_documents d ON d.turn_id=c.id
-                  WHERE d.kind=?2 ORDER BY c.depth LIMIT 1", rusqlite::params![at, kind_owned], |r|Ok((r.get(0)?,r.get(1)?))).optional()?
-            } else { None };
-            if saved.is_some() { return Ok(DocumentLookup::Visible(saved)); }
-            let initial = db.query_row("SELECT version,payload_json FROM initial_documents WHERE session_id=?1 AND kind=?2",
-                rusqlite::params![boundary.session_id,kind_owned],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            Ok(DocumentLookup::Visible(initial))
-        }).await?;
+        let raw = self
+            .connection
+            .call(move |db| {
+                let boundary = query_boundary;
+                let Some(head): Option<Option<String>> = db
+                    .query_row(
+                        "SELECT last_turn_id FROM session_last_turns WHERE session_id = ?1",
+                        [&boundary.session_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                else {
+                    return Ok(DocumentLookup::MissingSession);
+                };
+                if let Some(at) = &boundary.head
+                    && boundary.head != head
+                {
+                    let visible: bool = db.query_row(
+                        "WITH RECURSIVE chain(id, parent_turn_id) AS (
+                            SELECT id, parent_turn_id FROM turns WHERE id = ?1
+                            UNION ALL
+                            SELECT t.id, t.parent_turn_id
+                            FROM turns t
+                            JOIN chain c ON t.id = c.parent_turn_id
+                        )
+                        SELECT EXISTS(SELECT 1 FROM chain WHERE id = ?2)",
+                        rusqlite::params![head, at],
+                        |r| r.get(0),
+                    )?;
+                    if !visible {
+                        return Ok(DocumentLookup::Invisible);
+                    }
+                }
+                let saved = if let Some(at) = &boundary.head {
+                    db.query_row(
+                        "WITH RECURSIVE chain(id, parent_turn_id, depth) AS (
+                            SELECT id, parent_turn_id, 0 FROM turns WHERE id = ?1
+                            UNION ALL
+                            SELECT t.id, t.parent_turn_id, c.depth + 1
+                            FROM turns t
+                            JOIN chain c ON t.id = c.parent_turn_id
+                        )
+                        SELECT d.version, d.payload_json
+                        FROM chain c
+                        JOIN commit_documents d ON d.turn_id = c.id
+                        WHERE d.kind = ?2
+                        ORDER BY c.depth
+                        LIMIT 1",
+                        rusqlite::params![at, kind_owned],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?
+                } else {
+                    None
+                };
+                if saved.is_some() {
+                    return Ok(DocumentLookup::Visible(saved));
+                }
+                let initial = db
+                    .query_row(
+                        "SELECT version, payload_json
+                         FROM initial_documents
+                         WHERE session_id = ?1 AND kind = ?2",
+                        rusqlite::params![boundary.session_id, kind_owned],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                Ok(DocumentLookup::Visible(initial))
+            })
+            .await?;
         match raw {
+            DocumentLookup::MissingSession => {
+                Err(Error::SessionNotFound(boundary.session_id.clone()))
+            }
             DocumentLookup::Invisible => Err(Error::TurnNotFound(
                 boundary.head.clone().unwrap_or_default(),
             )),
@@ -114,16 +162,35 @@ impl Storage {
     ) -> Result<BTreeMap<String, Document>> {
         let ids = turn_ids.to_vec();
         let kind_owned = kind.to_owned();
-        let rows = self.connection.call(move |db| {
-            let mut rows = Vec::new();
-            for chunk in ids.chunks(500) {
-                let placeholders=std::iter::repeat_n("?",chunk.len()).collect::<Vec<_>>().join(",");
-                let mut s=db.prepare(&format!("SELECT turn_id,version,payload_json FROM commit_documents WHERE kind=? AND turn_id IN ({placeholders})"))?;
-                let values=std::iter::once(&kind_owned).chain(chunk.iter());
-                rows.extend(s.query_map(rusqlite::params_from_iter(values), |r|Ok((r.get::<_,String>(0)?,r.get::<_,u32>(1)?,r.get::<_,Option<String>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?);
-            }
-            Ok(rows)
-        }).await?;
+        let rows = self
+            .connection
+            .call(move |db| {
+                let mut rows = Vec::new();
+                for chunk in ids.chunks(500) {
+                    let placeholders = std::iter::repeat_n("?", chunk.len())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let sql = format!(
+                        "SELECT turn_id, version, payload_json
+                         FROM commit_documents
+                         WHERE kind = ? AND turn_id IN ({placeholders})"
+                    );
+                    let mut s = db.prepare(&sql)?;
+                    let values = std::iter::once(&kind_owned).chain(chunk.iter());
+                    let batch = s
+                        .query_map(rusqlite::params_from_iter(values), |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, u32>(1)?,
+                                r.get::<_, Option<String>>(2)?,
+                            ))
+                        })?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    rows.extend(batch);
+                }
+                Ok(rows)
+            })
+            .await?;
         let mut documents = BTreeMap::new();
         for (id, version, payload) in rows {
             if let Some(document) = decode_document(kind, Some((version, payload)))? {

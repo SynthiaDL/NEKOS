@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-choc-sustained-interest"
 title = "专项：巧克力持续兴趣的自然降温"
-current_time = "2026-09-07T14:10:00+09:00"
+initial_time = "2026-09-07T14:10:00+09:00"
 context = """
 ### 时间：2026-09-07T14:10:00+09:00
 

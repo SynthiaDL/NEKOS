@@ -1,5 +1,5 @@
 //! Business findings stay structured until a model request is rendered.
-use super::feedback::ReviewFeedback;
+use super::feedback::ReviewWorldContext;
 use super::protocol::{FeedbackChecked, ReviewResult};
 use crate::Result;
 use crate::components::planning::proposals::RejectionRecord;
@@ -180,26 +180,34 @@ impl RevisionState {
         mut revised: TurnDraft,
         verification: ReviewResult<VerificationResult, FeedbackChecked>,
         continuity: super::auditing::Assessment,
-        feedback: &mut ReviewFeedback,
+        world_context: &mut ReviewWorldContext,
     ) -> Result<RevisionDecision> {
-        let old_count = feedback.rejections().len();
+        let old_count = world_context.rejections().len();
         let (verification, rejections) = verification.into_parts();
-        feedback.merge("verification", &rejections)?;
+        world_context.merge("verification", &rejections)?;
         if let Some(rejections) = &continuity.finding.rejections {
-            feedback.merge("revision_continuity", rejections)?;
+            world_context.merge("revision_continuity", rejections)?;
         }
-        feedback.refresh()?;
+        world_context.refresh()?;
         self.requirements
             .rejections
-            .extend_from_slice(&feedback.rejections()[old_count..]);
+            .extend_from_slice(&world_context.rejections()[old_count..]);
         if verification.passed && !continuity.finding.requires_revision {
             revised.elapsed_minutes = continuity.elapsed_minutes()?;
             return Ok(RevisionDecision::Accepted(revised));
         }
-        let (source, review) = if verification.passed {
-            ("revised continuity audit", continuity.finding.review)
-        } else {
-            ("corrector verification", verification.review)
+        let (source, review) = match (!verification.passed, continuity.finding.requires_revision) {
+            (true, true) => (
+                "review verification and revised continuity audit",
+                format!(
+                    "### [终验]\n\n{}\n\n### [返修连续性]\n\n{}",
+                    verification.review.trim(),
+                    continuity.finding.review.trim()
+                ),
+            ),
+            (true, false) => ("review verification", verification.review),
+            (false, true) => ("revised continuity audit", continuity.finding.review),
+            (false, false) => unreachable!(),
         };
         Ok(RevisionDecision::Rejected {
             source,
@@ -209,13 +217,16 @@ impl RevisionState {
     }
 }
 
-pub(crate) fn merge_findings(findings: &[Finding], feedback: &mut ReviewFeedback) -> Result<()> {
+pub(crate) fn merge_findings(
+    findings: &[Finding],
+    world_context: &mut ReviewWorldContext,
+) -> Result<()> {
     for finding in findings {
         if let Some(rejections) = &finding.rejections {
-            feedback.merge(&finding.source, rejections)?;
+            world_context.merge(&finding.source, rejections)?;
         }
     }
-    feedback.refresh()
+    world_context.refresh()
 }
 
 #[cfg(test)]
@@ -296,7 +307,7 @@ mod tests {
     }
     #[test]
     fn domain_acceptance_requires_both_checks_and_uses_continuity_time() {
-        for (verified, continuous) in [(true, true), (false, true), (true, false)] {
+        for (verified, continuous) in [(true, true), (false, true), (true, false), (false, false)] {
             let candidate = TurnDraft {
                 elapsed_minutes: 99,
                 narrative: "candidate".into(),
@@ -312,28 +323,26 @@ mod tests {
             let mut continuity_finding = finding(
                 "renamed continuity",
                 RequirementScope::Required,
-                "continuity",
+                "continuity defect",
             );
             continuity_finding.requires_revision = !continuous;
             let continuity = Assessment {
                 finding: continuity_finding,
-                evidence: Evidence::Continuity {
-                    elapsed_minutes: continuous.then_some(7),
-                },
+                evidence: Evidence::Continuity { elapsed_minutes: 7 },
             };
-            let mut feedback = ReviewFeedback::new(None, 1).unwrap();
+            let mut world_context = ReviewWorldContext::new(None, 1).unwrap();
             let decision = state
                 .assess(
                     candidate,
                     ReviewResult::<VerificationResult>::new(VerificationResult {
                         proposal_rejections: vec![],
                         passed: verified,
-                        review: "verification".into(),
+                        review: "verification defect".into(),
                     })
-                    .check(feedback.proposals())
+                    .check(world_context.proposals())
                     .unwrap(),
                     continuity,
-                    &mut feedback,
+                    &mut world_context,
                 )
                 .unwrap();
             match decision {
@@ -341,7 +350,21 @@ mod tests {
                     assert!(verified && continuous);
                     assert_eq!(draft.elapsed_minutes, 7);
                 }
-                RevisionDecision::Rejected { .. } => assert!(!verified || !continuous),
+                RevisionDecision::Rejected {
+                    source,
+                    review,
+                    candidate,
+                } => {
+                    assert!(!verified || !continuous);
+                    if !verified && !continuous {
+                        assert_eq!(source, "review verification and revised continuity audit");
+                        assert!(review.contains("verification defect"));
+                        assert!(review.contains("continuity defect"));
+                        state.retry(candidate, review);
+                        assert!(state.repair().contains("verification defect"));
+                        assert!(state.repair().contains("continuity defect"));
+                    }
+                }
             }
         }
     }

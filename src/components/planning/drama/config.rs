@@ -1,4 +1,4 @@
-use super::{Facet, Impact, InterventionConfig, invalid};
+use super::{CastSizeWeights, Facet, Impact, InterventionConfig, invalid};
 use crate::components::error::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,13 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(deny_unknown_fields)]
 struct DramaConfigData {
     #[serde(
-        default,
         skip_serializing_if = "crate::components::planning::characterization::Config::is_disabled"
     )]
     characterizations: crate::components::planning::characterization::Config,
-    #[serde(default)]
     event_designer: crate::components::planning::drama::events::CreativePlanningConfig,
-    #[serde(default)]
     intervention: InterventionConfig,
     enabled: bool,
     facets: Vec<Facet>,
@@ -21,7 +18,7 @@ struct DramaConfigData {
     minute_cap: f64,
     minutes_per_pressure: f64,
     probability_divisor: f64,
-    cast_size_weights: [u32; 3],
+    cast_size_weights: CastSizeWeights,
 }
 
 /// Configuration transitions from editable input to an immutable roster-bound value.
@@ -99,7 +96,7 @@ impl DramaConfig<ConfigChecked> {
     pub fn probability_divisor(&self) -> &f64 {
         &self.config.probability_divisor
     }
-    pub fn cast_size_weights(&self) -> &[u32; 3] {
+    pub fn cast_size_weights(&self) -> &CastSizeWeights {
         &self.config.cast_size_weights
     }
 
@@ -122,7 +119,7 @@ impl DramaConfig {
         minute_cap: f64,
         minutes_per_pressure: f64,
         probability_divisor: f64,
-        cast_size_weights: [u32; 3],
+        cast_size_weights: CastSizeWeights,
     ) -> Self {
         DramaConfigData {
             characterizations,
@@ -198,10 +195,10 @@ impl DramaConfig {
     pub fn probability_divisor_mut(&mut self) -> &mut f64 {
         &mut self.config.probability_divisor
     }
-    pub fn cast_size_weights(&self) -> &[u32; 3] {
+    pub fn cast_size_weights(&self) -> &CastSizeWeights {
         &self.config.cast_size_weights
     }
-    pub fn cast_size_weights_mut(&mut self) -> &mut [u32; 3] {
+    pub fn cast_size_weights_mut(&mut self) -> &mut CastSizeWeights {
         &mut self.config.cast_size_weights
     }
 
@@ -225,39 +222,53 @@ impl DramaConfigData {
     fn validate(&self, characters: &[String]) -> Result<()> {
         self.characterizations.validate(&self.facets, characters)?;
         self.event_designer.opening_comedy.validate()?;
+        let check_step =
+            |recent_events: usize, history_window: usize, timeout: u64, instructions: &str| {
+                if recent_events == 0
+                    || recent_events > 1000
+                    || history_window == 0
+                    || history_window > 1000
+                    || timeout == 0
+                    || instructions.trim().is_empty()
+                {
+                    Err(invalid("invalid event designer function configuration"))
+                } else {
+                    Ok(())
+                }
+            };
         for c in [
             &self.event_designer.opening,
             &self.event_designer.setups,
             &self.event_designer.payoff,
-            &self.event_designer.review,
-            &self.event_designer.revision,
         ] {
-            if c.candidate_count == 0
-                || c.candidate_count > 20
-                || c.recent_events == 0
-                || c.recent_events > 1000
-                || c.history_window == 0
-                || c.history_window > 1000
-                || c.timeout_seconds == 0
-                || c.instructions.trim().is_empty()
-            {
+            if c.candidate_count == 0 || c.candidate_count > 20 {
                 return Err(invalid("invalid event designer function configuration"));
             }
+            check_step(
+                c.recent_events,
+                c.history_window,
+                c.timeout_seconds,
+                &c.instructions,
+            )?;
         }
-        if self.event_designer.review.candidate_count != 1
-            || self.event_designer.revision.candidate_count != 1
-        {
-            return Err(invalid(
-                "review and revision operate on exactly one selected opening",
-            ));
+        for step in [
+            &self.event_designer.opening_review,
+            &self.event_designer.opening_revision,
+        ] {
+            check_step(
+                step.recent_events,
+                step.history_window,
+                step.timeout_seconds,
+                &step.instructions,
+            )?;
         }
         self.intervention.validate()?;
         let gate = &self.intervention.activity_coupling;
         if gate.enabled {
-            let unique: BTreeSet<_> = gate.verbal_facets.iter().collect();
+            let unique: BTreeSet<_> = gate.strong_coupling_allowed_facets.iter().collect();
             if gate.instructions.trim().is_empty()
-                || unique.len() != gate.verbal_facets.len()
-                || gate.verbal_facets.iter().any(|id| {
+                || unique.len() != gate.strong_coupling_allowed_facets.len()
+                || gate.strong_coupling_allowed_facets.iter().any(|id| {
                     !self.facets.iter().any(|f| {
                         &f.id == id
                             && f.impact != Impact::MultiBeatOnly
@@ -268,7 +279,7 @@ impl DramaConfigData {
                 })
             {
                 return Err(invalid(
-                    "invalid activity coupling instructions or verbal facet subset",
+                    "invalid activity coupling instructions or allowed facet subset",
                 ));
             }
         }
@@ -280,12 +291,7 @@ impl DramaConfigData {
             || self.minutes_per_pressure <= 0.0
             || !self.probability_divisor.is_finite()
             || self.probability_divisor <= 0.0
-            || self
-                .cast_size_weights
-                .iter()
-                .map(|v| u64::from(*v))
-                .sum::<u64>()
-                == 0
+            || self.cast_size_weights.sum() == 0
         {
             return Err(invalid("invalid sampling configuration"));
         }

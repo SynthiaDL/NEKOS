@@ -19,6 +19,14 @@ pub struct CreativeTaskConfig {
     pub timeout_seconds: u64,
     pub instructions: String,
 }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningStepConfig {
+    pub recent_events: usize,
+    pub history_window: usize,
+    pub timeout_seconds: u64,
+    pub instructions: String,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningComedyConfig {
@@ -43,65 +51,8 @@ pub struct CreativePlanningConfig {
     pub opening: CreativeTaskConfig,
     pub setups: CreativeTaskConfig,
     pub payoff: CreativeTaskConfig,
-    pub review: CreativeTaskConfig,
-    pub revision: CreativeTaskConfig,
-}
-impl Default for CreativePlanningConfig {
-    fn default() -> Self {
-        let generation = CreativeTaskConfig {
-            candidate_count: 5,
-            recent_events: 8,
-            history_window: 8,
-            timeout_seconds: 180,
-            instructions: include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/prompts/planning/opening.md"
-            ))
-            .into(),
-        };
-        Self {
-            opening_review_enabled: false,
-            opening_comedy: OpeningComedyConfig {
-                enabled: false,
-                probability: 0.25,
-            },
-            opening: generation.clone(),
-            setups: CreativeTaskConfig {
-                instructions: include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/prompts/planning/setups.md"
-                ))
-                .into(),
-                ..generation.clone()
-            },
-            payoff: CreativeTaskConfig {
-                instructions: include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/prompts/planning/payoff.md"
-                ))
-                .into(),
-                ..generation.clone()
-            },
-            review: CreativeTaskConfig {
-                candidate_count: 1,
-                instructions: include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/prompts/nekopara-event-opening-review.md"
-                ))
-                .into(),
-                ..generation.clone()
-            },
-            revision: CreativeTaskConfig {
-                candidate_count: 1,
-                instructions: include_str!(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/prompts/nekopara-event-opening-revision.md"
-                ))
-                .into(),
-                ..generation
-            },
-        }
-    }
+    pub opening_review: OpeningStepConfig,
+    pub opening_revision: OpeningStepConfig,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

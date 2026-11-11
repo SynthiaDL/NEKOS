@@ -1,24 +1,42 @@
 //! Writer request construction for workflows and explicit component replay.
 use crate::components::context::StoryContext;
+use crate::components::writing::TurnDraft;
 use crate::components::writing::config::WritingConfig;
 
 pub fn writer_draft_input(
     context: &StoryContext,
     user_input: &str,
     world: &str,
-    prompt: &WritingConfig,
+    config: &WritingConfig,
 ) -> String {
     let mut text =
         crate::components::writing::inputs::render_writer_turn_input(context, user_input);
     text.push_str(world);
-    append_turn_reminder(&mut text, prompt);
+    append_turn_reminder(&mut text, config);
     text
 }
-pub fn append_turn_reminder(input: &mut String, writer: &WritingConfig) {
-    if let Some(reminder) = &writer.turn_reminder {
+
+pub fn writer_revision_turn_input(
+    context: &StoryContext,
+    user_input: &str,
+    candidate: &TurnDraft,
+    repair: &str,
+    world: &str,
+    config: &WritingConfig,
+) -> String {
+    let mut text = crate::components::writing::inputs::writer_revision_input(
+        context, user_input, candidate, repair,
+    );
+    text.push_str(world);
+    append_turn_reminder(&mut text, config);
+    text
+}
+
+pub fn append_turn_reminder(input: &mut String, config: &WritingConfig) {
+    if let Some(reminder) = &config.turn_reminder {
         input.push_str("\n\n");
         input.push_str(reminder.trim_end());
     }
 }
 
-pub use super::writer_context::committed_writer_history;
+pub use super::native_history::committed_writer_history;

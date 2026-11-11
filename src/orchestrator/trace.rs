@@ -35,13 +35,13 @@ impl<'a> AttemptTrace<'a> {
     pub(super) async fn record_model_stage<T: serde::Serialize, M>(
         &mut self,
         stage: &str,
-        provider: &str,
+        backend: &str,
         model: &str,
         output: &ModelOutput<T, M>,
     ) -> Result<()> {
         self.persist_stage(
             stage,
-            provider,
+            backend,
             model,
             serde_json::to_string_pretty(&output.value)?,
             output.usage.clone(),
@@ -56,19 +56,19 @@ impl<'a> AttemptTrace<'a> {
     pub(super) async fn record_stage(
         &mut self,
         stage: &str,
-        provider: &str,
+        backend: &str,
         model: &str,
         output: impl Into<String>,
         metrics: ModelMetrics,
     ) -> Result<()> {
-        self.persist_stage(stage, provider, model, output.into(), Usage::ZERO, metrics)
+        self.persist_stage(stage, backend, model, output.into(), Usage::ZERO, metrics)
             .await
     }
 
     async fn persist_stage(
         &mut self,
         stage: &str,
-        provider: &str,
+        backend: &str,
         model: &str,
         output: String,
         usage: Usage,
@@ -81,7 +81,7 @@ impl<'a> AttemptTrace<'a> {
                 attempt_id: attempt_id.to_owned(),
                 stage_index: *stage_index,
                 stage: stage.to_owned(),
-                backend: provider.to_owned(),
+                backend: backend.to_owned(),
                 model: model.to_owned(),
                 output,
                 usage: usage.clone(),
@@ -94,7 +94,7 @@ impl<'a> AttemptTrace<'a> {
             attempt_id = %attempt_id,
             stage_index = *stage_index,
             stage,
-            provider,
+            backend,
             model,
             input_tokens = usage.input_tokens,
             cached_input_tokens = usage.cached_input_tokens,

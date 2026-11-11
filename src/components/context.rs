@@ -53,10 +53,82 @@ impl<'a> TurnContext<'a> {
     }
 }
 /// Selection of committed transcript only; each function owns its selection.
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistorySelection {
     Full,
     Recent { turns: usize },
+}
+impl serde::Serialize for HistorySelection {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Full => serializer.serialize_str("full"),
+            Self::Recent { turns } => serializer
+                .serialize_u64(u64::try_from(*turns).expect("history turn count fits in u64")),
+        }
+    }
+}
+impl<'de> Deserialize<'de> for HistorySelection {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        const EXPECTED: &str = "history selection must be \"full\" or an integer in 1..=1000";
+        struct HistorySelectionVisitor;
+        impl<'de> serde::de::Visitor<'de> for HistorySelectionVisitor {
+            type Value = HistorySelection;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("\"full\" or an integer in 1..=1000")
+            }
+
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<Self::Value, E> {
+                if value == "full" {
+                    Ok(HistorySelection::Full)
+                } else {
+                    Err(E::custom(EXPECTED))
+                }
+            }
+
+            fn visit_u64<E: serde::de::Error>(
+                self,
+                value: u64,
+            ) -> std::result::Result<Self::Value, E> {
+                match usize::try_from(value) {
+                    Ok(turns) if (1..=1000).contains(&turns) => {
+                        Ok(HistorySelection::Recent { turns })
+                    }
+                    _ => Err(E::custom(EXPECTED)),
+                }
+            }
+
+            fn visit_i64<E: serde::de::Error>(
+                self,
+                value: i64,
+            ) -> std::result::Result<Self::Value, E> {
+                match u64::try_from(value) {
+                    Ok(unsigned) => self.visit_u64(unsigned),
+                    Err(_) => Err(E::custom(EXPECTED)),
+                }
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Err(serde::de::Error::custom(EXPECTED))
+            }
+        }
+        deserializer.deserialize_any(HistorySelectionVisitor)
+    }
 }
 impl HistorySelection {
     pub fn is_valid(self) -> bool {
@@ -193,5 +265,41 @@ impl StoryContext {
             return Err(crate::components::error::Error::MissingPlayerCharacter);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HistorySelection;
+    use serde_json::json;
+
+    #[test]
+    fn history_selection_rejects_invalid_values_without_untagged_enum_leaks() {
+        assert_eq!(
+            serde_json::from_value::<HistorySelection>(json!("full")).unwrap(),
+            HistorySelection::Full
+        );
+        assert_eq!(
+            serde_json::from_value::<HistorySelection>(json!(1000)).unwrap(),
+            HistorySelection::Recent { turns: 1000 }
+        );
+        for bad in [
+            json!(0),
+            json!(-1),
+            json!(1001),
+            json!("0"),
+            json!("recent"),
+            json!({"mode": "full"}),
+            json!(false),
+        ] {
+            let err = serde_json::from_value::<HistorySelection>(bad.clone())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("\"full\" or an integer in 1..=1000"),
+                "unexpected error for {bad}: {err}"
+            );
+            assert!(!err.contains("untagged enum"), "{err}");
+        }
     }
 }

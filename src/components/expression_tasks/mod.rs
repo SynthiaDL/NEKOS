@@ -21,13 +21,21 @@ use policy::{Label, Recognition};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequestTarget {
+    Candidate,
+    Historical {
+        turn_id: String,
+        history_index: usize,
+    },
+}
+
 pub struct Request {
     pub context: LogicalContext,
     pub instructions: String,
     pub question: String,
     pub source: String,
-    pub turn_id: Option<String>,
-    pub history_index: Option<usize>,
+    pub target: RequestTarget,
     expected: BTreeMap<String, BTreeSet<String>>,
     speech: BTreeMap<String, String>,
 }
@@ -36,18 +44,17 @@ impl Request {
         let invalid = || {
             Error::InvalidModelOutput("expression task: require exact rule/actor/turn coverage and verbatim speech evidence".into())
         };
-        let mut seen = BTreeSet::new();
+        let mut seen_rules = BTreeSet::new();
+        let mut seen_pairs = BTreeSet::new();
         let mut labels = vec![];
         for r in result.rules {
-            if !self.expected.contains_key(&r.rule_id)
-                || !seen.insert((r.rule_id.clone(), String::new()))
-            {
+            if !self.expected.contains_key(&r.rule_id) || !seen_rules.insert(r.rule_id.clone()) {
                 return Err(invalid().into());
             }
             for d in r.results {
                 if d.turn != "current"
                     || !self.expected[&r.rule_id].contains(&d.actor)
-                    || !seen.insert((r.rule_id.clone(), d.actor.clone()))
+                    || !seen_pairs.insert((r.rule_id.clone(), d.actor.clone()))
                     || (d.present
                         && (d.evidence.trim().is_empty()
                             || !self.speech[&d.actor].contains(&d.evidence)))
@@ -64,10 +71,10 @@ impl Request {
             }
         }
         for (rule, actors) in &self.expected {
-            if !seen.contains(&(rule.clone(), String::new()))
+            if !seen_rules.contains(rule)
                 || actors
                     .iter()
-                    .any(|a| !seen.contains(&(rule.clone(), a.clone())))
+                    .any(|a| !seen_pairs.contains(&(rule.clone(), a.clone())))
             {
                 return Err(invalid().into());
             }
@@ -104,8 +111,7 @@ fn request(
     narrative: &str,
     world: &str,
     expected: BTreeMap<String, BTreeSet<String>>,
-    turn_id: Option<String>,
-    index: Option<usize>,
+    target: RequestTarget,
 ) -> Result<Request> {
     let speech = policy::speech(
         &task.ruleset,
@@ -128,7 +134,7 @@ fn request(
     let payload = json!({"rules":definitions,"player":scope.context.session.player_character,
         "scene":if task.context.scene {Some(scope.context.scene_context.as_str())}else{None},
         "history":history,"input":scope.input,"time":scope.context.current_time,
-        "candidate":if task.context.candidate {Some(narrative)}else{None},
+        "candidate":if task.context.include_target_narrative {Some(narrative)}else{None},
         "world":if task.context.world==WorldMode::Review {Some(world)}else{None},"speech":speech});
     let source = configuration_fingerprint(&payload);
     let instructions = crate::components::prompt::render_player_character(
@@ -139,14 +145,17 @@ fn request(
         &task.question,
         &scope.context.session.player_character,
     );
-    let lane = turn_id.as_ref().map_or_else(
-        || format!("expression_task:{}:current", task.id),
-        |id| format!("expression_task:{}:history:{id}", task.id),
-    );
+    let (lane, historical_turn_id) = match &target {
+        RequestTarget::Candidate => (format!("expression_task:{}:current", task.id), None),
+        RequestTarget::Historical { turn_id, .. } => (
+            format!("expression_task:{}:history:{turn_id}", task.id),
+            Some(turn_id.clone()),
+        ),
+    };
     let ids = scope.context.transcript[start..]
         .iter()
         .map(|t| t.turn.id.clone())
-        .chain(turn_id.clone())
+        .chain(historical_turn_id)
         .collect();
     let context = LogicalContext {
         authority: Some(crate::components::context::authority_for_turn_ids(
@@ -169,8 +178,7 @@ fn request(
         instructions,
         question,
         source,
-        turn_id,
-        history_index: index,
+        target,
         expected,
         speech,
     })
@@ -194,6 +202,52 @@ fn applicable(
         })
         .collect()
 }
+fn task_namespace(
+    task: &TaskConfig,
+    client: &dyn crate::inference::types::StructuredClient,
+) -> String {
+    let definitions: Vec<_> = task
+        .ruleset
+        .rules
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.id,
+                "enabled": r.enabled,
+                "actors": r.actors,
+                "definition": r.definition
+            })
+        })
+        .collect();
+    format!(
+        "nekos.expression-tasks/v1/{}",
+        configuration_fingerprint(&json!({
+            "task": task.id,
+            "client_identity": client.cache_identity(),
+            "backend": client.backend_name(),
+            "model": client.model_name(),
+            "instructions": task.instructions,
+            "question": task.question,
+            "context": task.context,
+            "speakers": task.ruleset.speakers,
+            "aliases": task.ruleset.aliases,
+            "rules": definitions
+        }))
+    )
+}
+
+fn cache_covers_expected(entry: &CacheEntry, req: &Request) -> bool {
+    entry.source == req.source
+        && req.expected.iter().all(|(rule, actors)| {
+            actors.iter().all(|actor| {
+                entry
+                    .labels
+                    .iter()
+                    .any(|label| &label.rule_id == rule && &label.actor == actor)
+            })
+        })
+}
+
 impl Prepared {
     pub fn take_requests(&mut self) -> Vec<Request> {
         std::mem::take(&mut self.requests)
@@ -209,19 +263,25 @@ impl Prepared {
             source: request.source,
             labels: labels.clone(),
         };
-        if let (Some(index), Some(turn)) = (request.history_index, request.turn_id) {
-            self.history[index] = labels;
-            if self.cacheable {
-                persistence::save(storage, &self.namespace, &turn, &entry).await?;
+        match request.target {
+            RequestTarget::Historical {
+                turn_id,
+                history_index,
+            } => {
+                self.history[history_index] = labels;
+                if self.cacheable {
+                    persistence::save(storage, &self.namespace, &turn_id, &entry).await?;
+                }
             }
-        } else {
-            self.candidate = labels;
-            if self.cacheable {
-                self.candidate_cache = Some(CandidateCache {
-                    namespace: self.namespace.clone(),
-                    narrative: self.narrative.clone(),
-                    entry,
-                });
+            RequestTarget::Candidate => {
+                self.candidate = labels;
+                if self.cacheable {
+                    self.candidate_cache = Some(CandidateCache {
+                        namespace: self.namespace.clone(),
+                        narrative: self.narrative.clone(),
+                        entry,
+                    });
+                }
             }
         }
         Ok(())
@@ -246,13 +306,7 @@ impl Prepared {
         world: &str,
     ) -> Result<Self> {
         task.validate()?;
-        let definitions:Vec<_>=task.ruleset.rules.iter().map(|r|json!({"id":r.id,"enabled":r.enabled,"actors":r.actors,"definition":r.definition})).collect();
-        let namespace = format!(
-            "nekos.expression-tasks/v1/{}",
-            configuration_fingerprint(
-                &json!({"task":task.id,"client_identity":client.cache_identity(),"backend":client.backend_name(),"model":client.model_name(),"instructions":task.instructions,"question":task.question,"context":task.context,"speakers":task.ruleset.speakers,"aliases":task.ruleset.aliases,"rules":definitions})
-            )
-        );
+        let namespace = task_namespace(task, client);
         let speeches: Vec<_> = scope
             .context
             .transcript
@@ -307,21 +361,15 @@ impl Prepared {
                 &target.narrative,
                 &historical_world,
                 expected,
-                Some(target.turn.id.clone()),
-                Some(i),
+                RequestTarget::Historical {
+                    turn_id: target.turn.id.clone(),
+                    history_index: i,
+                },
             )?;
             if result.cacheable
                 && let Some(entry) =
                     persistence::read(storage, &result.namespace, &target.turn.id).await?
-                && entry.source == req.source
-                && req.expected.iter().all(|(r, actors)| {
-                    actors.iter().all(|a| {
-                        entry
-                            .labels
-                            .iter()
-                            .any(|l| &l.rule_id == r && &l.actor == a)
-                    })
-                })
+                && cache_covers_expected(&entry, &req)
             {
                 result.history[i] = entry.labels;
             } else {
@@ -339,8 +387,7 @@ impl Prepared {
             narrative,
             world,
             applicable(task, &speech),
-            None,
-            None,
+            RequestTarget::Candidate,
         )?);
         Ok(result)
     }
@@ -371,8 +418,7 @@ pub fn prepare_current(
         narrative,
         world,
         applicable(task, &speech),
-        None,
-        None,
+        RequestTarget::Candidate,
     )
 }
 

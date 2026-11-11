@@ -30,5 +30,5 @@ pub mod relationship;
 pub mod state;
 mod task;
 
-pub use drama::{ConfigChecked, DramaConfig};
+pub use drama::{CastSizeWeights, ConfigChecked, DramaConfig};
 pub use proposals::RejectionRecord;

@@ -60,7 +60,7 @@ struct RawPlanner {
 #[serde(deny_unknown_fields)]
 struct RawDrama {
     enabled: bool,
-    catalog_file: PathBuf,
+    facet_catalog_file: PathBuf,
     characterizations_enabled: bool,
     characterization_catalog_file: PathBuf,
 
@@ -70,15 +70,14 @@ struct RawDrama {
     minute_cap: f64,
     minutes_per_pressure: f64,
     probability_divisor: f64,
-    #[serde(rename = "cast_weights")]
-    cast_size_weights: [u32; 3],
+    cast_size_weights: crate::components::planning::drama::CastSizeWeights,
 }
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 4 {
+        if file.version != 5 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v4 is supported",
+                "unsupported planning config version {}; only v5 is supported",
                 file.version
             )));
         }
@@ -228,14 +227,22 @@ struct RawCreative {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawOpeningStep {
+    recent_events: usize,
+    history_window: usize,
+    timeout_seconds: u64,
+    instructions_files: Vec<PathBuf>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawDesigner {
     opening_review_enabled: bool,
     opening_comedy: crate::components::planning::drama::events::OpeningComedyConfig,
     opening: RawCreative,
     setups: RawCreative,
     payoff: RawCreative,
-    review: RawCreative,
-    revision: RawCreative,
+    opening_review: RawOpeningStep,
+    opening_revision: RawOpeningStep,
 }
 fn creative(
     base: &Path,
@@ -244,6 +251,19 @@ fn creative(
     Ok(
         crate::components::planning::drama::events::CreativeTaskConfig {
             candidate_count: r.candidate_count,
+            recent_events: r.recent_events,
+            history_window: r.history_window,
+            timeout_seconds: r.timeout_seconds,
+            instructions: instructions(base, &r.instructions_files)?,
+        },
+    )
+}
+fn opening_step(
+    base: &Path,
+    r: &RawOpeningStep,
+) -> Result<crate::components::planning::drama::events::OpeningStepConfig> {
+    Ok(
+        crate::components::planning::drama::events::OpeningStepConfig {
             recent_events: r.recent_events,
             history_window: r.history_window,
             timeout_seconds: r.timeout_seconds,
@@ -263,8 +283,8 @@ fn designer(
             opening: creative(base, &r.opening)?,
             setups: creative(base, &r.setups)?,
             payoff: creative(base, &r.payoff)?,
-            review: creative(base, &r.review)?,
-            revision: creative(base, &r.revision)?,
+            opening_review: opening_step(base, &r.opening_review)?,
+            opening_revision: opening_step(base, &r.opening_revision)?,
         },
     )
 }
@@ -273,7 +293,7 @@ fn designer(
 #[serde(deny_unknown_fields)]
 struct RawCoupling {
     enabled: bool,
-    verbal_facets: Vec<String>,
+    strong_coupling_allowed_facets: Vec<String>,
     instructions_files: Vec<PathBuf>,
 }
 #[derive(Clone, Deserialize)]
@@ -289,21 +309,27 @@ struct RawIntervention {
 
 fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama::DramaConfig> {
     let v = d.intervention;
+    let sampling_seed = if v.sampling_seed == "branch" {
+        None
+    } else if v.sampling_seed.trim().is_empty() {
+        return Err(Error::InvalidConfiguration(
+            "sampling_seed must be a non-empty string or \"branch\"".into(),
+        )
+        .at_field("drama_designer.intervention.sampling_seed"));
+    } else {
+        Some(v.sampling_seed)
+    };
     let intervention = crate::components::planning::drama::InterventionConfig {
         activity_coupling: crate::components::planning::drama::ActivityCouplingConfig {
             enabled: v.activity_coupling.enabled,
-            verbal_facets: v.activity_coupling.verbal_facets,
+            strong_coupling_allowed_facets: v.activity_coupling.strong_coupling_allowed_facets,
             instructions: instructions(base, &v.activity_coupling.instructions_files)?,
         },
         diversity: v.diversity,
         cooldown_turns: v.cooldown_turns,
         activity_time: v.activity_time,
         max_direction_actors: v.max_direction_actors,
-        sampling_seed: if v.sampling_seed == "branch" {
-            None
-        } else {
-            Some(v.sampling_seed)
-        },
+        sampling_seed,
     };
     Ok(crate::components::planning::drama::DramaConfig::new(
         crate::components::planning::characterization::Config {
@@ -313,7 +339,7 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
         designer(base, &d.event_designer)?,
         intervention,
         d.enabled,
-        serde_json::from_str(&read(base, &d.catalog_file)?)?,
+        serde_json::from_str(&read(base, &d.facet_catalog_file)?)?,
         d.turn_pressure,
         d.minute_cap,
         d.minutes_per_pressure,

@@ -4,17 +4,16 @@ use crate::components::context::StoryContext;
 use crate::inference::types::ModelContent;
 use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
-pub(crate) struct WriterContext<'a, W> {
+pub(crate) struct NativeHistoryLoader<'a, W> {
     pub(crate) storage: &'a Storage,
     pub(crate) writer: &'a W,
 }
-impl<W: StructuredClient> WriterContext<'_, W> {
+impl<W: StructuredClient> NativeHistoryLoader<'_, W> {
     pub(crate) async fn load_committed_history(
         &self,
         context: &StoryContext,
-        start_index: usize,
     ) -> Result<Vec<ModelContent>> {
-        let selected = &context.transcript[start_index..];
+        let selected = &context.transcript;
         let responses = super::persistence::writer_responses(
             self.storage,
             selected.iter().map(|entry| entry.turn.id.clone()).collect(),

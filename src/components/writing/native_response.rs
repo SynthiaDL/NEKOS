@@ -1,26 +1,27 @@
-//! Writer logical context and native response handling.
+//! Writer logical context and native response extraction.
 use super::client::WriterOutput;
 use crate::{
     Result,
     components::context::{HistorySelection, TurnContext, context_cache_prefix, logical_authority},
     inference::{ContextKind, LogicalContext, types::ModelContent},
 };
-pub(crate) fn writer_response<T: serde::Serialize>(
-    output: &mut WriterOutput<T>,
+pub(crate) fn extract_native_response<T: serde::Serialize>(
+    mut output: WriterOutput<T>,
     preserve_revision_thought_signature: bool,
-) -> Result<ModelContent> {
+) -> Result<(WriterOutput<T>, ModelContent)> {
     let response = match output.context.take() {
         Some(response) => response,
         None => ModelContent::model_text(serde_json::to_string(&output.value)?),
     };
-    Ok(if preserve_revision_thought_signature {
+    let response = if preserve_revision_thought_signature {
         response
     } else {
         response.without_thought_signatures()
-    })
+    };
+    Ok((output, response))
 }
 
-pub(crate) fn writer_context(
+pub(crate) fn writer_logical_context(
     scope: &TurnContext<'_>,
     history: &[ModelContent],
     input: &str,
@@ -52,18 +53,20 @@ mod tests {
             0,
             serde_json::json!({"thought": true, "text": "reason", "thoughtSignature": "signed"}),
         );
-        let mut output = WriterOutput {
+        let output = WriterOutput {
             value: serde_json::json!({"narrative":"visible"}),
             usage: Usage::ZERO,
             metrics: ModelMetrics::default(),
             context: Some(native.clone()),
         };
-        assert_eq!(writer_response(&mut output, true).unwrap(), native);
-        assert!(output.context.is_none());
-        output.context = Some(native.clone());
-        assert_eq!(
-            writer_response(&mut output, false).unwrap(),
-            native.without_thought_signatures()
-        );
+        let (consumed, preserved) = extract_native_response(output, true).unwrap();
+        assert_eq!(preserved, native);
+        assert!(consumed.context.is_none());
+        let replay = WriterOutput {
+            context: Some(native.clone()),
+            ..consumed
+        };
+        let (_, stripped) = extract_native_response(replay, false).unwrap();
+        assert_eq!(stripped, native.without_thought_signatures());
     }
 }

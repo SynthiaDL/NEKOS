@@ -16,15 +16,12 @@ fn opening_input() -> nekos_tools::designer::DesignerInput {
     ))
     .unwrap()
 }
-fn command(binary: &str) -> Command {
+fn command(binary: &str, temp: &Path) -> Command {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let mut command = Command::new(binary);
     command.current_dir(root());
-    let directory = root().join("worklog/offline-tool-tests");
-    std::fs::create_dir_all(&directory).unwrap();
-    let path = directory.join(format!(
-        "runtime-{}-{}.toml",
-        std::process::id(),
+    let path = temp.join(format!(
+        "offline-runtime-{}.toml",
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let source = include_str!("../../runtime.toml")
@@ -48,11 +45,18 @@ fn command(binary: &str) -> Command {
                 "review_config = {}",
                 serde_json::to_string(root().join("review.toml").to_str().unwrap()).unwrap()
             ),
+        )
+        .replace(
+            "bin = \"claude\"",
+            "bin = \"/nonexistent/nekos-offline-claude\"",
+        )
+        .replace("bin = \"agy\"", "bin = \"/nonexistent/nekos-offline-agy\"")
+        .replace(
+            "bin = \"codex\"",
+            "bin = \"/nonexistent/nekos-offline-codex\"",
         );
     std::fs::write(&path, source).unwrap();
     command.env("NEKOS_CONFIG", path);
-    command.env("NEKOS_ANTIGRAVITY_BIN", "/nonexistent/nekos-offline-agy");
-    command.env("NEKOS_CODEX_BIN", "/nonexistent/nekos-offline-codex");
     command
 }
 #[test]
@@ -61,7 +65,7 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     let input = dir.path().join("input.json");
     let out = dir.path().join("request.json");
     std::fs::write(&input, serde_json::to_vec(&opening_input()).unwrap()).unwrap();
-    let result = command(env!("CARGO_BIN_EXE_drama_probe"))
+    let result = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
         .arg("--config")
         .arg(root().join("planning.toml"))
         .args(["--phase", "opening", "--input"])
@@ -83,7 +87,7 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
         serde_json::to_vec(&json!([{"key":"beach","input":opening_input()}])).unwrap(),
     )
     .unwrap();
-    let result = command(env!("CARGO_BIN_EXE_opening_latency_probe"))
+    let result = command(env!("CARGO_BIN_EXE_opening_latency_probe"), dir.path())
         .arg(dir.path())
         .args(["1", "1"])
         .arg("--export-only")
@@ -107,7 +111,13 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
 }
 #[test]
 fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
-    let mut config = nekos::components::planning::drama::events::CreativePlanningConfig::default();
+    let planning_path =
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../planning.toml"));
+    let mut config = nekos::components::planning::config::file::load_drama_config(planning_path)
+        .unwrap()
+        .unwrap()
+        .event_designer()
+        .clone();
     config.opening.candidate_count = 1;
     let request = designer_request(
         &config,
@@ -161,7 +171,7 @@ fn persona_export_is_a_persona_contract() {
         .unwrap(),
     )
     .unwrap();
-    let result = command(env!("CARGO_BIN_EXE_persona_probe"))
+    let result = command(env!("CARGO_BIN_EXE_persona_probe"), dir.path())
         .arg("--config")
         .arg(root().join("planning.toml"))
         .arg("--fixture")
@@ -184,7 +194,8 @@ fn persona_export_is_a_persona_contract() {
     assert!(schema["properties"].get("characterizations").is_none());
 }
 fn dump(row: &Value) -> std::process::Output {
-    let mut child = command(env!("CARGO_BIN_EXE_brief_dump"))
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = command(env!("CARGO_BIN_EXE_brief_dump"), dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -269,7 +280,7 @@ fn writer_export_keeps_fork_authority_and_strips_committed_thought_signatures() 
         serde_json::to_vec(&json!({"turn-1":response})).unwrap(),
     )
     .unwrap();
-    let result = command(env!("CARGO_BIN_EXE_writer_draft_probe"))
+    let result = command(env!("CARGO_BIN_EXE_writer_draft_probe"), dir.path())
         .arg(dir.path())
         .args(["A", "1", "fork", "--export-only"])
         .output()
@@ -296,7 +307,7 @@ fn writer_export_keeps_fork_authority_and_strips_committed_thought_signatures() 
 #[test]
 fn backend_comparison_requires_its_own_review_config_path() {
     let dir = tempfile::tempdir().unwrap();
-    let output = command(env!("CARGO_BIN_EXE_corrector_backend_probe"))
+    let output = command(env!("CARGO_BIN_EXE_corrector_backend_probe"), dir.path())
         .env_remove("NEKOS_REVIEW_CONFIG")
         .arg(dir.path())
         .args(["deepseek", "model", "none", "missing-config", "1"])
@@ -339,4 +350,43 @@ fn opening_count_does_not_change_setup_or_payoff_requests() {
         let payload: serde_json::Value = serde_json::from_str(&request.input.text()).unwrap();
         assert_eq!(payload["candidate_count"], count);
     }
+}
+
+#[test]
+fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
+    for binary in [
+        env!("CARGO_BIN_EXE_corrector_backend_probe"),
+        env!("CARGO_BIN_EXE_corrector_latency_probe"),
+        env!("CARGO_BIN_EXE_stable_character_probe"),
+    ] {
+        let help = Command::new(binary)
+            .current_dir(root())
+            .env_remove("NEKOS_CONFIG")
+            .arg("--help")
+            .output()
+            .unwrap();
+        assert!(
+            help.status.success(),
+            "{binary} --help failed: {}",
+            String::from_utf8_lossy(&help.stderr)
+        );
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.json");
+    let out = dir.path().join("request.json");
+    std::fs::write(&input, serde_json::to_vec(&opening_input()).unwrap()).unwrap();
+    let call_attempt = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
+        .arg("--config")
+        .arg(root().join("planning.toml"))
+        .args(["--phase", "opening", "--call", "--input"])
+        .arg(&input)
+        .arg("--output")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        !call_attempt.status.success(),
+        "offline runtime must block real provider binary execution"
+    );
 }

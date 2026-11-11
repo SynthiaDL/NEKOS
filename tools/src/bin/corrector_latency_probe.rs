@@ -1,4 +1,5 @@
 //! Replay frozen real drafts through six concurrent Claude audits; no gameplay writes.
+use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
@@ -11,6 +12,10 @@ use nekos::contracts::persistence::Session;
 use nekos::inference::types::StructuredClient;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
+#[derive(Parser)]
+struct Args {
+    directory: PathBuf,
+}
 #[derive(Deserialize)]
 struct Turn {
     turn: ArchivedTurn,
@@ -32,7 +37,7 @@ struct Fixture {
     reason = "keep experiment setup, measurement, and artifact export as one explicit sequence"
 )]
 async fn main() -> nekos::Result<()> {
-    let dir = PathBuf::from(std::env::args().nth(1).expect("artifact directory"));
+    let dir = Args::parse().directory;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.review();
@@ -119,15 +124,18 @@ async fn main() -> nekos::Result<()> {
             .collect();
         let mut outcomes = Vec::new();
         while let Some((id, wall_ms, result)) = pending.next().await {
+            let configured = &runtime.audits()[&id];
+            let model = configured.model();
+            let effort = configured.backend().reasoning_effort();
             let record = match result {
                 Ok(Ok(output)) => {
-                    serde_json::json!({"id":id,"wall_ms":wall_ms,"value":output.value,"usage":output.usage,"duration_ms":output.metrics.duration_ms,"request_attempts":output.metrics.request_attempts,"retry_wait_ms":output.metrics.retry_wait_ms,"ok":true})
+                    serde_json::json!({"id":id,"model":model,"effort":effort,"wall_ms":wall_ms,"value":output.value,"usage":output.usage,"duration_ms":output.metrics.duration_ms,"request_attempts":output.metrics.request_attempts,"retry_wait_ms":output.metrics.retry_wait_ms,"ok":true})
                 }
                 Ok(Err(e)) => {
-                    serde_json::json!({"id":id,"wall_ms":wall_ms,"error":e.to_string(),"ok":false})
+                    serde_json::json!({"id":id,"model":model,"effort":effort,"wall_ms":wall_ms,"error":e.to_string(),"ok":false})
                 }
                 Err(e) => {
-                    serde_json::json!({"id":id,"wall_ms":wall_ms,"error":e.to_string(),"ok":false})
+                    serde_json::json!({"id":id,"model":model,"effort":effort,"wall_ms":wall_ms,"error":e.to_string(),"ok":false})
                 }
             };
             std::fs::write(
@@ -140,7 +148,20 @@ async fn main() -> nekos::Result<()> {
             );
             outcomes.push(record);
         }
-        let record = serde_json::json!({"round":round,"wall_ms":wall.elapsed().as_millis(),"model":"claude-opus-5-5","effort":"medium","history_turns":context.transcript.len(),"outcomes":outcomes});
+        let configured_audits: std::collections::BTreeMap<_, _> = runtime
+            .audits()
+            .iter()
+            .map(|(id, cfg)| {
+                (
+                    id.as_str(),
+                    serde_json::json!({
+                        "model": cfg.model(),
+                        "effort": cfg.backend().reasoning_effort(),
+                    }),
+                )
+            })
+            .collect();
+        let record = serde_json::json!({"round":round,"wall_ms":wall.elapsed().as_millis(),"audits":configured_audits,"history_turns":context.transcript.len(),"outcomes":outcomes});
         std::fs::write(
             dir.join(format!("round-{round}.json")),
             serde_json::to_string_pretty(&record)?,

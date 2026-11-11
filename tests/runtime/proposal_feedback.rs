@@ -1,5 +1,5 @@
 use super::support::{
-    CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, draft, event_prompts,
+    CreativeClient, EndpointClient, FakeReviewClient, FakeWriter, database, draft, event_prompts,
     output, warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
@@ -9,7 +9,7 @@ use nekos::components::sessions::create_session;
 use nekos::inference::types::{CacheFuture, StructuredClient, StructuredRequest};
 use nekos::{
     components::review::{
-        client::{AuditTask, CorrectorOutput},
+        client::{AuditTask, ReviewOutput},
         types::{AuditResult, VerificationResult},
     },
     inference::{LogicalContext, types::ModelOutput},
@@ -65,7 +65,7 @@ impl ProposalCorrector {
         &self,
         _: AuditTask,
         context: &LogicalContext,
-    ) -> impl std::future::Future<Output = nekos::inference::Result<CorrectorOutput<AuditResult>>> + Send
+    ) -> impl std::future::Future<Output = nekos::inference::Result<ReviewOutput<AuditResult>>> + Send
     {
         let scope = context.authority.as_ref().unwrap();
         let shared = context.input.text();
@@ -99,7 +99,7 @@ impl ProposalCorrector {
         &self,
         context: &LogicalContext,
     ) -> impl std::future::Future<
-        Output = nekos::inference::Result<CorrectorOutput<VerificationResult>>,
+        Output = nekos::inference::Result<ReviewOutput<VerificationResult>>,
     > + Send {
         let shared = context.input.text();
         let mut calls = self.verification_calls.lock().unwrap();
@@ -254,7 +254,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     let next = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         event_prompts(),
     )
     .unwrap()
@@ -354,7 +354,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
         let retry = fixture_runtime(
             storage.clone(),
             FakeWriter::successful(1),
-            FakeCorrector::passing(1),
+            FakeReviewClient::passing(1),
             event_prompts(),
         )
         .unwrap()

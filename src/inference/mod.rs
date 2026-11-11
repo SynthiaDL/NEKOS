@@ -656,8 +656,7 @@ impl Runtime {
             let incompatible = !matches!(
                 r.state,
                 ConversationState::Clean | ConversationState::Pending
-            ) || r.authority.context_revision != scope.context_revision
-                || r.authority.parent_turn_id != scope.parent_turn_id
+            ) || r.authority.boundary() != scope.boundary()
                 || (r.state == ConversationState::Pending
                     && r.authority.attempt_id != scope.attempt_id)
                 || (context.kind == ContextKind::History
@@ -803,14 +802,27 @@ impl Drop for CancelGuard {
         let record = self.record.clone();
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
-                let mut r=record.lock().await.clone();
-                let lock=shared_locks().get(&r.authority.session_id,&r.key).await;
-                let _guard=lock.lock().await;
-                r.state=ConversationState::Stale;
-                if let Some(s)=store
-                    && s.backend_conversation(&r.key).await.ok().flatten().is_some_and(|current|current.invocation_id==r.invocation_id){let _=s.save_backend_conversation(r.clone()).await;}
-                if let Some(h)=r.handle{let _=backend.close(&h).await;}
-                tracing::warn!(backend=backend.name(),lane=%r.authority.lane,"cancelled native inference discarded");
+                let mut r = record.lock().await.clone();
+                let lock = shared_locks().get(&r.authority.session_id, &r.key).await;
+                let _guard = lock.lock().await;
+                r.state = ConversationState::Stale;
+                if let Some(s) = store
+                    && s.backend_conversation(&r.key)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|current| current.invocation_id == r.invocation_id)
+                {
+                    let _ = s.save_backend_conversation(r.clone()).await;
+                }
+                if let Some(h) = r.handle {
+                    let _ = backend.close(&h).await;
+                }
+                tracing::warn!(
+                    backend = backend.name(),
+                    lane = %r.authority.lane,
+                    "cancelled native inference discarded"
+                );
             });
         }
     }
@@ -851,7 +863,17 @@ impl Drop for SessionReuseCleanupGuard {
         let runtimes = std::mem::take(&mut self.runtimes);
         let attempt = std::mem::take(&mut self.attempt);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(async move{for r in runtimes{if let Err(e)=r.finish_attempt(&attempt,None).await{tracing::warn!(%e,%attempt,"cancelled attempt cleanup failed; pending handles will rebuild");}}});
+            rt.spawn(async move {
+                for r in runtimes {
+                    if let Err(e) = r.finish_attempt(&attempt, None).await {
+                        tracing::warn!(
+                            %e,
+                            %attempt,
+                            "cancelled attempt cleanup failed; pending handles will rebuild"
+                        );
+                    }
+                }
+            });
         }
     }
 }

@@ -1,20 +1,20 @@
 //! Typed recognition assembly and semantic checks over a disposable world preview.
+use super::products::PlannedWorld;
+use super::session::{RelationshipInputReady, RelationshipPending, WorldPlanningSession};
 use super::{
     EventsResult, InteractionResult, PersonaResult, PlanningRequest, PlanningTask,
     RecognitionResult, Result, WorldPlanningUpdate, invalid,
 };
 use crate::components::context::StoryContext;
-use crate::components::error::Error as ComponentError;
 use crate::components::planning::drama::{DramaAdvanceContext, DramaState, InterventionAssessment};
-use crate::components::planning::output::{ReviewView, WorldInputs, WritingView};
+use crate::components::planning::identity::{BackgroundAcceptanceId, PlanningBoundaryId};
+use crate::components::planning::output::WorldInputs;
 use crate::components::planning::recognition::CharacterizationTemplate;
 use crate::components::planning::state::PlanningState;
 use crate::components::turns::time::timestamp;
+use crate::contracts::state::Unchecked;
 use crate::storage::Error as StorageError;
 use std::collections::BTreeSet;
-
-use crate::components::planning::identity::{BackgroundAcceptanceId, PlanningBoundaryId};
-use crate::contracts::state::Unchecked;
 
 pub struct Recognition<State = RecognitionPending> {
     state: State,
@@ -27,7 +27,7 @@ pub struct RecognitionChecked {
     background: BackgroundAcceptanceId,
     prepared: CheckedRecognition,
 }
-enum CheckedRecognition {
+pub(super) enum CheckedRecognition {
     Relationships {
         input: RelationshipInputReady,
         observations: Vec<crate::components::planning::relationship::Observation>,
@@ -188,6 +188,47 @@ impl Recognitions {
         ))
     }
 }
+
+/// Only single-component acceptance can prepare a drama advancement.
+pub(in crate::components::planning) struct PreparedAdvance<'a> {
+    assessment: &'a InterventionAssessment,
+    foreground: &'a [String],
+    context: DramaAdvanceContext<'a>,
+    snapshot: DramaState,
+    checks: AdvanceChecks,
+}
+struct AdvanceChecks {
+    reviews: Vec<
+        crate::components::planning::drama::DirectionReview<
+            crate::components::planning::drama::ReviewChecked,
+        >,
+    >,
+}
+type AdvanceParts<'a> = (
+    &'a InterventionAssessment,
+    &'a [String],
+    DramaAdvanceContext<'a>,
+    DramaState,
+    Vec<
+        crate::components::planning::drama::DirectionReview<
+            crate::components::planning::drama::ReviewChecked,
+        >,
+    >,
+);
+impl<'a> PreparedAdvance<'a> {
+    /// Consuming the proof exposes its bound inputs without permitting reassembly.
+    pub(in crate::components::planning) fn into_advance_parts(self) -> AdvanceParts<'a> {
+        let Self {
+            assessment,
+            foreground,
+            context,
+            snapshot,
+            checks,
+        } = self;
+        (assessment, foreground, context, snapshot, checks.reviews)
+    }
+}
+
 impl WorldPlanningSession<'_> {
     pub fn background_task(&self) -> Result<PlanningRequest> {
         let request = self.background_request()?;
@@ -356,7 +397,7 @@ impl WorldPlanningSession<'_> {
             },
         })
     }
-    fn prepare_relationships(
+    pub(super) fn prepare_relationships(
         &self,
         value: crate::components::planning::tasks::RelationshipsResult,
     ) -> Result<CheckedRecognition> {
@@ -563,7 +604,7 @@ impl WorldPlanningSession<'_> {
                     .check(&direction.core, turn)?,
             );
         }
-        self.validate_event_sources(&creative, &value.facts)?;
+        validate_event_sources(state, &creative, &value.facts)?;
         Ok(CheckedRecognition::Events {
             value,
             creative: Box::new(creative),
@@ -732,192 +773,8 @@ impl WorldPlanningSession<'_> {
             .ok_or_else(|| invalid("planner has not finished"))?;
         let inputs = WorldInputs::from_background(output.background)
             .with_timing(&self.context.current_time, start);
-        Ok((
-            self.context,
-            PlannedWorld {
-                snapshot: self.state,
-                inputs,
-            },
-        ))
+        Ok((self.context, PlannedWorld::new(self.state, inputs)))
     }
-}
-
-/// Tentative planning product with a private world representation.
-///
-/// ```compile_fail
-/// use nekos::components::planning::PlannedWorld;
-/// fn mutate(plan: &mut PlannedWorld) {
-///     plan.snapshot.drama = None;
-/// }
-/// ```
-#[derive(Debug, Clone)]
-pub struct PlannedWorld {
-    snapshot: crate::components::planning::state::PlanningState,
-    inputs: WorldInputs,
-}
-
-impl PlannedWorld {
-    pub(in crate::components) fn into_commit(self) -> PlanningCommit {
-        PlanningCommit {
-            snapshot: self.snapshot,
-        }
-    }
-}
-
-/// The tentative plan owned by review. Only Planning can inspect or mutate its world representation.
-pub struct PlanReview {
-    plan: Option<PlannedWorld>,
-    proposals: crate::components::planning::proposals::ProposalCatalog,
-    rejections: Vec<crate::components::planning::proposals::RejectionRecord>,
-    previous_rejections: usize,
-    turn: usize,
-}
-impl PlanReview {
-    pub fn new(plan: Option<PlannedWorld>, turn: usize) -> Self {
-        let drama = plan.as_ref().and_then(|p| p.snapshot.drama.as_ref());
-        let proposals = crate::components::planning::proposals::ProposalCatalog::new(
-            drama
-                .map(|s| crate::components::planning::proposals::catalog(s, turn))
-                .unwrap_or_default(),
-        );
-        let rejections = drama
-            .map(|s| s.creative.proposal_rejections.clone())
-            .unwrap_or_default();
-        let previous_rejections = rejections.len();
-        Self {
-            plan,
-            proposals,
-            rejections,
-            previous_rejections,
-            turn,
-        }
-    }
-    pub fn into_parts(
-        mut self,
-    ) -> (
-        Option<PlannedWorld>,
-        Vec<crate::components::planning::proposals::RejectionRecord>,
-    ) {
-        self.refresh();
-        self.rejections.drain(..self.previous_rejections);
-        (self.plan, self.rejections)
-    }
-    pub fn proposals(&self) -> &crate::components::planning::proposals::ProposalCatalog {
-        &self.proposals
-    }
-    pub fn rejections(&self) -> &[crate::components::planning::proposals::RejectionRecord] {
-        &self.rejections
-    }
-    pub fn new_rejections(&self) -> &[crate::components::planning::proposals::RejectionRecord] {
-        &self.rejections[self.previous_rejections..]
-    }
-    pub fn merge_feedback(
-        &mut self,
-        source: &str,
-        rejections: &crate::components::planning::proposals::Rejections<
-            crate::components::planning::proposals::RejectionsChecked,
-        >,
-    ) -> crate::components::error::Result<()> {
-        if !rejections.belongs_to(&self.proposals) {
-            return Err(crate::components::error::Error::InvalidModelOutput(
-                "feedback belongs to a different proposal catalog".into(),
-            ));
-        }
-        rejections.merge_into(&mut self.rejections, source, self.turn);
-        Ok(())
-    }
-    pub fn refresh(&mut self) {
-        if let Some(state) = self.plan.as_mut().and_then(|p| p.snapshot.drama.as_mut()) {
-            crate::components::planning::proposals::apply(
-                state,
-                &self.rejections[self.previous_rejections..],
-            );
-        }
-    }
-    pub fn inputs(&self) -> Option<&WorldInputs> {
-        self.plan.as_ref().map(|p| &p.inputs)
-    }
-    pub fn writing_view(&self) -> Option<WritingView<'_>> {
-        self.plan
-            .as_ref()
-            .map(|p| p.inputs.writing_view(Some(&p.snapshot), self.turn))
-    }
-    pub fn repetition_view(&self) -> Option<crate::components::planning::RepetitionView<'_>> {
-        self.writing_view()
-            .map(|writing| crate::components::planning::RepetitionView {
-                writing,
-                proposals: &self.proposals,
-            })
-    }
-    pub fn review_view(&self) -> Option<ReviewView<'_>> {
-        self.plan
-            .as_ref()
-            .map(|p| p.snapshot.review_view(self.turn))
-    }
-}
-
-/// Planning's prepared persistence payload; consumers use its timeline contract and codec.
-#[derive(Debug, Clone)]
-pub struct PlanningCommit {
-    snapshot: crate::components::planning::state::PlanningState,
-}
-impl PlanningCommit {
-    pub fn settled_time(&self) -> Option<&str> {
-        self.snapshot.through_time.as_deref()
-    }
-    pub(crate) fn into_document(
-        self,
-    ) -> Result<crate::contracts::persistence::Document, crate::contracts::persistence::DocumentError>
-    {
-        crate::contracts::persistence::Document::encode(
-            crate::components::planning::persistence::PLANNING,
-            self.snapshot.version,
-            &self.snapshot,
-        )
-    }
-}
-
-/// Only single-component acceptance can prepare a drama advancement.
-pub(in crate::components::planning) struct PreparedAdvance<'a> {
-    assessment: &'a InterventionAssessment,
-    foreground: &'a [String],
-    context: DramaAdvanceContext<'a>,
-    snapshot: DramaState,
-    checks: AdvanceChecks,
-}
-struct AdvanceChecks {
-    reviews: Vec<
-        crate::components::planning::drama::DirectionReview<
-            crate::components::planning::drama::ReviewChecked,
-        >,
-    >,
-}
-type AdvanceParts<'a> = (
-    &'a InterventionAssessment,
-    &'a [String],
-    DramaAdvanceContext<'a>,
-    DramaState,
-    Vec<
-        crate::components::planning::drama::DirectionReview<
-            crate::components::planning::drama::ReviewChecked,
-        >,
-    >,
-);
-impl<'a> PreparedAdvance<'a> {
-    /// Consuming the proof exposes its bound inputs without permitting reassembly.
-    pub(in crate::components::planning) fn into_advance_parts(self) -> AdvanceParts<'a> {
-        let Self {
-            assessment,
-            foreground,
-            context,
-            snapshot,
-            checks,
-        } = self;
-        (assessment, foreground, context, snapshot, checks.reviews)
-    }
-}
-
-impl WorldPlanningSession<'_> {
     fn apply_prepared(
         &self,
         world: &mut PlanningState,
@@ -998,379 +855,6 @@ impl WorldPlanningSession<'_> {
     }
 }
 
-struct RelationshipPending {
-    origin: PlanningBoundaryId,
-    input: RelationshipInputReady,
-}
-
-struct RelationshipInputReady {
-    opportunities: Vec<crate::components::planning::relationship::Opportunity>,
-    block_new_reason: Option<String>,
-}
-
-fn ordinary_relationship_group_is_assigned(
-    group: &crate::components::planning::relationship::Group,
-    selections: &[&crate::components::planning::drama::Selection],
-) -> bool {
-    selections.iter().any(|selection| {
-        selection.actor == group.actor
-            && selection.realization.counterpart() == Some(&group.counterpart)
-            && selection
-                .characterization
-                .as_ref()
-                .is_some_and(|chosen| group.candidate_ids.contains(&chosen.id))
-    })
-}
-
-#[cfg(test)]
-#[path = "relationship_tests.rs"]
-mod relationship_tests;
-
-pub struct WorldPlanningSession<'cfg> {
-    state: PlanningState,
-    boundary: PlanningBoundaryId,
-    characters: Vec<String>,
-    input_windows: std::collections::BTreeMap<PlanningTask, usize>,
-    pub(super) instructions: crate::components::planning::config::PlanningInstructions,
-    config: Option<
-        &'cfg crate::components::planning::drama::DramaConfig<
-            crate::components::planning::drama::ConfigChecked,
-        >,
-    >,
-    context: StoryContext,
-    input: String,
-    seed_material: String,
-    characterization_seed: Option<String>,
-    pub(super) relationships: &'cfg crate::components::planning::relationship::Config,
-    relationship_pending: Option<RelationshipPending>,
-    relationship_finalized: bool,
-    decision: super::super::drama::RoundDecision,
-    drama_start_time: String,
-    output: Option<WorldPlanningUpdate>,
-}
-impl<'cfg> WorldPlanningSession<'cfg> {
-    pub(in crate::components::planning) fn drama_config(
-        &self,
-    ) -> Result<
-        &crate::components::planning::drama::DramaConfig<
-            crate::components::planning::drama::ConfigChecked,
-        >,
-    > {
-        self.config.ok_or_else(|| invalid("drama is disabled"))
-    }
-    pub(in crate::components::planning) fn boundary_id(&self) -> PlanningBoundaryId {
-        self.boundary
-    }
-    pub fn state(&self) -> &PlanningState {
-        &self.state
-    }
-    pub(super) fn characters(&self) -> &[String] {
-        &self.characters
-    }
-    pub(in crate::components::planning) fn input(&self) -> &str {
-        &self.input
-    }
-    pub(super) fn input_window(&self, task: PlanningTask) -> usize {
-        self.input_windows[&task]
-    }
-    pub(super) fn drama_enabled(&self) -> bool {
-        self.config.is_some()
-    }
-    /// Diagnostic serialization does not expose the mutable state representation to workflow.
-    pub(crate) fn draw_diagnostic(&self) -> Result<String> {
-        Ok(serde_json::to_string(&self.state.drama)?)
-    }
-    /// A current-turn policy trace for workflow diagnostics; it never drives scheduling.
-    pub fn relationship_diagnostic(&self) -> Result<Option<serde_json::Value>> {
-        if !self.relationships.enabled
-            || !self.relationship_finalized
-            || self.state.relationships.last_advanced_turn != self.context.transcript.len() + 1
-        {
-            return Ok(None);
-        }
-        self.state
-            .relationships
-            .trace
-            .as_ref()
-            .map(serde_json::to_value)
-            .transpose()
-            .map_err(Into::into)
-    }
-    pub fn context(&self) -> &StoryContext {
-        &self.context
-    }
-    pub(crate) fn apply_creative_state(
-        &mut self,
-        creative: crate::components::planning::creative::CreativeUpdate,
-    ) -> crate::Result<()> {
-        self.state.drama = Some(creative.into_state(self.boundary)?);
-        self.decision = super::super::drama::RoundDecision::default();
-        self.boundary = PlanningBoundaryId::new();
-        Ok(())
-    }
-    fn validate_event_sources(
-        &self,
-        creative: &crate::components::planning::drama::events::CreativeState,
-        facts: &crate::components::planning::drama::events::FactReview,
-    ) -> Result<()> {
-        validate_event_sources(
-            self.state
-                .drama
-                .as_ref()
-                .ok_or_else(|| invalid("missing drama state"))?,
-            creative,
-            facts,
-        )
-    }
-
-    pub fn new(
-        mut state: PlanningState,
-        settings: &'cfg crate::components::planning::config::CheckedPlanningConfig,
-        context: StoryContext,
-        input: String,
-        seed_material: String,
-    ) -> Result<Self> {
-        let planning = settings.planner();
-        let config = settings.drama();
-        if state.version != 20
-            || state
-                .through_time
-                .as_ref()
-                .map(|t| timestamp(t))
-                .transpose()?
-                .is_some_and(|t| timestamp(&context.current_time).is_ok_and(|now| t > now))
-        {
-            return Err(ComponentError::IncompatiblePlanningState.into());
-        }
-        timestamp(&context.current_time)?;
-        if config.is_some() && state.drama.is_none() {
-            return Err(ComponentError::IncompatiblePlanningState.into());
-        }
-        if let Some(drama) = &mut state.drama {
-            drama.expire_single_beat(context.transcript.len() + 1);
-            drama.activity_coupling = None;
-        }
-        let drama_start_time = state
-            .through_time
-            .clone()
-            .unwrap_or_else(|| context.current_time.clone());
-        Ok(Self {
-            state,
-            boundary: PlanningBoundaryId::new(),
-            characters: planning.characters.clone(),
-            input_windows: planning.input_windows.clone(),
-            instructions: planning
-                .instructions
-                .iter()
-                .map(|(task, text)| {
-                    (
-                        *task,
-                        crate::components::prompt::render_player_character(
-                            text,
-                            &context.session.player_character,
-                        ),
-                    )
-                })
-                .collect(),
-            config,
-            context,
-            input,
-            seed_material,
-            characterization_seed: None,
-            relationships: settings.relationships(),
-            relationship_pending: None,
-            relationship_finalized: false,
-            decision: super::super::drama::RoundDecision::default(),
-            drama_start_time,
-            output: None,
-        })
-    }
-    /// Only allocations made at this boundary may receive a new interpretation.
-    pub fn drawn_characterization_selections(
-        &self,
-    ) -> Vec<&crate::components::planning::drama::Selection> {
-        let turn = self.context.transcript.len() + 1;
-        self.state
-            .drama
-            .iter()
-            .flat_map(|state| {
-                state
-                    .directions
-                    .iter()
-                    .chain(state.pending_allocation.iter().map(|p| &p.direction))
-            })
-            .filter(|d| d.core.created_turn == turn)
-            .flat_map(|d| &d.core.selections)
-            .collect()
-    }
-
-    /// Consume checked opportunities once, after ordinary characterization assignment.
-    pub fn finalize_relationship_characterization(&mut self) -> Result<()> {
-        if !self.relationships.enabled {
-            return Ok(());
-        }
-        let pending = self
-            .relationship_pending
-            .as_ref()
-            .ok_or_else(|| invalid("relationship recognition has not been accepted"))?;
-        if pending.origin != self.boundary {
-            return Err(invalid(
-                "relationship recognition belongs to an obsolete planning boundary",
-            ));
-        }
-        let prohibited = pending.input.block_new_reason.is_some();
-        let jumped = self
-            .output
-            .as_ref()
-            .ok_or_else(|| invalid("planning endpoint has not been accepted"))?
-            .background
-            .advances_time_from(&self.context.current_time)?;
-        let ordinary = self.drawn_characterization_selections();
-        let opportunities: Vec<_> = pending
-            .input
-            .opportunities
-            .iter()
-            .filter(|opportunity| {
-                if prohibited || jumped {
-                    return false;
-                }
-                self.relationships.groups.iter().any(|group| {
-                    group.id == opportunity.group_id
-                        && self.state.background.foreground.contains(&group.actor)
-                        && (group.counterpart == self.context.session.player_character
-                            || self
-                                .state
-                                .background
-                                .foreground
-                                .contains(&group.counterpart))
-                        && !ordinary_relationship_group_is_assigned(group, &ordinary)
-                })
-            })
-            .cloned()
-            .collect();
-        let seed = crate::components::planning::drama::projection::sampling_seed(
-            &format!("{}:relationship-characterizations", self.seed_material),
-            self.context.session.last_turn_id.as_deref(),
-            &self.input,
-        )?;
-        let mut next = self.state.relationships.clone();
-        next.advance(
-            self.relationships,
-            &self.relationships.candidates,
-            &opportunities,
-            self.context.transcript.len() + 1,
-            &seed,
-        )?;
-        self.state.relationships = next;
-        self.relationship_pending = None;
-        self.relationship_finalized = true;
-        self.boundary = PlanningBoundaryId::new();
-        Ok(())
-    }
-
-    pub(crate) fn apply_draw_characterizations(
-        &mut self,
-        verdicts: crate::components::planning::recognition::DrawVerdicts<
-            crate::components::planning::recognition::DrawChecked,
-        >,
-    ) -> Result<()> {
-        if self.relationships.enabled && self.relationship_finalized {
-            return Err(invalid(
-                "ordinary characterization must precede relationship finalization",
-            ));
-        }
-        if self
-            .relationship_pending
-            .as_ref()
-            .is_some_and(|pending| pending.origin != self.boundary)
-        {
-            return Err(invalid(
-                "relationship recognition belongs to an obsolete planning boundary",
-            ));
-        }
-        let verdicts = verdicts.into_values_for(self.boundary)?.characterizations;
-        let config = self.config.ok_or_else(|| invalid("drama is disabled"))?;
-        let turn = self.context.transcript.len() + 1;
-        let seed = self
-            .characterization_seed
-            .as_deref()
-            .ok_or_else(|| invalid("characterization assignment requires an accepted draw"))?;
-        let state = self
-            .state
-            .drama
-            .as_mut()
-            .ok_or_else(|| invalid("missing drama state"))?;
-        let mut traces = Vec::new();
-        for direction in state
-            .directions
-            .iter_mut()
-            .chain(
-                state
-                    .pending_allocation
-                    .iter_mut()
-                    .map(|p| &mut p.direction),
-            )
-            .filter(|d| d.core.created_turn == turn)
-        {
-            let assigned =
-                config
-                    .characterizations()
-                    .assign(&mut direction.core.selections, &verdicts, seed);
-            traces.extend(assigned);
-        }
-        let realizations: Vec<_> = state
-            .directions
-            .iter()
-            .chain(state.pending_allocation.iter().map(|p| &p.direction))
-            .filter(|d| d.core.created_turn == turn)
-            .flat_map(|d| &d.core.selections)
-            .collect();
-        let realizations = serde_json::to_value(realizations)?;
-        if let Some(trace) = &mut state.last_trace {
-            trace["characterizations"] = serde_json::json!(traces);
-            if trace.get("realizations").is_some() {
-                trace["realizations"] = serde_json::json!(realizations);
-            }
-        }
-        self.boundary = PlanningBoundaryId::new();
-        if let Some(pending) = &mut self.relationship_pending {
-            pending.origin = self.boundary;
-        }
-        Ok(())
-    }
-
-    pub(super) fn characterization_candidates(
-        &self,
-    ) -> Vec<&crate::components::planning::characterization::Candidate> {
-        let Some(config) = self.config else {
-            return vec![];
-        };
-        config.characterizations().offered(
-            &self.state.background.foreground,
-            &self.context.session.player_character,
-        )
-    }
-
-    pub fn world_inputs(&self) -> Result<crate::components::planning::output::WorldInputs> {
-        let output = self
-            .output
-            .as_ref()
-            .ok_or_else(|| invalid("planner has not finished"))?;
-        Ok(
-            crate::components::planning::output::WorldInputs::from_background(
-                output.background.clone(),
-            ),
-        )
-    }
-    pub fn visible_changes(
-        &self,
-    ) -> Option<&[crate::components::planning::background::Perceptible]> {
-        self.output
-            .as_ref()
-            .map(|o| o.background.visible.as_slice())
-    }
-}
-
 fn validate_event_sources(
     state: &crate::components::planning::drama::DramaState,
     creative: &crate::components::planning::drama::events::CreativeState,
@@ -1393,157 +877,4 @@ fn validate_event_sources(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::components::context::StoryContext;
-    use crate::components::planning::proposals::{ProposalRejection, RejectionScope, Rejections};
-    use crate::components::planning::{
-        background::BackgroundUpdate, drama::events::*, state::PlanningState,
-    };
-    use crate::components::turns::PreparedTurn;
-    use crate::components::writing::TurnDraft;
-    use crate::contracts::persistence::Session;
-
-    const NOW: &str = "2026-10-20T12:00:00Z";
-
-    fn plan(at: &str) -> PlannedWorld {
-        PlannedWorld {
-            snapshot: PlanningState {
-                through_time: Some(at.into()),
-                ..PlanningState::default()
-            },
-            inputs: WorldInputs::from_background(BackgroundUpdate {
-                target_time: at.into(),
-                foreground: vec!["a".into()],
-                updates: vec![],
-                visible: vec![],
-            })
-            .with_timing(NOW, at),
-        }
-    }
-
-    #[test]
-    fn feedback_updates_views_and_commit_without_modifying_original_plan_or_facts() {
-        let mut plan = plan(NOW);
-        let drama = plan.snapshot.drama.as_mut().unwrap();
-        drama.creative.events.push(ActualEvent {
-            id: "event".into(),
-            source_direction: None,
-            actors: vec!["a".into()],
-            cause: "established cause".into(),
-            matter: "established fact".into(),
-            changes: vec![],
-            unresolved: vec![],
-            player_dependency: None,
-            status: EventStatus::Completed,
-            evidence: vec![Citation { turn: 1 }],
-        });
-        drama.creative.hooks.push(Hook {
-            id: "hook".into(),
-            event_id: "event".into(),
-            proposal: HookCandidate {
-                detail: "established detail".into(),
-                existing_evidence: None,
-                future_direction: "future opportunity".into(),
-                earliest_time: None,
-                required_conditions: vec![],
-                invalidating_conditions: vec![],
-            },
-            status: HookStatus::Ready,
-            evidence: vec![Citation { turn: 2 }],
-            ready_since: Some(3),
-            created_turn: 2,
-            reason: "ready".into(),
-        });
-        drama.creative.selected_payoff = Some(SelectedPayoff {
-            hook_id: "hook".into(),
-            opening: Opening {
-                beginning: "rejected opening".into(),
-                new_details: vec![],
-                actors: vec!["a".into()],
-                selection_actors: vec!["a".into()],
-                unresolved: "next".into(),
-            },
-        });
-        let original = plan.snapshot.clone();
-        let mut review = PlanReview::new(Some(plan.clone()), 3);
-        let mut another_review = PlanReview::new(Some(plan.clone()), 3);
-        let checked = Rejections::new(vec![ProposalRejection {
-            proposal_ref: "payoff:hook:turn-3".into(),
-            scope: RejectionScope::CurrentProposal,
-            faulty_premise: "incorrect premise".into(),
-            basis: "established evidence".into(),
-        }])
-        .check(review.proposals(), true)
-        .unwrap();
-        assert!(another_review.merge_feedback("audit", &checked).is_err());
-        assert!(another_review.rejections().is_empty());
-        review.merge_feedback("audit", &checked).unwrap();
-        review.refresh();
-        review.refresh();
-        for view in [
-            serde_json::to_string(&review.writing_view()).unwrap(),
-            serde_json::to_string(&review.review_view()).unwrap(),
-        ] {
-            assert!(!view.contains("rejected opening"));
-        }
-        assert_eq!(plan.snapshot, original);
-        let (reviewed, records) = review.into_parts();
-        assert_eq!(records.len(), 1);
-        let document = reviewed.unwrap().into_commit().into_document().unwrap();
-        let committed: PlanningState = document.decode(20).unwrap();
-        let creative = &committed.drama.unwrap().creative;
-        let before = &original.drama.unwrap().creative;
-        assert_eq!(creative.events, before.events);
-        assert_eq!(creative.hooks, before.hooks);
-        assert!(creative.selected_payoff.is_none());
-        assert_eq!(creative.proposal_rejections.len(), 1);
-    }
-
-    #[test]
-    fn turn_completion_checks_timeline_and_preserves_planning_document() {
-        let context = StoryContext {
-            session: Session {
-                id: "session".into(),
-                player_character: "player".into(),
-                scene_id: None,
-                fork_origin: None,
-                last_turn_id: None,
-                context_revision: 0,
-            },
-            current_time: NOW.into(),
-            scene_context: String::new(),
-            transcript: vec![],
-        };
-        let draft = TurnDraft {
-            elapsed_minutes: 2,
-            narrative: "a: hello".into(),
-            options: vec![],
-        };
-        for at in ["2026-10-20T11:59:00Z", "invalid"] {
-            assert!(PreparedTurn::new(&context, draft.clone(), Some(plan(at))).is_err());
-        }
-        for (planned, expected_end) in [
-            (None, "2026-10-20T12:02:00Z"),
-            (Some(plan(NOW)), "2026-10-20T12:02:00Z"),
-            (Some(plan("2026-10-20T12:10:00Z")), "2026-10-20T12:12:00Z"),
-        ] {
-            let original = planned.as_ref().map(|p| p.snapshot.clone());
-            let (world, end, result) = PreparedTurn::new(&context, draft.clone(), planned)
-                .unwrap()
-                .into_parts();
-            assert_eq!(end, expected_end);
-            assert_eq!(result, draft);
-            let decoded = world.map(|p| {
-                p.into_document()
-                    .unwrap()
-                    .decode::<PlanningState>(20)
-                    .unwrap()
-            });
-            assert_eq!(decoded, original);
-        }
-    }
 }

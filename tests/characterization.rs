@@ -4,7 +4,6 @@ mod planning_test_support;
 use nekos::components::context::StoryContext;
 use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::characterization::Chosen;
-use nekos::components::planning::characterization::Config;
 use nekos::components::planning::drama::Direction;
 use nekos::components::planning::drama::DirectionCore;
 use nekos::components::planning::drama::DramaState;
@@ -324,20 +323,20 @@ fn old_selection_and_mixed_direction_lifetime() {
     assert!(!brief.contains("weight"));
 }
 #[test]
-fn default_catalog_validates_and_rejects_unknown_facet_or_duplicate_id() {
+fn configured_catalog_validates_even_when_disabled_and_rejects_unknown_facet_or_duplicate_id() {
     let cfg = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     let chars = cfg.planner.unwrap().characters;
     let mut c: nekos::components::planning::drama::DramaConfig =
         cfg.drama_designer.unwrap().into_unchecked();
     assert!(c.clone().check(&chars).is_ok());
+    c.characterizations_mut().enabled = false;
+    assert!(!c.clone().check(&chars).unwrap().characterizations().enabled);
     c.characterizations_mut().candidates[0].facet_id = "missing".into();
     assert!(c.clone().check(&chars).is_err());
     let mut c = config();
     let duplicate = c.characterizations().candidates[0].clone();
     c.characterizations_mut().candidates.push(duplicate);
     assert!(c.clone().check(&chars).is_err());
-    let disabled = Config::default();
-    assert!(!disabled.enabled);
 }
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -362,7 +361,11 @@ fn ordinary_allocations_wait_for_post_draw_characterizations() {
         .candidates
         .retain(|c| c.actor == "红豆" && c.facet_id == "azuki_1");
     *cfg.probability_divisor_mut() = 0.00001;
-    *cfg.cast_size_weights_mut() = [1, 0, 0];
+    *cfg.cast_size_weights_mut() = nekos::components::planning::CastSizeWeights {
+        single: 1,
+        pair: 0,
+        trio: 0,
+    };
     let chars = vec!["红豆".into(), "椰子".into()];
     let assessment:nekos::components::planning::drama::InterventionAssessment=serde_json::from_value(json!({"reviews":[],"eligibility":chars.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),"block_new_reason":null,"facts":{"events":[],"event_updates":[],"hooks":[]},"activity_turns":[],"required_actors":[]})).unwrap();
     let mut ordinary = DramaState::default();

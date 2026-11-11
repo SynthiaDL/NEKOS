@@ -1,4 +1,4 @@
-use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, draft, output, prompts};
 use crate::common::{StartupFixture, TestPlanningClient};
 use nekos::components::review::types::VerificationResult;
 use nekos::components::sessions::create_session;
@@ -34,7 +34,7 @@ impl StructuredClient for RepetitionClient {
 
 #[derive(Clone)]
 struct Audits {
-    inner: FakeCorrector,
+    inner: FakeReviewClient,
     verifications: Arc<Mutex<Vec<String>>>,
 }
 impl StructuredClient for Audits {
@@ -90,7 +90,7 @@ fn assemble(
 }
 
 fn audits(verifications: Vec<VerificationResult>) -> Audits {
-    let inner = FakeCorrector::passing(2);
+    let inner = FakeReviewClient::passing(2);
     *inner.verification.lock().unwrap() =
         verifications.into_iter().map(Ok).collect::<VecDeque<_>>();
     Audits {
@@ -176,7 +176,7 @@ async fn seed(storage: &Storage, session: &str) {
     crate::common::fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Ok(draft("巧克力：主人又夸我啦！"))]),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         prompts(),
     )
     .unwrap()
@@ -274,7 +274,7 @@ async fn soft_repetition_uses_existing_revision_and_is_not_redrawn_after_verific
     assert_eq!(input["recent_history"][0]["user_input"], "先喝一口茶");
     assert_eq!(
         input["policy"],
-        serde_json::json!({"recent_window":8,"focus_window":4,"episode_window":16})
+        serde_json::json!({"recent_window":8,"focus_window":4,"replay_window":16})
     );
     let draft_requests = draft_requests.lock().unwrap();
     assert_eq!(draft_requests.len(), 3);

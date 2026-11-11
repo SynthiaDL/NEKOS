@@ -18,8 +18,24 @@ fn invalid(message: &str) -> Error {
     Error::InvalidModelOutput(format!("drama designer: {message}"))
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CastSizeWeights {
+    pub single: u32,
+    pub pair: u32,
+    pub trio: u32,
+}
+impl CastSizeWeights {
+    pub fn as_array(self) -> [u32; 3] {
+        [self.single, self.pair, self.trio]
+    }
+    pub fn sum(self) -> u64 {
+        u64::from(self.single) + u64::from(self.pair) + u64::from(self.trio)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct InterventionConfig {
     pub activity_coupling: ActivityCouplingConfig,
     /// Actual appearance feedback for dramatic casting.
@@ -33,19 +49,6 @@ pub struct InterventionConfig {
     pub sampling_seed: Option<String>,
 }
 
-impl Default for InterventionConfig {
-    fn default() -> Self {
-        Self {
-            activity_coupling: ActivityCouplingConfig::default(),
-            diversity: DiversityConfig::default(),
-            cooldown_turns: 2,
-            activity_time: crate::components::planning::drama::time::ActivityTimeConfig::default(),
-            max_direction_actors: 4,
-            sampling_seed: None,
-        }
-    }
-}
-
 impl InterventionConfig {
     fn validate(&self) -> Result<()> {
         let d = &self.diversity;
@@ -55,30 +58,24 @@ impl InterventionConfig {
         if self.max_direction_actors == 0 {
             return Err(invalid("invalid intervention configuration"));
         }
+        if self
+            .sampling_seed
+            .as_ref()
+            .is_some_and(|seed| seed.trim().is_empty())
+        {
+            return Err(invalid("sampling_seed must not be empty"));
+        }
         Ok(())
     }
 }
 
 /// Experimental gate: judge current coordination before any local casting.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct ActivityCouplingConfig {
     pub enabled: bool,
     pub instructions: String,
-    pub verbal_facets: Vec<String>,
-}
-impl Default for ActivityCouplingConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            instructions: include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/prompts/nekopara-activity-coupling.md"
-            ))
-            .into(),
-            verbal_facets: vec![],
-        }
-    }
+    pub strong_coupling_allowed_facets: Vec<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -108,14 +105,6 @@ pub enum Impact {
 pub struct DiversityConfig {
     pub appearance_window: usize,
     pub appearance_penalty: u64,
-}
-impl Default for DiversityConfig {
-    fn default() -> Self {
-        Self {
-            appearance_window: 8,
-            appearance_penalty: 2,
-        }
-    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -419,7 +408,7 @@ mod tests {
         let (mut c, _, _) = intervention_fixture();
         c.intervention_mut().diversity = DiversityConfig {
             appearance_window: 1,
-            ..Default::default()
+            appearance_penalty: 2,
         };
         let c = c.check(&["a".into(), "b".into(), "c".into()]).unwrap();
         let mut s = DramaState::default();
@@ -490,7 +479,6 @@ mod tests {
 
     pub(super) fn intervention_fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
         let (mut c, a, actors) = fixture();
-        *c.intervention_mut() = InterventionConfig::default();
         *c.probability_divisor_mut() = 12.0;
         *c.turn_pressure_mut() = 1.0;
         (
@@ -513,7 +501,10 @@ mod tests {
         let (mut config, assessment, actors) = intervention_fixture();
         *config.turn_pressure_mut() = 100.0;
         config.intervention_mut().activity_coupling.enabled = true;
-        config.intervention_mut().activity_coupling.verbal_facets = vec!["f0".into()];
+        config
+            .intervention_mut()
+            .activity_coupling
+            .strong_coupling_allowed_facets = vec!["f0".into()];
         config.facets_mut()[0].profiles =
             crate::components::planning::drama::realization::default_profiles();
         let gate = ActivityCoupling {
@@ -553,7 +544,7 @@ mod tests {
         config
             .intervention_mut()
             .activity_coupling
-            .verbal_facets
+            .strong_coupling_allowed_facets
             .clear();
         let mut empty = DramaState {
             activity_coupling: Some(gate),
@@ -727,7 +718,11 @@ mod tests {
     fn ordinary_cast_uses_equal_actor_weights() {
         let (mut c, a, actors) = intervention_fixture();
         *c.turn_pressure_mut() = 12.0;
-        *c.cast_size_weights_mut() = [1, 0, 0];
+        *c.cast_size_weights_mut() = CastSizeWeights {
+            single: 1,
+            pair: 0,
+            trio: 0,
+        };
         let mut drawn = BTreeSet::new();
         for seed in 0..100 {
             let mut state = DramaState::default();
@@ -1054,10 +1049,52 @@ mod tests {
 
     fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
         let actors: Vec<String> = ["a", "b", "c"].into_iter().map(String::from).collect();
+        let step = crate::components::planning::drama::events::OpeningStepConfig {
+            recent_events: 8,
+            history_window: 8,
+            timeout_seconds: 180,
+            instructions: "fixture step instructions".into(),
+        };
+        let task = crate::components::planning::drama::events::CreativeTaskConfig {
+            candidate_count: 5,
+            recent_events: 8,
+            history_window: 8,
+            timeout_seconds: 180,
+            instructions: "fixture creative instructions".into(),
+        };
         let config = DramaConfig::new(
-            crate::components::planning::characterization::Config::default(),
-            crate::components::planning::drama::events::CreativePlanningConfig::default(),
-            InterventionConfig::default(),
+            crate::components::planning::characterization::Config {
+                enabled: false,
+                candidates: vec![],
+            },
+            crate::components::planning::drama::events::CreativePlanningConfig {
+                opening_review_enabled: false,
+                opening_comedy: crate::components::planning::drama::events::OpeningComedyConfig {
+                    enabled: false,
+                    probability: 0.25,
+                },
+                opening: task.clone(),
+                setups: task.clone(),
+                payoff: task,
+                opening_review: step.clone(),
+                opening_revision: step,
+            },
+            InterventionConfig {
+                activity_coupling: ActivityCouplingConfig {
+                    enabled: false,
+                    instructions: "fixture coupling instructions".into(),
+                    strong_coupling_allowed_facets: vec![],
+                },
+                diversity: DiversityConfig {
+                    appearance_window: 8,
+                    appearance_penalty: 2,
+                },
+                cooldown_turns: 2,
+                activity_time:
+                    crate::components::planning::drama::time::ActivityTimeConfig::default(),
+                max_direction_actors: 4,
+                sampling_seed: None,
+            },
             true,
             (0..3)
                 .map(|n| Facet {
@@ -1076,7 +1113,11 @@ mod tests {
             30.0,
             5.0,
             10.0,
-            [1, 2, 1],
+            CastSizeWeights {
+                single: 1,
+                pair: 2,
+                trio: 1,
+            },
         );
         let assessment = InterventionAssessment {
             facts: crate::components::planning::drama::events::FactReview::default(),
@@ -1247,7 +1288,11 @@ mod tests {
     fn cumulative_reviews_preserve_committed_realization_and_reject_duplicate_evidence() {
         let (mut config, mut assessment, actors) = intervention_fixture();
         *config.turn_pressure_mut() = 12.0;
-        *config.cast_size_weights_mut() = [1, 0, 0];
+        *config.cast_size_weights_mut() = CastSizeWeights {
+            single: 1,
+            pair: 0,
+            trio: 0,
+        };
         let mut state = DramaState::default();
         state
             .directions

@@ -9,42 +9,53 @@ use crate::{
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WritingConfigFile {
     version: u32,
-    writer: RawWriter,
-    revision: RawRevision,
+    draft: RawStageWritingConfig,
+    revision: RawStageWritingConfig,
 }
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawWriter {
+struct RawStageWritingConfig {
     instructions_files: Vec<PathBuf>,
-    #[serde(rename = "options_enabled")]
     suggested_options_enabled: bool,
     thinking_enabled: bool,
-    revision_thought_signatures: bool,
+    retain_attempt_thought_signatures: bool,
     turn_reminder_file: String,
 }
-fn writer(base: &Path, r: &RawWriter) -> Result<WritingConfig> {
-    Ok(WritingConfig {
-        instructions: instructions(base, &r.instructions_files)?,
-        suggested_options_enabled: r.suggested_options_enabled,
-        thinking_enabled: r.thinking_enabled,
-        revision_thought_signatures: r.revision_thought_signatures,
-        turn_reminder: if r.turn_reminder_file == "none" {
+
+impl RawStageWritingConfig {
+    fn resolve(&self, base: &Path, stage: &str) -> Result<WritingConfig> {
+        let turn_reminder = if self.turn_reminder_file == "none" {
             None
+        } else if self.turn_reminder_file.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "turn_reminder_file must be a path or \"none\"".into(),
+            )
+            .at_field(format!("{stage}.turn_reminder_file")));
         } else {
-            Some(read(base, Path::new(&r.turn_reminder_file))?)
-        },
-    })
+            Some(read(base, Path::new(&self.turn_reminder_file))?)
+        };
+        Ok(WritingConfig {
+            instructions: instructions(base, &self.instructions_files)?,
+            suggested_options_enabled: self.suggested_options_enabled,
+            thinking_enabled: self.thinking_enabled,
+            retain_attempt_thought_signatures: self.retain_attempt_thought_signatures,
+            turn_reminder,
+        })
+    }
 }
+
 impl WritingConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 1 {
+        if file.version != 2 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported writing config version {}; only v1 is supported",
+                "unsupported writing config version {}; only v2 is supported",
                 file.version
             )));
         }
@@ -54,36 +65,10 @@ impl WritingConfigFile {
         let source = read(Path::new("."), path).map_err(|error| error.at_file(path))?;
         Self::parse(&source).map_err(|error| error.at_file(path))
     }
-    pub fn writer(&self, base: &Path) -> Result<CheckedWritingConfig> {
-        let config = writer(base, &self.writer)?;
-        config.check()
+    pub fn draft(&self, base: &Path) -> Result<CheckedWritingConfig> {
+        self.draft.resolve(base, "draft")?.check()
     }
     pub fn revision(&self, base: &Path) -> Result<CheckedWritingConfig> {
-        let config = revision(base, &self.revision)?;
-        config.check()
+        self.revision.resolve(base, "revision")?.check()
     }
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawRevision {
-    instructions_files: Vec<PathBuf>,
-    #[serde(rename = "options_enabled")]
-    suggested_options_enabled: bool,
-    thinking_enabled: bool,
-    revision_thought_signatures: bool,
-    turn_reminder_file: String,
-}
-fn revision(base: &Path, r: &RawRevision) -> Result<WritingConfig> {
-    Ok(WritingConfig {
-        instructions: instructions(base, &r.instructions_files)?,
-        suggested_options_enabled: r.suggested_options_enabled,
-        thinking_enabled: r.thinking_enabled,
-        revision_thought_signatures: r.revision_thought_signatures,
-        turn_reminder: if r.turn_reminder_file == "none" {
-            None
-        } else {
-            Some(read(base, Path::new(&r.turn_reminder_file))?)
-        },
-    })
 }

@@ -1,6 +1,6 @@
 //! Schedule two independent checks over the same revision.
 use super::{
-    Assessment, AttemptTrace, NarrativeTurn, Result, ReviewFeedback, RevisionState,
+    Assessment, AttemptTrace, NarrativeTurn, Result, ReviewWorldContext, RevisionState,
     TurnNarrativePipeline,
 };
 use crate::inference::types::StructuredClient;
@@ -10,11 +10,11 @@ pub(super) struct RevisionCheck<'a> {
     pub(super) state: &'a RevisionState,
     pub(super) round: usize,
 }
-impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
+impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     pub(super) async fn verify_revision(
         &self,
         scope: &NarrativeTurn<'_>,
-        feedback: &ReviewFeedback,
+        world_context: &ReviewWorldContext,
         check: RevisionCheck<'_>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<(
@@ -25,14 +25,17 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         Assessment,
     )> {
         let component = self.verification();
-        let auditing = Self::auditing(
-            self.revision_continuity_client,
-            &self.review.revision_continuity,
-        );
+        let revision_continuity = self.revision_continuity();
         let turn = scope.turn();
         let (verification, continuity) = futures::join!(
-            component.verify(&turn, feedback, check.original, check.revised, check.state),
-            auditing.continuity(&turn, feedback, check.revised)
+            component.verify(
+                &turn,
+                world_context,
+                check.original,
+                check.revised,
+                check.state
+            ),
+            revision_continuity.check(&turn, world_context, check.revised)
         );
         let stage = if check.round == 1 {
             "verification".into()
@@ -60,8 +63,7 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
                 .await?;
         }
         let verification = verification?;
-        let continuity =
-            Assessment::from_output(&self.review.revision_continuity, continuity?.value);
+        let continuity = Assessment::from_revision_continuity(continuity?.value)?;
         Ok((verification.value, continuity))
     }
 }

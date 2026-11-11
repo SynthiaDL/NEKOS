@@ -28,7 +28,7 @@ impl ReplayClient {
         &self,
         request: &AuditRequest,
     ) -> nekos::Result<
-        nekos::components::review::client::CorrectorOutput<
+        nekos::components::review::client::ReviewOutput<
             nekos::components::review::types::AuditResult,
         >,
     > {
@@ -192,18 +192,33 @@ async fn run_all(
     results.into_iter().collect()
 }
 
+#[derive(clap::Parser)]
+struct Args {
+    directory: PathBuf,
+    backend: String,
+    model: String,
+    effort: String,
+    label: String,
+    parallel_sessions: usize,
+}
+
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
+    let Args {
+        directory: dir,
+        backend,
+        model,
+        effort,
+        label,
+        parallel_sessions: parallel,
+    } = <Args as clap::Parser>::parse();
+    if parallel == 0 {
+        return Err(
+            ConfigError::InvalidConfiguration("parallel_sessions must be positive".into()).into(),
+        );
+    }
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
-    let args: Vec<String> = std::env::args().collect();
-    let dir = PathBuf::from(&args[1]);
-    let (backend, model, effort, label) = (&args[2], &args[3], &args[4], &args[5]);
-    let parallel = args
-        .get(6)
-        .expect("explicit parallel session count")
-        .parse()
-        .expect("parallel sessions");
     // NEKOS_REVIEW_CONFIG lets a backend-specific prompt variant replay without editing review.toml.
     let prompt_path = std::env::var_os("NEKOS_REVIEW_CONFIG")
         .map(PathBuf::from)
@@ -212,8 +227,8 @@ async fn main() -> nekos::Result<()> {
                 "NEKOS_REVIEW_CONFIG must name the review configuration for this experiment".into(),
             )
         })?;
-    let prompts = nekos::components::review::config::review::load_review_config(&prompt_path)?;
-    let out = dir.join("runs").join(label);
+    let prompts = nekos::components::review::config::file::load_review_config(&prompt_path)?;
+    let out = dir.join("runs").join(&label);
     std::fs::create_dir_all(&out)?;
     let backend = match backend.as_str() {
         "deepseek" => "deepseek",
@@ -225,14 +240,22 @@ async fn main() -> nekos::Result<()> {
             );
         }
     };
-    let config: nekos::config::ClientConfig = serde_json::from_value(serde_json::json!({
-        "backend": backend,
-        "model": model,
-        "reasoning_effort": effort,
-        "thinking": "backend",
-        "provider": "",
-        "max_output_tokens": 0,
-    }))?;
+    let config: nekos::config::ClientConfig = if backend == "deepseek" {
+        serde_json::from_value(serde_json::json!({
+            "backend": backend,
+            "model": model,
+            "reasoning_effort": effort,
+            "thinking": "backend",
+            "max_output_tokens": "unlimited",
+        }))?
+    } else {
+        serde_json::from_value(serde_json::json!({
+            "backend": backend,
+            "model": model,
+            "reasoning_effort": effort,
+            "thinking": "backend",
+        }))?
+    };
     let store = nekos::storage::Storage::open(out.join("probe.sqlite3")).await?;
     let config = nekos::config::prepare_client(config, runtime.llm_backends())?;
     let client = if backend == "deepseek" && std::env::var_os("NEKOS_CLAIM_LEDGER").is_some() {

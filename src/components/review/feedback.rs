@@ -4,25 +4,27 @@ use crate::components::planning::proposals::RejectionRecord;
 use crate::components::planning::proposals::Rejections;
 use crate::components::planning::proposals::RejectionsChecked;
 
-/// Owns tentative proposal changes and their rendered views throughout this attempt.
-pub(crate) struct ReviewFeedback {
+/// Owns tentative proposal changes and rendered world inputs throughout this attempt.
+pub(crate) struct ReviewWorldContext {
     plan: crate::components::planning::PlanReview,
     pub(crate) writer_world_input: String,
     pub(crate) review_world_input: String,
+    pub(crate) expression_world_input: String,
 }
-impl ReviewFeedback {
+impl ReviewWorldContext {
     pub(crate) fn new(
         plan: Option<crate::components::planning::PlannedWorld>,
         turn: usize,
     ) -> Result<Self> {
         let plan = crate::components::planning::PlanReview::new(plan, turn);
-        let mut feedback = Self {
+        let mut world_context = Self {
             plan,
             writer_world_input: String::new(),
             review_world_input: String::new(),
+            expression_world_input: String::new(),
         };
-        feedback.refresh()?;
-        Ok(feedback)
+        world_context.refresh()?;
+        Ok(world_context)
     }
     pub(crate) fn merge(
         &mut self,
@@ -50,17 +52,24 @@ impl ReviewFeedback {
         self.writer_world_input = match self.plan.writing_view() {
             Some(view) => crate::components::writing::inputs::render_world_input(
                 view,
-                self.plan
-                    .inputs()
-                    .and_then(|i| i.timing())
-                    .map(|t| (t.previous_time(), t.narrative_start())),
+                self.plan.inputs().and_then(|i| i.timing()).map(|t| {
+                    crate::components::writing::inputs::TurnTiming {
+                        previous_time: t.previous_time(),
+                        narrative_start: t.narrative_start(),
+                    }
+                }),
             )?,
             None => String::new(),
         } + &metadata;
-        self.review_world_input = super::inputs::render_world_input(
-            self.plan.inputs(),
-            self.plan.review_view().as_ref(),
-        )? + &metadata;
+        let review_view = self.plan.review_view();
+        self.expression_world_input = review_view
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?
+            .unwrap_or_default();
+        self.review_world_input =
+            super::inputs::render_world_input(self.plan.inputs(), review_view.as_ref())?
+                + &metadata;
         Ok(())
     }
     pub(crate) fn new_rejections(&self) -> &[RejectionRecord] {
@@ -81,8 +90,8 @@ mod tests {
     use super::*;
     #[test]
     fn checked_feedback_cannot_cross_catalogs_even_when_their_contents_match() {
-        let mut first = ReviewFeedback::new(None, 1).unwrap();
-        let mut second = ReviewFeedback::new(None, 1).unwrap();
+        let mut first = ReviewWorldContext::new(None, 1).unwrap();
+        let mut second = ReviewWorldContext::new(None, 1).unwrap();
         let checked = Rejections::new(vec![])
             .check(first.proposals(), false)
             .unwrap();

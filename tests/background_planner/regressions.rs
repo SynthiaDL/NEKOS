@@ -173,7 +173,11 @@ fn capacity_limits_new_batch() {
     drama.intervention_mut().activity_coupling.enabled = false;
     *drama.turn_pressure_mut() = 12.0;
     *drama.probability_divisor_mut() = 1.0;
-    *drama.cast_size_weights_mut() = [0, 0, 1];
+    *drama.cast_size_weights_mut() = nekos::components::planning::CastSizeWeights {
+        single: 0,
+        pair: 0,
+        trio: 1,
+    };
     let actors = planning.characters.clone();
     *drama.facets_mut() = vec![Facet {
         id: "simple".into(),

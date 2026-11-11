@@ -1,6 +1,6 @@
 use super::support::{
-    CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, draft, endpoint_prompts,
-    event_prompts, warmup_drama,
+    CreativeClient, EndpointClient, FakeReviewClient, FakeWriter, database, draft,
+    endpoint_prompts, event_prompts, warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
@@ -31,7 +31,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
             "writer failed".into(),
         )
         .into())]),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config.clone(),
     )
     .unwrap()
@@ -42,10 +42,15 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
-    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(2), config)
-        .unwrap()
-        .with_fixture_recognition(Arc::new(planner.clone()))
-        .with_fixture_creative(Arc::new(creator.clone()));
+    let runtime = fixture_runtime(
+        storage.clone(),
+        writer,
+        FakeReviewClient::passing(2),
+        config,
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(planner.clone()))
+    .with_fixture_creative(Arc::new(creator.clone()));
     let first = runtime.run_turn(&session.id, "", "retry").await.unwrap();
     let second = runtime.run_turn(&session.id, "继续", "next").await.unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
@@ -96,7 +101,7 @@ async fn no_opening_candidates_keeps_base_and_time_pressure() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config,
     )
     .unwrap()
@@ -132,7 +137,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         p,
     )
     .unwrap()
@@ -174,7 +179,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         Ok(draft("香草：看到了，很好看。")),
     ]);
     let received_inputs = writer.writes.clone();
-    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(5), p)
+    let runtime = fixture_runtime(storage.clone(), writer, FakeReviewClient::passing(5), p)
         .unwrap()
         .with_fixture_recognition(Arc::new(planner.clone()))
         .with_fixture_creative(Arc::new(creator.clone()));
@@ -315,7 +320,7 @@ async fn designer_setups_and_opening_run_concurrently() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         prompts,
     )
     .unwrap()
@@ -370,7 +375,7 @@ async fn comedy_policy_change_invalidates_preparation_without_changing_candidate
     let runtime = fixture_runtime(
         storage.clone(),
         first_writer,
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config.clone(),
     )
     .unwrap()
@@ -389,10 +394,15 @@ async fn comedy_policy_change_invalidates_preparation_without_changing_candidate
     });
     let writer = FakeWriter::successful(1);
     let inputs = writer.writes.clone();
-    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
-        .unwrap()
-        .with_fixture_recognition(Arc::new(planner))
-        .with_fixture_creative(Arc::new(creator.clone()));
+    let runtime = fixture_runtime(
+        storage.clone(),
+        writer,
+        FakeReviewClient::passing(1),
+        config,
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(planner))
+    .with_fixture_creative(Arc::new(creator.clone()));
     runtime
         .run_turn(&session.id, "", "comedy-retry")
         .await

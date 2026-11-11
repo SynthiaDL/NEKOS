@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use crate::components::context::StoryContext;
 use crate::components::writing::TurnDraft;
 
-pub fn corrector_context_input(context: &StoryContext, after: usize, user_input: &str) -> String {
+pub fn review_context_input(context: &StoryContext, after: usize, user_input: &str) -> String {
     let mut output = String::from("## 缓存锚点后的对话记录\n");
     append_transcript(&mut output, &context.transcript[after..]);
     let _ = write!(
@@ -22,7 +22,7 @@ pub fn corrector_context_input(context: &StoryContext, after: usize, user_input:
     output
 }
 
-pub fn corrector_shared_input(
+pub fn review_shared_input(
     context: &StoryContext,
     after: usize,
     user_input: &str,
@@ -30,11 +30,11 @@ pub fn corrector_shared_input(
 ) -> String {
     let mut output = String::from("## 缓存锚点后的对话记录\n");
     append_transcript(&mut output, &context.transcript[after..]);
-    output.push_str(&corrector_candidate_input(context, user_input, draft));
+    output.push_str(&review_candidate_input(context, user_input, draft));
     output
 }
 
-pub fn corrector_candidate_input(
+pub fn review_candidate_input(
     context: &StoryContext,
     user_input: &str,
     draft: &TurnDraft,
@@ -106,7 +106,7 @@ pub fn proposal_feedback_input(proposals: &[Proposal], records: &[RejectionRecor
 
 #[cfg(test)]
 mod tests {
-    use super::{corrector_candidate_input, corrector_shared_input, verification_input};
+    use super::{review_candidate_input, review_shared_input, verification_input};
     use crate::components::context::StoryContext;
     use crate::components::context::TranscriptTurn;
     use crate::components::writing::TurnDraft;
@@ -244,14 +244,14 @@ mod tests {
     }
 
     #[test]
-    fn corrector_sees_full_context_and_candidate() {
+    fn review_sees_full_context_and_candidate() {
         let context = context();
         let prefix = format!(
             "{}{}",
             context_cache_prefix(&context),
             render_transcript_prefix(&context, 1)
         );
-        let input = corrector_shared_input(
+        let input = review_shared_input(
             &context,
             1,
             "嘉祥：午饭吃什么？",
@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn recent_corrector_context_uses_only_requested_turns() {
+    fn recent_review_context_uses_only_requested_turns() {
         let mut context = context();
         let mut older = context.transcript[0].clone();
         older.turn.id = "turn-0".into();
@@ -275,7 +275,7 @@ mod tests {
         context.transcript.insert(0, older);
 
         let recent = recent_transcript_input(&context, 1);
-        let candidate = corrector_candidate_input(
+        let candidate = review_candidate_input(
             &context,
             "嘉祥：午饭吃什么？",
             &TurnDraft {

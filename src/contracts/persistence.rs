@@ -24,6 +24,12 @@ pub struct Session {
     pub context_revision: u64,
 }
 
+impl Session {
+    pub fn boundary(&self) -> Boundary {
+        Boundary::from(self)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForkOrigin {
     pub session_id: String,

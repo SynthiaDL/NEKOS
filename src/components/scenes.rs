@@ -32,7 +32,7 @@ pub struct SceneFile<State = SceneChecked> {
     version: u32,
     id: String,
     title: String,
-    current_time: String,
+    initial_time: String,
     context: String,
     #[serde(skip)]
     #[access(skip)]
@@ -54,7 +54,7 @@ impl<'de> Deserialize<'de> for SceneFile<Unchecked> {
             version: u32,
             id: String,
             title: String,
-            current_time: String,
+            initial_time: String,
             context: String,
         }
         let w = Wire::deserialize(d)?;
@@ -62,7 +62,7 @@ impl<'de> Deserialize<'de> for SceneFile<Unchecked> {
             w.version,
             w.id,
             w.title,
-            w.current_time,
+            w.initial_time,
             w.context,
         ))
     }
@@ -72,14 +72,14 @@ impl SceneFile<Unchecked> {
         version: u32,
         id: String,
         title: String,
-        current_time: String,
+        initial_time: String,
         context: String,
     ) -> Self {
         Self {
             version,
             id,
             title,
-            current_time,
+            initial_time,
             context,
             state: Unchecked,
         }
@@ -90,15 +90,15 @@ impl SceneFile<Unchecked> {
             version: self.version,
             id: self.id,
             title: self.title,
-            current_time: self.current_time,
+            initial_time: self.initial_time,
             context: self.context,
             state: SceneChecked,
         })
     }
     fn validate(&self) -> Result<()> {
-        if self.version != 1 {
+        if self.version != 2 {
             return Err(Error::InvalidScene(format!(
-                "unsupported version {}; expected 1",
+                "unsupported version {}; expected 2",
                 self.version
             )));
         }
@@ -112,10 +112,38 @@ impl SceneFile<Unchecked> {
                 "scene context must not be empty".into(),
             ));
         }
-        OffsetDateTime::parse(&self.current_time, &Rfc3339)
+        if self.initial_time.trim() != self.initial_time {
+            return Err(Error::InvalidScene(
+                "scene initial_time must not have surrounding whitespace".into(),
+            ));
+        }
+        OffsetDateTime::parse(&self.initial_time, &Rfc3339)
             .map_err(|error| Error::InvalidScene(error.to_string()))?;
+        if let Some(header_time) = self
+            .context
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .and_then(|line| line.strip_prefix("### 时间："))
+            && header_time.trim() != self.initial_time
+        {
+            return Err(Error::InvalidScene(format!(
+                "scene context time header {:?} does not match initial_time {:?}",
+                header_time.trim(),
+                self.initial_time
+            )));
+        }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneParts {
+    pub version: u32,
+    pub id: String,
+    pub title: String,
+    pub initial_time: String,
+    pub context: String,
 }
 
 impl SceneFile<SceneChecked> {
@@ -124,14 +152,14 @@ impl SceneFile<SceneChecked> {
         let scene: SceneFile<Unchecked> = toml::from_str(&source)?;
         scene.check()
     }
-    pub fn into_parts(self) -> (u32, String, String, String, String) {
-        (
-            self.version,
-            self.id,
-            self.title,
-            self.current_time,
-            self.context,
-        )
+    pub fn into_parts(self) -> SceneParts {
+        SceneParts {
+            version: self.version,
+            id: self.id,
+            title: self.title,
+            initial_time: self.initial_time,
+            context: self.context,
+        }
     }
 }
 
@@ -141,20 +169,38 @@ mod tests {
     use crate::contracts::state::Unchecked;
 
     #[test]
-    fn invariant_scene_has_valid_current_time_and_nonempty_context() {
+    fn invariant_scene_has_valid_initial_time_and_nonempty_context() {
         let valid = SceneFile::<Unchecked> {
             state: Unchecked,
-            version: 1,
+            version: 2,
             id: "bakery".into(),
             title: "Bakery".into(),
-            current_time: "2026-09-03T12:00:00+09:00".into(),
+            initial_time: "2026-09-03T12:00:00+09:00".into(),
             context: "### 时间：2026-09-03T12:00:00+09:00\n\n世界：店内很安静。".into(),
         };
         valid.clone().check().unwrap();
 
+        let mut old_version = valid.clone();
+        old_version.version = 1;
+        assert!(old_version.check().is_err());
+
         let mut invalid = valid.clone();
-        invalid.current_time = "noon".into();
+        invalid.initial_time = "noon".into();
         assert!(invalid.check().is_err());
+
+        let mut padded_time = valid.clone();
+        padded_time.initial_time = " 2026-09-03T12:00:00+09:00 ".into();
+        assert!(padded_time.check().is_err());
+
+        let mut mismatched_header = valid.clone();
+        mismatched_header.context =
+            "### 时间：2026-09-03T13:00:00+09:00\n\n世界：店内很安静。".into();
+        assert!(mismatched_header.check().is_err());
+
+        let mut blank_line_before_mismatched_header = valid.clone();
+        blank_line_before_mismatched_header.context =
+            "\n  \n### 时间：2026-09-03T13:00:00+09:00\n\n世界：店内很安静。".into();
+        assert!(blank_line_before_mismatched_header.check().is_err());
 
         let mut invalid = valid;
         invalid.context.clear();
@@ -164,15 +210,19 @@ mod tests {
     #[test]
     fn scene_wire_roundtrips_and_rejects_removed_and_unknown_fields() {
         let wire = serde_json::json!({
-            "version": 1, "id": "scene", "title": "Scene",
-            "current_time": "2026-10-01T12:00:00Z", "context": "room"
+            "version": 2, "id": "scene", "title": "Scene",
+            "initial_time": "2026-10-01T12:00:00Z", "context": "room"
         });
         let checked = serde_json::from_value::<SceneFile<Unchecked>>(wire.clone())
             .unwrap()
             .check()
             .unwrap();
         assert_eq!(serde_json::to_value(&checked).unwrap(), wire);
-        assert_eq!(checked.into_parts().1, "scene");
+        assert_eq!(checked.into_parts().id, "scene");
+        let mut legacy_time = wire.clone();
+        legacy_time.as_object_mut().unwrap().remove("initial_time");
+        legacy_time["current_time"] = serde_json::json!("2026-10-01T12:00:00Z");
+        assert!(serde_json::from_value::<SceneFile<Unchecked>>(legacy_time).is_err());
         let mut removed = wire.clone();
         removed["character_canon"] = serde_json::json!("old facts");
         assert!(serde_json::from_value::<SceneFile<Unchecked>>(removed).is_err());
@@ -182,12 +232,24 @@ mod tests {
     }
 
     #[test]
-    fn invariant_bundled_example_scene_has_supported_complete_schema() {
-        let scene: SceneFile<Unchecked> = toml::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/scenes/eval-small-group-splitting.toml"
-        )))
-        .unwrap();
-        scene.check().unwrap();
+    fn invariant_all_bundled_scenes_have_supported_complete_schema() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenes");
+        let mut paths: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("toml"))
+            .collect();
+        paths.sort();
+        assert_eq!(paths.len(), 16, "expected all 16 bundled scene files");
+        let mut ids = std::collections::BTreeSet::new();
+        for path in paths {
+            let checked = SceneFile::load(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            assert!(
+                ids.insert(checked.id().to_owned()),
+                "duplicate bundled scene id {}",
+                checked.id()
+            );
+        }
     }
 }

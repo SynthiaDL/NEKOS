@@ -1,4 +1,4 @@
-use super::support::{FakeCorrector, FakeWriter, database, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, prompts};
 use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::persistence::Error as PersistenceError;
@@ -33,7 +33,7 @@ async fn legacy_global_request_id_constraint_is_migrated() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         prompts(),
     )
     .unwrap();

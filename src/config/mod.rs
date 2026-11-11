@@ -21,6 +21,7 @@ pub struct LoggingConfig {
 }
 
 mod startup;
+pub(crate) use startup::PreparedStartupParts;
 pub use startup::{
     ClientBindings, StartupChecked, StartupClient, StartupConfig, StartupReady,
     StartupValidatedState,

@@ -2,7 +2,7 @@
 mod clients;
 mod planning;
 pub(super) use clients::{
-    FakeCorrector, FakeWriter, bakery_scene, database, draft, output, prompts,
+    FakeReviewClient, FakeWriter, bakery_scene, database, draft, output, prompts,
     prompts_with_audit_count, review_wire,
 };
 pub(super) use planning::{

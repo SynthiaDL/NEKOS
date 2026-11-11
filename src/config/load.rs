@@ -68,7 +68,7 @@ impl RuntimeConfigFile {
         path: &Path,
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
-        if self.version != 5 {
+        if self.version != 6 {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 self.version
@@ -85,7 +85,7 @@ impl RuntimeConfigFile {
                 )
                 .at_field(format!(
                     "llm_backends.{}.api_key_env",
-                    backend.configuration_key()
+                    backend.backends_table_key()
                 )));
             }
             Ok(ApiCredential::from_environment(
@@ -107,58 +107,43 @@ impl RuntimeConfigFile {
         let writing =
             crate::components::writing::config::file::WritingConfigFile::load(&writing_path)
                 .map_err(writing_error)?;
-        let review =
-            crate::components::review::config::review::ReviewConfigFile::load(&review_path)
-                .map_err(review_error)?;
+        let review = crate::components::review::config::file::ReviewConfigFile::load(&review_path)
+            .map_err(review_error)?;
         let planning_base = planning_path.parent().unwrap_or_else(|| Path::new("."));
         let writing_base = writing_path.parent().unwrap_or_else(|| Path::new("."));
         let review_base = review_path.parent().unwrap_or_else(|| Path::new("."));
         let planner = planning
             .resolve_checked(planning_base)
             .map_err(planning_error)?;
-        let resolve_client = |field: &str, client: ClientFile| {
-            client.resolve().map_err(|error| error.at_field(field))
-        };
         let config = StartupConfig::new(
             base.join(self.database),
             self.workflow
                 .check()
                 .map_err(|error| error.at_field("workflow"))?,
             planner,
-            writing.writer(writing_base).map_err(writing_error)?,
+            writing.draft(writing_base).map_err(writing_error)?,
             writing.revision(writing_base).map_err(writing_error)?,
             review.resolve(review_base).map_err(review_error)?,
             self.player_character,
             LoggingConfig { filter },
             llm_backends,
-            resolve_client("draft", self.draft)?,
-            resolve_client("revision", self.revision)?,
+            self.draft.into_config(),
+            self.revision.into_config(),
             self.audits
                 .into_iter()
-                .map(|(id, client)| {
-                    let client = resolve_client(&format!("audits.{id}"), client)?;
-                    Ok((id, client))
-                })
-                .collect::<Result<_>>()?,
-            resolve_client("verification", self.verification)?,
-            resolve_client("revision_continuity", self.revision_continuity)?,
+                .map(|(id, client)| (id, client.into_config()))
+                .collect(),
+            self.verification.into_config(),
+            self.revision_continuity.into_config(),
             self.expression_tasks
                 .into_iter()
-                .map(|(id, client)| {
-                    let client = resolve_client(&format!("expression_tasks.{id}"), client)?;
-                    Ok((id, client))
-                })
-                .collect::<Result<_>>()?,
-            resolve_client("repetition", self.repetition)?,
+                .map(|(id, client)| (id, client.into_config()))
+                .collect(),
+            self.repetition.into_config(),
             self.planning
                 .into_iter()
-                .map(|(task, client)| {
-                    Ok((
-                        task,
-                        resolve_client(&format!("planning.{}", task.configuration_key()), client)?,
-                    ))
-                })
-                .collect::<Result<_>>()?,
+                .map(|(task, client)| (task, client.into_config()))
+                .collect(),
         );
         config.check()
     }

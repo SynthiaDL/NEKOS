@@ -3,7 +3,7 @@ use super::{DramaState, DramaTrace, Result, invalid};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RoundDecision {
-    pub setups: bool,
+    pub allow_event_design: bool,
     pub target: Option<CreativeTarget>,
 }
 #[derive(Debug, Clone)]
@@ -64,8 +64,8 @@ impl DramaState {
         self.replaced.clear();
         let leave = self.draw_departure_permissions(ctx, a, candidates);
         trace.draw_departure_permissions = leave.clone();
-        let setups = !self.strongly_coupled();
-        let payoff = (setups && a.block_new_reason.is_none())
+        let allow_event_design = !self.strongly_coupled();
+        let payoff = (allow_event_design && a.block_new_reason.is_none())
             .then(|| self.creative.ready_hook().map(|h| h.id.clone()))
             .flatten();
         if payoff.is_some() {
@@ -86,7 +86,7 @@ impl DramaState {
         trace.cooldown_after = self.cooldown_remaining;
         self.decided_at = Some(at.into());
         self.last_trace = Some(serde_json::to_value(trace)?);
-        let target = if setups {
+        let target = if allow_event_design {
             payoff.map(CreativeTarget::Payoff).or_else(|| {
                 self.pending_allocation
                     .as_ref()
@@ -95,6 +95,9 @@ impl DramaState {
         } else {
             None
         };
-        Ok(RoundDecision { setups, target })
+        Ok(RoundDecision {
+            allow_event_design,
+            target,
+        })
     }
 }

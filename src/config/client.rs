@@ -14,9 +14,12 @@ pub enum BackendKind {
     Antigravity,
     CodexAppServer,
     Gemini,
-    Openai,
-    Openrouter,
-    Deepseek,
+    #[serde(rename = "openai")]
+    OpenAi,
+    #[serde(rename = "openrouter")]
+    OpenRouter,
+    #[serde(rename = "deepseek")]
+    DeepSeek,
 }
 /// Backend selection owns exactly the options supported by that backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,16 +28,16 @@ pub enum BackendSettings {
     Antigravity(CliSettings),
     CodexAppServer(CliSettings),
     Gemini(HttpSettings),
-    Openai {
+    OpenAi {
         reasoning_effort: String,
         options: HttpSettings,
     },
-    Openrouter {
+    OpenRouter {
         provider: String,
         reasoning_effort: String,
         options: HttpSettings,
     },
-    Deepseek {
+    DeepSeek {
         reasoning_effort: String,
         options: HttpSettings,
     },
@@ -61,9 +64,9 @@ impl BackendSettings {
             Self::Antigravity(_) => BackendKind::Antigravity,
             Self::CodexAppServer(_) => BackendKind::CodexAppServer,
             Self::Gemini(_) => BackendKind::Gemini,
-            Self::Openai { .. } => BackendKind::Openai,
-            Self::Openrouter { .. } => BackendKind::Openrouter,
-            Self::Deepseek { .. } => BackendKind::Deepseek,
+            Self::OpenAi { .. } => BackendKind::OpenAi,
+            Self::OpenRouter { .. } => BackendKind::OpenRouter,
+            Self::DeepSeek { .. } => BackendKind::DeepSeek,
         }
     }
     pub fn reasoning_effort(&self) -> Option<&str> {
@@ -71,13 +74,13 @@ impl BackendSettings {
             Self::ClaudeCode(options)
             | Self::Antigravity(options)
             | Self::CodexAppServer(options) => Some(&options.reasoning_effort),
-            Self::Openai {
+            Self::OpenAi {
                 reasoning_effort, ..
             }
-            | Self::Openrouter {
+            | Self::OpenRouter {
                 reasoning_effort, ..
             }
-            | Self::Deepseek {
+            | Self::DeepSeek {
                 reasoning_effort, ..
             } => Some(reasoning_effort),
             Self::Gemini(_) => None,
@@ -95,9 +98,9 @@ impl BackendSettings {
                 ..CallOptions::default()
             },
             Self::Gemini(options)
-            | Self::Openai { options, .. }
-            | Self::Openrouter { options, .. }
-            | Self::Deepseek { options, .. } => CallOptions {
+            | Self::OpenAi { options, .. }
+            | Self::OpenRouter { options, .. }
+            | Self::DeepSeek { options, .. } => CallOptions {
                 thinking_enabled: options.thinking_enabled,
                 max_output_tokens: options.max_output_tokens,
                 ..CallOptions::default()
@@ -175,37 +178,75 @@ impl ClientConfig {
             }
         };
         require("model", &self.model)?;
+        if let Some(effort) = self.backend.reasoning_effort() {
+            require("reasoning_effort", effort)?;
+        }
         self.backend.call_options().validate()?;
+        let check_http_backend = |api_base: &str, max_attempts: u32| -> Result<()> {
+            require("api_base", api_base)?;
+            if max_attempts == 0 {
+                return Err(crate::config::Error::InvalidConfiguration(
+                    "max_attempts must be at least 1".into(),
+                ));
+            }
+            Ok(())
+        };
         match &self.backend {
             BackendSettings::ClaudeCode(_) => {
-                require_backend(backends.claude_code.as_ref(), self.backend.kind().name())?;
+                let config =
+                    require_backend(backends.claude_code.as_ref(), self.backend.kind().wire_id())?;
+                require("claude_code bin", &config.bin)?;
             }
             BackendSettings::Antigravity(_) => {
-                require_backend(backends.antigravity.as_ref(), self.backend.kind().name())?;
+                let config =
+                    require_backend(backends.antigravity.as_ref(), self.backend.kind().wire_id())?;
+                require("antigravity bin", &config.bin)?;
             }
             BackendSettings::CodexAppServer(_) => {
-                require_backend(
+                let config = require_backend(
                     backends.codex_app_server.as_ref(),
-                    self.backend.kind().name(),
+                    self.backend.kind().wire_id(),
                 )?;
+                require("codex_app_server bin", &config.bin)?;
+                if !config.cache_read_ratio.is_finite()
+                    || !(0.0..=1.0).contains(&config.cache_read_ratio)
+                {
+                    return Err(crate::config::Error::InvalidConfiguration(
+                        "cache_read_ratio must be within 0.0..=1.0".into(),
+                    ));
+                }
             }
             BackendSettings::Gemini(_) => {
-                let config = require_backend(backends.gemini.as_ref(), self.backend.kind().name())?;
-                config.api_key.value()?;
-            }
-            BackendSettings::Openai { .. } => {
-                let config = require_backend(backends.openai.as_ref(), self.backend.kind().name())?;
-                config.api_key.value()?;
-            }
-            BackendSettings::Deepseek { .. } => {
                 let config =
-                    require_backend(backends.deepseek.as_ref(), self.backend.kind().name())?;
+                    require_backend(backends.gemini.as_ref(), self.backend.kind().wire_id())?;
                 config.api_key.value()?;
+                check_http_backend(&config.api_base, config.max_attempts)?;
+                if let Some(proxy) = &config.proxy {
+                    require("Gemini proxy", proxy)?;
+                    reqwest::Proxy::all(proxy).map_err(|error| {
+                        crate::config::Error::InvalidConfiguration(format!(
+                            "invalid proxy URL: {error}"
+                        ))
+                    })?;
+                }
             }
-            BackendSettings::Openrouter { provider, .. } => {
+            BackendSettings::OpenAi { .. } => {
                 let config =
-                    require_backend(backends.openrouter.as_ref(), self.backend.kind().name())?;
+                    require_backend(backends.openai.as_ref(), self.backend.kind().wire_id())?;
                 config.api_key.value()?;
+                check_http_backend(&config.api_base, config.max_attempts)?;
+            }
+            BackendSettings::DeepSeek { .. } => {
+                let config =
+                    require_backend(backends.deepseek.as_ref(), self.backend.kind().wire_id())?;
+                config.api_key.value()?;
+                check_http_backend(&config.api_base, config.max_attempts)?;
+            }
+            BackendSettings::OpenRouter { provider, .. } => {
+                let config =
+                    require_backend(backends.openrouter.as_ref(), self.backend.kind().wire_id())?;
+                config.api_key.value()?;
+                check_http_backend(&config.api_base, config.max_attempts)?;
                 require("OpenRouter provider", provider)?;
             }
         }
@@ -270,7 +311,7 @@ impl ClientConfig {
                     config.bind_address,
                 )?)
             }
-            BackendSettings::Openai {
+            BackendSettings::OpenAi {
                 reasoning_effort, ..
             } => {
                 let config = backends.openai.as_ref().expect("validated backend");
@@ -282,37 +323,32 @@ impl ClientConfig {
                     reasoning_effort.clone(),
                 )?)
             }
-            BackendSettings::Deepseek {
+            BackendSettings::DeepSeek {
                 reasoning_effort, ..
             } => {
                 let config = backends.deepseek.as_ref().expect("validated backend");
-                Arc::new(
-                    OpenAiClient::new(
-                        config.api_key.validated_value().to_owned(),
-                        &config.api_base,
-                        self.model.clone(),
-                        config.max_attempts,
-                        reasoning_effort.clone(),
-                    )?
-                    .with_deepseek()?,
-                )
+                Arc::new(OpenAiClient::new_deepseek(
+                    config.api_key.validated_value().to_owned(),
+                    &config.api_base,
+                    self.model.clone(),
+                    config.max_attempts,
+                    reasoning_effort.clone(),
+                )?)
             }
-            BackendSettings::Openrouter {
+            BackendSettings::OpenRouter {
                 provider,
                 reasoning_effort,
                 ..
             } => {
                 let config = backends.openrouter.as_ref().expect("validated backend");
-                Arc::new(
-                    OpenAiClient::new(
-                        config.api_key.validated_value().to_owned(),
-                        &config.api_base,
-                        self.model.clone(),
-                        config.max_attempts,
-                        reasoning_effort.clone(),
-                    )?
-                    .with_openrouter_provider(provider.clone())?,
-                )
+                Arc::new(OpenAiClient::new_openrouter(
+                    config.api_key.validated_value().to_owned(),
+                    &config.api_base,
+                    self.model.clone(),
+                    config.max_attempts,
+                    reasoning_effort.clone(),
+                    provider.clone(),
+                )?)
             }
         })
     }
@@ -365,115 +401,232 @@ impl PreparedBinding {
 }
 
 impl BackendKind {
-    pub fn configuration_key(self) -> &'static str {
+    /// Table key under `[llm_backends]` in `runtime.toml`.
+    pub fn backends_table_key(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude_code",
             Self::CodexAppServer => "codex_app_server",
-            _ => self.name(),
+            _ => self.wire_id(),
         }
     }
 
-    pub fn name(self) -> &'static str {
+    /// Kebab-case identifier used in `backend = "..."` bindings and inference diagnostics.
+    pub fn wire_id(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::Antigravity => "antigravity",
             Self::CodexAppServer => "codex-app-server",
             Self::Gemini => "gemini",
-            Self::Openai => "openai",
-            Self::Openrouter => "openrouter",
-            Self::Deepseek => "deepseek",
+            Self::OpenAi => "openai",
+            Self::OpenRouter => "openrouter",
+            Self::DeepSeek => "deepseek",
         }
     }
 }
 
 #[derive(serde::Deserialize)]
+#[serde(tag = "backend", rename_all = "kebab-case")]
+pub(super) enum ClientFile {
+    ClaudeCode(CliClientFile),
+    Antigravity(CliClientFile),
+    CodexAppServer(CliClientFile),
+    Gemini(GeminiClientFile),
+    #[serde(rename = "openai")]
+    OpenAi(ReasoningHttpClientFile),
+    #[serde(rename = "deepseek")]
+    DeepSeek(ReasoningHttpClientFile),
+    #[serde(rename = "openrouter")]
+    OpenRouter(OpenRouterClientFile),
+}
+
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ClientFile {
-    backend: BackendKind,
+pub(super) struct CliClientFile {
     model: String,
     reasoning_effort: String,
-    thinking: Thinking,
-    provider: String,
-    max_output_tokens: u32,
+    thinking: CliThinkingFile,
 }
+
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Thinking {
+enum CliThinkingFile {
+    Backend,
+    Enabled,
+}
+
+impl CliClientFile {
+    fn into_settings(self) -> (CliSettings, String) {
+        (
+            CliSettings {
+                reasoning_effort: self.reasoning_effort,
+                thinking: match self.thinking {
+                    CliThinkingFile::Backend => CliThinking::Backend,
+                    CliThinkingFile::Enabled => CliThinking::Enabled,
+                },
+            },
+            self.model,
+        )
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GeminiClientFile {
+    model: String,
+    thinking: HttpThinkingFile,
+    max_output_tokens: MaxOutputTokensFile,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReasoningHttpClientFile {
+    model: String,
+    reasoning_effort: String,
+    thinking: HttpThinkingFile,
+    max_output_tokens: MaxOutputTokensFile,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OpenRouterClientFile {
+    model: String,
+    provider: String,
+    reasoning_effort: String,
+    thinking: HttpThinkingFile,
+    max_output_tokens: MaxOutputTokensFile,
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum HttpThinkingFile {
     Backend,
     Enabled,
     Disabled,
 }
-impl ClientFile {
-    pub(super) fn resolve(self) -> Result<ClientConfig> {
-        let r = self;
-        let unsupported = |option: &str| crate::inference::Error::UnsupportedCallOption {
-            backend: r.backend.name().into(),
-            option: option.into(),
-        };
-        if r.backend != BackendKind::Openrouter && !r.provider.is_empty() {
-            return Err(crate::config::Error::InvalidConfiguration(
-                "provider is only supported for OpenRouter".into(),
-            ));
+
+impl HttpThinkingFile {
+    fn into_option(self) -> Option<bool> {
+        match self {
+            Self::Backend => None,
+            Self::Enabled => Some(true),
+            Self::Disabled => Some(false),
         }
-        let cli = matches!(
-            r.backend,
-            BackendKind::ClaudeCode | BackendKind::Antigravity | BackendKind::CodexAppServer
-        );
-        if cli && r.max_output_tokens != 0 {
-            return Err(unsupported("max_output_tokens").into());
-        }
-        if r.backend == BackendKind::Gemini && r.reasoning_effort != "none" {
-            return Err(
-                unsupported("reasoning_effort (use none; configure thinking explicitly)").into(),
-            );
-        }
-        let http = HttpSettings {
-            thinking_enabled: match r.thinking {
-                Thinking::Backend => None,
-                Thinking::Enabled => Some(true),
-                Thinking::Disabled => Some(false),
-            },
-            max_output_tokens: std::num::NonZeroU32::new(r.max_output_tokens)
-                .map(std::num::NonZeroU32::get),
-        };
-        let cli = |reasoning_effort| -> Result<CliSettings> {
-            Ok(CliSettings {
-                reasoning_effort,
-                thinking: match r.thinking {
-                    Thinking::Backend => CliThinking::Backend,
-                    Thinking::Enabled => CliThinking::Enabled,
-                    Thinking::Disabled => return Err(unsupported("thinking_enabled=false").into()),
-                },
-            })
-        };
-        let backend = match r.backend {
-            BackendKind::ClaudeCode => BackendSettings::ClaudeCode(cli(r.reasoning_effort)?),
-            BackendKind::Antigravity => BackendSettings::Antigravity(cli(r.reasoning_effort)?),
-            BackendKind::CodexAppServer => {
-                BackendSettings::CodexAppServer(cli(r.reasoning_effort)?)
-            }
-            BackendKind::Gemini => BackendSettings::Gemini(http),
-            BackendKind::Openai => BackendSettings::Openai {
-                reasoning_effort: r.reasoning_effort,
-                options: http,
-            },
-            BackendKind::Deepseek => BackendSettings::Deepseek {
-                reasoning_effort: r.reasoning_effort,
-                options: http,
-            },
-            BackendKind::Openrouter => BackendSettings::Openrouter {
-                provider: r.provider,
-                reasoning_effort: r.reasoning_effort,
-                options: http,
-            },
-        };
-        Ok(ClientConfig::new(backend, r.model))
     }
 }
+
+#[derive(Clone, Copy)]
+struct MaxOutputTokensFile(Option<u32>);
+
+impl<'de> serde::Deserialize<'de> for MaxOutputTokensFile {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = MaxOutputTokensFile;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a positive integer or \"unlimited\"")
+            }
+
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<Self::Value, E> {
+                if value == "unlimited" {
+                    Ok(MaxOutputTokensFile(None))
+                } else {
+                    Err(E::custom(
+                        "max_output_tokens must be a positive integer or \"unlimited\"",
+                    ))
+                }
+            }
+
+            fn visit_u64<E: serde::de::Error>(
+                self,
+                value: u64,
+            ) -> std::result::Result<Self::Value, E> {
+                let tokens = u32::try_from(value)
+                    .ok()
+                    .and_then(std::num::NonZeroU32::new)
+                    .ok_or_else(|| {
+                        E::custom("max_output_tokens must be a positive integer or \"unlimited\"")
+                    })?;
+                Ok(MaxOutputTokensFile(Some(tokens.get())))
+            }
+
+            fn visit_i64<E: serde::de::Error>(
+                self,
+                value: i64,
+            ) -> std::result::Result<Self::Value, E> {
+                u64::try_from(value).map_or_else(
+                    |_| {
+                        Err(E::custom(
+                            "max_output_tokens must be a positive integer or \"unlimited\"",
+                        ))
+                    },
+                    |v| self.visit_u64(v),
+                )
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+impl ClientFile {
+    pub(super) fn into_config(self) -> ClientConfig {
+        let http =
+            |thinking: HttpThinkingFile, max_output_tokens: MaxOutputTokensFile| HttpSettings {
+                thinking_enabled: thinking.into_option(),
+                max_output_tokens: max_output_tokens.0,
+            };
+        match self {
+            Self::ClaudeCode(cli) => {
+                let (settings, model) = cli.into_settings();
+                ClientConfig::new(BackendSettings::ClaudeCode(settings), model)
+            }
+            Self::Antigravity(cli) => {
+                let (settings, model) = cli.into_settings();
+                ClientConfig::new(BackendSettings::Antigravity(settings), model)
+            }
+            Self::CodexAppServer(cli) => {
+                let (settings, model) = cli.into_settings();
+                ClientConfig::new(BackendSettings::CodexAppServer(settings), model)
+            }
+            Self::Gemini(g) => ClientConfig::new(
+                BackendSettings::Gemini(http(g.thinking, g.max_output_tokens)),
+                g.model,
+            ),
+            Self::OpenAi(r) => ClientConfig::new(
+                BackendSettings::OpenAi {
+                    reasoning_effort: r.reasoning_effort,
+                    options: http(r.thinking, r.max_output_tokens),
+                },
+                r.model,
+            ),
+            Self::DeepSeek(r) => ClientConfig::new(
+                BackendSettings::DeepSeek {
+                    reasoning_effort: r.reasoning_effort,
+                    options: http(r.thinking, r.max_output_tokens),
+                },
+                r.model,
+            ),
+            Self::OpenRouter(r) => ClientConfig::new(
+                BackendSettings::OpenRouter {
+                    provider: r.provider,
+                    reasoning_effort: r.reasoning_effort,
+                    options: http(r.thinking, r.max_output_tokens),
+                },
+                r.model,
+            ),
+        }
+    }
+}
+
 impl<'de> serde::Deserialize<'de> for ClientConfig {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        ClientFile::deserialize(d)?
-            .resolve()
-            .map_err(serde::de::Error::custom)
+        ClientFile::deserialize(d).map(ClientFile::into_config)
     }
 }

@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-small-group-splitting"
 title = "专项：三人自由活动与局部分组"
-current_time = "2026-09-07T16:00:00+09:00"
+initial_time = "2026-09-07T16:00:00+09:00"
 context = """
 ### 时间：2026-09-07T16:00:00+09:00
 

@@ -1,8 +1,9 @@
-use super::support::{FakeCorrector, FakeWriter, database, draft, output, prompts};
+use super::support::{FakeReviewClient, FakeWriter, database, draft, output, prompts};
 use crate::common::TestPlanningClient;
 use nekos::{
     components::{
-        expression_tasks::config::*, review::types::VerificationResult, sessions::create_session,
+        context::HistorySelection, expression_tasks::config::*, review::types::VerificationResult,
+        sessions::create_session,
     },
     inference::types::{CacheFuture, ModelOutput, StructuredClient, StructuredRequest},
     orchestrator::{Clients, Orchestrator},
@@ -51,11 +52,11 @@ fn task(id: &str) -> TaskConfig {
         context: ContextConfig {
             scene: false,
             recent_turns: 1,
-            candidate: true,
+            include_target_narrative: true,
             world: WorldMode::None,
         },
         ruleset: RuleSet {
-            version: 1,
+            version: 2,
             speakers: vec!["红豆".into()],
             aliases: BTreeMap::new(),
             rules: vec![Rule {
@@ -72,10 +73,10 @@ fn task(id: &str) -> TaskConfig {
 fn runtime(
     storage: nekos::storage::Storage,
     writer: FakeWriter,
-    audits: FakeCorrector,
+    audits: FakeReviewClient,
     classifier: &Classifier,
     tasks: Vec<TaskConfig>,
-) -> Orchestrator<FakeWriter, FakeCorrector, TestPlanningClient> {
+) -> Orchestrator<FakeWriter, FakeReviewClient, TestPlanningClient> {
     let mut p = prompts();
     p.review.expression_tasks = tasks;
     let bindings = Clients {
@@ -126,7 +127,7 @@ async fn arbitrary_task_ids_share_protocol_and_repair_without_new_workflow_branc
         Ok(draft("红豆：我想去看看。")),
     ]);
     let captured_writes = writer.writes.clone();
-    let audits = FakeCorrector::passing(2);
+    let audits = FakeReviewClient::passing(2);
     audits
         .verification
         .lock()
@@ -171,18 +172,18 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
         groups: vec![Group {
             id: GroupId::Personal("红豆".into()),
             actors: vec!["红豆".into()],
-            horizon: Horizon::Full,
-            window: 8,
+            horizon: HistorySelection::Full,
+            speaking_turn_window: 8,
             minimum_samples: 0,
-            allowance: 8,
-            step: 0.25,
+            allowed_hits: 8,
+            probability_step: 0.25,
             eligibility: Eligibility::CurrentMember,
         }],
     };
     let engine = runtime(
         storage,
         writer,
-        FakeCorrector::passing(3),
+        FakeReviewClient::passing(3),
         &classifier,
         vec![t],
     );
@@ -202,5 +203,97 @@ async fn historical_requests_exclude_future_text_and_reuse_cached_source_labels(
     for c in historical_first {
         assert!(!c.to_string().contains("第二轮"));
         assert!(!c.to_string().contains("未来第三轮"));
+    }
+}
+
+#[tokio::test]
+async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache() {
+    use super::support::{EndpointClient, background_prompts};
+    use nekos::components::planning::PlanningTask;
+
+    let (_dir, storage) = database().await;
+    let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+        .await
+        .unwrap();
+    let writer = FakeWriter::new(vec![
+        Ok(draft("红豆：第一轮。")),
+        Ok(draft("红豆：第二轮。")),
+    ]);
+    let classifier = Classifier::default();
+    let calls = classifier.calls.clone();
+    let mut t = task("review-world-task");
+    t.context.world = WorldMode::Review;
+    t.ruleset.rules[0].decision = DecisionConfig::Frequency {
+        groups: vec![Group {
+            id: GroupId::Personal("红豆".into()),
+            actors: vec!["红豆".into()],
+            horizon: HistorySelection::Full,
+            speaking_turn_window: 8,
+            minimum_samples: 0,
+            allowed_hits: 8,
+            probability_step: 0.25,
+            eligibility: Eligibility::CurrentMember,
+        }],
+    };
+    let audits = FakeReviewClient::passing(2);
+    for entry in audits.audits.lock().unwrap().iter_mut() {
+        entry.as_mut().unwrap().elapsed_minutes = Some(0);
+    }
+    let mut p = background_prompts();
+    p.review.expression_tasks = vec![t];
+    let bindings = Clients {
+        draft: writer.clone(),
+        revision: writer,
+        audits: p
+            .review
+            .audits
+            .iter()
+            .map(|a| (a.id.clone(), audits.clone()))
+            .collect(),
+        verification: audits.clone(),
+        revision_continuity: audits,
+        expression_tasks: BTreeMap::from([(
+            "review-world-task".into(),
+            Box::new(classifier.clone()) as Box<dyn StructuredClient>,
+        )]),
+        repetition: None,
+        planning: BTreeMap::from([(
+            PlanningTask::Background,
+            TestPlanningClient(Arc::new(EndpointClient::default())),
+        )]),
+    };
+    let engine = Orchestrator::new(
+        storage.clone(),
+        bindings,
+        p.workflow.check().unwrap(),
+        crate::common::checked_planning(p.planner, p.drama_designer).unwrap(),
+        p.writer.check().unwrap(),
+        p.revision_writer.check().unwrap(),
+        p.review.check().unwrap(),
+    )
+    .unwrap();
+    engine
+        .run_turn(&session.id, "继续", "world-review-1")
+        .await
+        .unwrap();
+    engine
+        .run_turn(&session.id, "继续", "world-review-2")
+        .await
+        .unwrap();
+
+    let calls = calls.lock().unwrap();
+    assert_eq!(
+        calls.len(),
+        2,
+        "turn-1 recognition must hit CandidateCache on turn 2"
+    );
+    for call in calls.iter() {
+        let world_text = call["data"]["world"].as_str().expect("world string");
+        assert!(!world_text.contains("## 世界状态"));
+        assert!(!world_text.contains("## 本轮计时契约"));
+        assert!(!world_text.contains("proposal_catalog"));
+        let parsed: Value = serde_json::from_str(world_text)
+            .expect("WorldMode::Review must serialize pure ReviewView JSON");
+        assert!(parsed.is_object());
     }
 }

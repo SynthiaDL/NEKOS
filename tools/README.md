@@ -26,7 +26,7 @@ credentials, binaries, retry and rotation settings come from the declared
 experiment; selecting a disabled backend fails. Each HTTP backend has its own
 `max_attempts`. Logging uses `logging.filter`. Backend changes do not translate incompatible model options.
 Export-only Persona and Drama take an explicit `--config` planning file and load only
-planning/Drama settings through the planning component's own loaders. Corrector backend
+planning/Drama settings through the planning component's own loaders. Review backend
 comparisons load only `ReviewConfig` from their selected review file. These loaders
 require only their owning component's complete file schema and do not parse other component files.
 Writer and opening-pair exports use the runtime file and start no backend. The Claude latency
@@ -43,7 +43,7 @@ Final request options remain subject to inference and backend call validation.
 
 | Binary | Arguments | Purpose |
 | --- | --- | --- |
-| `structured_probe` | `--backend … --model … --effort … --thinking backend\|enabled\|disabled --max-output-tokens N --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; optional `--developer-instructions FILE`. |
+| `structured_probe` | `--backend … --model … --thinking backend\|enabled\|disabled [--effort …] [--provider …] [--max-output-tokens N\|unlimited] --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; backend-specific options follow `runtime v6`, optional `--developer-instructions FILE`. |
 | `planner_latency_probe` | `--fixture FILE --output-dir DIR --component drama_events --backend codex --model … --effort … --repeats 3` | Current typed recognition tasks and semantic validation. `--request-file FILE` replays archived instructions/input/schema; `--continuous` appends controlled history. |
 | `persona_probe` | `--fixture FILE --output-dir DIR --config FILE [--result FILE]` | Export the current **Persona** task. Optional structured-probe result is validated offline. No model call. |
 | `drama_probe` | `--phase opening\|setups\|payoff --input FILE --output FILE --config FILE` | Export an isolated creative request using production prompts, schemas and candidate validation. `--call` invokes a model and adds output validation. |
@@ -59,7 +59,7 @@ Final request options remain subject to inference and backend call validation.
 
 `planner_latency_probe --component relationships` 使用独立关系识别的配置、窗口和 schema，验证机会候选及新正文实现批次；它不执行普通选角后的独立概率抽取，也不提交计数或关系取向。该调用可在普通 Drama 关闭时使用，仍须显式提供模型与 backend。
 
-The two Corrector performance entrypoints share production request construction.
+The two Review performance entrypoints (`corrector_backend_probe` and `corrector_latency_probe`) share production request construction.
 They retain distinct datasets and schedules: ordered-session backend comparisons
 versus three rounds across all audit lanes on one frozen candidate. These measure
 isolated calls; they do not execute workflow revision/retry/commit decisions.
@@ -77,7 +77,7 @@ documents must not require a local experiment directory to be understandable.
 ## Artifacts and variants
 
 Current business replay fixtures require v20 planning snapshots and the current typed response
-contracts. Gameplay loading migrates supported v16/v17/v18 stored documents at the component boundary; raw typed tool fixtures must be exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do
+contracts. Gameplay loading migrates supported v16/v17/v18/v19 stored documents at the component boundary; raw typed tool fixtures must be exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do
 not by themselves establish current business validity.
 
 `persona_probe` takes `{scene, foreground, turns:[{user,narrative}]}`.
@@ -106,7 +106,7 @@ Writer results include validation, native response context, model, backend and u
 A/B controls change explicit inputs; they do not patch serialized world briefs.
 Writer no longer draws independent expression signs; fixtures do not need a root sampling identity.
 
-Corrector latency reads `fixture-1.json` through `fixture-3.json`; its per-audit
+`corrector_latency_probe` reads `fixture-1.json` through `fixture-3.json`; its per-audit
 result records use `id` for the selected audit identity. Single-audit comparisons read
 `fixture-NAME.json`; both use the context fields above plus `state` and `draft`.
 Backend comparisons read `fixtures/*.json` with those fields plus
@@ -118,9 +118,9 @@ For single-audit comparisons:
 
 - `PROBE_AUDIT`: required audit ID, parsed as `AuditId` and matched against review configuration and runtime bindings.
 - `PROBE_VARIANT`: required output label.
-- `PROBE_INSTRUCTIONS`: file replacing the full Corrector instructions.
+- `PROBE_INSTRUCTIONS`: file replacing the full Review audit instructions.
 - `PROBE_APPEND`: file appended to the selected audit question.
-- `PROBE_REPAIR_RULE`: file appended to the Corrector instructions, without a magic-text anchor.
+- `PROBE_REPAIR_RULE`: file appended to the Review audit instructions, without a magic-text anchor.
 
 `NEKOS_REVIEW_CONFIG` is required for backend comparisons and selects the complete review file.
 The tool loads this path itself; startup data keeps no review source path.
@@ -128,8 +128,10 @@ For DeepSeek comparisons, setting `NEKOS_CLAIM_LEDGER` enables the tool-owned cl
 ledger schema and logging. This experiment reuses production audit schema/decoding
 and configured inference options. All providers use the task-selected audit contract; continuity requires a non-null unsigned integer `elapsed_minutes`, while other audits omit that field. The extended schema validates `claims` before production wire decoding accepts the permitted extension. The production Review component has no experiment switch. Other export tools
 use `planning.toml` for Persona/Drama `--config`; production replay tools use the
-component files referenced by the runtime selected by `NEKOS_CONFIG`. Provider binaries/models use the
-existing `NEKOS_*` settings where supported by each entrypoint.
+component files referenced by the runtime selected by `NEKOS_CONFIG`. Provider binaries,
+network endpoints, retry budgets and credential sources come from `llm_backends.<backend>`
+in the selected runtime configuration, while experiment model/effort overrides use each
+entrypoint's explicit CLI arguments.
 
 ## Removed experiments
 

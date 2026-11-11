@@ -1,14 +1,14 @@
 //! Schedule configured expression tasks and independent audits, then publish decisions.
 use super::{
-    Assessment, AttemptTrace, Drafted, ModelMetrics, NarrativeTurn, Result, ReviewFeedback,
+    Assessment, AttemptTrace, Drafted, ModelMetrics, NarrativeTurn, Result, ReviewWorldContext,
     TurnNarrativePipeline,
 };
 use crate::components::{
     expression_tasks::{
-        self, CandidateCache, Prepared,
+        self, CandidateCache, Prepared, RequestTarget,
         policy::{Decision, Recognition},
     },
-    review::auditing::ReviewReport,
+    review::auditing::{CapabilityDecisions, ReviewReport},
 };
 use crate::inference::types::{ModelOutput, StructuredClient};
 use futures::{StreamExt, stream::FuturesUnordered};
@@ -21,12 +21,12 @@ struct TaskRun {
     cache: Option<CandidateCache>,
     outputs: Vec<(String, ModelOutput<Recognition>)>,
 }
-impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
+impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     async fn expression_task(
         &self,
         task: &expression_tasks::config::TaskConfig,
         scope: &NarrativeTurn<'_>,
-        feedback: &ReviewFeedback,
+        world_context: &ReviewWorldContext,
         draft: &Drafted,
     ) -> Result<TaskRun> {
         let client = self.expression_clients[&task.id].as_ref();
@@ -36,7 +36,7 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
             self.storage,
             &scope.turn(),
             &draft.output.value.narrative,
-            &feedback.review_world_input,
+            &world_context.expression_world_input,
         )
         .await?;
         let requests = prepared.take_requests();
@@ -60,10 +60,12 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         let mut diagnostics = vec![];
         for result in outputs {
             let (request, output) = result?;
-            let stage = request.turn_id.as_ref().map_or_else(
-                || format!("expression_task:{}:recognition", task.id),
-                |id| format!("expression_task:{}:history:{id}", task.id),
-            );
+            let stage = match &request.target {
+                RequestTarget::Candidate => format!("expression_task:{}:recognition", task.id),
+                RequestTarget::Historical { turn_id, .. } => {
+                    format!("expression_task:{}:history:{turn_id}", task.id)
+                }
+            };
             prepared
                 .accept(
                     self.storage,
@@ -88,20 +90,111 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
             outputs: diagnostics,
         })
     }
+    async fn record_expression_runs(
+        &self,
+        expressions: Vec<(&expression_tasks::config::TaskConfig, Result<TaskRun>)>,
+        trace: &mut AttemptTrace<'_>,
+    ) -> Result<(Vec<CandidateCache>, Vec<Decision>, Option<crate::Error>)> {
+        let mut candidate_labels = vec![];
+        let mut decisions = vec![];
+        let mut first_error = None;
+        for (task, result) in expressions {
+            let client = self.expression_clients[&task.id].as_ref();
+            match result {
+                Ok(run) => {
+                    for (stage, output) in run.outputs {
+                        trace
+                            .record_model_stage(
+                                &stage,
+                                client.backend_name(),
+                                client.model_name(),
+                                &output,
+                            )
+                            .await?;
+                    }
+                    if let Some(cache) = run.cache {
+                        candidate_labels.push(cache);
+                    }
+                    trace
+                        .record_stage(
+                            &format!("expression_task:{}:decision", task.id),
+                            "local",
+                            "turn_frequency_rng",
+                            serde_json::to_string(&run.decision)?,
+                            ModelMetrics::default(),
+                        )
+                        .await?;
+                    decisions.push(run.decision);
+                }
+                Err(error) => {
+                    trace
+                        .record_stage(
+                            &format!("expression_task:{}:error", task.id),
+                            client.backend_name(),
+                            client.model_name(),
+                            format!("{error:#}"),
+                            ModelMetrics::default(),
+                        )
+                        .await?;
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+        Ok((candidate_labels, decisions, first_error))
+    }
+
+    async fn record_repetition_result(
+        &self,
+        repetition: &Result<
+            Option<ModelOutput<crate::components::review::repetition::RepetitionAssessment>>,
+        >,
+        trace: &mut AttemptTrace<'_>,
+    ) -> Result<()> {
+        match repetition {
+            Ok(Some(output)) => {
+                let client = self.repetition_client.expect("assessed repetition");
+                trace
+                    .record_model_stage(
+                        "repetition",
+                        client.backend_name(),
+                        client.model_name(),
+                        output,
+                    )
+                    .await?;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let client = self.repetition_client.expect("enabled repetition bound");
+                trace
+                    .record_stage(
+                        "repetition_error",
+                        client.backend_name(),
+                        client.model_name(),
+                        format!("{error:#}"),
+                        ModelMetrics::default(),
+                    )
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn audit_draft(
         &self,
         scope: &NarrativeTurn<'_>,
-        feedback: &mut ReviewFeedback,
+        world_context: &mut ReviewWorldContext,
         draft: &Drafted,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Audited> {
         let repetition_check = crate::components::review::repetition::RepetitionCheck::prepare(
             &self.review.repetition,
             &scope.turn(),
-            feedback,
+            world_context,
             &draft.output.value,
         )?;
-        let feedback_ref = &*feedback;
+        let world_context_ref = &*world_context;
         let expressions = futures::future::join_all(
             self.review
                 .expression_tasks
@@ -110,7 +203,8 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
                 .map(|task| async move {
                     (
                         task,
-                        self.expression_task(task, scope, feedback_ref, draft).await,
+                        self.expression_task(task, scope, world_context_ref, draft)
+                            .await,
                     )
                 }),
         );
@@ -124,50 +218,25 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
             }
         };
         let (audits, expressions, repetition) = futures::join!(
-            self.run_audits(scope, feedback, draft, trace),
+            self.run_audits(scope, world_context, draft, trace),
             expressions,
             repetition
         );
-        let mut candidate_labels = vec![];
-        let mut decisions = vec![];
-        for (task, result) in expressions {
-            let run = result?;
-            let client = self.expression_clients[&task.id].as_ref();
-            for (stage, output) in run.outputs {
-                trace
-                    .record_model_stage(&stage, client.backend_name(), client.model_name(), &output)
-                    .await?;
-            }
-            if let Some(cache) = run.cache {
-                candidate_labels.push(cache);
-            }
-            trace
-                .record_stage(
-                    &format!("expression_task:{}:decision", task.id),
-                    "local",
-                    "turn_frequency_rng",
-                    serde_json::to_string(&run.decision)?,
-                    ModelMetrics::default(),
-                )
-                .await?;
-            decisions.push(run.decision);
+        let (candidate_labels, decisions, first_expression_error) =
+            self.record_expression_runs(expressions, trace).await?;
+        self.record_repetition_result(&repetition, trace).await?;
+        let audits = audits?;
+        if let Some(error) = first_expression_error {
+            return Err(error);
         }
-        if let Ok(Some(output)) = &repetition {
-            let client = self.repetition_client.expect("assessed repetition");
-            trace
-                .record_model_stage(
-                    "repetition",
-                    client.backend_name(),
-                    client.model_name(),
-                    output,
-                )
-                .await?;
-        }
-        let decisions = crate::components::review::auditing::ReviewAdjudicator::decide(
+        let decisions = CapabilityDecisions::decide(decisions, repetition?.map(|o| o.value));
+        let report = ReviewReport::conclude(
+            audits,
+            self.review,
+            &scope.context.session.player_character,
             decisions,
-            repetition?.map(|o| o.value),
-        );
-        let report = ReviewReport::conclude(audits?, self.review, decisions, feedback)?;
+            world_context,
+        )?;
         Ok(Audited {
             report,
             candidate_labels,
@@ -176,24 +245,29 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
     async fn run_audits(
         &self,
         scope: &NarrativeTurn<'_>,
-        feedback: &ReviewFeedback,
+        world_context: &ReviewWorldContext,
         draft: &Drafted,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<Vec<Assessment>> {
-        let requests = self.review
+        let requests = self
+            .review
             .audits
             .iter()
             .enumerate()
-            .map(|(index, prompt)| {
-                let client = &self.audit_clients[&prompt.id];
-                let auditing = Self::auditing(client,prompt);
+            .map(|(index, audit_config)| {
+                let client = &self.audit_clients[&audit_config.id];
+                let auditing = Self::auditing(client, audit_config);
                 async move {
-                    tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.id, "corrector audit started");
+                    tracing::info!(
+                        attempt_id = scope.attempt_id,
+                        audit = %audit_config.id,
+                        "review audit started"
+                    );
                     (
                         index,
-                        prompt,
+                        audit_config,
                         auditing
-                            .audit(&scope.turn(), feedback, &draft.output.value)
+                            .audit(&scope.turn(), world_context, &draft.output.value)
                             .await,
                     )
                 }
@@ -201,27 +275,38 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
         let mut pending: FuturesUnordered<_> = requests.collect();
         let mut outputs = Vec::new();
         let mut first_error = None;
-        while let Some((index, prompt, result)) = pending.next().await {
+        while let Some((index, audit_config, result)) = pending.next().await {
             let result = match result {
                 Ok(output) => {
-                    tracing::info!(attempt_id = scope.attempt_id, audit = %prompt.id, duration_ms = output.metrics.duration_ms, requires_revision = output.value.value().requires_revision, "corrector audit completed");
+                    tracing::info!(
+                        attempt_id = scope.attempt_id,
+                        audit = %audit_config.id,
+                        duration_ms = output.metrics.duration_ms,
+                        requires_revision = output.value.value().requires_revision,
+                        "review audit completed"
+                    );
                     trace
                         .record_model_stage(
-                            &format!("audit_{}", prompt.id),
-                            self.audit_clients[&prompt.id].backend_name(),
-                            self.audit_clients[&prompt.id].model_name(),
+                            &format!("audit_{}", audit_config.id),
+                            self.audit_clients[&audit_config.id].backend_name(),
+                            self.audit_clients[&audit_config.id].model_name(),
                             &output,
                         )
                         .await?;
-                    Ok(Assessment::from_output(prompt, output.value))
+                    Assessment::from_output(audit_config, output.value)
                 }
                 Err(error) => {
-                    tracing::error!(attempt_id = scope.attempt_id, audit = %prompt.id, error = %format_args!("{error:#}"), "corrector audit failed");
+                    tracing::error!(
+                        attempt_id = scope.attempt_id,
+                        audit = %audit_config.id,
+                        error = %format_args!("{error:#}"),
+                        "review audit failed"
+                    );
                     trace
                         .record_stage(
-                            &format!("audit_{}_error", prompt.id),
-                            self.audit_clients[&prompt.id].backend_name(),
-                            self.audit_clients[&prompt.id].model_name(),
+                            &format!("audit_{}_error", audit_config.id),
+                            self.audit_clients[&audit_config.id].backend_name(),
+                            self.audit_clients[&audit_config.id].model_name(),
                             format!("{error:#}"),
                             ModelMetrics::default(),
                         )

@@ -6,7 +6,7 @@ pub struct WritingConfig {
     pub instructions: String,
     pub suggested_options_enabled: bool,
     pub thinking_enabled: bool,
-    pub revision_thought_signatures: bool,
+    pub retain_attempt_thought_signatures: bool,
     pub turn_reminder: Option<String>,
 }
 impl WritingConfig {
@@ -14,6 +14,13 @@ impl WritingConfig {
         if self.instructions.trim().is_empty() {
             return Err(Error::InvalidConfiguration(
                 "writer instructions must not be empty".into(),
+            ));
+        }
+        if let Some(reminder) = &self.turn_reminder
+            && reminder.trim().is_empty()
+        {
+            return Err(Error::InvalidConfiguration(
+                "writer turn reminder must not be empty".into(),
             ));
         }
         Ok(())
@@ -57,7 +64,7 @@ mod tests {
     #[test]
     fn removed_expression_draw_configuration_is_rejected() {
         let source = format!(
-            "{}\n[writer.expression_styles]\nenabled = false\nshared_catalog_file = \"missing.json\"\ncharacter_catalog_files = []\n",
+            "{}\n[draft.expression_styles]\nenabled = false\nshared_catalog_file = \"missing.json\"\ncharacter_catalog_files = []\n",
             include_str!("../../../../writing.toml")
         );
         let error = file::WritingConfigFile::parse(&source).err().unwrap();
@@ -68,7 +75,7 @@ mod tests {
     fn changing_checked_instructions_requires_validation_again() {
         let checked = file::WritingConfigFile::parse(include_str!("../../../../writing.toml"))
             .unwrap()
-            .writer(std::path::Path::new("."))
+            .draft(std::path::Path::new("."))
             .unwrap();
         let mut raw = checked.into_unchecked();
         raw.instructions = " \t\n".into();

@@ -79,11 +79,13 @@ async fn main() -> Result<()> {
             None => settings.kind(),
         };
         let model = args.model.unwrap_or_else(|| configured_model.clone());
-        let effort = args
-            .effort
-            .unwrap_or_else(|| settings.reasoning_effort().unwrap_or("none").to_owned());
+        let effort = match args.effort.as_deref() {
+            Some(effort) => Some(effort),
+            None if backend == nekos::config::BackendKind::Gemini => None,
+            None => settings.reasoning_effort(),
+        };
         let client_config =
-            nekos_tools::reconfigure_client(client_config, backend, &model, &effort)?;
+            nekos_tools::reconfigure_client(client_config, backend, &model, effort)?;
         let client = nekos::config::prepare_client(client_config, runtime.llm_backends())?
             .build_structured(None)?;
         let schema = request.schema.clone();

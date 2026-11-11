@@ -8,9 +8,10 @@ use std::path::Path;
 #[test]
 fn selected_enabled_bindings_preserve_factory_identity_and_effective_options() {
     let mut runtime: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
-    runtime["draft"]["backend"] = "openai".into();
-    runtime["draft"]["thinking"] = "enabled".into();
-    runtime["draft"]["max_output_tokens"] = 1024.into();
+    let draft = runtime["draft"].as_table_mut().unwrap();
+    draft.insert("backend".into(), "openai".into());
+    draft.insert("thinking".into(), "enabled".into());
+    draft.insert("max_output_tokens".into(), 1024.into());
     runtime["llm_backends"]["openai"] = toml::from_str::<toml::Value>(
         r#"
 enabled = true

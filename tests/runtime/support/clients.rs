@@ -10,8 +10,6 @@ use nekos::components::writing::config::WritingConfig;
 use nekos::contracts::Usage;
 use nekos::inference::Error as InferenceError;
 use nekos::inference::types::CacheFuture;
-use nekos::inference::types::CacheOutput;
-use nekos::inference::types::ExplicitCache;
 use nekos::inference::types::ModelContent;
 use nekos::inference::types::ModelMetrics;
 use nekos::inference::types::ModelOutput;
@@ -19,10 +17,8 @@ use nekos::inference::types::{NativeOutput, StructuredClient, StructuredRequest}
 use nekos::storage::Storage;
 use std::{
     collections::VecDeque,
-    future::Future,
     sync::{Arc, Mutex},
 };
-use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::Barrier;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,8 +32,6 @@ pub(crate) struct FakeWriter {
     pub(crate) drafts: Arc<Mutex<VecDeque<Result<TurnDraft>>>>,
     pub(crate) writes: Arc<Mutex<Vec<String>>>,
     pub(crate) histories: Arc<Mutex<Vec<Vec<ModelContent>>>>,
-    pub(crate) cache_creations: Arc<Mutex<usize>>,
-    pub(crate) cache_failure: Arc<Mutex<Option<String>>>,
     pub(crate) cache_mode: WriterCacheMode,
     pub(crate) ready: Option<Arc<Barrier>>,
 }
@@ -48,8 +42,6 @@ impl FakeWriter {
             drafts: Arc::new(Mutex::new(drafts.into())),
             writes: Arc::new(Mutex::new(Vec::new())),
             histories: Arc::new(Mutex::new(Vec::new())),
-            cache_creations: Arc::new(Mutex::new(0)),
-            cache_failure: Arc::new(Mutex::new(None)),
             cache_mode: WriterCacheMode::Explicit,
             ready: None,
         }
@@ -67,11 +59,6 @@ impl FakeWriter {
         let mut writer = Self::successful(1);
         writer.ready = Some(ready);
         writer
-    }
-
-    pub(crate) fn with_cache_failure(mut self, message: &str) -> Self {
-        self.cache_failure = Arc::new(Mutex::new(Some(message.to_owned())));
-        self
     }
 
     pub(crate) fn inline(mut self) -> Self {
@@ -143,12 +130,12 @@ impl StructuredClient for FakeWriter {
 }
 
 #[derive(Clone)]
-pub(crate) struct FakeCorrector {
+pub(crate) struct FakeReviewClient {
     pub(crate) audits: Arc<Mutex<VecDeque<Result<AuditResult>>>>,
     pub(crate) verification: Arc<Mutex<VecDeque<Result<VerificationResult>>>>,
 }
 
-impl FakeCorrector {
+impl FakeReviewClient {
     pub(crate) fn passing(turns: usize) -> Self {
         Self {
             audits: Arc::new(Mutex::new(
@@ -168,9 +155,9 @@ impl FakeCorrector {
     }
 }
 
-impl StructuredClient for FakeCorrector {
+impl StructuredClient for FakeReviewClient {
     fn model_name(&self) -> &'static str {
-        "fake-corrector"
+        "fake-review"
     }
     fn backend_name(&self) -> &'static str {
         "openai"
@@ -237,14 +224,14 @@ pub(crate) fn prompts() -> StartupFixture {
             instructions: "writer style".into(),
             suggested_options_enabled: false,
             thinking_enabled: true,
-            revision_thought_signatures: true,
+            retain_attempt_thought_signatures: true,
             turn_reminder: None,
         },
         revision_writer: WritingConfig {
             instructions: "writer style".into(),
             suggested_options_enabled: false,
             thinking_enabled: true,
-            revision_thought_signatures: true,
+            retain_attempt_thought_signatures: true,
             turn_reminder: None,
         },
         review: ReviewConfig {
@@ -255,7 +242,7 @@ pub(crate) fn prompts() -> StartupFixture {
                 question: "review repetition".into(),
                 recent_window: 8,
                 focus_window: 4,
-                episode_window: 16,
+                replay_window: 16,
             },
             expression_tasks: vec![],
             audits: (0..4)
@@ -280,9 +267,7 @@ pub(crate) fn prompts() -> StartupFixture {
                 instructions: "critic".into(),
                 history: nekos::components::context::HistorySelection::Full,
             },
-            revision_continuity: AuditConfig {
-                id: nekos::components::review::AuditId::new("revision_continuity").unwrap(),
-                task: nekos::components::review::client::AuditTask::Continuity,
+            revision_continuity: nekos::components::review::config::SingleReviewConfig {
                 instructions: "critic".into(),
                 question: "question 0".into(),
                 history: nekos::components::context::HistorySelection::Full,
@@ -343,12 +328,6 @@ pub(crate) fn output<T, C: Default>(value: T) -> ModelOutput<T, C> {
     }
 }
 
-pub(crate) fn future_time() -> String {
-    (OffsetDateTime::now_utc() + Duration::hours(1))
-        .format(&Rfc3339)
-        .unwrap()
-}
-
 pub(crate) async fn database() -> (tempfile::TempDir, Storage) {
     let directory = tempfile::tempdir().unwrap();
     let storage = Storage::open(directory.path().join("world.sqlite3"))
@@ -359,7 +338,7 @@ pub(crate) async fn database() -> (tempfile::TempDir, Storage) {
 
 pub(crate) fn bakery_scene() -> SceneFile {
     SceneFile::new(
-        1,
+        2,
         "bakery-noon".into(),
         "Bakery Noon".into(),
         "2026-09-03T12:00:00+09:00".into(),
@@ -367,77 +346,4 @@ pub(crate) fn bakery_scene() -> SceneFile {
     )
     .check()
     .unwrap()
-}
-
-#[allow(clippy::unused_self)]
-impl FakeWriter {
-    pub(crate) fn create_cache(
-        &self,
-        _: &str,
-        _: &[&ModelContent],
-        _: &str,
-        _: u64,
-    ) -> impl Future<Output = nekos::inference::Result<CacheOutput>> + Send {
-        let creations = self.cache_creations.clone();
-        let failure = self.cache_failure.clone();
-        async move {
-            let mut count = creations.lock().unwrap();
-            *count += 1;
-            if let Some(message) = failure.lock().unwrap().as_ref() {
-                return Err(InferenceError::Api {
-                    status: 400,
-                    message: message.clone(),
-                    retry_after: None,
-                });
-            }
-            Ok(CacheOutput {
-                name: format!("cachedContents/fake-{}-{count}", uuid::Uuid::now_v7()),
-                expires_at: future_time(),
-                cached_tokens: 5000,
-            })
-        }
-    }
-
-    pub(crate) fn renew_cache(
-        &self,
-        cache_name: &str,
-        _: u64,
-    ) -> impl Future<Output = nekos::inference::Result<CacheOutput>> + Send {
-        std::future::ready(Ok(CacheOutput {
-            name: cache_name.to_owned(),
-            expires_at: future_time(),
-            cached_tokens: 5000,
-        }))
-    }
-
-    pub(crate) fn count_tokens(
-        &self,
-        _: &[&ModelContent],
-    ) -> impl Future<Output = nekos::inference::Result<u64>> + Send {
-        std::future::ready(Ok(10))
-    }
-}
-
-impl ExplicitCache for FakeWriter {
-    fn create_cache<'a>(
-        &'a self,
-        instructions: &'a str,
-        contents: &'a [&'a ModelContent],
-        name: &'a str,
-        ttl: u64,
-    ) -> CacheFuture<'a, CacheOutput> {
-        Box::pin(FakeWriter::create_cache(
-            self,
-            instructions,
-            contents,
-            name,
-            ttl,
-        ))
-    }
-    fn renew_cache<'a>(&'a self, name: &'a str, ttl: u64) -> CacheFuture<'a, CacheOutput> {
-        Box::pin(FakeWriter::renew_cache(self, name, ttl))
-    }
-    fn count_tokens<'a>(&'a self, contents: &'a [&'a ModelContent]) -> CacheFuture<'a, u64> {
-        Box::pin(FakeWriter::count_tokens(self, contents))
-    }
 }

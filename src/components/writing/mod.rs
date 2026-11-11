@@ -6,14 +6,14 @@ pub use draft::{SuggestedOption, TurnDraft};
 
 pub mod client;
 pub mod config;
-mod context;
 pub mod inputs;
+mod native_history;
+mod native_response;
 pub mod requests;
 pub mod types;
-mod writer_context;
 use self::{
-    context::{writer_context, writer_response},
-    writer_context::WriterContext,
+    native_history::NativeHistoryLoader,
+    native_response::{extract_native_response, writer_logical_context},
 };
 use crate::Result;
 use crate::components::context::TurnContext;
@@ -36,7 +36,7 @@ pub(crate) struct RevisionInput<'a> {
 }
 pub(crate) struct Writing<'a, W> {
     pub(crate) client: &'a W,
-    pub(crate) prompt: &'a CheckedWritingConfig,
+    pub(crate) config: &'a CheckedWritingConfig,
     pub(crate) storage: &'a Storage,
 }
 pub(crate) struct WritingSession {
@@ -52,17 +52,17 @@ pub(crate) struct Written {
 impl<W: StructuredClient> Writing<'_, W> {
     pub(crate) async fn prepare(&self, input: &WritingInput<'_>) -> Result<WritingSession> {
         let scope = &input.turn;
-        let history = WriterContext {
+        let history = NativeHistoryLoader {
             storage: self.storage,
             writer: self.client,
         }
-        .load_committed_history(scope.context, 0)
+        .load_committed_history(scope.context)
         .await?;
         let text = self::requests::writer_draft_input(
             scope.context,
             scope.input,
             input.world_input,
-            self.prompt,
+            self.config,
         );
         Ok(WritingSession {
             history_model: self.client.model_name().to_owned(),
@@ -79,13 +79,13 @@ impl<W: StructuredClient> Writing<'_, W> {
         client::write_context(
             self.client,
             &crate::components::prompt::render_player_character(
-                &self.prompt.instructions,
+                &self.config.instructions,
                 &scope.context.session.player_character,
             ),
-            &writer_context(scope, &session.history, &session.draft_input),
+            &writer_logical_context(scope, &session.history, &session.draft_input),
             crate::components::writing::client::WriterOptions {
-                suggested_options_enabled: self.prompt.suggested_options_enabled,
-                thinking_enabled: self.prompt.thinking_enabled,
+                suggested_options_enabled: self.config.suggested_options_enabled,
+                thinking_enabled: self.config.thinking_enabled,
             },
         )
         .await
@@ -108,13 +108,14 @@ impl<W: StructuredClient> Writing<'_, W> {
         scope: &TurnContext<'_>,
         history: &mut Vec<ModelContent>,
         input: &mut String,
-        mut output: WriterOutput<TurnDraft>,
+        output: WriterOutput<TurnDraft>,
     ) -> Result<Written> {
         output.value.validate(
-            self.prompt.suggested_options_enabled,
+            self.config.suggested_options_enabled,
             &scope.context.session.player_character,
         )?;
-        let response = writer_response(&mut output, self.prompt.revision_thought_signatures)?;
+        let (output, response) =
+            extract_native_response(output, self.config.retain_attempt_thought_signatures)?;
         history.push(ModelContent::user_text(std::mem::take(input)));
         history.push(response.clone());
         Ok(Written { output, response })
@@ -133,30 +134,30 @@ impl<W: StructuredClient> Writing<'_, W> {
             session.history_model = self.client.model_name().into();
             session.history_backend = self.client.backend_name();
         }
-        if !self.prompt.revision_thought_signatures {
+        if !self.config.retain_attempt_thought_signatures {
             for message in &mut session.history {
                 message.clear_thought_signatures();
             }
         }
         let history = &mut session.history;
-        let mut input = crate::components::writing::inputs::writer_revision_input(
+        let mut input = self::requests::writer_revision_turn_input(
             scope.context,
             scope.input,
             revision.candidate,
             revision.repair,
+            writing_input.world_input,
+            self.config,
         );
-        input.push_str(writing_input.world_input);
-        self::requests::append_turn_reminder(&mut input, self.prompt);
         let output = client::write_context(
             self.client,
             &crate::components::prompt::render_player_character(
-                &self.prompt.instructions,
+                &self.config.instructions,
                 &scope.context.session.player_character,
             ),
-            &writer_context(scope, history, &input),
+            &writer_logical_context(scope, history, &input),
             crate::components::writing::client::WriterOptions {
-                suggested_options_enabled: self.prompt.suggested_options_enabled,
-                thinking_enabled: self.prompt.thinking_enabled,
+                suggested_options_enabled: self.config.suggested_options_enabled,
+                thinking_enabled: self.config.thinking_enabled,
             },
         )
         .await?;

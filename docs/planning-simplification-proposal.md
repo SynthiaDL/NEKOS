@@ -12,7 +12,7 @@
 
 ## 1. Planner 重复加压已退出
 
-最初采用的逐人物证据水位只解决同一证据重复计费，不能解决 Metrics 与正文 corrector 的判断差异，以及全局加压引入其他人物事件的问题。现已移除 Metrics 任务、重复加压与消费水位，保留基础/剧情时间压力；现状与取舍见 [Drama 规划](drama-designer.md)，旧压力清零规则见 [v20 迁移](persistence.md#v20-移除-planner-metrics)。
+最初采用的逐人物证据水位只解决同一证据重复计费，不能解决 Metrics 与正文审校（Review）的判断差异，以及全局加压引入其他人物事件的问题。现已移除 Metrics 任务、重复加压与消费水位，保留基础/剧情时间压力；现状与取舍见 [Drama 规划](drama-designer.md)，旧压力清零规则见 [v20 迁移](persistence.md#v20-移除-planner-metrics)。
 
 ## 2. 删除内部选择历史的降重与补偿
 

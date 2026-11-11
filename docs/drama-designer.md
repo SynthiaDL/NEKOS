@@ -1,12 +1,12 @@
 # Drama 识别、选角与创作
 
-当前实现使用 v17 世界状态（v16 在读取边界迁移），领域规则由 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
+当前实现使用 v20 世界状态（v16/v17/v18/v19 在读取边界迁移），领域规则位于 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
 
 ## 识别与规划
 
 背景规划负责稀疏的后台活动终点；人物、互动、事件与 coupling 分为显式任务。识别依据已提交上下文，玩家本轮尚未提交的输入不能充当已发生事件的证据。部件校验结果后才组装临时规划，后续失败不会推进世界。
 
-规划窗口由 `PlanningConfig.input_windows` 按任务独立拥有，文件中位于 v2 `[planner.input_windows]`。Background 可仅使用规划配置与显式禁用的 Drama 运行；禁用 Drama 时不加载其目录及创作 prompt。`WorldPlanningSession` 接收规划配置和可选的已校验 Drama 配置，背景更新仍与启用的识别结果原子接受。
+规划窗口由 `PlanningConfig.input_windows` 按任务独立拥有，文件中位于 `[planner.input_windows]`。Background 可仅使用规划配置与显式禁用的 Drama 运行；禁用 Drama 时不加载其目录及创作 prompt。`WorldPlanningSession` 接收规划配置和可选的已校验 Drama 配置，背景更新仍与启用的识别结果原子接受。
 
 Persona、Characterizations 的输入只包含已提交回合；首轮同样不包含 `current_input`，Characterization 开关不会改变其他任务的输入。Interaction、Events 及 Background 可读取本轮输入作为意图或创作约束，不能将其当作已发生证据。
 
@@ -40,7 +40,7 @@ Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可
 
 只有实际进入普通抽签才累加基础回合压力与剧情时间压力：`turn_pressure + min(minutes, minute_cap) / minutes_per_pressure`；概率为 `min(累计压力 / probability_divisor, 1)`。冷却、禁止、容量及 payoff 优先级挡住时不加压、不补发跳过轮次的压力。成功安装普通方向后按既有规则重置压力和冷却。
 
-已移除 Planner Metrics 人物重复识别及其加压机制。实际记录中，Metrics 将人物持续享受新食物判为作用单一，而正文 corrector 可以合理保留首次体验；全局加压随后可能给其他人物安排 opening，无法定向解决原人物的重复，反而使事件更密集。没有选择继续收紧 Metrics 或增加去重反馈同步，因为这会保留两套重叠判断及间接调度反馈。现在只保留正文实际 facet 出现次数降权，以及初稿后的 [正文重复修正](repetition.md)。不引入 opening 固定间隔，不改变独立关系调度、方向容量、活动许可、随机种子或原子提交边界；仍可能连续抽中 opening，不保证无重复。
+已移除 Planner Metrics 人物重复识别及其加压机制。实际记录中，Metrics 将人物持续享受新食物判为作用单一，而正文审校（Review）可以合理保留首次体验；全局加压随后可能给其他人物安排 opening，无法定向解决原人物的重复，反而使事件更密集。没有选择继续收紧 Metrics 或增加去重反馈同步，因为这会保留两套重叠判断及间接调度反馈。现在只保留正文实际 facet 出现次数降权，以及初稿后的 [正文重复修正](repetition.md)。不引入 opening 固定间隔，不改变独立关系调度、方向容量、活动许可、随机种子或原子提交边界；仍可能连续抽中 opening，不保证无重复。
 
 移除范围包括模型任务、独立配置、prompt、结果契约、证据水位和诊断字段。旧存档混合压力在 v20 加载迁移时一次清零，详见 [持久化](persistence.md)。验证覆盖请求列表、配置拒绝旧字段、基础/时间压力、失败重放、旧状态迁移及保留的 facet 降权；实际质量和延迟效果须在后续运行观察。
 

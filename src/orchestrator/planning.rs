@@ -15,12 +15,9 @@ use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
 mod creative;
 
-pub(super) struct PlanningPrompts<'a> {
-    pub(super) planner: Option<&'a crate::components::planning::config::CheckedPlanningConfig>,
-}
 pub(super) struct PlanningPipeline<'a, P> {
     pub(super) storage: &'a Storage,
-    pub(super) prompts: PlanningPrompts<'a>,
+    pub(super) config: Option<&'a crate::components::planning::config::CheckedPlanningConfig>,
     pub(super) clients: &'a std::collections::BTreeMap<PlanningTask, P>,
 }
 struct RecognizedWorld {
@@ -48,10 +45,10 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         input: &str,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<(StoryContext, Option<PlannedWorld>)> {
-        let Some(prompt) = self.prompts.planner else {
+        let Some(planning_config) = self.config else {
             return Ok((context, None));
         };
-        let config = prompt.drama();
+        let drama_config = planning_config.drama();
         let root = self.storage.root_session_id(&context.session.id).await?;
         let seed_material = format!(
             "{}:{}",
@@ -60,7 +57,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         );
         let mut planner = WorldPlanningSession::new(
             planning_storage::planning_state(self.storage, &context.session).await?,
-            prompt,
+            planning_config,
             context,
             input.into(),
             seed_material,
@@ -93,7 +90,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             planner.apply_draw_characterizations(result?)?;
         }
         planner.finalize_relationship_characterization()?;
-        if config.is_some() {
+        if drama_config.is_some() {
             self.design_creative(&mut planner, &root, trace).await?;
         }
         if let Some(diagnostic) = planner.relationship_diagnostic()? {

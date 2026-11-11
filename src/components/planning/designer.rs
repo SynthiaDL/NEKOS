@@ -10,10 +10,24 @@ pub struct OpeningConstraints {
     pub required: Vec<String>,
     pub counterparts: Vec<String>,
 }
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpeningMode {
     Opening,
     Payoff,
+}
+impl OpeningMode {
+    pub fn phase(self) -> &'static str {
+        match self {
+            Self::Opening => "opening",
+            Self::Payoff => "payoff",
+        }
+    }
+    pub fn task(self) -> super::task::PlanningTask {
+        match self {
+            Self::Opening => super::task::PlanningTask::Opening,
+            Self::Payoff => super::task::PlanningTask::Payoff,
+        }
+    }
 }
 pub fn valid_opening_indices(
     mode: OpeningMode,

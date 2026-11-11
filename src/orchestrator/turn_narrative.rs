@@ -6,7 +6,7 @@ use crate::components::context::TurnContext;
 use crate::components::review::auditing::Assessment;
 use crate::components::review::auditing::AuditExecutor;
 use crate::components::review::config::CheckedReviewConfig;
-use crate::components::review::feedback::ReviewFeedback;
+use crate::components::review::feedback::ReviewWorldContext;
 use crate::components::review::requirements::RevisionDecision;
 use crate::components::review::requirements::RevisionState;
 use crate::components::review::verification::Verification;
@@ -58,13 +58,13 @@ impl<'a> NarrativeTurn<'a> {
     }
 }
 
-pub(super) struct TurnNarrativePipeline<'a, W, C> {
+pub(super) struct TurnNarrativePipeline<'a, W, R> {
     pub(super) storage: &'a Storage,
     pub(super) draft_client: &'a W,
     pub(super) revision_client: &'a W,
-    pub(super) audit_clients: &'a std::collections::BTreeMap<crate::components::review::AuditId, C>,
-    pub(super) verification_client: &'a C,
-    pub(super) revision_continuity_client: &'a C,
+    pub(super) audit_clients: &'a std::collections::BTreeMap<crate::components::review::AuditId, R>,
+    pub(super) verification_client: &'a R,
+    pub(super) revision_continuity_client: &'a R,
     pub(super) expression_clients:
         &'a std::collections::BTreeMap<String, Box<dyn StructuredClient>>,
     pub(super) repetition_client: Option<&'a dyn StructuredClient>,
@@ -81,7 +81,7 @@ use audit::Audited;
 use draft::Drafted;
 use verification::RevisionCheck;
 
-impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
+impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     pub(super) async fn generate(
         &self,
         context: &StoryContext,
@@ -92,12 +92,12 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
     ) -> Result<TurnNarrative> {
         let root = self.storage.root_session_id(&context.session.id).await?;
         let scope = NarrativeTurn::new(context, input, request_id, trace.attempt_id(), &root);
-        let mut feedback = ReviewFeedback::new(plan, context.transcript.len() + 1)?;
-        let draft = self.generate_draft(&scope, &feedback, trace).await?;
+        let mut world_context = ReviewWorldContext::new(plan, context.transcript.len() + 1)?;
+        let draft = self.generate_draft(&scope, &world_context, trace).await?;
         let audit = self
-            .audit_draft(&scope, &mut feedback, &draft, trace)
+            .audit_draft(&scope, &mut world_context, &draft, trace)
             .await?;
-        self.revise_and_verify(&scope, feedback, draft, audit, trace)
+        self.revise_and_verify(&scope, world_context, draft, audit, trace)
             .await
     }
 }
@@ -135,31 +135,39 @@ fn log_writer_completion(
     );
 }
 
-impl<W, C> TurnNarrativePipeline<'_, W, C> {
+impl<W, R> TurnNarrativePipeline<'_, W, R> {
     fn writing(&self) -> Writing<'_, W> {
         Writing {
             client: self.draft_client,
-            prompt: self.writer,
+            config: self.writer,
             storage: self.storage,
         }
     }
     fn auditing<'a>(
-        client: &'a C,
-        prompt: &'a crate::components::review::config::AuditConfig,
-    ) -> AuditExecutor<'a, C> {
-        AuditExecutor { client, prompt }
+        client: &'a R,
+        config: &'a crate::components::review::config::AuditConfig,
+    ) -> AuditExecutor<'a, R> {
+        AuditExecutor { client, config }
     }
     fn revision_writing(&self) -> Writing<'_, W> {
         Writing {
             client: self.revision_client,
-            prompt: self.revision_writer,
+            config: self.revision_writer,
             storage: self.storage,
         }
     }
-    fn verification(&self) -> Verification<'_, C> {
+    fn verification(&self) -> Verification<'_, R> {
         Verification {
             client: self.verification_client,
-            prompt: &self.review.verification,
+            config: &self.review.verification,
+        }
+    }
+    fn revision_continuity(
+        &self,
+    ) -> crate::components::review::auditing::RevisionContinuity<'_, R> {
+        crate::components::review::auditing::RevisionContinuity {
+            client: self.revision_continuity_client,
+            config: &self.review.revision_continuity,
         }
     }
 }

@@ -95,6 +95,9 @@ impl<State> StartupConfig<State> {
             for task in &self.review.expression_tasks {
                 task.validate_actors(&planner.characters)?;
             }
+            self.review
+                .repetition
+                .validate_actors(&planner.characters)?;
         }
         Ok(())
     }
@@ -272,17 +275,24 @@ impl StartupConfig<StartupChecked> {
             StartupClient::RevisionContinuity => {
                 ("revision_continuity".into(), &self.revision_continuity)
             }
-            StartupClient::ExpressionTask(id)
-                if self
+            StartupClient::ExpressionTask(id) => {
+                let field = format!("expression_tasks.{id}");
+                let task = self
                     .review
                     .expression_tasks
                     .iter()
-                    .any(|t| t.id == id && t.enabled) =>
-            {
-                (
-                    format!("expression_tasks.{id}"),
-                    &self.expression_tasks[&id],
-                )
+                    .find(|t| t.id == id)
+                    .ok_or_else(|| {
+                        Error::InvalidConfiguration(format!(
+                            "unknown expression task client {field}"
+                        ))
+                    })?;
+                if !task.enabled {
+                    return Err(Error::InvalidConfiguration(format!(
+                        "selected startup client is disabled: {field}"
+                    )));
+                }
+                (field, &self.expression_tasks[&id])
             }
             StartupClient::Repetition if self.review.repetition.enabled => {
                 ("repetition".into(), &self.repetition)
@@ -407,30 +417,26 @@ impl StartupConfig<StartupChecked> {
     }
 }
 /// Internal transfer of a complete prepared aggregate into the runtime.
-pub(crate) type StartupParts = (
-    PathBuf,
-    crate::orchestrator::config::CheckedWorkflowConfig,
-    Option<crate::components::planning::config::CheckedPlanningConfig>,
-    crate::components::writing::config::CheckedWritingConfig,
-    crate::components::writing::config::CheckedWritingConfig,
-    crate::components::review::config::CheckedReviewConfig,
-    String,
-    ClientBindings,
-);
+pub(crate) struct PreparedStartupParts {
+    pub(crate) workflow: crate::orchestrator::config::CheckedWorkflowConfig,
+    pub(crate) planner: Option<crate::components::planning::config::CheckedPlanningConfig>,
+    pub(crate) writer: crate::components::writing::config::CheckedWritingConfig,
+    pub(crate) revision_writer: crate::components::writing::config::CheckedWritingConfig,
+    pub(crate) review: crate::components::review::config::CheckedReviewConfig,
+    pub(crate) bindings: ClientBindings,
+}
 impl StartupConfig<StartupReady> {
     pub fn bindings(&self) -> &ClientBindings {
         &self.state.clients
     }
-    pub(crate) fn into_parts(self) -> StartupParts {
-        (
-            self.database,
-            self.workflow,
-            self.planner,
-            self.writer,
-            self.revision_writer,
-            self.review,
-            self.player_character,
-            self.state.clients,
-        )
+    pub(crate) fn into_parts(self) -> PreparedStartupParts {
+        PreparedStartupParts {
+            workflow: self.workflow,
+            planner: self.planner,
+            writer: self.writer,
+            revision_writer: self.revision_writer,
+            review: self.review,
+            bindings: self.state.clients,
+        }
     }
 }

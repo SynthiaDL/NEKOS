@@ -10,7 +10,7 @@ use crate::{
 use schemars::schema_for;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub type CorrectorOutput<T> = ModelOutput<T>;
+pub type ReviewOutput<T> = ModelOutput<T>;
 /// Business task, independent of tracing lanes and provider selection.
 #[derive(strum::VariantArray, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,7 +45,7 @@ pub async fn audit_task(
     instructions: &str,
     question: &str,
     context: &LogicalContext,
-) -> Result<CorrectorOutput<AuditResult>> {
+) -> Result<ReviewOutput<AuditResult>> {
     let lane = context
         .authority
         .as_ref()
@@ -71,7 +71,7 @@ pub async fn verify_context(
     instructions: &str,
     question: &str,
     context: &LogicalContext,
-) -> Result<CorrectorOutput<VerificationResult>> {
+) -> Result<ReviewOutput<VerificationResult>> {
     let schema = serde_json::to_value(schema_for!(super::wire::VerificationWire))?;
     let task = StructuredRequest {
         logical_context: Some(context.clone()),

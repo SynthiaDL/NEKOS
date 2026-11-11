@@ -1,6 +1,6 @@
 use super::support::{
-    CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, endpoint_prompts, output,
-    warmup_drama,
+    CreativeClient, EndpointClient, FakeReviewClient, FakeWriter, database, endpoint_prompts,
+    output, warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
@@ -29,7 +29,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(failure.into())]),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config.clone(),
     )
     .unwrap()
@@ -40,7 +40,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         config,
     )
     .unwrap()
@@ -103,7 +103,7 @@ async fn endpoint_repairs_atomically_and_audits_from_jump_endpoint() {
     let runtime = fixture_runtime(
         storage.clone(),
         writer,
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -145,7 +145,7 @@ async fn planning_state_replays_after_failure_and_forks_with_world_boundary() {
             "writer failed".into(),
         )
         .into())]),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config.clone(),
     )
     .unwrap()
@@ -160,7 +160,7 @@ async fn planning_state_replays_after_failure_and_forks_with_world_boundary() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
-        FakeCorrector::passing(2),
+        FakeReviewClient::passing(2),
         config,
     )
     .unwrap()
@@ -280,14 +280,19 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         .unwrap()
         .intervention()
         .activity_coupling
-        .verbal_facets
+        .strong_coupling_allowed_facets
         .clone();
     let writer = FakeWriter::successful(2);
     let inputs = writer.writes.clone();
-    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(2), config)
-        .unwrap()
-        .with_fixture_recognition(Arc::new(planner.clone()))
-        .with_fixture_creative(Arc::new(client));
+    let runtime = fixture_runtime(
+        storage.clone(),
+        writer,
+        FakeReviewClient::passing(2),
+        config,
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(planner.clone()))
+    .with_fixture_creative(Arc::new(client));
     let _first = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         runtime.run_turn(&session.id, "共同操作", "strong"),
@@ -415,7 +420,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
             "writer failed".into(),
         )
         .into())]),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config.clone(),
     )
     .unwrap()
@@ -448,7 +453,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config,
     )
     .unwrap()

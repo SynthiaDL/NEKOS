@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-azuki-pending-position"
 title = "专项：红豆未决位置与轻度竞争"
-current_time = "2026-09-07T12:50:00+09:00"
+initial_time = "2026-09-07T12:50:00+09:00"
 context = """
 ### 时间：2026-09-07T12:50:00+09:00
 

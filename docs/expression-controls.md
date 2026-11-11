@@ -8,9 +8,9 @@ ExpressionTasks 将台词分类和程序统计分开：模型按配置识别，�
 
 Writer 模型身份和识别模型身份分别指定。切换 Writer 时显式选择针对该模型的完整规则集，禁止按模型家族猜测、默认继承或自动回退。每个任务独立声明 prompt 和上下文；同一任务批量识别其启用规则，不按规则名称分流。新增类别、人物范围、统计组、既有算法参数或另一个识别任务仅需配置；新输入数据类型或新决策算法仍需代码变更。
 
-规则集为显式 version 1 JSON，包含 speakers、aliases、rules。每条规则声明 id、enabled、actors、definition、repair、decision。人物和组成员明确列出；空名单不代表全员。别名指向已声明人物，不允许覆盖正式名。缺项、未知字段、重复 ID、无效成员、窗口和概率在启动时拒绝。
+规则集为显式 version 2 JSON，包含 speakers、aliases、rules。每条规则声明 id、enabled、actors、definition、repair、decision。人物和组成员明确列出；空名单不代表全员。speakers 直接使用与规划名册一致的规范人物名（如“水无月时雨”），正文短称（如“时雨”）通过 aliases 指向已声明规范人物名，不允许覆盖正式名；启动校验要求 speakers 直接属于规划人物名册。缺项、未知字段、重复 ID、无效成员、窗口和概率在启动时拒绝。
 
-context 独立声明 scene、recent_turns、candidate 和 world。recent_turns=0 表示不加近期正文；world 为 none 或 review，后者使用 [精简审查投影](runtime-architecture.md#审查的历史方向投影)。人物指南仅通过 instructions_files 显式引用。纯分类 prompt 不包含综合审校或提案否决职责。
+context 独立声明 scene、recent_turns、include_target_narrative 和 world。recent_turns=0 表示不加近期正文；include_target_narrative 控制是否附带目标回合完整正文；world 为 none 或 review，后者使用 [精简审查投影](runtime-architecture.md#审查的历史方向投影)。人物指南仅通过 instructions_files 显式引用。纯分类 prompt 不包含综合审校或提案否决职责。
 
 ## 分类与缓存
 
@@ -26,11 +26,11 @@ context 独立声明 scene、recent_turns、candidate 和 world。recent_turns=0
 
 `always` 对当前命中直接要求修复，无历史统计。`frequency` 在配置文件中显式声明 personal 和 groups：personal 为 disabled 或 enabled 的完整参数；groups=[] 表示不追加具名组。加载时 personal 按规则 actors 展开为单成员组，运行时只保留组，采样和概率计算没有个人专用分支。生成组和具名组使用不同的类型身份，即使名称相同也不会冲突。
 
-每组独立声明 id、actors、horizon、window、minimum_samples、allowance、step、eligibility。horizon 明确为 full 或 recent/turns，后者先将可检索范围限制在最近若干剧情回合；再从该范围取最近 window 个**至少一名组员实际发言的已提交回合**。同轮多人发言只计一个样本，至少一名组员命中就计一次命中。同轮多人命中不叠加，未命中但有人发言的回合正常占窗口并挤出旧命中；全组沉默的回合不占窗口。minimum_samples 和 allowance 均不得超过 window。单成员组自然得到个人发言回合统计。
+每组独立声明 id、actors、horizon、speaking_turn_window、minimum_samples、allowed_hits、probability_step、eligibility。horizon 与审校历史选择共用同一类型表示：`"full"` 表示完整历史，`1..=1000` 正整数表示先将可检索范围限制在最近若干剧情回合；再从该范围取最近 speaking_turn_window 个**至少一名组员实际发言的已提交回合**。同轮多人发言只计一个样本，至少一名组员命中就计一次命中。同轮多人命中不叠加，未命中但有人发言的回合正常占窗口并挤出旧命中；全组沉默的回合不占窗口。minimum_samples 和 allowed_hits 均不得超过 speaking_turn_window。单成员组自然得到个人发言回合统计。
 
 eligibility 为 current_member 或 historical_occurrence。后者只对本人在该组窗口历史中也曾命中的成员施加组概率；前者无需该历史条件。全员只是一个明确列出所有人物的组，双子等局部组使用相同代码。组成员必须属于规则 actors，可有重叠组。
 
-各范围达到 minimum_samples 后，概率为 `min(1, max(历史命中次数 - allowance, 0) × step)`，否则为零。适用组分别计算，取最大概率；同一边界/任务/人物/规则只抽一次，不因多个组叠加抽签。历史计数不含当前候选。只有抽到禁止且当前命中才要求修复；否则禁止结果可作为返修保留约束，避免修其他问题时新引入该表达。
+各范围达到 minimum_samples 后，概率为 `min(1, max(历史命中次数 - allowed_hits, 0) × probability_step)`，否则为零。适用组分别计算，取最大概率；同一边界/任务/人物/规则只抽一次，不因多个组叠加抽签。历史计数不含当前候选。只有抽到禁止且当前命中才要求修复；否则禁止结果可作为返修保留约束，避免修其他问题时新引入该表达。
 
 修复文案来自规则，引用当前人物原句，不把相同功能转交别的角色，不要求未命中的人物补演。workflow 并行安排表达请求、独立审校与重复修正，统一记录识别/决定阶段并合并修订要求；表达组件不自行进入返修循环，返修仍经 verification 和 continuity。表达抽签在同轮返修时不重抽。
 
@@ -38,6 +38,6 @@ eligibility 为 current_member 或 historical_occurrence。后者只对本人在
 
 完整推荐配置只维护在 [Argon 规则集](../prompts/review/argon-expression-rules.json)。前三类使用个人频率控制，调度另有全员组；技术腔使用香草个人窗口，揭短为 always。迁移保留原有窗口与额度的数字作为初始值，但单位统一改为组内发言回合，多人组也不再按同轮命中人数累加，不能视为与旧方案等效；触发频率尚待真实会话校准。
 
-配置升级为 runtime v5 / review v3；删除旧 expression_frequency、expression_style、expression_style_monitor、expression_frequency_recognition、expression_style_recognition 段，改为任务实例和对应模型映射。旧字段与旧版本拒绝，不静默保留兼容别名。显式 groups 也须补齐 horizon；当前推荐组明确使用 full，不从 personal 继承。规则和 prompt 使用新文件，旧标签保存在旧命名空间，不按新协议读取；正文及世界存档不迁移。新抽签命名空间改变新运行随机序列，不复现旧逐轮结果。
+配置初始在 runtime v5 / review v3 引入任务实例和对应模型映射（删除旧 expression_frequency、expression_style、expression_style_monitor、expression_frequency_recognition、expression_style_recognition 段），并在 review v4 / 规则集 v2 将 context 的 `candidate` 改为 `include_target_narrative`，把规则参数统一为 `horizon`（`"full"` 或 `1..=1000`）、`speaking_turn_window`、`allowed_hits`、`probability_step`，同时将规范人物名对齐至 `"水无月时雨"`。旧字段与旧版本拒绝，不静默保留兼容别名。显式 groups 也须补齐 horizon；当前推荐组明确使用 `"full"`，不从 personal 继承。规则和 prompt 使用独立文件，旧标签保存在旧命名空间，不按新协议读取；正文及世界存档不迁移。新抽签命名空间改变新运行随机序列，不复现旧逐轮结果。
 
 验证包含配置/绑定边界、个人与组回合计数、沉默窗口、重叠组、分类覆盖与证据、历史语境隔离、缓存失效以及动态实例触发返修。假客户端测试验证协议和调度，不能证明合并后的误报率、自然度或延迟改善。离线识别工具 `expression_task_probe` 使用生产请求构造和输出校验，不访问玩法数据库；具体参数见 [工具说明](../tools/README.md)。

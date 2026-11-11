@@ -90,7 +90,7 @@ async fn main() -> nekos::Result<()> {
         }
     }
     // Each block runs its two counts sequentially; default to one block at a time.
-    // Alternate AB/BA to expression_frequency ordering; wall time excludes waiting for a block slot.
+    // Alternate AB/BA to balance ordering; wall time excludes waiting for a block slot.
     let results = stream::iter(jobs).map(|(case, rep, one_first)| {
         let (client, config, dir, model) = (&client, config, &dir, &model);
         async move {

@@ -2,7 +2,7 @@
 use super::{BackendKind, Error, Result};
 
 #[derive(Clone, Debug, thiserror::Error)]
-#[error("missing credential for LLM backend {}: environment variable {environment} must be set", backend.name())]
+#[error("missing credential for LLM backend {}: environment variable {environment} must be set", backend.wire_id())]
 pub struct MissingCredential {
     pub backend: BackendKind,
     pub environment: String,
@@ -35,7 +35,7 @@ impl ApiCredential {
         self.value.as_deref().map_err(|missing| {
             Error::MissingCredential(missing.clone()).at_field(format!(
                 "llm_backends.{}.api_key_env",
-                missing.backend.configuration_key()
+                missing.backend.backends_table_key()
             ))
         })
     }

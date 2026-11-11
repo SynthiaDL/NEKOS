@@ -1,9 +1,9 @@
-//! Historical v16/v17 payloads migrate only at the stored-document boundary.
+//! Historical v16/v17/v18/v19 payloads migrate only at the stored-document boundary.
 //! Model outputs and live domain transitions must already use the current shape.
 use serde_json::{Value, json};
 
 /// Begin relationship scheduling at the loaded commit, without replaying pre-feature history.
-pub(super) fn relationships_to_current(
+pub(super) fn migrate_v17_to_v18(
     mut world: Value,
     committed_turn: Option<usize>,
 ) -> crate::components::error::Result<Value> {
@@ -49,7 +49,7 @@ fn remove_protection(value: &mut Value) {
 }
 
 /// Archive old deployed directions without treating unfulfilled evidence as success.
-pub(super) fn activity_protection_to_current(
+pub(super) fn migrate_v18_to_v19(
     mut world: Value,
     committed_turn: Option<usize>,
 ) -> crate::components::error::Result<Value> {
@@ -289,8 +289,8 @@ fn range(duration: &Value) -> (Value, Value) {
     }
 }
 
-/// Upgrade the supported historical payload without mutating its stored document.
-pub(super) fn to_current(
+/// Upgrade historical v16 payload to v17 without mutating its stored document.
+pub(super) fn migrate_v16_to_v17(
     world: Value,
     committed_turn: Option<usize>,
 ) -> crate::components::error::Result<Value> {
@@ -382,7 +382,7 @@ pub(super) fn to_current(
 }
 
 /// Drop retired repetition scheduling at the stored-document boundary.
-pub(super) fn remove_metrics(mut world: Value) -> Value {
+pub(super) fn migrate_v19_to_v20(mut world: Value) -> Value {
     if let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) {
         for key in [
             "metrics",

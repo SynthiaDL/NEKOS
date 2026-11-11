@@ -51,7 +51,10 @@ impl PlanningConfig {
     fn validate(&self) -> crate::config::Result<()> {
         use strum::VariantArray;
         if self.characters.is_empty()
-            || self.characters.iter().any(|c| c.trim().is_empty())
+            || self
+                .characters
+                .iter()
+                .any(|c| c.is_empty() || c.trim() != c.as_str())
             || self
                 .characters
                 .iter()

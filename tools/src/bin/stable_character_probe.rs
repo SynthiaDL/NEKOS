@@ -75,18 +75,23 @@ fn selected_audit_id() -> nekos::Result<AuditId> {
         .map_err(|error| nekos::Error::new(error).context("PROBE_AUDIT"))
 }
 
+#[derive(clap::Parser)]
+struct Args {
+    directory: PathBuf,
+    repeat: usize,
+    fixtures: Vec<String>,
+    #[arg(long)]
+    export_only: bool,
+}
+
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
-    let mut args = std::env::args().skip(1);
-    let dir = PathBuf::from(args.next().expect("artifact directory"));
-    let repeat: usize = args
-        .next()
-        .expect("explicit repeat count")
-        .parse()
-        .expect("repeat count");
-    let mut names: Vec<String> = args.collect();
-    let export_only = names.iter().any(|arg| arg == "--export-only");
-    names.retain(|arg| arg != "--export-only");
+    let Args {
+        directory: dir,
+        repeat,
+        fixtures: names,
+        export_only,
+    } = <Args as clap::Parser>::parse();
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.review();

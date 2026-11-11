@@ -4,7 +4,7 @@ use crate::components::persistence::{Error, Result};
 use crate::components::writing::persistence::{
     narrative_document, narratives, writer_response_document,
 };
-use crate::contracts::persistence::{ArchivedTurn, Boundary, CommitBatch, Document};
+use crate::contracts::persistence::{ArchivedTurn, CommitBatch, Document};
 use crate::storage::Storage;
 
 pub async fn commit_turn(storage: &Storage, pending: PendingTurn) -> Result<CompletedTurn> {
@@ -17,7 +17,11 @@ pub async fn commit_turn_with_documents(
     pending: PendingTurn,
     mut documents: Vec<Document>,
 ) -> Result<CompletedTurn> {
-    let (world_snapshot, end_time, result) = pending.content.into_parts();
+    let super::prepared::PreparedTurnParts {
+        world_snapshot,
+        end_time,
+        result,
+    } = pending.content.into_parts();
     documents.push(narrative_document(&result)?);
     documents.push(writer_response_document(
         pending.writer_model,
@@ -28,11 +32,7 @@ pub async fn commit_turn_with_documents(
     }
     let receipt = storage
         .commit_batch(CommitBatch {
-            expected: Boundary {
-                session_id: pending.session_id,
-                head: pending.parent_turn_id,
-                context_revision: pending.context_revision,
-            },
+            expected: pending.expected,
             turn_id: pending.turn_id,
             request_id: pending.request_id,
             turn_sequence: pending.turn_sequence,

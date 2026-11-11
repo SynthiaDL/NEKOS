@@ -3,7 +3,7 @@ use nekos::components::planning::drama::activity::{
 };
 use nekos::components::planning::drama::realization::{Scale, default_profiles};
 use nekos::components::planning::drama::{
-    DramaConfig, DramaState, Eligibility, Facet, Impact, InterventionAssessment, InterventionConfig,
+    DramaConfig, DramaState, Eligibility, Facet, Impact, InterventionAssessment,
 };
 pub(super) fn activity(names: &[&str], _turn: usize) -> Activity {
     Activity {
@@ -31,28 +31,44 @@ pub(super) fn fixture(
     participants: &[&str],
 ) -> (DramaConfig, InterventionAssessment, DramaState, Vec<String>) {
     let actors = vec!["a".into(), "b".into(), "c".into()];
-    let config: DramaConfig = DramaConfig::new(
-        nekos::components::planning::characterization::Config::default(),
-        nekos::components::planning::drama::events::CreativePlanningConfig::default(),
-        InterventionConfig::default(),
-        true,
-        vec![Facet {
-            id: "play".into(),
-            characters: actors.clone(),
-            description: "play".into(),
-            boundary: None,
-            impact: Impact::SingleOrMultiBeat,
-            profiles: default_profiles()
-                .into_iter()
-                .filter(|p| p.scale == Scale::SingleBeat)
-                .collect(),
-        }],
-        1.0,
-        30.0,
-        5.0,
-        12.0,
-        [1, 2, 1],
-    );
+    let mut config = nekos::components::planning::config::file::load_drama_config(
+        std::path::Path::new("planning.toml"),
+    )
+    .unwrap()
+    .unwrap()
+    .into_unchecked();
+    config.characterizations_mut().enabled = false;
+    config.characterizations_mut().candidates.clear();
+    config.event_designer_mut().opening_review_enabled = false;
+    config.event_designer_mut().opening_comedy.enabled = false;
+    config.intervention_mut().activity_coupling.enabled = false;
+    config
+        .intervention_mut()
+        .activity_coupling
+        .strong_coupling_allowed_facets
+        .clear();
+    config.intervention_mut().cooldown_turns = 2;
+    config.intervention_mut().sampling_seed = None;
+    *config.facets_mut() = vec![Facet {
+        id: "play".into(),
+        characters: actors.clone(),
+        description: "play".into(),
+        boundary: None,
+        impact: Impact::SingleOrMultiBeat,
+        profiles: default_profiles()
+            .into_iter()
+            .filter(|p| p.scale == Scale::SingleBeat)
+            .collect(),
+    }];
+    *config.turn_pressure_mut() = 1.0;
+    *config.minute_cap_mut() = 30.0;
+    *config.minutes_per_pressure_mut() = 5.0;
+    *config.probability_divisor_mut() = 12.0;
+    *config.cast_size_weights_mut() = nekos::components::planning::CastSizeWeights {
+        single: 1,
+        pair: 2,
+        trio: 1,
+    };
     let assessment = InterventionAssessment {
         reviews: vec![],
         block_new_reason: None,

@@ -6,9 +6,7 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
     #[error("invalid configuration: {0}")]
     InvalidConfiguration(String),
-    #[error(
-        "session has no compatible v16 planning state; create a new session with :new (old data is preserved)"
-    )]
+    #[error("session has no compatible v20 planning state (existing session data is preserved)")]
     IncompatiblePlanningState,
     #[error("invalid model output: {0}")]
     InvalidModelOutput(String),
@@ -16,9 +14,7 @@ pub enum Error {
     InvalidScene(String),
     #[error("invalid in-world time: {0}")]
     InvalidWorldTime(String),
-    #[error(
-        "no player character is configured; use :player <character> or create a session with --player-character"
-    )]
+    #[error("session has no player character configured")]
     MissingPlayerCharacter,
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),

@@ -1,5 +1,5 @@
 use super::support::{
-    CreativeClient, EndpointClient, FakeCorrector, FakeWriter, database, event_prompts, output,
+    CreativeClient, EndpointClient, FakeReviewClient, FakeWriter, database, event_prompts, output,
     warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
@@ -143,11 +143,16 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
         });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
-        let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
-            .unwrap()
-            .with_fixture_recognition(Arc::new(EndpointClient::default()))
-            .with_fixture_assessment(Arc::new(reviewer.clone()))
-            .with_fixture_creative(Arc::new(creator.clone()));
+        let runtime = fixture_runtime(
+            storage.clone(),
+            writer,
+            FakeReviewClient::passing(1),
+            config,
+        )
+        .unwrap()
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_assessment(Arc::new(reviewer.clone()))
+        .with_fixture_creative(Arc::new(creator.clone()));
         runtime.run_turn(&session.id, "", "pass").await.unwrap();
         assert_eq!(reviewer.calls.lock().unwrap().len(), usize::from(!empty));
         assert!(creator.revisions.lock().unwrap().is_empty());
@@ -184,7 +189,7 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
             "writer failed".into(),
         )
         .into())]),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config.clone(),
     )
     .unwrap()
@@ -195,11 +200,16 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
     let writer = FakeWriter::successful(1);
     let inputs = writer.writes.clone();
-    let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
-        .unwrap()
-        .with_fixture_recognition(Arc::new(EndpointClient::default()))
-        .with_fixture_assessment(Arc::new(reviewer.clone()))
-        .with_fixture_creative(Arc::new(creator.clone()));
+    let runtime = fixture_runtime(
+        storage.clone(),
+        writer,
+        FakeReviewClient::passing(1),
+        config,
+    )
+    .unwrap()
+    .with_fixture_recognition(Arc::new(EndpointClient::default()))
+    .with_fixture_assessment(Arc::new(reviewer.clone()))
+    .with_fixture_creative(Arc::new(creator.clone()));
     runtime.run_turn(&session.id, "", "retry").await.unwrap();
     assert_eq!(creator.creator.calls.lock().unwrap().len(), 1);
     assert_eq!(reviewer.calls.lock().unwrap().len(), 1);
@@ -273,11 +283,16 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
         });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
-        let runtime = fixture_runtime(storage.clone(), writer, FakeCorrector::passing(1), config)
-            .unwrap()
-            .with_fixture_recognition(Arc::new(EndpointClient::default()))
-            .with_fixture_assessment(Arc::new(reviewer.clone()))
-            .with_fixture_creative(Arc::new(creator.clone()));
+        let runtime = fixture_runtime(
+            storage.clone(),
+            writer,
+            FakeReviewClient::passing(1),
+            config,
+        )
+        .unwrap()
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_assessment(Arc::new(reviewer.clone()))
+        .with_fixture_creative(Arc::new(creator.clone()));
         assert!(
             runtime
                 .run_turn(&session.id, "", "fail-review")

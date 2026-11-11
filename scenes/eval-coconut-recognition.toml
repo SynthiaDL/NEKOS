@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-coconut-recognition"
 title = "专项：椰子完成任务后接受认可"
-current_time = "2026-09-07T11:40:00+09:00"
+initial_time = "2026-09-07T11:40:00+09:00"
 context = """
 ### 时间：2026-09-07T11:40:00+09:00
 

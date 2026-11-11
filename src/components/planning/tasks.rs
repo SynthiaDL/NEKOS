@@ -8,24 +8,7 @@ use crate::inference::types::StructuredRequest;
 use serde::{Deserialize, Serialize};
 
 pub use crate::components::planning::task::PlanningTask;
-impl PlanningTask {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Background => "background_update",
-            Self::Persona => "drama_persona",
-            Self::Interaction => "drama_interaction",
-            Self::Events => "drama_events",
-            Self::Characterizations => "drama_characterizations",
-            Self::Relationships => "relationship_characterizations",
-            Self::Coupling => "activity_coupling",
-            Self::Setups => "drama_setups",
-            Self::Opening => "drama_opening",
-            Self::Payoff => "drama_payoff",
-            Self::OpeningReview => "drama_opening_review",
-            Self::OpeningRevision => "drama_opening_revision",
-        }
-    }
-}
+
 #[derive(Debug, Clone)]
 pub struct PlanningRequest {
     pub task: PlanningTask,
@@ -92,8 +75,11 @@ pub struct PersonaResult {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionResult {
-    #[schemars(required, schema_with = "nullable_recheck_schema")]
-    #[serde(deserialize_with = "required_nullable_recheck")]
+    #[schemars(
+        required,
+        schema_with = "nullable_schema::<crate::components::planning::drama::activity::ActivityRecheck>"
+    )]
+    #[serde(deserialize_with = "required_nullable")]
     pub activity_recheck: Option<crate::components::planning::drama::activity::ActivityRecheck>,
     pub activity_turns: Vec<crate::components::planning::drama::activity::Turn>,
     pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
@@ -104,7 +90,8 @@ pub struct InteractionResult {
 pub struct EventsResult {
     pub reviews: Vec<crate::components::planning::drama::Review>,
     pub facts: crate::components::planning::drama::events::FactReview,
-    #[schemars(required, schema_with = "nullable_reason_schema")]
+    #[serde(deserialize_with = "required_nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<String>")]
     pub block_new_reason: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -135,8 +122,8 @@ pub struct RelationshipRealization {
 pub struct RelationshipsResult {
     pub opportunities: Vec<RelationshipOpportunity>,
     pub realizations: Vec<RelationshipRealization>,
-    #[serde(deserialize_with = "required_nullable_reason")]
-    #[schemars(required, schema_with = "nullable_reason_schema")]
+    #[serde(deserialize_with = "required_nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<String>")]
     pub block_new_reason: Option<String>,
 }
 #[derive(Debug, Clone)]
@@ -165,28 +152,57 @@ impl RecognitionResult {
     }
 }
 
-// Presence is mandatory on the model wire, while a missing prohibition is explicit null.
-fn nullable_reason_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    <Option<String> as schemars::JsonSchema>::json_schema(generator)
+// Presence is mandatory on the model wire, while a missing value is explicit null.
+fn nullable_schema<T: schemars::JsonSchema>(
+    generator: &mut schemars::SchemaGenerator,
+) -> schemars::Schema {
+    <Option<T> as schemars::JsonSchema>::json_schema(generator)
 }
 
-fn required_nullable_reason<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<Option<String>, D::Error> {
-    Option::<String>::deserialize(deserializer)
+fn required_nullable<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
 }
 
-fn required_nullable_recheck<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> std::result::Result<
-    Option<crate::components::planning::drama::activity::ActivityRecheck>,
-    D::Error,
-> {
-    Option::<crate::components::planning::drama::activity::ActivityRecheck>::deserialize(
-        deserializer,
-    )
-}
+#[cfg(test)]
+mod tests {
+    use super::{EventsResult, InteractionResult, RelationshipsResult};
+    use serde_json::json;
 
-fn nullable_recheck_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    <Option<crate::components::planning::drama::activity::ActivityRecheck> as schemars::JsonSchema>::json_schema(generator)
+    #[test]
+    fn required_nullable_fields_reject_omission_and_accept_explicit_null() {
+        let missing_events = json!({
+            "reviews": [],
+            "facts": {
+                "events": [],
+                "event_updates": [],
+                "hooks": []
+            }
+        });
+        assert!(serde_json::from_value::<EventsResult>(missing_events.clone()).is_err());
+        let mut null_events = missing_events;
+        null_events["block_new_reason"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<EventsResult>(null_events).is_ok());
+
+        let missing_relationships = json!({"opportunities": [], "realizations": []});
+        assert!(
+            serde_json::from_value::<RelationshipsResult>(missing_relationships.clone()).is_err()
+        );
+        let mut null_relationships = missing_relationships;
+        null_relationships["block_new_reason"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<RelationshipsResult>(null_relationships).is_ok());
+
+        let missing_interaction = json!({
+            "activity_turns": [],
+            "required_actors": [],
+            "pending_requests": []
+        });
+        assert!(serde_json::from_value::<InteractionResult>(missing_interaction.clone()).is_err());
+        let mut null_interaction = missing_interaction;
+        null_interaction["activity_recheck"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<InteractionResult>(null_interaction).is_ok());
+    }
 }

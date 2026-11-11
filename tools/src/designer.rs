@@ -377,7 +377,12 @@ mod tests {
         }))
         .unwrap();
         let checked = input.check(DesignerPhase::Setups).unwrap();
-        let request = designer_request(&CreativePlanningConfig::default(), &checked).unwrap();
+        let planning_path =
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../planning.toml"));
+        let config = nekos::components::planning::config::file::load_drama_config(planning_path)
+            .unwrap()
+            .unwrap();
+        let request = designer_request(config.event_designer(), &checked).unwrap();
         assert!(
             request
                 .check_output(json!({"events":[{"event_id":"old-outing","candidates":[]}]}))

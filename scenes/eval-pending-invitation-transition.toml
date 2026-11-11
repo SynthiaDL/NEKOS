@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-pending-invitation-transition"
 title = "专项：私人邀请跨过闭店流程"
-current_time = "2026-09-07T19:50:00+09:00"
+initial_time = "2026-09-07T19:50:00+09:00"
 context = """
 ### 时间：2026-09-07T19:50:00+09:00
 

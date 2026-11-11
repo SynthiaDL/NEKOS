@@ -1,4 +1,5 @@
 //! Creative task construction, deterministic selection and tentative lifecycle changes.
+use super::designer::OpeningMode;
 use super::identity::{CreativePreparationId, OpeningRevisionId, PlanningBoundaryId};
 use super::tasks::{PlanningRequest, PlanningTask};
 use crate::Result;
@@ -59,25 +60,6 @@ fn same_origin<T: PartialEq>(actual: &T, expected: &T) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy)]
-enum OpeningKind {
-    Opening,
-    Payoff,
-}
-impl OpeningKind {
-    fn phase(self) -> &'static str {
-        match self {
-            Self::Opening => "opening",
-            Self::Payoff => "payoff",
-        }
-    }
-    fn task(self) -> PlanningTask {
-        match self {
-            Self::Opening => PlanningTask::Opening,
-            Self::Payoff => PlanningTask::Payoff,
-        }
-    }
-}
 #[derive(Clone)]
 pub(crate) enum OpeningPlan {
     Opening {
@@ -97,10 +79,10 @@ impl OpeningPlan {
             Self::Payoff { .. } => None,
         }
     }
-    fn kind(&self) -> OpeningKind {
+    fn mode(&self) -> OpeningMode {
         match self {
-            Self::Opening { .. } => OpeningKind::Opening,
-            Self::Payoff { .. } => OpeningKind::Payoff,
+            Self::Opening { .. } => OpeningMode::Opening,
+            Self::Payoff { .. } => OpeningMode::Payoff,
         }
     }
     fn constraints(&self) -> super::designer::OpeningConstraints {
@@ -161,7 +143,8 @@ struct CreativeInput<'a, T> {
     committed_turns: Vec<super::planner::requests::CommittedTurn<'a>>,
     recent_events: Vec<&'a crate::components::planning::drama::events::ActualEvent>,
     proposal_rejections: Vec<crate::components::planning::proposals::FeedbackView<'a>>,
-    candidate_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    candidate_count: Option<usize>,
     phase: &'static str,
     task: &'a T,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -204,7 +187,7 @@ pub(crate) struct RevisedOpening {
     opening: Opening,
 }
 enum OpeningOutcome {
-    Empty { kind: OpeningKind, owner_id: String },
+    Empty { mode: OpeningMode, owner_id: String },
     Selected(Box<SelectedOpening>),
 }
 pub(crate) struct OpeningSelection {
@@ -239,7 +222,7 @@ impl<'a> CreativePlanning<'a> {
         request_id: &'a str,
     ) -> Result<Option<Self>> {
         let decision = planner.creative_decision();
-        if !decision.setups {
+        if !decision.allow_event_design {
             return Ok(None);
         }
         let config = planner.drama_config()?;
@@ -328,21 +311,49 @@ impl<'a> CreativePlanning<'a> {
             opening,
         }))
     }
-    pub(crate) fn settings(
-        &self,
-        task: PlanningTask,
-    ) -> &crate::components::planning::drama::events::CreativeTaskConfig {
+    fn step_settings(&self, task: PlanningTask) -> (Option<usize>, usize, usize, u64, &str) {
+        let ed = self.config.event_designer();
         match task {
-            PlanningTask::Opening => &self.config.event_designer().opening,
-            PlanningTask::Setups => &self.config.event_designer().setups,
-            PlanningTask::Payoff => &self.config.event_designer().payoff,
-            PlanningTask::OpeningReview => &self.config.event_designer().review,
-            PlanningTask::OpeningRevision => &self.config.event_designer().revision,
+            PlanningTask::Opening => (
+                Some(ed.opening.candidate_count),
+                ed.opening.recent_events,
+                ed.opening.history_window,
+                ed.opening.timeout_seconds,
+                &ed.opening.instructions,
+            ),
+            PlanningTask::Setups => (
+                Some(ed.setups.candidate_count),
+                ed.setups.recent_events,
+                ed.setups.history_window,
+                ed.setups.timeout_seconds,
+                &ed.setups.instructions,
+            ),
+            PlanningTask::Payoff => (
+                Some(ed.payoff.candidate_count),
+                ed.payoff.recent_events,
+                ed.payoff.history_window,
+                ed.payoff.timeout_seconds,
+                &ed.payoff.instructions,
+            ),
+            PlanningTask::OpeningReview => (
+                None,
+                ed.opening_review.recent_events,
+                ed.opening_review.history_window,
+                ed.opening_review.timeout_seconds,
+                &ed.opening_review.instructions,
+            ),
+            PlanningTask::OpeningRevision => (
+                Some(1),
+                ed.opening_revision.recent_events,
+                ed.opening_revision.history_window,
+                ed.opening_revision.timeout_seconds,
+                &ed.opening_revision.instructions,
+            ),
             _ => unreachable!("creative task"),
         }
     }
     pub(crate) fn timeout_seconds(&self, task: PlanningTask) -> u64 {
-        self.settings(task).timeout_seconds
+        self.step_settings(task).3
     }
     fn task(&self, request: CreativeRequest<'_>) -> Result<PlanningRequest> {
         let (kind, task_payload, foreground, selected_opening, diagnosis) = match request {
@@ -354,7 +365,7 @@ impl<'a> CreativePlanning<'a> {
                 None,
             ),
             CreativeRequest::Generate(plan) => (
-                plan.kind().task(),
+                plan.mode().task(),
                 serde_json::to_value(plan)?,
                 plan.foreground(),
                 None,
@@ -378,17 +389,13 @@ impl<'a> CreativePlanning<'a> {
                 Some(diagnosis),
             ),
         };
-        let settings = self.settings(kind);
+        let (candidate_count, recent_events, history_window, _, instructions) =
+            self.step_settings(kind);
         let selected: Vec<_> = self
             .context
             .transcript
             .iter()
-            .skip(
-                self.context
-                    .transcript
-                    .len()
-                    .saturating_sub(settings.history_window),
-            )
+            .skip(self.context.transcript.len().saturating_sub(history_window))
             .collect();
         let payload = CreativeInput {
             scene: &self.context.scene_context,
@@ -398,11 +405,11 @@ impl<'a> CreativePlanning<'a> {
             player_character: &self.context.session.player_character,
             current_input: &self.input,
             committed_turns: selected.iter().map(|t| (*t).into()).collect(),
-            recent_events: self.state.creative.recent(settings.recent_events),
+            recent_events: self.state.creative.recent(recent_events),
             proposal_rejections: crate::components::planning::proposals::feedback_input(
                 &self.state.creative.proposal_rejections,
             ),
-            candidate_count: settings.candidate_count,
+            candidate_count,
             phase: match kind {
                 PlanningTask::Setups => "setups",
                 PlanningTask::Payoff => "payoff",
@@ -423,7 +430,7 @@ impl<'a> CreativePlanning<'a> {
                     .iter()
                     .map(|e| e.id.as_str())
                     .collect::<Vec<_>>(),
-                settings.candidate_count,
+                self.config.event_designer().setups.candidate_count,
             )?,
             PlanningTask::OpeningReview => {
                 serde_json::to_value(schemars::schema_for!(OpeningReview))?
@@ -436,7 +443,10 @@ impl<'a> CreativePlanning<'a> {
             request: StructuredRequest {
                 logical_context: None,
                 name: kind.label().into(),
-                instructions: self.instructions(kind),
+                instructions: render_player_character(
+                    instructions,
+                    &self.context.session.player_character,
+                ),
                 developer_instructions: String::new(),
                 options: CallOptions::default(),
                 input: serde_json::to_string(&payload)?.into(),
@@ -445,12 +455,6 @@ impl<'a> CreativePlanning<'a> {
         };
         task.bind(self.context, self.attempt, self.request_id)?;
         Ok(task)
-    }
-    fn instructions(&self, task: PlanningTask) -> String {
-        render_player_character(
-            &self.settings(task).instructions,
-            &self.context.session.player_character,
-        )
     }
     pub(crate) fn setup_task(&self) -> Result<Option<PlanningRequest>> {
         let closed = self.state.creative.closed_unattempted();
@@ -504,23 +508,22 @@ impl<'a> CreativePlanning<'a> {
             .ok_or_else(|| ComponentError::InvalidModelOutput("no opening was decided".into()))?;
         let mut result: Openings = raw.decode()?;
         let constraints = plan.constraints();
-        let phase = match plan.kind() {
-            OpeningKind::Opening => super::designer::OpeningMode::Opening,
-            OpeningKind::Payoff => super::designer::OpeningMode::Payoff,
-        };
-        let indices = super::designer::valid_opening_indices(
-            phase,
+        let mode = plan.mode();
+        let valid = super::designer::valid_opening_indices(
+            mode,
             &result,
             &constraints,
-            self.settings(plan.kind().task()).candidate_count,
+            match mode {
+                OpeningMode::Opening => self.config.event_designer().opening.candidate_count,
+                OpeningMode::Payoff => self.config.event_designer().payoff.candidate_count,
+            },
         )?;
-        let valid = indices;
-        let phase = plan.kind().phase();
+        let phase = mode.phase();
         let (mut trace, outcome) = if valid.is_empty() {
             (
                 json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate; allocation not consumed"}),
                 OpeningOutcome::Empty {
-                    kind: plan.kind(),
+                    mode,
                     owner_id: match plan {
                         OpeningPlan::Opening { direction, .. } => direction.core.id.clone(),
                         OpeningPlan::Payoff { hook, .. } => hook.id.clone(),
@@ -578,14 +581,14 @@ impl<'a> CreativePlanning<'a> {
                     }
                 },
                 OpeningOutcome::Empty {
-                    kind: OpeningKind::Opening,
+                    mode: OpeningMode::Opening,
                     owner_id,
                 } => {
                     self.state
                         .accept_opening(&owner_id, None, self.config, self.turn)?;
                 }
                 OpeningOutcome::Empty {
-                    kind: OpeningKind::Payoff,
+                    mode: OpeningMode::Payoff,
                     ..
                 } => {}
             }
@@ -1061,7 +1064,7 @@ mod tests {
         );
     }
     fn payoff_selection(creative: &CreativePlanning<'_>) -> OpeningSelection {
-        let candidates: Vec<_> = (0..creative.settings(PlanningTask::Payoff).candidate_count)
+        let candidates: Vec<_> = (0..creative.config.event_designer().payoff.candidate_count)
             .map(|_| Opening {
                 beginning: "begin".into(),
                 new_details: vec![],

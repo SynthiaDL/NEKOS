@@ -1,7 +1,7 @@
-version = 1
+version = 2
 id = "eval-private-knowledge-boundary"
 title = "专项：私下约定的知情边界"
-current_time = "2026-09-07T11:05:00+09:00"
+initial_time = "2026-09-07T11:05:00+09:00"
 context = """
 ### 时间：2026-09-07T11:05:00+09:00
 

@@ -1,5 +1,5 @@
-//! Audit, verification, `ExpressionStyle` and `ExpressionFrequency` prompt sources and review policies.
-use super::{AuditConfig, CheckedReviewConfig, ReviewConfig, VerificationConfig};
+//! Review, verification, repetition and expression-task configuration loading.
+use super::{AuditConfig, CheckedReviewConfig, ReviewConfig, SingleReviewConfig};
 use crate::components::{
     context::HistorySelection,
     expression_tasks::config::RawTask,
@@ -14,6 +14,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawAudit {
@@ -21,15 +22,17 @@ struct RawAudit {
     task: AuditTask,
     instructions_files: Vec<PathBuf>,
     question_file: PathBuf,
-    history_window: HistoryWindow,
+    history_window: HistorySelection,
 }
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawVerification {
+struct RawSingleReview {
     instructions_files: Vec<PathBuf>,
     question_file: PathBuf,
-    history_window: HistoryWindow,
+    history_window: HistorySelection,
 }
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewConfigFile {
@@ -37,25 +40,8 @@ pub struct ReviewConfigFile {
     repetition: RawRepetition,
     expression_tasks: Vec<RawTask>,
     audits: Vec<RawAudit>,
-    verification: RawVerification,
-    revision_continuity: RawAudit,
-}
-#[derive(Clone, Deserialize)]
-#[serde(untagged)]
-enum HistoryWindow {
-    Mode(String),
-    Recent(usize),
-}
-impl HistoryWindow {
-    fn resolve(&self) -> Result<HistorySelection> {
-        match self {
-            Self::Mode(s) if s == "full" => Ok(HistorySelection::Full),
-            Self::Recent(n) if *n > 0 && *n <= 1000 => Ok(HistorySelection::Recent { turns: *n }),
-            _ => Err(Error::InvalidConfiguration(
-                "history_window must be full or a number in 1..1000".into(),
-            )),
-        }
-    }
+    verification: RawSingleReview,
+    revision_continuity: RawSingleReview,
 }
 
 fn audit(base: &Path, r: RawAudit) -> Result<AuditConfig> {
@@ -64,15 +50,24 @@ fn audit(base: &Path, r: RawAudit) -> Result<AuditConfig> {
         task: r.task,
         instructions: instructions(base, &r.instructions_files)?,
         question: read(base, &r.question_file)?,
-        history: r.history_window.resolve()?,
+        history: r.history_window,
     })
 }
+
+fn single_review(base: &Path, r: &RawSingleReview) -> Result<SingleReviewConfig> {
+    Ok(SingleReviewConfig {
+        question: read(base, &r.question_file)?,
+        instructions: instructions(base, &r.instructions_files)?,
+        history: r.history_window,
+    })
+}
+
 impl ReviewConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 3 {
+        if file.version != 4 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported review config version {}; only v3 is supported",
+                "unsupported review config version {}; only v4 is supported",
                 file.version
             )));
         }
@@ -96,16 +91,13 @@ impl ReviewConfigFile {
                 .into_iter()
                 .map(|a| audit(base, a))
                 .collect::<Result<_>>()?,
-            verification: VerificationConfig {
-                question: read(base, &c.verification.question_file)?,
-                instructions: instructions(base, &c.verification.instructions_files)?,
-                history: c.verification.history_window.resolve()?,
-            },
-            revision_continuity: audit(base, c.revision_continuity)?,
+            verification: single_review(base, &c.verification)?,
+            revision_continuity: single_review(base, &c.revision_continuity)?,
         };
         config.check()
     }
 }
+
 pub fn load_review_config(path: &Path) -> Result<CheckedReviewConfig> {
     ReviewConfigFile::load(path)?
         .resolve(path.parent().unwrap_or_else(|| Path::new(".")))
@@ -121,8 +113,9 @@ struct RawRepetition {
     question_file: PathBuf,
     recent_window: usize,
     focus_window: usize,
-    episode_window: usize,
+    replay_window: usize,
 }
+
 impl RawRepetition {
     fn resolve(self, base: &Path) -> Result<super::super::repetition::RepetitionConfig> {
         Ok(super::super::repetition::RepetitionConfig {
@@ -132,7 +125,7 @@ impl RawRepetition {
             question: read(base, &self.question_file)?,
             recent_window: self.recent_window,
             focus_window: self.focus_window,
-            episode_window: self.episode_window,
+            replay_window: self.replay_window,
         })
     }
 }

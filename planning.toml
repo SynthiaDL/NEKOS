@@ -1,4 +1,4 @@
-version = 4
+version = 5
 
 [planner]
 enabled = true
@@ -12,16 +12,25 @@ events = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/events.
 characterizations = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/characterizations.md"]
 relationships = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/relationships.md"]
 
+[planner.input_windows]
+background = 8
+persona = 8
+interaction = 0
+events = 0
+characterizations = 8
+relationships = 8
+coupling = 8
+
 [drama_designer]
 enabled = true
-catalog_file = "prompts/drama-facets.json"
+facet_catalog_file = "prompts/drama-facets.json"
 characterizations_enabled = true
 characterization_catalog_file = "prompts/drama-characterizations.json"
 turn_pressure = 1.0
 minute_cap = 30.0
 minutes_per_pressure = 5.0
 probability_divisor = 12.0
-cast_weights = [1, 2, 1]
+cast_size_weights = { single = 1, pair = 2, trio = 1 }
 
 [drama_designer.intervention]
 cooldown_turns = 0
@@ -30,8 +39,8 @@ sampling_seed = "branch"
 
 [drama_designer.intervention.activity_coupling]
 enabled = true
-verbal_facets = ["chocola_2", "vanilla_humor", "vanilla_preference", "azuki_1", "maple_2"]
-instructions_files = ["prompts/nekopara-activity-coupling.md"]
+strong_coupling_allowed_facets = ["chocola_2", "vanilla_humor", "vanilla_preference", "azuki_1", "maple_2"]
+instructions_files = ["prompts/planning/activity-coupling.md"]
 
 [drama_designer.intervention.activity_time]
 approach_floor_permille = 150
@@ -84,29 +93,17 @@ history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/payoff.md"]
 
-[drama_designer.event_designer.review]
-candidate_count = 1
+[drama_designer.event_designer.opening_review]
 recent_events = 8
 history_window = 8
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-event-opening-review.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/opening-review.md"]
 
-[drama_designer.event_designer.revision]
-candidate_count = 1
+[drama_designer.event_designer.opening_revision]
 recent_events = 8
 history_window = 8
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-event-opening-revision.md"]
-
-[planner.input_windows]
-background = 8
-persona = 8
-interaction = 0
-events = 0
-characterizations = 8
-relationships = 8
-coupling = 8
-
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/opening-revision.md"]
 
 [relationship_characterizations]
 enabled = true

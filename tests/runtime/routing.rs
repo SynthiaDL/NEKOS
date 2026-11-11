@@ -1,4 +1,4 @@
-use super::support::{EndpointClient, FakeCorrector, FakeWriter, database, endpoint_prompts};
+use super::support::{EndpointClient, FakeReviewClient, FakeWriter, database, endpoint_prompts};
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::sessions::create_session;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ async fn background_override_routes_repairs_independently_from_drama() {
     let runtime = fixture_runtime(
         storage,
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -67,7 +67,7 @@ async fn assessment_override_routes_persona_events_and_repairs_to_selected_model
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -163,7 +163,7 @@ async fn persona_override_routes_only_persona_and_its_repairs() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()

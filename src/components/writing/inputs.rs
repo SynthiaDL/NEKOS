@@ -32,10 +32,16 @@ fn serialize_writer_draft(draft: &TurnDraft) -> String {
     .expect("turn draft is serializable")
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct TurnTiming<'a> {
+    pub previous_time: &'a str,
+    pub narrative_start: &'a str,
+}
+
 /// Project world facts and directions into the Writer's visible input contract.
 pub fn render_world_input(
     world: crate::components::planning::WritingView<'_>,
-    timing: Option<(&str, &str)>,
+    timing: Option<TurnTiming<'_>>,
 ) -> crate::Result<String> {
     #[derive(serde::Serialize)]
     struct WriterView<'a> {
@@ -47,7 +53,15 @@ pub fn render_world_input(
         world,
         boundary: "未选人物仍可参与。后台变化已发生，仅可感知部分能进入正文；不重新表演离屏经过。先承接玩家，不代替玩家决定。没有背景更新不表示人物冻结。创作方向结束不取消事实与承诺。",
     };
-    let timing = timing.map_or_else(String::new, |(previous_time, narrative_start)| format!("\n\n## 本轮计时契约\n上一提交时间：{previous_time}。Planner 已结算至：{narrative_start}。正文计时起点（narrative_start_time）：{narrative_start}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。"));
+    let timing = timing.map_or_else(
+        String::new,
+        |TurnTiming {
+             previous_time,
+             narrative_start,
+         }| {
+            format!("\n\n## 本轮计时契约\n上一提交时间：{previous_time}。Planner 已结算至：{narrative_start}。正文计时起点（narrative_start_time）：{narrative_start}。此前的跳时及活动已结算，不重复计入 elapsed_minutes。连续性审校仅返回正文新增过程的分钟数，修订也使用同一起点。")
+        },
+    );
     Ok(format!(
         "\n\n## 后台已发生的可感知变化与本轮创作取向\n{}{}",
         serde_json::to_string(&value)?,

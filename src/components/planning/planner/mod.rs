@@ -11,11 +11,14 @@ use crate::components::planning::tasks::PlanningTask;
 use crate::components::planning::tasks::RecognitionResult;
 use crate::inference::types::StructuredRequest;
 mod assembly;
+mod products;
+mod session;
 pub use assembly::{
-    Background, BackgroundChecked, PlanReview, PlannedWorld, PlanningCommit, Recognition,
-    RecognitionChecked, RecognitionPending, UpdatePending, UpdateReady, WorldPlanningSession,
-    WorldUpdate,
+    Background, BackgroundChecked, Recognition, RecognitionChecked, RecognitionPending,
+    UpdatePending, UpdateReady, WorldUpdate,
 };
+pub use products::{PlanReview, PlannedWorld, PlanningCommit};
+pub use session::WorldPlanningSession;
 pub(crate) mod requests;
 
 fn invalid(message: &str) -> Error {

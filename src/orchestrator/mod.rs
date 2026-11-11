@@ -12,7 +12,7 @@ mod planning;
 pub use clients::Clients;
 mod trace;
 mod turn_narrative;
-use planning::{PlanningPipeline, PlanningPrompts};
+use planning::PlanningPipeline;
 use trace::AttemptTrace;
 use turn_narrative::TurnNarrativePipeline;
 
@@ -31,8 +31,8 @@ use uuid::Uuid;
 
 use crate::components::planning::PlannedWorld;
 
-pub struct Orchestrator<W, C, P> {
-    clients: Clients<W, C, P>,
+pub struct Orchestrator<W, R, P> {
+    clients: Clients<W, R, P>,
     storage: Storage,
     workflow: config::CheckedWorkflowConfig,
     planner: Option<CheckedPlanningConfig>,
@@ -41,11 +41,11 @@ pub struct Orchestrator<W, C, P> {
     review: CheckedReviewConfig,
 }
 
-impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator<W, C, P> {
+impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         storage: Storage,
-        clients: Clients<W, C, P>,
+        clients: Clients<W, R, P>,
         workflow: config::CheckedWorkflowConfig,
         planner: Option<CheckedPlanningConfig>,
         writer: CheckedWritingConfig,
@@ -54,6 +54,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
     ) -> Result<Self> {
         use strum::VariantArray;
         if let Some(planner) = &planner {
+            review.repetition.validate_actors(&planner.characters)?;
             for &task in crate::components::planning::PlanningTask::VARIANTS {
                 if planner.enabled(task) && !clients.planning.contains_key(&task) {
                     return Err(ConfigError::InvalidConfiguration(format!(
@@ -125,7 +126,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
     #[allow(clippy::too_many_arguments)]
     fn assembled(
         storage: Storage,
-        clients: Clients<W, C, P>,
+        clients: Clients<W, R, P>,
         workflow: config::CheckedWorkflowConfig,
         planner: Option<CheckedPlanningConfig>,
         writer: CheckedWritingConfig,
@@ -181,19 +182,14 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             {
                 return Ok(existing);
             }
-            let current = self.storage.get_session(session_id).await?;
-            if current.last_turn_id != initial_context.session.last_turn_id {
+            if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
                 return Err(StorageError::ConcurrentTurnConflict.into());
             }
             Some(guard)
         } else {
             None
         };
-        let context = if backend_session_reuse_lock.is_some() {
-            context_storage::load_context(&self.storage, session_id).await?
-        } else {
-            initial_context
-        };
+        let context = initial_context;
         context.require_player()?;
         let attempt_id = Uuid::now_v7().to_string();
         let started_at = Instant::now();
@@ -245,6 +241,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
                 }
             }
         }
+        drop(backend_session_reuse_lock);
         result.map(|(turn, _)| turn)
     }
 
@@ -259,9 +256,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
         let mut trace = AttemptTrace::new(&self.storage, attempt_id, request_id);
         let planning = PlanningPipeline {
             storage: &self.storage,
-            prompts: PlanningPrompts {
-                planner: self.planner.as_ref(),
-            },
+            config: self.planner.as_ref(),
             clients: &self.clients.planning,
         };
         let (context, plan) = Box::pin(planning.plan_world(context, input, &mut trace)).await?;
@@ -301,7 +296,6 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
                 .await?;
         }
         let pending_turn_id = Uuid::now_v7().to_string();
-        let parent_turn_id = context.session.last_turn_id.clone();
         let turn_sequence = context
             .transcript
             .last()
@@ -311,10 +305,9 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             &self.storage,
             PendingTurn {
                 content: prepared,
+                expected: context.session.boundary(),
                 turn_id: pending_turn_id.clone(),
                 request_id: request_id.to_owned(),
-                session_id: context.session.id.clone(),
-                parent_turn_id,
                 turn_sequence,
                 user_input: input.to_owned(),
                 usage: trace.into_usage(),
@@ -323,7 +316,6 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
                 // Persist visible model history, but not opaque reasoning state. Subsequent turns
                 // already receive the committed narrative and should reason afresh from it.
                 writer_response: final_writer_response.without_thought_signatures(),
-                context_revision: context.session.context_revision,
             },
         )
         .await?;
@@ -380,8 +372,15 @@ impl
         storage: Storage,
         config: crate::config::StartupConfig<crate::config::StartupReady>,
     ) -> Result<Self> {
-        let (_, workflow, planner, writer, revision_writer, review, _, bindings) =
-            config.into_parts();
+        let crate::config::PreparedStartupParts {
+            workflow,
+            planner,
+            writer,
+            revision_writer,
+            review,
+            bindings,
+            ..
+        } = config.into_parts();
         let clients = Clients {
             draft: bindings.draft.build_structured(Some(&storage))?,
             revision: bindings.revision.build_structured(Some(&storage))?,

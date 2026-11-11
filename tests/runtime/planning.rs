@@ -1,5 +1,5 @@
 use super::support::{
-    EndpointClient, FakeCorrector, FakeWriter, background_prompts, database, endpoint_prompts,
+    EndpointClient, FakeReviewClient, FakeWriter, background_prompts, database, endpoint_prompts,
     warmup_drama,
 };
 use crate::common::{PlanningFixture, fixture_runtime};
@@ -24,7 +24,7 @@ async fn schema_errors_use_the_same_bounded_repair_path() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -63,7 +63,7 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     let runtime = fixture_runtime(
         storage.clone(),
         writer,
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -111,7 +111,7 @@ async fn planner_lanes_start_concurrently_and_only_invalid_lane_retries() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -159,7 +159,7 @@ async fn recognition_repairs_only_its_own_contract_and_preserves_siblings() {
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -219,7 +219,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
     let runtime = fixture_runtime(
         storage.clone(),
         writer,
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -242,7 +242,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -293,7 +293,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
             "writer failed".into(),
         )
         .into())]),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -302,7 +302,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
     let runtime = fixture_runtime(
         storage,
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         endpoint_prompts(),
     )
     .unwrap()
@@ -358,7 +358,7 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
     let runtime = fixture_runtime(
         storage.clone(),
         writer,
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config.clone(),
     )
     .unwrap()
@@ -415,7 +415,7 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(1),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         config,
     )
     .unwrap()
@@ -469,7 +469,7 @@ async fn checked_drama_configuration_cannot_be_rebound_to_another_roster() {
     let result = fixture_runtime(
         storage,
         FakeWriter::successful(0),
-        FakeCorrector::passing(0),
+        FakeReviewClient::passing(0),
         prompts,
     );
     let error = result
@@ -496,7 +496,7 @@ async fn background_only_workflow_commits_without_drama_clients() {
     let runtime = fixture_runtime(
         storage.clone(),
         writer.clone(),
-        FakeCorrector::passing(1),
+        FakeReviewClient::passing(1),
         prompts,
     )
     .unwrap()

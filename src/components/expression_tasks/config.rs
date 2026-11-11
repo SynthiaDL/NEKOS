@@ -1,5 +1,8 @@
 //! Explicit per-instance inputs and model-specific rule sets.
-use crate::config::{Error, Result};
+use crate::{
+    components::context::HistorySelection,
+    config::{Error, Result},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -11,7 +14,7 @@ use std::{
 pub struct ContextConfig {
     pub scene: bool,
     pub recent_turns: usize,
-    pub candidate: bool,
+    pub include_target_narrative: bool,
     pub world: WorldMode,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,26 +66,12 @@ pub enum GroupId {
 pub struct Group {
     pub id: GroupId,
     pub actors: Vec<String>,
-    pub horizon: Horizon,
-    pub window: usize,
+    pub horizon: HistorySelection,
+    pub speaking_turn_window: usize,
     pub minimum_samples: usize,
-    pub allowance: usize,
-    pub step: f64,
+    pub allowed_hits: usize,
+    pub probability_step: f64,
     pub eligibility: Eligibility,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Horizon {
-    Full,
-    Recent { turns: usize },
-}
-impl Horizon {
-    pub(super) fn start(&self, length: usize) -> usize {
-        match self {
-            Self::Full => 0,
-            Self::Recent { turns } => length.saturating_sub(*turns),
-        }
-    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,11 +97,11 @@ enum RawDecision {
 enum Personal {
     Disabled,
     Enabled {
-        horizon: Horizon,
-        window: usize,
+        horizon: HistorySelection,
+        speaking_turn_window: usize,
         minimum_samples: usize,
-        allowance: usize,
-        step: f64,
+        allowed_hits: usize,
+        probability_step: f64,
     },
 }
 #[derive(Deserialize)]
@@ -120,11 +109,11 @@ enum Personal {
 struct RawGroup {
     id: String,
     actors: Vec<String>,
-    horizon: Horizon,
-    window: usize,
+    horizon: HistorySelection,
+    speaking_turn_window: usize,
     minimum_samples: usize,
-    allowance: usize,
-    step: f64,
+    allowed_hits: usize,
+    probability_step: f64,
     eligibility: Eligibility,
 }
 impl TryFrom<RawRule> for Rule {
@@ -139,31 +128,36 @@ impl TryFrom<RawRule> for Rule {
                         id: GroupId::Named(g.id),
                         actors: g.actors,
                         horizon: g.horizon,
-                        window: g.window,
+                        speaking_turn_window: g.speaking_turn_window,
                         minimum_samples: g.minimum_samples,
-                        allowance: g.allowance,
-                        step: g.step,
+                        allowed_hits: g.allowed_hits,
+                        probability_step: g.probability_step,
                         eligibility: g.eligibility,
                     })
                     .collect();
                 if let Personal::Enabled {
                     horizon,
-                    window,
+                    speaking_turn_window,
                     minimum_samples,
-                    allowance,
-                    step,
+                    allowed_hits,
+                    probability_step,
                 } = personal
                 {
-                    check_window(window, minimum_samples, allowance, step)?;
-                    check_horizon(&horizon)?;
+                    check_window(
+                        speaking_turn_window,
+                        minimum_samples,
+                        allowed_hits,
+                        probability_step,
+                    )?;
+                    check_horizon(horizon)?;
                     groups.extend(raw.actors.iter().map(|actor| Group {
                         id: GroupId::Personal(actor.clone()),
                         actors: vec![actor.clone()],
-                        horizon: horizon.clone(),
-                        window,
+                        horizon,
+                        speaking_turn_window,
                         minimum_samples,
-                        allowance,
-                        step,
+                        allowed_hits,
+                        probability_step,
                         eligibility: Eligibility::CurrentMember,
                     }));
                 }
@@ -191,7 +185,7 @@ fn invalid(message: impl Into<String>) -> Error {
 }
 fn names(values: &[String]) -> bool {
     !values.is_empty()
-        && values.iter().all(|s| !s.trim().is_empty())
+        && values.iter().all(|s| !s.is_empty() && s.trim() == s)
         && values
             .iter()
             .collect::<std::collections::BTreeSet<_>>()
@@ -224,11 +218,12 @@ impl TaskConfig {
         Ok(())
     }
     pub fn validate_actors(&self, actors: &[String]) -> Result<()> {
-        if self.ruleset.speakers.iter().any(|speaker| {
-            !actors
-                .iter()
-                .any(|a| self.ruleset.canonical(a) == Some(speaker.as_str()))
-        }) {
+        if self
+            .ruleset
+            .speakers
+            .iter()
+            .any(|speaker| !actors.contains(speaker))
+        {
             return Err(invalid(format!(
                 "expression_tasks.{} has unknown actors",
                 self.id
@@ -246,15 +241,18 @@ impl RuleSet {
             .or_else(|| self.aliases.get(name).map(String::as_str))
     }
     pub fn validate(&self) -> Result<()> {
-        if self.version != 1
+        if self.version != 2
             || !names(&self.speakers)
             || self.rules.is_empty()
             || self.aliases.iter().any(|(a, b)| {
-                a.trim().is_empty() || self.speakers.contains(a) || !self.speakers.contains(b)
+                a.is_empty()
+                    || a.trim() != a
+                    || self.speakers.contains(a)
+                    || !self.speakers.contains(b)
             })
         {
             return Err(invalid(
-                "expression ruleset requires version 1, distinct speakers, valid aliases and rules",
+                "expression ruleset requires version 2, distinct speakers, valid aliases and rules",
             ));
         }
         let mut ids = std::collections::BTreeSet::new();
@@ -282,28 +280,38 @@ impl RuleSet {
                             "expression groups require unique IDs and explicit rule members",
                         ));
                     }
-                    check_window(g.window, g.minimum_samples, g.allowance, g.step)?;
-                    check_horizon(&g.horizon)?;
+                    check_window(
+                        g.speaking_turn_window,
+                        g.minimum_samples,
+                        g.allowed_hits,
+                        g.probability_step,
+                    )?;
+                    check_horizon(g.horizon)?;
                 }
             }
         }
         Ok(())
     }
 }
-fn check_horizon(horizon: &Horizon) -> Result<()> {
-    if matches!(horizon, Horizon::Recent { turns } if *turns == 0 || *turns > 1000) {
-        return Err(invalid("expression horizon must be 1..1000 or full"));
+fn check_horizon(horizon: HistorySelection) -> Result<()> {
+    if !horizon.is_valid() {
+        return Err(invalid("expression horizon must be 1..=1000 or full"));
     }
     Ok(())
 }
-fn check_window(window: usize, minimum: usize, allowance: usize, step: f64) -> Result<()> {
-    if window == 0
-        || window > 1000
-        || minimum > window
-        || allowance > window
-        || !step.is_finite()
-        || step <= 0.0
-        || step > 1.0
+fn check_window(
+    speaking_turn_window: usize,
+    minimum: usize,
+    allowed_hits: usize,
+    probability_step: f64,
+) -> Result<()> {
+    if speaking_turn_window == 0
+        || speaking_turn_window > 1000
+        || minimum > speaking_turn_window
+        || allowed_hits > speaking_turn_window
+        || !probability_step.is_finite()
+        || probability_step <= 0.0
+        || probability_step > 1.0
     {
         return Err(invalid(
             "invalid expression window, thresholds or probability step",

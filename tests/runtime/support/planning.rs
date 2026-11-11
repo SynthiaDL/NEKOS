@@ -1,4 +1,4 @@
-use super::clients::{FakeCorrector, FakeWriter, output, prompts};
+use super::clients::{FakeReviewClient, FakeWriter, output, prompts};
 use crate::common::StartupFixture;
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::planning::persistence::planning_state;
@@ -172,7 +172,7 @@ pub(crate) async fn warmup_drama(
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(3),
-        FakeCorrector::passing(3),
+        FakeReviewClient::passing(3),
         warmup,
     )
     .unwrap()
