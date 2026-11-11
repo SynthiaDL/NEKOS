@@ -1273,7 +1273,6 @@ dependencies = [
  "accessory",
  "clap",
  "futures",
- "jsonschema",
  "nekos",
  "schemars",
  "serde",

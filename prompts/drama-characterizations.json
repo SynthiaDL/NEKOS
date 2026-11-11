@@ -454,7 +454,7 @@
     "actor": "巧克力",
     "facet_id": "chocola_1",
     "counterpart": "香草",
-    "characterization": "巧克力被眼前新鲜的东西或动静吸引，想亲自见识它是什么、会怎样，顺着好奇问一问、试一试或玩起来。",
+    "characterization": "巧克力对眼前新鲜、没见过的东西好奇，很容易被吸引。",
     "prerequisite": "眼前有可见识或尝试的新鲜东西或动静，不要求香草回应。",
     "weight": 1
   },
