@@ -154,7 +154,7 @@ impl super::state::PlanningState {
             through_time: &self.through_time,
             observed_through_turn_id: &self.observed_through_turn_id,
             background: &self.background,
-            drama: self.drama.as_ref().map(|s| s.model_view()),
+            drama: self.drama.as_ref().map(|s| s.review_model_view()),
             relationship_characterization: self
                 .relationships
                 .selection_for_turn(turn)
