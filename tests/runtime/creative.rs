@@ -24,7 +24,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.intervention_mut().cooldown_turns = 2;
     });
-    let initial = planning_state(&storage, &session).await.unwrap();
+    let initial = planning_state(&storage, &session.boundary()).await.unwrap();
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
@@ -38,7 +38,10 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     .with_fixture_recognition(Arc::new(planner.clone()))
     .with_fixture_creative(Arc::new(creator.clone()));
     assert!(runtime.run_turn(&session.id, "", "fail").await.is_err());
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), initial);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        initial
+    );
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
     let writer = FakeWriter::successful(2);
     let received_inputs = writer.writes.clone();
@@ -55,7 +58,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     let second = runtime.run_turn(&session.id, "继续", "next").await.unwrap();
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
     assert_eq!(planner.calls.lock().unwrap().len(), 8);
-    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
     assert!(
@@ -74,10 +77,10 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
     let fork = fork_before_validating_planning(&storage, &session.id, &second.turn_id)
         .await
         .unwrap();
-    let mut boundary = storage.get_session(&session.id).await.unwrap();
-    boundary.last_turn_id = Some(first.turn_id);
+    let mut boundary = storage.boundary(&session.id).await.unwrap();
+    boundary.head = Some(first.turn_id);
     assert_eq!(
-        planning_state(&storage, &fork).await.unwrap(),
+        planning_state(&storage, &fork.boundary()).await.unwrap(),
         planning_state(&storage, &boundary).await.unwrap()
     );
 }
@@ -108,7 +111,7 @@ async fn no_opening_candidates_keeps_base_and_time_pressure() {
     .with_fixture_recognition(Arc::new(EndpointClient::default()))
     .with_fixture_creative(Arc::new(creator.clone()));
     runtime.run_turn(&session.id, "", "one").await.unwrap();
-    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -129,7 +132,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = planning_state(&storage, &session).await.unwrap();
+    let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let mut p = event_prompts();
     crate::typestate::edit_drama(&mut p, |drama| {
         drama.event_designer_mut().opening.timeout_seconds = 1;
@@ -150,7 +153,10 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
         runtime.run_turn(&session.id, "", "timeout").await,
         Err(ref error) if matches!(error.downcast_ref::<InferenceError>(), Some(InferenceError::RequestTimeout(_)))
     ));
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        before
+    );
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 3);
 }
 
@@ -206,7 +212,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
     planner.facts.lock().unwrap().events.clear();
     planner.facts.lock().unwrap().event_updates = vec![actual.into()];
     runtime.run_turn(&session.id, "", "setup").await.unwrap();
-    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -235,7 +241,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
             .iter()
             .all(|input| input.get("opening_comedy").is_none())
     );
-    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -264,7 +270,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
         reason: "已经实际展示".into(),
     }];
     runtime.run_turn(&session.id, "", "record").await.unwrap();
-    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -381,14 +387,17 @@ async fn comedy_policy_change_invalidates_preparation_without_changing_candidate
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()))
     .with_fixture_creative(Arc::new(creator.clone()));
-    let before = planning_state(&storage, &session).await.unwrap();
+    let before = planning_state(&storage, &session.boundary()).await.unwrap();
     assert!(
         runtime
             .run_turn(&session.id, "", "ordinary-failed")
             .await
             .is_err()
     );
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        before
+    );
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.event_designer_mut().opening_comedy.probability = 1.0;
     });
@@ -425,7 +434,7 @@ async fn comedy_policy_change_invalidates_preparation_without_changing_candidate
             after_writer.contains(&marker)
         );
     }
-    let committed = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let committed = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
     assert_eq!(

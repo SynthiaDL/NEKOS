@@ -3,7 +3,6 @@ use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::sessions::fork_before_validating_planning;
 use nekos::components::writing::persistence::writer_response;
-use nekos::contracts::persistence::Boundary;
 use nekos::contracts::persistence::Document;
 use nekos::storage::Storage;
 use serde_json::json;
@@ -38,11 +37,11 @@ async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_hist
     nekos_storage_migrate::apply(&path).unwrap();
     let storage = Storage::open(&path).await.unwrap();
     let session = storage.get_session("session").await.unwrap();
-    let migrated = planning_state(&storage, &session).await.unwrap();
-    assert_eq!(migrated.version, 20);
+    let migrated = planning_state(&storage, &session.boundary()).await.unwrap();
+    assert_eq!(migrated.version, 21);
     assert_eq!(json!(migrated.drama.as_ref().unwrap().pressure), json!(0.0));
     let stored = storage
-        .document_at(&Boundary::from(&session), "nekos.planning")
+        .document_at(&session.boundary(), "nekos.planning")
         .await
         .unwrap()
         .unwrap();
@@ -53,9 +52,12 @@ async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_hist
     let fork = fork_before_validating_planning(&storage, "session", "old")
         .await
         .unwrap();
-    let initial = planning_state(&storage, &fork).await.unwrap();
+    let initial = planning_state(&storage, &fork.boundary()).await.unwrap();
     assert_eq!(json!(initial.drama.as_ref().unwrap().pressure), json!(0.0));
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), migrated);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        migrated
+    );
 }
 
 #[tokio::test]
@@ -76,7 +78,10 @@ async fn business_rows_are_imported_once_without_changing_payloads_or_fork_bound
     nekos_storage_migrate::apply(&path).unwrap();
     let storage = Storage::open(&path).await.unwrap();
     let current = storage.get_session(session_id).await.unwrap();
-    assert_eq!(planning_state(&storage, &current).await.unwrap(), later);
+    assert_eq!(
+        planning_state(&storage, &current.boundary()).await.unwrap(),
+        later
+    );
     assert_eq!(
         load_context(&storage, session_id).await.unwrap().transcript[0].narrative,
         "正文"
@@ -98,7 +103,7 @@ async fn business_rows_are_imported_once_without_changing_payloads_or_fork_bound
         1
     );
     let document = storage
-        .document_at(&Boundary::from(&current), "nekos.planning")
+        .document_at(&current.boundary(), "nekos.planning")
         .await
         .unwrap()
         .unwrap();
@@ -110,13 +115,18 @@ async fn business_rows_are_imported_once_without_changing_payloads_or_fork_bound
         .await
         .unwrap();
     assert_eq!(
-        planning_state(&storage, &fork).await.unwrap(),
+        planning_state(&storage, &fork.boundary()).await.unwrap(),
         PlanningState::default()
     );
     drop(storage);
     nekos_storage_migrate::apply(&path).unwrap();
     let reopened = Storage::open(&path).await.unwrap();
-    assert_eq!(planning_state(&reopened, &current).await.unwrap(), later);
+    assert_eq!(
+        planning_state(&reopened, &current.boundary())
+            .await
+            .unwrap(),
+        later
+    );
     assert_eq!(
         db.query_row::<String, _, _>("SELECT state_json FROM world_snapshots", [], |r| r.get(0))
             .unwrap(),

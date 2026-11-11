@@ -231,7 +231,7 @@ impl<'a> CreativePlanning<'a> {
         let state = planner.state().drama.as_ref().ok_or_else(|| {
             ComponentError::InvalidModelOutput("creative decision requires a drama state".into())
         })?;
-        let turn = context.transcript.len() + 1;
+        let turn = context.next_turn_number();
         let mut foreground = planner.state().background.foreground.clone();
         foreground.push(context.session.player_character.clone());
         let seed = crate::components::planning::drama::projection::sampling_seed(
@@ -278,8 +278,7 @@ impl<'a> CreativePlanning<'a> {
             let required = selections.iter().map(|s| s.actor.clone()).collect();
             let counterparts = selections
                 .iter()
-                .filter(|s| s.realization.required())
-                .filter_map(|s| s.realization.counterpart().cloned())
+                .filter_map(|s| s.required_counterpart().map(str::to_owned))
                 .collect();
             Some(OpeningPlan::Opening {
                 direction: pending.direction.clone(),
@@ -391,12 +390,10 @@ impl<'a> CreativePlanning<'a> {
         };
         let (candidate_count, recent_events, history_window, _, instructions) =
             self.step_settings(kind);
-        let selected: Vec<_> = self
-            .context
-            .transcript
-            .iter()
-            .skip(self.context.transcript.len().saturating_sub(history_window))
-            .collect();
+        let selected: Vec<_> =
+            crate::components::context::recent_slice(&self.context.transcript, history_window)
+                .iter()
+                .collect();
         let payload = CreativeInput {
             scene: &self.context.scene_context,
             current_time: &self.through_time,
@@ -468,21 +465,7 @@ impl<'a> CreativePlanning<'a> {
         let mut next = self.state.creative.clone();
         next.accept_hooks(
             &value,
-            &self
-                .context
-                .transcript
-                .iter()
-                .map(|t| {
-                    Ok((
-                        usize::try_from(t.turn.turn_sequence).map_err(|_| {
-                            crate::storage::Error::InvalidStoredDocument(
-                                "turn sequence exceeds platform index range".into(),
-                            )
-                        })?,
-                        t.narrative.as_str(),
-                    ))
-                })
-                .collect::<std::result::Result<Vec<_>, crate::storage::Error>>()?,
+            &self.context.committed_evidence()?,
             self.config.event_designer().setups.candidate_count,
             &self.seed,
             self.turn,

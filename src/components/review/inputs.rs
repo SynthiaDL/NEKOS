@@ -40,7 +40,7 @@ pub fn review_candidate_input(
     draft: &TurnDraft,
 ) -> String {
     let mut output = String::new();
-    let draft = serialize_writer_draft(draft);
+    let draft = draft.to_prompt_json();
     let _ = write!(
         output,
         "\n\n## 当前时间\n\n{}\n\n## 本轮用户输入\n\n{}\n\n## Writer 候选\n\n<draft>\n{draft}\n</draft>",
@@ -62,20 +62,12 @@ pub fn verification_input(
     previous: &TurnDraft,
     revised: &TurnDraft,
 ) -> String {
-    let original = serialize_writer_draft(original);
-    let previous = serialize_writer_draft(previous);
-    let revised = serialize_writer_draft(revised);
+    let original = original.to_prompt_json();
+    let previous = previous.to_prompt_json();
+    let revised = revised.to_prompt_json();
     format!(
         "## 原修复说明\n\n{repair_instructions}\n\n## 最初 Writer 候选\n\n<original_draft>\n{original}\n</original_draft>\n\n## 本轮返修前稿\n\n<previous_draft>\n{previous}\n</previous_draft>\n\n## 修订稿\n\n<draft>\n{revised}\n</draft>"
     )
-}
-
-fn serialize_writer_draft(draft: &TurnDraft) -> String {
-    serde_json::to_string_pretty(&serde_json::json!({
-        "narrative": draft.narrative,
-        "options": draft.options,
-    }))
-    .expect("turn draft is serializable")
 }
 
 /// Review's authoritative world projection; planning supplies typed data only.

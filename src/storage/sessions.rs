@@ -1,7 +1,7 @@
 //! Scene imports, session configuration and atomic branch creation.
 use super::{
     Storage,
-    documents::{validate_documents, write_documents},
+    documents::{DocumentOwner, validate_documents, write_documents},
 };
 use crate::contracts::persistence::{Document, ForkOrigin, Scene, SceneRecord, Session};
 use crate::storage::{Error, Result};
@@ -35,7 +35,11 @@ impl Storage {
                     "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, NULL)",
                     [&values.0],
                 )?;
-                write_documents(&tx, &values.0, true, &initial_documents)?;
+                write_documents(
+                    &tx,
+                    DocumentOwner::SessionInitial(&values.0),
+                    &initial_documents,
+                )?;
                 tx.commit()?;
                 Ok(values.0)
             })
@@ -48,8 +52,8 @@ impl Storage {
             .connection
             .call(move |db| {
                 db.execute(
-                    "INSERT INTO scenes(id, title, in_world_time, context) VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![scene.id, scene.title, scene.current_time, scene.context],
+                    "INSERT INTO scenes(id, title, initial_time, context) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![scene.id, scene.title, scene.initial_time, scene.context],
                 )?;
                 Ok(Scene {
                     id: scene.id,
@@ -93,24 +97,28 @@ impl Storage {
                 let tx = db.transaction()?;
                 let scene = tx
                     .query_row(
-                        "SELECT in_world_time FROM scenes WHERE id = ?1",
+                        "SELECT initial_time FROM scenes WHERE id = ?1",
                         [&values.1],
                         |row| row.get::<_, String>(0),
                     )
                     .optional()?;
-                let Some(current_time) = scene else {
+                let Some(initial_time) = scene else {
                     return Ok(None);
                 };
                 tx.execute(
                     "INSERT INTO sessions(id, player_character, initial_time, scene_id)
                      VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![values.0, values.2, current_time, values.1],
+                    rusqlite::params![values.0, values.2, initial_time, values.1],
                 )?;
                 tx.execute(
                     "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, NULL)",
                     [&values.0],
                 )?;
-                write_documents(&tx, &values.0, true, &initial_documents)?;
+                write_documents(
+                    &tx,
+                    DocumentOwner::SessionInitial(&values.0),
+                    &initial_documents,
+                )?;
                 tx.commit()?;
                 Ok(Some(values.0))
             })
@@ -187,32 +195,43 @@ impl Storage {
             Some(turn) => (turn.end_time, Some(turn.id)),
             None => (self.session_initial_time(session_id).await?, None),
         };
+        let origin = ForkOrigin {
+            session_id: session_id.to_owned(),
+            head,
+        };
         let id = Uuid::now_v7().to_string();
         let values = (
             id,
             source.player_character,
             initial_time,
             source.scene_id,
-            session_id.to_owned(),
-            head,
+            origin,
         );
         let id = self.connection
             .call(move |db| {
+                let (parent_session_id, parent_head) = ForkOrigin::encode(Some(&values.4));
                 let tx = db.transaction()?;
                 tx.execute(
                     "INSERT INTO sessions
                      (id, player_character, initial_time, scene_id, parent_session_id, parent_session_last_turn_id)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    rusqlite::params![values.0, values.1, values.2, values.3, values.4, values.5],
+                    rusqlite::params![
+                        values.0,
+                        values.1,
+                        values.2,
+                        values.3,
+                        parent_session_id,
+                        parent_head
+                    ],
                 )?;
                 tx.execute(
                     "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, ?2)",
-                    rusqlite::params![values.0, values.5],
+                    rusqlite::params![values.0, parent_head],
                 )?;
                 // For an empty fork inherit the source's initial state, never its future.
                 tx.execute("INSERT INTO initial_documents(session_id,kind,version,payload_json)
                     SELECT ?1,kind,version,payload_json FROM initial_documents WHERE session_id=?2",
-                    rusqlite::params![values.0, values.4])?;
+                    rusqlite::params![values.0, parent_session_id])?;
                 tx.commit()?;
                 Ok(values.0)
             })
@@ -285,24 +304,9 @@ fn session_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
         id: row.get(0)?,
         player_character: row.get(1)?,
         scene_id: row.get(2)?,
-        fork_origin: match (
-            row.get::<_, Option<String>>(3)?,
-            row.get::<_, Option<String>>(4)?,
-        ) {
-            (Some(session_id), head) => Some(ForkOrigin { session_id, head }),
-            (None, None) => None,
-            (None, Some(_)) => {
-                return Err(rusqlite::Error::FromSqlConversionFailure(
-                    4,
-                    rusqlite::types::Type::Text,
-                    Box::new(
-                        crate::contracts::persistence::DocumentError::InvalidStoredDocument(
-                            "fork head requires parent session".into(),
-                        ),
-                    ),
-                ));
-            }
-        },
+        fork_origin: ForkOrigin::decode(row.get(3)?, row.get(4)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+        })?,
         last_turn_id: row.get(5)?,
         context_revision: row.get::<_, u64>(6)?,
     })

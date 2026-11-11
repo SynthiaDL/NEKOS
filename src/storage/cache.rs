@@ -34,14 +34,24 @@ impl Storage {
         let key = run_key.to_owned();
         let request_copy = request.to_owned();
         let output = candidate.map(serde_json::to_string).transpose()?;
-        let row: Option<(String, String)> = self.connection.call(move |db| {
-            if let Some(output) = output {
-                db.execute("INSERT OR IGNORE INTO activity_planner_steps(run_key, step_index, request_json, output_json) VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![key, 0_i64, request_copy, output])?;
-            }
-            db.query_row("SELECT request_json, output_json FROM activity_planner_steps WHERE run_key=?1 AND step_index=?2",
-                rusqlite::params![key, 0_i64], |r| Ok((r.get(0)?, r.get(1)?))).optional()
-        }).await?;
+        let row: Option<(String, String)> = self
+            .connection
+            .call(move |db| {
+                if let Some(output) = output {
+                    db.execute(
+                        "INSERT OR IGNORE INTO prepared_results(run_key, request_json, output_json)
+                         VALUES (?1, ?2, ?3)",
+                        rusqlite::params![key, request_copy, output],
+                    )?;
+                }
+                db.query_row(
+                    "SELECT request_json, output_json FROM prepared_results WHERE run_key = ?1",
+                    [&key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+            })
+            .await?;
         row.map(|(saved_request, output)| {
             if saved_request != request {
                 return Err(Error::PreparationConflict(

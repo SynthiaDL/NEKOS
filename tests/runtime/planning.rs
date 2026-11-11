@@ -52,7 +52,7 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let before = planning_state(&storage, &session).await.unwrap();
+    let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let planner = EndpointClient {
         invalid: true,
         persistent_invalid: true,
@@ -77,7 +77,7 @@ async fn exhausted_endpoint_repairs_commit_no_world_or_writer_state() {
     assert_eq!(planner.calls.lock().unwrap().len(), 6);
     assert!(generated.lock().unwrap().is_empty());
     assert_eq!(
-        planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+        planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
             .await
             .unwrap(),
         before
@@ -208,7 +208,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
-    let before = planning_state(&storage, &session).await.unwrap();
+    let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let planner = EndpointClient {
         invalid_component: Some("drama_interaction"),
         persistent_invalid: true,
@@ -230,7 +230,10 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
             .await
             .is_err()
     );
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        before
+    );
     assert!(received_inputs.lock().unwrap().is_empty());
     let stages = storage
         .stages(&storage.attempts(&session.id).await.unwrap()[0].id)
@@ -312,8 +315,7 @@ async fn preparations_are_not_persisted_without_client_identity() {
     let db =
         tokio_rusqlite::rusqlite::Connection::open(directory.path().join("world.sqlite3")).unwrap();
     assert_eq!(
-        db.query_row::<i64, _, _>("SELECT count(*) FROM activity_planner_steps", [], |r| r
-            .get(0))
+        db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
             .unwrap(),
         0
     );
@@ -327,7 +329,7 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = planning_state(&storage, &session).await.unwrap();
+    let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let mut config = endpoint_prompts();
     crate::typestate::edit_drama(&mut config, |drama| {
         drama.characterizations_mut().enabled = true;
@@ -374,7 +376,10 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
         .unwrap()
         .is_err()
     );
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        before
+    );
     assert!(captured_inputs.lock().unwrap().is_empty());
     let calls: Vec<serde_json::Value> = persona
         .calls
@@ -513,7 +518,7 @@ async fn background_only_workflow_commits_without_drama_clients() {
     let context = load_context(&storage, &current.id).await.unwrap();
     assert_eq!(context.transcript.len(), 1);
     assert_eq!(context.transcript[0].turn.user_input, "跳时");
-    let world = planning_state(&storage, &current).await.unwrap();
+    let world = planning_state(&storage, &current.boundary()).await.unwrap();
     assert!(world.drama.is_none());
     assert_eq!(writer.writes.lock().unwrap().len(), 1);
     let calls = background.calls.lock().unwrap();

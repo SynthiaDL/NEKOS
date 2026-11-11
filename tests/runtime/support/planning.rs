@@ -98,8 +98,8 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
                 })));
             }
             let state = &input["drama"]["state"];
-            let reviews = state["directions"].as_array().into_iter().flatten().filter_map(|d| d.get("episode")).map(|e| {
-                serde_json::json!({"episode_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null})).collect::<Vec<_>>()})
+            let reviews = state["directions"].as_array().into_iter().flatten().filter_map(|d| d.get("direction")).map(|e| {
+                serde_json::json!({"direction_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null})).collect::<Vec<_>>()})
             }).collect::<Vec<_>>();
             let assessment = serde_json::json!({"reviews":reviews,
                 "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
@@ -185,7 +185,7 @@ pub(crate) async fn warmup_drama(
     }
     let current = storage.get_session(&session.id).await.unwrap();
     assert!(
-        planning_state(storage, &current)
+        planning_state(storage, &current.boundary())
             .await
             .unwrap()
             .drama
@@ -239,7 +239,7 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
                     "required_conditions":["挂件已收好"], "invalidating_conditions":["挂件丢失"]
                 }]})).collect::<Vec<_>>()})
             } else {
-                let mut selected: Vec<_> = input["task"]["episode"]["selections"]
+                let mut selected: Vec<_> = input["task"]["direction"]["selections"]
                     .as_array()
                     .into_iter()
                     .flatten()

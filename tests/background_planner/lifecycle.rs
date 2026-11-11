@@ -68,7 +68,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
                     characterization: None,
                     stays_in: None,
                     actor: "巧克力".into(),
-                    facet,
+                    facet: facet.into(),
                     realization: Realization {
                         scale: Scale::MultiBeat,
                         relationship: nekos::components::planning::drama::realization::Relationship::Required {
@@ -125,7 +125,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
         ],
         drama: Some(InterventionAssessment {
             reviews: vec![Review {
-                episode_id: "game-direction".into(),
+                direction_id: "game-direction".into(),
                 status: ReviewStatus::Interrupted,
                 evidence: vec![],
             }],
@@ -169,9 +169,8 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     let state = planner.state().drama.as_ref().unwrap();
     assert!(state.directions.is_empty());
     assert_eq!(state.ended[0].exit, ExitKind::Interrupted);
-    let brief =
-        serde_json::to_value(state.writer_projection(planner.context().transcript.len() + 1))
-            .unwrap();
+    let brief = serde_json::to_value(state.writer_projection(planner.context().next_turn_number()))
+        .unwrap();
     assert_eq!(
         brief["paused_events"][0]["unresolved"][0],
         "巧克力请求交换持绳角色，香草尚未回应。"

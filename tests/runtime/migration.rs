@@ -57,13 +57,18 @@ async fn new_database_uses_current_layout_without_historical_tables() {
     let db = tokio_rusqlite::rusqlite::Connection::open(&path).unwrap();
     let found: i64 = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('character_canon', 'director_decisions', 'turn_facet_observations', 'turn_intent_events', 'turn_action_candidates', 'activity_initial_states', 'world_snapshots', 'corrector_threads', 'narrative_outputs', 'writer_caches', 'writer_responses', 'balance_labels', 'schema_migrations', 'narrative_migration_backups', 'writer_response_migration_backups'))",
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('activity_planner_steps', 'character_canon', 'director_decisions', 'turn_facet_observations', 'turn_intent_events', 'turn_action_candidates', 'activity_initial_states', 'world_snapshots', 'corrector_threads', 'narrative_outputs', 'writer_caches', 'writer_responses', 'balance_labels', 'schema_migrations', 'narrative_migration_backups', 'writer_response_migration_backups'))",
             [],
             |row| row.get(0),
         )
         .unwrap();
     assert_eq!(found, 0);
     assert!(db.prepare("SELECT character_canon FROM scenes").is_err());
+    assert!(db.prepare("SELECT in_world_time FROM scenes").is_err());
+    assert!(
+        db.prepare("SELECT provider FROM generation_stages")
+            .is_err()
+    );
     assert_eq!(
         db.query_row::<i32, _, _>("PRAGMA user_version", [], |row| row.get(0))
             .unwrap(),
@@ -103,7 +108,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     )
     .unwrap();
     assert!(matches!(
-        planning_state(&storage, &session).await,
+        planning_state(&storage, &session.boundary()).await,
         Err(PersistenceError::Component(
             ComponentError::IncompatiblePlanningState
         ))
@@ -116,7 +121,7 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
     )
     .unwrap();
     assert!(matches!(
-        planning_state(&storage, &session).await,
+        planning_state(&storage, &session.boundary()).await,
         Err(PersistenceError::Component(
             ComponentError::IncompatiblePlanningState
         ))
@@ -125,19 +130,23 @@ async fn existing_v10_snapshots_are_rejected_without_rewriting_them() {
 
 #[tokio::test]
 async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification() {
-    let version_two = format!("{}\nPRAGMA user_version=2;", nekos_storage_schema::SQL);
+    let version_two = format!(
+        "{}\nPRAGMA user_version=2;",
+        include_str!("../fixtures/storage_v3.sql")
+    );
     for (name, schema) in [
         ("old", include_str!("../fixtures/storage_legacy.sql")),
         ("version-one", include_str!("../fixtures/storage_v1.sql")),
         ("version-two", version_two.as_str()),
+        ("version-three", include_str!("../fixtures/storage_v3.sql")),
         ("unrecognized", "CREATE TABLE unrelated (value TEXT);"),
         (
             "malformed-current",
-            "PRAGMA user_version = 3; CREATE TABLE unrelated (value TEXT);",
+            "PRAGMA user_version = 4; CREATE TABLE unrelated (value TEXT);",
         ),
         (
             "newer",
-            "PRAGMA user_version = 4; CREATE TABLE future_layout (value TEXT);",
+            "PRAGMA user_version = 5; CREATE TABLE future_layout (value TEXT);",
         ),
     ] {
         let directory = tempfile::tempdir().unwrap();
@@ -151,7 +160,10 @@ async fn runtime_rejects_old_unrecognized_and_newer_layouts_without_modification
             panic!("{name} database unexpectedly opened");
         };
         assert!(matches!(error, StorageError::IncompatibleDatabaseSchema(_)));
-        if matches!(name, "old" | "version-one" | "version-two") {
+        if matches!(
+            name,
+            "old" | "version-one" | "version-two" | "version-three"
+        ) {
             assert!(error.to_string().contains("nekos-storage-migrate"));
         }
         assert_eq!(std::fs::read(&path).unwrap(), before, "{name}");

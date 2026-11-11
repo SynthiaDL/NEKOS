@@ -21,6 +21,31 @@ pub struct AuditInput<'a> {
     pub attempt_id: &'a str,
     pub request_id: &'a str,
 }
+impl<'a> AuditInput<'a> {
+    pub fn from_turn(
+        turn: &TurnContext<'a>,
+        draft: &'a TurnDraft,
+        world_context_text: &'a str,
+    ) -> Self {
+        Self {
+            context: turn.context,
+            user_input: turn.input,
+            draft,
+            world_context_text,
+            attempt_id: turn.attempt_id,
+            request_id: turn.request_id,
+        }
+    }
+
+    fn turn(&self) -> TurnContext<'a> {
+        TurnContext::new(
+            self.context,
+            self.user_input,
+            self.request_id,
+            self.attempt_id,
+        )
+    }
+}
 pub struct AuditRequest {
     pub task: AuditTask,
     pub instructions: String,
@@ -28,12 +53,7 @@ pub struct AuditRequest {
     pub context: LogicalContext,
 }
 pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest {
-    let turn = TurnContext::new(
-        input.context,
-        input.user_input,
-        input.request_id,
-        input.attempt_id,
-    );
+    let turn = input.turn();
     let shared = if audit.history == HistorySelection::Full {
         review_shared_input(
             input.context,
@@ -49,7 +69,7 @@ pub fn audit_request(audit: &AuditConfig, input: AuditInput<'_>) -> AuditRequest
         &audit.instructions,
         &audit.question,
         audit.history,
-        input,
+        &turn,
         &format!("audit:{}", audit.id),
         shared,
     )
@@ -58,6 +78,7 @@ pub(crate) fn continuity_request(
     config: &SingleReviewConfig,
     input: AuditInput<'_>,
 ) -> AuditRequest {
+    let turn = input.turn();
     let shared = review_shared_input(
         input.context,
         input.context.transcript.len(),
@@ -69,7 +90,7 @@ pub(crate) fn continuity_request(
         &config.instructions,
         &config.question,
         config.history,
-        input,
+        &turn,
         "revision_continuity",
         shared,
     )
@@ -79,23 +100,14 @@ fn request_with_shared(
     instructions: &str,
     question: &str,
     history: HistorySelection,
-    input: AuditInput<'_>,
+    turn: &TurnContext<'_>,
     lane: &str,
     shared: String,
 ) -> AuditRequest {
-    let turn = TurnContext::new(
-        input.context,
-        input.user_input,
-        input.request_id,
-        input.attempt_id,
-    );
     AuditRequest {
         task,
-        instructions: render_player_character(
-            instructions,
-            &input.context.session.player_character,
-        ),
-        question: render_player_character(question, &input.context.session.player_character),
+        instructions: render_player_character(instructions, &turn.context.session.player_character),
+        question: render_player_character(question, &turn.context.session.player_character),
         context: turn.snapshot(
             lane,
             history,

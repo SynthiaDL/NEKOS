@@ -222,6 +222,19 @@ impl StructuredRequest {
     ) -> Result<ModelOutput<T, C>> {
         output.try_map(|value| self.check_output(value)?.decode())
     }
+
+    pub(crate) fn take_logical_context(&mut self) -> Result<crate::inference::LogicalContext> {
+        match self.logical_context.take() {
+            Some(mut context) => {
+                context.bind_input(&self.input)?;
+                Ok(context)
+            }
+            None => Ok(crate::inference::LogicalContext::snapshot(
+                self.input.clone(),
+                None,
+            )),
+        }
+    }
 }
 /// A JSON value checked against the schema retained by its checked state.
 #[derive(Debug, Clone)]
@@ -331,6 +344,23 @@ impl ModelContent {
 
     pub fn model_text(text: impl Into<String>) -> Self {
         Self::text("model", text)
+    }
+
+    pub fn is_plain_user_text(&self) -> bool {
+        self.role == "user"
+            && self.parts.iter().all(|part| {
+                part.as_object()
+                    .is_some_and(|object| object.len() == 1 && part["text"].is_string())
+            })
+    }
+
+    pub fn visible_text(&self) -> String {
+        self.parts
+            .iter()
+            .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[must_use]
@@ -529,5 +559,49 @@ mod tests {
                 .value,
             expected
         );
+    }
+
+    #[test]
+    fn model_content_plain_user_text_and_visible_text_preserve_part_semantics() {
+        let empty = ModelContent {
+            role: "user".into(),
+            parts: vec![],
+        };
+        assert!(empty.is_plain_user_text());
+        assert_eq!(empty.visible_text(), "");
+
+        let multi_plain = ModelContent {
+            role: "user".into(),
+            parts: vec![
+                serde_json::json!({"text": "first"}),
+                serde_json::json!({"text": "second"}),
+            ],
+        };
+        assert!(multi_plain.is_plain_user_text());
+        assert_eq!(multi_plain.visible_text(), "first\nsecond");
+
+        let with_extra_field = ModelContent {
+            role: "user".into(),
+            parts: vec![serde_json::json!({"text": "first", "thoughtSignature": "sig"})],
+        };
+        assert!(!with_extra_field.is_plain_user_text());
+
+        let non_string_text = ModelContent {
+            role: "user".into(),
+            parts: vec![serde_json::json!({"text": 42})],
+        };
+        assert!(!non_string_text.is_plain_user_text());
+        assert!(!ModelContent::model_text("reply").is_plain_user_text());
+
+        let mixed_model = ModelContent {
+            role: "model".into(),
+            parts: vec![
+                serde_json::json!({"thought": true, "text": "internal"}),
+                serde_json::json!({"text": "line 1"}),
+                serde_json::json!({"thought": false, "text": "line 2"}),
+                serde_json::json!({"inlineData": {}}),
+            ],
+        };
+        assert_eq!(mixed_model.visible_text(), "line 1\nline 2");
     }
 }

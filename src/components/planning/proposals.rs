@@ -177,7 +177,7 @@ impl RejectionRecord {
 pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
     let mut out = Vec::new();
     for d in state.directions() {
-        if let Some(opening) = d.projection().opening {
+        if let Some(opening) = d.pending_opening() {
             out.push(Proposal {
                 reference: format!("opening:{}:turn-{turn}", d.core.id),
                 content: ProposalContent::Opening {
@@ -187,19 +187,14 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
             });
         }
     }
-    for h in &state.creative.hooks {
-        if h.status == HookStatus::Proposed
-            && h.created_turn == turn
-            && !state.creative.hook_plan_blocked(&h.id)
-        {
-            out.push(Proposal {
-                reference: format!("setup:{}:turn-{turn}", h.id),
-                content: ProposalContent::Setup {
-                    hook_id: h.id.clone(),
-                    candidate: h.proposal.clone(),
-                },
-            });
-        }
+    for h in state.creative.proposed_setups_at(turn) {
+        out.push(Proposal {
+            reference: format!("setup:{}:turn-{turn}", h.id),
+            content: ProposalContent::Setup {
+                hook_id: h.id.clone(),
+                candidate: h.proposal.clone(),
+            },
+        });
     }
     if let Some(payoff) = &state.creative.selected_payoff {
         out.push(Proposal {

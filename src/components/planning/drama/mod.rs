@@ -133,13 +133,22 @@ pub struct InterventionAssessment {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Direction {
-    #[serde(rename = "episode")]
+    #[serde(rename = "direction")]
     pub core: DirectionCore,
     pub opening: Option<crate::components::planning::drama::events::Opening>,
 }
+impl Direction {
+    pub fn pending_opening(&self) -> Option<&crate::components::planning::drama::events::Opening> {
+        (self.core.status == Status::Pending)
+            .then_some(self.opening.as_ref())
+            .flatten()
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PendingAllocation {
     pub direction: Direction,
     pub eligibility: Vec<Eligibility>,
@@ -163,9 +172,10 @@ pub(crate) struct DeparturePermission {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Replacement {
     pub actor: String,
-    pub episode_id: String,
+    pub direction_id: String,
     /// `holder` or `required_counterpart` in the replaced direction.
     pub role: String,
     /// The new direction that took her.
@@ -174,6 +184,7 @@ pub struct Replacement {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct RetiredDirection {
     pub direction: Direction,
     pub exit: ExitKind,
@@ -231,6 +242,42 @@ pub struct Facet {
     pub profiles: Vec<crate::components::planning::drama::realization::Profile>,
 }
 
+/// Committed facet metadata carried by a realized `Selection`, without sampling `profiles`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SelectedFacet {
+    pub id: String,
+    pub characters: Vec<String>,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<String>,
+    pub impact: Impact,
+}
+
+impl From<&Facet> for SelectedFacet {
+    fn from(f: &Facet) -> Self {
+        Self {
+            id: f.id.clone(),
+            characters: f.characters.clone(),
+            description: f.description.clone(),
+            boundary: f.boundary.clone(),
+            impact: f.impact,
+        }
+    }
+}
+
+impl From<Facet> for SelectedFacet {
+    fn from(f: Facet) -> Self {
+        Self {
+            id: f.id,
+            characters: f.characters,
+            description: f.description,
+            boundary: f.boundary,
+            impact: f.impact,
+        }
+    }
+}
+
 mod config;
 pub use config::{ConfigChecked, DramaConfig};
 
@@ -255,6 +302,11 @@ pub struct Evidence {
     /// Null means no committed performance; it cannot establish proposal handoff.
     pub turn: Option<usize>,
 }
+impl Evidence {
+    pub fn same_actor_facet(&self, other: &Self) -> bool {
+        self.actor == other.actor && self.facet_id == other.facet_id
+    }
+}
 
 /// Current recognition verdict; historical direction states remain in `Status`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -268,7 +320,7 @@ pub enum ReviewStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Review {
-    pub episode_id: String,
+    pub direction_id: String,
     pub status: ReviewStatus,
     /// New evidence only; omitted actor/facet pairs retain their stored evidence.
     pub evidence: Vec<Evidence>,
@@ -306,15 +358,30 @@ pub struct ActiveFacet {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Selection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub characterization: Option<crate::components::planning::characterization::Chosen>,
     pub actor: String,
-    pub facet: Facet,
+    pub facet: SelectedFacet,
     pub realization: crate::components::planning::drama::realization::Realization,
     /// The scene she may not walk away from yet; she expresses this direction within it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stays_in: Option<String>,
+}
+impl Selection {
+    pub fn counterpart(&self) -> Option<&str> {
+        self.realization.counterpart().map(String::as_str)
+    }
+    pub fn required_counterpart(&self) -> Option<&str> {
+        self.realization.required_counterpart()
+    }
+    pub fn matches_evidence(&self, evidence: &Evidence) -> bool {
+        evidence.actor == self.actor && evidence.facet_id == self.facet.id
+    }
+    pub fn is_realized_by(&self, evidence: &Evidence) -> bool {
+        self.matches_evidence(evidence) && evidence.realized
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -327,6 +394,11 @@ pub struct DirectionCore {
     pub status: Status,
     pub evidence: Vec<Evidence>,
     pub reason: String,
+}
+impl DirectionCore {
+    pub fn is_realized(&self, selection: &Selection) -> bool {
+        self.evidence.iter().any(|e| selection.is_realized_by(e))
+    }
 }
 
 pub(crate) fn pick(seed: &str, label: &str, weights: &[u64]) -> (usize, u64) {
@@ -561,7 +633,7 @@ mod tests {
         a.reviews = s
             .directions()
             .map(|d| Review {
-                episode_id: d.core.id.clone(),
+                direction_id: d.core.id.clone(),
                 status: ReviewStatus::Pending,
                 evidence: d
                     .core
@@ -615,7 +687,7 @@ mod tests {
                     characterization: None,
                     stays_in: None,
                     actor: actor.into(),
-                    facet: config.facets()[0].clone(),
+                    facet: (&config.facets()[0]).into(),
                     realization: crate::components::planning::drama::realization::Realization {
                         scale: crate::components::planning::drama::realization::Scale::MultiBeat,
                         relationship:
@@ -1142,9 +1214,9 @@ mod tests {
     #[test]
     fn review_deltas_preserve_old_realization_and_merge_without_duplicates() {
         let (config, _, _) = intervention_fixture();
-        let mut episode = test_direction(&config, "a", "delta").core;
+        let mut direction = test_direction(&config, "a", "delta").core;
         let mut review = Review {
-            episode_id: "delta".into(),
+            direction_id: "delta".into(),
             status: ReviewStatus::Completed,
             evidence: vec![Evidence {
                 actor: "a".into(),
@@ -1154,17 +1226,17 @@ mod tests {
             }],
         };
         DirectionReview::new(review.clone())
-            .check(&episode, 2)
-            .map(|review| review.apply(&mut episode))
+            .check(&direction, 2)
+            .map(|review| review.apply(&mut direction))
             .unwrap();
         review.evidence.clear();
         review.status = ReviewStatus::Completed;
         DirectionReview::new(review.clone())
-            .check(&episode, 3)
-            .map(|review| review.apply(&mut episode))
+            .check(&direction, 3)
+            .map(|review| review.apply(&mut direction))
             .unwrap();
-        assert_eq!(episode.evidence.len(), 1);
-        assert!(episode.evidence[0].realized);
+        assert_eq!(direction.evidence.len(), 1);
+        assert!(direction.evidence[0].realized);
         review.evidence = vec![Evidence {
             actor: "a".into(),
             facet_id: "f0".into(),
@@ -1172,35 +1244,35 @@ mod tests {
             turn: Some(3),
         }];
         DirectionReview::new(review.clone())
-            .check(&episode, 4)
-            .map(|review| review.apply(&mut episode))
+            .check(&direction, 4)
+            .map(|review| review.apply(&mut direction))
             .unwrap();
         DirectionReview::new(review.clone())
-            .check(&episode, 4)
-            .map(|review| review.apply(&mut episode))
+            .check(&direction, 4)
+            .map(|review| review.apply(&mut direction))
             .unwrap();
-        assert_eq!(episode.evidence.len(), 2);
+        assert_eq!(direction.evidence.len(), 2);
         review.evidence.clear();
         review.status = ReviewStatus::Completed;
         DirectionReview::new(review.clone())
-            .check(&episode, 4)
-            .map(|review| review.apply(&mut episode))
+            .check(&direction, 4)
+            .map(|review| review.apply(&mut direction))
             .unwrap();
-        assert_eq!(episode.evidence[0].turn, Some(1));
+        assert_eq!(direction.evidence[0].turn, Some(1));
     }
 
     #[test]
     fn completed_review_accepts_performed_facet_without_claiming_required_participation() {
         let (config, _, _) = intervention_fixture();
-        let mut episode = test_direction(&config, "a", "completed").core;
+        let mut direction = test_direction(&config, "a", "completed").core;
         let mut review: Review = serde_json::from_value(serde_json::json!({
-            "episode_id": "completed", "status": "completed", "evidence": []
+            "direction_id": "completed", "status": "completed", "evidence": []
         }))
         .unwrap();
         assert!(
             DirectionReview::new(review.clone())
-                .check(&episode, 2)
-                .map(|review| review.apply(&mut episode))
+                .check(&direction, 2)
+                .map(|review| review.apply(&mut direction))
                 .is_err()
         );
         review.evidence.push(Evidence {
@@ -1209,21 +1281,21 @@ mod tests {
             realized: false,
             turn: Some(1),
         });
-        let original = episode.clone();
+        let original = direction.clone();
         review.evidence[0].turn = Some(2);
         assert!(
             DirectionReview::new(review.clone())
-                .check(&episode, 2)
-                .map(|review| review.apply(&mut episode))
+                .check(&direction, 2)
+                .map(|review| review.apply(&mut direction))
                 .is_err()
         );
-        assert_eq!(episode, original);
+        assert_eq!(direction, original);
         review.evidence[0].turn = Some(1);
         DirectionReview::new(review.clone())
-            .check(&episode, 2)
-            .map(|review| review.apply(&mut episode))
+            .check(&direction, 2)
+            .map(|review| review.apply(&mut direction))
             .unwrap();
-        assert_eq!(episode.status, Status::Completed);
+        assert_eq!(direction.status, Status::Completed);
     }
 
     #[test]
@@ -1231,7 +1303,7 @@ mod tests {
         for status in ["active", "waiting", "paused"] {
             assert!(
                 serde_json::from_value::<Review>(serde_json::json!({
-                    "episode_id": "proposal", "status": status, "evidence": []
+                    "direction_id": "proposal", "status": status, "evidence": []
                 }))
                 .is_err()
             );
@@ -1258,7 +1330,7 @@ mod tests {
             turn: Some(1),
         };
         let review = DirectionReview::new(Review {
-            episode_id: "partial".into(),
+            direction_id: "partial".into(),
             status: ReviewStatus::Completed,
             evidence: vec![evidence.clone()],
         })
@@ -1332,5 +1404,67 @@ mod tests {
         let original = state.clone();
         assert!(advance_intervention(&mut state, &config, &assessment, &actors, 3, 0.0).is_err());
         assert_eq!(state, original);
+    }
+
+    #[test]
+    fn selection_direction_and_hook_predicates_distinguish_roles_and_states() {
+        let (config, _, _) = intervention_fixture();
+        let mut direction = test_direction(&config, "a", "predicates");
+        direction.opening = Some(events::Opening {
+            beginning: "begin".into(),
+            new_details: vec![],
+            actors: vec!["a".into()],
+            selection_actors: vec!["a".into()],
+            unresolved: "next".into(),
+        });
+        assert!(direction.pending_opening().is_some());
+        direction.core.status = Status::Active;
+        assert!(direction.pending_opening().is_none());
+
+        let mut selection = direction.core.selections[0].clone();
+        selection.realization.relationship = realization::Relationship::Solo;
+        assert_eq!(selection.counterpart(), None);
+        assert_eq!(selection.required_counterpart(), None);
+
+        selection.realization.relationship = realization::Relationship::Optional {
+            relation: realization::Relation::Participation,
+            counterpart: realization::Counterpart::Npc("b".into()),
+        };
+        assert_eq!(selection.counterpart(), Some("b"));
+        assert_eq!(selection.required_counterpart(), None);
+
+        selection.realization.relationship = realization::Relationship::Required {
+            relation: realization::Relation::Interaction,
+            counterpart: realization::Counterpart::Npc("b".into()),
+        };
+        assert_eq!(selection.counterpart(), Some("b"));
+        assert_eq!(selection.required_counterpart(), Some("b"));
+
+        let unrealized = Evidence {
+            actor: selection.actor.clone(),
+            facet_id: selection.facet.id.clone(),
+            realized: false,
+            turn: None,
+        };
+        assert!(selection.matches_evidence(&unrealized));
+        assert!(!selection.is_realized_by(&unrealized));
+        direction.core.evidence.push(unrealized);
+        assert!(!direction.core.is_realized(&selection));
+
+        let realized = Evidence {
+            actor: selection.actor.clone(),
+            facet_id: selection.facet.id.clone(),
+            realized: true,
+            turn: Some(1),
+        };
+        assert!(selection.is_realized_by(&realized));
+        direction.core.evidence.push(realized);
+        assert!(direction.core.is_realized(&selection));
+
+        assert!(events::HookStatus::Proposed.is_open());
+        assert!(events::HookStatus::Established.is_open());
+        assert!(events::HookStatus::Ready.is_open());
+        assert!(!events::HookStatus::Recovered.is_open());
+        assert!(!events::HookStatus::Invalidated.is_open());
     }
 }

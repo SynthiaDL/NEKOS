@@ -61,11 +61,30 @@ pub fn apply(path: impl AsRef<Path>) -> Result<()> {
             )
             .context("remove character canon from database layout")?;
         }
-        tx.execute_batch(
-            "UPDATE initial_documents SET kind='nekos.planning' WHERE kind='nekos.world';
-             UPDATE commit_documents SET kind='nekos.planning' WHERE kind='nekos.world';",
-        )
-        .context("rename planning-state documents")?;
+        if version < 3 {
+            tx.execute_batch(
+                "UPDATE initial_documents SET kind='nekos.planning' WHERE kind='nekos.world';
+                 UPDATE commit_documents SET kind='nekos.planning' WHERE kind='nekos.world';",
+            )
+            .context("rename planning-state documents")?;
+        }
+        if version < 4 {
+            tx.execute_batch(
+                "CREATE TABLE prepared_results (
+                     run_key TEXT PRIMARY KEY,
+                     request_json TEXT NOT NULL,
+                     output_json TEXT NOT NULL
+                 );
+                 INSERT INTO prepared_results(run_key, request_json, output_json)
+                     SELECT run_key, request_json, output_json
+                     FROM activity_planner_steps
+                     WHERE step_index = 0;
+                 DROP TABLE activity_planner_steps;
+                 ALTER TABLE scenes RENAME COLUMN in_world_time TO initial_time;
+                 ALTER TABLE generation_stages RENAME COLUMN provider TO backend;",
+            )
+            .context("upgrade prepared results, scene initial time, and stage backend columns")?;
+        }
         tx.execute_batch(SQL)?;
         validate(&tx).context("validate migrated database layout")?;
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {

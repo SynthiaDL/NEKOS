@@ -59,14 +59,7 @@ impl From<DramaConfigData> for DramaConfig {
         }
     }
 }
-impl DramaConfig<ConfigChecked> {
-    /// Discard the roster-bound proof before editing configuration.
-    pub fn into_unchecked(self) -> DramaConfig {
-        DramaConfig {
-            config: self.config,
-            state: crate::contracts::state::Unchecked,
-        }
-    }
+impl<State> DramaConfig<State> {
     pub fn characterizations(&self) -> &crate::components::planning::characterization::Config {
         &self.config.characterizations
     }
@@ -98,6 +91,15 @@ impl DramaConfig<ConfigChecked> {
     }
     pub fn cast_size_weights(&self) -> &CastSizeWeights {
         &self.config.cast_size_weights
+    }
+}
+impl DramaConfig<ConfigChecked> {
+    /// Discard the roster-bound proof before editing configuration.
+    pub fn into_unchecked(self) -> DramaConfig {
+        DramaConfig {
+            config: self.config,
+            state: crate::contracts::state::Unchecked,
+        }
     }
 
     pub fn characters(&self) -> &[String] {
@@ -135,78 +137,43 @@ impl DramaConfig {
         }
         .into()
     }
-    pub fn characterizations(&self) -> &crate::components::planning::characterization::Config {
-        &self.config.characterizations
-    }
     pub fn characterizations_mut(
         &mut self,
     ) -> &mut crate::components::planning::characterization::Config {
         &mut self.config.characterizations
-    }
-    pub fn event_designer(
-        &self,
-    ) -> &crate::components::planning::drama::events::CreativePlanningConfig {
-        &self.config.event_designer
     }
     pub fn event_designer_mut(
         &mut self,
     ) -> &mut crate::components::planning::drama::events::CreativePlanningConfig {
         &mut self.config.event_designer
     }
-    pub fn intervention(&self) -> &InterventionConfig {
-        &self.config.intervention
-    }
     pub fn intervention_mut(&mut self) -> &mut InterventionConfig {
         &mut self.config.intervention
-    }
-    pub fn enabled(&self) -> &bool {
-        &self.config.enabled
     }
     pub fn enabled_mut(&mut self) -> &mut bool {
         &mut self.config.enabled
     }
-    pub fn facets(&self) -> &Vec<Facet> {
-        &self.config.facets
-    }
     pub fn facets_mut(&mut self) -> &mut Vec<Facet> {
         &mut self.config.facets
-    }
-    pub fn turn_pressure(&self) -> &f64 {
-        &self.config.turn_pressure
     }
     pub fn turn_pressure_mut(&mut self) -> &mut f64 {
         &mut self.config.turn_pressure
     }
-    pub fn minute_cap(&self) -> &f64 {
-        &self.config.minute_cap
-    }
     pub fn minute_cap_mut(&mut self) -> &mut f64 {
         &mut self.config.minute_cap
-    }
-    pub fn minutes_per_pressure(&self) -> &f64 {
-        &self.config.minutes_per_pressure
     }
     pub fn minutes_per_pressure_mut(&mut self) -> &mut f64 {
         &mut self.config.minutes_per_pressure
     }
-    pub fn probability_divisor(&self) -> &f64 {
-        &self.config.probability_divisor
-    }
     pub fn probability_divisor_mut(&mut self) -> &mut f64 {
         &mut self.config.probability_divisor
-    }
-    pub fn cast_size_weights(&self) -> &CastSizeWeights {
-        &self.config.cast_size_weights
     }
     pub fn cast_size_weights_mut(&mut self) -> &mut CastSizeWeights {
         &mut self.config.cast_size_weights
     }
 
     pub fn check(self, characters: &[String]) -> Result<DramaConfig<ConfigChecked>> {
-        if characters.is_empty()
-            || characters.iter().any(|c| c.trim().is_empty())
-            || characters.iter().collect::<BTreeSet<_>>().len() != characters.len()
-        {
+        if !crate::components::has_unique_trimmed_names(characters) {
             return Err(invalid("characters require unique nonempty names"));
         }
         self.config.validate(characters)?;
@@ -264,24 +231,23 @@ impl DramaConfigData {
         }
         self.intervention.validate()?;
         let gate = &self.intervention.activity_coupling;
-        if gate.enabled {
-            let unique: BTreeSet<_> = gate.strong_coupling_allowed_facets.iter().collect();
-            if gate.instructions.trim().is_empty()
-                || unique.len() != gate.strong_coupling_allowed_facets.len()
+        if gate.enabled
+            && (gate.instructions.trim().is_empty()
+                || !crate::components::has_unique_elements(&gate.strong_coupling_allowed_facets)
                 || gate.strong_coupling_allowed_facets.iter().any(|id| {
                     !self.facets.iter().any(|f| {
                         &f.id == id
                             && f.impact != Impact::MultiBeatOnly
                             && f.profiles.iter().any(|p| {
-                                p.scale == crate::components::planning::drama::realization::Scale::SingleBeat
+                                p.scale
+                                    == crate::components::planning::drama::realization::Scale::SingleBeat
                             })
                     })
-                })
-            {
-                return Err(invalid(
-                    "invalid activity coupling instructions or allowed facet subset",
-                ));
-            }
+                }))
+        {
+            return Err(invalid(
+                "invalid activity coupling instructions or allowed facet subset",
+            ));
         }
         if !self.turn_pressure.is_finite()
             || self.turn_pressure < 0.0

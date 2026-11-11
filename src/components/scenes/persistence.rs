@@ -16,7 +16,7 @@ pub async fn import_scene(storage: &Storage, scene: SceneFile) -> Result<Scene> 
         .import_scene_record(SceneRecord {
             id,
             title,
-            current_time: initial_time,
+            initial_time,
             context,
         })
         .await

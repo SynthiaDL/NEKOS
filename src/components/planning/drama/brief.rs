@@ -1,37 +1,16 @@
 //! Model projections exclude sampling pools and legacy progress fields by construction.
-use super::{ActivityCoupling, Direction, DramaState, Evidence, Facet, Impact, Serialize, Status};
+use super::{ActivityCoupling, Direction, DramaState, Evidence, SelectedFacet, Serialize, Status};
 use crate::components::planning::drama::events::ActualEvent;
 use crate::components::planning::drama::events::EventStatus;
 use crate::components::planning::drama::events::Hook;
-use crate::components::planning::drama::events::HookStatus;
 use crate::components::planning::drama::events::Opening;
 
-#[derive(Serialize)]
-pub struct FacetBrief<'a> {
-    id: &'a str,
-    characters: &'a [String],
-    description: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    boundary: Option<&'a str>,
-    impact: Impact,
-}
-impl<'a> From<&'a Facet> for FacetBrief<'a> {
-    fn from(f: &'a Facet) -> Self {
-        Self {
-            id: &f.id,
-            characters: &f.characters,
-            description: &f.description,
-            boundary: f.boundary.as_deref(),
-            impact: f.impact,
-        }
-    }
-}
 #[derive(Serialize)]
 pub struct SelectionBrief<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     characterization: Option<&'a crate::components::planning::characterization::Chosen>,
     actor: &'a str,
-    facet: FacetBrief<'a>,
+    facet: &'a SelectedFacet,
     realization: &'a crate::components::planning::drama::realization::Realization,
     #[serde(skip_serializing_if = "Option::is_none")]
     stays_in: Option<&'a str>,
@@ -48,7 +27,7 @@ pub struct DirectionCoreBrief<'a> {
 }
 #[derive(Serialize)]
 pub struct DirectionBrief<'a> {
-    #[serde(rename = "episode")]
+    #[serde(rename = "direction")]
     core: DirectionCoreBrief<'a>,
     pub(crate) opening: Option<&'a Opening>,
 }
@@ -64,7 +43,7 @@ impl Direction {
                     .map(|s| SelectionBrief {
                         characterization: s.characterization.as_ref(),
                         actor: &s.actor,
-                        facet: (&s.facet).into(),
+                        facet: &s.facet,
                         realization: &s.realization,
                         stays_in: s.stays_in.as_deref(),
                     })
@@ -75,9 +54,7 @@ impl Direction {
                 evidence: &e.evidence,
                 reason: &e.reason,
             },
-            opening: (e.status == Status::Pending)
-                .then_some(self.opening.as_ref())
-                .flatten(),
+            opening: self.pending_opening(),
         }
     }
 }
@@ -85,9 +62,9 @@ impl Direction {
 #[derive(Serialize)]
 pub struct ActorDirection<'a> {
     actor: &'a str,
-    episode_id: &'a str,
+    direction_id: &'a str,
     new: bool,
-    facet: FacetBrief<'a>,
+    facet: &'a SelectedFacet,
     realization: &'a crate::components::planning::drama::realization::Realization,
     characterization: Option<&'a crate::components::planning::characterization::Chosen>,
     stays_in: Option<&'a str>,
@@ -95,7 +72,7 @@ pub struct ActorDirection<'a> {
 }
 #[derive(Serialize)]
 pub struct SuspendedDirection<'a> {
-    episode_id: &'a str,
+    direction_id: &'a str,
     reason: &'static str,
 }
 #[derive(Serialize)]
@@ -126,17 +103,17 @@ impl DramaState {
             directions_by_actor: self.directions().filter(|d| !Self::suspended(d)).flat_map(|d| {
                 d.core.selections.iter().map(move |s| {
                     let new = d.core.created_turn == turn;
-                    ActorDirection { actor: &s.actor, episode_id: &d.core.id, new,
-                        facet: (&s.facet).into(), realization: &s.realization, characterization: s.characterization.as_ref(),
+                    ActorDirection { actor: &s.actor, direction_id: &d.core.id, new,
+                        facet: &s.facet, realization: &s.realization, characterization: s.characterization.as_ref(),
                         stays_in: if new { s.stays_in.as_deref() } else { None },
-                        opening: (d.core.status == Status::Pending).then_some(d.opening.as_ref()).flatten() }
+                        opening: d.pending_opening() }
                 })
             }).collect(),
             actual_events: self.creative.events.iter().filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting)).collect(),
             paused_events: self.creative.events.iter().filter(|e| e.status == EventStatus::Paused).collect(),
-            suspended_directions: self.directions().filter(|d| Self::suspended(d)).map(|d| SuspendedDirection { episode_id: &d.core.id, reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。" }).collect(),
+            suspended_directions: self.directions().filter(|d| Self::suspended(d)).map(|d| SuspendedDirection { direction_id: &d.core.id, reason: "本轮旧创作强调暂停；事实和具体请求沿事件账本保留，不要求宣告恢复。" }).collect(),
             replaced_actors: self.replaced.iter().map(|r| ReplacedActor { actor: &r.actor, reason: "该角色旧的创作强调已由新方向取代；事实和具体请求沿事件账本保留，不要求交代去向或返回。" }).collect(),
-            optional_setups: self.creative.hooks.iter().filter(|h| h.status == HookStatus::Proposed && h.created_turn == turn && !self.creative.hook_plan_blocked(&h.id)).collect(),
+            optional_setups: self.creative.proposed_setups_at(turn).collect(),
             payoff: self.creative.selected_payoff.as_ref().and_then(|p| self.creative.hooks.iter().find(|h| h.id == p.hook_id)),
             payoff_opening: self.creative.selected_payoff.as_ref().map(|p| &p.opening),
             activity_coupling: self.activity_coupling.as_ref(), proposal_rejections: crate::components::planning::proposals::feedback_input(&self.creative.proposal_rejections),

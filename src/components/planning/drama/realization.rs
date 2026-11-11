@@ -91,6 +91,12 @@ impl Realization {
             | Relationship::Required { counterpart, .. } => Some(counterpart.name()),
         }
     }
+    pub fn required_counterpart(&self) -> Option<&str> {
+        match &self.relationship {
+            Relationship::Required { counterpart, .. } => Some(counterpart.name()),
+            Relationship::Solo | Relationship::Optional { .. } => None,
+        }
+    }
     pub fn relation(&self) -> Option<Relation> {
         match self.relationship {
             Relationship::Solo => None,

@@ -160,7 +160,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
     async fn load_session(&mut self, id: String) -> Result<Event> {
         let session = self.runtime.storage().get_session(&id).await?;
         if self.runtime.planner_enabled() {
-            planning_storage::planning_state(self.runtime.storage(), &session).await?;
+            planning_storage::planning_state(self.runtime.storage(), &session.boundary()).await?;
         }
         self.current_session_id = Some(session.id);
         Ok(Event::SessionLoaded(id))
@@ -219,25 +219,19 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
     }
 
     async fn planning(&self, view: PlanningView) -> Result<Event> {
-        let session = self
-            .runtime
-            .storage()
-            .get_session(self.session_id()?)
-            .await?;
-        let state = planning_storage::planning_state(self.runtime.storage(), &session).await?;
+        let session_id = self.session_id()?;
         Ok(if let PlanningView::Drama(view) = view {
-            let context =
-                context_storage::load_context(self.runtime.storage(), &session.id).await?;
+            let context = context_storage::load_context(self.runtime.storage(), session_id).await?;
+            let state = planning_storage::planning_state(
+                self.runtime.storage(),
+                &context.session.boundary(),
+            )
+            .await?;
             let turn = context
                 .transcript
                 .last()
-                .map(|t| usize::try_from(t.turn.turn_sequence))
-                .transpose()
-                .map_err(|_| {
-                    StorageError::InvalidStoredDocument(
-                        "turn sequence exceeds platform index range".into(),
-                    )
-                })?
+                .map(|t| t.turn.turn_number())
+                .transpose()?
                 .unwrap_or(0);
             Event::Drama {
                 state: state.drama.map(Box::new),
@@ -245,6 +239,8 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 view,
             }
         } else {
+            let boundary = self.runtime.storage().boundary(session_id).await?;
+            let state = planning_storage::planning_state(self.runtime.storage(), &boundary).await?;
             Event::Planning(Box::new(state))
         })
     }

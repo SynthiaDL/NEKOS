@@ -84,7 +84,7 @@ impl PlanningConfigFile {
         Ok(file)
     }
     pub fn load(path: &Path) -> Result<Self> {
-        let source = read(Path::new("."), path).map_err(|error| error.at_file(path))?;
+        let source = files::read_path(path).map_err(|error| error.at_file(path))?;
         Self::parse(&source).map_err(|error| error.at_file(path))
     }
     pub fn planner(self, base: &Path) -> Result<Option<PlanningConfig>> {

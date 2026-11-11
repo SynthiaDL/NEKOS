@@ -1,5 +1,5 @@
 //! Committed branch metadata; component payloads live in versioned documents.
-use super::Storage;
+use super::{Storage, commit::turn_from_row};
 use crate::contracts::persistence::ArchivedTurn;
 use crate::storage::Result;
 impl Storage {
@@ -31,17 +31,10 @@ impl Storage {
                      FROM chain WHERE id != ?2 OR ?2 IS NULL ORDER BY turn_sequence",
                 )?;
                 statement
-                    .query_map(tokio_rusqlite::rusqlite::params![last_turn,after], |row| {
-                        Ok(ArchivedTurn {
-                            id: row.get(0)?,
-                            session_id: row.get(1)?,
-                            parent_turn_id: row.get(2)?,
-                            request_id: row.get(3)?,
-                            turn_sequence: row.get::<_, u64>(4)?,
-                            user_input: row.get(5)?,
-                            end_time: row.get(6)?,
-                        })
-                    })?
+                    .query_map(
+                        tokio_rusqlite::rusqlite::params![last_turn, after],
+                        turn_from_row,
+                    )?
                     .collect()
             })
             .await?)

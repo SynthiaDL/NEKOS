@@ -101,19 +101,16 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
             return Ok(());
         };
         let mut events = Vec::new();
-        let call = self.call(&task);
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(creative.timeout_seconds(task.task)),
-            async {
-                let raw = call.start(&task).await?;
-                call.finish(&task, raw, &mut events, decode_opening_review)
-                    .await
-            },
-        )
-        .await
-        .map_err(|_| InferenceError::RequestTimeout("drama_opening_review timed out".into()));
+        let result = self
+            .execute_creative(
+                &task,
+                creative.timeout_seconds(task.task),
+                &mut events,
+                decode_opening_review,
+            )
+            .await;
         self.record_events(&task, events, trace).await?;
-        if let Some(task) = selected.revision_task(creative, &result??)? {
+        if let Some(task) = selected.revision_task(creative, &result?)? {
             let mut events = Vec::new();
             let result = self
                 .execute_creative(

@@ -18,6 +18,7 @@ struct OpeningReviewer {
     calls: Arc<Mutex<Vec<serde_json::Value>>>,
     revise: bool,
     fail: bool,
+    invalid_semantics: bool,
 }
 
 impl nekos::inference::types::StructuredClient for OpeningReviewer {
@@ -28,7 +29,10 @@ impl nekos::inference::types::StructuredClient for OpeningReviewer {
         "fixture"
     }
     fn cache_identity(&self) -> Option<String> {
-        Some(format!("opening-review-{}-{}", self.revise, self.fail))
+        Some(format!(
+            "opening-review-{}-{}-{}",
+            self.revise, self.fail, self.invalid_semantics
+        ))
     }
     fn complete(
         &self,
@@ -60,6 +64,11 @@ impl nekos::inference::types::StructuredClient for OpeningReviewer {
             if self.fail {
                 return Err(InferenceError::InvalidModelOutput(
                     "review transport failed".into(),
+                ));
+            }
+            if self.invalid_semantics {
+                return Ok(output(
+                    serde_json::json!({"requires_revision": true, "issues": []}),
                 ));
             }
             Ok(output(
@@ -129,6 +138,7 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
             calls: Arc::default(),
             revise: false,
             fail: false,
+            invalid_semantics: false,
         };
         let creator = OpeningReviser {
             creator: CreativeClient {
@@ -169,12 +179,13 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = planning_state(&storage, &session).await.unwrap();
+    let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let reviewer = OpeningReviewer {
         planner: EndpointClient::default(),
         calls: Arc::default(),
         revise: true,
         fail: false,
+        invalid_semantics: false,
     };
     let creator = OpeningReviser::default();
     let mut config = event_prompts();
@@ -197,7 +208,10 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     .with_fixture_assessment(Arc::new(reviewer.clone()))
     .with_fixture_creative(Arc::new(creator.clone()));
     assert!(runtime.run_turn(&session.id, "", "fail").await.is_err());
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        before
+    );
     let writer = FakeWriter::successful(1);
     let inputs = writer.writes.clone();
     let runtime = fixture_runtime(
@@ -225,7 +239,7 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
         creator.revisions.lock().unwrap()[0]["opening_comedy"],
         comedy
     );
-    let committed = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let committed = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
     assert_eq!(
@@ -260,18 +274,19 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
 
 #[tokio::test]
 async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_writer() {
-    for fail_review in [false, true] {
+    for (fail_review, invalid_review_semantics) in [(false, false), (true, false), (false, true)] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
-        let before = planning_state(&storage, &session).await.unwrap();
+        let before = planning_state(&storage, &session.boundary()).await.unwrap();
         let reviewer = OpeningReviewer {
             planner: EndpointClient::default(),
             calls: Arc::default(),
             revise: true,
             fail: fail_review,
+            invalid_semantics: invalid_review_semantics,
         };
         let creator = OpeningReviser {
             invalid_cast: true,
@@ -299,11 +314,49 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
                 .await
                 .is_err()
         );
-        assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+        assert_eq!(
+            planning_state(&storage, &session.boundary()).await.unwrap(),
+            before
+        );
         assert!(inputs.lock().unwrap().is_empty());
         assert_eq!(
-            creator.revisions.lock().unwrap().len(),
-            if fail_review { 0 } else { 3 }
+            reviewer.calls.lock().unwrap().len(),
+            if invalid_review_semantics { 3 } else { 1 }
         );
+        assert_eq!(
+            creator.revisions.lock().unwrap().len(),
+            if fail_review || invalid_review_semantics {
+                0
+            } else {
+                3
+            }
+        );
+        let failed = storage
+            .attempts(&session.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|a| a.request_id == "fail-review")
+            .unwrap();
+        let stages = storage.stages(&failed.id).await.unwrap();
+        if invalid_review_semantics {
+            assert_eq!(
+                stages
+                    .iter()
+                    .filter(|s| s.stage == "drama_opening_review_invalid")
+                    .count(),
+                3,
+                "protocol-correction events must be persisted before review_opening propagates error"
+            );
+        } else if !fail_review {
+            assert_eq!(
+                stages
+                    .iter()
+                    .filter(|s| s.stage == "drama_opening_revision_invalid")
+                    .count(),
+                3,
+                "protocol-correction events must be persisted before revision error propagates"
+            );
+        }
     }
 }

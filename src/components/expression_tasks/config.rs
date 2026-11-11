@@ -183,15 +183,6 @@ pub enum Eligibility {
 fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidConfiguration(message.into())
 }
-fn names(values: &[String]) -> bool {
-    !values.is_empty()
-        && values.iter().all(|s| !s.is_empty() && s.trim() == s)
-        && values
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            == values.len()
-}
 impl TaskConfig {
     pub fn validate(&self) -> Result<()> {
         if self.id.trim().is_empty()
@@ -242,7 +233,7 @@ impl RuleSet {
     }
     pub fn validate(&self) -> Result<()> {
         if self.version != 2
-            || !names(&self.speakers)
+            || !crate::components::has_unique_trimmed_names(&self.speakers)
             || self.rules.is_empty()
             || self.aliases.iter().any(|(a, b)| {
                 a.is_empty()
@@ -259,7 +250,7 @@ impl RuleSet {
         for r in &self.rules {
             if r.id.trim().is_empty()
                 || !ids.insert(&r.id)
-                || !names(&r.actors)
+                || !crate::components::has_unique_trimmed_names(&r.actors)
                 || r.actors.iter().any(|a| !self.speakers.contains(a))
                 || r.definition.trim().is_empty()
                 || r.repair.trim().is_empty()
@@ -273,7 +264,7 @@ impl RuleSet {
                 for g in groups {
                     if matches!(&g.id, GroupId::Named(id) | GroupId::Personal(id) if id.trim().is_empty())
                         || !group_ids.insert(&g.id)
-                        || !names(&g.actors)
+                        || !crate::components::has_unique_trimmed_names(&g.actors)
                         || g.actors.iter().any(|a| !r.actors.contains(a))
                     {
                         return Err(invalid(
@@ -333,7 +324,7 @@ pub struct RawTask {
 impl RawTask {
     pub fn resolve(self, base: &Path) -> Result<TaskConfig> {
         let path = base.join(self.ruleset_file);
-        let text = crate::config::files::read(Path::new("."), &path)?;
+        let text = crate::config::files::read_path(&path)?;
         let ruleset: RuleSet =
             serde_json::from_str(&text).map_err(|e| invalid(e.to_string()).at_file(&path))?;
         ruleset.validate().map_err(|e| e.at_file(&path))?;

@@ -125,12 +125,14 @@ fn request(
         .filter(|r| r.enabled)
         .map(|r| json!({"id":r.id,"actors":r.actors,"definition":crate::components::prompt::render_player_character(&r.definition, &scope.context.session.player_character)}))
         .collect();
-    let start = scope
-        .context
-        .transcript
-        .len()
-        .saturating_sub(task.context.recent_turns);
-    let history:Vec<_>=scope.context.transcript[start..].iter().map(|t|json!({"turn_id":t.turn.id,"input":t.turn.user_input,"narrative":t.narrative,"time":t.turn.end_time})).collect();
+    let recent = crate::components::context::recent_slice(
+        &scope.context.transcript,
+        task.context.recent_turns,
+    );
+    let history: Vec<_> = recent
+        .iter()
+        .map(|t| json!({"turn_id":t.turn.id,"input":t.turn.user_input,"narrative":t.narrative,"time":t.turn.end_time}))
+        .collect();
     let payload = json!({"rules":definitions,"player":scope.context.session.player_character,
         "scene":if task.context.scene {Some(scope.context.scene_context.as_str())}else{None},
         "history":history,"input":scope.input,"time":scope.context.current_time,
@@ -152,7 +154,7 @@ fn request(
             Some(turn_id.clone()),
         ),
     };
-    let ids = scope.context.transcript[start..]
+    let ids = recent
         .iter()
         .map(|t| t.turn.id.clone())
         .chain(historical_turn_id)
@@ -305,7 +307,7 @@ impl Prepared {
         narrative: &str,
         world: &str,
     ) -> Result<Self> {
-        task.validate()?;
+        let current = prepare_current(task, scope, narrative, world)?;
         let namespace = task_namespace(task, client);
         let speeches: Vec<_> = scope
             .context
@@ -342,7 +344,7 @@ impl Prepared {
             let historical_world = if task.context.world == WorldMode::Review {
                 let state = crate::components::planning::persistence::planning_state(
                     storage,
-                    &historical.session,
+                    &historical.session.boundary(),
                 )
                 .await?;
                 serde_json::to_string(&state.review_view(i + 1))?
@@ -376,19 +378,7 @@ impl Prepared {
                 result.requests.push(req);
             }
         }
-        let speech = policy::speech(
-            &task.ruleset,
-            narrative,
-            &scope.context.session.player_character,
-        );
-        result.requests.push(request(
-            task,
-            scope,
-            narrative,
-            world,
-            applicable(task, &speech),
-            RequestTarget::Candidate,
-        )?);
+        result.requests.push(current);
         Ok(result)
     }
 }

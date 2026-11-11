@@ -130,6 +130,10 @@ impl<'de> Deserialize<'de> for HistorySelection {
         deserializer.deserialize_any(HistorySelectionVisitor)
     }
 }
+pub fn recent_slice<T>(items: &[T], limit: usize) -> &[T] {
+    &items[items.len().saturating_sub(limit)..]
+}
+
 impl HistorySelection {
     pub fn is_valid(self) -> bool {
         match self {
@@ -144,7 +148,10 @@ impl HistorySelection {
         }
     }
     pub fn select<T>(self, history: &[T]) -> &[T] {
-        &history[self.start_index(history.len())..]
+        match self {
+            Self::Full => history,
+            Self::Recent { turns } => recent_slice(history, turns),
+        }
     }
 }
 
@@ -165,9 +172,8 @@ pub fn render_transcript_prefix(context: &StoryContext, end_index_exclusive: usi
 }
 
 pub fn recent_transcript_input(context: &StoryContext, turns: usize) -> String {
-    let start = context.transcript.len().saturating_sub(turns);
     let mut output = String::from("\n\n## 最近已提交对话记录\n");
-    append_transcript(&mut output, &context.transcript[start..]);
+    append_transcript(&mut output, recent_slice(&context.transcript, turns));
     output
 }
 
@@ -266,6 +272,25 @@ impl StoryContext {
         }
         Ok(())
     }
+
+    pub fn next_turn_sequence(&self) -> u64 {
+        self.transcript
+            .last()
+            .map_or(1, |entry| entry.turn.turn_sequence + 1)
+    }
+
+    pub fn next_turn_number(&self) -> usize {
+        self.transcript.len() + 1
+    }
+
+    pub fn committed_evidence(
+        &self,
+    ) -> std::result::Result<Vec<(usize, &str)>, crate::contracts::persistence::DocumentError> {
+        self.transcript
+            .iter()
+            .map(|t| Ok((t.turn.turn_number()?, t.narrative.as_str())))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -301,5 +326,54 @@ mod tests {
             );
             assert!(!err.contains("untagged enum"), "{err}");
         }
+    }
+
+    #[test]
+    fn recent_slice_and_story_context_turn_helpers_cover_boundaries() {
+        use super::{StoryContext, TranscriptTurn, recent_slice};
+        use crate::contracts::persistence::{ArchivedTurn, Session};
+
+        assert_eq!(recent_slice::<i32>(&[], 0), &[] as &[i32]);
+        assert_eq!(recent_slice::<i32>(&[], 5), &[] as &[i32]);
+        assert_eq!(recent_slice(&[1, 2, 3], 0), &[] as &[i32]);
+        assert_eq!(recent_slice(&[1, 2, 3], 2), &[2, 3]);
+        assert_eq!(recent_slice(&[1, 2, 3], 3), &[1, 2, 3]);
+        assert_eq!(recent_slice(&[1, 2, 3], 10), &[1, 2, 3]);
+
+        let session: Session = serde_json::from_value(json!({
+            "id": "s",
+            "player_character": "p",
+            "scene_id": null,
+            "parent_session_id": null,
+            "parent_session_last_turn_id": null,
+            "last_turn_id": null,
+            "context_revision": 0
+        }))
+        .unwrap();
+        let mut ctx = StoryContext {
+            session,
+            scene_context: String::new(),
+            current_time: "2026-10-01T08:00:00Z".into(),
+            transcript: vec![],
+        };
+        assert_eq!(ctx.next_turn_sequence(), 1);
+        assert_eq!(ctx.next_turn_number(), 1);
+        assert!(ctx.committed_evidence().unwrap().is_empty());
+
+        ctx.transcript.push(TranscriptTurn {
+            turn: ArchivedTurn {
+                id: "t1".into(),
+                session_id: "s".into(),
+                parent_turn_id: None,
+                request_id: "r1".into(),
+                turn_sequence: 1,
+                user_input: "u1".into(),
+                end_time: "2026-10-01T08:05:00Z".into(),
+            },
+            narrative: "n1".into(),
+        });
+        assert_eq!(ctx.next_turn_sequence(), 2);
+        assert_eq!(ctx.next_turn_number(), 2);
+        assert_eq!(ctx.committed_evidence().unwrap(), vec![(1, "n1")]);
     }
 }

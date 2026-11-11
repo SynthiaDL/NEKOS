@@ -17,16 +17,28 @@ pub(super) fn validate_documents(documents: &[Document]) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Clone, Copy)]
+pub(super) enum DocumentOwner<'a> {
+    SessionInitial(&'a str),
+    TurnCommit(&'a str),
+}
+
 pub(super) fn write_documents(
     db: &rusqlite::Connection,
-    owner: &str,
-    initial: bool,
+    owner: DocumentOwner<'_>,
     documents: &[Document],
 ) -> rusqlite::Result<()> {
-    let sql = if initial {
-        "INSERT INTO initial_documents(session_id, kind, version, payload_json) VALUES (?1, ?2, ?3, ?4)"
-    } else {
-        "INSERT INTO commit_documents(turn_id, kind, version, payload_json) VALUES (?1, ?2, ?3, ?4)"
+    let (sql, owner_id) = match owner {
+        DocumentOwner::SessionInitial(session_id) => (
+            "INSERT INTO initial_documents(session_id, kind, version, payload_json)
+             VALUES (?1, ?2, ?3, ?4)",
+            session_id,
+        ),
+        DocumentOwner::TurnCommit(turn_id) => (
+            "INSERT INTO commit_documents(turn_id, kind, version, payload_json)
+             VALUES (?1, ?2, ?3, ?4)",
+            turn_id,
+        ),
     };
     let mut statement = db.prepare(sql)?;
     for document in documents {
@@ -37,7 +49,7 @@ pub(super) fn write_documents(
             .transpose()
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         statement.execute(rusqlite::params![
-            owner,
+            owner_id,
             document.kind(),
             document.version(),
             payload
@@ -45,18 +57,23 @@ pub(super) fn write_documents(
     }
     Ok(())
 }
+pub(super) fn decode_present_document(
+    kind: String,
+    version: u32,
+    payload: &str,
+) -> Result<Document> {
+    Ok(Document::new(kind, version, Some(serde_json::from_str(payload)?)).check()?)
+}
+
 fn decode_document(kind: &str, raw: Option<(u32, Option<String>)>) -> Result<Option<Document>> {
     let Some((version, Some(payload))) = raw else {
         return Ok(None);
     };
-    Ok(Some(
-        Document::new(
-            kind.to_owned(),
-            version,
-            Some(serde_json::from_str(&payload)?),
-        )
-        .check()?,
-    ))
+    Ok(Some(decode_present_document(
+        kind.to_owned(),
+        version,
+        &payload,
+    )?))
 }
 
 enum DocumentLookup {
@@ -67,7 +84,7 @@ enum DocumentLookup {
 
 impl Storage {
     pub async fn boundary(&self, session_id: &str) -> Result<Boundary> {
-        Ok(Boundary::from(&self.get_session(session_id).await?))
+        Ok(self.get_session(session_id).await?.boundary())
     }
     /// Return the last document at/before this head, never a newer or sibling commit.
     /// A tombstone stops inheritance; missing documents inherit through this branch only.

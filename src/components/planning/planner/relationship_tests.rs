@@ -285,7 +285,7 @@ fn ordinary_dedup_checks_directed_pair_even_when_catalogs_reuse_an_id() {
             .iter()
             .find(|f| f.characters.iter().any(|a| a == actor))
             .unwrap()
-            .clone(),
+            .into(),
         realization: Realization {
             scale: Scale::SingleBeat,
             relationship: Relationship::Required {
@@ -426,7 +426,7 @@ fn install_drawn_selection(
                 reason: String::new(),
                 selections: vec![Selection {
                     actor: candidate.actor.clone(),
-                    facet,
+                    facet: facet.into(),
                     stays_in: None,
                     characterization: None,
                     realization: Realization {

@@ -123,7 +123,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "azuki_coconut:reciprocal_banter:azuki",
+      "id": "azuki_coconut:reciprocal_banter",
       "source_refs": [
         "azuki_coconut:V00_02",
         "azuki_coconut:V02_07",
@@ -134,7 +134,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "azuki_coconut:shared_enjoyment:azuki",
+      "id": "azuki_coconut:shared_enjoyment",
       "source_refs": [
         "azuki_coconut:V03_07",
         "azuki_coconut:V03_11",
@@ -145,7 +145,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "azuki_coconut:shared_enjoyment:coconut",
+      "id": "coconut_azuki:shared_enjoyment",
       "source_refs": [
         "azuki_coconut:V03_07",
         "azuki_coconut:V03_11",
@@ -156,7 +156,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "azuki_coconut:invite_and_accept:azuki",
+      "id": "azuki_coconut:invite_and_accept",
       "source_refs": [
         "azuki_coconut:V03_06",
         "azuki_coconut:V03_11",
@@ -166,7 +166,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "azuki_coconut:invite_and_accept:coconut",
+      "id": "coconut_azuki:invite_and_accept",
       "source_refs": [
         "azuki_coconut:V03_06",
         "azuki_coconut:V03_11",
@@ -176,7 +176,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "azuki_coconut:different_wants:azuki",
+      "id": "azuki_coconut:different_wants",
       "source_refs": [
         "azuki_coconut:V00_02",
         "azuki_coconut:V04_03",
@@ -186,7 +186,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "azuki_coconut:different_wants:coconut",
+      "id": "coconut_azuki:different_wants",
       "source_refs": [
         "azuki_coconut:V00_02",
         "azuki_coconut:V04_03",
@@ -196,7 +196,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "azuki_coconut:friendly_dare:azuki",
+      "id": "azuki_coconut:friendly_dare",
       "source_refs": [
         "azuki_coconut:V00_01",
         "azuki_coconut:V03_03",
@@ -206,7 +206,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "azuki_coconut:friendly_dare:coconut",
+      "id": "coconut_azuki:friendly_dare",
       "source_refs": [
         "azuki_coconut:V00_01",
         "azuki_coconut:V03_03",
@@ -216,7 +216,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:shared_music:maple",
+      "id": "maple_cinnamon:shared_music",
       "source_refs": [
         "maple_cinnamon:V03_MC_14",
         "maple_cinnamon:V03_MC_17"
@@ -225,7 +225,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:shared_music:cinnamon",
+      "id": "cinnamon_maple:shared_music",
       "source_refs": [
         "maple_cinnamon:V03_MC_14",
         "maple_cinnamon:V03_MC_17"
@@ -234,7 +234,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:admiring_fondness:maple",
+      "id": "maple_cinnamon:admiring_fondness",
       "source_refs": [
         "maple_cinnamon:V03_MC_14",
         "maple_cinnamon:V03_MC_19",
@@ -245,7 +245,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:admiring_fondness:cinnamon",
+      "id": "cinnamon_maple:admiring_fondness",
       "source_refs": [
         "maple_cinnamon:V03_MC_14",
         "maple_cinnamon:V03_MC_19",
@@ -256,7 +256,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:playful_exposure:maple",
+      "id": "maple_cinnamon:playful_exposure",
       "source_refs": [
         "maple_cinnamon:V03_MC_14",
         "maple_cinnamon:V03_MC_20",
@@ -267,7 +267,7 @@
       "portability": "两侧围绕枫对相伴、亲近或共同活动已经流露、却未坦率说出的喜欢与期待展开。Vol3 共同练习与对嘉祥的恋爱心意是直接依据，可谨慎迁移到有同类言行依据的其他共同活动；普通失误不等同于心思被点破。大头贴片段支持珍惜共同回忆及对失措的接话，作为点破未说出的心思之证据较间接。不预定承认、害羞、否认或对方继续配合。"
     },
     {
-      "id": "maple_cinnamon:playful_exposure:cinnamon",
+      "id": "cinnamon_maple:playful_exposure",
       "source_refs": [
         "maple_cinnamon:V03_MC_14",
         "maple_cinnamon:V03_MC_20",
@@ -278,7 +278,7 @@
       "portability": "两侧围绕枫对相伴、亲近或共同活动已经流露、却未坦率说出的喜欢与期待展开。Vol3 共同练习与对嘉祥的恋爱心意是直接依据，可谨慎迁移到有同类言行依据的其他共同活动；普通失误不等同于心思被点破。大头贴片段支持珍惜共同回忆及对失措的接话，作为点破未说出的心思之证据较间接。不预定承认、害羞、否认或对方继续配合。"
     },
     {
-      "id": "maple_cinnamon:different_preferences:maple",
+      "id": "maple_cinnamon:different_preferences",
       "source_refs": [
         "maple_cinnamon:V03_MC_17",
         "maple_cinnamon:V03_MC_22"
@@ -287,7 +287,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:different_preferences:cinnamon",
+      "id": "cinnamon_maple:different_preferences",
       "source_refs": [
         "maple_cinnamon:V03_MC_17",
         "maple_cinnamon:V03_MC_22"
@@ -296,7 +296,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:mutual_company:maple",
+      "id": "maple_cinnamon:mutual_company",
       "source_refs": [
         "maple_cinnamon:V03_MC_11",
         "maple_cinnamon:V03_MC_12",
@@ -307,7 +307,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:mutual_company:cinnamon",
+      "id": "cinnamon_maple:mutual_company",
       "source_refs": [
         "maple_cinnamon:V03_MC_11",
         "maple_cinnamon:V03_MC_12",
@@ -318,7 +318,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:weakspot_tease:maple",
+      "id": "maple_cinnamon:weakspot_tease",
       "source_refs": [
         "maple_cinnamon:V03_MC_01",
         "maple_cinnamon:V03_MC_06",
@@ -328,7 +328,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:weakspot_tease:cinnamon",
+      "id": "cinnamon_maple:weakspot_tease",
       "source_refs": [
         "maple_cinnamon:V03_MC_01",
         "maple_cinnamon:V03_MC_06",
@@ -338,7 +338,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:concrete_innuendo:maple",
+      "id": "maple_cinnamon:concrete_innuendo",
       "source_refs": [
         "maple_cinnamon:V03_MC_06",
         "maple_cinnamon:V03_MC_15"
@@ -347,7 +347,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "maple_cinnamon:concrete_innuendo:cinnamon",
+      "id": "cinnamon_maple:concrete_innuendo",
       "source_refs": [
         "maple_cinnamon:V03_MC_06",
         "maple_cinnamon:V03_MC_15"
@@ -356,7 +356,7 @@
       "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
     },
     {
-      "id": "four_facets:s1_playful_domestic",
+      "id": "shigure_kashou:playful_domestic",
       "source_refs": [
         "four_facets:S03",
         "four_facets:S05",
@@ -367,7 +367,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "four_facets:s1_sincere_living",
+      "id": "shigure_kashou:sincere_living",
       "source_refs": [
         "four_facets:S01",
         "four_facets:S02",
@@ -379,7 +379,7 @@
       "portability": "候选已按原作复核改写：保留坦率满足、兴奋夸张与理直气壮的表达空间，不要求复述当前活动后总结幸福，也不限定为安心柔和的收尾。适用仍须满足当前场景前提。"
     },
     {
-      "id": "four_facets:s2_direct_request",
+      "id": "shigure_kashou:direct_request",
       "source_refs": [
         "four_facets:S03",
         "four_facets:S09",
@@ -389,7 +389,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "four_facets:s2_playful_pretext",
+      "id": "shigure_kashou:playful_pretext",
       "source_refs": [
         "four_facets:S03",
         "four_facets:S05",
@@ -400,7 +400,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "four_facets:s2_shared_invitation",
+      "id": "shigure_kashou:shared_invitation",
       "source_refs": [
         "four_facets:S03",
         "four_facets:S07",
@@ -411,7 +411,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "four_facets:h_proud_show",
+      "id": "chocola_kashou:proud_show",
       "source_refs": [
         "four_facets:H01",
         "four_facets:H05",
@@ -421,7 +421,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "four_facets:h_useful_help",
+      "id": "chocola_kashou:useful_help",
       "source_refs": [
         "four_facets:H01",
         "four_facets:H04",
@@ -432,7 +432,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "four_facets:h_reward_closeness",
+      "id": "chocola_kashou:reward_closeness",
       "source_refs": [
         "four_facets:H03",
         "four_facets:H04",
@@ -443,7 +443,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "four_facets:c_capability_display",
+      "id": "coconut_azuki:capability_display",
       "source_refs": [
         "four_facets:C03",
         "four_facets:C04",
@@ -454,7 +454,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "four_facets:c_capable_and_cute",
+      "id": "coconut_azuki:capable_and_cute",
       "source_refs": [
         "four_facets:C02",
         "four_facets:C03",
@@ -465,7 +465,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "next_five:s_tease",
+      "id": "shigure_coconut:tease",
       "source_refs": [
         "next_five:S2"
       ],
@@ -473,7 +473,7 @@
       "portability": "Vol3 游乐园片段直接支持时雨欣赏并打趣包括椰子在内的多只猫娘，不支持椰子专属性。抱鱼靠垫属于实验场景，已从候选移除；按眼前实际可感知的有趣表现迁移，不预设回嘴，不再设独立关系组。"
     },
     {
-      "id": "next_five:s_join",
+      "id": "shigure_vanilla:join",
       "source_refs": [
         "next_five:S3",
         "next_five:H4"
@@ -482,7 +482,7 @@
       "portability": "Vol0 动物节目片段中时雨提议大家一起去看野生动物；Vol3 支持她想陪巧克力和香草出游。加入香草观看节目是结合两段证据的合理迁移，不是原作直接展示的固定配对或香草专属兴趣。不再设独立关系组，普通候选仍须已有可一起看的节目。"
     },
     {
-      "id": "next_five:s_record",
+      "id": "shigure_azuki:record",
       "source_refs": [
         "next_five:S2",
         "next_five:S4"
@@ -491,7 +491,7 @@
       "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
     },
     {
-      "id": "next_five:m_taste",
+      "id": "maple_kashou:taste",
       "source_refs": [
         "next_five:M1"
       ],
@@ -499,7 +499,7 @@
       "portability": "Vol4 枫向嘉祥推荐自己中意的茶，也邀请椰子品尝并交流风味，支持自己的茶饮偏好与分享，不支持嘉祥专属性。普通候选保留此具体对象，不要求多杯比较、先说明理由再喝一口等固定流程，不再设独立关系组。"
     },
     {
-      "id": "next_five:m_invite",
+      "id": "maple_kashou:invite",
       "source_refs": [
         "next_five:M1",
         "next_five:M2"
@@ -508,7 +508,7 @@
       "portability": "Vol4 直接展示枫邀请嘉祥及椰子品茶；Vol0 推荐店铺、为妹妹们点咖啡提供跨对象分享的补充。支持分享自己的品味，不支持只对嘉祥或需要定期补充茶饮互动。保留普通候选与现场事实前提，不再设独立关系组。"
     },
     {
-      "id": "next_five:v_choose",
+      "id": "vanilla_kashou:choose",
       "source_refs": [
         "next_five:V1",
         "next_five:V2"
@@ -517,7 +517,7 @@
       "portability": "Scene-bound; at least one known final input mismatch. Preserve exact evidence; adapt and retest before runtime use."
     },
     {
-      "id": "next_five:v_share",
+      "id": "vanilla_kashou:share",
       "source_refs": [
         "next_five:V1",
         "next_five:V3"
@@ -526,7 +526,7 @@
       "portability": "从仅限鲸鱼画册扩至当前指南已覆盖的动物影像、图鉴与海洋生物兴趣；需现场有具体内容，不新增物件或将所有动物理解为食物。"
     },
     {
-      "id": "chocola:share_own_interest",
+      "id": "chocola_vanilla:share_own_interest",
       "source_refs": [
         "next_five:H2",
         "next_five:H3",
@@ -536,7 +536,7 @@
       "portability": "香草为有原作依据的初始对象；其他家人须按当前对象、机会与已知偏好实例化，不把未适配文本直接发送Writer。"
     },
     {
-      "id": "chocola:notice_family_interest",
+      "id": "chocola_vanilla:notice_family_interest",
       "source_refs": [
         "next_five:H4",
         "vanilla:V0P021_marine_interest"
@@ -545,7 +545,7 @@
       "portability": "香草为有原作依据的初始对象；其他家人须按当前对象、机会与已知偏好实例化，不把未适配文本直接发送Writer。"
     },
     {
-      "id": "chocola:curious_engagement",
+      "id": "chocola_vanilla:curious_engagement",
       "source_refs": [
         "next_five:H1",
         "next_five:H2",
@@ -749,7 +749,7 @@
     },
     {
       "facet_id": "azuki_2",
-      "candidate": "azuki_coconut:invite_and_accept:azuki",
+      "candidate": "azuki_coconut:invite_and_accept",
       "source_refs": [
         "azuki_coconut:V03_06",
         "azuki_coconut:V03_11",
@@ -759,7 +759,7 @@
     },
     {
       "facet_id": "maple_1",
-      "candidate": "maple_cinnamon:shared_music:maple",
+      "candidate": "maple_cinnamon:shared_music",
       "source_refs": [
         "maple_cinnamon:V03_MC_14",
         "maple_cinnamon:V03_MC_17"
@@ -768,7 +768,7 @@
     },
     {
       "facet_id": "cinnamon_4",
-      "candidate": "maple_cinnamon:shared_music:cinnamon",
+      "candidate": "cinnamon_maple:shared_music",
       "source_refs": [
         "maple_cinnamon:V03_MC_14",
         "maple_cinnamon:V03_MC_17"
@@ -777,7 +777,7 @@
     },
     {
       "facet_id": "maple_4",
-      "candidate": "maple_cinnamon:mutual_company:maple",
+      "candidate": "maple_cinnamon:mutual_company",
       "source_refs": [
         "maple_cinnamon:V03_MC_11",
         "maple_cinnamon:V03_MC_12",
@@ -795,7 +795,7 @@
     },
     {
       "facet_id": "cinnamon_1",
-      "candidate": "maple_cinnamon:playful_exposure:cinnamon",
+      "candidate": "cinnamon_maple:playful_exposure",
       "source_refs": [
         "maple_cinnamon:V03_MC_14",
         "maple_cinnamon:V03_MC_20",
@@ -806,7 +806,7 @@
     },
     {
       "facet_id": "maple_2",
-      "candidate": "next_five:m_taste",
+      "candidate": "maple_kashou:taste",
       "source_refs": [
         "next_five:M1"
       ],
@@ -814,7 +814,7 @@
     },
     {
       "facet_id": "maple_5",
-      "candidate": "maple_cinnamon:weakspot_tease:maple",
+      "candidate": "maple_cinnamon:weakspot_tease",
       "source_refs": [
         "maple_cinnamon:V03_MC_01",
         "maple_cinnamon:V03_MC_06",
@@ -824,7 +824,7 @@
     },
     {
       "facet_id": "cinnamon_3",
-      "candidate": "maple_cinnamon:concrete_innuendo:cinnamon",
+      "candidate": "cinnamon_maple:concrete_innuendo",
       "source_refs": [
         "maple_cinnamon:V03_MC_06",
         "maple_cinnamon:V03_MC_15"
@@ -833,7 +833,7 @@
     },
     {
       "facet_id": "shigure_1",
-      "candidate": "four_facets:s1_sincere_living",
+      "candidate": "shigure_kashou:sincere_living",
       "source_refs": [
         "four_facets:S01",
         "four_facets:S02",
@@ -845,7 +845,7 @@
     },
     {
       "facet_id": "shigure_2",
-      "candidate": "four_facets:s2_direct_request",
+      "candidate": "shigure_kashou:direct_request",
       "source_refs": [
         "four_facets:S03",
         "four_facets:S09",
@@ -855,7 +855,7 @@
     },
     {
       "facet_id": "chocola_3",
-      "candidate": "four_facets:h_proud_show",
+      "candidate": "chocola_kashou:proud_show",
       "source_refs": [
         "four_facets:H01",
         "four_facets:H05",
@@ -865,7 +865,7 @@
     },
     {
       "facet_id": "coconut_2",
-      "candidate": "four_facets:c_capability_display",
+      "candidate": "coconut_azuki:capability_display",
       "source_refs": [
         "four_facets:C03",
         "four_facets:C04",
@@ -873,7 +873,7 @@
         "four_facets:C06",
         "coconut:V2_affectionate_delivery"
       ],
-      "reason": "椰子对实际做成、学会或表现得好的事情得意，展示成果并期待家人认可；本侧面承接原 coconut_4 混合描述中的成果讨夸，与单纯想被疼爱分开。已有具体成果是前提，不临时把普通见闻包装成功劳；展示能干不排斥坦率撒娇。保留既有候选 four_facets:c_capability_display 及其前提。"
+      "reason": "椰子对实际做成、学会或表现得好的事情得意，展示成果并期待家人认可；本侧面承接原 coconut_4 混合描述中的成果讨夸，与单纯想被疼爱分开。已有具体成果是前提，不临时把普通见闻包装成功劳；展示能干不排斥坦率撒娇。保留既有候选 coconut_azuki:capability_display 及其前提。"
     },
     {
       "facet_id": "shigure_3",

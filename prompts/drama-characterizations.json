@@ -72,7 +72,7 @@
     "weight": 1
   },
   {
-    "id": "azuki_coconut:reciprocal_banter:azuki",
+    "id": "azuki_coconut:reciprocal_banter",
     "actor": "红豆",
     "facet_id": "azuki_1",
     "counterpart": "椰子",
@@ -81,7 +81,7 @@
     "weight": 1
   },
   {
-    "id": "azuki_coconut:shared_enjoyment:azuki",
+    "id": "azuki_coconut:shared_enjoyment",
     "actor": "红豆",
     "facet_id": "shared_food",
     "counterpart": "椰子",
@@ -90,7 +90,7 @@
     "weight": 1
   },
   {
-    "id": "azuki_coconut:shared_enjoyment:coconut",
+    "id": "coconut_azuki:shared_enjoyment",
     "actor": "椰子",
     "facet_id": "shared_food",
     "counterpart": "红豆",
@@ -99,7 +99,7 @@
     "weight": 1
   },
   {
-    "id": "azuki_coconut:invite_and_accept:azuki",
+    "id": "azuki_coconut:invite_and_accept",
     "actor": "红豆",
     "facet_id": "azuki_2",
     "counterpart": "椰子",
@@ -108,7 +108,7 @@
     "weight": 1
   },
   {
-    "id": "azuki_coconut:invite_and_accept:coconut",
+    "id": "coconut_azuki:invite_and_accept",
     "actor": "椰子",
     "facet_id": "coconut_1",
     "counterpart": "红豆",
@@ -117,7 +117,7 @@
     "weight": 1
   },
   {
-    "id": "azuki_coconut:different_wants:azuki",
+    "id": "azuki_coconut:different_wants",
     "actor": "红豆",
     "facet_id": "azuki_1",
     "counterpart": "椰子",
@@ -126,7 +126,7 @@
     "weight": 1
   },
   {
-    "id": "azuki_coconut:different_wants:coconut",
+    "id": "coconut_azuki:different_wants",
     "actor": "椰子",
     "facet_id": "shared_food",
     "counterpart": "红豆",
@@ -135,7 +135,7 @@
     "weight": 1
   },
   {
-    "id": "azuki_coconut:friendly_dare:azuki",
+    "id": "azuki_coconut:friendly_dare",
     "actor": "红豆",
     "facet_id": "azuki_1",
     "counterpart": "椰子",
@@ -144,7 +144,7 @@
     "weight": 1
   },
   {
-    "id": "azuki_coconut:friendly_dare:coconut",
+    "id": "coconut_azuki:friendly_dare",
     "actor": "椰子",
     "facet_id": "coconut_1",
     "counterpart": "红豆",
@@ -153,7 +153,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:shared_music:maple",
+    "id": "maple_cinnamon:shared_music",
     "actor": "枫",
     "facet_id": "maple_1",
     "counterpart": "桂",
@@ -162,7 +162,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:shared_music:cinnamon",
+    "id": "cinnamon_maple:shared_music",
     "actor": "桂",
     "facet_id": "cinnamon_4",
     "counterpart": "枫",
@@ -171,7 +171,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:admiring_fondness:maple",
+    "id": "maple_cinnamon:admiring_fondness",
     "actor": "枫",
     "facet_id": "maple_4",
     "counterpart": "桂",
@@ -180,7 +180,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:admiring_fondness:cinnamon",
+    "id": "cinnamon_maple:admiring_fondness",
     "actor": "桂",
     "facet_id": "cinnamon_4",
     "counterpart": "枫",
@@ -189,7 +189,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:playful_exposure:maple",
+    "id": "maple_cinnamon:playful_exposure",
     "actor": "枫",
     "facet_id": "maple_4",
     "counterpart": "桂",
@@ -198,7 +198,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:playful_exposure:cinnamon",
+    "id": "cinnamon_maple:playful_exposure",
     "actor": "桂",
     "facet_id": "cinnamon_1",
     "counterpart": "枫",
@@ -207,7 +207,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:different_preferences:maple",
+    "id": "maple_cinnamon:different_preferences",
     "actor": "枫",
     "facet_id": "maple_2",
     "counterpart": "桂",
@@ -216,7 +216,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:different_preferences:cinnamon",
+    "id": "cinnamon_maple:different_preferences",
     "actor": "桂",
     "facet_id": "cinnamon_4",
     "counterpart": "枫",
@@ -225,7 +225,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:mutual_company:maple",
+    "id": "maple_cinnamon:mutual_company",
     "actor": "枫",
     "facet_id": "maple_4",
     "counterpart": "桂",
@@ -234,7 +234,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:mutual_company:cinnamon",
+    "id": "cinnamon_maple:mutual_company",
     "actor": "桂",
     "facet_id": "cinnamon_4",
     "counterpart": "枫",
@@ -243,7 +243,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:weakspot_tease:maple",
+    "id": "maple_cinnamon:weakspot_tease",
     "actor": "枫",
     "facet_id": "maple_5",
     "counterpart": "桂",
@@ -252,7 +252,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:weakspot_tease:cinnamon",
+    "id": "cinnamon_maple:weakspot_tease",
     "actor": "桂",
     "facet_id": "cinnamon_1",
     "counterpart": "枫",
@@ -261,7 +261,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:concrete_innuendo:maple",
+    "id": "maple_cinnamon:concrete_innuendo",
     "actor": "枫",
     "facet_id": "maple_4",
     "counterpart": "桂",
@@ -270,7 +270,7 @@
     "weight": 1
   },
   {
-    "id": "maple_cinnamon:concrete_innuendo:cinnamon",
+    "id": "cinnamon_maple:concrete_innuendo",
     "actor": "桂",
     "facet_id": "cinnamon_3",
     "counterpart": "枫",
@@ -279,7 +279,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:s1_playful_domestic",
+    "id": "shigure_kashou:playful_domestic",
     "actor": "水无月时雨",
     "facet_id": "shigure_1",
     "counterpart": "嘉祥",
@@ -288,7 +288,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:s1_sincere_living",
+    "id": "shigure_kashou:sincere_living",
     "actor": "水无月时雨",
     "facet_id": "shigure_1",
     "counterpart": "嘉祥",
@@ -297,7 +297,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:s2_direct_request",
+    "id": "shigure_kashou:direct_request",
     "actor": "水无月时雨",
     "facet_id": "shigure_2",
     "counterpart": "嘉祥",
@@ -306,7 +306,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:s2_playful_pretext",
+    "id": "shigure_kashou:playful_pretext",
     "actor": "水无月时雨",
     "facet_id": "shigure_2",
     "counterpart": "嘉祥",
@@ -315,7 +315,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:s2_shared_invitation",
+    "id": "shigure_kashou:shared_invitation",
     "actor": "水无月时雨",
     "facet_id": "shigure_2",
     "counterpart": "嘉祥",
@@ -324,7 +324,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:h_proud_show",
+    "id": "chocola_kashou:proud_show",
     "actor": "巧克力",
     "facet_id": "chocola_3",
     "counterpart": "嘉祥",
@@ -333,7 +333,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:h_useful_help",
+    "id": "chocola_kashou:useful_help",
     "actor": "巧克力",
     "facet_id": "chocola_3",
     "counterpart": "嘉祥",
@@ -342,7 +342,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:h_reward_closeness",
+    "id": "chocola_kashou:reward_closeness",
     "actor": "巧克力",
     "facet_id": "chocola_3",
     "counterpart": "嘉祥",
@@ -351,7 +351,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:c_capability_display",
+    "id": "coconut_azuki:capability_display",
     "actor": "椰子",
     "facet_id": "coconut_2",
     "counterpart": "红豆",
@@ -360,7 +360,7 @@
     "weight": 1
   },
   {
-    "id": "four_facets:c_capable_and_cute",
+    "id": "coconut_azuki:capable_and_cute",
     "actor": "椰子",
     "facet_id": "coconut_2",
     "counterpart": "红豆",
@@ -369,7 +369,7 @@
     "weight": 1
   },
   {
-    "id": "next_five:s_tease",
+    "id": "shigure_coconut:tease",
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "椰子",
@@ -378,7 +378,7 @@
     "weight": 1
   },
   {
-    "id": "next_five:s_join",
+    "id": "shigure_vanilla:join",
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "香草",
@@ -387,7 +387,7 @@
     "weight": 1
   },
   {
-    "id": "next_five:s_record",
+    "id": "shigure_azuki:record",
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "红豆",
@@ -396,7 +396,7 @@
     "weight": 1
   },
   {
-    "id": "next_five:m_taste",
+    "id": "maple_kashou:taste",
     "actor": "枫",
     "facet_id": "maple_2",
     "counterpart": "嘉祥",
@@ -405,7 +405,7 @@
     "weight": 1
   },
   {
-    "id": "next_five:m_invite",
+    "id": "maple_kashou:invite",
     "actor": "枫",
     "facet_id": "maple_2",
     "counterpart": "嘉祥",
@@ -414,7 +414,7 @@
     "weight": 1
   },
   {
-    "id": "next_five:v_choose",
+    "id": "vanilla_kashou:choose",
     "actor": "香草",
     "facet_id": "vanilla_preference",
     "counterpart": "嘉祥",
@@ -423,7 +423,7 @@
     "weight": 1
   },
   {
-    "id": "next_five:v_share",
+    "id": "vanilla_kashou:share",
     "actor": "香草",
     "facet_id": "vanilla_preference",
     "counterpart": "嘉祥",
@@ -432,7 +432,7 @@
     "weight": 1
   },
   {
-    "id": "chocola:share_own_interest",
+    "id": "chocola_vanilla:share_own_interest",
     "actor": "巧克力",
     "facet_id": "chocola_2",
     "counterpart": "香草",
@@ -441,7 +441,7 @@
     "weight": 1
   },
   {
-    "id": "chocola:notice_family_interest",
+    "id": "chocola_vanilla:notice_family_interest",
     "actor": "巧克力",
     "facet_id": "chocola_2",
     "counterpart": "香草",
@@ -450,7 +450,7 @@
     "weight": 1
   },
   {
-    "id": "chocola:curious_engagement",
+    "id": "chocola_vanilla:curious_engagement",
     "actor": "巧克力",
     "facet_id": "chocola_1",
     "counterpart": "香草",

@@ -67,6 +67,9 @@ pub struct ActivityScene {
     pub since: Option<ActivityStart>,
 }
 impl ActivityScene {
+    pub fn since(&self) -> Option<&ActivityStart> {
+        self.since.as_ref()
+    }
     pub fn estimate(&self) -> Estimate {
         Estimate {
             shortest: self.shortest,
@@ -123,6 +126,12 @@ pub struct Activity {
 impl Activity {
     pub fn since(&self) -> Option<&ActivityStart> {
         self.since.as_ref()
+    }
+    pub fn estimate(&self) -> Estimate {
+        Estimate {
+            shortest: self.shortest,
+            longest: self.longest,
+        }
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -246,12 +255,9 @@ impl State {
                 ));
             }
             a.since = Some(rechecked_start(
-                previous.and_then(|a| a.since.as_ref()),
+                previous.and_then(Activity::since),
                 check.start_confirmed,
-                Estimate {
-                    shortest: a.shortest,
-                    longest: a.longest,
-                },
+                a.estimate(),
             )?);
         }
         let mut used = BTreeSet::new();
@@ -271,7 +277,7 @@ impl State {
                 return Err(invalid("rechecked scene must retain an actual participant"));
             }
             a.since = Some(rechecked_start(
-                previous.and_then(|a| a.since.as_ref()),
+                previous.and_then(ActivityScene::since),
                 check.start_confirmed,
                 a.estimate(),
             )?);
@@ -420,14 +426,11 @@ impl State {
                 let old = a
                     .continues
                     .and_then(|i| previous?.activities.get(i))
-                    .and_then(|a| a.since.clone());
+                    .and_then(|a| a.since().cloned());
                 a.since = Some(carry(
                     old,
                     current.turn,
-                    Estimate {
-                        shortest: a.shortest,
-                        longest: a.longest,
-                    },
+                    a.estimate(),
                     a.duration_basis == DurationBasis::Stated,
                     start_of,
                     observed_of,
@@ -443,7 +446,7 @@ impl State {
                 let old = a
                     .continues
                     .and_then(|i| previous?.scenes.get(i))
-                    .and_then(|a| a.since.clone());
+                    .and_then(|a| a.since().cloned());
                 a.since = Some(carry(
                     old,
                     current.turn,
@@ -750,10 +753,7 @@ mod tests {
         let mut second = turn(2, activity("new conversation", None));
         second.scenes = vec![scene("breakfast", Some(0))];
         let state = load(&[first.clone(), second.clone()]).unwrap();
-        assert_eq!(
-            state.scene_of("a").unwrap().since.as_ref().unwrap().turn,
-            Some(1)
-        );
+        assert_eq!(state.scene_of("a").unwrap().since().unwrap().turn, Some(1));
         assert_eq!(state.turns[1].activities[0].since().unwrap().turn, Some(2));
         second.scenes.push(scene("another occasion", None));
         assert!(load(&[first, second]).is_err());

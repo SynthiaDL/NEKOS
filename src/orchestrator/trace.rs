@@ -133,6 +133,7 @@ mod tests {
                 request_id: "request".into(),
                 parent_turn_id: None,
                 status: crate::contracts::persistence::AttemptStatus::Running,
+                linked_turn_id: None,
             })
             .await
             .unwrap();

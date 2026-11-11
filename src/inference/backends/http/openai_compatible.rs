@@ -502,14 +502,7 @@ fn openrouter_message(content: &ModelContent) -> Value {
     } else {
         "user"
     };
-    let text = content
-        .parts
-        .iter()
-        .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
-        .collect::<Vec<_>>()
-        .join("\n");
-    json!({"role": role, "content": text})
+    json!({"role": role, "content": content.visible_text()})
 }
 
 fn request_content(input: &crate::inference::types::CallInput) -> Value {

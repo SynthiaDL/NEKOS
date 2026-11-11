@@ -18,7 +18,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let initial = planning_state(&storage, &session).await.unwrap();
+    let initial = planning_state(&storage, &session.boundary()).await.unwrap();
     let planner = EndpointClient::default();
     let mut config = endpoint_prompts();
     // This replay fixture needs a quiet next turn; production cooldown is now zero.
@@ -35,7 +35,10 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     .unwrap()
     .with_fixture_recognition(Arc::new(planner.clone()));
     assert!(runtime.run_turn(&session.id, "", "failed").await.is_err());
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), initial);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        initial
+    );
     assert_eq!(planner.calls.lock().unwrap().len(), 4);
     let runtime = fixture_runtime(
         storage.clone(),
@@ -47,7 +50,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     .with_fixture_recognition(Arc::new(planner.clone()));
     let first = runtime.run_turn(&session.id, "", "first").await.unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 4);
-    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
     assert!(!state.drama.as_ref().unwrap().directions.is_empty());
@@ -55,7 +58,7 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
         .run_turn(&session.id, "继续", "second")
         .await
         .unwrap();
-    let next_state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let next_state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -78,7 +81,10 @@ async fn endpoint_replay_commit_fork_and_incremental_markers() {
     let fork = fork_before_validating_planning(&storage, &session.id, &second.turn_id)
         .await
         .unwrap();
-    assert_eq!(planning_state(&storage, &fork).await.unwrap(), state);
+    assert_eq!(
+        planning_state(&storage, &fork.boundary()).await.unwrap(),
+        state
+    );
     let markers = storage
         .history_from_head(fork.last_turn_id.clone(), None)
         .await
@@ -136,7 +142,7 @@ async fn planning_state_replays_after_failure_and_forks_with_world_boundary() {
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = planning_state(&storage, &session).await.unwrap();
+    let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let planner = EndpointClient::default();
     let config = endpoint_prompts();
     let runtime = fixture_runtime(
@@ -156,7 +162,10 @@ async fn planning_state_replays_after_failure_and_forks_with_world_boundary() {
             .await
             .is_err()
     );
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        before
+    );
     let runtime = fixture_runtime(
         storage.clone(),
         FakeWriter::successful(2),
@@ -170,7 +179,7 @@ async fn planning_state_replays_after_failure_and_forks_with_world_boundary() {
         .await
         .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), 4);
-    let boundary = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let boundary = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
     let saved = serde_json::to_value(&boundary).unwrap();
@@ -182,7 +191,10 @@ async fn planning_state_replays_after_failure_and_forks_with_world_boundary() {
     let fork = fork_before_validating_planning(&storage, &session.id, &second.turn_id)
         .await
         .unwrap();
-    assert_eq!(planning_state(&storage, &fork).await.unwrap(), boundary);
+    assert_eq!(
+        planning_state(&storage, &fork.boundary()).await.unwrap(),
+        boundary
+    );
     assert_eq!(fork.last_turn_id.as_deref(), Some(first.turn_id.as_str()));
 }
 
@@ -302,7 +314,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     .unwrap();
     assert!(creator.calls.lock().unwrap().is_empty()); // Includes deferred setups, not only opening.
     let current = storage.get_session(&session.id).await.unwrap();
-    let state = planning_state(&storage, &current)
+    let state = planning_state(&storage, &current.boundary())
         .await
         .unwrap()
         .drama
@@ -352,7 +364,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
     assert!(
-        !planning_state(&storage, &current)
+        !planning_state(&storage, &current.boundary())
             .await
             .unwrap()
             .drama
@@ -377,7 +389,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
-    let before = planning_state(&storage, &session).await.unwrap();
+    let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let mut config = endpoint_prompts();
     let characters = config.planner.as_ref().unwrap().characters.clone();
     let total = crate::typestate::edit_drama(&mut config, |drama| {
@@ -431,7 +443,10 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
             .await
             .is_err()
     );
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        before
+    );
     let calls: Vec<serde_json::Value> = planner
         .calls
         .lock()
@@ -463,7 +478,7 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
         .await
         .unwrap();
     assert_eq!(planner.calls.lock().unwrap().len(), calls_before);
-    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama

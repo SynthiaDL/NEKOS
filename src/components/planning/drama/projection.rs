@@ -32,13 +32,7 @@ impl<'a> CreativeView<'a> {
             hooks: c
                 .hooks
                 .iter()
-                .filter(|h| {
-                    !live_only
-                        || !matches!(
-                            h.status,
-                            events::HookStatus::Recovered | events::HookStatus::Invalidated
-                        )
-                })
+                .filter(|h| !live_only || h.status.is_open())
                 .map(|h| hook_projection(h, c.hook_plan_blocked(&h.id)))
                 .collect(),
             setup_attempted_event_ids: &c.setup_attempted_event_ids,
@@ -165,7 +159,7 @@ mod tests {
                 id: "referenced".into(),
                 selections: vec![Selection {
                     actor: "巧克力".into(),
-                    facet: facets[0].clone(),
+                    facet: (&facets[0]).into(),
                     characterization: None,
                     stays_in: None,
                     realization: Realization {

@@ -30,7 +30,7 @@ fn selection(actor: &str, facet: &str, partner: Option<&str>, scale: Scale) -> S
             .iter()
             .find(|f| f.id == facet)
             .unwrap()
-            .clone(),
+            .into(),
         realization: Realization {
             scale,
             relationship: partner.map_or(
@@ -126,6 +126,12 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
         Scale::SingleBeat,
     )];
     let before = ss[0].clone();
+    let full_facet = cfg
+        .facets()
+        .iter()
+        .find(|f| f.id == "azuki_1")
+        .unwrap()
+        .clone();
     let eligible: Vec<_> = ["红豆", "椰子"]
         .into_iter()
         .map(|a| nekos::components::planning::drama::Eligibility {
@@ -137,7 +143,7 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
         })
         .collect();
     let stream = nekos::components::planning::drama::realization::sample(
-        &before.facet,
+        &full_facet,
         &before.actor,
         &eligible
             .iter()
@@ -153,7 +159,7 @@ fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams(
     assert_eq!(ss[0].realization, before.realization);
     assert_eq!(
         nekos::components::planning::drama::realization::sample(
-            &before.facet,
+            &full_facet,
             &before.actor,
             &eligible
                 .iter()
@@ -459,7 +465,7 @@ fn characterization_task_uses_recent_history_and_current_directions_instead_of_f
                 .collect();
             assert_eq!(turns, (23..=30).collect::<Vec<_>>());
             assert_eq!(
-                input["drama"]["characterization_context"]["directions"][0]["episode"]["id"],
+                input["drama"]["characterization_context"]["directions"][0]["direction"]["id"],
                 "continuing"
             );
             assert!(input["drama"]["characterization_context"]["events"].is_array());

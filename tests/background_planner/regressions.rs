@@ -70,7 +70,7 @@ fn future_rejection_keeps_event_source_resolvable() {
             id: "direction".into(),
             selections: vec![Selection {
                 actor: actor.clone(),
-                facet,
+                facet: facet.into(),
                 realization: Realization {
                     scale: Scale::MultiBeat,
                     relationship: Relationship::Solo,
@@ -209,7 +209,7 @@ fn capacity_limits_new_batch() {
                     reason: "existing emphasis".into(),
                     selections: vec![Selection {
                         actor: actors[0].clone(),
-                        facet: config.facets()[0].clone(),
+                        facet: (&config.facets()[0]).into(),
                         realization: Realization {
                             scale: Scale::MultiBeat,
                             relationship: Relationship::Solo,
@@ -272,7 +272,7 @@ fn capacity_limits_new_batch() {
             RecognitionResult::Events(nekos::components::planning::EventsResult {
                 reviews: if existing {
                     vec![Review {
-                        episode_id: "existing".into(),
+                        direction_id: "existing".into(),
                         status: nekos::components::planning::drama::ReviewStatus::Pending,
                         evidence: vec![],
                     }]

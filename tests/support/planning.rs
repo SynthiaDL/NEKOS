@@ -32,7 +32,7 @@ pub fn advance(
         .context()
         .transcript
         .iter()
-        .map(|t| usize::try_from(t.turn.turn_sequence).unwrap())
+        .map(|t| t.turn.turn_number().unwrap())
         .filter(|turn| *turn > state.appearances_through_turn)
         .map(|turn| AppearanceBatch {
             turn,
@@ -50,7 +50,7 @@ pub fn advance(
         .context()
         .transcript
         .iter()
-        .map(|t| usize::try_from(t.turn.turn_sequence).unwrap())
+        .map(|t| t.turn.turn_number().unwrap())
         .filter(|turn| *turn > state.activities.recognized_through_turn)
         .map(|turn| nekos::components::planning::drama::activity::Turn {
             turn,

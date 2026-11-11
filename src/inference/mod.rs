@@ -100,13 +100,11 @@ impl LogicalContext {
     }
     pub fn uses_native_messages(&self) -> bool {
         self.kind == ContextKind::History
-            || self.fixed.iter().chain(&self.history).any(|m| {
-                m.role != "user"
-                    || m.parts.iter().any(|p| {
-                        p.as_object()
-                            .is_none_or(|o| o.len() != 1 || !p["text"].is_string())
-                    })
-            })
+            || self
+                .fixed
+                .iter()
+                .chain(&self.history)
+                .any(|m| !m.is_plain_user_text())
     }
     pub fn messages(&self) -> Vec<&ModelContent> {
         self.fixed.iter().chain(&self.history).collect()
@@ -145,13 +143,10 @@ impl LogicalContext {
         let fixed = if include_fixed { &self.fixed[..] } else { &[] };
         let mut text = String::new();
         if self.kind == ContextKind::Snapshot && (!fixed.is_empty() || !self.history.is_empty()) {
-            let native = fixed.iter().chain(&self.history).any(|m| {
-                m.role != "user"
-                    || m.parts.iter().any(|p| {
-                        p.as_object()
-                            .is_none_or(|o| o.len() != 1 || !p["text"].is_string())
-                    })
-            });
+            let native = fixed
+                .iter()
+                .chain(&self.history)
+                .any(|m| !m.is_plain_user_text());
             if native {
                 text.push_str(
                     &serde_json::to_string(&fixed.iter().chain(&self.history).collect::<Vec<_>>())
@@ -333,11 +328,6 @@ impl Runtime {
     pub fn policy(&self) -> &SessionPolicy {
         &self.policy
     }
-    #[must_use]
-    pub fn attach_store(mut self, store: Storage) -> Self {
-        self.store = Some(store);
-        self
-    }
     pub fn with_policy(mut self, policy: SessionPolicy) -> Result<Self> {
         if policy.snapshot_input_limit == 0
             || policy.history_input_limit == 0
@@ -411,15 +401,6 @@ impl Runtime {
     ) -> Result<BackendResponse> {
         let request = types::Invocation::new(request).check()?;
         self.execute_checked(&request, context).await
-    }
-    pub async fn execute_typed<T: serde::de::DeserializeOwned>(
-        &self,
-        request: StructuredRequest,
-        context: &LogicalContext,
-    ) -> Result<types::NativeOutput<T>> {
-        let invocation = types::Invocation::new(request).check()?;
-        let out = self.execute_checked(&invocation, context).await?;
-        invocation.request().decode(out.into_native())
     }
     async fn execute_checked(
         &self,
@@ -921,13 +902,7 @@ pub fn complete_unmanaged_native(
     mut request: StructuredRequest,
 ) -> BackendFuture<'static, crate::inference::types::NativeOutput<Value>> {
     Box::pin(async move {
-        let context = match request.logical_context.take() {
-            Some(mut context) => {
-                context.bind_input(&request.input)?;
-                context
-            }
-            None => LogicalContext::snapshot(request.input.clone(), None),
-        };
+        let context = request.take_logical_context()?;
         Ok(Runtime::new(backend, None)
             .execute(request, &context)
             .await?
@@ -953,9 +928,6 @@ impl InferenceClient {
     pub fn runtime(&self) -> &Runtime {
         &self.runtime
     }
-    pub fn into_runtime(self) -> Runtime {
-        self.runtime
-    }
 }
 impl crate::inference::types::StructuredClient for InferenceClient {
     fn runtime(&self) -> Option<&Runtime> {
@@ -975,13 +947,7 @@ impl crate::inference::types::StructuredClient for InferenceClient {
         mut request: StructuredRequest,
     ) -> BackendFuture<'_, crate::inference::types::NativeOutput<Value>> {
         Box::pin(async move {
-            let context = match request.logical_context.take() {
-                Some(mut context) => {
-                    context.bind_input(&request.input)?;
-                    context
-                }
-                None => LogicalContext::snapshot(request.input.clone(), None),
-            };
+            let context = request.take_logical_context()?;
             Ok(self.runtime.execute(request, &context).await?.into_native())
         })
     }

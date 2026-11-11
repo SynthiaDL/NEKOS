@@ -31,7 +31,7 @@ pub fn world_inputs(
     if let Some(start) = &state.through_time {
         inputs = inputs.with_timing(&context.current_time, start);
     }
-    let turn = context.transcript.len() + 1;
+    let turn = context.next_turn_number();
     let proposals = state
         .drama
         .as_ref()

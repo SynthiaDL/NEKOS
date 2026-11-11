@@ -17,6 +17,7 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
             request_id: "request".into(),
             parent_turn_id: None,
             status: crate::contracts::persistence::AttemptStatus::Running,
+            linked_turn_id: None,
         })
         .await
         .unwrap();

@@ -149,7 +149,7 @@ fn writer_world(input: &str) -> Value {
 async fn independent_selection_replays_after_failure_and_never_becomes_a_direction() {
     let (_dir, storage) = database().await;
     let session = seed(&storage).await;
-    let before = planning_state(&storage, &session).await.unwrap();
+    let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let client = RelationshipClient::default();
     let config = relationship_prompts(1.0, 0.05);
     let failing = fixture_runtime(
@@ -169,7 +169,10 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
             .await
             .is_err()
     );
-    assert_eq!(planning_state(&storage, &session).await.unwrap(), before);
+    assert_eq!(
+        planning_state(&storage, &session.boundary()).await.unwrap(),
+        before
+    );
     assert_eq!(client.calls.lock().unwrap().len(), 1);
 
     let writer = FakeWriter::new(vec![
@@ -191,7 +194,7 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
         .unwrap();
     assert_eq!(client.calls.lock().unwrap().len(), 1);
     let current = storage.get_session(&session.id).await.unwrap();
-    let selected = planning_state(&storage, &current).await.unwrap();
+    let selected = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(selected.relationships.groups[GROUP].missed_opportunities, 1);
     assert_eq!(selected.relationships.choice.as_ref().unwrap().turn, 2);
     assert!(
@@ -227,7 +230,7 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
         .await
         .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
-    let next = planning_state(&storage, &current).await.unwrap();
+    let next = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(next.relationships.groups[GROUP].missed_opportunities, 1);
     assert!(next.relationships.choice.is_none());
     assert!(
@@ -238,7 +241,10 @@ async fn independent_selection_replays_after_failure_and_never_becomes_a_directi
     let fork = fork_before_validating_planning(&storage, &session.id, &quiet.turn_id)
         .await
         .unwrap();
-    assert_eq!(planning_state(&storage, &fork).await.unwrap(), selected);
+    assert_eq!(
+        planning_state(&storage, &fork.boundary()).await.unwrap(),
+        selected
+    );
 }
 
 #[tokio::test]
@@ -264,7 +270,7 @@ async fn natural_prose_realization_resets_accumulation_without_a_selected_charac
         .await
         .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
-    let missed = planning_state(&storage, &current).await.unwrap();
+    let missed = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(missed.relationships.groups[GROUP].missed_opportunities, 1);
     assert!(missed.relationships.choice.is_none());
     client.offer.store(false, Ordering::SeqCst);
@@ -273,7 +279,7 @@ async fn natural_prose_realization_resets_accumulation_without_a_selected_charac
         .await
         .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
-    let observed = planning_state(&storage, &current).await.unwrap();
+    let observed = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(observed.relationships.groups[GROUP].missed_opportunities, 0);
     assert_eq!(observed.relationships.groups[GROUP].evidence_through, 2);
     assert!(observed.relationships.choice.is_none());
@@ -316,7 +322,7 @@ async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
         Some(nekos::storage::Error::ConcurrentTurnConflict)
     ));
     let current = storage.get_session(&session.id).await.unwrap();
-    let committed = planning_state(&storage, &current).await.unwrap();
+    let committed = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(storage.history(&session.id).await.unwrap().len(), 2);
     assert_eq!(
         committed.relationships.groups[GROUP].missed_opportunities,
@@ -354,7 +360,7 @@ async fn current_relationship_prohibition_blocks_scheduling_but_still_consumes_a
         .await
         .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
-    let selected = planning_state(&storage, &current).await.unwrap();
+    let selected = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(selected.relationships.groups[GROUP].missed_opportunities, 1);
     assert!(selected.relationships.choice.is_some());
 
@@ -363,7 +369,7 @@ async fn current_relationship_prohibition_blocks_scheduling_but_still_consumes_a
         .await
         .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
-    let blocked = planning_state(&storage, &current).await.unwrap();
+    let blocked = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(blocked.relationships.groups[GROUP].missed_opportunities, 1);
     assert!(blocked.relationships.choice.is_none());
 
@@ -376,7 +382,7 @@ async fn current_relationship_prohibition_blocks_scheduling_but_still_consumes_a
         .await
         .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
-    let observed = planning_state(&storage, &current).await.unwrap();
+    let observed = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(observed.relationships.groups[GROUP].missed_opportunities, 0);
     assert_eq!(observed.relationships.groups[GROUP].evidence_through, 3);
     assert!(observed.relationships.choice.is_none());
@@ -386,7 +392,7 @@ async fn current_relationship_prohibition_blocks_scheduling_but_still_consumes_a
         .await
         .unwrap();
     let current = storage.get_session(&session.id).await.unwrap();
-    let resumed = planning_state(&storage, &current).await.unwrap();
+    let resumed = planning_state(&storage, &current.boundary()).await.unwrap();
     assert_eq!(resumed.relationships.groups[GROUP].missed_opportunities, 1);
     assert_eq!(resumed.relationships.choice.as_ref().unwrap().turn, 5);
     let captured_inputs = writer.writes.lock().unwrap();

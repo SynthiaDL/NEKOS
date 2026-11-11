@@ -50,18 +50,7 @@ impl PlanningConfig {
 
     fn validate(&self) -> crate::config::Result<()> {
         use strum::VariantArray;
-        if self.characters.is_empty()
-            || self
-                .characters
-                .iter()
-                .any(|c| c.is_empty() || c.trim() != c.as_str())
-            || self
-                .characters
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != self.characters.len()
-        {
+        if !crate::components::has_unique_trimmed_names(&self.characters) {
             return Err(crate::config::Error::InvalidConfiguration(
                 "planner.characters requires unique nonempty names".into(),
             ));

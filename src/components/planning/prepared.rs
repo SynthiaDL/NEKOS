@@ -84,7 +84,12 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
         tracing::info!(component = %request.name, model = %self.client.model_name(), "planner component started");
         let started = std::time::Instant::now();
         let result = self.client.complete(request.clone()).await;
-        tracing::info!(component = %request.name, elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), succeeded = result.is_ok(), "planner component returned");
+        tracing::info!(
+            component = %request.name,
+            elapsed_ms = started.elapsed().as_millis(),
+            succeeded = result.is_ok(),
+            "planner component returned"
+        );
         result
             .map(|output| PreparedOutput {
                 origin: OutputOrigin::Model,

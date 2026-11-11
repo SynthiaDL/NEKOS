@@ -2,7 +2,7 @@ use nekos::components::planning::config::file::PlanningConfigFile;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::sessions::fork_before_validating_planning;
-use nekos::contracts::persistence::{Boundary, CommitBatch, Document, Session};
+use nekos::contracts::persistence::{CommitBatch, Document, Session};
 use nekos::storage::Storage;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -32,7 +32,7 @@ async fn commit(
 ) -> Session {
     storage
         .commit_batch(CommitBatch {
-            expected: Boundary::from(session),
+            expected: session.boundary(),
             turn_id: format!("turn-{sequence}"),
             request_id: format!("request-{sequence}"),
             turn_sequence: sequence,
@@ -67,8 +67,8 @@ async fn v17_migrates_at_visible_head_including_inherited_documents_and_forks() 
     let document = Document::encode("nekos.planning", 17, &source).unwrap();
     let one = commit(&storage, &session, 1, vec![document.clone()]).await;
     let two = commit(&storage, &one, 2, vec![]).await;
-    let migrated = planning_state(&storage, &two).await.unwrap();
-    assert_eq!(migrated.version, 20);
+    let migrated = planning_state(&storage, &two.boundary()).await.unwrap();
+    assert_eq!(migrated.version, 21);
     assert_eq!(migrated.relationships.through, 2);
     assert_eq!(migrated.relationships.last_advanced_turn, 2);
     assert!(migrated.relationships.groups.is_empty());
@@ -78,14 +78,14 @@ async fn v17_migrates_at_visible_head_including_inherited_documents_and_forks() 
     let fork = fork_before_validating_planning(&storage, &two.id, "turn-2")
         .await
         .unwrap();
-    let forked = planning_state(&storage, &fork).await.unwrap();
+    let forked = planning_state(&storage, &fork.boundary()).await.unwrap();
     assert_eq!(forked.relationships.through, 1);
     assert_eq!(forked.relationships.last_advanced_turn, 1);
     let initial_fork = fork_before_validating_planning(&storage, &two.id, "turn-1")
         .await
         .unwrap();
     assert_eq!(
-        planning_state(&storage, &initial_fork)
+        planning_state(&storage, &initial_fork.boundary())
             .await
             .unwrap()
             .relationships
@@ -94,13 +94,16 @@ async fn v17_migrates_at_visible_head_including_inherited_documents_and_forks() 
     );
     assert_eq!(
         storage
-            .document_at(&Boundary::from(&two), "nekos.planning")
+            .document_at(&two.boundary(), "nekos.planning")
             .await
             .unwrap()
             .unwrap(),
         document
     );
-    assert_eq!(planning_state(&storage, &two).await.unwrap(), migrated);
+    assert_eq!(
+        planning_state(&storage, &two.boundary()).await.unwrap(),
+        migrated
+    );
 }
 
 #[tokio::test]
@@ -116,8 +119,8 @@ async fn v16_chain_migration_removes_legacy_repetition_pressure() {
         .await
         .unwrap();
     let current = commit(&storage, &session, 1, vec![document.clone()]).await;
-    let migrated = planning_state(&storage, &current).await.unwrap();
-    assert_eq!(migrated.version, 20);
+    let migrated = planning_state(&storage, &current.boundary()).await.unwrap();
+    assert_eq!(migrated.version, 21);
     assert_eq!(migrated.relationships.through, 1);
     assert_eq!(migrated.relationships.last_advanced_turn, 1);
     assert!(migrated.relationships.groups.is_empty());
@@ -129,7 +132,7 @@ async fn v16_chain_migration_removes_legacy_repetition_pressure() {
     }
     assert_eq!(
         storage
-            .document_at(&Boundary::from(&current), "nekos.planning")
+            .document_at(&current.boundary(), "nekos.planning")
             .await
             .unwrap()
             .unwrap(),

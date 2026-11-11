@@ -1,6 +1,6 @@
 //! Persistent Planning component state: background facts, recognition progress, and
 //! dramatic proposals/control state. This is not a complete world-fact database.
-//! v20 is current; v16/v17/v18/v19 migrate only at this stored-document boundary.
+//! v21 is current; v16/v17/v18/v19/v20 migrate only at this stored-document boundary.
 use crate::components::error::Error;
 use crate::components::error::Result;
 mod migrate;
@@ -19,7 +19,7 @@ pub struct PlanningState {
 impl Default for PlanningState {
     fn default() -> Self {
         Self {
-            version: 20,
+            version: Self::VERSION,
             through_time: None,
             observed_through_turn_id: None,
             background: crate::components::planning::background::BackgroundState::default(),
@@ -29,13 +29,21 @@ impl Default for PlanningState {
     }
 }
 impl PlanningState {
+    pub const VERSION: u32 = 21;
+    pub const MIN_COMPATIBLE_VERSION: u32 = 16;
+
     pub fn decode(raw: &str) -> Result<Self> {
         Self::decode_at(raw, None)
     }
 
     pub(crate) fn decode_at(raw: &str, committed_turn: Option<usize>) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(raw)?;
-        if !matches!(value["version"].as_u64(), Some(16..=20)) || !value["background"].is_object() {
+        let supported = u64::from(Self::MIN_COMPATIBLE_VERSION)..=u64::from(Self::VERSION);
+        if !value["version"]
+            .as_u64()
+            .is_some_and(|v| supported.contains(&v))
+            || !value["background"].is_object()
+        {
             return Err(Error::IncompatiblePlanningState);
         }
         let value = if value["version"] == 16 {
@@ -55,6 +63,11 @@ impl PlanningState {
         };
         let value = if value["version"] == 19 {
             migrate::migrate_v19_to_v20(value)
+        } else {
+            value
+        };
+        let value = if value["version"] == 20 {
+            migrate::migrate_v20_to_v21(value)?
         } else {
             value
         };

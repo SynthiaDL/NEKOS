@@ -7,7 +7,7 @@
   "committed_turns": [],
   "recent_events": [],
   "task": {
-    "episode": {
+    "direction": {
       "selections": [
         {
           "actor": "巧克力",

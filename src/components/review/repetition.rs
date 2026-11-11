@@ -32,13 +32,7 @@ pub struct RepetitionConfig {
 }
 impl RepetitionConfig {
     pub(crate) fn validate(&self) -> crate::config::Result<()> {
-        let actors: BTreeSet<_> = self.actors.iter().collect();
-        if actors.is_empty()
-            || actors.len() != self.actors.len()
-            || actors
-                .iter()
-                .any(|a| a.is_empty() || a.trim() != a.as_str())
-        {
+        if !crate::components::has_unique_trimmed_names(&self.actors) {
             return Err(crate::config::Error::InvalidConfiguration(
                 "repetition.actors requires unique, nonempty NPC names".into(),
             ));
@@ -110,8 +104,8 @@ pub fn prepare(
         .cloned()
         .collect();
     let history = &input.context.transcript;
-    let recent = &history[history.len().saturating_sub(config.recent_window)..];
-    let replay = &history[history.len().saturating_sub(config.replay_window)..];
+    let recent = crate::components::context::recent_slice(history, config.recent_window);
+    let replay = crate::components::context::recent_slice(history, config.replay_window);
     let turns = |entries: &[crate::components::context::TranscriptTurn]| {
         entries.iter().map(|t| {
         serde_json::json!({"turn":t.turn.turn_sequence,"turn_id":t.turn.id,"time":t.turn.end_time,"user_input":t.turn.user_input,"narrative":t.narrative})
@@ -136,7 +130,7 @@ pub fn prepare(
         "actors":&actors,
         "recent_history":turns(recent),
         "replay_history":turns(replay),
-        "current":{"turn":history.last().map_or(1, |t| t.turn.turn_sequence + 1),"time":input.context.current_time,"user_input":input.user_input,"narrative":input.draft.narrative,"options":input.draft.options},
+        "current":{"turn":input.context.next_turn_sequence(),"time":input.context.current_time,"user_input":input.user_input,"narrative":input.draft.narrative,"options":input.draft.options},
         "planner_context":input.planner_context,
         "policy":{"recent_window":config.recent_window,"focus_window":config.focus_window,"replay_window":config.replay_window},
     });
@@ -264,9 +258,6 @@ pub async fn assess(
 fn invalid(message: impl Into<String>) -> anyhow::Error {
     ComponentError::InvalidModelOutput(format!("repetition: {}", message.into())).into()
 }
-fn unique<T: Ord>(values: &[T]) -> bool {
-    values.iter().collect::<BTreeSet<_>>().len() == values.len()
-}
 impl RepetitionRequest {
     pub fn accept(&self, result: RepetitionResult) -> Result<RepetitionAssessment> {
         let mut fragments = BTreeSet::new();
@@ -295,7 +286,7 @@ impl RepetitionRequest {
             ));
         }
         if feedback.actors.is_empty()
-            || !unique(&feedback.actors)
+            || !crate::components::has_unique_elements(&feedback.actors)
             || feedback
                 .actors
                 .iter()
@@ -304,7 +295,7 @@ impl RepetitionRequest {
             return Err(invalid("feedback.actors must name unique configured NPCs"));
         }
         self.check_evidence(&feedback.evidence)?;
-        if !unique(&feedback.planner_refs)
+        if !crate::components::has_unique_elements(&feedback.planner_refs)
             || feedback
                 .planner_refs
                 .iter()
@@ -340,7 +331,7 @@ impl RepetitionRequest {
                 Dimension::Replay => &self.replay_turns,
             };
             if group.turns.is_empty()
-                || !unique(&group.turns)
+                || !crate::components::has_unique_elements(&group.turns)
                 || group.turns.iter().any(|turn| !window.contains(turn))
             {
                 return Err(invalid(format!(

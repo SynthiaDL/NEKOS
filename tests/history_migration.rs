@@ -103,10 +103,8 @@ async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
             .is_none()
     );
     assert_eq!(scalar(&db, "SELECT count(*) FROM writer_caches"), 0);
-    assert_eq!(
-        scalar(&db, "SELECT count(*) FROM activity_planner_steps"),
-        0
-    );
+    assert!(db.prepare("SELECT * FROM activity_planner_steps").is_err());
+    assert_eq!(scalar(&db, "SELECT count(*) FROM prepared_results"), 0);
     assert_eq!(scalar(&db, "SELECT sum(active) FROM corrector_threads"), 0);
     let backup: String = db
         .query_row(
@@ -141,7 +139,7 @@ async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO activity_planner_steps VALUES ('new', 0, '{}', '{}')",
+        "INSERT INTO prepared_results VALUES ('new', '{}', '{}')",
         [],
     )
     .unwrap();
@@ -152,10 +150,7 @@ async fn legacy_history_is_backed_up_normalized_and_invalidated_once() {
     let _storage = Storage::open(&path).await.unwrap();
     assert_eq!(narrative(&db), ORIGINAL);
     assert_eq!(scalar(&db, "SELECT count(*) FROM writer_responses"), 1);
-    assert_eq!(
-        scalar(&db, "SELECT count(*) FROM activity_planner_steps"),
-        1
-    );
+    assert_eq!(scalar(&db, "SELECT count(*) FROM prepared_results"), 1);
     assert_eq!(scalar(&db, "SELECT sum(active) FROM corrector_threads"), 1);
     assert_eq!(
         scalar(
@@ -179,10 +174,8 @@ async fn previously_marked_history_is_not_converted_again() {
     assert_eq!(scalar(&db, "SELECT count(*) FROM writer_caches"), 1);
     // The historical text marker preserves the text; layout v2 independently
     // invalidates prepared results because the context no longer includes canon.
-    assert_eq!(
-        scalar(&db, "SELECT count(*) FROM activity_planner_steps"),
-        0
-    );
+    assert!(db.prepare("SELECT * FROM activity_planner_steps").is_err());
+    assert_eq!(scalar(&db, "SELECT count(*) FROM prepared_results"), 0);
     assert_eq!(scalar(&db, "SELECT sum(active) FROM corrector_threads"), 1);
     assert_eq!(
         scalar(&db, "SELECT count(*) FROM narrative_migration_backups"),

@@ -22,7 +22,7 @@ fn ordinary_relationship_group_is_assigned(
 ) -> bool {
     selections.iter().any(|selection| {
         selection.actor == group.actor
-            && selection.realization.counterpart() == Some(&group.counterpart)
+            && selection.counterpart() == Some(group.counterpart.as_str())
             && selection
                 .characterization
                 .as_ref()
@@ -63,7 +63,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     ) -> Result<Self> {
         let planning = settings.planner();
         let config = settings.drama();
-        if state.version != 20
+        if state.version != PlanningState::VERSION
             || state
                 .through_time
                 .as_ref()
@@ -78,7 +78,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             return Err(ComponentError::IncompatiblePlanningState.into());
         }
         if let Some(drama) = &mut state.drama {
-            drama.expire_single_beat(context.transcript.len() + 1);
+            drama.expire_single_beat(context.next_turn_number());
             drama.activity_coupling = None;
         }
         let drama_start_time = state
@@ -120,7 +120,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     pub(in crate::components::planning) fn drama_config(
         &self,
     ) -> Result<
-        &crate::components::planning::drama::DramaConfig<
+        &'cfg crate::components::planning::drama::DramaConfig<
             crate::components::planning::drama::ConfigChecked,
         >,
     > {
@@ -160,7 +160,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     pub fn relationship_diagnostic(&self) -> Result<Option<serde_json::Value>> {
         if !self.relationships.enabled
             || !self.relationship_finalized
-            || self.state.relationships.last_advanced_turn != self.context.transcript.len() + 1
+            || self.state.relationships.last_advanced_turn != self.context.next_turn_number()
         {
             return Ok(None);
         }
@@ -191,18 +191,11 @@ impl<'cfg> WorldPlanningSession<'cfg> {
     pub fn drawn_characterization_selections(
         &self,
     ) -> Vec<&crate::components::planning::drama::Selection> {
-        let turn = self.context.transcript.len() + 1;
+        let turn = self.context.next_turn_number();
         self.state
             .drama
             .iter()
-            .flat_map(|state| {
-                state
-                    .directions
-                    .iter()
-                    .chain(state.pending_allocation.iter().map(|p| &p.direction))
-            })
-            .filter(|d| d.core.created_turn == turn)
-            .flat_map(|d| &d.core.selections)
+            .flat_map(|state| state.drawn_selections(turn))
             .collect()
     }
 
@@ -238,13 +231,11 @@ impl<'cfg> WorldPlanningSession<'cfg> {
                 }
                 self.relationships.groups.iter().any(|group| {
                     group.id == opportunity.group_id
-                        && self.state.background.foreground.contains(&group.actor)
-                        && (group.counterpart == self.context.session.player_character
-                            || self
-                                .state
-                                .background
-                                .foreground
-                                .contains(&group.counterpart))
+                        && self.state.background.has_pair_in_scene(
+                            &self.context.session.player_character,
+                            &group.actor,
+                            &group.counterpart,
+                        )
                         && !ordinary_relationship_group_is_assigned(group, &ordinary)
                 })
             })
@@ -260,7 +251,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             self.relationships,
             &self.relationships.candidates,
             &opportunities,
-            self.context.transcript.len() + 1,
+            self.context.next_turn_number(),
             &seed,
         )?;
         self.state.relationships = next;
@@ -291,8 +282,8 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             ));
         }
         let verdicts = verdicts.into_values_for(self.boundary)?.characterizations;
-        let config = self.config.ok_or_else(|| invalid("drama is disabled"))?;
-        let turn = self.context.transcript.len() + 1;
+        let config = self.drama_config()?;
+        let turn = self.context.next_turn_number();
         let seed = self
             .characterization_seed
             .as_deref()
@@ -320,14 +311,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
                     .assign(&mut direction.core.selections, &verdicts, seed);
             traces.extend(assigned);
         }
-        let realizations: Vec<_> = state
-            .directions
-            .iter()
-            .chain(state.pending_allocation.iter().map(|p| &p.direction))
-            .filter(|d| d.core.created_turn == turn)
-            .flat_map(|d| &d.core.selections)
-            .collect();
-        let realizations = serde_json::to_value(realizations)?;
+        let realizations = serde_json::to_value(state.drawn_selections(turn))?;
         if let Some(trace) = &mut state.last_trace {
             trace["characterizations"] = serde_json::json!(traces);
             if trace.get("realizations").is_some() {

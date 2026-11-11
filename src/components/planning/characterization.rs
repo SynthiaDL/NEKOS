@@ -23,12 +23,36 @@ pub struct Candidate {
     pub prerequisite: String,
     pub weight: u32,
 }
+impl Candidate {
+    pub fn matches_selection(&self, selection: &Selection) -> bool {
+        self.actor == selection.actor
+            && self.facet_id == selection.facet.id
+            && selection.counterpart() == Some(self.counterpart.as_str())
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Chosen {
     pub id: String,
     pub characterization: String,
 }
+
+pub(crate) fn validate_verdict_ids<'a>(
+    allowed: impl IntoIterator<Item = &'a str>,
+    verdicts: &[String],
+    message: &str,
+) -> Result<()> {
+    let allowed: BTreeSet<&str> = allowed.into_iter().collect();
+    let mut seen = BTreeSet::new();
+    if verdicts
+        .iter()
+        .any(|id| !seen.insert(id.as_str()) || !allowed.contains(id.as_str()))
+    {
+        return Err(Error::InvalidModelOutput(message.into()));
+    }
+    Ok(())
+}
+
 impl Config {
     pub fn is_disabled(&self) -> bool {
         !self.enabled
@@ -60,22 +84,21 @@ impl Config {
             .filter(|c| {
                 self.enabled
                     && c.weight > 0
-                    && foreground.contains(&c.actor)
-                    && (c.counterpart == player || foreground.contains(&c.counterpart))
+                    && crate::components::planning::background::pair_in_scene(
+                        foreground,
+                        player,
+                        &c.actor,
+                        &c.counterpart,
+                    )
             })
             .collect()
     }
     pub fn validate_verdicts(&self, offered: &[&Candidate], verdicts: &[String]) -> Result<()> {
-        let mut ids = BTreeSet::new();
-        if verdicts
-            .iter()
-            .any(|id| !ids.insert(id) || !offered.iter().any(|c| &c.id == id))
-        {
-            return Err(Error::InvalidModelOutput(
-                "applicable characterization IDs must be unique members of the offered pool".into(),
-            ));
-        }
-        Ok(())
+        validate_verdict_ids(
+            offered.iter().map(|c| c.id.as_str()),
+            verdicts,
+            "applicable characterization IDs must be unique members of the offered pool",
+        )
     }
     pub fn assign(
         &self,
@@ -91,14 +114,7 @@ impl Config {
             let mut pool: Vec<_> = self
                 .candidates
                 .iter()
-                .filter(|c| {
-                    c.weight > 0
-                        && c.actor == s.actor
-                        && c.facet_id == s.facet.id
-                        && s.realization.counterpart().map(String::as_str)
-                            == Some(c.counterpart.as_str())
-                        && verdicts.contains(&c.id)
-                })
+                .filter(|c| c.weight > 0 && c.matches_selection(s) && verdicts.contains(&c.id))
                 .collect();
             pool.sort_by(|a, b| a.id.cmp(&b.id));
             let chosen = if pool.is_empty() {
@@ -113,7 +129,7 @@ impl Config {
                 trace.push(DrawTrace {
                     actor: s.actor.clone(),
                     facet_id: s.facet.id.clone(),
-                    counterpart: s.realization.counterpart().cloned(),
+                    counterpart: s.counterpart().map(str::to_owned),
                     candidates: pool.iter().map(|c| c.id.clone()).collect(),
                     weights: Some(pool.iter().map(|c| c.weight).collect()),
                     roll: Some(roll),
@@ -128,7 +144,7 @@ impl Config {
                 trace.push(DrawTrace {
                     actor: s.actor.clone(),
                     facet_id: s.facet.id.clone(),
-                    counterpart: s.realization.counterpart().cloned(),
+                    counterpart: s.counterpart().map(str::to_owned),
                     candidates: vec![],
                     weights: None,
                     roll: None,

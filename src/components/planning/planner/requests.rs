@@ -6,10 +6,10 @@ use super::{
 use crate::components::context::TranscriptTurn;
 use crate::components::planning::characterization::Candidate;
 use crate::components::planning::drama::brief::DirectionBrief;
-use crate::components::planning::drama::brief::FacetBrief;
 use crate::components::planning::drama::events::ActualEvent;
 use crate::components::planning::drama::events::EventStatus;
 use crate::components::planning::drama::projection::CreativeView;
+use crate::components::planning::drama::{Facet, Impact};
 use crate::inference::types::CallOptions;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -101,11 +101,31 @@ struct PreviousScenes<'a> {
     activities: Vec<PreviousScene<'a>>,
 }
 #[derive(Serialize)]
+struct CatalogFacetView<'a> {
+    id: &'a str,
+    characters: &'a [String],
+    description: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boundary: Option<&'a str>,
+    impact: Impact,
+}
+impl<'a> From<&'a Facet> for CatalogFacetView<'a> {
+    fn from(f: &'a Facet) -> Self {
+        Self {
+            id: &f.id,
+            characters: &f.characters,
+            description: &f.description,
+            boundary: f.boundary.as_deref(),
+            impact: f.impact,
+        }
+    }
+}
+#[derive(Serialize)]
 struct PersonaInput<'a> {
     enabled: bool,
     metric_window: Vec<TurnRef>,
     appearance_turns: Vec<TurnRef>,
-    catalog: Vec<FacetBrief<'a>>,
+    catalog: Vec<CatalogFacetView<'a>>,
 }
 #[derive(Serialize)]
 struct InteractionInput<'a> {
@@ -245,10 +265,8 @@ impl CharacterizationSnapshot {
 }
 impl WorldPlanningSession<'_> {
     pub(super) fn recent_committed_turns(&self, limit: usize) -> Vec<CommittedTurn<'_>> {
-        self.context()
-            .transcript
+        crate::components::context::recent_slice(&self.context().transcript, limit)
             .iter()
-            .skip(self.context().transcript.len().saturating_sub(limit))
             .map(CommittedTurn::from)
             .collect()
     }
@@ -441,7 +459,7 @@ impl WorldPlanningSession<'_> {
                     .drama_config()?
                     .facets()
                     .iter()
-                    .map(FacetBrief::from)
+                    .map(CatalogFacetView::from)
                     .collect(),
             },
             turns,

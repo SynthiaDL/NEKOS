@@ -1,6 +1,6 @@
 # Drama 识别、选角与创作
 
-当前实现使用 v20 世界状态（v16/v17/v18/v19 在读取边界迁移），领域规则位于 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
+当前实现使用 v21 世界状态（v16/v17/v18/v19/v20 在读取边界迁移），领域规则位于 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
 
 ## 识别与规划
 

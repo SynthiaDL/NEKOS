@@ -42,17 +42,11 @@ struct LoggingConfigFile {
 
 impl RuntimeConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
-        Ok(toml::from_str(source)?)
+        super::files::parse(source)
     }
     pub fn load(path: &Path) -> Result<StartupConfig> {
         let file =
-            Self::parse(
-                &std::fs::read_to_string(path).map_err(|source| Error::ReadFile {
-                    path: path.into(),
-                    source,
-                })?,
-            )
-            .map_err(|error| error.at_file(path))?;
+            Self::parse(&super::files::read_path(path)?).map_err(|error| error.at_file(path))?;
         file.resolve(path, |name| std::env::var(name).ok())
     }
     pub fn resolve(

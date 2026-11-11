@@ -11,3 +11,39 @@ pub mod scenes;
 pub mod sessions;
 pub mod turns;
 pub mod writing;
+
+pub(crate) fn has_unique_elements<T: Ord>(values: &[T]) -> bool {
+    values
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        == values.len()
+}
+
+pub(crate) fn has_unique_trimmed_names(values: &[String]) -> bool {
+    !values.is_empty()
+        && values
+            .iter()
+            .all(|s| !s.is_empty() && s.trim() == s.as_str())
+        && has_unique_elements(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{has_unique_elements, has_unique_trimmed_names};
+
+    #[test]
+    fn unique_and_trimmed_name_helpers_reject_empty_whitespace_and_duplicates() {
+        assert!(has_unique_elements::<i32>(&[]));
+        assert!(has_unique_elements(&[1, 2, 3]));
+        assert!(!has_unique_elements(&[1, 2, 1]));
+
+        assert!(!has_unique_trimmed_names(&[]));
+        assert!(has_unique_trimmed_names(&["a".into(), "b".into()]));
+        assert!(!has_unique_trimmed_names(&[String::new()]));
+        assert!(!has_unique_trimmed_names(&["   ".into()]));
+        assert!(!has_unique_trimmed_names(&[" a".into()]));
+        assert!(!has_unique_trimmed_names(&["a ".into()]));
+        assert!(!has_unique_trimmed_names(&["a".into(), "a".into()]));
+    }
+}

@@ -211,7 +211,9 @@ fn actor_probability(r: &Rule, actor: &String, history: &[Vec<Label>]) -> f64 {
         DecisionConfig::Always => p = 1.0,
         DecisionConfig::Frequency { groups } => {
             for g in groups.iter().filter(|g| g.actors.contains(actor)) {
-                let samples: Vec<Vec<_>> = history[g.horizon.start_index(history.len())..]
+                let samples: Vec<Vec<_>> = g
+                    .horizon
+                    .select(history)
                     .iter()
                     .rev()
                     .map(|ls| {

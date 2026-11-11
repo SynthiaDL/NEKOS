@@ -258,15 +258,17 @@ fn version_one_removes_canon_preserves_other_data_and_original_backup() {
     assert_eq!(check(&path).unwrap(), DatabaseState::Current);
     let db = Connection::open(&path).unwrap();
     assert!(db.prepare("SELECT character_canon FROM scenes").is_err());
+    assert!(db.prepare("SELECT in_world_time FROM scenes").is_err());
     assert!(db.prepare("SELECT * FROM character_canon").is_err());
+    assert!(db.prepare("SELECT * FROM activity_planner_steps").is_err());
     assert_eq!(
-        db.query_row::<String, _, _>(
-            "SELECT s.context FROM scenes s JOIN sessions x ON x.scene_id=s.id",
+        db.query_row::<(String, String), _, _>(
+            "SELECT s.initial_time, s.context FROM scenes s JOIN sessions x ON x.scene_id=s.id",
             [],
-            |row| row.get(0)
+            |row| Ok((row.get(0)?, row.get(1)?))
         )
         .unwrap(),
-        "context"
+        ("time".into(), "context".into())
     );
     assert_eq!(
         db.query_row::<String, _, _>("SELECT payload_json FROM initial_documents", [], |row| row
@@ -281,7 +283,7 @@ fn version_one_removes_canon_preserves_other_data_and_original_backup() {
             .unwrap()
     );
     for table in [
-        "activity_planner_steps",
+        "prepared_results",
         "backend_conversations",
         "backend_prefix_caches",
     ] {
@@ -360,7 +362,8 @@ fn version_one_failure_rolls_back_removed_fields_and_version() {
 
 fn seed_version_two(path: &Path) -> Connection {
     let db = Connection::open(path).unwrap();
-    db.execute_batch(SQL).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v3.sql"))
+        .unwrap();
     db.execute_batch(
         "PRAGMA user_version=2;
          INSERT INTO sessions(id,initial_time) VALUES('session','time');
@@ -441,4 +444,97 @@ fn planning_kind_collision_rolls_back_all_renames_and_version() {
             .unwrap(),
         2
     );
+}
+
+#[test]
+fn version_three_upgrades_prepared_results_scene_initial_time_and_stage_backend() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("v3.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v3.sql"))
+        .unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         INSERT INTO scenes(id,title,in_world_time,context,created_at)
+           VALUES('scene','Morning','2026-10-01T08:00:00Z','shop floor',100);
+         INSERT INTO sessions(id,player_character,initial_time,scene_id)
+           VALUES('session','嘉祥','2026-10-01T08:00:00Z','scene');
+         INSERT INTO session_last_turns(session_id,last_turn_id) VALUES('session',NULL);
+         INSERT INTO generation_attempts(id,session_id,request_id,status)
+           VALUES('attempt-1','session','req-1','running');
+         INSERT INTO generation_stages(attempt_id,stage_index,stage,provider,model,output,usage_json)
+           VALUES('attempt-1',0,'writer','openai-compatible','gpt-test','ok','{}');
+         INSERT INTO activity_planner_steps(run_key,step_index,request_json,output_json)
+           VALUES('run-1',0,'{\"req\":1}','{\"out\":1}'),
+                 ('run-1',1,'{\"req\":2}','{\"out\":2}');",
+    )
+    .unwrap();
+    drop(db);
+
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    apply(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))
+            .unwrap(),
+        VERSION
+    );
+    assert!(db.prepare("SELECT * FROM activity_planner_steps").is_err());
+    assert!(db.prepare("SELECT in_world_time FROM scenes").is_err());
+    assert!(
+        db.prepare("SELECT provider FROM generation_stages")
+            .is_err()
+    );
+    assert_eq!(
+        db.query_row::<(String, String), _, _>(
+            "SELECT request_json, output_json FROM prepared_results WHERE run_key='run-1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap(),
+        ("{\"req\":1}".into(), "{\"out\":1}".into())
+    );
+    assert_eq!(
+        db.query_row::<i64, _, _>("SELECT count(*) FROM prepared_results", [], |r| r.get(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row::<String, _, _>(
+            "SELECT initial_time FROM scenes WHERE id='scene'",
+            [],
+            |r| { r.get(0) }
+        )
+        .unwrap(),
+        "2026-10-01T08:00:00Z"
+    );
+    assert_eq!(
+        db.query_row::<String, _, _>(
+            "SELECT backend FROM generation_stages WHERE attempt_id='attempt-1' AND stage_index=0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap(),
+        "openai-compatible"
+    );
+
+    let backups = backup_paths(directory.path());
+    assert_eq!(backups.len(), 1);
+    assert_eq!(check(&backups[0]).unwrap(), DatabaseState::Legacy);
+    let backup = Connection::open(&backups[0]).unwrap();
+    assert_eq!(
+        backup
+            .query_row::<i64, _, _>("SELECT count(*) FROM activity_planner_steps", [], |r| r
+                .get(0))
+            .unwrap(),
+        2
+    );
+    drop(db);
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(directory.path()).len(), 1);
 }

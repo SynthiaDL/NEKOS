@@ -16,7 +16,7 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 组件通过各自的持久化自由函数将领域对象编码为存储文档，函数显式接收 `&Storage`；具体归属见 [持久化](persistence.md#业务读写归属)。这些函数依赖中立存储，不含 SQL 或 provider 协议；`Storage` 不附带业务便捷方法。`contracts/` 保存共享的持久化、usage 和中立后端会话/缓存记录；Storage 不依赖 inference。
 
-数据库布局与历史升级独立于业务 runtime。轻量包 [storage-schema/](../storage-schema/) 持有当前 SQL 和 SQLite 布局版本，runtime 仅初始化空库及检查已有库；[storage-migrate/](../storage-migrate/README.md) 持有历史布局识别、升级和备份操作，通过显式命令运行，不依赖 runtime 或模型配置。规划状态 v16/v17/v18/v19 至 v20 的迁移由组件加载边界拥有，数据库升级不会增加已移除世界版本的支持。
+数据库布局与历史升级独立于业务 runtime。轻量包 [storage-schema/](../storage-schema/) 持有当前 SQL 和 SQLite 布局版本，runtime 仅初始化空库及检查已有库；[storage-migrate/](../storage-migrate/README.md) 持有历史布局识别、升级和备份操作，通过显式命令运行，不依赖 runtime 或模型配置。规划状态 v16/v17/v18/v19/v20 至 v21 的迁移由组件加载边界拥有，数据库升级不会增加已移除世界版本的支持。
 
 这一拆分让历史业务数据转换退出中立 storage 的启动路径。当前布局由共同包维护，避免工具复制 SQL 后与 runtime 漂移，也避免工具反向依赖整个 runtime。只增加 CLI 包装但继续由 `Storage::open` 迁移，无法形成显式升级边界；将维护工具放入现有实验 `nekos-tools` 则会改变其不打开 gameplay 数据库的约定，因此单独建包。提交原子性、分支 parent 链及 tombstone 语义保持不变；迁移的操作限制与验证见 [持久化](persistence.md#版本与迁移)。
 
@@ -114,7 +114,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 边界检查按契约区分：单项合法性、聚合完整性、存储并发边界以及 provider 协议不是同一项检查。准备缓存中的 JSON 从外部边界重新进入检查；同一次调用得到的检查状态在内部保留。CLI provider 规范化 schema 和业务原始 schema 可能不同，两者仍各自检查。typestate 不用于删除这些独立约束，也不持久化进存档。隔离工具的输入 DTO 和检查状态由 `tools` 持有，候选接受仍复用生产领域校验。
 
-验证包括跨规划快照、跨背景、过期世界更新和跨 proposal 目录的拒绝测试，以及编译失败示例，确保未检查输入不能直接应用或构造客户端、已检查配置不能原地修改或重复转换、序列化数据不能伪造检查状态。这些状态检查保持抽样输入、事务与重试预算；配置版本及迁移以 [配置设计](configuration.md) 为准，规划状态存档为 v20，v16/v17/v18/v19 在读取边界迁移。
+验证包括跨规划快照、跨背景、过期世界更新和跨 proposal 目录的拒绝测试，以及编译失败示例，确保未检查输入不能直接应用或构造客户端、已检查配置不能原地修改或重复转换、序列化数据不能伪造检查状态。这些状态检查保持抽样输入、事务与重试预算；配置版本及迁移以 [配置设计](configuration.md) 为准，规划状态存档为 v21，v16/v17/v18/v19/v20 在读取边界迁移。
 
 ## 错误边界
 
@@ -132,7 +132,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 `ModelOutput` 区分值、usage、metrics 和附加上下文。原生模型响应通过可选 `ModelContent` 保留，供需要签名或原生消息历史的部件使用。没有原生内容的后端无需伪造。Writer 选择完整的已提交逻辑历史，`native_history` 处理原生字段与跨 attempt 签名；通用 inference 管理物理会话。
 
-`StructuredClient` 的结构化调用及 `Runtime` 执行入口按值接收请求；选项包装器修改自身拥有的请求，执行边界构造不可变的已检查 `Invocation`，transport 借用它。HTTP 渲染将当前输入及 cache key 作为明确参数传入，不为替换这些字段复制整个调用。`Runtime::execute_typed` 在同一调用所有者内检查输出并解码；通用 `execute_typed` 为独立客户端保留所需 schema 与名称。结构化输出解码消费已有 JSON，保留原 usage、metrics 和附加上下文，无需复制完整响应。文本输入可借用原字符串；拼接分段输入时才分配新字符串。Writer 的选项通过 `WriterOptions` 具名字段显式传递，各项选择独立。Writer、Review、ExpressionTasks 分别拥有请求构造和解码入口，直接接收通用 `StructuredClient`，不另设按业务角色划分的客户端 trait 或 Adapter 对象。业务请求、schema、语义校验和结果转换仍归所属组件；测试通过通用 inference 边界提供替身。统一配置工厂装配 `ConfiguredClient<InferenceClient>`，各功能配置互不继承。Review 由显式 `AuditTask` 选择自己拥有的 wire schema 和结果解码，所有 provider 使用相同的任务契约。普通与人物审校使用 `AuditWire`，连续性审校使用独立的 `ContinuityAuditWire`；两者共享审校字段，后者额外要求非空 `u32` 分钟数，缺失、`null`、负数及超范围值均拒绝。其他审校 schema 不包含时间字段；终验保留独立 `VerificationWire`，以 `passed` 表达结论。claim ledger 的 schema 扩展和诊断位于 `tools`，复用生产 `audit_schema(task)` 与 `decode_audit(task, value)`；先校验扩展 schema，再由 wire 解码允许该 schema 接受的工具字段。内部结果仍统一为 `AuditResult` / `VerificationResult`，持久化格式不变，无需存档或数据库迁移。
+`StructuredClient` 的结构化调用及 `Runtime` 执行入口按值接收请求；选项包装器修改自身拥有的请求，执行边界构造不可变的已检查 `Invocation`，transport 借用它。HTTP 渲染将当前输入及 cache key 作为明确参数传入，不为替换这些字段复制整个调用。通用 `execute_typed` 保留所需 schema 与名称，在客户端返回后检查输出并解码。结构化输出解码消费已有 JSON，保留原 usage、metrics 和附加上下文，无需复制完整响应。文本输入可借用原字符串；拼接分段输入时才分配新字符串。Writer 的选项通过 `WriterOptions` 具名字段显式传递，各项选择独立。Writer、Review、ExpressionTasks 分别拥有请求构造和解码入口，直接接收通用 `StructuredClient`，不另设按业务角色划分的客户端 trait 或 Adapter 对象。业务请求、schema、语义校验和结果转换仍归所属组件；测试通过通用 inference 边界提供替身。统一配置工厂装配 `ConfiguredClient<InferenceClient>`，各功能配置互不继承。Review 由显式 `AuditTask` 选择自己拥有的 wire schema 和结果解码，所有 provider 使用相同的任务契约。普通与人物审校使用 `AuditWire`，连续性审校使用独立的 `ContinuityAuditWire`；两者共享审校字段，后者额外要求非空 `u32` 分钟数，缺失、`null`、负数及超范围值均拒绝。其他审校 schema 不包含时间字段；终验保留独立 `VerificationWire`，以 `passed` 表达结论。claim ledger 的 schema 扩展和诊断位于 `tools`，复用生产 `audit_schema(task)` 与 `decode_audit(task, value)`；先校验扩展 schema，再由 wire 解码允许该 schema 接受的工具字段。内部结果仍统一为 `AuditResult` / `VerificationResult`，持久化格式不变，无需存档或数据库迁移。
 
 Provider 的缓存机制由 inference 保持。各任务按业务契约选择输出 schema；schema、指令或 lane 改变都可能影响缓存复用。统一 wire 格式不承诺原缓存命中率或用量收益，真实收益须单独测量。`tests/live_api.rs` 中重复审校的付费 ignored 测试使用同一任务、指令、schema、lane 及足够长的共享前缀检查缓存，不把跨任务调用当作缓存保证。
 
@@ -148,7 +148,7 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 新增能力本身不要求给每个 backend 加方法，或给 SQLite 增加领域字段。新增模型协议或改变事务语义才涉及这两层自己的扩展。共享抽象应从真实重复中提取；当前不引入预设 workflow 图或插件注册表。
 
-配置版本和升级步骤以 [配置设计与迁移](configuration.md) 为准，世界版本为 v20。旧配置形状拒绝；v16/v17/v18/v19 存储形状升级集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
+配置版本和升级步骤以 [配置设计与迁移](configuration.md) 为准，世界版本为 v21。旧配置形状拒绝；v16/v17/v18/v19/v20 存储形状升级集中在加载边界，不能用于宽松接受模型输出。当前执行 API 各自只有一种契约，没有按 lane 推断任务的兼容入口。
 
 验证入口：[组件边界](../tests/component_boundaries.rs)、[通用结构化调用](../tests/structured_calls.rs)、[推理](../tests/inference.rs)、[运行时](../tests/runtime.rs)、[存储文档迁移](../tests/document_migration.rs)。离线测试验证接线与不变量，不证明模型输出的文学质量。
 

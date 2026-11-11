@@ -28,6 +28,14 @@ fn is_zero(value: &u32) -> bool {
 }
 
 impl TurnDraft {
+    pub fn to_prompt_json(&self) -> String {
+        serde_json::to_string_pretty(&serde_json::json!({
+            "narrative": self.narrative,
+            "options": self.options,
+        }))
+        .expect("turn draft is serializable")
+    }
+
     pub fn validate(
         &self,
         suggested_options_enabled: bool,

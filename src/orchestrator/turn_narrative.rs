@@ -40,11 +40,7 @@ impl<'a> NarrativeTurn<'a> {
             input,
             request_id,
             attempt_id,
-            sampling_key: format!(
-                "{}:{}",
-                root,
-                context.session.last_turn_id.as_deref().unwrap_or("initial")
-            ),
+            sampling_key: context.session.branch_sampling_key(root),
         }
     }
     fn turn(&self) -> TurnContext<'a> {
@@ -87,12 +83,18 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
         context: &StoryContext,
         input: &str,
         request_id: &str,
+        root_session_id: &str,
         plan: Option<PlannedWorld>,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<TurnNarrative> {
-        let root = self.storage.root_session_id(&context.session.id).await?;
-        let scope = NarrativeTurn::new(context, input, request_id, trace.attempt_id(), &root);
-        let mut world_context = ReviewWorldContext::new(plan, context.transcript.len() + 1)?;
+        let scope = NarrativeTurn::new(
+            context,
+            input,
+            request_id,
+            trace.attempt_id(),
+            root_session_id,
+        );
+        let mut world_context = ReviewWorldContext::new(plan, context.next_turn_number())?;
         let draft = self.generate_draft(&scope, &world_context, trace).await?;
         let audit = self
             .audit_draft(&scope, &mut world_context, &draft, trace)

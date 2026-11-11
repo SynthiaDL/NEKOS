@@ -22,11 +22,21 @@ pub(super) fn format(
         Some("draw") => Ok(draw(state, turn, true)),
         Some("history") => history(state),
         Some("json") => {
-            let ages: Vec<_> = state.directions().map(|d| json!({
-                "id":d.core.id,"committed_rounds":(turn + 1).saturating_sub(d.core.created_turn),
-                "unrealized":d.core.selections.iter().filter(|s| !d.core.evidence.iter().any(|e|
-                    e.actor == s.actor && e.facet_id == s.facet.id && e.realized)).collect::<Vec<_>>()
-            })).collect();
+            let ages: Vec<_> = state
+                .directions()
+                .map(|d| {
+                    json!({
+                        "id": d.core.id,
+                        "committed_rounds": (turn + 1).saturating_sub(d.core.created_turn),
+                        "unrealized": d
+                            .core
+                            .selections
+                            .iter()
+                            .filter(|s| !d.core.is_realized(s))
+                            .collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
             Ok(serde_json::to_string_pretty(
                 &json!({"drama":state,"direction_debug":ages}),
             )?)
@@ -72,7 +82,7 @@ fn label(key: &str) -> &str {
         "facet" => "侧面",
         "facet_id" => "侧面 ID",
         "description" => "说明",
-        "episode" => "方向",
+        "direction_id" => "方向 ID",
         "selections" => "选中表现",
         "realization" => "表现方式",
         "realizations" => "最终选中表现",
@@ -125,7 +135,6 @@ fn label(key: &str) -> &str {
         "required" => "必需对象",
         "player_dependent" => "依赖玩家",
         "stays_in" => "所在活动",
-        "profiles" => "抽选配置",
         "impact" => "表现规模限制",
         "boundary" => "边界",
         "characters" => "适用人物",
@@ -281,7 +290,7 @@ fn direction(out: &mut String, d: &Direction, turn: usize) -> Result<()> {
         let turns: std::collections::BTreeSet<_> = e
             .evidence
             .iter()
-            .filter(|v| v.actor == s.actor && v.facet_id == s.facet.id && v.realized)
+            .filter(|v| s.is_realized_by(v))
             .filter_map(|v| v.turn)
             .collect();
         let text = if turns.is_empty() {
@@ -502,13 +511,13 @@ mod tests {
 
     fn fixture() -> DramaState {
         let direction: Direction = serde_json::from_value(json!({
-            "episode": {
+            "direction": {
                 "id":"d23", "created_turn":23, "created_at":"2026-10-19T10:35:00Z",
                 "status":"active", "reason":"测试方向",
                 "selections":[{
                     "actor":"巧克力",
                     "facet":{"id":"attention", "characters":["巧克力"], "description":"争取关注",
-                        "impact":"single_or_multi_beat", "profiles":[]},
+                        "impact":"single_or_multi_beat"},
                     "realization":{"scale":"multi_beat", "required":true, "relation":"interaction",
                         "counterpart":"嘉祥", "player_dependent":true},
                     "characterization":{"id":"c1", "characterization":"主动展示刚完成的工作"}
@@ -633,7 +642,7 @@ mod tests {
         assert!(text.contains("证据"));
         assert!(text.contains("退出类型：完成"));
         for (id, expected) in [
-            ("d23", "抽选配置"),
+            ("d23", "表现规模限制"),
             ("recent", "表现已完成"),
             ("e17", "已经提出请求"),
             ("h08", "所需条件"),

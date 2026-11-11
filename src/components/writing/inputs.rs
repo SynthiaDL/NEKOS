@@ -16,20 +16,12 @@ pub fn writer_revision_input(
     instructions: &str,
 ) -> String {
     let mut output = render_writer_turn_input(context, user_input);
-    let draft = serialize_writer_draft(draft);
+    let draft = draft.to_prompt_json();
     let _ = write!(
         output,
         "\n\n## 返修模式\n\n下面是待修订稿和必须执行的修复说明。执行范围受控的返修：解决修复说明指出的问题，并允许为自然整合修复而改写相邻句段、调整句序或段落结构。不得无关地新增、删除或实质改变原稿中的事实与动作、人物意图和判断、态度与情绪强度、关系指向、笑点、个性化表现及必要结果；但不要求逐句或逐字复原，语义与人物功能等价的换词、概括、重组和衔接调整不算改坏。为彻底消除被指出的同一问题模式，可以删除、合并或重写直接相关的完整句段。返回连贯自然的完整修订结果。\n\n### 待修订稿\n\n<draft>\n{draft}\n</draft>\n\n### 修复说明\n\n{instructions}"
     );
     output
-}
-
-fn serialize_writer_draft(draft: &TurnDraft) -> String {
-    serde_json::to_string_pretty(&serde_json::json!({
-        "narrative": draft.narrative,
-        "options": draft.options,
-    }))
-    .expect("turn draft is serializable")
 }
 
 #[derive(Debug, Clone, Copy)]

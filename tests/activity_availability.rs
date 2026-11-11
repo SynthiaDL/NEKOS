@@ -35,9 +35,9 @@ fn ordinary_draw_prefers_counterparts_who_are_free() {
         advance(&config, &assessment, &mut next, &actors, seed);
         for s in next.directions().flat_map(|d| &d.core.selections) {
             if s.actor == "a"
-                && let Some(name) = s.realization.counterpart()
+                && let Some(name) = s.counterpart()
             {
-                *counts.entry(name.clone()).or_default() += 1;
+                *counts.entry(name.to_owned()).or_default() += 1;
             }
         }
     }
@@ -70,7 +70,7 @@ fn asleep_npcs_are_approached_at_the_floor_but_never_act_and_absent_ones_are_nev
         for s in next.directions().flat_map(|d| &d.core.selections) {
             assert_eq!(s.actor, "a");
             *counts
-                .entry(s.realization.counterpart().cloned().unwrap())
+                .entry(s.counterpart().unwrap().to_owned())
                 .or_default() += 1;
         }
     }
@@ -252,7 +252,7 @@ fn a_scene_too_young_to_leave_keeps_counterparts_inside_it() {
                 *seen
                     .entry((
                         s.actor.clone(),
-                        s.realization.counterpart().cloned(),
+                        s.counterpart().map(str::to_owned),
                         s.stays_in.is_some(),
                     ))
                     .or_default() += 1;

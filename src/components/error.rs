@@ -6,7 +6,7 @@ pub enum Error {
     Toml(#[from] toml::de::Error),
     #[error("invalid configuration: {0}")]
     InvalidConfiguration(String),
-    #[error("session has no compatible v20 planning state (existing session data is preserved)")]
+    #[error("session has no compatible v21 planning state (existing session data is preserved)")]
     IncompatiblePlanningState,
     #[error("invalid model output: {0}")]
     InvalidModelOutput(String),

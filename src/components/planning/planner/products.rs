@@ -251,7 +251,7 @@ mod tests {
         let (reviewed, records) = review.into_parts();
         assert_eq!(records.len(), 1);
         let document = reviewed.unwrap().into_commit().into_document().unwrap();
-        let committed: PlanningState = document.decode(20).unwrap();
+        let committed: PlanningState = document.decode(PlanningState::VERSION).unwrap();
         let creative = &committed.drama.unwrap().creative;
         let before = &original.drama.unwrap().creative;
         assert_eq!(creative.events, before.events);
@@ -301,7 +301,7 @@ mod tests {
             let decoded = world.map(|p| {
                 p.into_document()
                     .unwrap()
-                    .decode::<PlanningState>(20)
+                    .decode::<PlanningState>(PlanningState::VERSION)
                     .unwrap()
             });
             assert_eq!(decoded, original);

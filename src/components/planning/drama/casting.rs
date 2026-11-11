@@ -116,16 +116,19 @@ pub(super) fn eligible_pool(
     pool
 }
 
+pub(super) struct CastSlot {
+    pub(super) actor: String,
+    pub(super) facet: Facet,
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn sample_cast(
     config: &DramaConfig<ConfigChecked>,
     mut pool: BTreeMap<String, Vec<Facet>>,
     overrides: &BTreeMap<String, BTreeMap<String, u64>>,
     seed: &str,
-    turn: usize,
-    at: &str,
     remaining_slots: usize,
-) -> Option<(DirectionCore, CastingTrace)> {
+) -> Option<(Vec<CastSlot>, CastingTrace)> {
     if pool.is_empty() || remaining_slots == 0 {
         return None;
     }
@@ -135,7 +138,7 @@ pub(super) fn sample_cast(
         &config.cast_size_weights().as_array().map(u64::from),
     );
     let size = (size + 1).min(pool.len()).min(remaining_slots);
-    let mut selections = Vec::new();
+    let mut slots = Vec::new();
     let mut draws = Vec::new();
     for slot in 0..size {
         let actors: Vec<_> = pool.keys().cloned().collect();
@@ -156,28 +159,13 @@ pub(super) fn sample_cast(
             facet_weights: weights_f,
             facet_roll,
         });
-        selections.push(Selection {
-            characterization: None,
-            stays_in: None,
+        slots.push(CastSlot {
             actor,
             facet: facets.swap_remove(index),
-            realization: crate::components::planning::drama::realization::Realization {
-                scale: crate::components::planning::drama::realization::Scale::SingleBeat,
-                relationship: crate::components::planning::drama::realization::Relationship::Solo,
-            },
         });
     }
-    let episode = DirectionCore {
-        id: format!("drama-{:x}", Sha256::digest(seed)),
-        selections,
-        created_turn: turn,
-        created_at: at.into(),
-        status: Status::Pending,
-        evidence: vec![],
-        reason: String::new(),
-    };
     Some((
-        episode,
+        slots,
         CastingTrace {
             cast_size_roll: size_roll,
             draws,
@@ -226,30 +214,32 @@ impl DramaState {
             let overrides = self.diversity_weights(config, &eligibility);
             trace.diversity_weights = Some(overrides);
             let pool = self.draw_pool(config, &eligibility, player);
-            if let Some((mut episode, casting)) = sample_cast(
+            if let Some((slots, casting)) = sample_cast(
                 config,
                 pool,
                 trace.diversity_weights.as_ref().unwrap(),
                 seed,
-                turn,
-                at,
                 self.allocation_budget(config).remaining(),
             ) {
                 trace.casting = Some(casting);
-                trace.kept_in_scene = Some(self.realize_selections(
-                    ctx,
-                    &eligibility,
-                    leave,
-                    &mut episode.selections,
-                ));
-                if episode.selections.is_empty() {
+                let (selections, kept_in_scene) =
+                    self.realize_selections(ctx, &eligibility, leave, slots);
+                trace.kept_in_scene = Some(kept_in_scene);
+                if selections.is_empty() {
                     trace.skip = Some("no cast actor has a legal counterpart in her scene".into());
                     return Ok(());
                 }
-                trace.realizations = Some(episode.selections.clone());
+                trace.realizations = Some(selections.clone());
                 let direction = Direction {
-                    core: episode,
-
+                    core: DirectionCore {
+                        id: format!("drama-{:x}", Sha256::digest(seed)),
+                        selections,
+                        created_turn: turn,
+                        created_at: at.into(),
+                        status: Status::Pending,
+                        evidence: vec![],
+                        reason: String::new(),
+                    },
                     opening: None,
                 };
                 self.prepare_allocation(direction, &eligibility, config, turn)?
@@ -266,8 +256,8 @@ impl DramaState {
         ctx: &DramaAdvanceContext<'_>,
         eligibility: &[Candidate],
         leave: &BTreeMap<String, DeparturePermission>,
-        selections: &mut Vec<Selection>,
-    ) -> Vec<String> {
+        slots: Vec<CastSlot>,
+    ) -> (Vec<Selection>, Vec<String>) {
         let DramaAdvanceContext {
             config,
             player,
@@ -275,8 +265,9 @@ impl DramaState {
             at,
             ..
         } = *ctx;
+        let mut selections = Vec::new();
         let mut kept_in_scene = Vec::new();
-        selections.retain_mut(|s| {
+        for s in slots {
             // Not ready to walk away from her scene: only others in it.
             let scene = self
                 .activities
@@ -299,26 +290,34 @@ impl DramaState {
             )
             .is_empty()
             {
-                kept_in_scene.push(s.actor.clone());
-                return false;
+                kept_in_scene.push(s.actor);
+                continue;
             }
             let busy = self.partner_weights(config, &local, at, &s.actor, player);
-            s.realization = crate::components::planning::drama::realization::sample_weighted(
+            let realization = crate::components::planning::drama::realization::sample_weighted(
                 &s.facet, &s.actor, &local, player, seed, &busy,
             );
-            if let Some(scene) = scene {
+            let stays_in = if let Some(scene) = scene {
                 // A player target outside her scene would also mean leaving it.
-                if s.realization
+                if realization
                     .counterpart()
                     .is_some_and(|c| !scene.participants.contains(c))
                 {
-                    kept_in_scene.push(s.actor.clone());
-                    return false;
+                    kept_in_scene.push(s.actor);
+                    continue;
                 }
-                s.stays_in = Some(scene.matter.clone());
-            }
-            true
-        });
-        kept_in_scene
+                Some(scene.matter.clone())
+            } else {
+                None
+            };
+            selections.push(Selection {
+                characterization: None,
+                actor: s.actor,
+                facet: s.facet.into(),
+                realization,
+                stays_in,
+            });
+        }
+        (selections, kept_in_scene)
     }
 }

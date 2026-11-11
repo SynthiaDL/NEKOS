@@ -172,7 +172,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         }
         let initial_context = context_storage::load_context(&self.storage, session_id).await?;
         if self.planner_enabled() {
-            planning_storage::planning_state(&self.storage, &initial_context.session).await?;
+            planning_storage::planning_state(&self.storage, &initial_context.session.boundary())
+                .await?;
         }
         let backend_session_reuse_lease =
             crate::inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
@@ -200,12 +201,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 request_id: request_id.to_owned(),
                 parent_turn_id: context.session.last_turn_id.clone(),
                 status: crate::contracts::persistence::AttemptStatus::Running,
+                linked_turn_id: None,
             })
             .await?;
         tracing::info!(
             attempt_id = %attempt_id,
             session_id = %session_id,
-            turn_sequence = context.transcript.len() + 1,
+            turn_sequence = context.next_turn_number(),
             "turn started"
         );
         let backend_session_cleanup = crate::inference::SessionReuseCleanupGuard::new(
@@ -254,12 +256,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         attempt_id: &str,
     ) -> Result<(CompletedTurn, Option<String>)> {
         let mut trace = AttemptTrace::new(&self.storage, attempt_id, request_id);
+        let root_session_id = self.storage.root_session_id(&context.session.id).await?;
         let planning = PlanningPipeline {
             storage: &self.storage,
             config: self.planner.as_ref(),
             clients: &self.clients.planning,
         };
-        let (context, plan) = Box::pin(planning.plan_world(context, input, &mut trace)).await?;
+        let (context, plan) =
+            Box::pin(planning.plan_world(context, input, &root_session_id, &mut trace)).await?;
         let narrative = TurnNarrativePipeline {
             storage: &self.storage,
             draft_client: &self.clients.draft,
@@ -282,7 +286,14 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             expression_labels,
             proposal_rejections,
         } = narrative
-            .generate(&context, input, request_id, plan, &mut trace)
+            .generate(
+                &context,
+                input,
+                request_id,
+                &root_session_id,
+                plan,
+                &mut trace,
+            )
             .await?;
         if !proposal_rejections.is_empty() {
             trace
@@ -296,10 +307,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .await?;
         }
         let pending_turn_id = Uuid::now_v7().to_string();
-        let turn_sequence = context
-            .transcript
-            .last()
-            .map_or(1, |entry| entry.turn.turn_sequence + 1);
+        let turn_sequence = context.next_turn_sequence();
         let prepared = crate::components::turns::PreparedTurn::new(&context, final_result, plan)?;
         let completed = turn_storage::commit_turn(
             &self.storage,

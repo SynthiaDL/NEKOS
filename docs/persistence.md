@@ -8,7 +8,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v20 加载、v16/v17/v18/v19 迁移 |
+| [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v21 加载、v16/v17/v18/v19/v20 迁移 |
 | [Writing persistence](../src/components/writing/persistence.rs) | 正文与 Writer 原生响应编解码、历史响应及选项读取 |
 | [ExpressionTasks persistence](../src/components/expression_tasks/persistence.rs) | 标签缓存命名空间与编解码 |
 | [Scenes persistence](../src/components/scenes/persistence.rs) | 将已检查场景转换为存储记录并导入 |
@@ -44,15 +44,15 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 ## 版本与迁移
 
-布局 v3 将 `initial_documents` 和 `commit_documents` 中的 `nekos.world` 标识统一改为 `nekos.planning`，涵盖所有分支、初始状态及 tombstone；payload、文档版本和提交关系保持不变。转换由离线迁移工具在最终事务中执行，runtime 只读写新标识，不做双名称回退。若同一边界同时存在新旧标识，唯一键冲突使事务回滚，不覆盖任一记录。v2 数据库只执行该标识转换；v1 及未标版本库先完成下述历史升级，再转换。迁移前自动备份，失败不发布 v3 标记；重复执行当前版本不再转换。
+布局 v4 将准备结果表 `activity_planner_steps(run_key, step_index, request_json, output_json)` 收敛为单键 `prepared_results(run_key, request_json, output_json)`（对 v2/v3 旧库保留 `step_index = 0` 的准备结果），并将 `scenes.in_world_time` 重命名为 `scenes.initial_time`、`generation_stages.provider` 重命名为 `generation_stages.backend`。布局 v3 将 `initial_documents` 和 `commit_documents` 中的 `nekos.world` 标识统一改为 `nekos.planning`，涵盖所有分支、初始状态及 tombstone；payload、文档版本和提交关系保持不变。转换由离线迁移工具在最终事务中执行，runtime 只读写当前标识与列名，不做双名称回退。若同一边界同时存在新旧文档标识，唯一键冲突使事务回滚，不覆盖任一记录。迁移前自动备份，失败不发布 v4 标记；重复执行当前版本不再转换。
 
-规划状态当前写入 v20，读取 v16/v17/v18/v19 时在组件边界迁移；v15 及更早世界明确拒绝。历史形状规范化与版本升级集中在 [state/migrate.rs](../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
+规划状态当前写入 v21，读取 v16/v17/v18/v19/v20 时在组件边界迁移；v15 及更早世界明确拒绝。历史形状规范化与版本升级集中在 [state/migrate.rs](../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
 
 SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/README.md) 的 `nekos-storage-migrate` 执行。运行时打开空库时直接建立当前布局；打开已有数据库时先检查布局，旧布局、未知布局和较新版本均明确拒绝，不在启动时迁移。旧库需停止所有访问它的 runtime，再显式运行工具。普通读写只使用当前布局，不向旧业务表镜像写入。
 
-[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 3，与规划状态文档 v20 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 4，与规划状态文档 v21 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
 
-布局 v2 已移除 `scenes.character_canon` 列和会话 `character_canon` 表。显式 v1 旧库由独立工具在最终事务中删除这两处数据、再完成 v3 标识转换，检查布局与外键后升级为当前版本；不重跑未标版本旧库的历史导入。准备结果（`activity_planner_steps`）、backend 会话和前缀缓存随上下文变化清空，避免复用旧设定；不删除远端资源。场景其他字段、会话关联及文档保留，移除的文本可从迁移前完整备份中恢复。
+布局 v2 已移除 `scenes.character_canon` 列和会话 `character_canon` 表。显式 v1 旧库由独立工具在最终事务中删除这两处数据、清空旧准备结果及会话/前缀缓存，再依次完成 v3 文档标识转换与 v4 表列收敛，检查布局与外键后升级为当前版本；不重跑未标版本旧库的历史导入。backend 会话和前缀缓存随上下文变化清空时不删除远端资源。场景其他字段、会话关联及文档保留，移除的文本可从迁移前完整备份中恢复。
 
 当前版本标记由新库初始化或工具成功迁移时写入。打开当前库时检查必要表及列是否可查询，不重新推断历史版本，也不重建或修复约束定义；外部手工修改 DDL 后保留版本标记不属于受保证的兼容范围。
 
@@ -74,9 +74,9 @@ SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/
 
 准备结果通过 `load_prepared_result` 读取，通过 `insert_prepared_result_if_absent` 写入；写入返回数据库中的胜出结果，保留并发插入的首个胜者及请求内容冲突检查。后端会话与前缀缓存记录定义在 `contracts::backend`，数据库仍保存相同记录。
 
-内部 Rust 名称保留的存档字段：`Direction.core` 序列化为 `episode`，`appearances_through_turn` 为 `appearances_through`，activities 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`CreativeState.selected_payoff` 在内存中以一个 `SelectedPayoff` 同时保存 hook ID 与 opening，文件仍编码为 `selected_payoff` / `payoff_opening`；两者只出现一项时拒绝解码。`setup_attempted_event_ids` 保留 `setup_attempted`。诊断的 `GenerationStage.backend` 保留序列化字段和 SQL 列 `provider`，不需要数据库或世界迁移。
+内部 Rust 名称保留的存档字段：`appearances_through_turn` 序列化为 `appearances_through`，activities 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`CreativeState.selected_payoff` 在内存中以一个 `SelectedPayoff` 同时保存 hook ID 与 opening，文件仍编码为 `selected_payoff` / `payoff_opening`；两者只出现一项时拒绝解码。`setup_attempted_event_ids` 保留 `setup_attempted`。`Direction.core`（`direction`）、`Replacement.direction_id`（`direction_id`）、`SceneRecord.initial_time`（`scenes.initial_time`）及 `GenerationStage.backend`（`generation_stages.backend`）已与存档及 SQL 字段一致。
 
-生成尝试在内存中使用 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }}`，SQL 与 JSON 继续使用原 `status` / `error` 列或字段。未知状态、失败却没有错误、非失败却附带错误均在边界拒绝，完成或幂等重复提交会明确清空 SQL error。Session 的分支来源使用 `Option<ForkOrigin { session_id, head }>`；head 自身可为空以支持从首回合前分支，不能在没有父 session 时携带父回合。原 SQL 与 JSON 字段仍由存储边界映射。
+生成尝试在内存中使用 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }}` 与 `linked_turn_id: Option<String>`，SQL 与 JSON 映射 `status` / `error` / `linked_turn_id` 列或字段。未知状态、失败却没有错误、非失败却附带错误、`running` / `failed` 携带 `linked_turn_id`，以及 `completed` / `duplicate` 缺少非空 `linked_turn_id` 均在边界拒绝；完成或幂等重复提交会明确清空 SQL error 并关联已提交回合，失败写入不会覆盖已关联回合的提交记录。Session 的分支来源使用 `Option<ForkOrigin { session_id, head }>`；head 自身可为空以支持从首回合前分支，不能在没有父 session 时携带父回合。原 SQL 与 JSON 字段仍由存储边界映射。
 
 文档查找内部通过 `Invisible | Visible(Option<Row>)` 区分无权限边界与可见查询结果；对外仍分别返回 `TurnNotFound` 或文档有无。无记录、tombstone 与 JSON null 的继承含义保持独立。
 
@@ -104,4 +104,12 @@ v18 → v19 移除方向和 facet 的人物硬保护字段。已展开方向转�
 
 ## v20 移除 Planner Metrics
 
-v19 → v20 删除 `metrics`、`window_turns`、`persona_evidence_floor` 与 `persona_evidence_watermarks`，清空旧调度 `last_trace`。旧 `pressure` 同时含基础和重复贡献，无法可靠拆分，因此一次重置为零；此后累计值正常保留，当前 v20 加载不会再清零。事件、hooks、方向及来源、活动计时、facet 出现记录、独立关系计数与历史正文均不修改。v16/v17/v18 先经过既有迁移再进入本步骤。数据库结构不变，无需原地更新历史提交。
+v19 → v20 删除 `metrics`、`window_turns`、`persona_evidence_floor` 与 `persona_evidence_watermarks`，清空旧调度 `last_trace`。旧 `pressure` 同时含基础和重复贡献，无法可靠拆分，因此一次重置为零；此后累计值正常保留，当前 v20+ 加载不会再清零。事件、hooks、方向及来源、活动计时、facet 出现记录、独立关系计数与历史正文均不修改。v16/v17/v18 先经过既有迁移再进入本步骤。数据库结构不变，无需原地更新历史提交。
+
+## v21 方向命名收敛、侧面快照精简与候选 ID 规范化
+
+v20 → v21 在 Planning 加载边界完成三项语义对齐：
+
+1. 将 `directions`、`pending_allocation.direction` 与 `ended[].direction` 中的内嵌核心键 `episode` 重命名为 `direction`，并将 `replaced[].episode_id` 及 `last_trace.assessment.reviews[].episode_id` 重命名为 `direction_id`；模型输入 brief 与 Events `reviews[].direction_id` 同步使用 `direction` / `direction_id`，当前 v21 解码对上述结构体启用 `deny_unknown_fields`。
+2. `Selection.facet` 收窄为不含抽样池 `profiles` 的 `SelectedFacet`，迁移时剥离已存档 selection 与 `last_trace.realizations` 中冗余内嵌的 `facet.profiles`。
+3. 将历史实验批次前缀（`four_facets:*`、`next_five:*`、`chocola:*`）及三段式双向后缀（`azuki_coconut:*:*`、`maple_cinnamon:*:*`）统一重映射为 `<actor>_<counterpart>:<slug>`，覆盖已存档方向 selection、`last_trace` 以及 `relationships.choice` / `relationships.trace`。v16/v17/v18/v19 先经过既有迁移链，再进入本步骤。

@@ -318,14 +318,7 @@ impl AntigravityTransport {
                 value,
                 usage,
                 metrics: ModelMetrics {
-                    duration_ms: {
-                        #[allow(
-                            clippy::cast_possible_truncation,
-                            reason = "u64 milliseconds span over 584 million years; this measures one operation"
-                        )]
-                        let millis = started.elapsed().as_millis() as u64;
-                        millis
-                    },
+                    duration_ms: super::elapsed_ms(started),
                     request_attempts: 1,
                     retry_wait_ms: 0,
                 },

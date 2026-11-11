@@ -7,13 +7,11 @@ pub use gemini::GeminiClient;
 pub use openai_compatible::OpenAiClient;
 pub(crate) use schema::{normalize_schema_for_provider, normalize_strict_schema_for_provider};
 
+pub(super) use super::{duration_ms, elapsed_ms};
 use crate::inference::{Error, Result};
 use reqwest::header::RETRY_AFTER;
 use serde::{Deserialize, de::DeserializeOwned};
-use std::{
-    net::IpAddr,
-    time::{Duration, Instant},
-};
+use std::{net::IpAddr, time::Duration};
 
 pub(super) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -88,14 +86,6 @@ pub(super) fn retryable_model_error(error: &Error, retry_timeouts: bool) -> bool
         Error::InvalidModelOutput(_) | Error::Incomplete(_) => true,
         _ => false,
     }
-}
-
-pub(super) fn elapsed_ms(started_at: Instant) -> u64 {
-    duration_ms(started_at.elapsed())
-}
-
-pub(super) fn duration_ms(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn retry_after(value: Option<&reqwest::header::HeaderValue>) -> Option<Duration> {

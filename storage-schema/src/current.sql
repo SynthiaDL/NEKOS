@@ -1,15 +1,15 @@
 -- Canonical SQLite layout. Connection settings and version publication are caller-owned.
 
-CREATE TABLE IF NOT EXISTS activity_planner_steps (
-    run_key TEXT NOT NULL, step_index INTEGER NOT NULL,
-    request_json TEXT NOT NULL, output_json TEXT NOT NULL,
-    PRIMARY KEY(run_key, step_index)
+CREATE TABLE IF NOT EXISTS prepared_results (
+    run_key TEXT PRIMARY KEY,
+    request_json TEXT NOT NULL,
+    output_json TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS scenes (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL CHECK (length(trim(title)) > 0),
-    in_world_time TEXT NOT NULL,
+    initial_time TEXT NOT NULL,
     context TEXT NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS generation_stages (
     attempt_id TEXT NOT NULL REFERENCES generation_attempts(id),
     stage_index INTEGER NOT NULL,
     stage TEXT NOT NULL,
-    provider TEXT NOT NULL,
+    backend TEXT NOT NULL,
     model TEXT NOT NULL,
     output TEXT NOT NULL,
     usage_json TEXT NOT NULL,

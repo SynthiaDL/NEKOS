@@ -208,13 +208,13 @@ pub enum DesignerTask {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpeningTask {
-    #[serde(rename = "episode")]
-    core: OpeningEpisode,
+    #[serde(rename = "direction")]
+    core: OpeningDirection,
     #[serde(flatten)]
     reference: std::collections::BTreeMap<String, Value>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct OpeningEpisode {
+struct OpeningDirection {
     selections: Vec<OpeningSelection>,
     #[serde(flatten)]
     reference: std::collections::BTreeMap<String, Value>,
@@ -286,10 +286,8 @@ impl DesignerInput {
                 .filter(|s| s.realization.scale == Scale::MultiBeat)
             {
                 required.push(s.actor.clone());
-                if s.realization.required()
-                    && let Some(actor) = s.realization.counterpart()
-                {
-                    counterparts.push(actor.clone());
+                if let Some(actor) = s.realization.required_counterpart() {
+                    counterparts.push(actor.to_owned());
                 }
             }
         }

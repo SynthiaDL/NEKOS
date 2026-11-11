@@ -116,9 +116,8 @@ impl DramaState {
                     let leave_scene = match self.activities.scene_of(actor) {
                         None => true,
                         Some(scene) => {
-                            let (t1, t2) =
-                                self.activity_minutes(scene.since.as_ref(), current_time);
-                            let estimate = scene.since.as_ref().and_then(|x| x.estimate);
+                            let (t1, t2) = self.activity_minutes(scene.since(), current_time);
+                            let estimate = scene.since().and_then(|x| x.estimate);
                             let p = time.leave_permille(estimate, t1, t2, ReleaseScope::Scene);
                             reason = format!(
                                 "{reason}; scene \"{}\" running {t2:.0} min, leave chance {p}‰",
@@ -164,7 +163,7 @@ impl DramaState {
                     .activities
                     .scene_of(&e.facts().actor)
                     .filter(|s| approacher_scene != Some(*s))
-                    .map(|s| approach(s.since.as_ref(), ReleaseScope::Scene));
+                    .map(|s| approach(s.since(), ReleaseScope::Scene));
                 self.activities
                     .current_activities()
                     .filter(|s| s.participants.iter().any(|p| p == &e.facts().actor))

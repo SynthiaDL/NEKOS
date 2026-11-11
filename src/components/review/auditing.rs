@@ -100,24 +100,9 @@ impl<R: StructuredClient> AuditExecutor<'_, R> {
     ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
         let request = audit_request(
             self.config,
-            AuditInput {
-                context: turn.context,
-                user_input: turn.input,
-                draft,
-                world_context_text: &world_context.review_world_input,
-                attempt_id: turn.attempt_id,
-                request_id: turn.request_id,
-            },
+            AuditInput::from_turn(turn, draft, &world_context.review_world_input),
         );
-        checked_audit(
-            self.client,
-            request.task,
-            world_context.proposals(),
-            &request.instructions,
-            &request.question,
-            request.context,
-        )
-        .await
+        checked_audit(self.client, world_context.proposals(), request).await
     }
 }
 impl<R: StructuredClient> RevisionContinuity<'_, R> {
@@ -129,24 +114,9 @@ impl<R: StructuredClient> RevisionContinuity<'_, R> {
     ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
         let request = continuity_request(
             self.config,
-            AuditInput {
-                context: turn.context,
-                user_input: turn.input,
-                draft,
-                world_context_text: &world_context.review_world_input,
-                attempt_id: turn.attempt_id,
-                request_id: turn.request_id,
-            },
+            AuditInput::from_turn(turn, draft, &world_context.review_world_input),
         );
-        checked_audit(
-            self.client,
-            request.task,
-            world_context.proposals(),
-            &request.instructions,
-            &request.question,
-            request.context,
-        )
-        .await
+        checked_audit(self.client, world_context.proposals(), request).await
     }
 }
 /// Review combines capability decisions without owning their detection or frequency rules.

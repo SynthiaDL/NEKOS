@@ -43,20 +43,16 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         &self,
         context: StoryContext,
         input: &str,
+        root_session_id: &str,
         trace: &mut AttemptTrace<'_>,
     ) -> Result<(StoryContext, Option<PlannedWorld>)> {
         let Some(planning_config) = self.config else {
             return Ok((context, None));
         };
         let drama_config = planning_config.drama();
-        let root = self.storage.root_session_id(&context.session.id).await?;
-        let seed_material = format!(
-            "{}:{}",
-            root,
-            context.session.last_turn_id.as_deref().unwrap_or("initial")
-        );
+        let seed_material = context.session.branch_sampling_key(root_session_id);
         let mut planner = WorldPlanningSession::new(
-            planning_storage::planning_state(self.storage, &context.session).await?,
+            planning_storage::planning_state(self.storage, &context.session.boundary()).await?,
             planning_config,
             context,
             input.into(),
@@ -91,7 +87,8 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         }
         planner.finalize_relationship_characterization()?;
         if drama_config.is_some() {
-            self.design_creative(&mut planner, &root, trace).await?;
+            self.design_creative(&mut planner, root_session_id, trace)
+                .await?;
         }
         if let Some(diagnostic) = planner.relationship_diagnostic()? {
             trace

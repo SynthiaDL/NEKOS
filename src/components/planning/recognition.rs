@@ -58,18 +58,11 @@ pub(crate) struct DrawChecked {
 }
 impl DrawVerdicts {
     fn check(self, task: &DrawCharacterizations) -> Result<DrawVerdicts<DrawChecked>> {
-        let mut seen = std::collections::BTreeSet::new();
-        if self
-            .value
-            .characterizations
-            .iter()
-            .any(|id| !task.ids.contains(id) || !seen.insert(id))
-        {
-            return Err(ComponentError::InvalidModelOutput(
-                "characterization verdicts must be unique IDs from the drawn candidate pool".into(),
-            )
-            .into());
-        }
+        crate::components::planning::characterization::validate_verdict_ids(
+            task.ids.iter().map(String::as_str),
+            &self.value.characterizations,
+            "characterization verdicts must be unique IDs from the drawn candidate pool",
+        )?;
         Ok(DrawVerdicts {
             value: self.value,
             state: DrawChecked {
@@ -108,14 +101,7 @@ impl CharacterizationTemplate {
         let selected: Vec<_> = self
             .offered
             .iter()
-            .filter(|c| {
-                selections.iter().any(|s| {
-                    s.actor == c.actor
-                        && s.facet.id == c.facet_id
-                        && s.realization.counterpart().map(String::as_str)
-                            == Some(c.counterpart.as_str())
-                })
-            })
+            .filter(|c| selections.iter().any(|s| c.matches_selection(s)))
             .collect();
         if selected.is_empty() {
             return Ok(None);

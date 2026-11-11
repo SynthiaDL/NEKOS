@@ -12,6 +12,17 @@ pub struct BackgroundState {
     pub foreground: Vec<String>,
 }
 
+pub fn pair_in_scene(foreground: &[String], player: &str, actor: &str, counterpart: &str) -> bool {
+    foreground.iter().any(|a| a == actor)
+        && (counterpart == player || foreground.iter().any(|a| a == counterpart))
+}
+
+impl BackgroundState {
+    pub fn has_pair_in_scene(&self, player: &str, actor: &str, counterpart: &str) -> bool {
+        pair_in_scene(&self.foreground, player, actor, counterpart)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,6 +100,17 @@ mod tests {
         assert_eq!(next.actors["b"].action, "正在烤面包");
         u.foreground.push("player".into());
         assert!(state.apply(&u, &cast(), "player", NOW).is_err());
+    }
+    #[test]
+    fn pair_in_scene_handles_player_and_offscreen_counterparts() {
+        let state = BackgroundState {
+            actors: BTreeMap::new(),
+            foreground: vec!["a".into(), "c".into()],
+        };
+        assert!(state.has_pair_in_scene("player", "a", "player"));
+        assert!(state.has_pair_in_scene("player", "a", "c"));
+        assert!(!state.has_pair_in_scene("player", "a", "b"));
+        assert!(!state.has_pair_in_scene("player", "b", "player"));
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

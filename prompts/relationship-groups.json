@@ -22,11 +22,11 @@
     "counterpart": "椰子",
     "definition": "红豆实际享受与椰子说笑、友好较劲或共同体验，主动邀请、分享自己的乐趣或表达想与妹妹相处；单纯批评、管束或独自表达口味不够。",
     "candidate_ids": [
-      "azuki_coconut:reciprocal_banter:azuki",
-      "azuki_coconut:shared_enjoyment:azuki",
-      "azuki_coconut:invite_and_accept:azuki",
-      "azuki_coconut:different_wants:azuki",
-      "azuki_coconut:friendly_dare:azuki",
+      "azuki_coconut:reciprocal_banter",
+      "azuki_coconut:shared_enjoyment",
+      "azuki_coconut:invite_and_accept",
+      "azuki_coconut:different_wants",
+      "azuki_coconut:friendly_dare",
       "azuki_coconut:invite_company"
     ]
   },
@@ -36,12 +36,12 @@
     "counterpart": "红豆",
     "definition": "椰子实际向红豆分享自己的兴趣、口味或玩兴，邀请姐姐参与、与她友好玩闹或享受姐妹相处；普通任务交接或只顾自己吃玩不够。",
     "candidate_ids": [
-      "azuki_coconut:shared_enjoyment:coconut",
-      "azuki_coconut:invite_and_accept:coconut",
-      "azuki_coconut:different_wants:coconut",
-      "azuki_coconut:friendly_dare:coconut",
-      "four_facets:c_capability_display",
-      "four_facets:c_capable_and_cute",
+      "coconut_azuki:shared_enjoyment",
+      "coconut_azuki:invite_and_accept",
+      "coconut_azuki:different_wants",
+      "coconut_azuki:friendly_dare",
+      "coconut_azuki:capability_display",
+      "coconut_azuki:capable_and_cute",
       "coconut_azuki:playful_company",
       "coconut_azuki:fond_tease"
     ]
@@ -52,13 +52,13 @@
     "counterpart": "桂",
     "definition": "枫实际表达享受与桂相伴、一起音乐或交流喜好，或在桂的欣赏、亲昵和逗弄中流露自身喜爱、害羞或想靠近；一般纠正或仅同场不够。",
     "candidate_ids": [
-      "maple_cinnamon:shared_music:maple",
-      "maple_cinnamon:admiring_fondness:maple",
-      "maple_cinnamon:playful_exposure:maple",
-      "maple_cinnamon:different_preferences:maple",
-      "maple_cinnamon:mutual_company:maple",
-      "maple_cinnamon:weakspot_tease:maple",
-      "maple_cinnamon:concrete_innuendo:maple"
+      "maple_cinnamon:shared_music",
+      "maple_cinnamon:admiring_fondness",
+      "maple_cinnamon:playful_exposure",
+      "maple_cinnamon:different_preferences",
+      "maple_cinnamon:mutual_company",
+      "maple_cinnamon:weakspot_tease",
+      "maple_cinnamon:concrete_innuendo"
     ]
   },
   {
@@ -67,13 +67,13 @@
     "counterpart": "枫",
     "definition": "桂实际欣赏枫的声音或具体模样，想加入音乐、主动亲近相伴，或在亲昵玩闹中显露对枫的喜爱；一般工作协作或仅同场不够。",
     "candidate_ids": [
-      "maple_cinnamon:shared_music:cinnamon",
-      "maple_cinnamon:admiring_fondness:cinnamon",
-      "maple_cinnamon:playful_exposure:cinnamon",
-      "maple_cinnamon:different_preferences:cinnamon",
-      "maple_cinnamon:mutual_company:cinnamon",
-      "maple_cinnamon:weakspot_tease:cinnamon",
-      "maple_cinnamon:concrete_innuendo:cinnamon"
+      "cinnamon_maple:shared_music",
+      "cinnamon_maple:admiring_fondness",
+      "cinnamon_maple:playful_exposure",
+      "cinnamon_maple:different_preferences",
+      "cinnamon_maple:mutual_company",
+      "cinnamon_maple:weakspot_tease",
+      "cinnamon_maple:concrete_innuendo"
     ]
   },
   {
@@ -82,11 +82,11 @@
     "counterpart": "嘉祥",
     "definition": "时雨实际享受和嘉祥共处的具体日常、表达浪漫理解，或主动提出亲近、陪伴和共同体验的愿望；只按家务分工做事或仅称呼哥哥不够。",
     "candidate_ids": [
-      "four_facets:s1_playful_domestic",
-      "four_facets:s1_sincere_living",
-      "four_facets:s2_direct_request",
-      "four_facets:s2_playful_pretext",
-      "four_facets:s2_shared_invitation"
+      "shigure_kashou:playful_domestic",
+      "shigure_kashou:sincere_living",
+      "shigure_kashou:direct_request",
+      "shigure_kashou:playful_pretext",
+      "shigure_kashou:shared_invitation"
     ]
   },
   {
@@ -95,9 +95,9 @@
     "counterpart": "嘉祥",
     "definition": "巧克力实际为自己完成的成果或帮上嘉祥而高兴、主动展示，或借成果争取嘉祥的认可和亲近；仅完成任务或嘉祥单方面夸奖而巧克力未表现不够。",
     "candidate_ids": [
-      "four_facets:h_proud_show",
-      "four_facets:h_useful_help",
-      "four_facets:h_reward_closeness"
+      "chocola_kashou:proud_show",
+      "chocola_kashou:useful_help",
+      "chocola_kashou:reward_closeness"
     ]
   },
   {
@@ -106,8 +106,8 @@
     "counterpart": "嘉祥",
     "definition": "香草实际向嘉祥表达自己的食物偏好、做出取舍，或分享动物影像、生物图鉴及海洋生物内容中的兴趣与发现；一般解释事实或只替别人作决定不够。",
     "candidate_ids": [
-      "next_five:v_choose",
-      "next_five:v_share"
+      "vanilla_kashou:choose",
+      "vanilla_kashou:share"
     ]
   },
   {
@@ -116,9 +116,9 @@
     "counterpart": "香草",
     "definition": "巧克力实际向香草分享自己的发现、乐趣和好吃的东西，留意她已知的喜好，主动邀请她共同体验或享受相伴；只顾自己吃玩或普通任务交接不够。",
     "candidate_ids": [
-      "chocola:share_own_interest",
-      "chocola:notice_family_interest",
-      "chocola:curious_engagement"
+      "chocola_vanilla:share_own_interest",
+      "chocola_vanilla:notice_family_interest",
+      "chocola_vanilla:curious_engagement"
     ]
   },
   {

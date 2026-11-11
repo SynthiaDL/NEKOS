@@ -2,25 +2,12 @@
 use super::{StoryContext, TranscriptTurn};
 use crate::components::persistence::{Error, Result};
 use crate::components::writing::persistence::narratives;
-use crate::contracts::persistence::Session;
+use crate::contracts::persistence::{ArchivedTurn, Session};
 use crate::storage::Storage;
 
 pub async fn transcript(storage: &Storage, session_id: &str) -> Result<Vec<TranscriptTurn>> {
     let turns = storage.history(session_id).await?;
-    let ids = turns.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
-    let mut texts = narratives(storage, &ids).await?;
-    turns
-        .into_iter()
-        .map(|turn| {
-            let narrative = texts
-                .remove(&turn.id)
-                .ok_or_else(|| {
-                    Error::InvalidStoredDocument(format!("missing narrative for {}", turn.id))
-                })?
-                .narrative;
-            Ok(TranscriptTurn { turn, narrative })
-        })
-        .collect()
+    hydrate_transcript(storage, turns).await
 }
 
 pub async fn load_context(storage: &Storage, session_id: &str) -> Result<StoryContext> {
@@ -47,17 +34,26 @@ async fn transcript_at(storage: &Storage, session: &Session) -> Result<Vec<Trans
     let turns = storage
         .history_from_head(session.last_turn_id.clone(), None)
         .await?;
-    let mut texts = narratives(
-        storage,
-        &turns.iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
-    )
-    .await?;
+    hydrate_transcript(storage, turns).await
+}
+
+async fn hydrate_transcript(
+    storage: &Storage,
+    turns: Vec<ArchivedTurn>,
+) -> Result<Vec<TranscriptTurn>> {
+    let ids = turns.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    let mut texts = narratives(storage, &ids).await?;
     turns
         .into_iter()
         .map(|turn| {
             let narrative = texts
                 .remove(&turn.id)
-                .ok_or_else(|| Error::InvalidStoredDocument("missing committed narrative".into()))?
+                .ok_or_else(|| {
+                    Error::InvalidStoredDocument(format!(
+                        "missing committed narrative for {}",
+                        turn.id
+                    ))
+                })?
                 .narrative;
             Ok(TranscriptTurn { turn, narrative })
         })

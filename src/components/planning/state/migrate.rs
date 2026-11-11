@@ -1,23 +1,36 @@
-//! Historical v16/v17/v18/v19 payloads migrate only at the stored-document boundary.
+//! Historical v16/v17/v18/v19/v20 payloads migrate only at the stored-document boundary.
 //! Model outputs and live domain transitions must already use the current shape.
 use serde_json::{Value, json};
+
+fn resolve_committed_turn(
+    drama: Option<&serde_json::Map<String, Value>>,
+    committed_turn: Option<usize>,
+) -> crate::components::error::Result<usize> {
+    let inferred = drama
+        .and_then(|drama| drama.get("window_turns"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .max()
+        .unwrap_or(0)
+        .max(
+            drama
+                .and_then(|drama| drama.get("appearances_through"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        );
+    let inferred = usize::try_from(inferred)
+        .map_err(|_| crate::components::error::Error::IncompatiblePlanningState)?;
+    Ok(committed_turn.unwrap_or(inferred))
+}
 
 /// Begin relationship scheduling at the loaded commit, without replaying pre-feature history.
 pub(super) fn migrate_v17_to_v18(
     mut world: Value,
     committed_turn: Option<usize>,
 ) -> crate::components::error::Result<Value> {
-    let inferred = world["drama"]["window_turns"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_u64)
-        .max()
-        .unwrap_or(0)
-        .max(world["drama"]["appearances_through"].as_u64().unwrap_or(0));
-    let inferred = usize::try_from(inferred)
-        .map_err(|_| crate::components::error::Error::IncompatiblePlanningState)?;
-    let boundary = committed_turn.unwrap_or(inferred);
+    let boundary = resolve_committed_turn(world["drama"].as_object(), committed_turn)?;
     let state = crate::components::planning::relationship::State {
         through: boundary,
         last_advanced_turn: boundary,
@@ -53,18 +66,7 @@ pub(super) fn migrate_v18_to_v19(
     mut world: Value,
     committed_turn: Option<usize>,
 ) -> crate::components::error::Result<Value> {
-    let inferred = world["drama"]["window_turns"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_u64)
-        .max()
-        .unwrap_or(0)
-        .max(world["drama"]["appearances_through"].as_u64().unwrap_or(0));
-    let turn = committed_turn.unwrap_or(
-        usize::try_from(inferred)
-            .map_err(|_| crate::components::error::Error::IncompatiblePlanningState)?,
-    );
+    let turn = resolve_committed_turn(world["drama"].as_object(), committed_turn)?;
     if let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) {
         drama.remove("protected_actors");
         let directions = drama
@@ -299,23 +301,7 @@ pub(super) fn migrate_v16_to_v17(
     let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) else {
         return Ok(world);
     };
-    let inferred = drama
-        .get("window_turns")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_u64)
-        .max()
-        .unwrap_or(0)
-        .max(
-            drama
-                .get("appearances_through")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-        );
-    let inferred = usize::try_from(inferred)
-        .map_err(|_| crate::components::error::Error::IncompatiblePlanningState)?;
-    let boundary = committed_turn.unwrap_or(inferred);
+    let boundary = resolve_committed_turn(Some(&*drama), committed_turn)?;
     // The runtime has the exact commit boundary; standalone decode can also be used for
     // historical fixtures whose latest evidence boundary is recorded in gameplay state.
     drama.insert("persona_evidence_floor".into(), json!(boundary));
@@ -400,6 +386,192 @@ pub(super) fn migrate_v19_to_v20(mut world: Value) -> Value {
     world
 }
 
+fn canonical_candidate_id(id: &str) -> Option<&'static str> {
+    match id {
+        "azuki_coconut:reciprocal_banter:azuki" => Some("azuki_coconut:reciprocal_banter"),
+        "azuki_coconut:shared_enjoyment:azuki" => Some("azuki_coconut:shared_enjoyment"),
+        "azuki_coconut:shared_enjoyment:coconut" => Some("coconut_azuki:shared_enjoyment"),
+        "azuki_coconut:invite_and_accept:azuki" => Some("azuki_coconut:invite_and_accept"),
+        "azuki_coconut:invite_and_accept:coconut" => Some("coconut_azuki:invite_and_accept"),
+        "azuki_coconut:different_wants:azuki" => Some("azuki_coconut:different_wants"),
+        "azuki_coconut:different_wants:coconut" => Some("coconut_azuki:different_wants"),
+        "azuki_coconut:friendly_dare:azuki" => Some("azuki_coconut:friendly_dare"),
+        "azuki_coconut:friendly_dare:coconut" => Some("coconut_azuki:friendly_dare"),
+        "maple_cinnamon:shared_music:maple" => Some("maple_cinnamon:shared_music"),
+        "maple_cinnamon:shared_music:cinnamon" => Some("cinnamon_maple:shared_music"),
+        "maple_cinnamon:admiring_fondness:maple" => Some("maple_cinnamon:admiring_fondness"),
+        "maple_cinnamon:admiring_fondness:cinnamon" => Some("cinnamon_maple:admiring_fondness"),
+        "maple_cinnamon:playful_exposure:maple" => Some("maple_cinnamon:playful_exposure"),
+        "maple_cinnamon:playful_exposure:cinnamon" => Some("cinnamon_maple:playful_exposure"),
+        "maple_cinnamon:different_preferences:maple" => {
+            Some("maple_cinnamon:different_preferences")
+        }
+        "maple_cinnamon:different_preferences:cinnamon" => {
+            Some("cinnamon_maple:different_preferences")
+        }
+        "maple_cinnamon:mutual_company:maple" => Some("maple_cinnamon:mutual_company"),
+        "maple_cinnamon:mutual_company:cinnamon" => Some("cinnamon_maple:mutual_company"),
+        "maple_cinnamon:weakspot_tease:maple" => Some("maple_cinnamon:weakspot_tease"),
+        "maple_cinnamon:weakspot_tease:cinnamon" => Some("cinnamon_maple:weakspot_tease"),
+        "maple_cinnamon:concrete_innuendo:maple" => Some("maple_cinnamon:concrete_innuendo"),
+        "maple_cinnamon:concrete_innuendo:cinnamon" => Some("cinnamon_maple:concrete_innuendo"),
+        "four_facets:s1_playful_domestic" => Some("shigure_kashou:playful_domestic"),
+        "four_facets:s1_sincere_living" => Some("shigure_kashou:sincere_living"),
+        "four_facets:s2_direct_request" => Some("shigure_kashou:direct_request"),
+        "four_facets:s2_playful_pretext" => Some("shigure_kashou:playful_pretext"),
+        "four_facets:s2_shared_invitation" => Some("shigure_kashou:shared_invitation"),
+        "four_facets:h_proud_show" => Some("chocola_kashou:proud_show"),
+        "four_facets:h_useful_help" => Some("chocola_kashou:useful_help"),
+        "four_facets:h_reward_closeness" => Some("chocola_kashou:reward_closeness"),
+        "four_facets:c_capability_display" => Some("coconut_azuki:capability_display"),
+        "four_facets:c_capable_and_cute" => Some("coconut_azuki:capable_and_cute"),
+        "next_five:s_tease" => Some("shigure_coconut:tease"),
+        "next_five:s_join" => Some("shigure_vanilla:join"),
+        "next_five:s_record" => Some("shigure_azuki:record"),
+        "next_five:m_taste" => Some("maple_kashou:taste"),
+        "next_five:m_invite" => Some("maple_kashou:invite"),
+        "next_five:v_choose" => Some("vanilla_kashou:choose"),
+        "next_five:v_share" => Some("vanilla_kashou:share"),
+        "chocola:share_own_interest" => Some("chocola_vanilla:share_own_interest"),
+        "chocola:notice_family_interest" => Some("chocola_vanilla:notice_family_interest"),
+        "chocola:curious_engagement" => Some("chocola_vanilla:curious_engagement"),
+        _ => None,
+    }
+}
+
+fn remap_candidate_value(value: Option<&mut Value>) {
+    if let Some(slot) = value
+        && let Some(mapped) = slot.as_str().and_then(canonical_candidate_id)
+    {
+        *slot = Value::String(mapped.into());
+    }
+}
+
+fn migrate_selection_v20_to_v21(selection: &mut Value) {
+    if let Some(facet) = selection.get_mut("facet") {
+        remove(facet, "profiles");
+    }
+    if let Some(chosen) = selection.get_mut("characterization") {
+        remap_candidate_value(chosen.get_mut("id"));
+    }
+}
+
+fn migrate_direction_v20_to_v21(direction: &mut Value) -> crate::components::error::Result<()> {
+    let row = direction
+        .as_object_mut()
+        .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+    if row.contains_key("direction") {
+        return Err(crate::components::error::Error::IncompatiblePlanningState);
+    }
+    let mut core = row
+        .remove("episode")
+        .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+    for selection in items(core.get_mut("selections")) {
+        migrate_selection_v20_to_v21(selection);
+    }
+    row.insert("direction".into(), core);
+    Ok(())
+}
+
+/// Rename persisted `episode`/`episode_id` keys to `direction`/`direction_id`, strip embedded
+/// facet sampling `profiles` from saved selections, and remap legacy characterization IDs.
+pub(super) fn migrate_v20_to_v21(mut world: Value) -> crate::components::error::Result<Value> {
+    if let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) {
+        let directions = drama
+            .get_mut("directions")
+            .and_then(Value::as_array_mut)
+            .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+        for direction in directions {
+            migrate_direction_v20_to_v21(direction)?;
+        }
+        if let Some(pending) = drama.get_mut("pending_allocation")
+            && !pending.is_null()
+        {
+            let direction = pending
+                .as_object_mut()
+                .and_then(|row| row.get_mut("direction"))
+                .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+            migrate_direction_v20_to_v21(direction)?;
+        }
+        let ended = drama
+            .get_mut("ended")
+            .and_then(Value::as_array_mut)
+            .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+        for retired in ended {
+            let direction = retired
+                .as_object_mut()
+                .and_then(|row| row.get_mut("direction"))
+                .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+            migrate_direction_v20_to_v21(direction)?;
+        }
+        let replaced = drama
+            .get_mut("replaced")
+            .and_then(Value::as_array_mut)
+            .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+        for item in replaced {
+            let row = item
+                .as_object_mut()
+                .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+            if row.contains_key("direction_id") {
+                return Err(crate::components::error::Error::IncompatiblePlanningState);
+            }
+            let id = row
+                .remove("episode_id")
+                .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+            row.insert("direction_id".into(), id);
+        }
+        if let Some(trace) = drama.get_mut("last_trace").and_then(Value::as_object_mut) {
+            if let Some(assessment) = trace.get_mut("assessment").and_then(Value::as_object_mut) {
+                for review in items(assessment.get_mut("reviews")) {
+                    let row = review
+                        .as_object_mut()
+                        .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+                    if row.contains_key("direction_id") {
+                        return Err(crate::components::error::Error::IncompatiblePlanningState);
+                    }
+                    let id = row
+                        .remove("episode_id")
+                        .ok_or(crate::components::error::Error::IncompatiblePlanningState)?;
+                    row.insert("direction_id".into(), id);
+                }
+                for candidate in items(assessment.get_mut("characterizations")) {
+                    remap_candidate_value(Some(candidate));
+                }
+            }
+            for selection in items(trace.get_mut("realizations")) {
+                migrate_selection_v20_to_v21(selection);
+            }
+            for draw in items(trace.get_mut("characterizations")) {
+                remap_candidate_value(draw.get_mut("chosen"));
+                for candidate in items(draw.get_mut("candidates")) {
+                    remap_candidate_value(Some(candidate));
+                }
+            }
+        }
+    }
+    if let Some(relationships) = world
+        .get_mut("relationships")
+        .and_then(Value::as_object_mut)
+    {
+        if let Some(choice) = relationships.get_mut("choice") {
+            remap_candidate_value(choice.get_mut("candidate_id"));
+        }
+        if let Some(trace) = relationships
+            .get_mut("trace")
+            .and_then(Value::as_object_mut)
+        {
+            remap_candidate_value(trace.get_mut("chosen_candidate"));
+            for group in items(trace.get_mut("groups")) {
+                for id in items(group.get_mut("candidate_ids")) {
+                    remap_candidate_value(Some(id));
+                }
+            }
+        }
+    }
+    world["version"] = json!(21);
+    Ok(world)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,7 +649,7 @@ mod tests {
         old["drama"]["last_trace"] =
             json!({"turn":9000,"topology_adjustments":["diagnostic only"]});
         let decoded = PlanningState::decode_at(&old.to_string(), Some(20)).unwrap();
-        assert_eq!(decoded.version, 20);
+        assert_eq!(decoded.version, 21);
         let drama = decoded.drama.as_ref().unwrap();
         assert_eq!(json!(drama.pressure), json!(0.0));
         let saved = serde_json::to_value(&decoded).unwrap();
@@ -525,7 +697,7 @@ mod tests {
         assert_eq!(activities.turns[0].activities.len(), 1);
         let activity = &activities.turns[0].activities[0];
         assert!(activity.continues.is_none());
-        assert_eq!(activity.since.as_ref().unwrap().turn, Some(2));
+        assert_eq!(activity.since().unwrap().turn, Some(2));
         assert_eq!(activity.matter, "making tea");
     }
 
@@ -542,5 +714,191 @@ mod tests {
         let mut old = historical();
         old["drama"]["directions"] = json!("corrupt");
         assert!(PlanningState::decode(&old.to_string()).is_err());
+    }
+
+    fn sample_v20_selection() -> Value {
+        json!({
+            "actor": "巧克力",
+            "facet": {
+                "id": "chocola_3",
+                "characters": ["巧克力"],
+                "description": "展示做好的成果",
+                "impact": "single_or_multi_beat",
+                "profiles": [{
+                    "scale": "single_beat",
+                    "scale_weight": 1,
+                    "relation_weight": 1,
+                    "required": true,
+                    "relation": "interaction",
+                    "target": "player"
+                }]
+            },
+            "realization": {
+                "scale": "single_beat",
+                "required": true,
+                "relation": "interaction",
+                "counterpart": "嘉祥",
+                "player_dependent": true
+            },
+            "characterization": {
+                "id": "four_facets:h_proud_show",
+                "characterization": "展示刚完成的成果"
+            }
+        })
+    }
+
+    fn sample_v20_world() -> Value {
+        let mut old = serde_json::to_value(PlanningState::default()).unwrap();
+        old["version"] = json!(20);
+        let v20_selection = sample_v20_selection();
+        let v20_direction = json!({
+            "episode": {
+                "id": "d1",
+                "selections": [v20_selection.clone()],
+                "created_turn": 2,
+                "created_at": "2026-10-01T12:00:00Z",
+                "status": "pending",
+                "evidence": [],
+                "reason": "test"
+            },
+            "opening": null
+        });
+        old["drama"]["directions"] = json!([v20_direction.clone()]);
+        old["drama"]["pending_allocation"] = json!({
+            "direction": v20_direction.clone(),
+            "eligibility": []
+        });
+        old["drama"]["ended"] = json!([{
+            "direction": v20_direction,
+            "exit": "completed",
+            "turn": 2,
+            "reason": "done"
+        }]);
+        old["drama"]["replaced"] = json!([{
+            "actor": "巧克力",
+            "episode_id": "d0",
+            "role": "holder",
+            "by": "d1"
+        }]);
+        old["drama"]["last_trace"] = json!({
+            "turn": 2,
+            "assessment": {
+                "reviews": [{
+                    "episode_id": "d0",
+                    "status": "completed",
+                    "evidence": [{"actor": "巧克力", "facet_id": "chocola_3", "realized": true, "turn": 2}]
+                }],
+                "characterizations": ["four_facets:h_proud_show", "next_five:v_share"]
+            },
+            "realizations": [v20_selection],
+            "characterizations": [{
+                "actor": "巧克力",
+                "facet_id": "chocola_3",
+                "counterpart": "嘉祥",
+                "candidates": ["four_facets:h_proud_show", "four_facets:h_useful_help"],
+                "chosen": "four_facets:h_proud_show"
+            }]
+        });
+        old["relationships"]["choice"] = json!({
+            "turn": 2,
+            "group_id": "chocola_vanilla_sharing",
+            "actor": "巧克力",
+            "counterpart": "香草",
+            "candidate_id": "chocola:notice_family_interest",
+            "characterization": "叫香草来看"
+        });
+        old["relationships"]["trace"] = json!({
+            "turn": 2,
+            "groups": [{
+                "group_id": "coconut_azuki_company",
+                "candidate_ids": ["azuki_coconut:shared_enjoyment:coconut", "four_facets:c_capability_display"],
+                "missed_before": 1,
+                "missed_after": 2,
+                "probability": 0.4
+            }],
+            "selected_group": "chocola_vanilla_sharing",
+            "group_roll": 0,
+            "trigger_roll": 0.1,
+            "candidate_roll": 0,
+            "chosen_candidate": "chocola:notice_family_interest"
+        });
+        old
+    }
+
+    #[test]
+    fn v20_migrates_direction_keys_strips_facet_profiles_and_remaps_candidate_ids() {
+        let old = sample_v20_world();
+        let state = PlanningState::decode(&old.to_string()).unwrap();
+        assert_eq!(state.version, 21);
+        let drama = state.drama.as_ref().unwrap();
+        assert_eq!(
+            drama.directions[0].core.selections[0]
+                .characterization
+                .as_ref()
+                .unwrap()
+                .id,
+            "chocola_kashou:proud_show"
+        );
+        assert_eq!(drama.replaced[0].direction_id, "d0");
+        assert_eq!(
+            state.relationships.choice.as_ref().unwrap().candidate_id,
+            "chocola_vanilla:notice_family_interest"
+        );
+        assert_eq!(
+            state
+                .relationships
+                .trace
+                .as_ref()
+                .unwrap()
+                .chosen_candidate
+                .as_deref(),
+            Some("chocola_vanilla:notice_family_interest")
+        );
+        assert_eq!(
+            state.relationships.trace.as_ref().unwrap().groups[0].candidate_ids,
+            vec![
+                "coconut_azuki:shared_enjoyment",
+                "coconut_azuki:capability_display"
+            ]
+        );
+        let saved = serde_json::to_value(&state).unwrap();
+        assert!(saved["drama"]["directions"][0].get("episode").is_none());
+        assert_eq!(saved["drama"]["directions"][0]["direction"]["id"], "d1");
+        assert!(
+            saved["drama"]["directions"][0]["direction"]["selections"][0]["facet"]
+                .get("profiles")
+                .is_none()
+        );
+        assert!(
+            saved["drama"]["last_trace"]["realizations"][0]["facet"]
+                .get("profiles")
+                .is_none()
+        );
+        assert_eq!(
+            saved["drama"]["last_trace"]["characterizations"][0]["chosen"],
+            "chocola_kashou:proud_show"
+        );
+        assert!(
+            saved["drama"]["last_trace"]["assessment"]["reviews"][0]
+                .get("episode_id")
+                .is_none()
+        );
+        assert_eq!(
+            saved["drama"]["last_trace"]["assessment"]["reviews"][0]["direction_id"],
+            "d0"
+        );
+        assert_eq!(
+            saved["drama"]["last_trace"]["assessment"]["characterizations"],
+            json!(["chocola_kashou:proud_show", "vanilla_kashou:share"])
+        );
+        // Conflicting direction_id inside a v20 trace review must be rejected.
+        let mut conflicting_trace = old.clone();
+        conflicting_trace["drama"]["last_trace"]["assessment"]["reviews"][0]["direction_id"] =
+            json!("d1");
+        assert!(PlanningState::decode(&conflicting_trace.to_string()).is_err());
+        // Current v21 documents must reject legacy v20 keys directly.
+        let mut legacy_marked_v21 = old;
+        legacy_marked_v21["version"] = json!(21);
+        assert!(PlanningState::decode(&legacy_marked_v21.to_string()).is_err());
     }
 }

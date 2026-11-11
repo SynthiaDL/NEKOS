@@ -234,7 +234,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
             .all(|d| d["opening"].is_null())
     );
     let current = storage.get_session(&session.id).await.unwrap();
-    let world = planning_state(&storage, &current).await.unwrap();
+    let world = planning_state(&storage, &current.boundary()).await.unwrap();
     let state = world.drama.as_ref().unwrap();
     assert_eq!(state.creative.proposal_rejections.len(), 1);
     assert!(state.creative.events.is_empty());
@@ -268,7 +268,10 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         .fork_before(&session.id, &later.turn_id)
         .await
         .unwrap();
-    assert_eq!(planning_state(&storage, &fork).await.unwrap(), world);
+    assert_eq!(
+        planning_state(&storage, &fork.boundary()).await.unwrap(),
+        world
+    );
 }
 
 #[tokio::test]
@@ -296,7 +299,7 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         .run_turn(&session.id, "今天先看看，不一定做。", "verify-supply")
         .await
         .unwrap();
-    let state = planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+    let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
         .drama
@@ -319,7 +322,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
-        let before = planning_state(&storage, &session).await.unwrap();
+        let before = planning_state(&storage, &session.boundary()).await.unwrap();
         let creator = SupplyCreator::default();
         let corrector = ProposalCorrector {
             invalid_attempts: if protocol_failure { 9 } else { 0 },
@@ -340,7 +343,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
                 .is_err()
         );
         assert_eq!(
-            planning_state(&storage, &storage.get_session(&session.id).await.unwrap())
+            planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
                 .await
                 .unwrap(),
             before

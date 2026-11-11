@@ -168,13 +168,7 @@ impl<W: StructuredClient> Writing<'_, W> {
 // Model-native metadata and hidden thought text cannot cross a Writer model boundary.
 fn transfer_history(history: &mut [ModelContent]) -> Result<()> {
     for message in history {
-        let text = message
-            .parts
-            .iter()
-            .filter(|p| p["thought"] != true)
-            .filter_map(|p| p["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = message.visible_text();
         if text.is_empty() {
             return Err(ComponentError::InvalidModelOutput(
                 "cannot transfer a native message without visible text to a different Writer model"

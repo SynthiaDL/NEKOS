@@ -110,6 +110,11 @@ pub enum HookStatus {
     Recovered,
     Invalidated,
 }
+impl HookStatus {
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Proposed | Self::Established | Self::Ready)
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HookReview {
@@ -176,9 +181,8 @@ impl Opening {
                 .selection_actors
                 .iter()
                 .all(|a| self.actors.contains(a))
-            && self.selection_actors.iter().collect::<BTreeSet<_>>().len()
-                == self.selection_actors.len()
-            && self.actors.iter().collect::<BTreeSet<_>>().len() == self.actors.len()
+            && crate::components::has_unique_elements(&self.selection_actors)
+            && crate::components::has_unique_elements(&self.actors)
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -377,7 +381,7 @@ impl CreativeState {
                 || e.matter.trim().is_empty()
                 || e.evidence.is_empty()
                 || e.actors.is_empty()
-                || e.actors.iter().collect::<BTreeSet<_>>().len() != e.actors.len()
+                || !crate::components::has_unique_elements(&e.actors)
                 || e.actors.iter().any(|a| !characters.contains(a))
                 || (e.status == EventStatus::Waiting && e.unresolved.is_empty())
                 || (e.status == EventStatus::Waiting
@@ -423,11 +427,7 @@ impl CreativeState {
                     merged.evidence.push(citation.clone());
                 }
             }
-            if matches!(
-                old.status,
-                EventStatus::Completed | EventStatus::Interrupted
-            ) && old != &merged
-            {
+            if !old.status.is_open() && old != &merged {
                 return Err(invalid("cannot reopen or rewrite a closed actual event"));
             }
             if old != &merged && update.evidence.is_empty() {
@@ -465,7 +465,7 @@ impl CreativeState {
                 .iter_mut()
                 .find(|h| h.id == r.id)
                 .ok_or_else(|| invalid("update references unknown hook"))?;
-            if matches!(h.status, HookStatus::Recovered | HookStatus::Invalidated) {
+            if !h.status.is_open() {
                 return Err(invalid("closed hook cannot be reviewed again"));
             }
             if r.reason.trim().is_empty() {
@@ -528,6 +528,13 @@ impl CreativeState {
     fn clear_turn_selection(&mut self) {
         self.selected_payoff = None;
     }
+    pub fn proposed_setups_at(&self, turn: usize) -> impl Iterator<Item = &Hook> {
+        self.hooks.iter().filter(move |h| {
+            h.status == HookStatus::Proposed
+                && h.created_turn == turn
+                && !self.hook_plan_blocked(&h.id)
+        })
+    }
     pub fn ready_hook(&self) -> Option<&Hook> {
         self.hooks
             .iter()
@@ -537,10 +544,7 @@ impl CreativeState {
     pub fn closed_unattempted(&self) -> Vec<&ActualEvent> {
         self.events
             .iter()
-            .filter(|e| {
-                matches!(e.status, EventStatus::Completed | EventStatus::Interrupted)
-                    && !self.setup_attempted_event_ids.contains(&e.id)
-            })
+            .filter(|e| !e.status.is_open() && !self.setup_attempted_event_ids.contains(&e.id))
             .collect()
     }
     pub fn recent(&self, limit: usize) -> Vec<&ActualEvent> {

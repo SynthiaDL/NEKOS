@@ -196,20 +196,17 @@ async fn execute_with_feedback_check<T: ProposalFeedbackPayload, C: ReviewCall<T
 
 pub(crate) async fn checked_audit<R: StructuredClient>(
     client: &R,
-    task: AuditTask,
     proposals: &ProposalCatalog,
-    instructions: &str,
-    question: &str,
-    context: LogicalContext,
+    request: super::requests::AuditRequest,
 ) -> crate::Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
     execute_with_feedback_check(
         proposals,
-        context,
+        request.context,
         AuditCall {
             client,
-            task,
-            instructions,
-            question,
+            task: request.task,
+            instructions: &request.instructions,
+            question: &request.question,
         },
     )
     .await

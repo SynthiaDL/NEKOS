@@ -15,17 +15,26 @@ impl DramaState {
         self.directions.iter()
     }
 
+    /// Selections allocated at `turn`, across committed directions and any pending allocation.
+    pub fn drawn_selections(&self, turn: usize) -> Vec<&super::Selection> {
+        self.directions
+            .iter()
+            .chain(self.pending_allocation.iter().map(|p| &p.direction))
+            .filter(|d| d.core.created_turn == turn)
+            .flat_map(|d| &d.core.selections)
+            .collect()
+    }
+
     /// Each NPC's live direction membership: selection actor or required counterpart.
     pub fn occupancy(&self, player: &str) -> BTreeMap<String, String> {
         let mut occupied = BTreeMap::new();
         for d in &self.directions {
             for s in &d.core.selections {
                 occupied.insert(s.actor.clone(), d.core.id.clone());
-                if s.realization.required()
-                    && let Some(partner) = s.realization.counterpart()
+                if let Some(partner) = s.required_counterpart()
                     && partner != player
                 {
-                    occupied.insert(partner.clone(), d.core.id.clone());
+                    occupied.insert(partner.to_owned(), d.core.id.clone());
                 }
             }
         }
@@ -52,9 +61,7 @@ impl DramaState {
                 if s.actor == actor {
                     role = Some("holder");
                     false
-                } else if s.realization.required()
-                    && s.realization.counterpart().map(String::as_str) == Some(actor)
-                {
+                } else if s.required_counterpart() == Some(actor) {
                     role.get_or_insert("required_counterpart");
                     false
                 } else {
@@ -64,7 +71,7 @@ impl DramaState {
             if let Some(role) = role {
                 self.replaced.push(Replacement {
                     actor: actor.into(),
-                    episode_id: d.core.id.clone(),
+                    direction_id: d.core.id.clone(),
                     role: role.into(),
                     replacement_direction_id: by.into(),
                 });
@@ -104,11 +111,10 @@ impl DramaState {
         let mut members = Vec::new();
         for s in &direction.core.selections {
             members.push(s.actor.clone());
-            if s.realization.required()
-                && let Some(partner) = s.realization.counterpart()
-                && npcs.iter().any(|e| &e.actor == partner)
+            if let Some(partner) = s.required_counterpart()
+                && npcs.iter().any(|e| e.actor == partner)
             {
-                members.push(partner.clone());
+                members.push(partner.to_owned());
             }
         }
         for member in members {
@@ -191,16 +197,13 @@ impl DramaState {
 impl DirectionCore {
     fn reviewed_evidence(&self, r: &Review, turn: usize) -> Result<Vec<super::Evidence>> {
         let e = self;
-        if e.id != r.episode_id {
-            return Err(invalid("review must match the current episode"));
+        if e.id != r.direction_id {
+            return Err(invalid("review must match the current direction"));
         }
         let mut pairs = BTreeSet::new();
         if r.evidence.iter().any(|x| {
             !pairs.insert((&x.actor, &x.facet_id))
-                || !e
-                    .selections
-                    .iter()
-                    .any(|s| s.actor == x.actor && s.facet.id == x.facet_id)
+                || !e.selections.iter().any(|s| s.matches_evidence(x))
         }) {
             return Err(invalid(
                 "review delta needs unique selected actor/facet pairs",
@@ -209,9 +212,9 @@ impl DirectionCore {
         let mut evidence = e.evidence.clone();
         for item in &r.evidence {
             if !item.realized
-                && evidence.iter().any(|old| {
-                    old.actor == item.actor && old.facet_id == item.facet_id && old.realized
-                })
+                && evidence
+                    .iter()
+                    .any(|old| old.same_actor_facet(item) && old.realized)
             {
                 return Err(invalid("committed realization cannot be reset"));
             }
@@ -228,7 +231,7 @@ impl DirectionCore {
             ));
         }
         if e.status != Status::Pending && r.status == ReviewStatus::Pending {
-            return Err(invalid("cannot reset a started episode to pending"));
+            return Err(invalid("cannot reset a started direction to pending"));
         }
         if r.status == ReviewStatus::Completed && !evidence.iter().any(|x| x.turn.is_some()) {
             return Err(invalid(

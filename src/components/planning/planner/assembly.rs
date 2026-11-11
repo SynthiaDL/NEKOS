@@ -13,7 +13,6 @@ use crate::components::planning::recognition::CharacterizationTemplate;
 use crate::components::planning::state::PlanningState;
 use crate::components::turns::time::timestamp;
 use crate::contracts::state::Unchecked;
-use crate::storage::Error as StorageError;
 use std::collections::BTreeSet;
 
 pub struct Recognition<State = RecognitionPending> {
@@ -246,17 +245,13 @@ impl WorldPlanningSession<'_> {
         }))
     }
     pub(super) fn recent_turns(&self, task: PlanningTask) -> Vec<u64> {
-        self.context
-            .transcript
-            .iter()
-            .skip(
-                self.context
-                    .transcript
-                    .len()
-                    .saturating_sub(self.input_windows[&task]),
-            )
-            .map(|t| t.turn.turn_sequence)
-            .collect()
+        crate::components::context::recent_slice(
+            &self.context.transcript,
+            self.input_windows[&task],
+        )
+        .iter()
+        .map(|t| t.turn.turn_sequence)
+        .collect()
     }
     pub(crate) fn characterization_template(&self) -> Result<Option<CharacterizationTemplate>> {
         if !self.drama_enabled() || !self.drama_config()?.characterizations().enabled {
@@ -289,22 +284,6 @@ impl WorldPlanningSession<'_> {
             },
         })
     }
-    fn committed_evidence(&self) -> Result<Vec<(usize, &str)>> {
-        self.context
-            .transcript
-            .iter()
-            .map(|t| {
-                Ok((
-                    usize::try_from(t.turn.turn_sequence).map_err(|_| {
-                        StorageError::InvalidStoredDocument(
-                            "turn sequence exceeds platform index range".into(),
-                        )
-                    })?,
-                    t.narrative.as_str(),
-                ))
-            })
-            .collect()
-    }
     /// Check one recognition without advancing directions or drawing any allocations.
     pub fn check_recognition(
         &self,
@@ -318,9 +297,9 @@ impl WorldPlanningSession<'_> {
         }
         let value = result.state.result;
         let state = self.state.drama.as_ref();
-        let committed = self.committed_evidence()?;
+        let committed = self.context.committed_evidence()?;
         let player = &self.context.session.player_character;
-        let turn = self.context.transcript.len() + 1;
+        let turn = self.context.next_turn_number();
         let prepared = match value {
             RecognitionResult::Relationships(value) => self.prepare_relationships(value)?,
             RecognitionResult::Coupling(value) => {
@@ -341,9 +320,7 @@ impl WorldPlanningSession<'_> {
                     .flat_map(|e| &e.active_facets)
                     .flat_map(|f| &f.evidence)
                 {
-                    if !committed.iter().any(|(n, _)| *n == citation.turn) {
-                        return Err(invalid("active facet evidence needs a committed turn"));
-                    }
+                    citation.validate(&committed)?;
                 }
                 let (appearances, through) = state.prepare_appearances(
                     self.drama_config()?,
@@ -445,11 +422,11 @@ impl WorldPlanningSession<'_> {
                     "relationship opportunity needs unique offered candidates",
                 ));
             }
-            let foreground = &self.state.background.foreground;
-            if !foreground.contains(&group.actor)
-                || (group.counterpart != self.context.session.player_character
-                    && !foreground.contains(&group.counterpart))
-            {
+            if !self.state.background.has_pair_in_scene(
+                &self.context.session.player_character,
+                &group.actor,
+                &group.counterpart,
+            ) {
                 return Err(invalid(
                     "relationship opportunity actors must be in the committed scene",
                 ));
@@ -491,7 +468,7 @@ impl WorldPlanningSession<'_> {
             .context
             .transcript
             .iter()
-            .map(|t| usize::try_from(t.turn.turn_sequence))
+            .map(|t| t.turn.turn_number())
             .collect::<std::result::Result<BTreeSet<_>, _>>()
             .map_err(|_| invalid("relationship turn exceeds platform index range"))?
             .into_iter()
@@ -549,9 +526,9 @@ impl WorldPlanningSession<'_> {
             .drama
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?;
-        let committed = self.committed_evidence()?;
+        let committed = self.context.committed_evidence()?;
         let player = &self.context.session.player_character;
-        let turn = self.context.transcript.len() + 1;
+        let turn = self.context.next_turn_number();
 
         let creative = state.creative.clone();
         let mut characters = self.characters.clone();
@@ -575,7 +552,7 @@ impl WorldPlanningSession<'_> {
                 value
                     .reviews
                     .iter()
-                    .filter(|r| r.episode_id == d.core.id)
+                    .filter(|r| r.direction_id == d.core.id)
                     .count()
                     != 1
             })
@@ -597,7 +574,7 @@ impl WorldPlanningSession<'_> {
             let review = value
                 .reviews
                 .iter()
-                .find(|r| r.episode_id == direction.core.id)
+                .find(|r| r.direction_id == direction.core.id)
                 .ok_or_else(|| invalid("missing direction review"))?;
             reviews.push(
                 crate::components::planning::drama::DirectionReview::new(review.clone())
@@ -756,7 +733,7 @@ impl WorldPlanningSession<'_> {
     pub(crate) fn into_plan(mut self) -> Result<(StoryContext, PlannedWorld)> {
         if self.relationships.enabled
             && (!self.relationship_finalized
-                || self.state.relationships.last_advanced_turn != self.context.transcript.len() + 1)
+                || self.state.relationships.last_advanced_turn != self.context.next_turn_number())
         {
             return Err(invalid(
                 "relationship characterization has not been finalized",
@@ -829,7 +806,7 @@ impl WorldPlanningSession<'_> {
                     config: c,
                     player: &self.context.session.player_character,
                     seed: &seed,
-                    turn: self.context.transcript.len() + 1,
+                    turn: self.context.next_turn_number(),
                     at: &value.background.target_time,
                     minutes,
                 },
