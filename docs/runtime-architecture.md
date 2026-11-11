@@ -28,7 +28,7 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 Planning 的持久聚合状态命名为 `PlanningState`，定义在 [planning/state](../src/components/planning/state/mod.rs)。它保存后台人物事实、识别进度、Drama 提案及调度状态；其中的创作方向不等于已经发生的事实，也不构成完整世界数据库。正文和场景上下文分别由所属组件维护。存档标识为 `nekos.planning`；迁移边界见 [持久化](persistence.md#版本与迁移)。
 
-已采用按能力归属的组件组织。此前横向拆分模型与执行代码，使 workflow 及消费者需要进入世界/Drama 状态应用反馈；因此每个组件完整拥有其业务模型、状态转换、校验、配置和执行实现；内部模块按实际复杂度组织。事件生命周期、选角、方向与创作状态归 Planning，正文与表达风格归 Writing，频率规则分别归 ExpressionStyle 和 ExpressionFrequency，场景导入归 Scenes，回合完成和时间合法性归 Turns。
+已采用按能力归属的组件组织。此前横向拆分模型与执行代码，使 workflow 及消费者需要进入世界/Drama 状态应用反馈；因此每个组件完整拥有其业务模型、状态转换、校验、配置和执行实现；内部模块按实际复杂度组织。事件生命周期、选角、方向与创作状态归 Planning，正文与表达风格归 Writing，表达分类和频率规则归 ExpressionTasks，场景导入归 Scenes，回合完成和时间合法性归 Turns。
 
 Workflow 只依据组件的公开契约组合能力，负责依赖、并发、业务返修预算及最终原子提交。它可以读取明确公开的业务决定，但不访问组件内部状态布局，不直接执行提案否决、生命周期变化或时间合法性规则。Planning 提供私有快照的计划产物、反馈应用操作和消费者所需的类型化只读视图；Review 输出反馈，Planning 决定其对计划的影响；Writing 与 Review 分别渲染自己的模型输入。回合组件校验完成时间并准备提交产物，workflow 决定何时调用 Turns 的持久化函数提交。
 
@@ -47,12 +47,12 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 ## 一轮执行
 
 1. `plan_world` 组织背景、人物、互动、事件和指标识别；并发结果保留各自诊断，完成后原子组装到临时状态。角色化判断在选角后按实际候选收窄。仅在需要时执行 opening、setups 或 payoff 创作。
-2. `TurnNarrativePipeline::generate` 生成当前轮故事正文：先生成 draft，并发运行配置的审校，按配置并行执行单次重复修正、ExpressionFrequency 与独立 ExpressionStyle 识别，按显式预算进行 Writer 返修。重复修正一次合并逐人物的两种判断，只提供 SOFT 调整授权，不在返修后重跑。每次返修后的 verification 和 continuity 并发执行；两者必须通过，continuity 提供最终经过时间，不以去重未完全落实为失败理由。
+2. `TurnNarrativePipeline::generate` 生成当前轮故事正文：先生成 draft，并发运行配置的审校，按配置并行执行单次重复修正、配置的 ExpressionTasks 识别，按显式预算进行 Writer 返修。重复修正一次合并逐人物的两种判断，只提供 SOFT 调整授权，不在返修后重跑。每次返修后的 verification 和 continuity 并发执行；两者必须通过，continuity 提供最终经过时间，不以去重未完全落实为失败理由。
 3. 外层 attempt 生命周期一次提交终稿、规划状态文档、usage 和请求身份。生成、审校或提交失败不推进 gameplay head；已记录诊断和准备结果可保留。
 
-`TurnNarrativePipeline` 由外层 workflow 显式注入初稿、返修、审校、验证、返修连续性检查以及可选重复修正、ExpressionStyle、ExpressionFrequency 的客户端引用；各功能绑定独立，正文流程不持有完整 `Clients`，也不依赖 Planning 客户端类型。
+`TurnNarrativePipeline` 由外层 workflow 显式注入初稿、返修、审校、验证、返修连续性检查以及可选重复修正、ExpressionTasks 的客户端引用；各功能绑定独立，正文流程不持有完整 `Clients`，也不依赖 Planning 客户端类型。
 
-[turn_narrative/](../src/orchestrator/turn_narrative/) 分为 draft、audit、revision 和 verification 阶段；workflow 的 `NarrativeTurn` 固定调用上下文和本轮抽样身份。业务能力分属 [Writing](../src/components/writing/)、[Review](../src/components/review/)、[ExpressionStyle](../src/components/expression_style/) 和 [ExpressionFrequency](../src/components/expression_frequency/)。Planning 的 `PlanReview` 按值接收暂存计划，拥有提案目录身份、否决记录，负责检查反馈归属、合并并应用调整；审校完成后消费式返回同一份调整后的计划和本轮新反馈，供 workflow 提交，不再另存完整计划副本并重新应用反馈；Review 的 `ReviewFeedback` 委托这些操作，显式调用 Writing 与 Review 各自的世界输入渲染器，并为两方附上提案否决指导；`RevisionState` 保留后续候选和验证反馈，首轮直接借用固定原稿；Writing 使用自己的初稿/返修输入契约，workflow 将候选和修复要求传入，Writing 自行构造模型请求。
+[turn_narrative/](../src/orchestrator/turn_narrative/) 分为 draft、audit、revision 和 verification 阶段；workflow 的 `NarrativeTurn` 固定调用上下文和本轮抽样身份。业务能力分属 [Writing](../src/components/writing/)、[Review](../src/components/review/)、[ExpressionTasks](../src/components/expression_tasks/)。Planning 的 `PlanReview` 按值接收暂存计划，拥有提案目录身份、否决记录，负责检查反馈归属、合并并应用调整；审校完成后消费式返回同一份调整后的计划和本轮新反馈，供 workflow 提交，不再另存完整计划副本并重新应用反馈；Review 的 `ReviewFeedback` 委托这些操作，显式调用 Writing 与 Review 各自的世界输入渲染器，并为两方附上提案否决指导；`RevisionState` 保留后续候选和验证反馈，首轮直接借用固定原稿；Writing 使用自己的初稿/返修输入契约，workflow 将候选和修复要求传入，Writing 自行构造模型请求。
 
 共享的 [`components::context`](../src/components/context.rs) 提供 `TurnContext`、`HistorySelection`、已提交文本渲染和调用 authority 构造。它只携带上下文与身份；各能力独立选择历史窗口、准备模型输入并拥有自身决策。`WorldInputs` 保留类型化背景和时间契约，Writing 与 Review 分别将这些数据渲染为自己的模型输入。
 
@@ -74,7 +74,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 当前需要遍历变体的无数据枚举通过 `strum::VariantArray` 派生完整列表：任务与后端配置校验、审校 schema 测试、状态统计、默认表现规模和时间跨度校验不另维护枚举清单。规划任务的 prompt 和输入窗口子集由 `PlanningTask` 上穷尽匹配的语义方法筛选；调用顺序和带期望结果的测试用例仍显式表达。`Span` 的声明顺序为从短到长，时间表按此顺序校验；默认分钟值按具体变体穷尽匹配，不通过列表位置绑定。
 
-运行态配置类型随 Planning、Writing、Review、ExpressionStyle、ExpressionFrequency 和 workflow 的职责归属各模块；`StartupConfig<State>` 直接私有持有各项配置，各业务模块拥有自己的文件契约、prompt 来源和策略加载，`config/` 只提供通用文件读取、TOML 解码与启动装配。Orchestrator 直接持有各项业务配置，组件只接收自身所需的配置或参数。模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
+运行态配置类型随 Planning、Writing、Review、ExpressionTasks 和 workflow 的职责归属各模块；`StartupConfig<State>` 直接私有持有各项配置，各业务模块拥有自己的文件契约、prompt 来源和策略加载，`config/` 只提供通用文件读取、TOML 解码与启动装配。Orchestrator 直接持有各项业务配置，组件只接收自身所需的配置或参数。模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
 
 审查中发现字符串判断时，先查它是否在代替缺失契约。不要机械地把所有文字改成 enum；对真正影响行为的语义建立契约。测试应能独立改变标签、顺序和 lane 而不改变业务含义。
 
@@ -132,7 +132,7 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 
 `ModelOutput` 区分值、usage、metrics 和附加上下文。原生模型响应通过可选 `ModelContent` 保留，供需要签名或原生消息历史的部件使用。没有原生内容的后端无需伪造。Writer 选择完整的已提交逻辑历史，`writer_context` 处理原生字段与跨 attempt 签名；通用 inference 管理物理会话。
 
-`StructuredClient` 的结构化调用及 `Runtime` 执行入口按值接收请求；选项包装器修改自身拥有的请求，执行边界构造不可变的已检查 `Invocation`，transport 借用它。HTTP 渲染将当前输入及 cache key 作为明确参数传入，不为替换这些字段复制整个调用。`Runtime::execute_typed` 在同一调用所有者内检查输出并解码；通用 `execute_typed` 为独立客户端保留所需 schema 与名称。结构化输出解码消费已有 JSON，保留原 usage、metrics 和附加上下文，无需复制完整响应。文本输入可借用原字符串；拼接分段输入时才分配新字符串。Writer 的选项通过 `WriterOptions` 具名字段显式传递，各项选择独立。Writer、Review、ExpressionStyle、ExpressionFrequency 分别拥有请求构造和解码入口，直接接收通用 `StructuredClient`，不另设按业务角色划分的客户端 trait 或 Adapter 对象。业务请求、schema、语义校验和结果转换仍归所属组件；测试通过通用 inference 边界提供替身。统一配置工厂装配 `ConfiguredClient<InferenceClient>`，各功能配置互不继承。Review 由显式 `AuditTask` 选择自己拥有的 wire schema 和结果解码，所有 provider 使用相同的任务契约。普通与人物审校使用 `AuditWire`，连续性审校使用独立的 `ContinuityAuditWire`；两者共享审校字段，后者额外要求非空 `u32` 分钟数，缺失、`null`、负数及超范围值均拒绝。其他审校 schema 不包含时间字段；终验保留独立 `VerificationWire`，以 `passed` 表达结论。claim ledger 的 schema 扩展和诊断位于 `tools`，复用生产 `audit_schema(task)` 与 `decode_audit(task, value)`；先校验扩展 schema，再由 wire 解码允许该 schema 接受的工具字段。内部结果仍统一为 `AuditResult` / `VerificationResult`，持久化格式不变，无需存档或数据库迁移。
+`StructuredClient` 的结构化调用及 `Runtime` 执行入口按值接收请求；选项包装器修改自身拥有的请求，执行边界构造不可变的已检查 `Invocation`，transport 借用它。HTTP 渲染将当前输入及 cache key 作为明确参数传入，不为替换这些字段复制整个调用。`Runtime::execute_typed` 在同一调用所有者内检查输出并解码；通用 `execute_typed` 为独立客户端保留所需 schema 与名称。结构化输出解码消费已有 JSON，保留原 usage、metrics 和附加上下文，无需复制完整响应。文本输入可借用原字符串；拼接分段输入时才分配新字符串。Writer 的选项通过 `WriterOptions` 具名字段显式传递，各项选择独立。Writer、Review、ExpressionTasks 分别拥有请求构造和解码入口，直接接收通用 `StructuredClient`，不另设按业务角色划分的客户端 trait 或 Adapter 对象。业务请求、schema、语义校验和结果转换仍归所属组件；测试通过通用 inference 边界提供替身。统一配置工厂装配 `ConfiguredClient<InferenceClient>`，各功能配置互不继承。Review 由显式 `AuditTask` 选择自己拥有的 wire schema 和结果解码，所有 provider 使用相同的任务契约。普通与人物审校使用 `AuditWire`，连续性审校使用独立的 `ContinuityAuditWire`；两者共享审校字段，后者额外要求非空 `u32` 分钟数，缺失、`null`、负数及超范围值均拒绝。其他审校 schema 不包含时间字段；终验保留独立 `VerificationWire`，以 `passed` 表达结论。claim ledger 的 schema 扩展和诊断位于 `tools`，复用生产 `audit_schema(task)` 与 `decode_audit(task, value)`；先校验扩展 schema，再由 wire 解码允许该 schema 接受的工具字段。内部结果仍统一为 `AuditResult` / `VerificationResult`，持久化格式不变，无需存档或数据库迁移。
 
 Provider 的缓存机制由 inference 保持。各任务按业务契约选择输出 schema；schema、指令或 lane 改变都可能影响缓存复用。统一 wire 格式不承诺原缓存命中率或用量收益，真实收益须单独测量。`tests/live_api.rs` 中重复审校的付费 ignored 测试使用同一任务、指令、schema、lane 及足够长的共享前缀检查缓存，不把跨任务调用当作缓存保证。
 
@@ -158,15 +158,15 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 `PlanningCallExecutor` 的两阶段接口支持先并发调用、后依赖背景完成语义校验。识别和创作复用相同的 schema/语义校验、局部协议纠错和竞争结果保存路径；`PreparedOutput` 独立携带来源，重放以 `local/prepared_cache` 记录且不新增用量。整个创作能力调用的 deadline 由 workflow 包围，组件不隐藏截止时间策略。
 
-模型审校由 `AuditExecutor` 执行，单项请求只接收 `AuditConfig` 与具名 `AuditInput`；`Verification` 只持有所需 `VerificationConfig`。ExpressionStyle 的 `ExpressionStyleCheck` 拥有配置目录中的逐规则发言窗口、单次批量识别请求和独立抽签裁决；ExpressionFrequency 拥有候选台词、识别与历史标签缓存、频率压制及修复文字。它们返回独立的结构化决定，Review 将决定转换为 Finding 并合并修复要求。Review 不再执行 ExpressionStyle/ExpressionFrequency 专属的抽签或拼写它们的修复说明。
+模型审校由 `AuditExecutor` 执行，单项请求只接收 `AuditConfig` 与具名 `AuditInput`；`Verification` 只持有所需 `VerificationConfig`。ExpressionTasks 拥有按规则/人物/回合的识别、来源绑定缓存及个人/组统计决定；Review 将结构化决定转换为 Finding，不执行其专属统计或拼写修复文案。
 
 Review 内的 [重复修正](repetition.md) 拥有独立的 `RepetitionConfig`、请求、逐人物结果与语义接受边界，使用独立客户端直接调用通用 inference。Planning 的 [`RepetitionView`](../src/components/planning/output.rs) 只投影当前写作方向、关系取向、事实和本轮提案引用，不含抽签计数或诊断；Review 不访问 Planning 内部状态。已检查反馈保留来源与 `EditableScope`，以 `AuthorizedAdjustment` Finding 合并；无需扫描反馈文字或 lane 恢复权限。workflow 只安排初稿后的这一次调用并记录诊断，返修和最终提交仍由原有预算及边界负责。
 
-各能力调用时才渲染自己的指令。历史范围保留 `HistorySelection::Full | Recent { turns }`，正文选择和 authority 使用同一选择规则；ExpressionFrequency 的两者均来自自身识别窗口。Full 只表示完整已提交历史。Persona 始终只使用已提交证据，Characterization 的开关不改变其输入范围。
+各能力调用时才渲染自己的指令。历史范围保留 `HistorySelection::Full | Recent { turns }`，正文选择和 authority 使用同一选择规则；ExpressionTasks 为每个目标回合分别选择同期上下文和 authority，不用当前正文回填过去标签。Full 只表示完整已提交历史。Persona 始终只使用已提交证据，Characterization 的开关不改变其输入范围。
 
 `DramaState` 保持一个原子 aggregate。`CreativeState` 的事件账本、hook 生命周期和本轮选择在临时拥有值上组合后一次应用；内部消费式操作在失败时丢弃暂存值，对外可变入口仍保持失败不改状态。Hook 候选接受先完成覆盖与数量检查，后续筛选和抽签不再返回错误，因此在该检查后直接追加结果。方向的生命周期组合称为 `DirectionCore`。普通选角消费活动、场合和转移许可，不再存在拓扑重复调度路径。Planner Metrics 重复加压已移除；选择历史和未选中计数不再影响权重，侧面降重只使用正文实际出现。
 
-业务验证只在调用期间借用已提交正文，不在识别与创作准备对象中重复持有完整正文。审校结果在记录诊断后按值转为 Finding；返修判定在拒绝时归还同一候选，固定原稿始终留给 verification。ExpressionFrequency 回填先补齐无发言回合，借用标签写入缓存后再将标签移入窗口；候选台词只由识别请求持有，频率判定局部借用。只有实际需要识别时才渲染 ExpressionFrequency 的共享候选与历史上下文；禁用状态不为候选标签保留正文。Writer 解码消费已有正文和选项字符串，仅在需要修正转义换行时重建文本。
+业务验证只在调用期间借用已提交正文，不在识别与创作准备对象中重复持有完整正文。审校结果在记录诊断后按值转为 Finding；返修判定在拒绝时归还同一候选，固定原稿始终留给 verification。ExpressionTasks 仅为配置窗口需要的目标准备识别请求，历史缓存绑定来源；候选标签仅在同一正文提交时保存。Writer 解码消费已有正文和选项字符串，仅在需要修正转义换行时重建文本。
 
 Drama 的 appearances 统一由 `prepare_appearances` 先验证完整输入，再只复制窗口保留的数据；不可用角色在 facet 候选构造前排除，场景没有施加实际限制时借用原 eligibility。以上准备仍保持输入顺序、抽样种子与失败不改状态的边界。诊断序列化产生的拥有型字符串直接移入存储记录，协议纠错序列化借用被拒绝的 JSON；需要独立拥有的状态快照、schema 证明和诊断结果仍由原所有者保存。
 

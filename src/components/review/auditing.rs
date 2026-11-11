@@ -57,9 +57,6 @@ pub(crate) struct AuditExecutor<'a, C> {
     pub(crate) prompt: &'a AuditConfig,
 }
 pub(crate) struct LocalDecisions {
-    pub(crate) expression_style: Option<crate::components::expression_style::policy::Decision>,
-    pub(crate) expression_frequency:
-        Option<Vec<crate::components::expression_frequency::policy::Suppression>>,
     repetition_present: bool,
     findings: Vec<Finding>,
     notes: Vec<String>,
@@ -126,42 +123,26 @@ impl<C: StructuredClient> AuditExecutor<'_, C> {
 pub(crate) struct ReviewAdjudicator;
 impl ReviewAdjudicator {
     pub(crate) fn decide(
-        expression_style: Option<crate::components::expression_style::Decision>,
-        expression_frequency: Option<crate::components::expression_frequency::Decision>,
+        expression_tasks: Vec<crate::components::expression_tasks::policy::Decision>,
         repetition: Option<super::repetition::RepetitionAssessment>,
     ) -> LocalDecisions {
         let mut findings = Vec::new();
         let mut notes = Vec::new();
-        let expression_style = expression_style.map(|v| {
+        for decision in expression_tasks {
             findings.push(Finding::adjustment(
-                "expression_style_frequency",
-                v.decision.requires_revision,
-                v.decision.repair(),
+                &format!("expression_task:{}", decision.task_id),
+                decision.requires_revision(),
+                decision.repair,
             ));
-            if let Some(note) = v.preservation_note {
-                notes.push(note);
+            if !decision.preservation.is_empty() {
+                notes.push(decision.preservation);
             }
-            v.decision
-        });
-        let expression_frequency = expression_frequency.map(|b| {
-            if b.requires_revision {
-                findings.push(Finding::adjustment(
-                    "expression_frequency_frequency",
-                    true,
-                    b.repair.unwrap_or_default(),
-                ));
-            } else if let Some(note) = b.repair {
-                notes.push(note);
-            }
-            b.suppressions
-        });
+        }
         let repetition_present = repetition.is_some();
         if let Some(repetition) = repetition {
             findings.push(repetition.finding());
         }
         LocalDecisions {
-            expression_style,
-            expression_frequency,
             repetition_present,
             findings,
             notes,

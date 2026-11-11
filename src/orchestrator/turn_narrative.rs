@@ -3,7 +3,6 @@ use super::{PlannedWorld, trace::AttemptTrace};
 use crate::Result;
 use crate::components::context::StoryContext;
 use crate::components::context::TurnContext;
-use crate::components::expression_frequency::ExpressionFrequencyRecognition;
 use crate::components::review::auditing::Assessment;
 use crate::components::review::auditing::AuditExecutor;
 use crate::components::review::config::CheckedReviewConfig;
@@ -66,8 +65,8 @@ pub(super) struct TurnNarrativePipeline<'a, W, C> {
     pub(super) audit_clients: &'a std::collections::BTreeMap<crate::components::review::AuditId, C>,
     pub(super) verification_client: &'a C,
     pub(super) revision_continuity_client: &'a C,
-    pub(super) expression_frequency_client: Option<&'a dyn StructuredClient>,
-    pub(super) expression_style_client: Option<&'a dyn StructuredClient>,
+    pub(super) expression_clients:
+        &'a std::collections::BTreeMap<String, Box<dyn StructuredClient>>,
     pub(super) repetition_client: Option<&'a dyn StructuredClient>,
     pub(super) workflow: &'a super::config::CheckedWorkflowConfig,
     pub(super) writer: &'a CheckedWritingConfig,
@@ -110,9 +109,7 @@ pub(super) struct TurnNarrative {
     pub(super) proposal_rejections: Vec<crate::components::planning::RejectionRecord>,
     pub(super) draft: crate::components::writing::TurnDraft,
     pub(super) response: ModelContent,
-    /// `ExpressionFrequency` labels of `draft`, when they were recognized on exactly this text.
-    pub(super) expression_frequency_labels:
-        Option<Vec<crate::components::expression_frequency::Label>>,
+    pub(super) expression_labels: Vec<crate::components::expression_tasks::CandidateCache>,
 }
 
 fn log_writer_completion(
@@ -151,13 +148,6 @@ impl<W, C> TurnNarrativePipeline<'_, W, C> {
         prompt: &'a crate::components::review::config::AuditConfig,
     ) -> AuditExecutor<'a, C> {
         AuditExecutor { client, prompt }
-    }
-    fn expression_frequency(&self) -> Option<ExpressionFrequencyRecognition<'_>> {
-        self.expression_frequency_client
-            .map(|client| ExpressionFrequencyRecognition {
-                client,
-                storage: self.storage,
-            })
     }
     fn revision_writing(&self) -> Writing<'_, W> {
         Writing {

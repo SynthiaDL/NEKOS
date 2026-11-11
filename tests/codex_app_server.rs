@@ -1,4 +1,4 @@
-use nekos::components::expression_style::client::recognize_expression_style;
+use nekos::components::expression_tasks::client::recognize;
 use nekos::components::sessions::create_session;
 use nekos::storage::Storage;
 
@@ -165,7 +165,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let mut logical = context(&session.id, "expression_style", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{}",
-        nekos::components::expression_style::policy::INPUT_MARKER,
+        "\n\nRuntime 声线识别数据：\n",
         serde_json::json!({"rules": [{
             "rule": {"id": "technical", "actor": "香草", "definition": "技术腔", "repair": "朴素表达"},
             "history": [{"turn": 1, "utterance": 1, "text": "旧发言"}],
@@ -178,11 +178,11 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
             nekos::inference::types::InputPart::cached(&shared),
             nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
-        recognize_expression_style(
+        recognize(
             &client,
             "base",
-            include_str!("../prompts/review/expression_style-question.md"),
-            &logical,
+            "Runtime expression_style classification data has its own independent per-rule speech window. These speech blocks do not expand any character audit's authority.",
+            logical.clone(),
         )
         .await
         .unwrap();

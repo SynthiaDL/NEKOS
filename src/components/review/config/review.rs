@@ -2,10 +2,7 @@
 use super::{AuditConfig, CheckedReviewConfig, ReviewConfig, VerificationConfig};
 use crate::components::{
     context::HistorySelection,
-    expression_frequency::config::RawExpressionFrequencyRecognition,
-    expression_style::config::{
-        ExpressionStyleConfig, RawExpressionStyle, RawExpressionStyleMonitor,
-    },
+    expression_tasks::config::RawTask,
     review::{AuditId, client::AuditTask},
 };
 use crate::{
@@ -38,10 +35,7 @@ struct RawVerification {
 pub struct ReviewConfigFile {
     version: u32,
     repetition: RawRepetition,
-    expression_style_recognition: RawExpressionStyle,
-    expression_style_monitor: RawExpressionStyleMonitor,
-    expression_frequency: crate::components::expression_frequency::config::RawExpressionFrequency,
-    expression_frequency_recognition: RawExpressionFrequencyRecognition,
+    expression_tasks: Vec<RawTask>,
     audits: Vec<RawAudit>,
     verification: RawVerification,
     revision_continuity: RawAudit,
@@ -76,9 +70,9 @@ fn audit(base: &Path, r: RawAudit) -> Result<AuditConfig> {
 impl ReviewConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 2 {
+        if file.version != 3 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported review config version {}; only v2 is supported",
+                "unsupported review config version {}; only v3 is supported",
                 file.version
             )));
         }
@@ -92,14 +86,11 @@ impl ReviewConfigFile {
         let c = self;
         let config = ReviewConfig {
             repetition: c.repetition.resolve(base)?,
-            expression_style: ExpressionStyleConfig {
-                writer_model: c.expression_style_monitor.writer_model.clone(),
-                recognition: c.expression_style_recognition.resolve(base)?,
-                monitoring: c.expression_style_monitor.resolve(base)?,
-            },
-            expression_frequency: c
-                .expression_frequency_recognition
-                .resolve(base, &c.expression_frequency)?,
+            expression_tasks: c
+                .expression_tasks
+                .into_iter()
+                .map(|task| task.resolve(base))
+                .collect::<Result<_>>()?,
             audits: c
                 .audits
                 .into_iter()

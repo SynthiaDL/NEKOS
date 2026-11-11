@@ -61,7 +61,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let mut logical = context(&session, "expression_style", "audit:stable_character");
     let shared = format!(
         "## 当前时间\nnow{}{}",
-        nekos::components::expression_style::policy::INPUT_MARKER,
+        "\n\nRuntime 声线识别数据：\n",
         serde_json::json!({"rules": [{
             "rule": {"id": "technical", "actor": "香草", "definition": "技术腔", "repair": "朴素表达"},
             "history": [{"turn": 1, "utterance": 1, "text": "旧发言"}],
@@ -78,7 +78,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
             &c,
             AuditTask::Character,
             "base instructions",
-            include_str!("../prompts/review/expression_style-question.md"),
+            "Runtime expression_style classification data has its own independent per-rule speech window. These speech blocks do not expand any character audit's authority.",
             &logical,
         )
         .await

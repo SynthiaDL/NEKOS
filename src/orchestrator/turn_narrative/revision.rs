@@ -89,13 +89,17 @@ impl<W: StructuredClient, C: StructuredClient> TurnNarrativePipeline<'_, W, C> {
             )
         };
         let writer_model = draft.session.history_model;
-        let expression_frequency_labels = audit.candidate_labels.for_draft(&final_result);
+        let expression_labels = audit
+            .candidate_labels
+            .into_iter()
+            .filter(|c| c.matches(&final_result.narrative))
+            .collect();
         let (plan, proposal_rejections) = feedback.into_parts();
         Ok(TurnNarrative {
             writer_model,
             draft: final_result,
             response,
-            expression_frequency_labels,
+            expression_labels,
             proposal_rejections,
             plan,
         })

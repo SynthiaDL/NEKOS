@@ -18,7 +18,7 @@ use strum::VariantArray;
 struct UncalledClient;
 impl StructuredClient for UncalledClient {
     fn model_name(&self) -> &'static str {
-        "configuration-boundary-test"
+        "gemini-4-argon-low"
     }
     fn backend_name(&self) -> &'static str {
         "fixture"
@@ -47,18 +47,18 @@ fn clients(config: &StartupFixture) -> Bindings {
             .collect(),
         verification: UncalledClient,
         revision_continuity: UncalledClient,
-        expression_frequency: config
+        expression_tasks: config
             .review
-            .expression_frequency
-            .policy
-            .as_ref()
-            .map(|_| Box::new(UncalledClient) as Box<dyn StructuredClient>),
-        expression_style: config
-            .review
-            .expression_style
-            .monitoring
-            .as_ref()
-            .map(|_| Box::new(UncalledClient) as Box<dyn StructuredClient>),
+            .expression_tasks
+            .iter()
+            .filter(|t| t.enabled)
+            .map(|t| {
+                (
+                    t.id.clone(),
+                    Box::new(UncalledClient) as Box<dyn StructuredClient>,
+                )
+            })
+            .collect(),
         repetition: config
             .review
             .repetition
@@ -101,8 +101,9 @@ async fn storage() -> (tempfile::TempDir, Storage) {
 async fn every_enabled_planning_client_is_required_at_custom_assembly() {
     let (_directory, storage) = storage().await;
     let mut config = settings();
-    config.review.expression_frequency.policy = None;
-    config.review.expression_style.monitoring = None;
+    for task in &mut config.review.expression_tasks {
+        task.enabled = false;
+    }
     let complete = clients(&config);
     for task in [
         PlanningTask::Background,
@@ -165,24 +166,18 @@ async fn custom_assembly_requires_exact_audit_bindings() {
 async fn enabled_recognition_capabilities_require_clients_at_custom_assembly() {
     let (_directory, storage) = storage().await;
     let config = settings();
-    assert!(config.review.expression_frequency.policy.is_some());
-    assert!(config.review.expression_style.monitoring.is_some());
-    for capability in ["ExpressionFrequency", "ExpressionStyle", "repetition"] {
+    assert!(config.review.expression_tasks[0].enabled);
+    for capability in ["argon_expression", "repetition"] {
         let mut bindings = clients(&config);
-        match capability {
-            "ExpressionFrequency" => bindings.expression_frequency = None,
-            "ExpressionStyle" => bindings.expression_style = None,
-            "repetition" => bindings.repetition = None,
-            _ => unreachable!(),
+        if capability == "repetition" {
+            bindings.repetition = None;
+        } else {
+            bindings.expression_tasks.remove(capability);
         }
         let error = assemble(storage.clone(), config.clone(), bindings)
             .err()
             .unwrap();
-        assert!(
-            error
-                .to_string()
-                .contains(&format!("enabled {capability} requires its own client"))
-        );
+        assert!(error.to_string().contains(capability), "{error}");
     }
 }
 
@@ -191,8 +186,9 @@ async fn background_only_custom_assembly_requires_only_its_own_planning_client()
     let (_directory, storage) = storage().await;
     let mut config = settings();
     config.drama_designer = None;
-    config.review.expression_frequency.policy = None;
-    config.review.expression_style.monitoring = None;
+    for task in &mut config.review.expression_tasks {
+        task.enabled = false;
+    }
     let bindings = clients(&config);
     assert_eq!(
         bindings.planning.keys().copied().collect::<Vec<_>>(),

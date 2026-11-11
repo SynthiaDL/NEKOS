@@ -326,8 +326,10 @@ async fn offline_runtime(
     let prompts =
         nekos::config::RuntimeConfigFile::load(std::path::Path::new("runtime.toml")).unwrap();
     let mut review = prompts.review().clone().into_unchecked();
-    review.expression_frequency.policy = None;
-    review.expression_style.monitoring = None;
+    for task in &mut review.expression_tasks {
+        task.enabled = false;
+        task.writer_model = "offline".into();
+    }
     review.repetition.enabled = false;
     let clients = nekos::orchestrator::Clients {
         draft: OfflineClient,
@@ -339,9 +341,9 @@ async fn offline_runtime(
             .collect(),
         verification: OfflineClient,
         revision_continuity: OfflineClient,
-        expression_style: None,
+
         repetition: None,
-        expression_frequency: None,
+        expression_tasks: std::collections::BTreeMap::new(),
         planning: BTreeMap::new(),
     };
     nekos::orchestrator::Orchestrator::new(

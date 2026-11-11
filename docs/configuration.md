@@ -1,6 +1,6 @@
 # 显式配置与装配
 
-配置按所有者组织：[runtime.toml](../runtime.toml) 声明启动、基础设施、各功能模型绑定及 `[workflow]` 调度策略；[planning.toml](../planning.toml) 声明规划和 Drama 的指令来源与策略；[writing.toml](../writing.toml) 分别声明初稿和返修的指令来源与写作策略；[review.toml](../review.toml) 声明审校、终验、重复修正、ExpressionStyle 和 ExpressionFrequency 的指令来源与策略。所有文件提供完整取值，运行时不继承其他功能，也不补齐缺失配置。
+配置按所有者组织：[runtime.toml](../runtime.toml) 声明启动、基础设施、各功能模型绑定及 `[workflow]` 调度策略；[planning.toml](../planning.toml) 声明规划和 Drama 的指令来源与策略；[writing.toml](../writing.toml) 分别声明初稿和返修的指令来源与写作策略；[review.toml](../review.toml) 声明审校、终验、重复修正、ExpressionTasks 的指令来源与策略。所有文件提供完整取值，运行时不继承其他功能，也不补齐缺失配置。
 
 ## 启动与来源
 
@@ -14,7 +14,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 启动配置不再提供 `character_canon`；该旧字段作为未知字段明确拒绝。场景上下文由 scene 提供，空白 `:new` 不携带额外设定。
 
-`runtime.toml` 为 v4，planning 为 v4，writing 为 v1，review 为 v2；世界存档为 v20（v16/v17/v18/v19 在读取边界迁移）。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
+`runtime.toml` 为 v5，planning 为 v4，writing 为 v1，review 为 v3；世界存档为 v20（v16/v17/v18/v19 在读取边界迁移）。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
 
 [RuntimeConfigFile](../src/config/load.rs) 将文件解析与凭据解析分开。凭据通过各 HTTP 后端的 `api_key_env` 明确引用环境变量，真实值不写入 Git，也不进入 Debug 或错误诊断。未启用功能不要求其 HTTP 凭据。配置来源只用于错误诊断：加载失败的错误链携带已知配置文件路径、字段或功能绑定；凭据缺失时报告 `api_key_env` 实际指定的变量名；直接解析内存字符串只报告字段/位置，不虚构文件路径。底层 I/O、TOML 和 inference 错误保留在错误链中。配置不进行隐式覆盖或继承。
 
@@ -22,7 +22,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 ## 功能模型绑定
 
-`draft`、`revision`、`verification`、`revision_continuity`、`repetition`、`expression_frequency`、`expression_style` 分别声明模型调用配置；`audits.<id>` 与 review 配置中 `[[audits]].id` 一一对应。`id` 是稳定的审校实例标识，运行态通过 [`AuditId`](../src/components/review/audit_id.rs) 表达；审校语义由独立的 `AuditTask` 决定。同一任务类型可以配置多项审校，每项拥有独立的 ID、prompt、窗口和模型绑定。
+`draft`、`revision`、`verification`、`revision_continuity`、`repetition`、`expression_tasks.<id>` 分别声明模型调用配置；`audits.<id>` 与 review 配置中 `[[audits]].id` 一一对应。`id` 是稳定的审校实例标识，运行态通过 [`AuditId`](../src/components/review/audit_id.rs) 表达；审校语义由独立的 `AuditTask` 决定。同一任务类型可以配置多项审校，每项拥有独立的 ID、prompt、窗口和模型绑定。
 
 `AuditId` 在配置表键、review 字段和工具选择入口解析时拒绝空串或纯空白，保留其余文本原值，不自动裁剪或改写。审校列表拒绝重复 ID；启动装配要求审校 ID 与客户端表键完全匹配，缺失或多余绑定均报错。内部客户端映射使用 `BTreeMap<AuditId, …>`，到日志、lane 和反馈文本边界才显式渲染为字符串。`PlanningTask` 则同时唯一标识规划能力及其单份客户端绑定，因此规划映射仍按任务枚举索引。
 
@@ -52,11 +52,11 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 ## Prompt 与上下文
 
-每个功能的 `instructions_files` 显式列出其输入来源。共同人物指南可作为共同知识被逐项引用；没有全局指令自动拼接，也不再从合并 prompt 按 Markdown 标题提取任务。提案否决协议分别维护在各项审校、终验和返修后 continuity 自身的指令文件中；运行时不检查文本是否包含某段共享指令，也不自动补入。识别任务的输出和证据范围说明同样位于各自的规划指令文件。规划指令位于 [prompts/planning/](../prompts/planning/)，审校、终验及 ExpressionFrequency 指令位于 [prompts/review/](../prompts/review/)。
+每个功能的 `instructions_files` 显式列出其输入来源。共同人物指南可作为共同知识被逐项引用；没有全局指令自动拼接，也不再从合并 prompt 按 Markdown 标题提取任务。提案否决协议分别维护在各项审校、终验和返修后 continuity 自身的指令文件中；运行时不检查文本是否包含某段共享指令，也不自动补入。识别任务的输出和证据范围说明同样位于各自的规划指令文件。规划指令位于 [prompts/planning/](../prompts/planning/)，审校、终验及 ExpressionTasks 指令位于 [prompts/review/](../prompts/review/)。
 
-各项审校、终验及返修后 continuity 的 `history_window` 独立配置：`"full"` 表示完整已提交历史，正整数表示最近回合窗口。ExpressionFrequency 识别拥有自己的近期窗口；ExpressionStyle 与 ExpressionFrequency 的频率统计窗口也分别配置。ExpressionStyle 的模型绑定为 `runtime.toml` 的 `[expression_style]`，指令和识别问题在 review 文件的 `[expression_style_recognition]` 明确声明；它不再是人物审校的返回字段，也不要求配置某项 character 审校。
+各项审校、终验及返修后 continuity 的 `history_window` 独立配置：`"full"` 表示完整已提交历史，正整数表示最近回合窗口。ExpressionTasks 每个实例显式声明独立的 context、prompt、Writer 模型及规则集，与 runtime 的 `expression_tasks.<id>` 精确对应。个人与组统计窗口是不同于模型近期正文窗口的规则参数，见 [表达控制](expression-controls.md)。
 
-重复修正由 review 文件中独立的 `[repetition]` 显式声明 `enabled`、`actors`、`instructions_files`、`question_file`、`recent_window`、`focus_window` 和 `episode_window`；完整推荐取值只在 [review.toml](../review.toml) 维护。人物名单须非空、无重复且不得包含空白名，窗口满足 `1 <= focus_window <= recent_window <= episode_window <= 1000`。禁用仍需完整配置并校验资源与窗口，但不准备或调用客户端；启用须有 runtime 的独立 `[repetition]` 绑定。缺失新字段的旧配置明确拒绝，配置版本保持 runtime v4、review v2；迁移时补齐两个文件的独立段，不继承其他审校、表达识别或 Planning 的设置。该功能没有 ExpressionFrequency/ExpressionStyle 的 `writer_model` 或 ruleset 绑定。保护条件、证据与 SOFT 返修契约见 [正文重复修正](repetition.md)。
+重复修正由 review 文件中独立的 `[repetition]` 显式声明 `enabled`、`actors`、`instructions_files`、`question_file`、`recent_window`、`focus_window` 和 `episode_window`；完整推荐取值只在 [review.toml](../review.toml) 维护。人物名单须非空、无重复且不得包含空白名，窗口满足 `1 <= focus_window <= recent_window <= episode_window <= 1000`。禁用仍需完整配置并校验资源与窗口，但不准备或调用客户端；启用须有 runtime 的独立 `[repetition]` 绑定。缺失新字段的旧配置明确拒绝，配置版本保持 runtime v4、review v2；迁移时补齐两个文件的独立段，不继承其他审校、表达识别或 Planning 的设置。该功能没有 ExpressionTasks 的 `writer_model` 或 ruleset 绑定。保护条件、证据与 SOFT 返修契约见 [正文重复修正](repetition.md)。
 
 `planner.input_windows` 分别定义各规划功能的近期上下文，由 `PlanningConfig` 持有。`0` 明确表示不额外添加近期正文。未处理事件、互动记录属于必要输入，不会为了满足近期窗口而被截掉；事件任务的 `event_turns` 始终只标记尚未识别的事实，额外上下文不会扩大处理范围。Persona 的证据始终只来自已提交历史；开关 Characterization 不会加入本轮输入或改变该能力的证据范围。内部选择历史不再参与权重；仅正文实际侧面出现次数由 `intervention.diversity.appearance_window` 控制窗口。
 
@@ -66,11 +66,7 @@ Relationships 的近期机会、正文实现 backlog 与当前玩家约束各有
 
 各功能自身的 `enabled` 开关及 workflow 条件决定是否执行；配置缺失不会被当作关闭开关。表达风格禁用、无回合提醒及按分支抽样分别以 `enabled = false`、`turn_reminder_file = "none"`、`sampling_seed = "branch"` 明确表示。
 
-ExpressionStyle 和 ExpressionFrequency 在 review 文件中分别显式声明 `enabled`、精确匹配初稿模型的 `writer_model` 和完整 `ruleset_file`。所选文件各自包含完整策略参数及目录路径；目录路径相对于规则集文件。禁用时仍检查完整规则集，运行时不发出调用；不存在模型家族推断或配置继承。完整示例和关闭方式见[表达控制](expression-controls.md)。 ExpressionFrequency 目录仅声明负向类别，旧目录须删除 `relations` 并将识别指令改为只输出类别；完整生产目录见 [expression_frequency.json](../prompts/expression_frequency.json)。旧的内嵌窗口与目录字段应迁移到规则集文件，不提供兼容别名。
-
-ExpressionStyle 文件开关在加载边界转换为 `monitoring: Option<expression_style_monitor::Config>`，启用的运行态配置不再携带第二个 `enabled`。Writer 独立表达签抽签已移除，写作配置不再接受 `[writer.expression_styles]`，旧配置须删除整个段落；人物指南中的 Expression style 描述继续作为显式加载的写作与审校输入。
-
-启用 ExpressionStyle 且初稿包含目录规则所指定人物的可识别发言时，会增加一次独立的 ExpressionStyle 模型调用，与审校和 ExpressionFrequency 并行。没有相应发言则不调用。频率判断仍由原有领域规则完成；拆分改变模型调用数量，不代表识别质量已经实测改善。
+ExpressionTasks 在 review 文件的每个实例中显式声明 enabled、精确匹配初稿模型的 writer_model、context、prompt 来源和完整 ruleset_file。规则集为完整 JSON，路径相对于 review 文件。禁用仍检查完整规则集，运行时不发出调用；不存在模型家族推断或配置继承。参数与迁移见[表达控制](expression-controls.md)。Writer 独立表达签抽签已移除，写作配置仍不接受 `[writer.expression_styles]`；人物指南的 Expression style 描述继续作为显式加载的输入。
 
 ## 装配与持久状态
 
@@ -80,7 +76,7 @@ ExpressionStyle 文件开关在加载边界转换为 `monitoring: Option<express
 
 该证明归属调整已采用：整组启动绑定由完整且不可变的启动配置证明；独立绑定在一次操作内检查并准备。将 `Arc` 改成 `Rc` 仍会让单客户端保存不属于它的整份装配上下文；让它借用后端配置会引入配置聚合自引用或迫使后端所有者上提；把公开的单客户端检查和 `prepare(backends)` 分开则允许两步使用不同的后端配置。因此选择删除客户端中间检查状态，保留完整启动配置与已准备客户端的边界。此变化只涉及内部 Rust 装配接口及其 CLI、工具和测试调用方，不改变配置文件、模型设置、凭据与错误定位契约；transport 自身为线程共享使用的 `Arc` 不受影响。
 
-[Clients<W, C, P>](../src/orchestrator/clients.rs) 将具体功能绑定到客户端，按值持有 Writer、Review 与 Planning 的泛型客户端，调用时只借用，无需这些客户端实现 `Clone` 或套外层 `Arc`。Planning 的工厂返回 `ConfiguredClient<InferenceClient>`，选项包装器也按值持有内部客户端；不同模型与 backend 仍使用同一种外层类型。Workflow 调度时直接选择该绑定，诊断记录实际使用的 backend/model。自定义库客户端通过 `Orchestrator::new` 装配，显式提供已检查业务配置与各项绑定；此边界一次检查所有已启用 Planning 任务（包括尚未执行的创作任务）、审校 ID 的完整匹配，以及启用 ExpressionStyle/ExpressionFrequency 的客户端及其识别目录的人物归属。成功后配置与绑定由 Orchestrator 私有持有，每轮直接使用。`with_planning_client` 只插入或替换客户端，不移除已验证的必要绑定。离线 fixture 的异构 Planning 替身由测试自己的包装器统一，响应队列、调用记录及并发同步状态的共享留在测试侧；测试未覆盖的 Planning 能力显式绑定一调用就失败的替身，不能掩盖意外调用。ExpressionStyle、ExpressionFrequency 的 trait object 由 `Clients` 通过 `Box<dyn StructuredClient>` 独立持有，正文流程只接收不可变借用；底层 transport 的共享仍由 inference 生命周期决定。
+[Clients<W, C, P>](../src/orchestrator/clients.rs) 将具体功能绑定到客户端，按值持有 Writer、Review 与 Planning 的泛型客户端，调用时只借用，无需这些客户端实现 `Clone` 或套外层 `Arc`。Planning 的工厂返回 `ConfiguredClient<InferenceClient>`，选项包装器也按值持有内部客户端；不同模型与 backend 仍使用同一种外层类型。Workflow 调度时直接选择该绑定，诊断记录实际使用的 backend/model。自定义库客户端通过 `Orchestrator::new` 装配，显式提供已检查业务配置与各项绑定；此边界一次检查所有已启用 Planning 任务（包括尚未执行的创作任务）、审校 ID 的完整匹配，以及启用 ExpressionTasks 的客户端及其识别目录的人物归属。成功后配置与绑定由 Orchestrator 私有持有，每轮直接使用。`with_planning_client` 只插入或替换客户端，不移除已验证的必要绑定。离线 fixture 的异构 Planning 替身由测试自己的包装器统一，响应队列、调用记录及并发同步状态的共享留在测试侧；测试未覆盖的 Planning 能力显式绑定一调用就失败的替身，不能掩盖意外调用。ExpressionTasks 的 trait object 由 `Clients` 通过 `Box<dyn StructuredClient>` 独立持有，正文流程只接收不可变借用；底层 transport 的共享仍由 inference 生命周期决定。
 
 Draft 与 revision 可使用不同模型。跨模型时，仅以可见文本传递消息，不复用原生签名；提交的原生响应归属于实际生成终稿的模型。世界读取、准备结果和最终提交仍遵守原有分支与事务边界。
 
@@ -88,29 +84,31 @@ Draft 与 revision 可使用不同模型。跨模型时，仅以可见文本传�
 
 ## 运行态配置与加载边界
 
-运行态类型按职责归属：[`PlanningConfig`](../src/components/planning/config/mod.rs) 属于规划部件；[`WritingConfig`](../src/components/writing/config/mod.rs) 属于写作部件；[`ReviewConfig`、`AuditConfig` 与 `VerificationConfig`](../src/components/review/config/mod.rs) 及 [`RepetitionConfig`](../src/components/review/repetition.rs) 属于审校部件；[`ExpressionStyleConfig`](../src/components/expression_style/config.rs) 和 [`ExpressionFrequencyConfig`](../src/components/expression_frequency/config.rs) 分属 ExpressionStyle、ExpressionFrequency 部件；[`WorkflowConfig`](../src/orchestrator/config.rs) 属于编排层。`ReviewConfig` 保留本轮审校流程所需的重复修正及 ExpressionStyle/ExpressionFrequency 配置集合，后两者的类型及加载边界仍由各能力自己拥有。领域目录及领域校验由所属组件内部模块持有。
+运行态类型按职责归属：[`PlanningConfig`](../src/components/planning/config/mod.rs) 属于规划部件；[`WritingConfig`](../src/components/writing/config/mod.rs) 属于写作部件；[`ReviewConfig`、`AuditConfig` 与 `VerificationConfig`](../src/components/review/config/mod.rs) 及 [`RepetitionConfig`](../src/components/review/repetition.rs) 属于审校部件；[`TaskConfig`](../src/components/expression_tasks/config.rs) 属于 ExpressionTasks 部件；[`WorkflowConfig`](../src/orchestrator/config.rs) 属于编排层。`ReviewConfig` 保留本轮审校流程所需的重复修正及 ExpressionTasks 配置集合，表达任务的类型及加载边界仍由各能力自己拥有。领域目录及领域校验由所属组件内部模块持有。
 
-共享的 [`TurnContext` 和 `HistorySelection`](../src/components/context.rs) 只表达已提交上下文、调用身份和明确的历史选择，不保存某项能力的模型设置、输入窗口或抽签策略。各能力选择自身输入；单项 `audit_request` 只接收 `AuditConfig` 和具名 `AuditInput`，`Verification` 只持有 `VerificationConfig`。独立调用审校或写作无需准备 ExpressionStyle/ExpressionFrequency 配置。
+共享的 [`TurnContext` 和 `HistorySelection`](../src/components/context.rs) 只表达已提交上下文、调用身份和明确的历史选择，不保存某项能力的模型设置、输入窗口或抽签策略。各能力选择自身输入；单项 `audit_request` 只接收 `AuditConfig` 和具名 `AuditInput`，`Verification` 只持有 `VerificationConfig`。独立调用审校或写作无需准备 ExpressionTasks 配置。
 
 [`StartupConfig<State>`](../src/config/startup.rs) 直接私有持有各项配置，构造 `Unchecked` 时逐项显式提供启动、业务与基础设施设置；构造时接收各所有者已经检查的业务配置，`check()` 只检查识别目录、关系对象与规划人物名册的跨配置约束以及功能客户端绑定。只有 `StartupChecked` 和 `StartupReady` 提供只读 getter，Ready 仅在库内部消费式拆解后交给 Orchestrator，CLI 通过 `Orchestrator::from_startup` 转移完整聚合。启动配置及其状态转换定义在私有 `config::startup` 子模块，文件加载器只能通过 `new → check` 构造；不能在 sibling 模块中用结构体字面量替换状态标签。Drama 配置及共享载荷同样集中在私有 `drama::config` 子模块，其它领域模块通过只读 getter 使用已检查配置。功能启用由规划模块的显式判定函数计算，启动配置仅提供调用入口。Orchestrator 持有已检查 workflow、Planning、初稿、返修和审校配置；Drama 与规划名册的配对证明由 Planning 自己保存。禁用 Drama 时加载结果为 `None`，不读取 Drama 的目录或指令资源；Background 使用规划自身的窗口和指令运行。
 
-[`config::load`](../src/config/load.rs) 只负责入口选择和启动装配；[`config::files`](../src/config/files.rs) 只提供通用文件读取和 TOML 解码。规划文件契约与加载位于 [`components::planning::config::file`](../src/components/planning/config/file.rs)，写作文件契约与加载位于 [`components::writing::config::file`](../src/components/writing/config/file.rs)，审校文件聚合加载位于 [`components::review::config::review`](../src/components/review/config/review.rs)，ExpressionStyle 与 ExpressionFrequency 的 prompt 和策略加载分别位于各自的 `config` 模块。ExpressionFrequency 目录解码属于 [`expression_frequency::config`](../src/components/expression_frequency/config.rs)。各模块声明自己的来源、窗口、开关和参数；所属组件接收解码数据并校验自己的领域规则。人物占位符替换及显式指令来源组合复用 [`components::prompt`](../src/components/prompt.rs)，没有自动追加的全局来源。
+[`config::load`](../src/config/load.rs) 只负责入口选择和启动装配；[`config::files`](../src/config/files.rs) 只提供通用文件读取和 TOML 解码。规划文件契约与加载位于 [`components::planning::config::file`](../src/components/planning/config/file.rs)，写作文件契约与加载位于 [`components::writing::config::file`](../src/components/writing/config/file.rs)，审校文件聚合加载位于 [`components::review::config::review`](../src/components/review/config/review.rs)，ExpressionTasks 的 prompt 和规则加载位于 [`expression_tasks::config`](../src/components/expression_tasks/config.rs)。各模块声明自己的来源、窗口、开关和参数；所属组件接收解码数据并校验自己的领域规则。人物占位符替换及显式指令来源组合复用 [`components::prompt`](../src/components/prompt.rs)，没有自动追加的全局来源。
 
 `RuntimeConfigFile::resolve(path, environment)` 读取其明确引用的三份业务文件，调用各所有者的加载入口，再装配启动配置。文件 DTO 在加载边界消费式转换；Planning 的联合解析在一份 DTO 内拆出各自独立的规划与 Drama 配置，Writing 的只读资源加载借用原 DTO，Review 的解析移动各项独立设置。成功配置只保留启动和执行需要的数据，不为工具保存业务文件来源路径。离线 Persona 和 Drama 的 `--config` 选择 planning 文件，Corrector 对比必须显式提供 `NEKOS_REVIEW_CONFIG` 选择 review 文件，工具自行加载，不从启动配置取回来源，其他生产重放通过 `NEKOS_CONFIG` 选择 runtime。各模块的文件 DTO 只位于加载边界，不作为业务执行时的全局配置包传递。
 
 规划执行入口接收不可变的 `CheckedPlanningConfig`，它一起保存规划设置及可选的 `DramaConfig<ConfigChecked>`。`PlanningConfigFile::resolve_checked` 在文件加载边界检查名册、独立输入窗口、Drama 配对和所有启用任务的指令存在性；`WorldPlanningSession::new` 不再每轮检查这些静态条件，也不接受另一份可任意替换的指令表。角色占位符仍按当前会话在请求准备时渲染。需要独立编辑规划输入的工具使用原始配置加载接口，编辑后通过 `CheckedPlanningConfig::new` 重新检查。`DramaConfig` 直接拥有私有配置数据，`ConfigChecked` 独立拥有验证所绑定的人物名单，通过 getter 提供不可变借用；`CheckedPlanningConfig` 长期持有已检查配置，每轮 `WorldPlanningSession` 借用其中的 Drama 配置。需要独立副本时显式深克隆；编辑先消费为 `Unchecked`，重新 `check()` 才能取得人物名册证明，编辑副本不影响原配置。通用状态转换与不可变性约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
 
-内部 Rust 名称改变不改变配置文件形状：例如 `suggested_options_enabled` 对应原 `options_enabled`，`cast_size_weights` 对应原 `cast_weights`，`BackendSettings::Openrouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`。配置版本为 runtime v4、planning v4、writing v1、review v2；完整示例继续是所有值的权威来源。零输出上限解析为 None，在所有 HTTP provider 请求中均不发送上限字段。
+内部 Rust 名称改变不改变配置文件形状：例如 `suggested_options_enabled` 对应原 `options_enabled`，`cast_size_weights` 对应原 `cast_weights`，`BackendSettings::Openrouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`。配置版本为 runtime v5、planning v4、writing v1、review v3；完整示例继续是所有值的权威来源。零输出上限解析为 None，在所有 HTTP provider 请求中均不发送上限字段。
 
 
-Writing、Review 与 workflow 的原始配置分别经 `check()` 转为 `CheckedWritingConfig`、`CheckedReviewConfig` 与 `CheckedWorkflowConfig`；文件加载器直接返回相应的已检查形式。它们私有保存配置，只允许只读访问，不实现 `Deserialize` 或可变解引用；需要修改时消费为 `into_unchecked()`，改动后重新检查。启动聚合与执行管线继续使用这些已检查值，不重复验证写作指令、审校问题与窗口、ExpressionStyle 参数或返修预算。Review 在配置边界依据显式 `AuditTask::Continuity` 绑定唯一审校位置，完整且有序的审校结果按该绑定取时间，不每轮重新扫描或检查数量；经过时间的模型值仍按结果契约校验。ExpressionFrequency 的嵌套 policy 自身在 `from_catalog` 构造后不可修改；策略编辑和派生缓存身份的约束见[人物表现平衡](expression-controls.md)。
+Writing、Review 与 workflow 的原始配置分别经 `check()` 转为 `CheckedWritingConfig`、`CheckedReviewConfig` 与 `CheckedWorkflowConfig`；文件加载器直接返回相应的已检查形式。它们私有保存配置，只允许只读访问，不实现 `Deserialize` 或可变解引用；需要修改时消费为 `into_unchecked()`，改动后重新检查。启动聚合与执行管线继续使用这些已检查值，不重复验证写作指令、审校问题与窗口、表达任务参数或返修预算。Review 在配置边界依据显式 `AuditTask::Continuity` 绑定唯一审校位置，完整且有序的审校结果按该绑定取时间，不每轮重新扫描或检查数量；经过时间的模型值仍按结果契约校验。表达任务配置由 CheckedReviewConfig 的不可变边界持有；识别来源指纹与标签缓存的约束见[表达控制](expression-controls.md)。
 
 静态配置检查只覆盖配置与绑定本身。存档兼容性、当前会话边界与时间、模型输出和原子提交继续在各自边界检查；最终 `CallOptions` 可以由本次请求改变，因此 inference 仍在每次调用时检查合并后的选项及后端适用性。transport 的独立构造入口继续验证自身资源和协议要求。这一调整不改变配置文件版本、模型设置、独立功能的配置值、抽样身份、存档格式或业务返修预算。
 
-## 表达能力命名迁移
-
-Balance 与 Voice 已分别改名为 ExpressionFrequency、ExpressionStyle。runtime 中的 `[balance]`、`[voice]` 改为 `[expression_frequency]`、`[expression_style]`；review 中的 `[balance]`、`[balance_recognition]`、`[voice_monitor]`、`[voice_recognition]` 分别改为 `[expression_frequency]`、`[expression_frequency_recognition]`、`[expression_style_monitor]`、`[expression_style_recognition]`。配置版本保持 runtime v4、review v2；旧字段会明确拒绝，不提供别名。独立模型设置、prompt、窗口与策略值保持原值，资源路径按完整示例同步改名。模型输出外层字段分别使用 `expression_frequency`、`expression_style`，调用标签及工具入口同步改名；存储标识的保留范围见[表达能力](expression-controls.md)。
+## 其他配置迁移
 
 Facet 目录不再接受 `planner_interruptible`；方向和 Persona 活跃 facet 不产生人物硬保护。目录随运行时契约一并迁移，旧字段在当前配置中拒绝，历史存档仅在版本迁移边界移除。既有活动时间档位保持原值；activity_time 必须另显式配置 ordinary_activity_release_rate 和 player_activity_release_rate，两者均为有限正数且互不继承。推荐值分别为 1.0 和 0.5；小于1放开更慢，大于1更快，最大时长不变，场合不受其影响。缺失新参数的旧配置明确拒绝，不提供静默缺省。活动计时在当前 v20 存档迁移中保持不变。具体提案与活动规则见 [Drama 规划](drama-designer.md)。
 
 移除 Planner Metrics 后，删除 runtime 的 `[planning.metrics]`、planning 的 `planner.instructions_files.metrics`、`planner.input_windows.metrics`，以及 `intervention.window`、`minimum_samples`、`persona_pressure`。旧字段明确拒绝；其他功能配置不继承或替代 Metrics 设置。配置版本保持原值，完整配置随代码更新；存档另按 v20 规则迁移。
+
+## 表达任务迁移：runtime v5 / review v3
+
+现有两个固定表达入口已由可配置任务实例替代；旧 runtime v4 / review v2 不能直接加载。runtime 删除 expression_frequency 和 expression_style，新增完整 `expression_tasks.<id>` 模型绑定；review 删除旧频率/风格及 recognition 段，新增 `[[expression_tasks]]`。字段、按回合统计、组规则、缓存与初始参数以 [表达控制](expression-controls.md) 为权威说明。每个任务及每条规则的配置均完整显式，不继承另一实例。禁用仍加载并校验规则资源与 Writer 模型匹配，但不准备模型客户端。

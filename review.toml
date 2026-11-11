@@ -1,19 +1,4 @@
-version = 2
-
-
-[expression_style_monitor]
-enabled = true
-writer_model = "gemini-4-argon-low"
-ruleset_file = "prompts/review/expression-style-default.toml"
-
-[expression_frequency]
-enabled = true
-writer_model = "gemini-4-argon-low"
-ruleset_file = "prompts/review/expression-frequency-default.toml"
-
-[expression_frequency_recognition]
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/expression_frequency-instructions.md"]
-history_window = 5
+version = 3
 
 [verification]
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/verification-instructions.md"]
@@ -62,10 +47,6 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/revi
 question_file = "prompts/review/interaction_continuity-question.md"
 history_window = "full"
 
-[expression_style_recognition]
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/expression_style-instructions.md"]
-question_file = "prompts/review/expression_style-question.md"
-
 [repetition]
 enabled = true
 actors = ["巧克力", "香草", "红豆", "椰子", "枫", "桂", "水无月时雨", "草莓"]
@@ -74,3 +55,16 @@ question_file = "prompts/review/repetition-question.md"
 recent_window = 8
 focus_window = 4
 episode_window = 16
+
+[[expression_tasks]]
+id = "argon_expression"
+enabled = true
+writer_model = "gemini-4-argon-low"
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/review/expression-task-instructions.md"]
+question_file = "prompts/review/expression-task-question.md"
+ruleset_file = "prompts/review/argon-expression-rules.json"
+[expression_tasks.context]
+scene = true
+recent_turns = 5
+candidate = true
+world = "review"

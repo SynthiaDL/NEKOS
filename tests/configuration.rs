@@ -154,9 +154,9 @@ fn audit_ids_are_checked_at_both_configuration_boundaries() {
 }
 
 #[test]
-fn review_requires_v2_and_explicit_id_fields() {
+fn review_requires_v3_and_explicit_id_fields() {
     let source = include_str!("../review.toml");
-    assert!(ReviewConfigFile::parse(&source.replacen("version = 2", "version = 1", 1)).is_err());
+    assert!(ReviewConfigFile::parse(&source.replacen("version = 3", "version = 2", 1)).is_err());
     assert!(ReviewConfigFile::parse(&source.replace("id = ", "name = ")).is_err());
     let mut review: toml::Value = toml::from_str(source).unwrap();
     review["audits"][0].as_table_mut().unwrap().remove("id");
@@ -518,7 +518,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
     assert!(RuntimeConfigFile::parse(&toml::to_string(&old).unwrap()).is_err());
 
     assert!(
-        RuntimeConfigFile::parse(&source.replacen("version = 4", "version = 3", 1))
+        RuntimeConfigFile::parse(&source.replacen("version = 5", "version = 4", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -639,18 +639,23 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
 #[test]
 fn disabled_expression_frequency_does_not_require_its_provider_credentials() {
     let mut data = crate::common::load_config(Path::new("runtime.toml")).unwrap();
-    *data.expression_frequency.backend_mut() =
-        nekos::config::BackendSettings::Gemini(nekos::config::HttpSettings {
-            thinking_enabled: None,
-            max_output_tokens: None,
-        });
-    data.review.expression_frequency.policy = None;
+    *data
+        .expression_tasks
+        .get_mut("argon_expression")
+        .unwrap()
+        .backend_mut() = nekos::config::BackendSettings::Gemini(nekos::config::HttpSettings {
+        thinking_enabled: None,
+        max_output_tokens: None,
+    });
+    data.review.expression_tasks[0].enabled = false;
     let config = data
         .into_unchecked()
         .and_then(nekos::config::StartupConfig::check)
         .unwrap();
     assert_eq!(
-        config.expression_frequency().backend().kind(),
+        config.expression_tasks()["argon_expression"]
+            .backend()
+            .kind(),
         BackendKind::Gemini
     );
 }
@@ -659,10 +664,12 @@ fn disabled_expression_frequency_does_not_require_its_provider_credentials() {
 fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepare() {
     let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
     config.drama_designer = None;
-    config.review.expression_frequency.policy = None;
-    config.review.expression_style.monitoring = None;
-    config.expression_frequency.model_mut().clear();
-    config.expression_style.model_mut().clear();
+    for task in &mut config.review.expression_tasks {
+        task.enabled = false;
+    }
+    for client in config.expression_tasks.values_mut() {
+        client.model_mut().clear();
+    }
     for (task, client) in &mut config.planning {
         if *task != PlanningTask::Background {
             client.model_mut().clear();
@@ -673,8 +680,16 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
         .and_then(nekos::config::StartupConfig::check)
         .unwrap();
     let ready = checked.prepare().unwrap();
-    assert!(ready.expression_frequency().model().is_empty());
-    assert!(ready.expression_style().model().is_empty());
+    assert!(
+        ready.expression_tasks()["argon_expression"]
+            .model()
+            .is_empty()
+    );
+    assert!(
+        ready.expression_tasks()["argon_expression"]
+            .model()
+            .is_empty()
+    );
     assert!(
         !ready.planning()[&PlanningTask::Background]
             .model()
@@ -686,8 +701,8 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
         }
     }
     let clients = ready.bindings();
-    assert!(clients.expression_frequency.is_none());
-    assert!(clients.expression_style.is_none());
+    assert!(clients.expression_tasks.is_empty());
+    assert!(clients.expression_tasks.is_empty());
     assert_eq!(
         clients.planning.keys().copied().collect::<Vec<_>>(),
         vec![PlanningTask::Background]
@@ -770,7 +785,11 @@ fn expression_style_configuration_is_independent_of_character_audit_presence() {
         }
     }
     let mut config = p;
-    *config.expression_style.model_mut() = "independent-expression_style-model".into();
+    *config
+        .expression_tasks
+        .get_mut("argon_expression")
+        .unwrap()
+        .model_mut() = "independent-expression_style-model".into();
     let config = config
         .into_unchecked()
         .and_then(nekos::config::StartupConfig::check)
@@ -781,7 +800,7 @@ fn expression_style_configuration_is_independent_of_character_audit_presence() {
         "gpt-6.1-sol"
     );
     assert_eq!(
-        config.expression_style().model(),
+        config.expression_tasks()["argon_expression"].model(),
         "independent-expression_style-model"
     );
 }
@@ -925,15 +944,10 @@ fn startup_rejects_invalid_planning_and_drama_relationships() {
 
 #[test]
 fn expression_controls_require_exact_explicit_writer_bindings_even_when_disabled() {
-    for style in [true, false] {
+    for enabled in [true, false] {
         let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
-        if style {
-            config.review.expression_style.writer_model = "different-writer".into();
-            config.review.expression_style.monitoring = None;
-        } else {
-            config.review.expression_frequency.writer_model = "different-writer".into();
-            config.review.expression_frequency.policy = None;
-        }
+        config.review.expression_tasks[0].writer_model = "different-writer".into();
+        config.review.expression_tasks[0].enabled = enabled;
         let error = config.into_unchecked().unwrap().check().err().unwrap();
         assert!(error.to_string().contains("does not match draft model"));
     }
@@ -947,12 +961,9 @@ fn expression_ruleset_selection_is_explicit_and_disabled_policies_are_still_vali
         .unwrap()
         .resolve(Path::new("."))
         .unwrap();
-    assert!(config.expression_style.monitoring.is_none());
-    assert!(config.expression_frequency.policy.is_none());
-    for file in [
-        "expression-style-default.toml",
-        "expression-frequency-default.toml",
-    ] {
+    assert!(config.expression_tasks.iter().all(|t| !t.enabled));
+    {
+        let file = "argon-expression-rules.json";
         let missing = disabled.replace(file, "missing-ruleset.toml");
         let error = ReviewConfigFile::parse(&missing)
             .unwrap()
@@ -1022,7 +1033,7 @@ fn repetition_configuration_and_binding_are_explicit_and_independent() {
     assert_ne!(checked.repetition().model(), checked.verification().model());
     assert_ne!(
         checked.repetition().model(),
-        checked.expression_frequency().model()
+        checked.expression_tasks()["argon_expression"].model()
     );
 }
 

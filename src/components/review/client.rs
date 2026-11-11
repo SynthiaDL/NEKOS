@@ -194,10 +194,7 @@ mod wire_contract_tests {
 #[cfg(test)]
 mod task_contract_tests {
     use super::*;
-    use crate::components::{
-        expression_frequency::client::recognize_expression_frequency,
-        expression_style::client::recognize_expression_style,
-    };
+    use crate::components::expression_tasks::client::recognize;
     use crate::{
         contracts::Usage,
         inference::{
@@ -239,10 +236,8 @@ mod task_contract_tests {
                 let props = &request.schema["properties"];
                 let mut value = if props.get("requires_revision").is_some() {
                     serde_json::json!({"requires_revision":false,"review":"ok"})
-                } else if props.get("expression_style").is_some() {
-                    serde_json::json!({"expression_style":{"rules":[]}})
                 } else {
-                    serde_json::json!({"expression_frequency":{"items":[]}})
+                    serde_json::json!({"rules":[]})
                 };
                 if props.get("elapsed_minutes").is_some() {
                     value["elapsed_minutes"] = 3.into();
@@ -302,15 +297,10 @@ mod task_contract_tests {
         )
         .await
         .unwrap();
-        let labels = recognize_expression_frequency(&client, "instructions", "question", &context)
+        let labels = recognize(&client, "instructions", "question", context.clone())
             .await
             .unwrap();
-        assert!(labels.value.items.is_empty());
-        let expression_style =
-            recognize_expression_style(&client, "instructions", "question", &context)
-                .await
-                .unwrap();
-        assert!(expression_style.value.rules.is_empty());
+        assert!(labels.value.rules.is_empty());
         let schemas = schemas.lock().unwrap();
         let continuity = &schemas[0]["properties"];
         assert!(continuity.get("elapsed_minutes").is_some());
@@ -320,9 +310,6 @@ mod task_contract_tests {
         assert!(character.get("elapsed_minutes").is_none());
         let recognition = schemas[2]["properties"].as_object().unwrap();
         assert_eq!(recognition.len(), 1);
-        assert!(recognition.contains_key("expression_frequency"));
-        let expression_style = schemas[3]["properties"].as_object().unwrap();
-        assert_eq!(expression_style.len(), 1);
-        assert!(expression_style.contains_key("expression_style"));
+        assert!(recognition.contains_key("rules"));
     }
 }

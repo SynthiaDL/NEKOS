@@ -10,8 +10,7 @@ pub struct Clients<W, C, P> {
     pub audits: BTreeMap<AuditId, C>,
     pub verification: C,
     pub revision_continuity: C,
-    pub expression_frequency: Option<Box<dyn StructuredClient>>,
-    pub expression_style: Option<Box<dyn StructuredClient>>,
+    pub expression_tasks: BTreeMap<String, Box<dyn StructuredClient>>,
     pub repetition: Option<Box<dyn StructuredClient>>,
     pub planning: BTreeMap<PlanningTask, P>,
 }
@@ -32,15 +31,10 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Clients<W, C
                 runtimes.push(r);
             }
         }
-        if let Some(c) = &self.expression_frequency
-            && let Some(r) = c.runtime()
-        {
-            runtimes.push(r);
-        }
-        if let Some(c) = &self.expression_style
-            && let Some(r) = c.runtime()
-        {
-            runtimes.push(r);
+        for client in self.expression_tasks.values() {
+            if let Some(r) = client.runtime() {
+                runtimes.push(r);
+            }
         }
         if let Some(c) = &self.repetition
             && let Some(r) = c.runtime()

@@ -73,8 +73,8 @@ fn assemble(
             .collect(),
         verification: audits.clone(),
         revision_continuity: audits,
-        expression_style: None,
-        expression_frequency: None,
+
+        expression_tasks: std::collections::BTreeMap::new(),
         repetition: repetition.map(|client| Box::new(client) as Box<dyn StructuredClient>),
         planning: BTreeMap::new(),
     };

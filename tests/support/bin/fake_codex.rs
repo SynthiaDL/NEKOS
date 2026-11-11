@@ -108,11 +108,8 @@ fn main() {
                 emit(
                     json!({"jsonrpc":"2.0","method":"future/unknown","params":{"turnId":turn_id}}),
                 );
-                let mut output = if params
-                    .pointer("/outputSchema/properties/expression_style")
-                    .is_some()
-                {
-                    json!({"expression_style":{"rules":[]}})
+                let mut output = if params.pointer("/outputSchema/properties/rules").is_some() {
+                    json!({"rules":[]})
                 } else if params
                     .pointer("/outputSchema/properties/greeting")
                     .is_some()

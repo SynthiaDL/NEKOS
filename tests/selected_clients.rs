@@ -48,14 +48,16 @@ max_attempts = 1
             .is_some_and(|planner| planner.enabled(*task))
             .then_some((StartupClient::Planning(*task), client))
     }));
-    if config.review().expression_frequency.policy.is_some() {
+    for task in config
+        .review()
+        .expression_tasks
+        .iter()
+        .filter(|t| t.enabled)
+    {
         bindings.push((
-            StartupClient::ExpressionFrequency,
-            config.expression_frequency(),
+            StartupClient::ExpressionTask(task.id.clone()),
+            &config.expression_tasks()[&task.id],
         ));
-    }
-    if config.review().expression_style.monitoring.is_some() {
-        bindings.push((StartupClient::ExpressionStyle, config.expression_style()));
     }
     if config.review().repetition.enabled {
         bindings.push((StartupClient::Repetition, config.repetition()));
@@ -103,18 +105,19 @@ fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present
     for disable_planner in [false, true] {
         let mut fixture = common::load_config(Path::new("runtime.toml")).unwrap();
         fixture.drama_designer = None;
-        fixture.review.expression_frequency.policy = None;
-        fixture.review.expression_style.monitoring = None;
+        for task in &mut fixture.review.expression_tasks {
+            task.enabled = false;
+        }
         fixture.review.repetition.enabled = false;
-        fixture.expression_frequency.model_mut().clear();
-        fixture.expression_style.model_mut().clear();
+        for client in fixture.expression_tasks.values_mut() {
+            client.model_mut().clear();
+        }
         fixture.repetition.model_mut().clear();
         if disable_planner {
             fixture.planner = None;
         }
         let mut disabled = vec![
-            StartupClient::ExpressionFrequency,
-            StartupClient::ExpressionStyle,
+            StartupClient::ExpressionTask("argon_expression".into()),
             StartupClient::Repetition,
         ];
         for (task, client) in &mut fixture.planning {

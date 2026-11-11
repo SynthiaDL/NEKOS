@@ -1,6 +1,6 @@
 //! Public turn lifecycle and the single gameplay commit boundary.
 use crate::components::context::persistence as context_storage;
-use crate::components::expression_frequency::persistence as expression_frequency_storage;
+use crate::components::expression_tasks::persistence as expression_storage;
 use crate::components::planning::persistence as planning_storage;
 use crate::components::turns::persistence as turn_storage;
 use crate::components::writing::persistence as writing_storage;
@@ -82,17 +82,27 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
                 .into());
             }
         }
-        if review.expression_frequency.policy.is_some() && clients.expression_frequency.is_none() {
-            return Err(ConfigError::InvalidConfiguration(
-                "enabled ExpressionFrequency requires its own client".into(),
-            )
-            .into());
+        for task in &review.expression_tasks {
+            task.validate_writer(clients.draft.model_name())?;
+            if let Some(planner) = &planner {
+                task.validate_actors(&planner.characters)?;
+            }
+            if task.enabled != clients.expression_tasks.contains_key(&task.id) {
+                return Err(ConfigError::InvalidConfiguration(format!(
+                    "expression task {} client must match enabled state",
+                    task.id
+                ))
+                .into());
+            }
         }
-        if review.expression_style.monitoring.is_some() && clients.expression_style.is_none() {
-            return Err(ConfigError::InvalidConfiguration(
-                "enabled ExpressionStyle requires its own client".into(),
-            )
-            .into());
+        if clients
+            .expression_tasks
+            .keys()
+            .any(|id| !review.expression_tasks.iter().any(|t| &t.id == id))
+        {
+            return Err(
+                ConfigError::InvalidConfiguration("unknown expression task client".into()).into(),
+            );
         }
         if review.repetition.enabled && clients.repetition.is_none() {
             return Err(ConfigError::InvalidConfiguration(
@@ -262,8 +272,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             audit_clients: &self.clients.audits,
             verification_client: &self.clients.verification,
             revision_continuity_client: &self.clients.revision_continuity,
-            expression_frequency_client: self.clients.expression_frequency.as_deref(),
-            expression_style_client: self.clients.expression_style.as_deref(),
+            expression_clients: &self.clients.expression_tasks,
             repetition_client: self.clients.repetition.as_deref(),
             workflow: &self.workflow,
             writer: &self.writer,
@@ -275,7 +284,7 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             writer_model,
             draft: final_result,
             response: final_writer_response,
-            expression_frequency_labels,
+            expression_labels,
             proposal_rejections,
         } = narrative
             .generate(&context, input, request_id, plan, &mut trace)
@@ -318,19 +327,19 @@ impl<W: StructuredClient, C: StructuredClient, P: StructuredClient> Orchestrator
             },
         )
         .await?;
-        if let (Some(config), Some(labels)) = (
-            &self.review.expression_frequency.policy,
-            expression_frequency_labels,
-        ) && completed.turn_id == pending_turn_id
-            && let Err(error) = expression_frequency_storage::save_expression_frequency_labels(
-                &self.storage,
-                config.recognition_fingerprint(),
-                &[(completed.turn_id.clone(), labels)].into_iter().collect(),
-            )
-            .await
-        {
-            // Only a cache: the next turn recognizes this turn again.
-            tracing::warn!(error = %format_args!("{error:#}"), turn_id = %completed.turn_id, "expression_frequency labels not cached");
+        if completed.turn_id == pending_turn_id {
+            for cache in expression_labels {
+                if let Err(error) = expression_storage::save(
+                    &self.storage,
+                    &cache.namespace,
+                    &completed.turn_id,
+                    &cache.entry,
+                )
+                .await
+                {
+                    tracing::warn!(error=%error, "expression task labels not cached");
+                }
+            }
         }
         let committed = (completed.turn_id == pending_turn_id).then_some(pending_turn_id);
         Ok((completed, committed))
@@ -385,22 +394,17 @@ impl
             revision_continuity: bindings
                 .revision_continuity
                 .build_structured(Some(&storage))?,
-            expression_frequency: bindings
-                .expression_frequency
-                .map(|binding| {
-                    binding
-                        .build_structured(Some(&storage))
-                        .map(|client| Box::new(client) as Box<dyn StructuredClient>)
+            expression_tasks: bindings
+                .expression_tasks
+                .into_iter()
+                .map(|(id, binding)| {
+                    Ok((
+                        id,
+                        Box::new(binding.build_structured(Some(&storage))?)
+                            as Box<dyn StructuredClient>,
+                    ))
                 })
-                .transpose()?,
-            expression_style: bindings
-                .expression_style
-                .map(|binding| {
-                    binding
-                        .build_structured(Some(&storage))
-                        .map(|client| Box::new(client) as Box<dyn StructuredClient>)
-                })
-                .transpose()?,
+                .collect::<Result<_>>()?,
             repetition: bindings
                 .repetition
                 .map(|binding| {

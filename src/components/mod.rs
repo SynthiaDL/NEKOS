@@ -2,8 +2,7 @@
 //! Workflows compose their operations and retain scheduling and gameplay commit boundaries.
 pub mod context;
 pub mod error;
-pub mod expression_frequency;
-pub mod expression_style;
+pub mod expression_tasks;
 pub mod persistence;
 pub mod planning;
 pub mod prompt;

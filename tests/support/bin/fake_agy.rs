@@ -84,8 +84,8 @@ fn main() {
                 v["options"] = json!([{"label":"Next", "input":"continue"}]);
             }
             v
-        } else if properties.get("expression_style").is_some() {
-            json!({"expression_style":{"rules":[]}})
+        } else if properties.get("rules").is_some() {
+            json!({"rules":[]})
         } else if properties.get("passed").is_some() {
             json!({"passed":true,"review":"verified"})
         } else if properties.get("requires_revision").is_some() {

@@ -28,8 +28,7 @@ pub struct RuntimeConfigFile {
     audits: BTreeMap<AuditId, ClientFile>,
     verification: ClientFile,
     revision_continuity: ClientFile,
-    expression_frequency: ClientFile,
-    expression_style: ClientFile,
+    expression_tasks: BTreeMap<String, ClientFile>,
     repetition: ClientFile,
     // Keep validation and client assembly iteration deterministic by task order.
     planning: BTreeMap<PlanningTask, ClientFile>,
@@ -69,7 +68,7 @@ impl RuntimeConfigFile {
         path: &Path,
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
-        if self.version != 4 {
+        if self.version != 5 {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 self.version
@@ -143,8 +142,13 @@ impl RuntimeConfigFile {
                 .collect::<Result<_>>()?,
             resolve_client("verification", self.verification)?,
             resolve_client("revision_continuity", self.revision_continuity)?,
-            resolve_client("expression_frequency", self.expression_frequency)?,
-            resolve_client("expression_style", self.expression_style)?,
+            self.expression_tasks
+                .into_iter()
+                .map(|(id, client)| {
+                    let client = resolve_client(&format!("expression_tasks.{id}"), client)?;
+                    Ok((id, client))
+                })
+                .collect::<Result<_>>()?,
             resolve_client("repetition", self.repetition)?,
             self.planning
                 .into_iter()

@@ -10,7 +10,7 @@
 | --- | --- |
 | [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v20 加载、v16/v17/v18/v19 迁移 |
 | [Writing persistence](../src/components/writing/persistence.rs) | 正文与 Writer 原生响应编解码、历史响应及选项读取 |
-| [ExpressionFrequency persistence](../src/components/expression_frequency/persistence.rs) | 标签缓存命名空间与编解码 |
+| [ExpressionTasks persistence](../src/components/expression_tasks/persistence.rs) | 标签缓存命名空间与编解码 |
 | [Scenes persistence](../src/components/scenes/persistence.rs) | 将已检查场景转换为存储记录并导入 |
 | [Sessions](../src/components/sessions.rs) | 使用 Planning 编码产物初始化会话、在分支前检查目标边界的世界 |
 | [Context persistence](../src/components/context/persistence.rs) | 组装剧情上下文 `StoryContext`（会话信息、正文历史、当前时间与场景前情），固定捕获的会话头读取 |
@@ -18,7 +18,7 @@
 
 已移除统一的 `Repository` 对象：它只持有存储引用，没有绑定会话、读取边界或额外状态，却集中拥有各组件的数据编码。仅改名或把方法集中改成自由函数仍不能明确职责；合并进 `Storage` 则会使通用数据库操作依赖业务类型。因此组件专属逻辑归属组件，跨组件组装分别归属 Sessions、Context 和 Turns；[共享持久化错误](../src/components/persistence.rs) 只保留错误分类与来源，不收纳业务操作。
 
-Workflow 仍拥有调用顺序与提交时机。SQL、事务、分支链、文档继承与 tombstone 留在 Storage；此次内部接口拆分不改变文档 kind、schema 版本、数据库布局、请求幂等、缓存身份及失败原子性。调用方包含 CLI、workflow、组件及测试，使用同一套自由函数，无旧对象适配入口。验证覆盖上下文加载、分支隔离、缺失或不兼容文档、提交冲突与幂等、Writer 历史及 ExpressionFrequency 缓存。
+Workflow 仍拥有调用顺序与提交时机。SQL、事务、分支链、文档继承与 tombstone 留在 Storage；此次内部接口拆分不改变文档 kind、schema 版本、数据库布局、请求幂等、缓存身份及失败原子性。调用方包含 CLI、workflow、组件及测试，使用同一套自由函数，无旧对象适配入口。验证覆盖上下文加载、分支隔离、缺失或不兼容文档、提交冲突与幂等、Writer 历史及 ExpressionTasks 缓存。
 
 ## 请求身份
 
@@ -26,7 +26,7 @@ Workflow 仍拥有调用顺序与提交时机。SQL、事务、分支链、文�
 
 ## 文档与原子提交
 
-存储接受 `Document<DocumentChecked>`，其不透明 envelope 已检查 kind 非空及显式 schema version 为正，不解释世界、Drama 或 ExpressionFrequency。编码或数据库读取将显式 envelope 字段装配为 `Document<Unchecked>`，再转换为已检查状态一次；写入批次只额外检查 kind 重复及事务边界，不重复检查单个 envelope。Planning 定义 `nekos.planning`，Writing 定义 `nekos.narrative` 和 `nekos.response.writer`，各自负责文档编解码及加载校验。新部件可增加文档，不要求存储理解其结果类型。
+存储接受 `Document<DocumentChecked>`，其不透明 envelope 已检查 kind 非空及显式 schema version 为正，不解释世界、Drama 或 ExpressionTasks。编码或数据库读取将显式 envelope 字段装配为 `Document<Unchecked>`，再转换为已检查状态一次；写入批次只额外检查 kind 重复及事务边界，不重复检查单个 envelope。Planning 定义 `nekos.planning`，Writing 定义 `nekos.narrative` 和 `nekos.response.writer`，各自负责文档编解码及加载校验。新部件可增加文档，不要求存储理解其结果类型。
 
 一个批次原子保存所有文档，检查预期 head 和 context revision，推进分支并完成 attempt。相同请求重复提交返回原收据，不能替换原文档。失败不保存半批规划状态。诊断、准备结果、物理会话状态和可重算派生缓存有各自用途，不等同于已提交剧情。
 

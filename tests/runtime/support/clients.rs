@@ -257,22 +257,7 @@ pub(crate) fn prompts() -> StartupFixture {
                 focus_window: 4,
                 episode_window: 16,
             },
-            expression_style: nekos::components::expression_style::config::ExpressionStyleConfig {
-                writer_model: "fake-writer".into(),
-                recognition:
-                    nekos::components::expression_style::config::ExpressionStyleRecognitionConfig {
-                        instructions: "expression_style classifier".into(),
-                        question: "classify speech".into(),
-                    },
-                monitoring: None,
-            },
-            expression_frequency:
-                nekos::components::expression_frequency::config::ExpressionFrequencyConfig {
-                    writer_model: "fake-writer".into(),
-                    instructions: "critic".into(),
-                    history_window: 5,
-                    policy: None,
-                },
+            expression_tasks: vec![],
             audits: (0..4)
                 .map(|index| AuditConfig {
                     instructions: "critic".into(),

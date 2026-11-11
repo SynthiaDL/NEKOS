@@ -1,4 +1,0 @@
-# Complete independently selected ExpressionStyle policy.
-window = 8
-rejection_step = 0.25
-catalog_file = "expression-style-default.json"

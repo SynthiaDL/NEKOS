@@ -56,8 +56,7 @@ pub struct StartupConfig<State = StartupChecked> {
     audits: BTreeMap<AuditId, ClientConfig>,
     verification: ClientConfig,
     revision_continuity: ClientConfig,
-    expression_frequency: ClientConfig,
-    expression_style: ClientConfig,
+    expression_tasks: BTreeMap<String, ClientConfig>,
     repetition: ClientConfig,
     planning: BTreeMap<PlanningTask, ClientConfig>,
     #[access(skip)]
@@ -80,12 +79,9 @@ impl<State> StartupConfig<State> {
             .is_some_and(|planner| planner.enabled(task))
     }
     fn validate_components(&self) -> Result<()> {
-        self.review
-            .expression_style
-            .validate_writer(self.draft.model())?;
-        self.review
-            .expression_frequency
-            .validate_writer(self.draft.model())?;
+        for task in &self.review.expression_tasks {
+            task.validate_writer(self.draft.model())?;
+        }
         if let Some(planner) = &self.planner {
             if planner.relationships.groups.iter().any(|group| {
                 !planner.characters.contains(&group.counterpart)
@@ -96,11 +92,8 @@ impl<State> StartupConfig<State> {
                 )
                 .at_field("relationship_characterizations.group_catalog_file"));
             }
-            if let Some(style) = &self.review.expression_style.monitoring {
-                style.validate_actors(&planner.characters)?;
-            }
-            if let Some(frequency) = &self.review.expression_frequency.policy {
-                frequency.validate_actors(&planner.characters)?;
+            for task in &self.review.expression_tasks {
+                task.validate_actors(&planner.characters)?;
             }
         }
         Ok(())
@@ -123,8 +116,7 @@ pub enum StartupClient {
     Audit(AuditId),
     Verification,
     RevisionContinuity,
-    ExpressionFrequency,
-    ExpressionStyle,
+    ExpressionTask(String),
     Repetition,
     Planning(PlanningTask),
 }
@@ -141,8 +133,7 @@ pub struct ClientBindings {
     pub audits: BTreeMap<AuditId, PreparedBinding>,
     pub verification: PreparedBinding,
     pub revision_continuity: PreparedBinding,
-    pub expression_frequency: Option<PreparedBinding>,
-    pub expression_style: Option<PreparedBinding>,
+    pub expression_tasks: BTreeMap<String, PreparedBinding>,
     pub repetition: Option<PreparedBinding>,
     pub planning: BTreeMap<PlanningTask, PreparedBinding>,
 }
@@ -163,8 +154,7 @@ impl StartupConfig<Unchecked> {
         audits: BTreeMap<AuditId, ClientConfig>,
         verification: ClientConfig,
         revision_continuity: ClientConfig,
-        expression_frequency: ClientConfig,
-        expression_style: ClientConfig,
+        expression_tasks: BTreeMap<String, ClientConfig>,
         repetition: ClientConfig,
         planning: BTreeMap<PlanningTask, ClientConfig>,
     ) -> Self {
@@ -183,8 +173,7 @@ impl StartupConfig<Unchecked> {
             audits,
             verification,
             revision_continuity,
-            expression_frequency,
-            expression_style,
+            expression_tasks,
             repetition,
             planning,
             state: Unchecked,
@@ -232,11 +221,20 @@ impl StartupConfig<Unchecked> {
         check("revision".into(), &self.revision)?;
         check("verification".into(), &self.verification)?;
         check("revision_continuity".into(), &self.revision_continuity)?;
-        if self.review.expression_frequency.policy.is_some() {
-            check("expression_frequency".into(), &self.expression_frequency)?;
+        for task in &self.review.expression_tasks {
+            let client = self.expression_tasks.get(&task.id).ok_or_else(|| {
+                Error::InvalidConfiguration(format!("missing expression_tasks.{} client", task.id))
+            })?;
+            if task.enabled {
+                check(format!("expression_tasks.{}", task.id), client)?;
+            }
         }
-        if self.review.expression_style.monitoring.is_some() {
-            check("expression_style".into(), &self.expression_style)?;
+        for id in self.expression_tasks.keys() {
+            if !self.review.expression_tasks.iter().any(|t| &t.id == id) {
+                return Err(Error::InvalidConfiguration(format!(
+                    "unknown expression_tasks.{id} client"
+                )));
+            }
         }
         if self.review.repetition.enabled {
             check("repetition".into(), &self.repetition)?;
@@ -256,8 +254,7 @@ impl StartupConfig<Unchecked> {
             audits: self.audits,
             verification: self.verification,
             revision_continuity: self.revision_continuity,
-            expression_frequency: self.expression_frequency,
-            expression_style: self.expression_style,
+            expression_tasks: self.expression_tasks,
             repetition: self.repetition,
             planning: self.planning,
 
@@ -275,13 +272,17 @@ impl StartupConfig<StartupChecked> {
             StartupClient::RevisionContinuity => {
                 ("revision_continuity".into(), &self.revision_continuity)
             }
-            StartupClient::ExpressionFrequency
-                if self.review.expression_frequency.policy.is_some() =>
+            StartupClient::ExpressionTask(id)
+                if self
+                    .review
+                    .expression_tasks
+                    .iter()
+                    .any(|t| t.id == id && t.enabled) =>
             {
-                ("expression_frequency".into(), &self.expression_frequency)
-            }
-            StartupClient::ExpressionStyle if self.review.expression_style.monitoring.is_some() => {
-                ("expression_style".into(), &self.expression_style)
+                (
+                    format!("expression_tasks.{id}"),
+                    &self.expression_tasks[&id],
+                )
             }
             StartupClient::Repetition if self.review.repetition.enabled => {
                 ("repetition".into(), &self.repetition)
@@ -349,21 +350,23 @@ impl StartupConfig<StartupChecked> {
             };
             planning.insert(task, config);
         }
-        let (expression_frequency, expression_frequency_binding) =
-            if self.review.expression_frequency.policy.is_some() {
-                let (config, binding) =
-                    prepare("expression_frequency".into(), self.expression_frequency)?;
-                (config, Some(binding))
+        let mut expression_tasks = BTreeMap::new();
+        let mut expression_bindings = BTreeMap::new();
+        for (id, client) in self.expression_tasks {
+            let config = if self
+                .review
+                .expression_tasks
+                .iter()
+                .any(|t| t.id == id && t.enabled)
+            {
+                let (config, binding) = prepare(format!("expression_tasks.{id}"), client)?;
+                expression_bindings.insert(id.clone(), binding);
+                config
             } else {
-                (self.expression_frequency, None)
+                client
             };
-        let (expression_style, expression_style_binding) =
-            if self.review.expression_style.monitoring.is_some() {
-                let (config, binding) = prepare("expression_style".into(), self.expression_style)?;
-                (config, Some(binding))
-            } else {
-                (self.expression_style, None)
-            };
+            expression_tasks.insert(id, config);
+        }
         let (repetition, repetition_binding) = if self.review.repetition.enabled {
             let (config, binding) = prepare("repetition".into(), self.repetition)?;
             (config, Some(binding))
@@ -377,8 +380,7 @@ impl StartupConfig<StartupChecked> {
             revision_continuity: revision_continuity_binding,
             audits: audit_bindings,
             planning: planning_bindings,
-            expression_frequency: expression_frequency_binding,
-            expression_style: expression_style_binding,
+            expression_tasks: expression_bindings,
             repetition: repetition_binding,
         };
         Ok(StartupConfig {
@@ -396,8 +398,7 @@ impl StartupConfig<StartupChecked> {
             audits,
             verification,
             revision_continuity,
-            expression_frequency,
-            expression_style,
+            expression_tasks,
             repetition,
             planning,
 

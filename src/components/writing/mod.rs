@@ -4,7 +4,6 @@ pub mod persistence;
 
 pub use draft::{SuggestedOption, TurnDraft};
 
-pub(crate) use draft::dialogue_text;
 pub mod client;
 pub mod config;
 mod context;

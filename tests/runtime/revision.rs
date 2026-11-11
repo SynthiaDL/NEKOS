@@ -513,8 +513,8 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
                 .collect(),
             verification: verify.clone(),
             revision_continuity: continuity.clone(),
-            expression_frequency: None,
-            expression_style: None,
+            expression_tasks: std::collections::BTreeMap::new(),
+
             repetition: None,
             planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
         };

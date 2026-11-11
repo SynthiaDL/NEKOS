@@ -3,18 +3,14 @@ pub mod review;
 pub use super::repetition::RepetitionConfig;
 use super::{AuditId, client::AuditTask};
 use crate::{
-    components::{
-        context::HistorySelection, expression_frequency::config::ExpressionFrequencyConfig,
-        expression_style::config::ExpressionStyleConfig,
-    },
+    components::{context::HistorySelection, expression_tasks::config::TaskConfig},
     config::{Error, Result},
 };
 use serde::Deserialize;
 #[derive(Debug, Clone)]
 pub struct ReviewConfig {
     pub repetition: super::repetition::RepetitionConfig,
-    pub expression_style: ExpressionStyleConfig,
-    pub expression_frequency: ExpressionFrequencyConfig,
+    pub expression_tasks: Vec<TaskConfig>,
     pub audits: Vec<AuditConfig>,
     pub verification: VerificationConfig,
     pub revision_continuity: AuditConfig,
@@ -74,8 +70,16 @@ impl ReviewConfig {
             ));
         }
         self.repetition.validate()?;
-        self.expression_style.validate()?;
-        self.expression_frequency.validate()?;
+        let mut task_ids = std::collections::BTreeSet::new();
+        for task in &self.expression_tasks {
+            task.validate()?;
+            if !task_ids.insert(&task.id) {
+                return Err(Error::InvalidConfiguration(format!(
+                    "duplicate expression task {}",
+                    task.id
+                )));
+            }
+        }
         if self.verification.instructions.trim().is_empty()
             || self.verification.question.trim().is_empty()
             || !self.verification.history.is_valid()

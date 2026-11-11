@@ -1,5 +1,4 @@
 use nekos::components::context::persistence::load_context;
-use nekos::components::expression_frequency::persistence::expression_frequency_labels;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::sessions::fork_before_validating_planning;
@@ -91,7 +90,8 @@ async fn business_rows_are_imported_once_without_changing_payloads_or_fork_bound
         "preserved"
     );
     assert_eq!(
-        expression_frequency_labels(&storage, "definitions", &["old".into()])
+        storage
+            .cached_documents("nekos.balance/definitions", &["old".into()])
             .await
             .unwrap()
             .len(),
