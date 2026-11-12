@@ -54,6 +54,14 @@ Final request options remain subject to inference and backend call validation.
 | `writer_draft_probe` | `DIR VARIANT REPEAT FIXTURE… [--export-only]` | Writer first drafts or revisions with production world projection, feedback filtering and committed native history. |
 | `expression_task_probe` | `--context FILE --narrative FILE --input TEXT --task ID --output FILE [--world FILE]` | Replay a configured expression task on frozen StoryContext JSON and candidate text using production request/validation. Requires a world text file when context.world=review; no gameplay DB access. Makes a real model call. |
 | `brief_dump` | JSONL on stdin | Emit `{key,directions:[{actor,facet,new}]}` from `{key,turn,world}`. Incompatible or malformed snapshots fail with a line number. |
+| `evidence` | `list \| show \| upsert-source \| check` | Zero-config inspection, excerpt extraction and hygiene validation for characterization evidence. |
+
+`evidence` provides zero-config, sub-second inspection and maintenance for `docs/reference/characterization-evidence.json`:
+- `evidence list [--character 角色 | --query 关键词]`: list matching candidate, facet, guide, and source IDs with 1-line summaries and line ranges in the evidence JSON file.
+- `evidence show <id>... [--with-sources]`: inspect specified entries and optionally expand referenced source excerpts.
+- `evidence upsert-source --id <id> --file <tsv> --lines <range/list> --topic <text>`: auto-detect TSV columns (including Vol.3 without `Voice`), extract lines, compute file SHA-256, and format into the evidence catalog.
+- `evidence check`: verify duplicate IDs, 0 dangling `source_refs`, markdown citation validity in `docs/authoring/characters.md`, and line-by-line TSV speaker/text/sha256 alignment (skipped when `raw_transcripts/` is absent).
+
 
 `planner_latency_probe --component drama_characterizations` 显式构造隔离的完整 offered-pool 请求，复用生产快照渲染和候选 ID 校验；它不运行选角或应用角色化结果。生产 workflow 只在实际选角收窄后渲染和接受该功能。
 

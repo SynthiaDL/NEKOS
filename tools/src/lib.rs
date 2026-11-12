@@ -1,6 +1,7 @@
 //! Explicit artifact adapters for the experiment executables.
 pub mod claim_ledger;
 pub mod designer;
+pub mod evidence;
 use nekos::Result;
 use nekos::components::context::StoryContext;
 use nekos::components::planning::background::BackgroundUpdate;

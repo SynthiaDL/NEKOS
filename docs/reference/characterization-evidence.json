@@ -152,8 +152,8 @@
         "azuki_coconut:V04_04",
         "azuki_coconut:V04_06"
       ],
-      "source_assessment_scope": "Source references support motive interpretation; they do not establish canon frequency or every clause of a generated variant.",
-      "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
+      "source_assessment_scope": "原作支持椰子吃得开心时想让姐姐也尝尝、直白称赞味道并分享（如 Vol3 招呼红豆尝薄荷巧克力冰淇淋、Vol4 共同享用旅馆料理）；引用片段用于解释动机，不代表发生频率。",
+      "portability": "候选措辞已收平为直白说出自己觉得哪里好吃，不要求拆解外观、香气或复合口感等精致食评；适用仍须满足现场可尝食、推荐或分享的前提。"
     },
     {
       "id": "azuki_coconut:invite_and_accept",
@@ -192,8 +192,8 @@
         "azuki_coconut:V04_03",
         "azuki_coconut:V04_04"
       ],
-      "source_assessment_scope": "Source references support motive interpretation; they do not establish canon frequency or every clause of a generated variant.",
-      "portability": "Apply only after checking the current scene and the candidate prerequisite; source scenes are not generic scripts."
+      "source_assessment_scope": "原作支持椰子直白说出自己眼下想吃的东西，并在红豆有不同时间取舍时坚持自己的愿望（如 Vol4 想吃超商点心并主张不影响晚餐）；引用片段用于解释动机，不代表发生频率。",
+      "portability": "候选措辞已收平为直接说出自己想吃什么，不诱导预先细化胃口与口味分析；适用仍须满足现场有食物或食物选择的前提，不预定红豆退让或认可。"
     },
     {
       "id": "azuki_coconut:friendly_dare",
@@ -417,8 +417,8 @@
         "four_facets:H05",
         "four_facets:H06"
       ],
-      "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
+      "source_assessment_scope": "原作支持巧克力对自己刚做好的事得意、想让主人看见并分享高兴（如 Vol1 帮忙与打扫自夸、Vol4 展示特制蛋糕）；引用片段用于解释动机，不代表发生频率。",
+      "portability": "候选措辞已去掉“指给主人看、说说自己做成的具体东西”的步骤口令，避免诱导验收汇报式展示；适用仍须满足已完成具体成果的前提。"
     },
     {
       "id": "chocola_kashou:useful_help",
@@ -439,8 +439,8 @@
         "four_facets:H05",
         "four_facets:H08"
       ],
-      "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "Exact experimentally supplied text retained. Scene-specific partners/objects are not generic templates; select only after adapting to current scene and rechecking semantics."
+      "source_assessment_scope": "原作支持巧克力做完事后带着得意凑近嘉祥撒娇、讨要摸头或亲昵甜头（如 Vol1 备妥外送与打扫后讨摸头、Vol4 认真看家后念着要奖励）；引用片段用于解释动机，不代表发生频率。",
+      "portability": "候选措辞已去掉“说出这次想要的夸奖或摸头”的直接口令，避免固化成零失误验收汇报配“头在这边”；适用仍须满足已做完具体事情的前提，不预定嘉祥兑现。"
     },
     {
       "id": "coconut_azuki:capability_display",
@@ -541,8 +541,8 @@
         "next_five:H4",
         "vanilla:V0P021_marine_interest"
       ],
-      "source_assessment_scope": "Character motive versus implementation, not a canon frequency estimate. Source references archived below; cited scenes may also include context rather than direct support for every clause.",
-      "portability": "香草为有原作依据的初始对象；其他家人须按当前对象、机会与已知偏好实例化，不把未适配文本直接发送Writer。"
+      "source_assessment_scope": "原作支持巧克力看到香草喜欢的事物（如 Vol0 电视播到虎鲸）时兴奋招呼她一起看；引用片段用于解释动机，不代表发生频率。",
+      "portability": "候选措辞已收平为招呼她一起看或分享发现，去掉“叫她来看，把自己注意到的那一处指给她”的动作口令；香草为有原作依据的初始对象，适用须满足现场实际有香草已证实喜欢的事物。"
     },
     {
       "id": "chocola_vanilla:curious_engagement",
@@ -569,8 +569,8 @@
         "chocola:V1P042_active_affection",
         "vanilla_chocola:V04_07"
       ],
-      "source_assessment_scope": "原作支持动机解释，不证明频率或生成效果。",
-      "portability": "只按当前 prerequisite 采用，不把原作场景作为必演脚本或预定对方回应。"
+      "source_assessment_scope": "原作支持巧克力被香草此刻反应或相处勾起心动并主动亲吻、撒娇或逗弄她（如 Vol1 主动亲吻逗弄香草、Vol4 请求续吻），不证明频率或生成效果。",
+      "portability": "候选措辞已拆掉“觉得可爱→说出想亲昵”的两段式模板，改为直接贴近、亲吻、撒娇或逗弄；只按当前 prerequisite 采用，不把原作场景作为必演脚本或预定对方回应。"
     },
     {
       "id": "vanilla_chocola:initiate_affection",
@@ -2741,7 +2741,7 @@
           "text": "嗯，嗯。这样也不枉我一直待在柱子背后偷看了。好乖好乖。"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "four_facets:H03": {
       "id": "four_facets:H03",
@@ -2816,7 +2816,7 @@
           "text": "不诚实的孩子就要接受捏脸颊之刑～我捏我捏♪"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "four_facets:H04": {
       "id": "four_facets:H04",
@@ -2881,7 +2881,7 @@
           "text": "那人家出门啰～！"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "four_facets:H05": {
       "id": "four_facets:H05",
@@ -2931,7 +2931,7 @@
           "text": "这就是巧克力可爱的地方。"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "four_facets:H06": {
       "id": "four_facets:H06",
@@ -3461,7 +3461,7 @@
           "text": "我心中完美妹妹的形象全都被你这句话给破坏光啦。"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "four_facets:S02": {
       "id": "four_facets:S02",
@@ -3551,7 +3551,7 @@
           "text": "虽然穿著和式工作服的哥哥也很令人垂涎，不过西点师傅造型也是相当挑逗女人心的打扮呢。"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "four_facets:S03": {
       "id": "four_facets:S03",
@@ -3681,52 +3681,52 @@
           "text": "我怀著感激的心情，继续摸著这位小小功劳者的头。"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "four_facets:S05": {
       "id": "four_facets:S05",
       "file": "raw_transcripts/v15538_zh_no_h.tsv",
-      "start_line": 3769,
-      "end_line": 3775,
+      "start_line": 3768,
+      "end_line": 3774,
       "topic": "一起站在厨房做蛋糕的幸福",
       "excerpt": [
         {
-          "line": 3769,
+          "line": 3768,
           "speaker": "巧克力",
           "text": "欢迎大家～！身为前辈，很高兴大家可以加入哟～♪"
         },
         {
-          "line": 3770,
+          "line": 3769,
           "speaker": "香草",
           "text": "这样一来又能跟大家在一起了，真高兴。这样才像一家人嘛。"
         },
         {
-          "line": 3771,
+          "line": 3770,
           "speaker": "时雨",
           "text": "啊啊，没想到我居然有一天能够跟哥哥站在一起做蛋糕……！"
         },
         {
-          "line": 3772,
+          "line": 3771,
           "speaker": "时雨",
           "text": "时雨真是，时雨真是全银河第一幸福的妹妹了……！"
         },
         {
-          "line": 3773,
+          "line": 3772,
           "speaker": "桂",
           "text": "太好了呢，时雨♪"
         },
         {
-          "line": 3774,
+          "line": 3773,
           "speaker": "桂",
           "text": "不过今天可是难得的大好日子，不适合流眼泪喔～？来，手帕给你～"
         },
         {
-          "line": 3775,
+          "line": 3774,
           "speaker": "椰子",
           "text": "呜呜，看到时雨主人这么高兴，连我也跟著高兴起来了……！"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "four_facets:S06": {
       "id": "four_facets:S06",
@@ -7029,86 +7029,86 @@
     "next_five:H3": {
       "id": "next_five:H3",
       "file": "raw_transcripts/v15538_zh_no_h.tsv",
-      "start_line": 3126,
-      "end_line": 3140,
+      "start_line": 3125,
+      "end_line": 3139,
       "excerpt": [
         {
-          "line": 3126,
+          "line": 3125,
           "speaker": "",
           "text": "正如海中散步的宣传词一般，"
         },
         {
-          "line": 3127,
+          "line": 3126,
           "speaker": "",
           "text": "这片令人感到犹如身处海底的隧道景象确实有它引人入胜之处。"
         },
         {
-          "line": 3128,
+          "line": 3127,
           "speaker": "巧克力",
           "text": "主人！你看那条鱼！那是什么鱼啊！？"
         },
         {
-          "line": 3129,
+          "line": 3128,
           "speaker": "嘉祥",
           "text": "我看看，看板上写的是蓝绿光鳃鱼。"
         },
         {
-          "line": 3130,
+          "line": 3129,
           "speaker": "巧克力",
           "text": "蓝绿光鳃鱼！牠叫蓝绿光鳃鱼耶，香草！"
         },
         {
-          "line": 3131,
+          "line": 3130,
           "speaker": "香草",
           "text": "蓝绿光鳃鱼。我记住了。完美。"
         },
         {
-          "line": 3132,
+          "line": 3131,
           "speaker": "",
           "text": "不用记住没关系啦。"
         },
         {
-          "line": 3133,
+          "line": 3132,
           "speaker": "",
           "text": "我一边在心里吐槽，一边默默欣赏著两只猫娘的兴奋模样。"
         },
         {
-          "line": 3134,
+          "line": 3133,
           "speaker": "巧克力",
           "text": "我们还是第一次到游乐园跟水族馆来玩，所以超开心的！"
         },
         {
-          "line": 3135,
+          "line": 3134,
           "speaker": "巧克力",
           "text": "真的、真的、真的超开心的喔，主人！"
         },
         {
-          "line": 3136,
+          "line": 3135,
           "speaker": "香草",
           "text": "我也是。主人可能看不出来，不过这可是我猫生中数一数二玩得高兴的一次。"
         },
         {
-          "line": 3137,
+          "line": 3136,
           "speaker": "香草",
           "text": "所以主人在我心中的地位从一早就已经涨停板到现在。超感谢。"
         },
         {
-          "line": 3138,
+          "line": 3137,
           "speaker": "嘉祥",
           "text": "啊啊，毕竟你们两个有好好努力拿到带铃猫资格嘛。好乖好乖。"
         },
         {
-          "line": 3139,
+          "line": 3138,
           "speaker": "巧克力",
           "text": "嗯！那时候有好好努力真是太好了！"
         },
         {
-          "line": 3140,
+          "line": 3139,
           "speaker": "香草",
           "text": "不仅帮上店里的忙，还可以像这样出来玩，有铃铛真棒。超棒的。"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "next_five:H4": {
       "id": "next_five:H4",
@@ -7775,7 +7775,7 @@
           "text": "没有水族馆养得下蓝鲸啦。"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "next_five:V2": {
       "id": "next_five:V2",
@@ -8758,7 +8758,7 @@
           "text": "知道了～"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_02": {
       "id": "vanilla_chocola:V01_02",
@@ -8803,7 +8803,7 @@
           "text": "喵、喵……不可以……♪"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_03": {
       "id": "vanilla_chocola:V01_03",
@@ -8948,7 +8948,7 @@
           "text": "回家没有洗发精可以用实在太令人伤心了。头发出油对猫娘来说可是非常难过的一件事喔。"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_04": {
       "id": "vanilla_chocola:V01_04",
@@ -8998,7 +8998,7 @@
           "text": "附带一提，今天的早餐是夹了番茄、起司、火腿、"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_05": {
       "id": "vanilla_chocola:V01_05",
@@ -9118,7 +9118,7 @@
           "text": "…………"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_06": {
       "id": "vanilla_chocola:V01_06",
@@ -9198,7 +9198,7 @@
           "text": "是说我刚刚好像听到有人说要帮忙……"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_07": {
       "id": "vanilla_chocola:V01_07",
@@ -9368,7 +9368,7 @@
           "text": "喵啊啊啊啊啊啊啊啊啊啊────────！！！！！"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_09": {
       "id": "vanilla_chocola:V01_09",
@@ -9463,7 +9463,7 @@
           "text": "等等，不要在人家吃东西的时候……主人你也说说她，嗯、嗯嗯……！"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_10": {
       "id": "vanilla_chocola:V01_10",
@@ -9538,7 +9538,7 @@
           "text": "香草的弱点就是霸气不够。你们看看她那副慢条斯理的模样（啪哩啪哩啪哩啪哩）"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_11": {
       "id": "vanilla_chocola:V01_11",
@@ -9643,7 +9643,7 @@
           "text": "因为有巧克力在旁边，我的爱才会失控……！"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_12": {
       "id": "vanilla_chocola:V01_12",
@@ -9758,257 +9758,257 @@
           "text": "要去的话就快点准备，不然没时间啰～"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_13": {
       "id": "vanilla_chocola:V01_13",
       "file": "raw_transcripts/v15538_zh_no_h.tsv",
-      "start_line": 3108,
-      "end_line": 3124,
+      "start_line": 3107,
+      "end_line": 3123,
       "topic": "水族馆共同兴奋与错误类比",
       "excerpt": [
         {
-          "line": 3108,
+          "line": 3107,
           "speaker": "",
           "text": "两只猫娘就这么一人挽著我一边的手，"
         },
         {
-          "line": 3109,
+          "line": 3108,
           "speaker": "",
           "text": "跟我一起朝著游乐园内部走去。"
         },
         {
-          "line": 3110,
+          "line": 3109,
           "speaker": "巧克力",
           "text": "呜哇，好大喔……！水槽！水槽超大的！"
         },
         {
-          "line": 3111,
+          "line": 3110,
           "speaker": "香草",
           "text": "不得了……！这就是海底隧道……！有鱼从头上通过耶……！"
         },
         {
-          "line": 3112,
+          "line": 3111,
           "speaker": "巧克力",
           "text": "啊，那边！香草你看那边！"
         },
         {
-          "line": 3113,
+          "line": 3112,
           "speaker": "巧克力",
           "text": "是白海豚，是白海豚耶──！"
         },
         {
-          "line": 3114,
+          "line": 3113,
           "speaker": "香草",
           "text": "喔喔……真的好白！白的好像燃烧殆尽一样……！"
         },
         {
-          "line": 3115,
+          "line": 3114,
           "speaker": "香草",
           "text": "连颜色都跟我的头发好像，超可爱……！"
         },
         {
-          "line": 3116,
+          "line": 3115,
           "speaker": "巧克力",
           "text": "真的跟布偶一模一样耶！巧克力现在超感动的！"
         },
         {
-          "line": 3117,
+          "line": 3116,
           "speaker": "嘉祥",
           "text": "你们两个，走路不看脚边很容易跌倒喔～"
         },
         {
-          "line": 3118,
+          "line": 3117,
           "speaker": "巧克力",
           "text": "看那边有鲨鲸！有鲨鲸在游耶！"
         },
         {
-          "line": 3119,
+          "line": 3118,
           "speaker": "巧克力",
           "text": "好大只喔──！而且旁边还围了好多鱼！"
         },
         {
-          "line": 3120,
+          "line": 3119,
           "speaker": "香草",
           "text": "鲨鲸超大的……！我从来没看过这么大的生物……！"
         },
         {
-          "line": 3121,
+          "line": 3120,
           "speaker": "香草",
           "text": "我猜跟在下面的一定是社员……！"
         },
         {
-          "line": 3122,
+          "line": 3121,
           "speaker": "香草",
           "text": "可惜主人买给我们的布偶没有社员跟在后面……"
         },
         {
-          "line": 3123,
+          "line": 3122,
           "speaker": "",
           "text": "两只猫娘只顾盯著眼前的水槽看，完全没把我的忠告听进耳里。"
         },
         {
-          "line": 3124,
+          "line": 3123,
           "speaker": "",
           "text": "不过，由于上头有阳光照耀，"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_14": {
       "id": "vanilla_chocola:V01_14",
       "file": "raw_transcripts/v15538_zh_no_h.tsv",
-      "start_line": 3220,
-      "end_line": 3228,
+      "start_line": 3219,
+      "end_line": 3227,
       "topic": "安慰与报复玩笑",
       "excerpt": [
         {
-          "line": 3220,
+          "line": 3219,
           "speaker": "巧克力",
           "text": "主人怎么就跟其他女生要好起来了啦……！呜哇～……！"
         },
         {
-          "line": 3221,
+          "line": 3220,
           "speaker": "香草",
           "text": "听说男人最喜欢主张花心是雄性本能了。简直差劲到家。"
         },
         {
-          "line": 3222,
+          "line": 3221,
           "speaker": "巧克力",
           "text": "呜呜，香草……！巧克力，巧克力好伤心啊……！"
         },
         {
-          "line": 3223,
+          "line": 3222,
           "speaker": "香草",
           "text": "香草会一直待在巧克力身边，所以别哭了。好乖好乖。"
         },
         {
-          "line": 3224,
+          "line": 3223,
           "speaker": "香草",
           "text": "回去我再帮你把芥末酱跟辣椒酱涂在主人内裤里喔。"
         },
         {
-          "line": 3225,
+          "line": 3224,
           "speaker": "巧克力",
           "text": "可是，如果主人因为这样而不举的话巧克力也会很伤脑筋耶……"
         },
         {
-          "line": 3226,
+          "line": 3225,
           "speaker": "香草",
           "text": "身为主人的猫娘情人，发现主人花心当然得加以严惩才行。"
         },
         {
-          "line": 3227,
+          "line": 3226,
           "speaker": "香草",
           "text": "我看电视上说过，千万不可以当个随男人摆布的猫娘。"
         },
         {
-          "line": 3228,
+          "line": 3227,
           "speaker": "巧克力",
           "text": "巧克力办不到这种事啦……"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V01_17": {
       "id": "vanilla_chocola:V01_17",
       "file": "raw_transcripts/v15538_zh_no_h.tsv",
-      "start_line": 2983,
-      "end_line": 3000,
+      "start_line": 2982,
+      "end_line": 2999,
       "topic": "被巧克力看穿期待、被逗弄",
       "excerpt": [
         {
-          "line": 2983,
+          "line": 2982,
           "speaker": "巧克力",
           "text": "主人，今天可是难得的约会耶。不觉得这样很没出息吗～？"
         },
         {
-          "line": 2984,
+          "line": 2983,
           "speaker": "香草",
           "text": "没错没错。难得大家特地休息一天出来玩的说。"
         },
         {
-          "line": 2985,
+          "line": 2984,
           "speaker": "嘉祥",
           "text": "我知道啦，不过是稍微休息一下而已嘛。"
         },
         {
-          "line": 2986,
+          "line": 2985,
           "speaker": "巧克力",
           "text": "伤脑筋，真拿主人没办法耶～"
         },
         {
-          "line": 2987,
+          "line": 2986,
           "speaker": "巧克力",
           "text": "不过巧克力是只善解人意的猫娘，所以就原谅主人吧♪"
         },
         {
-          "line": 2988,
+          "line": 2987,
           "speaker": "香草",
           "text": "其实我只要有巧克力在就好，不过这次就特别等一下主人好了。"
         },
         {
-          "line": 2989,
+          "line": 2988,
           "speaker": "巧克力",
           "text": "真是的～香草就是这么不坦率。"
         },
         {
-          "line": 2990,
+          "line": 2989,
           "speaker": "巧克力",
           "text": "早上明明还跟人家一起打扮老半天的说～对不对对不对～♪"
         },
         {
-          "line": 2991,
+          "line": 2990,
           "speaker": "香草",
           "text": "才没有。是因为这件衣服我第一次穿，所以有点搞不清楚该怎么穿而已。"
         },
         {
-          "line": 2992,
+          "line": 2991,
           "speaker": "",
           "text": "香草开始抵抗起巧克力的手指攻击。"
         },
         {
-          "line": 2993,
+          "line": 2992,
           "speaker": "",
           "text": "真像是香草会找的借口呢。"
         },
         {
-          "line": 2994,
+          "line": 2993,
           "speaker": "",
           "text": "至于香草在家里尾巴一直翘得半天高的事，我看就先别提了吧。"
         },
         {
-          "line": 2995,
+          "line": 2994,
           "speaker": "",
           "text": "附带一提，根据巧克力指出，因为裙子会翻起来的缘故，所以香草打从出门开始似乎就一直忍著不让尾巴往上翘。"
         },
         {
-          "line": 2996,
+          "line": 2995,
           "speaker": "",
           "text": "虽然我这个人类完全搞不懂这种事忍不忍得住就是了。"
         },
         {
-          "line": 2997,
+          "line": 2996,
           "speaker": "嘉祥",
           "text": "新衣服很适合你们两个喔。"
         },
         {
-          "line": 2998,
+          "line": 2997,
           "speaker": "巧克力",
           "text": "哇～真的吗？太好了♪"
         },
         {
-          "line": 2999,
+          "line": 2998,
           "speaker": "巧克力",
           "text": "时雨知道主人要带我们去游乐园玩以后，就送了我们这两件衣服喔！"
         },
         {
-          "line": 3000,
+          "line": 2999,
           "speaker": "香草",
           "text": "我也很喜欢时雨送的衣服，所以主人的称赞让我有一点点高兴。"
         }
       ],
-      "transcript_sha256": "27e0db852543ffe855ad7fbdfb4331b219e55f5a1555529b6f265b032d934809"
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
     },
     "vanilla_chocola:V02_01": {
       "id": "vanilla_chocola:V02_01",
@@ -30724,6 +30724,436 @@
         }
       ],
       "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "cinnamon:V3_everyday_and_moist_pronoun": {
+      "id": "cinnamon:V3_everyday_and_moist_pronoun",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 170,
+      "end_line": 193,
+      "topic": "桂日常交谈以我自称，切换到招牌兴奋表演时才喊人家要滋润起来了，随后恢复我自称",
+      "excerpt": [
+        {
+          "line": 170,
+          "speaker": "桂",
+          "text": "就算叫我现在表演，也没那么简单就马上滋润起来……"
+        },
+        {
+          "line": 171,
+          "speaker": "桂",
+          "text": "而且这好像也不太适合在小朋友面前表演……"
+        },
+        {
+          "line": 174,
+          "speaker": "桂",
+          "text": "可、可以可以没问题！所以你不要露出那么难过的表情嘛！好不好！？"
+        },
+        {
+          "line": 175,
+          "speaker": "桂",
+          "text": "看、看好啰？那，我要开始了……"
+        },
+        {
+          "line": 176,
+          "speaker": "桂",
+          "text": "人、人家要滋、滋润起来了啦啦啦────……！！！"
+        },
+        {
+          "line": 193,
+          "speaker": "桂",
+          "text": "看、看来我的表演没有白费呢～……哈哈，啊哈哈……"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "cinnamon:V4_everyday_pronoun": {
+      "id": "cinnamon:V4_everyday_pronoun",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 156,
+      "end_line": 170,
+      "topic": "桂在厨房日常店务与闲聊中稳定以我自称",
+      "excerpt": [
+        {
+          "line": 156,
+          "speaker": "桂",
+          "text": "辛苦了～♪我也来厨房帮忙～"
+        },
+        {
+          "line": 158,
+          "speaker": "桂",
+          "text": "嗯，小枫说柜台她自己应付得来。"
+        },
+        {
+          "line": 160,
+          "speaker": "桂",
+          "text": "等等，我不是这个意思！？"
+        },
+        {
+          "line": 163,
+          "speaker": "桂",
+          "text": "好的～♪我会加油的！"
+        },
+        {
+          "line": 164,
+          "speaker": "桂",
+          "text": "其实，直到来Soleil打工前我都不知道……"
+        },
+        {
+          "line": 165,
+          "speaker": "桂",
+          "text": "原来要用在蛋糕上的草莓要先经过擦拭啊～"
+        },
+        {
+          "line": 170,
+          "speaker": "桂",
+          "text": "我还以为是选用原本就很光滑的品种～"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "coconut:V3_shopwork_sister_address": {
+      "id": "coconut:V3_shopwork_sister_address",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 12,
+      "end_line": 24,
+      "topic": "解开心结后的日常店务中，椰子对红豆称姊姊",
+      "excerpt": [
+        {
+          "line": 12,
+          "speaker": "红豆",
+          "text": "然后帮我组5个L的跟10个M的起来，OK吗？"
+        },
+        {
+          "line": 13,
+          "speaker": "椰子",
+          "text": "放心吧！要组50个还是100个都没问题！"
+        },
+        {
+          "line": 14,
+          "speaker": "椰子",
+          "text": "保冷剂人家会一起准备好，剩下的细部作业就麻烦姊姊啰♪"
+        },
+        {
+          "line": 21,
+          "speaker": "椰子",
+          "text": "姊姊，这边这份是要送礼用的，麻烦你用缎带包装一下喔♪"
+        },
+        {
+          "line": 22,
+          "speaker": "椰子",
+          "text": "客人要的粉红条纹缎带我先放在这里了。"
+        },
+        {
+          "line": 23,
+          "speaker": "红豆",
+          "text": "喔～我待会马上弄。椰子你先站一下外场。"
+        },
+        {
+          "line": 24,
+          "speaker": "红豆",
+          "text": "我会在内场准备圣代，有什么事就叫我一声。"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "coconut:V4_sister_and_maple_address": {
+      "id": "coconut:V4_sister_and_maple_address",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 238,
+      "end_line": 3997,
+      "topic": "Vol4 中椰子对红豆称姊姊，对枫直呼名字枫",
+      "excerpt": [
+        {
+          "line": 238,
+          "speaker": "枫",
+          "text": "椰子，你也有兴趣吗？想喝就说一声啊。"
+        },
+        {
+          "line": 239,
+          "speaker": "椰子",
+          "text": "嗯，人家想喝！枫精挑细选的红茶都超级好喝！"
+        },
+        {
+          "line": 3992,
+          "speaker": "椰子",
+          "text": "姊姊，不要在圣诞节吵架啦。"
+        },
+        {
+          "line": 3993,
+          "speaker": "红豆",
+          "text": "啧……我知道啦。"
+        },
+        {
+          "line": 3996,
+          "speaker": "枫",
+          "text": "流汗了就换一下内衣，不然会感冒。"
+        },
+        {
+          "line": 3997,
+          "speaker": "椰子",
+          "text": "好的！枫，谢谢你。"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "coconut:V3_physical_work_and_short_questions": {
+      "id": "coconut:V3_physical_work_and_short_questions",
+      "file": "raw_transcripts/v19385_zh_no_h.tsv",
+      "start_line": 2135,
+      "end_line": 2249,
+      "topic": "椰子包揽出力店务时以人家自称，没听懂红豆话意时直接短句反问",
+      "excerpt": [
+        {
+          "line": 2135,
+          "speaker": "红豆",
+          "text": "椰子，把看板拿进来，准备收店了。"
+        },
+        {
+          "line": 2136,
+          "speaker": "椰子",
+          "text": "收到～！需要出力的工作就交给人家吧！"
+        },
+        {
+          "line": 2242,
+          "speaker": "红豆",
+          "text": "要支持人家也不是这样支持吧。"
+        },
+        {
+          "line": 2244,
+          "speaker": "椰子",
+          "text": "怕寂寞？支持？"
+        },
+        {
+          "line": 2245,
+          "speaker": "椰子",
+          "text": "什么意思啊，姊姊？"
+        },
+        {
+          "line": 2246,
+          "speaker": "红豆",
+          "text": "事情没有我们出面余地的意思。"
+        },
+        {
+          "line": 2248,
+          "speaker": "红豆",
+          "text": "哎，虽然我自己也半斤八两，没资格说别人就是了。"
+        },
+        {
+          "line": 2249,
+          "speaker": "椰子",
+          "text": "咦？咦？"
+        }
+      ],
+      "transcript_sha256": "422708ca48d2b16fc30d1fa194b72bda6373ba3eb61249239a2fa36e1bf4d449"
+    },
+    "coconut:V4_plain_praise_and_everyday_renjia": {
+      "id": "coconut:V4_plain_praise_and_everyday_renjia",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 238,
+      "end_line": 1706,
+      "topic": "椰子喝茶与贴海报时以人家自称、夸赞用词直白简单、不懂就短句反问，以及谦让打圆场的打哈哈与害羞偷笑",
+      "excerpt": [
+        {
+          "line": 238,
+          "speaker": "枫",
+          "text": "椰子，你也有兴趣吗？想喝就说一声啊。"
+        },
+        {
+          "line": 239,
+          "speaker": "椰子",
+          "text": "嗯，人家想喝！枫精挑细选的红茶都超级好喝！"
+        },
+        {
+          "line": 243,
+          "speaker": "椰子",
+          "text": "哇～是真的！人家从没喝过这么有红茶味的红茶——！"
+        },
+        {
+          "line": 244,
+          "speaker": "枫",
+          "text": "因为这就是红茶啊……不过倒也不奇怪，毕竟是秋摘茶叶。"
+        },
+        {
+          "line": 245,
+          "speaker": "椰子",
+          "text": "秋摘？"
+        },
+        {
+          "line": 248,
+          "speaker": "椰子",
+          "text": "原来如此～真的非常好喝！"
+        },
+        {
+          "line": 270,
+          "speaker": "枫",
+          "text": "所以说，你可得慰劳我们一下。"
+        },
+        {
+          "line": 271,
+          "speaker": "椰子",
+          "text": "慰劳……枫，慰劳是要干什么？"
+        },
+        {
+          "line": 280,
+          "speaker": "椰子",
+          "text": "虽然不太懂，人家也会一起期待着！哥哥！"
+        },
+        {
+          "line": 1697,
+          "speaker": "椰子",
+          "text": "姊姊要我把这个张贴起来。"
+        },
+        {
+          "line": 1701,
+          "speaker": "嘉祥",
+          "text": "我正想著该贴海报的时候，凑巧红豆就在我身边，所以我就麻烦她帮我张贴。"
+        },
+        {
+          "line": 1702,
+          "speaker": "嘉祥",
+          "text": "现在看来，要她贴海报好像有点辛苦。"
+        },
+        {
+          "line": 1703,
+          "speaker": "",
+          "text": "如果贴的位置太低也不够醒目。"
+        },
+        {
+          "line": 1704,
+          "speaker": "椰子",
+          "text": "哈哈……贴海报对人家来说只是小菜一碟，一点也不辛苦。"
+        },
+        {
+          "line": 1705,
+          "speaker": "嘉祥",
+          "text": "毕竟你身材高䠷，帮了我很多忙。"
+        },
+        {
+          "line": 1706,
+          "speaker": "椰子",
+          "text": "欸嘿嘿……"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
+    },
+    "chocola:V1_maple_address_and_purr": {
+      "id": "chocola:V1_maple_address_and_purr",
+      "file": "raw_transcripts/v15538_zh_no_h.tsv",
+      "start_line": 1773,
+      "end_line": 2800,
+      "topic": "巧克力偶称枫为小枫，并在撒娇与安心依偎句尾或独立成句出现咕噜咕噜、呼噜呼噜",
+      "excerpt": [
+        {
+          "line": 1773,
+          "speaker": "巧克力",
+          "text": "好厉害～小枫你真是太厉害了！没有你打不出来的颜文字耶！"
+        },
+        {
+          "line": 1817,
+          "speaker": "巧克力",
+          "text": "小枫，手机说明天会下雨，天气会很潮湿耶！"
+        },
+        {
+          "line": 2578,
+          "speaker": "巧克力",
+          "text": "主人～♪帮人家搔喉咙嘛～咕噜咕噜♪"
+        },
+        {
+          "line": 2582,
+          "speaker": "巧克力",
+          "text": "耶～咕噜咕噜咕噜咕噜～♪"
+        },
+        {
+          "line": 2800,
+          "speaker": "巧克力",
+          "text": "大家都互相喜欢的话，那我们要一直在一起喔……♪呼噜呼噜……"
+        }
+      ],
+      "transcript_sha256": "41bad973a276dfecb7f32e9d706016a3b5f3691ce2a356601a8784bf9d2ccea7"
+    },
+    "chocola:V2_nya_and_purr_delivery": {
+      "id": "chocola:V2_nya_and_purr_delivery",
+      "file": "raw_transcripts/v18713_zh_no_h.tsv",
+      "start_line": 385,
+      "end_line": 619,
+      "topic": "巧克力在句尾了后接喵、独立满足声或撒娇中咕噜咕噜，以及爽朗大笑喵哈哈哈",
+      "excerpt": [
+        {
+          "line": 385,
+          "speaker": "巧克力",
+          "text": "呼啊～超满足～♪人家吃不下了喵～♪"
+        },
+        {
+          "line": 576,
+          "speaker": "巧克力",
+          "text": "咕噜咕噜咕噜咕噜～～～♪"
+        },
+        {
+          "line": 607,
+          "speaker": "巧克力",
+          "text": "咕噜咕噜咕噜～♪人家最喜欢让主人掏耳朵了～♪"
+        },
+        {
+          "line": 619,
+          "speaker": "巧克力",
+          "text": "喵哈哈哈！主人，好痒喔～♪"
+        }
+      ],
+      "transcript_sha256": "4f0fcb833fe209867b01340dd452daf0e3cfdd89ac8b433df546bef8b9853a35"
+    },
+    "chocola:V4_nya_breath_and_kiss": {
+      "id": "chocola:V4_nya_breath_and_kiss",
+      "file": "raw_transcripts/v26052_zh_no_h.tsv",
+      "start_line": 39,
+      "end_line": 5035,
+      "topic": "巧克力的气音猫叫（呼喵、呜喵、唔喵）、句尾顶替普通语气词（为什么喵？）、自然亲昵词接吻与磨爪子惯用语",
+      "excerpt": [
+        {
+          "line": 39,
+          "speaker": "巧克力",
+          "text": "呼啊！嗯哈啊啊啊～～～～～！亲吻好舒服……跟主人接吻，好棒……！"
+        },
+        {
+          "line": 66,
+          "speaker": "巧克力",
+          "text": "呼喵……呼噜呼噜……呼——"
+        },
+        {
+          "line": 357,
+          "speaker": "巧克力",
+          "text": "像我也会窝在喜欢的地方睡午觉，在喜欢的地方磨爪子。"
+        },
+        {
+          "line": 1898,
+          "speaker": "巧克力",
+          "text": "呼喵——！？主人和枫躲起来在吃什么好吃的！？"
+        },
+        {
+          "line": 1915,
+          "speaker": "巧克力",
+          "text": "呜喵～～～！我开动了！！"
+        },
+        {
+          "line": 2056,
+          "speaker": "巧克力",
+          "text": "呜喵～主人今天又闷在厨房里不出来了。"
+        },
+        {
+          "line": 2126,
+          "speaker": "巧克力",
+          "text": "唔喵？什、什么意思？香草。"
+        },
+        {
+          "line": 4610,
+          "speaker": "巧克力",
+          "text": "为什么喵？"
+        },
+        {
+          "line": 5035,
+          "speaker": "巧克力",
+          "text": "喵～～～～～～！我也要！我也想跟主人接吻！"
+        }
+      ],
+      "transcript_sha256": "7d3c884078aef3b7246b0e7aa68430a84a1499fbef5e5282a796900fdf495a03"
     }
   },
   "guide_interpretations": [
@@ -30881,7 +31311,7 @@
       "limits": [
         "只采用人物名与原始对白，不采用转录附加的情绪或动作解释。",
         "原作 V0P002 中香草也说“一个人被排挤在外有点寂寞呢”；因此不使用人的自称是用户指定的生成口径，不宣称原作绝无此类口语。",
-        "我、我们、人家等普通代词保留；猫、家猫、猫生等说法可选，不要求每次强调身份。",
+        "我、我们、人家等普通代词按各人物原有习惯保留；猫、家猫、猫生等说法可选，不要求每次强调身份。",
         "猫娘身份与家人、恋人、成年生活成员和自主选择并存；不据此推导肉垫、全身覆毛或四足身体，不改变时雨和嘉祥的人类身份。",
         "不新增 facet、表达频率类别、专项审校或调度规则；生成效果尚未实测。"
       ]
@@ -31661,13 +32091,16 @@
       "source_refs": [
         "chocola:V0_nya_usage",
         "chocola:V1_nya_usage",
-        "chocola:V4_nya_usage"
+        "chocola:V2_nya_and_purr_delivery",
+        "chocola:V4_nya_usage",
+        "chocola:V4_nya_breath_and_kiss"
       ],
-      "reason": "跨 Vol0–4 复核后扩正猫叫范围：喵可用于独立叫声、笑声、唱念及完整句子的语尾，包括普通问答、工作招呼、撒娇、抱怨和犹豫，也有什喵变体。删除完整句子不习惯带后缀及仅偶发惊呼撒娇唱念的窄化描述。",
+      "reason": "结合跨卷中译对白与日语配音常把近声词和语尾念带猫音的语音特征，明确“喵”在对白中保持鲜明活跃的存在感（可明显高于中译字面比例），同时重塑自然中文落点：区分句首或独立感叹与气音猫叫（喵！？、喵──！、喵～♪、呜喵～、唔喵？、呼喵！？）、爽朗猫音大笑或哼唱（喵哈哈～♪）、偶发顺口近声变体（什喵——！？）以及句尾顶替普通语气词接在谓词、名词或了／的后（原来如此喵、为什么喵？、吃不下了喵～♪）四类音位；连续多句或爽快短句保留干净不带喵的分句，禁止在吗、嘛、吧、啰、耶、呀、好不好、对不对等完整语气词后硬叠喵。",
       "limits": [
-        "不同形式按现场自然使用，不固定每句附加喵，也不限制只能在强烈情绪下出现。",
-        "含喵对白包括独立叫声、笑声、语尾与对猫叫的提及，不能把粗计比例当成语尾频率或生成配额。",
-        "原作选例说明使用范围，不要求复制固定台词；不调整 facet、角色化候选、表达抽签或频率调度。生成效果尚未实测。"
+        "仅采用原始对白，不采用附加标注；日配近声猫音习惯用于解释整体存在感可高于中译字面比例，不设硬性比例配额，也不把……喵♪固化成每段句末签名。",
+        "偶发近声变体以顺口自然为限，不生造拗口网梗，也不把听到的每个新词复读成 XX喵？起手。",
+        "双语气词禁区用于消除吗喵、吧喵、啰喵、好不好喵等翻译腔叠缀，不妨碍句首惊呼喵与句尾无普通语气词时正常落喵。",
+        "本轮未修改 argon-expression-rules.json 或调度权重，生成效果待重放验证。"
       ]
     },
     {
@@ -32148,16 +32581,23 @@
       ],
       "source_refs": [
         "coconut:V2_affectionate_delivery",
+        "coconut:V3_shopwork_sister_address",
+        "four_facets:C07",
+        "coconut:V3_physical_work_and_short_questions",
         "coconut:V3_requests_and_teasing",
+        "coconut:V3_tease_azuki_romantic_shyness",
+        "coconut:V3_dress_doubt",
+        "coconut:V4_plain_praise_and_everyday_renjia",
         "coconut:V4_replies_and_concerns"
       ],
-      "reason": "细化椰子的表达方式：爽快接话之外，撒娇请求会放软、央求并接话争取；被打趣会拿具体事情顶回去，也会主动逗弄。害羞时能说出顾虑；面对嘉祥既得意讨夸，也能自在说笑、享受抚摸和轻声回味亲近。",
+      "reason": "按解开心结后的 Vol2–4 原作对白确立椰子 Expression style 的日常中低唤醒基线与情绪细分：日常店务、平静交谈、闲聊玩闹、包揽力气活与撒娇讨宠均常以人家自称，想法直接不绕弯而平时口气柔和带妹妹感，请求或央求时会顺着话头追问好不好并继续争取；说好吃、好看或夸人时用词直白简单，不堆砌复杂品评，没听懂时直接用短句反问。笑声区分害羞偷笑、得意或逗人轻笑，以及难为情、心虚、谦让或打圆场时的打哈哈带过，避免豪爽大姐式的句首“哈哈，”；打趣反应区分被戳中体型、食量或贪嘴时的不服气反问辩解，与看破红豆面对嘉祥害羞嘴硬时笑眯眯直接点破的妹妹式促狭。示例覆盖平静店务交接与逗红豆害羞，打破全感叹号或仅心虚才用人家的分布；害羞说出顾虑、面对嘉祥讨宠与安心依偎轻声回味满足保留。",
       "limits": [
-        "这些表现与巧克力可以重叠，不建立成熟与幼稚、温柔与活泼的互斥分工。",
-        "不要求每次请求反复确认、不将紧张固定成持续声线；得到回应后能继续自在地享受。",
-        "不将 Vol2 初次确认恋人身份的询问延续成当前反复确认关系。",
-        "不设固定叫哥哥次数、重复句式或必经情绪顺序，保留原有呼噜与直接要求继续的表现。",
-        "未新增 facet 或 characterization；生成效果尚未实测。"
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "Post-Vol.2 日常与工作稳定以人家为主，原作偶见单数我也属自然口语，不把偶发我判作违规，也不固定每句必带人家或单一笑声拟声词。",
+        "这些表现与巧克力可以重叠，不建立成熟与幼稚、温柔与活泼的互斥分工，也不把平静柔和等同怯懦。",
+        "不把红豆普通工作确认一律解释为害羞嘴硬，促狭逗弄仍须有可感知的害羞或不坦率表现。",
+        "不将 Vol2 初次确认恋人身份的询问延续成当前反复确认关系，不设固定叫哥哥次数或必经情绪顺序。",
+        "未新增 facet 或 characterization；生成效果待重放验证。"
       ]
     },
     {
@@ -32189,12 +32629,11 @@
         "coconut:V3_food_interaction",
         "coconut:V4_tasting_rejoinder"
       ],
-      "reason": "在现有表达概括后加入发现食物并央求、姐妹分享口味、被说贪嘴后辩解的原作互动，展示椰子如何把食欲带入接话，以及语气如何随对方回应变化。用于校正连续介绍外观、香味与口感而淡化人物声音的生成倾向，不新增行为动机。",
+      "reason": "压缩重复的吃冰感叹句，保留央求姐姐、分享薄荷巧克力口味与被说贪嘴后辩解“很好吃、很甜或很酸”的精简互动，与新增店务交接和逗红豆示例配合展示不同唤醒度的接话方式，校正连续堆砌外观香味口感食评或全程高唤醒感叹的生成倾向；关联的 coconut_azuki:shared_enjoyment 与 coconut_azuki:different_wants 候选措辞同步改为平实直白表达。",
       "limits": [
-        "不要求复用例句、每次欢呼央求或固定结巴；也不把食物感想限定为只能说好吃。",
+        "不要求复用例句、每次欢呼央求或固定结巴；直白简单不等于只能说好吃两个字，仍可说出薄荷巧克力、起司蛋糕等眼前具体事物。",
         "Vol3 中红豆与嘉祥明确觉得椰子越来越像巧克力，不据此把两者划成互斥的表达类型。",
-        "例子中的食物不扩充为专属口味偏好；不新增 facet、角色化候选或频率限制。",
-        "这次为原作示例补充，实际生成效果仍待重放验证。"
+        "例子中的食物不扩充为专属口味偏好；候选 ID、前提、权重与关系组不变，实际生成效果仍待重放验证。"
       ]
     },
     {
@@ -32204,14 +32643,15 @@
       ],
       "source_refs": [
         "chocola:V4_join_housework_delivery",
+        "four_facets:H05",
         "chocola:V3_show_and_praise_delivery"
       ],
-      "reason": "在表达概括后并列补充顺手加入家事与展示打扮、得到夸奖的原作互动，呈现普通参与和得意讨夸的不同接话方式，避免将热情一律演成宣布成绩、完成汇报和索取夸奖。",
+      "reason": "在顺手加入家事与展示旗袍受夸示例之间，补入 Vol1 打扫自夸讨摸头、被香草指出漏擦桌子后立刻喊“喵──！我马上去擦！用飞的去擦！喵～！”的互动片段，集中展示巧克力夸张可爱的得意讨赏、连续干净句尾与干脆行动切回“我”的接话节奏；同时去脚本化收平 chocola_kashou:proud_show、chocola_kashou:reward_closeness、chocola_vanilla:affection、chocola_vanilla:notice_family_interest 四条候选，消除验收汇报、固定讨摸头口令、指认动作口令与两段式亲昵模板。",
       "limits": [
-        "不禁止主动展示、得意、讨夸或直接说出得到疼爱的开心，也不要求每次帮忙都低调简短。",
-        "原作片段用于理解具体接话，不规定固定台词、动作强度或帮忙后的流程。",
-        "只补表达示例，不新增动机、facet、角色化候选或频率限制。",
-        "本次示例补充的生成效果仍待重放验证。"
+        "仅采用原始对白与旁白，不采用转录附加的情绪和动作说明。",
+        "不禁止主动展示、得意、讨夸、讨摸头或直接说出得到疼爱的开心，只避免写成零失误验收汇报配“头在这边”的固定套路。",
+        "打扫片段用于展示接话节奏与自称切换，不设每次得意展示必有疏漏或必被香草拆穿的剧情流程。",
+        "四条候选保持原有 ID、前提、权重与关系组成员，实际生成效果仍待重放验证。"
       ]
     },
     {
@@ -32685,6 +33125,101 @@
         "不设每次受赠先推辞、反复劝说后才接受的流程；不将拒绝一律解释为欲拒还迎。",
         "不将顾虑家人负担固化为压低愿望、拒绝帮助的当前原则，也不否认她主动争取陪伴的既有表现。",
         "未新增行动倾向、facet 或 characterization，生成效果待验证。"
+      ]
+    },
+    {
+      "id": "cinnamon:everyday_first_person",
+      "characters": [
+        "桂"
+      ],
+      "source_refs": [
+        "cinnamon:V3_everyday_and_moist_pronoun",
+        "cinnamon:V4_everyday_pronoun",
+        "maple_cinnamon:V03_MC_20",
+        "cinnamon:V3S006_dress_misunderstanding"
+      ],
+      "reason": "共同指南固定称呼明确普通代词按各人物原有习惯使用，并在桂的 Expression style 明确日常通常以我自称，人家主要见于情色兴奋或局部撒娇嗔怪，防止将人家当作桂的日常通用自称。",
+      "limits": [
+        "仅采用原始对白，不采用附加标注。",
+        "Vol3、Vol4 日常交谈与店务稳定以我为主；不禁止人家要滋润起来了等既有情色兴奋表达或偶发撒娇嗔怪。",
+        "不扩大 self_reference 审校范围，未新增 facet、characterization 或调度机制，生成效果待重放验证。"
+      ]
+    },
+    {
+      "id": "coconut:post_v4_fixed_address",
+      "characters": [
+        "椰子",
+        "红豆",
+        "枫",
+        "桂"
+      ],
+      "source_refs": [
+        "cinnamon:V0P006_laundry",
+        "four_facets:C04",
+        "azuki_coconut:V02_07",
+        "coconut:V3_shopwork_sister_address",
+        "coconut:V3_dress_doubt",
+        "coconut:V4_sister_and_maple_address"
+      ],
+      "reason": "按解开心结后的跨卷对白与用户对 Post-Vol.4 称呼口径的拍板，椰子对红豆收紧为日常称姐姐（不称红豆或红豆姐姐），对枫、桂及其他猫娘直接称名字（不采用 Vol3 中译本局部出现的枫姊姊、桂姊姊；把年长猫娘合称一组时仍可说姐姐们）。",
+      "limits": [
+        "仅采用原始对白，不采用附加标注。",
+        "Vol0 与 Vol2 和好前日常直呼红豆（Vol1 椰子台词未出现红豆名字，Vol2 争执哭诉中亦已称姊姊）；Vol2 和好后紧邻的过渡片段仍偶见红豆（L1904 当面顺着红豆的话说抱着红豆一起睡、L1984 对时雨提及、L2078–2079 当面丧气自语后于 L2085 改称姊姊），此后至 Vol3、Vol4 稳定称姊姊（Vol3、Vol4 无直呼红豆）；当前生产口径统一采用姐姐。",
+        "Vol0 与 Vol2 直呼枫、桂，Vol3 中译本称枫姊姊、桂姊姊，Vol4 直呼枫（该卷椰子台词未出现桂字）；当前按用户拍板统一采用直呼枫、桂的生产口径，保留集体合称姐姐们的空间。",
+        "Writer 排版样例二同步对齐椰子称红豆为姐姐及日常以人家自称的柔和口吻；未新增 facet、characterization 或调度机制，生成效果待重放验证。"
+      ]
+    },
+    {
+      "id": "chocola:voice_pronouns_and_register",
+      "characters": [
+        "巧克力",
+        "枫",
+        "桂"
+      ],
+      "source_refs": [
+        "four_facets:H03",
+        "four_facets:H05",
+        "four_facets:H06",
+        "chocola:V1P042_active_affection",
+        "vanilla:V3_playful_reasoning",
+        "chocola:V4_join_housework_delivery",
+        "vanilla_chocola:V04_07",
+        "chocola:V1_maple_address_and_purr",
+        "chocola:V4_nya_breath_and_kiss"
+      ],
+      "reason": "恢复巧克力自称层次、主语省略与爽脆鲜活的年轻猫娘恋人语感：日常常以巧克力（表态、得意展示、争自己那份）或人家（撒娇、央求、抱怨、害羞）自称并大量省略主语，顺手接活、短促应声或干脆行动时自然穿插我（如我也来帮忙、我马上去擦），不在同一句主宾定语连串重复巧克力，并将 Appraisal priors 同步改为非台词模板描述（家人的热闹、亲近或开心事对她而言是可以一起分享和加入的快乐，不再绑定“通常是‘巧克力也想一起’”台词模板）；明确喵哈哈、啊哈哈、嘻嘻、欸嘿嘿等爽朗笑声及接吻、啾等自然亲昵词，排除低幼绘本叠词与儿语；固定称呼补注巧克力偶见亲昵称小枫、小桂。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "自称场景举例用于拉开巧克力、人家、我与零主语的自然分布，不构成机械配对硬规则。",
+        "Vol1 偶见称小枫、Vol4 偶见称小桂，平时仍常直呼枫、桂，故作为偶见亲昵称呼补注，不取代日常直呼名字。",
+        "不扩大 self_reference 审校范围，未修改 argon-expression-rules.json，生成效果待重放验证。"
+      ]
+    },
+    {
+      "id": "shared:human_limbs_and_purr_placement",
+      "characters": [
+        "巧克力",
+        "香草",
+        "红豆",
+        "椰子",
+        "枫",
+        "桂",
+        "草莓"
+      ],
+      "source_refs": [
+        "common:V2_not_human",
+        "vanilla:V3_playful_reasoning",
+        "maple:V3S003_nail_care",
+        "chocola:V1_maple_address_and_purr",
+        "chocola:V2_nya_and_purr_delivery",
+        "chocola:V4_nya_breath_and_kiss"
+      ],
+      "reason": "收紧共同层身体形态与呼噜书写位置：猫娘手脚按人类的手、手指与脚描写，无肉垫或胡须，除磨爪子、连猫的手都想借等惯用语或玩笑说法外不把猫娘的手写成爪子；共同层与巧克力 Expression style 同步明确即使正在受抚摸，呼噜也首先作为非语言身体反应写在 *动作* 中，偶入台词写作咕噜咕噜或呼噜呼噜（独立满足声或撒娇句尾），正常接话不在句首拼呼噜噜……。",
+      "limits": [
+        "仅采用原始对白与旁白，不采用附加标注。",
+        "Vol0 红豆打闹玩笑说肉球挥太大力、Vol4 巧克力比喻在喜欢的地方磨爪子属于口头玩笑或猫习性惯用说法，不构成客观长有肉垫或兽爪的解剖事实；Vol3 剪指甲、弹吉他修指甲等均按人类手与指甲描写。",
+        "呼噜位置约束用于防止日常回话固定挂呼噜噜前缀，不禁止受抚摸、掏耳朵或困倦依偎时发出独立满足声或撒娇句尾咕噜咕噜／呼噜呼噜。",
+        "未新增 facet、characterization 或专项审校，生成效果待重放验证。"
       ]
     }
   ]

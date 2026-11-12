@@ -28,7 +28,7 @@
 | [命令行](cli.md) | 配置装配、继续、分支、导出 | CLI 参数、命令与交互语义 |
 | [人物指南编写](authoring/characters.md) | 事实与演出层次、分类、证据 | 人物指南结构、候选及原作解释 |
 | [评估原则](authoring/evaluation.md) | 可复现实验、质量维度、结论边界 | 评估方法、采纳标准 |
-| [角色化来源证据](reference/characterization-evidence.json) | 当前候选及已采纳 facet 解释的原作摘录 | 对应候选或 facet 解释及其证据 |
+| [角色化来源证据](reference/characterization-evidence.json) | 当前候选、facet 与指南解释的原作摘录（通过 `nekos-tools` 的 `evidence` 命令查询与维护） | 对应候选、facet 或指南解释及其证据 |
 
 实验工具的参数和输入约束维护在 [tools/README.md](../tools/README.md)，独立数据库迁移命令维护在 [storage-migrate/README.md](../storage-migrate/README.md)，场景数据维护在 [scenes/README.md](../scenes/README.md)。具体模型、基础设施设置见 [runtime.toml](../runtime.toml)；prompt、目录与推荐值以 [planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)、[prompts/](../prompts/) 和 [.env.example](../.env.example) 为准，避免在多份文档中维护副本。
 

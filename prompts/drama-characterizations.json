@@ -94,7 +94,7 @@
     "actor": "椰子",
     "facet_id": "shared_food",
     "counterpart": "红豆",
-    "characterization": "椰子吃得高兴，想让姐姐也尝尝自己喜欢的味道，把好吃的那一处说给她听。",
+    "characterization": "椰子吃得高兴，想让姐姐也尝尝自己喜欢的味道，直白说出自己觉得哪里好吃。",
     "prerequisite": "现场有椰子实际可尝食、推荐或分享的食物；不要求红豆接受或回赠。",
     "weight": 1
   },
@@ -130,7 +130,7 @@
     "actor": "椰子",
     "facet_id": "shared_food",
     "counterpart": "红豆",
-    "characterization": "椰子自己也想吃喜欢的东西，想把自己的胃口和口味说具体；面对姐姐已有的不同打算，也可以坚持自己想吃的那一份。",
+    "characterization": "椰子自己也想吃喜欢的东西，直接说出自己想吃什么；面对姐姐已有的不同打算，也可以坚持自己想吃的那一份。",
     "prerequisite": "现场有食物或具体食物选择，不预定红豆想法、退让或认可。",
     "weight": 1
   },
@@ -328,7 +328,7 @@
     "actor": "巧克力",
     "facet_id": "chocola_3",
     "counterpart": "嘉祥",
-    "characterization": "巧克力自己喜欢刚做好的那一处，指给主人看、说说自己做成的具体东西，让主人也分享她此刻的得意。",
+    "characterization": "巧克力对自己刚做好的事很得意，想让主人看见这份成果、和自己一起分享此刻的高兴。",
     "prerequisite": "巧克力已完成可展示的具体成果；不要求她已经表现得意。",
     "weight": 1
   },
@@ -346,7 +346,7 @@
     "actor": "巧克力",
     "facet_id": "chocola_3",
     "counterpart": "嘉祥",
-    "characterization": "巧克力为自己刚做完的事情高兴，借这份得意直接靠近、说出这次想要的夸奖或摸头，把自己的亲近愿望交给主人回应。",
+    "characterization": "巧克力为自己刚做完的事情高兴，带着这份得意凑近主人撒娇，向他讨要亲昵或甜头。",
     "prerequisite": "巧克力已做完具体事情，可以表达想被夸或摸头的愿望；不要求嘉祥兑现。",
     "weight": 1
   },
@@ -445,7 +445,7 @@
     "actor": "巧克力",
     "facet_id": "chocola_2",
     "counterpart": "香草",
-    "characterization": "巧克力发现眼前有家人喜欢的东西，想到对方会想看，便兴冲冲地叫她来看，把自己注意到的那一处指给她。",
+    "characterization": "巧克力发现眼前有家人喜欢的东西，想到对方会想看，便兴冲冲地招呼她一起看或分享这个发现。",
     "prerequisite": "眼前实际有香草喜欢的东西，偏好已有依据；不能臆造对方喜好。",
     "weight": 1
   },
@@ -472,7 +472,7 @@
     "actor": "巧克力",
     "facet_id": "chocola_5",
     "counterpart": "香草",
-    "characterization": "巧克力觉得香草眼前的模样或与自己相处的举动可爱，想靠近她、亲吻或说出想与她亲昵的愿望。",
+    "characterization": "巧克力被香草此刻的反应或相处勾起心动，想直接贴近、亲吻、向她撒娇或逗弄她。",
     "prerequisite": "香草有巧克力此刻可感知的具体模样或相处举动，现场允许靠近或表达亲昵；不要求香草先亲近、害羞或出错，不预定她回应。",
     "weight": 1
   },

@@ -1436,6 +1436,26 @@ fn characterization_catalogs_and_evidence_keep_canonical_ids() {
 }
 
 #[test]
+fn characterization_evidence_store_and_markdown_citations_pass() {
+    let root = repo_root();
+    let evidence_path = root.join("docs/reference/characterization-evidence.json");
+    let markdown_path = root.join("docs/authoring/characters.md");
+    let transcripts_dir = root.join("raw_transcripts");
+    let report = nekos_tools::evidence::check_evidence(
+        &evidence_path,
+        Some(&markdown_path),
+        transcripts_dir.is_dir().then_some(&transcripts_dir),
+    )
+    .unwrap_or_else(|e| panic!("failed to run evidence check: {e}"));
+
+    assert!(
+        report.errors.is_empty(),
+        "evidence hygiene check failed with errors:\n{}",
+        report.errors.join("\n")
+    );
+}
+
+#[test]
 fn maintained_markdown_relative_links_resolve() {
     let root = repo_root();
     let canon_root = root

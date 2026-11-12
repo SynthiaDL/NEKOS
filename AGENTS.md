@@ -8,7 +8,7 @@
 - When an experiment changes the design, distill the adopted decision, its rationale and limits into the relevant maintained document. A tracked document must stand on its own without local worklog files or `/tmp` artifacts.
 - Update affected documentation in the same change as code, configuration or contract changes. Keep one authoritative description; reference prompt/configuration files rather than copying them into documentation.
 - Unimplemented ideas belong in worklog until adopted as an explicit design proposal. Clearly distinguish proposed behavior from implemented behavior in any adopted proposal.
-- Keep reusable fixtures in their existing test/tool locations and stable source evidence in `docs/reference/`; these are not disposable worklog. Strip temporary experiment batch prefixes and ad-hoc sample files before promoting catalogs or scenes into tracked directories.
+- Keep reusable fixtures in their existing test/tool locations and stable source evidence in `docs/reference/` (inspect and maintain `docs/reference/characterization-evidence.json` via `cargo run -p nekos-tools --bin evidence`); these are not disposable worklog. Strip temporary experiment batch prefixes and ad-hoc sample files before promoting catalogs or scenes into tracked directories.
 
 ## Development and design changes
 
