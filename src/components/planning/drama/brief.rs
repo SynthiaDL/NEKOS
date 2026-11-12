@@ -106,7 +106,7 @@ impl DramaState {
                     ActorDirection { actor: &s.actor, direction_id: &d.core.id, new,
                         facet: &s.facet, realization: &s.realization, characterization: s.characterization.as_ref(),
                         stays_in: if new { s.stays_in.as_deref() } else { None },
-                        opening: d.pending_opening() }
+                        opening: d.pending_opening().filter(|o| o.selection_actors.contains(&s.actor)) }
                 })
             }).collect(),
             actual_events: self.creative.events.iter().filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting)).collect(),

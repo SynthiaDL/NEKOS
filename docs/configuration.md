@@ -14,7 +14,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 启动配置不再提供 `character_canon`；该旧字段作为未知字段明确拒绝。场景上下文由 scene 提供，空白 `:new` 不携带额外设定。
 
-`runtime.toml` 为 v6，planning 为 v5，writing 为 v2，review 为 v4（表达规则集 JSON 为 v2，场景文件为 v2）；世界存档为 v21（v16/v17/v18/v19/v20 在读取边界迁移）。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
+`runtime.toml` 为 v7，planning 为 v6，writing 为 v2，review 为 v4（表达规则集 JSON 为 v2，场景文件为 v2）；世界存档为 v22（v16/v17/v18/v19/v20/v21 在读取边界迁移）。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
 
 [RuntimeConfigFile](../src/config/load.rs) 将文件解析与凭据解析分开。凭据通过各 HTTP 后端的 `api_key_env` 明确引用环境变量，真实值不写入 Git，也不进入 Debug 或错误诊断。未启用功能不要求其 HTTP 凭据。配置来源只用于错误诊断：加载失败的错误链携带已知配置文件路径、字段或功能绑定；凭据缺失时报告 `api_key_env` 实际指定的变量名；直接解析内存字符串只报告字段/位置，不虚构文件路径。底层 I/O、TOML 和 inference 错误保留在错误链中。配置不进行隐式覆盖或继承。
 
@@ -26,11 +26,11 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 `AuditId` 在配置表键、review 字段和工具选择入口解析时拒绝空串或纯空白，保留其余文本原值，不自动裁剪或改写。审校列表拒绝重复 ID；启动装配要求审校 ID 与客户端表键完全匹配，缺失或多余绑定均报错。内部客户端映射使用 `BTreeMap<AuditId, …>`，到日志、lane 和反馈文本边界才显式渲染为字符串。`PlanningTask` 则同时唯一标识规划能力及其单份客户端绑定，因此规划映射仍按任务枚举索引。
 
-`planning` 下分别配置 `background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`coupling`、`setups`、`opening`、`payoff`、`opening_review` 和 `opening_revision`。没有 Persona→Assessment→Planner 回退，也没有 Designer 或 Corrector 模型组的间接继承。修改一项绑定不会修改另一项。
+`planning` 下分别配置 `background`、`persona`、`interaction`、`events`、`characterizations`、`relationships`、`coupling`、`setups`、`comedy`、`payoff`、`comedy_review` 和 `comedy_revision`。没有 Persona→Assessment→Planner 回退，也没有 Designer 或 Corrector 模型组的间接继承。修改一项绑定不会修改另一项。
 
 `ClientConfig` 只表示未检查的客户端设置，直接私有持有模型名与 `BackendSettings`，提供只读 getter、显式构造、消费式拆解及修改入口；读取设置不代表后端已通过校验。`PreparedClient` 表示已经校验并完成 transport 构造的客户端，只提供只读设置和通用客户端装配入口；需要编辑时消费为 `into_config()`，修改后重新准备。各后端变体拥有适用的选项：CLI 变体携带独立的 `CliSettings`，thinking 仅可为 `Backend` 或 `Enabled`，不携带输出上限；Gemini 变体携带 `HttpSettings` 而没有 reasoning effort；OpenAI、OpenRouter 和 DeepSeek 各自携带 effort 与 HTTP 选项，只有 OpenRouter 携带 provider。相同的设置类型用于复用实现，各功能仍保存各自的完整值。非空 `model`、适用后端的 `reasoning_effort` 与 OpenRouter `provider` 在启动校验与准备或独立客户端工厂边界检查。
 
-文件态模型配置（`runtime v6`）按所选 `backend` 标签分派严格结构体解码（均启用 `deny_unknown_fields`），每项功能只声明并校验该后端实际适用的全部字段，不把单一后端专有参数（如 OpenRouter 的 `provider`）耦合进其余后端，也不用 `0` 混同“不支持输出上限”与“不设输出上限”：
+文件态模型配置（`runtime v7`）按所选 `backend` 标签分派严格结构体解码（均启用 `deny_unknown_fields`），每项功能只声明并校验该后端实际适用的全部字段，不把单一后端专有参数（如 OpenRouter 的 `provider`）耦合进其余后端，也不用 `0` 混同“不支持输出上限”与“不设输出上限”：
 
 | `backend` 标签值 | 必须显式写出的适用字段 | 明确拒绝的不适用字段 |
 | --- | --- | --- |
@@ -53,7 +53,9 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 迁移 planning v1 至 v2 时，把 `[drama_designer.input_windows]` 整表移到 `[planner.input_windows]`，并声明 `version = 2`；各功能的窗口值保持原值。Background 的输入范围属于规划配置，可独立于 Drama 运行。writing 继续声明 `version = 1`，review 继续声明 `version = 2`。若文件目录改变，显式调整相对资源路径。原 `prompts.toml` 已移除，不保留旧入口或兼容解析。模型绑定和后端表的形状不变。
 
-迁移 planning v3 至 v4 时，新增完整的 `[drama_designer.event_designer.opening_comedy]`，显式填写 `enabled` 与 `probability`，完整推荐值见 [planning.toml](../planning.toml)。概率必须有限且在 `[0,1]` 内，关闭该策略也不省略字段；缺项和旧版本明确报错，不默认关闭。它只控制新普通 opening 的创作要求，不控制对话回合数或实际喜剧成功率，不新增模型绑定、跨轮队列或世界存档字段。抽取、重试与提案范围见 [喜剧机会](drama-designer.md#新-opening-的喜剧机会)。
+当前 `[drama_designer.event_designer.facet_comedy]` 显式填写 `enabled` 与 `probability`，完整推荐值见 [planning.toml](../planning.toml)。概率必须有限且在 `[0,1]` 内，关闭也不省略字段。每个新 actor/facet 独立抽取，不表示每回合或正文喜剧成功率。禁用时 comedy、comedy_review、comedy_revision 不装配客户端；setups/payoff 独立。抽取、重试与提案范围见 [喜剧机会](drama-designer.md#facet-喜剧机会)。
+
+runtime v6 → v7、planning v5 → v6：将普通 opening、opening_review、opening_revision 的客户端及功能配置改为 comedy、comedy_review、comedy_revision，opening_review_enabled 改为 comedy_review_enabled，opening_comedy 改为 facet_comedy；prompt 改用 `prompts/planning/comedy*.md`。旧配置明确拒绝，不推断或继承新功能设置。业务策略是新 facet 各自抽签、同轮合并生成，未命中不再调用普通 Opening。
 
 迁移 planning v2 至 v3 时，显式增加 `[relationship_characterizations]` 的 `enabled`、`base_probability`、`missed_probability_step`、`candidate_catalog_file`、`group_catalog_file`；完整值见 [planning.toml](../planning.toml)。同时增加 `planner.instructions_files.relationships`、`planner.input_windows.relationships`，以及 runtime 中独立的 `[planning.relationships]` 模型绑定。关系候选目录与旧角色化目录可引用同一公共数据文件，但来源分别声明、独立加载，不继承旧功能配置；有向动机组、正文实现定义及候选归属维护在所选 group 目录中。禁用须显式声明，不能以缺少配置代替。该能力可在普通 Drama 关闭时独立运行。
 
@@ -73,7 +75,7 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 `planner.input_windows` 分别定义各规划功能的近期上下文，由 `PlanningConfig` 持有。`0` 明确表示不额外添加近期正文。未处理事件、互动记录属于必要输入，不会为了满足近期窗口而被截掉；事件任务的 `event_turns` 始终只标记尚未识别的事实，额外上下文不会扩大处理范围。Persona 的证据始终只来自已提交历史；开关 Characterization 不会加入本轮输入或改变该能力的证据范围。内部选择历史不再参与权重；仅正文实际侧面出现次数由 `intervention.diversity.appearance_window` 控制窗口。
 
-Opening、Setups、Payoff 各有指令、候选数量、近期事件数、历史窗口及期限；Opening review 和 Opening revision 处理已经选定的一项 opening，各自独立声明指令、近期事件数、历史窗口及期限，不声明无效的 `candidate_count`（返修请求契约固定单条修订）。Opening 的候选数量不再改变 Setups 或 Payoff。Workflow 的 Writer 返修预算由 `workflow.max_revision_rounds` 明确给出，范围为 1..10。
+Comedy、Setups、Payoff 各有指令、候选数量、近期事件数、历史窗口及期限；Comedy review 和 Comedy revision 处理选定的一份喜剧引子，各自独立声明指令、近期事件数、历史窗口及期限，不声明无效的 `candidate_count`（返修请求固定单条修订）。Comedy 候选数不改变 Setups 或 Payoff。Workflow 的 Writer 返修预算由 `workflow.max_revision_rounds` 明确给出，范围为 1..10。
 
 Relationships 的近期机会、正文实现 backlog 与当前玩家约束各有明确输入用途：当前输入只检查本轮独立关系取向的禁止条件，不扩充正文证据；新提交正文批次独立于近期窗口完整处理。禁令由该功能自己识别，普通 Drama 关闭时仍适用。
 
@@ -109,7 +111,7 @@ Draft 与 revision 可使用不同模型。跨模型时，仅以可见文本传�
 
 规划执行入口接收不可变的 `CheckedPlanningConfig`，它一起保存规划设置及可选的 `DramaConfig<ConfigChecked>`。`PlanningConfigFile::resolve_checked` 在文件加载边界检查名册、独立输入窗口、Drama 配对和所有启用任务的指令存在性；`WorldPlanningSession::new` 不再每轮检查这些静态条件，也不接受另一份可任意替换的指令表。角色占位符仍按当前会话在请求准备时渲染。需要独立编辑规划输入的工具使用原始配置加载接口，编辑后通过 `CheckedPlanningConfig::new` 重新检查。`DramaConfig` 直接拥有私有配置数据，`ConfigChecked` 独立拥有验证所绑定的人物名单，通过 getter 提供不可变借用；`CheckedPlanningConfig` 长期持有已检查配置，每轮 `WorldPlanningSession` 借用其中的 Drama 配置。需要独立副本时显式深克隆；编辑先消费为 `Unchecked`，重新 `check()` 才能取得人物名册证明，编辑副本不影响原配置。通用状态转换与不可变性约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
 
-运行态 Rust 名称与外部配置文件字段在当前版本（runtime v6、planning v5、writing v2、review v4）保持明确对应：如 `BackendSettings::OpenRouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`，`max_output_tokens = "unlimited"` 解析为 `None` 并在所有 HTTP provider 请求中省略输出上限字段；完整示例继续是所有值的权威来源。
+运行态 Rust 名称与外部配置文件字段在当前版本（runtime v7、planning v6、writing v2、review v4）保持明确对应：如 `BackendSettings::OpenRouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`，`max_output_tokens = "unlimited"` 解析为 `None` 并在所有 HTTP provider 请求中省略输出上限字段；完整示例继续是所有值的权威来源。
 
 
 Writing、Review 与 workflow 的原始配置分别经 `check()` 转为 `CheckedWritingConfig`、`CheckedReviewConfig` 与 `CheckedWorkflowConfig`；文件加载器直接返回相应的已检查形式。它们私有保存配置，只允许只读访问，不实现 `Deserialize` 或可变解引用；需要修改时消费为 `into_unchecked()`，改动后重新检查。启动聚合与执行管线继续使用这些已检查值，不重复验证写作指令、审校问题与窗口、表达任务参数或返修预算。Review 在配置边界依据显式 `AuditTask::Continuity` 绑定唯一审校位置，完整且有序的审校结果按该绑定取时间，不每轮重新扫描或检查数量；经过时间的模型值仍按结果契约校验。表达任务配置由 CheckedReviewConfig 的不可变边界持有；识别来源指纹与标签缓存的约束见[表达控制](expression-controls.md)。

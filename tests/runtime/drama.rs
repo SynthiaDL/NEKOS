@@ -320,7 +320,6 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
         .drama
         .unwrap();
     assert!(state.strongly_coupled());
-    assert!(state.pending_allocation.is_none());
     assert!(!state.directions.is_empty());
     for direction in &state.directions {
         for selection in &direction.core.selections {
@@ -349,7 +348,7 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
     );
     assert!(!stages.iter().any(|s| matches!(
         s.stage.as_str(),
-        "drama_opening" | "drama_setups" | "drama_payoff"
+        "drama_comedy" | "drama_setups" | "drama_payoff"
     )));
     strong.store(false, Ordering::SeqCst);
     // Facts were already recognized on the first beat.

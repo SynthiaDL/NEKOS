@@ -189,7 +189,7 @@ mod tests {
             ..model_output()
         };
         trace
-            .record_model_stage("drama_opening_replay", "local", "prepared_cache", &replay)
+            .record_model_stage("drama_comedy_replay", "local", "prepared_cache", &replay)
             .await
             .unwrap();
         let usage = trace.into_usage();
@@ -205,7 +205,7 @@ mod tests {
                 "cache_inline",
                 "writer_draft",
                 "audit_continuity_reality",
-                "drama_opening_replay"
+                "drama_comedy_replay"
             ]
         );
         assert_eq!(

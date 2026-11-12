@@ -1,7 +1,5 @@
 //! Explicit model and sampling projections; archival and diagnostic data stay out.
-use super::{
-    ActivityCoupling, Direction, DramaState, ExitKind, PendingAllocation, Replacement, events,
-};
+use super::{ActivityCoupling, Direction, DramaState, ExitKind, Replacement, events};
 use crate::components::planning::proposals::FeedbackView;
 use crate::components::planning::proposals::HookView;
 use crate::components::planning::proposals::feedback_input;
@@ -72,7 +70,6 @@ pub struct StateView<'a> {
     activity_coupling: &'a Option<ActivityCoupling>,
     activities: &'a crate::components::planning::drama::activity::State,
     creative: ReviewCreativeView<'a>,
-    pending_allocation: &'a Option<PendingAllocation>,
     directions: &'a Vec<Direction>,
     replaced: &'a Vec<Replacement>,
     retired_direction_references: Vec<RetiredDirectionReference<'a>>,
@@ -95,7 +92,6 @@ impl DramaState {
                 selected_payoff: creative.selected_payoff_hook_id,
                 payoff_opening: creative.payoff_opening,
             },
-            pending_allocation: &self.pending_allocation,
             directions: &self.directions,
             replaced: &self.replaced,
             retired_direction_references: self

@@ -297,12 +297,6 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         for direction in state
             .directions
             .iter_mut()
-            .chain(
-                state
-                    .pending_allocation
-                    .iter_mut()
-                    .map(|p| &mut p.direction),
-            )
             .filter(|d| d.core.created_turn == turn)
         {
             let assigned =

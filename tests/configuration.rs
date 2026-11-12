@@ -574,7 +574,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
     assert!(RuntimeConfigFile::parse(&toml::to_string(&old).unwrap()).is_err());
 
     assert!(
-        RuntimeConfigFile::parse(&source.replacen("version = 6", "version = 5", 1))
+        RuntimeConfigFile::parse(&source.replacen("version = 7", "version = 6", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -683,7 +683,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("version = 5", "version = 4", 1),
+            &source.replacen("version = 6", "version = 5", 1),
             Path::new(".")
         )
         .is_err()
@@ -718,17 +718,17 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
         ),
         ("strong_coupling_allowed_facets =", "verbal_facets ="),
         (
-            "[drama_designer.event_designer.opening_review]",
+            "[drama_designer.event_designer.comedy_review]",
             "[drama_designer.event_designer.review]",
         ),
         (
-            "[drama_designer.event_designer.opening_revision]",
+            "[drama_designer.event_designer.comedy_revision]",
             "[drama_designer.event_designer.revision]",
         ),
     ] {
         assert!(PlanningConfigFile::parse(&source.replacen(current, legacy, 1)).is_err());
     }
-    for step in ["opening_review", "opening_revision"] {
+    for step in ["comedy_review", "comedy_revision"] {
         let mut with_dead_count: toml::Value = toml::from_str(source).unwrap();
         with_dead_count["drama_designer"]["event_designer"][step]
             .as_table_mut()
@@ -1201,7 +1201,7 @@ fn retired_planner_metrics_configuration_is_rejected() {
 }
 
 #[test]
-fn opening_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
+fn facet_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
     let source = include_str!("../planning.toml");
     let config =
         crate::common::config_with_source("planning_config", source, Path::new(".")).unwrap();
@@ -1210,13 +1210,13 @@ fn opening_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
         .as_ref()
         .unwrap()
         .event_designer()
-        .opening_comedy;
+        .facet_comedy;
     assert!(policy.enabled);
     assert!((policy.probability - 0.25).abs() < f64::EPSILON);
     for enabled in [true, false] {
         let source = source.replace(
-            "[drama_designer.event_designer.opening_comedy]\nenabled = true",
-            &format!("[drama_designer.event_designer.opening_comedy]\nenabled = {enabled}"),
+            "[drama_designer.event_designer.facet_comedy]\nenabled = true",
+            &format!("[drama_designer.event_designer.facet_comedy]\nenabled = {enabled}"),
         );
         for probability in ["-0.1", "1.1", "nan", "inf", "-inf"] {
             let bad = source.replace(
@@ -1240,13 +1240,13 @@ fn opening_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
     }
     for missing in [
         source.replace(
-            "[drama_designer.event_designer.opening_comedy]\nenabled = true\nprobability = 0.25\n",
+            "[drama_designer.event_designer.facet_comedy]\nenabled = true\nprobability = 0.25\n",
             "",
         ),
         source.replace("probability = 0.25\n", ""),
         source.replace(
-            "[drama_designer.event_designer.opening_comedy]\nenabled = true\n",
-            "[drama_designer.event_designer.opening_comedy]\n",
+            "[drama_designer.event_designer.facet_comedy]\nenabled = true\n",
+            "[drama_designer.event_designer.facet_comedy]\n",
         ),
     ] {
         assert!(

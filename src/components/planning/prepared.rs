@@ -240,7 +240,7 @@ mod tests {
     }
     fn task() -> PlanningRequest {
         PlanningRequest {
-            task: PlanningTask::Opening,
+            task: PlanningTask::Comedy,
             committed_turns: vec![],
             request: StructuredRequest {
                 logical_context: None,

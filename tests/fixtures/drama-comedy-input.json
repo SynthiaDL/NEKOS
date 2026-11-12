@@ -1,0 +1,33 @@
+{
+  "scene": "休息日的海滩。巧克力和香草在嘉祥可以看见的沙滩上，海水、沙子、遮阳伞及游客构成现场环境。",
+  "foreground": [
+    "巧克力",
+    "香草",
+    "嘉祥"
+  ],
+  "player_character": "嘉祥",
+  "current_input": "嘉祥：*坐在遮阳伞下看着大家*",
+  "current_time": "2026-10-04T10:00:00Z",
+  "committed_turns": [],
+  "recent_events": [],
+  "task": {
+    "direction_id": "fixture",
+    "selections": [
+      {
+        "actor": "巧克力",
+        "facet": {
+          "id": "chocola_1",
+          "description": "好奇并主动尝试新事物，与新事物玩闹"
+        },
+        "realization": {
+          "scale": "multi_beat",
+          "required": true,
+          "relation": "participation",
+          "counterpart": "香草",
+          "player_dependent": false
+        }
+      }
+    ]
+  },
+  "phase": "comedy"
+}

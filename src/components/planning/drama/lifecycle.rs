@@ -15,11 +15,10 @@ impl DramaState {
         self.directions.iter()
     }
 
-    /// Selections allocated at `turn`, across committed directions and any pending allocation.
+    /// Selections allocated at `turn`.
     pub fn drawn_selections(&self, turn: usize) -> Vec<&super::Selection> {
         self.directions
             .iter()
-            .chain(self.pending_allocation.iter().map(|p| &p.direction))
             .filter(|d| d.core.created_turn == turn)
             .flat_map(|d| &d.core.selections)
             .collect()
@@ -166,30 +165,17 @@ impl DramaState {
         self.cooldown_remaining = config.intervention().cooldown_turns;
     }
 
-    pub fn accept_opening(
+    pub fn accept_comedy_opening(
         &mut self,
         direction_id: &str,
         opening: Option<crate::components::planning::drama::events::Opening>,
-        config: &DramaConfig<ConfigChecked>,
-        turn: usize,
     ) -> Result<()> {
-        if self
-            .pending_allocation
-            .as_ref()
-            .is_none_or(|p| p.direction.core.id != direction_id)
-        {
-            return Err(invalid("opening must match its pending allocation"));
-        }
-        if let Some(mut pending) = self.pending_allocation.take()
-            && let Some(opening) = opening
-        {
-            pending.direction.opening = Some(opening);
-            self.apply_allocation(pending.direction, &pending.eligibility, config, turn);
-        }
-        if let Some(trace) = &mut self.last_trace {
-            trace["pressure_after"] = self.pressure.into();
-            trace["cooldown_after"] = self.cooldown_remaining.into();
-        }
+        let direction = self
+            .directions
+            .iter_mut()
+            .find(|d| d.core.id == direction_id)
+            .ok_or_else(|| invalid("comedy must match an installed direction"))?;
+        direction.opening = opening;
         Ok(())
     }
 }
@@ -340,26 +326,9 @@ impl DramaState {
             r.clone().merge_into(&mut self.creative.proposal_rejections);
             match r.original.kind() {
                 ProposalKind::Opening => {
-                    if r.rejection.scope.is_future() {
-                        if let Some(index) = self
-                            .directions
-                            .iter()
-                            .position(|d| d.core.id == r.original.owner_id())
-                        {
-                            let mut direction = self.directions.remove(index);
-                            direction.opening = None;
-                            self.retire(
-                                direction,
-                                ExitKind::Superseded,
-                                r.turn,
-                                "future creative plan rejected; event source and evidence retained",
-                            );
-                        }
-                    } else {
-                        for d in &mut self.directions {
-                            if d.core.id == r.original.owner_id() {
-                                d.opening = None;
-                            }
+                    for d in &mut self.directions {
+                        if d.core.id == r.original.owner_id() {
+                            d.opening = None;
                         }
                     }
                 }
@@ -407,19 +376,7 @@ impl PreparedAllocation<'_> {
             config,
             turn,
         } = self;
-        if direction
-            .core
-            .selections
-            .iter()
-            .any(|s| s.realization.scale == super::realization::Scale::MultiBeat)
-        {
-            state.pending_allocation = Some(super::PendingAllocation {
-                direction,
-                eligibility,
-            });
-        } else {
-            state.apply_allocation(direction, &eligibility, config, turn);
-        }
+        state.apply_allocation(direction, &eligibility, config, turn);
     }
 }
 impl DramaState {
@@ -445,9 +402,8 @@ impl DramaState {
         if actors.is_empty()
             || actors.len() != direction.core.selections.len()
             || actors.len() > self.allocation_budget(config).remaining()
-            || self.pending_allocation.is_some()
         {
-            return Err(invalid("invalid allocation or occupied pending allocation"));
+            return Err(invalid("invalid allocation"));
         }
         Ok(PreparedAllocation {
             state: self,

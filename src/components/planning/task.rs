@@ -13,10 +13,10 @@ pub enum PlanningTask {
     Relationships,
     Coupling,
     Setups,
-    Opening,
+    Comedy,
     Payoff,
-    OpeningReview,
-    OpeningRevision,
+    ComedyReview,
+    ComedyRevision,
 }
 
 impl PlanningTask {
@@ -31,10 +31,10 @@ impl PlanningTask {
             | Self::Relationships => true,
             Self::Coupling
             | Self::Setups
-            | Self::Opening
+            | Self::Comedy
             | Self::Payoff
-            | Self::OpeningReview
-            | Self::OpeningRevision => false,
+            | Self::ComedyReview
+            | Self::ComedyRevision => false,
         }
     }
 
@@ -49,10 +49,10 @@ impl PlanningTask {
             | Self::Relationships
             | Self::Coupling => true,
             Self::Setups
-            | Self::Opening
+            | Self::Comedy
             | Self::Payoff
-            | Self::OpeningReview
-            | Self::OpeningRevision => false,
+            | Self::ComedyReview
+            | Self::ComedyRevision => false,
         }
     }
 
@@ -67,10 +67,10 @@ impl PlanningTask {
             Self::Relationships => "relationship_characterizations",
             Self::Coupling => "activity_coupling",
             Self::Setups => "drama_setups",
-            Self::Opening => "drama_opening",
+            Self::Comedy => "drama_comedy",
             Self::Payoff => "drama_payoff",
-            Self::OpeningReview => "drama_opening_review",
-            Self::OpeningRevision => "drama_opening_revision",
+            Self::ComedyReview => "drama_comedy_review",
+            Self::ComedyRevision => "drama_comedy_revision",
         }
     }
 
@@ -85,10 +85,10 @@ impl PlanningTask {
             Self::Relationships => "relationships",
             Self::Coupling => "coupling",
             Self::Setups => "setups",
-            Self::Opening => "opening",
+            Self::Comedy => "comedy",
             Self::Payoff => "payoff",
-            Self::OpeningReview => "opening_review",
-            Self::OpeningRevision => "opening_revision",
+            Self::ComedyReview => "comedy_review",
+            Self::ComedyRevision => "comedy_revision",
         }
     }
 }

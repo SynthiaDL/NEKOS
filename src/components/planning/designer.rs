@@ -12,19 +12,19 @@ pub struct OpeningConstraints {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpeningMode {
-    Opening,
+    Comedy,
     Payoff,
 }
 impl OpeningMode {
     pub fn phase(self) -> &'static str {
         match self {
-            Self::Opening => "opening",
+            Self::Comedy => "comedy",
             Self::Payoff => "payoff",
         }
     }
     pub fn task(self) -> super::task::PlanningTask {
         match self {
-            Self::Opening => super::task::PlanningTask::Opening,
+            Self::Comedy => super::task::PlanningTask::Comedy,
             Self::Payoff => super::task::PlanningTask::Payoff,
         }
     }
@@ -49,7 +49,7 @@ pub fn valid_opening_indices(
         .filter(|(_, p)| {
             beginnings.insert(p.beginning.trim())
                 && match mode {
-                    OpeningMode::Opening => {
+                    OpeningMode::Comedy => {
                         p.validate(&constraints.foreground, &constraints.required)
                     }
                     OpeningMode::Payoff => p.validate_payoff(&constraints.foreground),

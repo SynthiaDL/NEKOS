@@ -256,14 +256,11 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
         apply(&mut s, &records);
         assert_eq!(s.creative.events, before);
         assert!(s.directions.iter().all(|d| d.opening.is_none()));
-        assert_eq!(s.directions.is_empty(), scope.is_future());
-        if scope.is_future() {
-            assert_eq!(s.ended.len(), 1);
-            assert_eq!(s.ended[0].direction.core.id, "recipe-direction");
-            assert!(s.ended[0].direction.opening.is_none());
-            apply(&mut s, &records);
-            assert_eq!(s.ended.len(), 1);
-        }
+        assert_eq!(s.directions.len(), 1);
+        assert!(s.ended.is_empty());
+        apply(&mut s, &records);
+        assert_eq!(s.directions.len(), 1);
+        assert!(s.ended.is_empty());
     }
 }
 #[test]

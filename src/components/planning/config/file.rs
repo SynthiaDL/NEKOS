@@ -75,9 +75,9 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 5 {
+        if file.version != 6 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v5 is supported",
+                "unsupported planning config version {}; only v6 is supported",
                 file.version
             )));
         }
@@ -227,7 +227,7 @@ struct RawCreative {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawOpeningStep {
+struct RawComedyStep {
     recent_events: usize,
     history_window: usize,
     timeout_seconds: u64,
@@ -236,13 +236,13 @@ struct RawOpeningStep {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawDesigner {
-    opening_review_enabled: bool,
-    opening_comedy: crate::components::planning::drama::events::OpeningComedyConfig,
-    opening: RawCreative,
+    comedy_review_enabled: bool,
+    facet_comedy: crate::components::planning::drama::events::FacetComedyConfig,
+    comedy: RawCreative,
     setups: RawCreative,
     payoff: RawCreative,
-    opening_review: RawOpeningStep,
-    opening_revision: RawOpeningStep,
+    comedy_review: RawComedyStep,
+    comedy_revision: RawComedyStep,
 }
 fn creative(
     base: &Path,
@@ -258,12 +258,12 @@ fn creative(
         },
     )
 }
-fn opening_step(
+fn comedy_step(
     base: &Path,
-    r: &RawOpeningStep,
-) -> Result<crate::components::planning::drama::events::OpeningStepConfig> {
+    r: &RawComedyStep,
+) -> Result<crate::components::planning::drama::events::ComedyStepConfig> {
     Ok(
-        crate::components::planning::drama::events::OpeningStepConfig {
+        crate::components::planning::drama::events::ComedyStepConfig {
             recent_events: r.recent_events,
             history_window: r.history_window,
             timeout_seconds: r.timeout_seconds,
@@ -275,16 +275,16 @@ fn designer(
     base: &Path,
     r: &RawDesigner,
 ) -> Result<crate::components::planning::drama::events::CreativePlanningConfig> {
-    r.opening_comedy.validate()?;
+    r.facet_comedy.validate()?;
     Ok(
         crate::components::planning::drama::events::CreativePlanningConfig {
-            opening_review_enabled: r.opening_review_enabled,
-            opening_comedy: r.opening_comedy.clone(),
-            opening: creative(base, &r.opening)?,
+            comedy_review_enabled: r.comedy_review_enabled,
+            facet_comedy: r.facet_comedy.clone(),
+            comedy: creative(base, &r.comedy)?,
             setups: creative(base, &r.setups)?,
             payoff: creative(base, &r.payoff)?,
-            opening_review: opening_step(base, &r.opening_review)?,
-            opening_revision: opening_step(base, &r.opening_revision)?,
+            comedy_review: comedy_step(base, &r.comedy_review)?,
+            comedy_revision: comedy_step(base, &r.comedy_revision)?,
         },
     )
 }

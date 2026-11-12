@@ -108,7 +108,7 @@ async fn every_enabled_planning_client_is_required_at_custom_assembly() {
     for task in [
         PlanningTask::Background,
         PlanningTask::Persona,
-        PlanningTask::Opening,
+        PlanningTask::Comedy,
         PlanningTask::Payoff,
     ] {
         assert!(

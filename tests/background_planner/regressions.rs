@@ -59,6 +59,10 @@ fn background(actors: &[String]) -> Background {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep rejection, persistence and subsequent event recognition in one end-to-end regression"
+)]
 fn future_rejection_keeps_event_source_resolvable() {
     use nekos::components::planning::proposals::*;
     let settings = settings();
@@ -123,6 +127,19 @@ fn future_rejection_keeps_event_source_resolvable() {
     rejected.merge_into(&mut records, "audit", 2);
     apply(&mut drama, &records);
     assert_eq!(drama.creative.events.len(), 1);
+    assert_eq!(drama.directions.len(), 1);
+    assert!(drama.directions[0].opening.is_none());
+    let selection = &drama.directions[0].core.selections[0];
+    let reviews = vec![Review {
+        direction_id: "direction".into(),
+        status: ReviewStatus::Pending,
+        evidence: vec![Evidence {
+            actor: selection.actor.clone(),
+            facet_id: selection.facet.id.clone(),
+            realized: false,
+            turn: None,
+        }],
+    }];
     let stored = serde_json::to_string(&PlanningState {
         drama: Some(drama),
         ..Default::default()
@@ -138,7 +155,7 @@ fn future_rejection_keeps_event_source_resolvable() {
     .unwrap();
     let bg = planner.check_background(background(actors)).unwrap();
     let value = nekos::components::planning::EventsResult {
-        reviews: vec![],
+        reviews,
         block_new_reason: None,
         facts: FactReview {
             event_updates: vec![EventUpdate {

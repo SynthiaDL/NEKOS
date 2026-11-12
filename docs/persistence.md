@@ -8,7 +8,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v21 加载、v16/v17/v18/v19/v20 迁移 |
+| [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v22 加载、v16/v17/v18/v19/v20/v21 迁移 |
 | [Writing persistence](../src/components/writing/persistence.rs) | 正文与 Writer 原生响应编解码、历史响应及选项读取 |
 | [ExpressionTasks persistence](../src/components/expression_tasks/persistence.rs) | 标签缓存命名空间与编解码 |
 | [Scenes persistence](../src/components/scenes/persistence.rs) | 将已检查场景转换为存储记录并导入 |
@@ -46,11 +46,11 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 布局 v4 将准备结果表 `activity_planner_steps(run_key, step_index, request_json, output_json)` 收敛为单键 `prepared_results(run_key, request_json, output_json)`（对 v2/v3 旧库保留 `step_index = 0` 的准备结果），并将 `scenes.in_world_time` 重命名为 `scenes.initial_time`、`generation_stages.provider` 重命名为 `generation_stages.backend`。布局 v3 将 `initial_documents` 和 `commit_documents` 中的 `nekos.world` 标识统一改为 `nekos.planning`，涵盖所有分支、初始状态及 tombstone；payload、文档版本和提交关系保持不变。转换由离线迁移工具在最终事务中执行，runtime 只读写当前标识与列名，不做双名称回退。若同一边界同时存在新旧文档标识，唯一键冲突使事务回滚，不覆盖任一记录。迁移前自动备份，失败不发布 v4 标记；重复执行当前版本不再转换。
 
-规划状态当前写入 v21，读取 v16/v17/v18/v19/v20 时在组件边界迁移；v15 及更早世界明确拒绝。历史形状规范化与版本升级集中在 [state/migrate.rs](../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
+规划状态当前写入 v22，读取 v16/v17/v18/v19/v20/v21 时在组件边界迁移；v15 及更早世界明确拒绝。历史形状规范化与版本升级集中在 [state/migrate.rs](../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
 
 SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/README.md) 的 `nekos-storage-migrate` 执行。运行时打开空库时直接建立当前布局；打开已有数据库时先检查布局，旧布局、未知布局和较新版本均明确拒绝，不在启动时迁移。旧库需停止所有访问它的 runtime，再显式运行工具。普通读写只使用当前布局，不向旧业务表镜像写入。
 
-[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 4，与规划状态文档 v21 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 4，与规划状态文档 v22 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
 
 布局 v2 已移除 `scenes.character_canon` 列和会话 `character_canon` 表。显式 v1 旧库由独立工具在最终事务中删除这两处数据、清空旧准备结果及会话/前缀缓存，再依次完成 v3 文档标识转换与 v4 表列收敛，检查布局与外键后升级为当前版本；不重跑未标版本旧库的历史导入。backend 会话和前缀缓存随上下文变化清空时不删除远端资源。场景其他字段、会话关联及文档保留，移除的文本可从迁移前完整备份中恢复。
 
@@ -108,8 +108,16 @@ v19 → v20 删除 `metrics`、`window_turns`、`persona_evidence_floor` 与 `pe
 
 ## v21 方向命名收敛、侧面快照精简与候选 ID 规范化
 
+以下为历史迁移步骤；当前版本随后继续执行 v22 迁移。
+
 v20 → v21 在 Planning 加载边界完成三项语义对齐：
 
 1. 将 `directions`、`pending_allocation.direction` 与 `ended[].direction` 中的内嵌核心键 `episode` 重命名为 `direction`，并将 `replaced[].episode_id` 及 `last_trace.assessment.reviews[].episode_id` 重命名为 `direction_id`；模型输入 brief 与 Events `reviews[].direction_id` 同步使用 `direction` / `direction_id`，当前 v21 解码对上述结构体启用 `deny_unknown_fields`。
 2. `Selection.facet` 收窄为不含抽样池 `profiles` 的 `SelectedFacet`，迁移时剥离已存档 selection 与 `last_trace.realizations` 中冗余内嵌的 `facet.profiles`。
 3. 将历史实验批次前缀（`four_facets:*`、`next_five:*`、`chocola:*`）及三段式双向后缀（`azuki_coconut:*:*`、`maple_cinnamon:*:*`）统一重映射为 `<actor>_<counterpart>:<slug>`，覆盖已存档方向 selection、`last_trace` 以及 `relationships.choice` / `relationships.trace`。v16/v17/v18/v19 先经过既有迁移链，再进入本步骤。
+
+## v22 普通 Opening 退役
+
+v21 → v22 在读取边界清除 live directions 的普通 opening，保留人物、facet/scale、角色化、来源与 evidence；实际事件、历史方向归档、伏笔与 payoff 不变。删除 pending_allocation 字段；若旧快照仍有待安装分配，将它明确转成无引子的方向。重复 ID、占用冲突或不合法分配拒绝迁移，不静默丢弃选角。迁移不访问当前配置、不重新抽签，既有压力与冷却保留；下一次正常调度继续按当前配置记账。
+
+旧数据库不批量改写，session 正常读写逐步采用 v22。当前方向可选 opening 仅承载附加喜剧引子，空候选或提案否决不取消方向。共享 Opening 载荷、历史提案引用与归档形状保留；新功能身份和缓存配置已切换为 comedy 系列，旧普通 Opening 准备不可复用。

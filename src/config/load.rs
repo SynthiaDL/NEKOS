@@ -62,7 +62,7 @@ impl RuntimeConfigFile {
         path: &Path,
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
-        if self.version != 6 {
+        if self.version != 7 {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 self.version

@@ -1,6 +1,6 @@
 //! Schedule creative generation and review; domain components own eligibility and selection.
 use super::{AttemptTrace, PlanningPipeline, Result, WorldPlanningSession};
-use crate::components::planning::creative::{CreativePlanning, decode_opening_review};
+use crate::components::planning::creative::{CreativePlanning, decode_comedy_review};
 use crate::inference::Error as InferenceError;
 impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
     async fn execute_creative<T>(
@@ -85,13 +85,13 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
             .as_mut()
             .and_then(|selection| selection.selected_mut())
         {
-            self.review_opening(&creative, selected, trace).await?;
+            self.review_comedy(&creative, selected, trace).await?;
         }
         let update = creative.finish(selection)?;
         planner.apply_creative_state(update)?;
         Ok(())
     }
-    async fn review_opening(
+    async fn review_comedy(
         &self,
         creative: &CreativePlanning<'_>,
         selected: &mut crate::components::planning::creative::SelectedOpening,
@@ -106,7 +106,7 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
                 &task,
                 creative.timeout_seconds(task.task),
                 &mut events,
-                decode_opening_review,
+                decode_comedy_review,
             )
             .await;
         self.record_events(&task, events, trace).await?;

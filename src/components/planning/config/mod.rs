@@ -36,8 +36,9 @@ pub fn planning_enabled(
     match task {
         PlanningTask::Characterizations => d.characterizations().enabled,
         PlanningTask::Coupling => d.intervention().activity_coupling.enabled,
-        PlanningTask::OpeningReview | PlanningTask::OpeningRevision => {
-            d.event_designer().opening_review_enabled
+        PlanningTask::Comedy => d.event_designer().facet_comedy.enabled,
+        PlanningTask::ComedyReview | PlanningTask::ComedyRevision => {
+            d.event_designer().facet_comedy.enabled && d.event_designer().comedy_review_enabled
         }
         _ => true,
     }

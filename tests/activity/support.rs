@@ -39,8 +39,8 @@ pub(super) fn fixture(
     .into_unchecked();
     config.characterizations_mut().enabled = false;
     config.characterizations_mut().candidates.clear();
-    config.event_designer_mut().opening_review_enabled = false;
-    config.event_designer_mut().opening_comedy.enabled = false;
+    config.event_designer_mut().comedy_review_enabled = false;
+    config.event_designer_mut().facet_comedy.enabled = false;
     config.intervention_mut().activity_coupling.enabled = false;
     config
         .intervention_mut()

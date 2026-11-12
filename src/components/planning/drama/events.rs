@@ -21,7 +21,7 @@ pub struct CreativeTaskConfig {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct OpeningStepConfig {
+pub struct ComedyStepConfig {
     pub recent_events: usize,
     pub history_window: usize,
     pub timeout_seconds: u64,
@@ -29,15 +29,15 @@ pub struct OpeningStepConfig {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct OpeningComedyConfig {
+pub struct FacetComedyConfig {
     pub enabled: bool,
     pub probability: f64,
 }
-impl OpeningComedyConfig {
+impl FacetComedyConfig {
     pub fn validate(&self) -> Result<()> {
         if !self.probability.is_finite() || !(0.0..=1.0).contains(&self.probability) {
             return Err(invalid(
-                "opening_comedy.probability must be finite and in [0, 1]",
+                "facet_comedy.probability must be finite and in [0, 1]",
             ));
         }
         Ok(())
@@ -46,13 +46,13 @@ impl OpeningComedyConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CreativePlanningConfig {
-    pub opening_review_enabled: bool,
-    pub opening_comedy: OpeningComedyConfig,
-    pub opening: CreativeTaskConfig,
+    pub comedy_review_enabled: bool,
+    pub facet_comedy: FacetComedyConfig,
+    pub comedy: CreativeTaskConfig,
     pub setups: CreativeTaskConfig,
     pub payoff: CreativeTaskConfig,
-    pub opening_review: OpeningStepConfig,
-    pub opening_revision: OpeningStepConfig,
+    pub comedy_review: ComedyStepConfig,
+    pub comedy_revision: ComedyStepConfig,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -193,28 +193,28 @@ pub struct Openings {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct OpeningReviewIssue {
+pub struct ComedyReviewIssue {
     pub actor: String,
     pub issue: String,
     pub required_change: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(try_from = "OpeningReviewWire")]
-#[schemars(with = "OpeningReviewWire")]
-pub struct OpeningReview {
-    pub issues: Vec<OpeningReviewIssue>,
+#[serde(try_from = "ComedyReviewWire")]
+#[schemars(with = "ComedyReviewWire")]
+pub struct ComedyReview {
+    pub issues: Vec<ComedyReviewIssue>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(rename = "OpeningReview")]
-struct OpeningReviewWire {
+#[schemars(rename = "ComedyReview")]
+struct ComedyReviewWire {
     requires_revision: bool,
-    issues: Vec<OpeningReviewIssue>,
+    issues: Vec<ComedyReviewIssue>,
 }
-impl TryFrom<OpeningReviewWire> for OpeningReview {
+impl TryFrom<ComedyReviewWire> for ComedyReview {
     type Error = String;
-    fn try_from(w: OpeningReviewWire) -> std::result::Result<Self, String> {
+    fn try_from(w: ComedyReviewWire) -> std::result::Result<Self, String> {
         if w.requires_revision == w.issues.is_empty() {
             return Err("opening review verdict contradicts issues".into());
         }
@@ -224,7 +224,7 @@ impl TryFrom<OpeningReviewWire> for OpeningReview {
     }
 }
 
-impl OpeningReview {
+impl ComedyReview {
     pub fn requires_revision(&self) -> bool {
         !self.issues.is_empty()
     }
@@ -643,13 +643,13 @@ impl CreativeState {
     }
 }
 
-impl Serialize for OpeningReview {
+impl Serialize for ComedyReview {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("OpeningReviewWire", 2)?;
+        let mut state = serializer.serialize_struct("ComedyReviewWire", 2)?;
         state.serialize_field("requires_revision", &self.requires_revision())?;
         state.serialize_field("issues", &self.issues)?;
         state.end()
@@ -686,17 +686,17 @@ mod wire_tests {
     use serde_json::json;
 
     #[test]
-    fn opening_review_checks_wire_verdict_before_deriving_it_from_issues() {
+    fn comedy_review_checks_wire_verdict_before_deriving_it_from_issues() {
         let accepted = json!({"requires_revision":false,"issues":[]});
-        let review: OpeningReview = serde_json::from_value(accepted.clone()).unwrap();
+        let review: ComedyReview = serde_json::from_value(accepted.clone()).unwrap();
         assert!(!review.requires_revision());
         assert_eq!(serde_json::to_value(review).unwrap(), accepted);
         assert!(
-            serde_json::from_value::<OpeningReview>(json!({"requires_revision":true,"issues":[]}))
+            serde_json::from_value::<ComedyReview>(json!({"requires_revision":true,"issues":[]}))
                 .is_err()
         );
         let revised = json!({"requires_revision":true,"issues":[{"actor":"a","issue":"contradiction","required_change":"repair"}]});
-        let review: OpeningReview = serde_json::from_value(revised.clone()).unwrap();
+        let review: ComedyReview = serde_json::from_value(revised.clone()).unwrap();
         assert!(review.requires_revision());
         assert_eq!(serde_json::to_value(review).unwrap(), revised);
     }

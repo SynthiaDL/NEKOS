@@ -10,7 +10,6 @@ use nekos::components::planning::drama::events::CreativeState;
 use nekos::components::planning::drama::events::HookProposals;
 use nekos::components::planning::drama::events::Openings;
 use nekos::components::planning::drama::realization::Realization;
-use nekos::components::planning::drama::realization::Scale;
 use nekos::components::prompt::render_player_character;
 use nekos::inference::types::CallOptions;
 use nekos::inference::types::StructuredRequest;
@@ -20,7 +19,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesignerPhase {
-    Opening,
+    Comedy,
     Setups,
     Payoff,
 }
@@ -30,14 +29,14 @@ impl DesignerPhase {
         config: &CreativePlanningConfig,
     ) -> &nekos::components::planning::drama::events::CreativeTaskConfig {
         match self {
-            Self::Opening => &config.opening,
+            Self::Comedy => &config.comedy,
             Self::Setups => &config.setups,
             Self::Payoff => &config.payoff,
         }
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Opening => "opening",
+            Self::Comedy => "comedy",
             Self::Setups => "setups",
             Self::Payoff => "payoff",
         }
@@ -110,8 +109,8 @@ pub trait CheckedDesignerState: checked_state::Sealed {}
 impl CheckedDesignerState for PhaseChecked {}
 #[derive(Debug, Clone)]
 pub enum PhaseChecked {
-    Opening {
-        task: OpeningTask,
+    Comedy {
+        task: ComedyTask,
         constraints: OpeningConstraints,
     },
     Payoff {
@@ -133,7 +132,7 @@ impl DesignerPayload for DesignerTask {
 impl DesignerPayload for PhaseChecked {
     fn task_value(&self) -> Result<Value> {
         Ok(match self {
-            Self::Opening { task, .. } => serde_json::to_value(task)?,
+            Self::Comedy { task, .. } => serde_json::to_value(task)?,
             Self::Payoff { hook, .. } => serde_json::to_value(hook)?,
             Self::Setups { events, .. } => serde_json::to_value(events)?,
         })
@@ -202,19 +201,13 @@ pub struct DesignerTurn {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum DesignerTask {
-    Opening(OpeningTask),
+    Comedy(ComedyTask),
     Payoff(Box<nekos::components::planning::drama::events::Hook>),
     Setups(Vec<ActualEvent>),
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OpeningTask {
-    #[serde(rename = "direction")]
-    core: OpeningDirection,
-    #[serde(flatten)]
-    reference: std::collections::BTreeMap<String, Value>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct OpeningDirection {
+pub struct ComedyTask {
+    direction_id: String,
     selections: Vec<OpeningSelection>,
     #[serde(flatten)]
     reference: std::collections::BTreeMap<String, Value>,
@@ -238,7 +231,7 @@ impl DesignerInput {
         }
         if !matches!(
             (phase, &self.state),
-            (DesignerPhase::Opening, DesignerTask::Opening(_))
+            (DesignerPhase::Comedy, DesignerTask::Comedy(_))
                 | (DesignerPhase::Payoff, DesignerTask::Payoff(_))
                 | (DesignerPhase::Setups, DesignerTask::Setups(_))
         ) {
@@ -253,7 +246,7 @@ impl DesignerInput {
             Some(self.constraints()?)
         };
         let state = match self.state {
-            DesignerTask::Opening(task) => PhaseChecked::Opening {
+            DesignerTask::Comedy(task) => PhaseChecked::Comedy {
                 task,
                 constraints: constraints.ok_or_else(|| {
                     ComponentError::InvalidModelOutput("missing opening constraints".into())
@@ -278,13 +271,8 @@ impl DesignerInput {
     fn constraints(&self) -> Result<OpeningConstraints> {
         let mut required = Vec::new();
         let mut counterparts = Vec::new();
-        if let DesignerTask::Opening(task) = &self.state {
-            for s in task
-                .core
-                .selections
-                .iter()
-                .filter(|s| s.realization.scale == Scale::MultiBeat)
-            {
+        if let DesignerTask::Comedy(task) = &self.state {
+            for s in &task.selections {
                 required.push(s.actor.clone());
                 if let Some(actor) = s.realization.required_counterpart() {
                     counterparts.push(actor.to_owned());
@@ -303,15 +291,16 @@ impl DesignerInput {
 impl DesignerInput<PhaseChecked> {
     pub fn phase(&self) -> DesignerPhase {
         match self.state {
-            PhaseChecked::Opening { .. } => DesignerPhase::Opening,
+            PhaseChecked::Comedy { .. } => DesignerPhase::Comedy,
             PhaseChecked::Payoff { .. } => DesignerPhase::Payoff,
             PhaseChecked::Setups { .. } => DesignerPhase::Setups,
         }
     }
     pub fn opening_constraints(&self) -> Result<&OpeningConstraints> {
         match &self.state {
-            PhaseChecked::Opening { constraints, .. }
-            | PhaseChecked::Payoff { constraints, .. } => Ok(constraints),
+            PhaseChecked::Comedy { constraints, .. } | PhaseChecked::Payoff { constraints, .. } => {
+                Ok(constraints)
+            }
             PhaseChecked::Setups { .. } => Err(ComponentError::InvalidModelOutput(
                 "setups have no opening constraints".into(),
             )
@@ -326,10 +315,10 @@ pub fn validate_designer_output(
     raw: nekos::inference::types::SchemaValue<nekos::inference::types::SchemaChecked>,
 ) -> Result<Value> {
     match &input.state {
-        PhaseChecked::Opening { constraints, .. } | PhaseChecked::Payoff { constraints, .. } => {
+        PhaseChecked::Comedy { constraints, .. } | PhaseChecked::Payoff { constraints, .. } => {
             let result: Openings = raw.decode()?;
             Ok(
-                serde_json::json!({"valid_indices":valid_opening_indices(if matches!(input.state, PhaseChecked::Opening { .. }) { OpeningMode::Opening } else { OpeningMode::Payoff }, &result, constraints, candidate_count)?}),
+                serde_json::json!({"valid_indices":valid_opening_indices(if matches!(input.state, PhaseChecked::Comedy { .. }) { OpeningMode::Comedy } else { OpeningMode::Payoff }, &result, constraints, candidate_count)?}),
             )
         }
         PhaseChecked::Setups { events } => {
@@ -398,15 +387,14 @@ mod tests {
 
     #[test]
     fn checked_input_preserves_reference_fields_and_removes_envelope_metadata() {
-        let mut wire: Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/drama-opening-input.json"
-        ))
-        .unwrap();
+        let mut wire: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/drama-comedy-input.json"))
+                .unwrap();
         wire["phase"] = json!("opaque metadata");
         wire["candidate_count"] = json!(99);
         wire["extra_reference"] = json!({"facts": ["one"]});
         let input: DesignerInput = serde_json::from_value(wire.clone()).unwrap();
-        let checked = input.check(DesignerPhase::Opening).unwrap();
+        let checked = input.check(DesignerPhase::Comedy).unwrap();
         let encoded = serde_json::to_value(&checked).unwrap();
         assert_eq!(
             encoded["player_character"],

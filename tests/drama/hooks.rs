@@ -268,7 +268,6 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     }
     .unwrap();
     assert!(state.directions.is_empty());
-    assert!(state.pending_allocation.is_none());
     assert_eq!(
         state.last_trace.as_ref().unwrap()["skip"],
         "ready payoff takes priority"
@@ -293,7 +292,6 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
     .unwrap();
     assert_eq!(state.creative.ready_hook().unwrap().id, "ready");
     assert!(state.directions.is_empty());
-    assert!(state.pending_allocation.is_none());
     assert_eq!(
         state.last_trace.as_ref().unwrap()["skip"],
         "explicit player rejection/prohibition"

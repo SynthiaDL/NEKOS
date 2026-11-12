@@ -8,7 +8,7 @@ pub(crate) struct RoundDecision {
 }
 #[derive(Debug, Clone)]
 pub(crate) enum CreativeTarget {
-    Opening(String),
+    Comedy(String),
     Payoff(String),
 }
 
@@ -88,9 +88,10 @@ impl DramaState {
         self.last_trace = Some(serde_json::to_value(trace)?);
         let target = if allow_event_design {
             payoff.map(CreativeTarget::Payoff).or_else(|| {
-                self.pending_allocation
-                    .as_ref()
-                    .map(|p| CreativeTarget::Opening(p.direction.core.id.clone()))
+                self.directions
+                    .iter()
+                    .find(|d| d.core.created_turn == turn)
+                    .map(|d| CreativeTarget::Comedy(d.core.id.clone()))
             })
         } else {
             None

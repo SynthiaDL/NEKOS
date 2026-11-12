@@ -10,11 +10,8 @@ use std::{
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
 }
-fn opening_input() -> nekos_tools::designer::DesignerInput {
-    serde_json::from_str(include_str!(
-        "../../tests/fixtures/drama-opening-input.json"
-    ))
-    .unwrap()
+fn comedy_input() -> nekos_tools::designer::DesignerInput {
+    serde_json::from_str(include_str!("../../tests/fixtures/drama-comedy-input.json")).unwrap()
 }
 fn command(binary: &str, temp: &Path) -> Command {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -64,11 +61,11 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("input.json");
     let out = dir.path().join("request.json");
-    std::fs::write(&input, serde_json::to_vec(&opening_input()).unwrap()).unwrap();
+    std::fs::write(&input, serde_json::to_vec(&comedy_input()).unwrap()).unwrap();
     let result = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
         .arg("--config")
         .arg(root().join("planning.toml"))
-        .args(["--phase", "opening", "--input"])
+        .args(["--phase", "comedy", "--input"])
         .arg(&input)
         .arg("--output")
         .arg(&out)
@@ -81,13 +78,13 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
     );
     let artifact: Value = serde_json::from_slice(&std::fs::read(out).unwrap()).unwrap();
     assert_eq!(artifact["called"], false);
-    assert_eq!(artifact["input"]["phase"], "opening");
+    assert_eq!(artifact["input"]["phase"], "comedy");
     std::fs::write(
         dir.path().join("latency-cases.json"),
-        serde_json::to_vec(&json!([{"key":"beach","input":opening_input()}])).unwrap(),
+        serde_json::to_vec(&json!([{"key":"beach","input":comedy_input()}])).unwrap(),
     )
     .unwrap();
-    let result = command(env!("CARGO_BIN_EXE_opening_latency_probe"), dir.path())
+    let result = command(env!("CARGO_BIN_EXE_comedy_latency_probe"), dir.path())
         .arg(dir.path())
         .args(["1", "1"])
         .arg("--export-only")
@@ -118,17 +115,17 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
         .unwrap()
         .event_designer()
         .clone();
-    config.opening.candidate_count = 1;
+    config.comedy.candidate_count = 1;
     let request = designer_request(
         &config,
-        &opening_input().check(DesignerPhase::Opening).unwrap(),
+        &comedy_input().check(DesignerPhase::Comedy).unwrap(),
     )
     .unwrap();
     let mut candidate = json!({"beginning":"巧克力邀请香草一起挖沙。","new_details":[],"actors":["巧克力","香草"],"selection_actors":["巧克力"],"unresolved":"香草是否一起挖沙"});
     assert_eq!(
         validate_designer_output(
-            &opening_input().check(DesignerPhase::Opening).unwrap(),
-            config.opening.candidate_count,
+            &comedy_input().check(DesignerPhase::Comedy).unwrap(),
+            config.comedy.candidate_count,
             request
                 .check_output(json!({"candidates":[candidate.clone()]}))
                 .unwrap()
@@ -138,8 +135,8 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     );
     assert!(
         validate_designer_output(
-            &opening_input().check(DesignerPhase::Opening).unwrap(),
-            config.opening.candidate_count,
+            &comedy_input().check(DesignerPhase::Comedy).unwrap(),
+            config.comedy.candidate_count,
             request
                 .check_output(json!({"candidates":[candidate.clone(),candidate.clone()]}))
                 .unwrap()
@@ -149,8 +146,8 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     candidate["actors"] = json!(["巧克力", "不在场的人"]);
     assert_eq!(
         validate_designer_output(
-            &opening_input().check(DesignerPhase::Opening).unwrap(),
-            config.opening.candidate_count,
+            &comedy_input().check(DesignerPhase::Comedy).unwrap(),
+            config.comedy.candidate_count,
             request
                 .check_output(json!({"candidates":[candidate]}))
                 .unwrap()
@@ -320,7 +317,7 @@ fn backend_comparison_requires_its_own_review_config_path() {
 }
 
 #[test]
-fn opening_count_does_not_change_setup_or_payoff_requests() {
+fn comedy_count_does_not_change_setup_or_payoff_requests() {
     let mut config = nekos::config::RuntimeConfigFile::load(&root().join("runtime.toml"))
         .unwrap()
         .drama_designer()
@@ -328,15 +325,15 @@ fn opening_count_does_not_change_setup_or_payoff_requests() {
         .unwrap()
         .event_designer()
         .clone();
-    config.opening.candidate_count = 1;
+    config.comedy.candidate_count = 1;
     for (phase, count) in [
-        (DesignerPhase::Opening, 1),
+        (DesignerPhase::Comedy, 1),
         (DesignerPhase::Setups, 5),
         (DesignerPhase::Payoff, 5),
     ] {
-        let mut wire = serde_json::to_value(opening_input()).unwrap();
+        let mut wire = serde_json::to_value(comedy_input()).unwrap();
         match phase {
-            DesignerPhase::Opening => {}
+            DesignerPhase::Comedy => {}
             DesignerPhase::Setups => {
                 wire["task"] = json!([]);
                 wire["committed_turns"] = json!([]);
@@ -375,11 +372,11 @@ fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("input.json");
     let out = dir.path().join("request.json");
-    std::fs::write(&input, serde_json::to_vec(&opening_input()).unwrap()).unwrap();
+    std::fs::write(&input, serde_json::to_vec(&comedy_input()).unwrap()).unwrap();
     let call_attempt = command(env!("CARGO_BIN_EXE_drama_probe"), dir.path())
         .arg("--config")
         .arg(root().join("planning.toml"))
-        .args(["--phase", "opening", "--call", "--input"])
+        .args(["--phase", "comedy", "--call", "--input"])
         .arg(&input)
         .arg("--output")
         .arg(&out)

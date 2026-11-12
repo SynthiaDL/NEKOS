@@ -143,7 +143,8 @@ pub(crate) fn endpoint_prompts() -> StartupFixture {
     crate::typestate::edit_drama(&mut p, |drama| {
         drama.intervention_mut().activity_coupling.enabled = false;
         // Existing fixtures exercise the pre-review pipeline; review regressions opt in below.
-        drama.event_designer_mut().opening_review_enabled = false;
+        drama.event_designer_mut().comedy_review_enabled = false;
+        drama.event_designer_mut().facet_comedy.enabled = false;
         *drama.turn_pressure_mut() = 12.0;
         // Most endpoint fixtures do not exercise characterization applicability.
         drama.characterizations_mut().enabled = false;
@@ -239,11 +240,10 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
                     "required_conditions":["挂件已收好"], "invalidating_conditions":["挂件丢失"]
                 }]})).collect::<Vec<_>>()})
             } else {
-                let mut selected: Vec<_> = input["task"]["direction"]["selections"]
+                let mut selected: Vec<_> = input["task"]["selections"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .filter(|s| s["realization"]["scale"] == "multi_beat")
                     .map(|s| s["actor"].clone())
                     .collect();
                 if input["phase"] == "payoff" {
@@ -263,6 +263,8 @@ pub(crate) fn event_prompts() -> StartupFixture {
     let mut p = endpoint_prompts();
     let original = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
     crate::typestate::edit_drama(&mut p, |drama| {
+        drama.event_designer_mut().facet_comedy.enabled = true;
+        drama.event_designer_mut().facet_comedy.probability = 1.0;
         drama
             .facets_mut()
             .clone_from(original.drama_designer.unwrap().facets());

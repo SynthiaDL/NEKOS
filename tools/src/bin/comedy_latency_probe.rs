@@ -1,5 +1,5 @@
-//! Paired candidate-count experiment on archived opening inputs; no gameplay writes.
-//! Usage: `opening_latency_probe <artifact-directory> <repeats> [concurrency=1]`
+//! Paired candidate-count experiment on explicit comedy inputs; no gameplay writes.
+//! Usage: `comedy_latency_probe <artifact-directory> <repeats> [concurrency=1]`
 use clap::Parser;
 use nekos::config::Error as ConfigError;
 #[derive(Parser)]
@@ -36,7 +36,7 @@ fn load_cases(
                 key: case.key,
                 input: case
                     .input
-                    .check(nekos_tools::designer::DesignerPhase::Opening)?,
+                    .check(nekos_tools::designer::DesignerPhase::Comedy)?,
             })
         })
         .collect()
@@ -64,18 +64,19 @@ async fn main() -> nekos::Result<()> {
         .event_designer();
     std::fs::write(
         dir.join("latency-instructions.txt"),
-        &config.opening.instructions,
+        &config.comedy.instructions,
     )?;
     if args.export_only {
         export_requests(&cases, config, &dir)?;
         return Ok(());
     }
-    let task = nekos::components::planning::PlanningTask::Opening;
+    let task = nekos::components::planning::PlanningTask::Comedy;
     let prepared = if let Some(model) = args.model {
-        let mut config =
-            runtime.planning().get(&task).cloned().ok_or_else(|| {
-                ConfigError::InvalidConfiguration("missing opening client".into())
-            })?;
+        let mut config = runtime
+            .planning()
+            .get(&task)
+            .cloned()
+            .ok_or_else(|| ConfigError::InvalidConfiguration("missing comedy client".into()))?;
         *config.model_mut() = model;
         nekos::config::prepare_client(config, runtime.llm_backends())?
     } else {
@@ -98,7 +99,7 @@ async fn main() -> nekos::Result<()> {
                 let path = dir.join(format!("latency-{}-r{rep}-n{count}.json", case.key));
                 if path.exists() { continue; }
                 let mut run_config = config.clone();
-                run_config.opening.candidate_count = count;
+                run_config.comedy.candidate_count = count;
                 let request = nekos_tools::designer::designer_request(
                     &run_config, &case.input)?;
                 let started = Instant::now();
@@ -117,7 +118,7 @@ async fn main() -> nekos::Result<()> {
                     Ok(result) => {
                         let constraints = case.input.opening_constraints()?;
                         let validation = nekos::components::planning::designer::valid_opening_indices(
-                            nekos::components::planning::designer::OpeningMode::Opening, &result.value, constraints, count);
+                            nekos::components::planning::designer::OpeningMode::Comedy, &result.value, constraints, count);
                         artifact["ok"] = true.into();
                         artifact["count_matches"] = (result.value.candidates.len() == count).into();
                         artifact["valid_indices"] = match validation {
@@ -151,7 +152,7 @@ fn export_requests(
     for case in cases {
         for count in [1, 5] {
             let mut run_config = config.clone();
-            run_config.opening.candidate_count = count;
+            run_config.comedy.candidate_count = count;
             let request = nekos_tools::designer::designer_request(&run_config, &case.input)?;
             std::fs::write(
                 dir.join(format!("request-{}-n{count}.json", case.key)),

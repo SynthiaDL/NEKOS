@@ -86,7 +86,7 @@ async fn event_preparation_replays_across_writer_failure_and_fork_inherits_slots
 }
 
 #[tokio::test]
-async fn no_opening_candidates_keeps_base_and_time_pressure() {
+async fn no_comedy_candidates_keeps_installed_direction_and_normal_accounting() {
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -98,8 +98,8 @@ async fn no_opening_candidates_keeps_base_and_time_pressure() {
     };
     let mut config = event_prompts();
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.event_designer_mut().opening_comedy.enabled = true;
-        drama.event_designer_mut().opening_comedy.probability = 1.0;
+        drama.event_designer_mut().facet_comedy.enabled = true;
+        drama.event_designer_mut().facet_comedy.probability = 1.0;
     });
     let runtime = fixture_runtime(
         storage.clone(),
@@ -116,12 +116,12 @@ async fn no_opening_candidates_keeps_base_and_time_pressure() {
         .unwrap()
         .drama
         .unwrap();
-    assert!((state.pressure - 12.2).abs() < f64::EPSILON);
-    assert!(state.directions.is_empty());
-    assert!(state.pending_allocation.is_none());
+    assert!(state.pressure.abs() < f64::EPSILON);
+    assert!(!state.directions.is_empty());
+    assert!(state.directions.iter().all(|d| d.opening.is_none()));
     assert_eq!(creator.calls.lock().unwrap().len(), 1);
     let trace = state.creative.opening_trace.unwrap();
-    assert_eq!(trace["opening_comedy"]["requested"], true);
+    assert_eq!(trace["facet_comedy"]["requested"], true);
     assert!(trace["selected_index"].is_null());
 }
 
@@ -135,7 +135,7 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
     let mut p = event_prompts();
     crate::typestate::edit_drama(&mut p, |drama| {
-        drama.event_designer_mut().opening.timeout_seconds = 1;
+        drama.event_designer_mut().comedy.timeout_seconds = 1;
     });
     let runtime = fixture_runtime(
         storage.clone(),
@@ -239,7 +239,7 @@ async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_te
             .lock()
             .unwrap()
             .iter()
-            .all(|input| input.get("opening_comedy").is_none())
+            .all(|input| input.get("facet_comedy").is_none())
     );
     let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
@@ -347,20 +347,20 @@ async fn designer_setups_and_opening_run_concurrently() {
     let calls = creator.calls.lock().unwrap();
     assert_eq!(calls.len(), 2);
     assert!(calls.iter().any(|c| c["phase"] == "setups"));
-    assert!(calls.iter().any(|c| c["phase"] == "opening"));
+    assert!(calls.iter().any(|c| c["phase"] == "comedy"));
     assert!(
         calls
             .iter()
             .find(|c| c["phase"] == "setups")
             .unwrap()
-            .get("opening_comedy")
+            .get("facet_comedy")
             .is_none()
     );
-    assert!(calls.iter().find(|c| c["phase"] == "opening").unwrap()["opening_comedy"].is_object());
+    assert!(calls.iter().find(|c| c["phase"] == "comedy").unwrap()["facet_comedy"].is_object());
 }
 
 #[tokio::test]
-async fn comedy_policy_change_invalidates_preparation_without_changing_candidate_draw() {
+async fn comedy_policy_change_invalidates_no_hit_preparation() {
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -370,8 +370,8 @@ async fn comedy_policy_change_invalidates_preparation_without_changing_candidate
     let planner = EndpointClient::default();
     let mut config = event_prompts();
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.event_designer_mut().opening_comedy.enabled = true;
-        drama.event_designer_mut().opening_comedy.probability = 0.0;
+        drama.event_designer_mut().facet_comedy.enabled = true;
+        drama.event_designer_mut().facet_comedy.probability = 0.0;
     });
     let first_writer = FakeWriter::new(vec![Err(ComponentError::InvalidModelOutput(
         "writer failed".into(),
@@ -398,8 +398,9 @@ async fn comedy_policy_change_invalidates_preparation_without_changing_candidate
         planning_state(&storage, &session.boundary()).await.unwrap(),
         before
     );
+    assert!(creator.calls.lock().unwrap().is_empty());
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.event_designer_mut().opening_comedy.probability = 1.0;
+        drama.event_designer_mut().facet_comedy.probability = 1.0;
     });
     let writer = FakeWriter::successful(1);
     let inputs = writer.writes.clone();
@@ -417,28 +418,18 @@ async fn comedy_policy_change_invalidates_preparation_without_changing_candidate
         .await
         .unwrap();
     let calls = creator.calls.lock().unwrap().clone();
-    assert_eq!(calls.len(), 2); // Old ordinary candidate batch must not be replayed.
-    assert_eq!(calls[0]["opening_comedy"]["requested"], false);
-    assert_eq!(calls[1]["opening_comedy"]["requested"], true);
-    assert_eq!(
-        calls[0]["opening_comedy"]["roll"],
-        calls[1]["opening_comedy"]["roll"]
-    );
-    // Fixture returns the same candidates; only the creative request mode changed.
+    assert_eq!(calls.len(), 1); // A no-hit preparation cannot suppress the new hit.
+    assert_eq!(calls[0]["facet_comedy"]["requested"], true);
     let before_writer = first_inputs.lock().unwrap()[0].clone();
     let after_writer = inputs.lock().unwrap()[0].clone();
-    for n in 0..5 {
-        let marker = format!("相容细节{n}");
-        assert_eq!(
-            before_writer.contains(&marker),
-            after_writer.contains(&marker)
-        );
-    }
+    assert!(!before_writer.contains("相容细节"));
+    assert!(before_writer.contains("realization"));
+    assert!(after_writer.contains("相容细节"));
     let committed = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
     assert_eq!(
-        committed.drama.unwrap().creative.opening_trace.unwrap()["opening_comedy"],
-        calls[1]["opening_comedy"]
+        committed.drama.unwrap().creative.opening_trace.unwrap()["facet_comedy"],
+        calls[0]["facet_comedy"]
     );
 }

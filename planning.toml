@@ -1,4 +1,4 @@
-version = 5
+version = 6
 
 [planner]
 enabled = true
@@ -66,18 +66,18 @@ appearance_window = 8
 appearance_penalty = 2
 
 [drama_designer.event_designer]
-opening_review_enabled = true
+comedy_review_enabled = true
 
-[drama_designer.event_designer.opening_comedy]
+[drama_designer.event_designer.facet_comedy]
 enabled = true
 probability = 0.25
 
-[drama_designer.event_designer.opening]
+[drama_designer.event_designer.comedy]
 candidate_count = 5
 recent_events = 8
 history_window = 8
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/opening.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy.md"]
 
 [drama_designer.event_designer.setups]
 candidate_count = 5
@@ -93,17 +93,17 @@ history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/payoff.md"]
 
-[drama_designer.event_designer.opening_review]
+[drama_designer.event_designer.comedy_review]
 recent_events = 8
 history_window = 8
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/opening-review.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-review.md"]
 
-[drama_designer.event_designer.opening_revision]
+[drama_designer.event_designer.comedy_revision]
 recent_events = 8
 history_window = 8
 timeout_seconds = 180
-instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/opening-revision.md"]
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-revision.md"]
 
 [relationship_characterizations]
 enabled = true

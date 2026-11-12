@@ -1,6 +1,6 @@
 # Drama 识别、选角与创作
 
-当前实现使用 v21 世界状态（v16/v17/v18/v19/v20 在读取边界迁移），领域规则位于 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
+当前实现使用 v22 世界状态（v16/v17/v18/v19/v20/v21 在读取边界迁移），领域规则位于 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
 
 ## 识别与规划
 
@@ -26,9 +26,9 @@ Persona、Characterizations 的输入只包含已提交回合；首轮同样不�
 
 `max_direction_actors` 是 live directions 中作为 selection actor 的不同 NPC 的容量。普通选角按已有占用计算剩余名额并限制本次人数。已有占用达到或超过配置容量时停止新增，不追溯删除已提交方向。必要 counterpart 仍按独占成员规则处理，不单独消耗 selection actor 名额。
 
-识别接受后的 `Eligibility` 保持原始事实；内部 `Candidate` 将“能够主动行动”、最终现场成员事实与“允许发起”“允许被接近”分开。活动许可和场景限制仅收窄候选视图，不修改识别结果。普通选角通过基础视图和过滤操作保持活动与场景约束；不可主动行动但在场的人物仍可被接近。历史统计、权重与 realization 消费候选视图。临时视图不存档，trace 和 pending allocation 在边界显式投影为既有 `Eligibility` 格式。
+识别接受后的 `Eligibility` 保持原始事实；内部 `Candidate` 将“能够主动行动”、最终现场成员事实与“允许发起”“允许被接近”分开。活动许可和场景限制仅收窄候选视图，不修改识别结果。普通选角通过基础视图和过滤操作保持活动与场景约束；不可主动行动但在场的人物仍可被接近。历史统计、权重与 realization 消费候选视图。临时视图不存档，trace 在边界显式投影为既有 `Eligibility` 格式。
 
-生命周期模块统一提供容量预算和分配准备。普通选角按预算限制人数；成员安装统一释放旧占用并记录替换与来源。准备结果私有并绑定所属状态，安装只消费准备结果。替换不预先回收名额。Opening 成功或失败必须携带对应的 pending direction ID，身份不匹配时不得取走待分配状态；失败不安装该待分配方向，不增加省略或改组要求。
+生命周期模块统一提供容量预算和分配准备。普通选角按预算限制人数；成员安装统一释放旧占用并记录替换与来源。准备结果私有并绑定所属状态，安装只消费准备结果。替换不预先回收名额。两种 scale 的方向均直接安装，普通开端由 Writer 自行设计；不再保留 pending allocation。喜剧引子仅附加到对应已安装方向，身份不匹配时拒绝；空候选不取消方向或回退记账。
 
 Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可选结构。先选合法规模和 profile，再选合法对象，不用另一个人的抽签结果推断配对。权重属于演出采样策略，不代表原作发生频率。具体 profile、概率、时间桶以 [drama-facets.json](../prompts/drama-facets.json) 与配置为准。
 
@@ -60,7 +60,7 @@ Interaction 只识别实际进行中的具体直接互动、场合、合理持�
 
 活动和场合分别通过上一提交边界的 `continues` index 延续。参与者相同但事情变化会建立新计时；明确延续必须至少保留一名参与者，引用不能跨过缺失轮次，也不能一项旧活动重复分裂成多个延续。接受操作原子校验引用、参与者和有序时长；活动起点仅由程序携带。首次估计沿用，之后正文明说的整个活动时长才更新估计。起点时间仍沿用已提交回合的开始边界；不重建同轮内部旅行、到达与活动开始的精确时刻，因此时间粒度仍有限制。
 
-普通选角保留原有活动转移、离场概率、忙碌对象权重和强耦合限制。`required_actors` 是本轮必须回应的事实；原先只用于拓扑的排除策略已删除，不新增普通选角过滤策略。未回应 NPC 请求仍按当前活动伙伴关系限制自主转向。旧存档的已展开方向转为历史来源记账；未展开提案保留人物、opening 和来源。活动重核及迁移见 [持久化](persistence.md)。
+普通选角保留原有活动转移、离场概率、忙碌对象权重和强耦合限制。`required_actors` 是本轮必须回应的事实；原先只用于拓扑的排除策略已删除，不新增普通选角过滤策略。未回应 NPC 请求仍按当前活动伙伴关系限制自主转向。旧存档的已展开方向转为历史来源记账；未展开提案保留人物和来源；旧普通 opening 在 v22 迁移时移除。活动重核及迁移见 [持久化](persistence.md)。
 
 ## 抽签身份
 
@@ -94,23 +94,23 @@ Interaction 只识别实际进行中的具体直接互动、场合、合理持�
 
 伏笔进入 Invalidated 必须提供当前分支已提交证据；缺失或越界证据会被拒绝，原临时状态保持不变。
 
-Creative 包含 opening、为新关闭实际事件生成的 setups、已有 hook 的 payoff。Setup 和 opening/payoff 可基于同一设计前状态并发，但新 hooks 不能在同批立即被选择 payoff。强活动耦合可限制本轮 facet 池并推迟 creative，已有事实仍保留。
+Creative 包含 facet 喜剧引子、为新关闭实际事件生成的 setups、已有 hook 的 payoff。Setups 和 comedy/payoff 可基于同一设计前状态并发，但新 hooks 不能在同批立即被选择 payoff。强活动耦合可限制本轮 facet 池并推迟 creative，已有事实仍保留。
 
 Setups 的 `task` 是已结束且尚未尝试生成伏笔的完整事件清单，与用于创作参考的 `recent_events` 窗口无关。每个 task 事件必须恰好返回一项，无适合伏笔时显式给空 candidates；不允许遗漏旧的长期事件，也不为活跃事件临时新增条目。请求 schema 按该批次约束事件 ID 枚举、条目数量和每项候选上限；语义校验仍检查事件 ID 唯一且完整。覆盖错误分别列出 expected、missing、unexpected、duplicates；候选超限单独报告事件与数量，供既有协议纠错预算使用。该校验在任何伏笔或尝试标记写入前完成，不自动补齐漏项或吞掉多余条目，不增加模型调用预算。生产请求和独立 designer 工具共用 Planning 拥有的 schema 生成函数。
 
-推进操作一次产出 `RoundDecision`。先应用方向提案 review，再更新活动许可；优先选择非强耦合且未禁止的 ready payoff，然后处理冷却递减、禁止、容量和普通抽签。只有实际进入普通抽签才增加压力；普通方向安装后重置压力与冷却。决定携带 setups 是否允许以及 opening、payoff 或无创作的目标身份；创作模块不重算优先级。强耦合关闭 setups 和 opening/payoff，角色化仍在选角后进行。Setups 与 opening/payoff 基于同一批次准备，已有 hook 的选择在接受新 setups 前完成。
+推进操作一次产出 `RoundDecision`。先应用方向提案 review，再更新活动许可；优先选择非强耦合且未禁止的 ready payoff，然后处理冷却递减、禁止、容量和普通抽签。只有实际进入普通抽签才增加压力；普通方向安装后重置压力与冷却。决定携带 setups 是否允许以及 comedy、payoff 或无创作的目标身份；创作模块不重算优先级。强耦合关闭 setups 和 comedy/payoff，角色化仍在选角后进行。Setups 与 comedy/payoff 基于同一批次准备，已有 hook 的选择在接受新 setups 前完成。
 
 创作准备从 session 读取已检查配置、上下文、输入和角色化后的方向。Setup 准备、候选选择和 opening 修订各绑定所属准备身份；修订接受后旧修订结果失效。完整 `CreativeUpdate` 绑定来源边界，应用返回 `Result`，先核对身份再安装快照；跨计划、过期和重复应用均拒绝。Workflow 仍负责调用并发、超时及返修预算，不由创作组件自行调度。
 
-`OpeningPlan` 由 Opening（方向与约束）或 Payoff（hook 与前景）变体持有输入，任务及 hook 身份从变体导出。选定 payoff 用一个可选 `SelectedPayoff` 保存 hook ID 与 opening。Opening review 的问题列表是唯一返修依据，`requires_revision` 仅作为模型 wire 的派生字段，解码时拒绝与问题列表矛盾的 verdict。
+`OpeningPlan` 由 Comedy（仅命中 selections 的独立输入与约束）或 Payoff（hook 与前景）变体持有输入，任务及 hook 身份从变体导出。完整方向仍交给 Writer。选定 payoff 用一个可选 `SelectedPayoff` 保存 hook ID 与 opening。Comedy review 的问题列表是唯一返修依据，`requires_revision` 仅作为模型 wire 的派生字段，解码时拒绝与问题列表矛盾的 verdict。
 
-候选验证不直接修改 committed state。组件筛选、抽取一次，按配置执行 opening review/revision；修订须保留选定 actors。准备结果以请求、配置、模型及分支上下文指纹缓存，有界协议纠错不重复抽签。所有必要调用成功后才返回临时变化。
+候选验证不直接修改 committed state。组件筛选、抽取一次，按配置执行 comedy review/revision；修订须保留选定 actors。准备结果以请求、配置、模型及分支上下文指纹缓存，有界协议纠错不重复抽签。所有必要调用成功后才返回临时变化。
 
 ## 拒绝反馈
 
 审校及 verification 可以对 turn-scoped proposal 引用提出拒绝，显式记录范围、错误前提、依据和未来影响。`current_proposal` 拒绝当前表现；`future_plan` 还须说明为何影响未来执行。运行态 `RejectionScope::FuturePlan` 直接携带该影响说明，CurrentProposal 不携带它；原 wire 的 scope/future_impact 组合在解码时校验。引用与 verdict 矛盾由部件纠错。
 
-返修移除被拒绝的创作指令并加入必须修复的前提，不重抽、不调用 Designer。拒绝 opening 不自动删除真实事件；拒绝 payoff 的一次表现不必废弃合法 hook。未来计划拒绝可以停止后续执行，但不能抹去已成立细节与证据。被拒绝的方向移入结束档案并清除 opening，保留事件来源身份与表现证据，使后续事件增量仍能校验来源；归档使用 Superseded，不将后台否决当作实际事件中断。拒绝档案与叙事 hook 的失效状态分开保存，拒绝文本不继续作为有效创作输入。记录以完整否决内容区分不同依据，重复的相同否决合并 `sources` 列表；来源标签按完整字符串保存，不以逗号拆分，依据也不以子串判断重复。归档提案内容使用各自拥有所有者及载荷的 Opening/Setup/Payoff 变体，模型投影不包含归档的 `original`。
+返修移除被拒绝的创作指令并加入必须修复的前提，不重抽、不调用 Designer。拒绝 opening 不自动删除真实事件；拒绝 payoff 的一次表现不必废弃合法 hook。未来计划拒绝可以停止后续执行，但不能抹去已成立细节与证据。拒绝喜剧 opening 只清除附加引子，保留原 facet 方向、来源身份与表现证据，不把引子未来计划否决扩大成方向取消。拒绝档案与叙事 hook 的失效状态分开保存，拒绝文本不继续作为有效创作输入。记录以完整否决内容区分不同依据，重复的相同否决合并 `sources` 列表；来源标签按完整字符串保存，不以逗号拆分，依据也不以子串判断重复。归档提案内容使用各自拥有所有者及载荷的 Opening/Setup/Payoff 变体，模型投影不包含归档的 `original`。
 
 拒绝记录及临时计划变更随可接受终稿原子提交。失败与冲突不留下 gameplay 改动，fork 按原有提交边界继承。
 
@@ -118,19 +118,21 @@ Setups 的 `task` 是已结束且尚未尝试生成伏笔的完整事件清单�
 
 `stays_in` 是新创作强调的场合范围约束，由现有场合及离场许可生成，不是固定座位或姿势的要求；场合内的转身、靠近、起身和换位仍按实际空间、行动条件与玩家权限判断。Writer 与 Revision Writer 以及规划 brief 的契约保持这一语义。内部规划字段、侧面标签、抽签结果与约束理由只指导创作，不作为正文、台词或选项中的内容或行动原因；来源／权限审校负责判定这类信息边界泄露，终验检查原修复残留及返修新引入的泄露。修复仅移除元说明、保留相容动作，不靠字段词语黑名单误伤剧情内正常用语，不改变响应结构或调度算法。离线验证覆盖配置加载及场合规划回归；生成效果待重放验证。
 
-## 新 opening 的喜剧机会
+## Facet 喜剧机会
 
-新普通 opening 的喜剧机会是 Planning 的独立创作策略，参数由 [planning.toml](../planning.toml) 的 `drama_designer.event_designer.opening_comedy` 显式声明。只在 `RoundDecision` 已决定生成新普通 opening 时准备一次抽取；不按对话回合抽取，不建立跨轮挂起请求、冷却或累计补偿。payoff、setups 和已展开事件不抽取；未抽中时仍允许自然出现喜剧。候选数、模型和窗口仍使用 opening 自身独立配置，不增加模型阶段。
+每个新选中的 actor/facet 独立获得一次喜剧机会，single-beat 与 multi-beat 都参与；参数由 [planning.toml](../planning.toml) 的 `drama_designer.event_designer.facet_comedy` 显式声明，推荐概率 25%。只有正常调度允许 creative 且没有优先 payoff 时抽取，不建立挂起请求、冷却或补偿。已有方向、Writer 自发表现、独立关系取向、payoff 和 setups 不参与。两个新 facet 至少一次命中的概率为 43.75%，不是每轮固定 25%。
 
-`OpeningPlan::Opening` 持有固定的 `OpeningComedyDraw`。随机流使用既有语义种子与独立标签 `opening-comedy-v1`，不改变原有选角或候选选择随机流。关闭功能时不生成随机值；启用时比较 `[0,1)` 随机值与已校验概率。生成、review、revision 请求的 `opening_comedy` 显式携带 enabled、probability、roll、requested，不从提示词或候选文字反推模式。它进入请求/缓存身份；同边界技术重试、协议纠错和返修不重抽。抽取率描述创作机会，不保证相同比例的正文实际好笑。
+`OpeningPlan::Comedy` 持有固定的 `FacetComedyDraws`。每项由既有语义种子、独立标签 `facet-comedy-v1` 与 actor/facet 身份派生，不受 selections 顺序影响。关闭时不生成随机值；启用时比较 `[0,1)` 随机值与概率。`facet_comedy` 携带 enabled、probability、逐项 actor/facet_id/roll/requested 和汇总 requested，进入请求/缓存身份。同边界技术重试、协议纠错和返修不重抽。
 
-请求喜剧时，整批候选的 `beginning` 改为具体、可接话的喜剧引子（hook），必要时带一句关键台词；后续回应、往返和笑点落点由 Writer 依据现场完成。生成范围与篇幅要求以 [opening prompt](../prompts/planning/opening.md) 为准，不再放宽为预写反应链。这里的 hook 是 opening 的创作形式，不是 setups/payoff 的伏笔对象，不新增调度路线或存储类型。`new_details` 和 `unresolved` 的用途不变，不用它们绕过引子范围；不增加 `Opening` 存储字段。
+零命中不调用生成、审核或返修。同轮多命中合成一批候选，只选择一份引子并审核，必要时返修一次。`task` 明确提供 direction_id 与命中 selections；包含各自 scale、角色化和必要对象，完整方向不被筛掉。引子只要求命中者，未命中者可以自然参与。single-beat 不因喜剧升级成跨轮义务。配置与模型分别为 comedy、comedy_review、comedy_revision，不再有普通 Opening 生成入口。
 
-喜剧引子仍是可调整的未发生提案，不建立角色知识、意愿、承诺或实际事件，不预定玩家的新对白、行动与决定。Writer 初稿和返修在采用引子时保留其具体联系或关键措辞，自行组织自然回应，不要求逐字照抄、当轮完成笑点或追加旁观总结；不增加全局喜剧要求。Opening review 仍只审既有行动的因果衔接，不把省略后续回应判为缺漏，不评分笑点；revision 局部修复并保留相容引子，冲突部分可调整或放弃。实际状态仍仅由已提交正文建立。
+候选的 `beginning` 提供具体、可接话的喜剧引子，必要时带一句关键台词；后续回应、往返和笑点落点交给 Writer。生成范围以 [comedy prompt](../prompts/planning/comedy.md) 为准。这里的引子不是 setups/payoff 的伏笔对象；共享 `Opening` 内容载荷保持不变，不能把反应链移到 new_details 或 unresolved 绕过范围。
 
-候选按原资格检查与抽签选择。没有合法候选时保留原空候选处理，不补发喜剧、不重新抽取、不另调一次普通生成；未来机会根据自己的边界决定。`opening_trace.opening_comedy` 保存本次模式及抽样，与已有选中结果随正常提交落盘。失败不提交世界变化，不记录“喜剧成功”；旧世界无需新增调度状态或迁移。
+喜剧引子仍是可调整的未发生提案，不建立角色知识、意愿、承诺或实际事件，不预定玩家的新对白、行动与决定。Writer 初稿和返修在采用引子时保留其具体联系或关键措辞，自行组织自然回应，不要求逐字照抄、当轮完成笑点或追加旁观总结；不增加全局喜剧要求。Comedy review 仍只审既有行动的因果衔接，不把省略后续回应判为缺漏，不评分笑点；revision 局部修复并保留相容引子，冲突部分可调整或放弃。实际状态仍仅由已提交正文建立。
 
-已采用 hook 作为生产试运行的创作形式，保持抽签概率、触发条件、候选数、选择算法与模型阶段不变。依据是两个场景各四次、每组八份正文的离线对照：引子组更容易出现不同的具体接话路径，正文较短；单人主观评读中，较突出局部落点为引子组3/8、梗概组1/8，但前者两份重复同一种关系矛盾。这不是可用终稿通过率，也不足以证明稳定的强喜剧概率提升；两组均存在声线和编造前史问题，实验未经过生产返修，也未在该批重测无 opening 基线。上线后按连续剧情观察具体构思差异、人物吻合、连续性与正文负担，不把单次成功或抽取率当效果保证。
+候选按资格检查与抽签选择。没有合法候选或引子被否决时只撤去引子，原方向及正常压力/冷却记账保留；不补发、不重抽、不转普通生成。`opening_trace.facet_comedy` 保存逐项抽签及汇总，零命中也有诊断，随正常提交落盘。失败不提交世界变化，不记录“喜剧成功”。旧世界迁至 v22，处理见 [持久化](persistence.md#v22-普通-opening-退役)。
+
+沿用简短引子的依据来自此前两个场景各四次、每组八份正文的离线对照：引子组更容易出现不同的具体接话路径，正文较短；主观评读中较突出局部落点为引子组3/8、梗概组1/8，但前者两份重复同一种关系矛盾。两组均存在声线和编造前史问题，且未经过生产返修，不能证明稳定的强喜剧概率提升。本次删除普通 Opening 首先减少调用；六个无 Opening 首轮及十二个完整续写的实验只支持有限可运行性，不证明正文质量提升。迁移决策与限制见 [采用方案](facet-comedy-proposal.md)。
 
 没有采用完整反应链（容易固定惯用展开）、强制照抄完整对话（会传递不合适措辞）、另加对话生成阶段（增加调用且尚无必要性证据）、全局增强 Writer（影响所有场景）、固定喜剧套路或模型评分调频（缺少可靠判定）。组件所有权、workflow 调度与原子提交规则保持不变；Inference/Storage 无喜剧业务分支。
 

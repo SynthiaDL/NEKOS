@@ -309,7 +309,8 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         state.creative.proposal_rejections[0].sources,
         ["verification"]
     );
-    assert!(state.directions.is_empty());
+    assert!(!state.directions.is_empty());
+    assert!(state.directions.iter().all(|d| d.opening.is_none()));
     assert_eq!(*corrector.verification_calls.lock().unwrap(), 2);
     assert_eq!(creator.0.calls.lock().unwrap().len(), 1);
 }

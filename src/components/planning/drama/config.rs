@@ -188,7 +188,7 @@ impl DramaConfig {
 impl DramaConfigData {
     fn validate(&self, characters: &[String]) -> Result<()> {
         self.characterizations.validate(&self.facets, characters)?;
-        self.event_designer.opening_comedy.validate()?;
+        self.event_designer.facet_comedy.validate()?;
         let check_step =
             |recent_events: usize, history_window: usize, timeout: u64, instructions: &str| {
                 if recent_events == 0
@@ -204,7 +204,7 @@ impl DramaConfigData {
                 }
             };
         for c in [
-            &self.event_designer.opening,
+            &self.event_designer.comedy,
             &self.event_designer.setups,
             &self.event_designer.payoff,
         ] {
@@ -219,8 +219,8 @@ impl DramaConfigData {
             )?;
         }
         for step in [
-            &self.event_designer.opening_review,
-            &self.event_designer.opening_revision,
+            &self.event_designer.comedy_review,
+            &self.event_designer.comedy_revision,
         ] {
             check_step(
                 step.recent_events,

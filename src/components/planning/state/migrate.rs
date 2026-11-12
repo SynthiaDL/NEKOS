@@ -572,10 +572,106 @@ pub(super) fn migrate_v20_to_v21(mut world: Value) -> crate::components::error::
     Ok(world)
 }
 
+pub(super) fn migrate_v21_to_v22(mut world: Value) -> crate::components::error::Result<Value> {
+    use crate::components::error::Error;
+    use crate::components::planning::drama::{Direction, Eligibility};
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LegacyPendingAllocation {
+        direction: Direction,
+        eligibility: Vec<Eligibility>,
+    }
+    if let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) {
+        let pending = drama.remove("pending_allocation").filter(|v| !v.is_null());
+        let directions = drama
+            .get_mut("directions")
+            .and_then(Value::as_array_mut)
+            .ok_or(Error::IncompatiblePlanningState)?;
+        for direction in directions.iter_mut() {
+            direction
+                .as_object_mut()
+                .ok_or(Error::IncompatiblePlanningState)?
+                .insert("opening".into(), Value::Null);
+        }
+        if let Some(pending) = pending {
+            let LegacyPendingAllocation {
+                mut direction,
+                eligibility,
+            } = serde_json::from_value(pending)?;
+            let _ = eligibility;
+            direction.opening = None;
+            let actors: std::collections::BTreeSet<_> =
+                direction.core.selections.iter().map(|s| &s.actor).collect();
+            if direction.core.id.trim().is_empty()
+                || actors.is_empty()
+                || actors.len() != direction.core.selections.len()
+                || actors.iter().any(|a| a.trim().is_empty())
+            {
+                return Err(Error::IncompatiblePlanningState);
+            }
+            crate::components::turns::time::timestamp(&direction.core.created_at)?;
+            let mut occupied = std::collections::BTreeSet::new();
+            for existing in directions.iter() {
+                let existing: Direction = serde_json::from_value(existing.clone())?;
+                occupied.extend(existing.core.selections.iter().map(|s| s.actor.clone()));
+                occupied.extend(
+                    existing
+                        .core
+                        .selections
+                        .iter()
+                        .filter(|s| !s.realization.player_dependent())
+                        .filter_map(|s| s.required_counterpart().map(str::to_owned)),
+                );
+                if existing.core.id == direction.core.id {
+                    return Err(Error::IncompatiblePlanningState);
+                }
+            }
+            if direction.core.selections.iter().any(|s| {
+                occupied.contains(&s.actor)
+                    || (!s.realization.player_dependent()
+                        && s.required_counterpart()
+                            .is_some_and(|a| occupied.contains(a)))
+            }) {
+                return Err(Error::IncompatiblePlanningState);
+            }
+            directions.push(serde_json::to_value(direction)?);
+        }
+    }
+    world["version"] = json!(22);
+    Ok(world)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::components::planning::state::PlanningState;
+
+    #[test]
+    fn v21_removes_live_openings_but_preserves_facts_and_archives() {
+        let old = json!({
+            "version": 21,
+            "drama": {
+                "pending_allocation": null,
+                "directions": [{"direction": {"id":"d", "evidence":[{"turn":4}]},
+                    "opening": {"beginning":"old ordinary opening"}}],
+                "ended": [{"opening":"historical evidence"}],
+                "creative": {"events":[{"id":"real-event"}]}
+            }
+        });
+        let next = migrate_v21_to_v22(old.clone()).unwrap();
+        assert_eq!(next["version"], 22);
+        assert!(next["drama"].get("pending_allocation").is_none());
+        assert!(next["drama"]["directions"][0]["opening"].is_null());
+        assert_eq!(
+            next["drama"]["directions"][0]["direction"],
+            old["drama"]["directions"][0]["direction"]
+        );
+        assert_eq!(next["drama"]["ended"], old["drama"]["ended"]);
+        assert_eq!(next["drama"]["creative"], old["drama"]["creative"]);
+        let mut malformed = old;
+        malformed["drama"]["directions"] = json!([42]);
+        assert!(migrate_v21_to_v22(malformed).is_err());
+    }
 
     fn historical() -> Value {
         let mut world = serde_json::to_value(PlanningState::default()).unwrap();
@@ -649,7 +745,7 @@ mod tests {
         old["drama"]["last_trace"] =
             json!({"turn":9000,"topology_adjustments":["diagnostic only"]});
         let decoded = PlanningState::decode_at(&old.to_string(), Some(20)).unwrap();
-        assert_eq!(decoded.version, 21);
+        assert_eq!(decoded.version, PlanningState::VERSION);
         let drama = decoded.drama.as_ref().unwrap();
         assert_eq!(json!(drama.pressure), json!(0.0));
         let saved = serde_json::to_value(&decoded).unwrap();
@@ -764,10 +860,7 @@ mod tests {
             "opening": null
         });
         old["drama"]["directions"] = json!([v20_direction.clone()]);
-        old["drama"]["pending_allocation"] = json!({
-            "direction": v20_direction.clone(),
-            "eligibility": []
-        });
+        old["drama"]["pending_allocation"] = Value::Null;
         old["drama"]["ended"] = json!([{
             "direction": v20_direction,
             "exit": "completed",
@@ -826,10 +919,34 @@ mod tests {
     }
 
     #[test]
+    fn v21_installs_pending_without_hook_and_rejects_conflicting_or_empty_allocations() {
+        let mut old = migrate_v20_to_v21(sample_v20_world()).unwrap();
+        let pending = old["drama"]["directions"][0].clone();
+        old["drama"]["pending_allocation"] = json!({"direction": pending, "eligibility": []});
+        // Same ID and actor as the installed direction is not silently dropped.
+        assert!(PlanningState::decode(&old.to_string()).is_err());
+        old["drama"]["pending_allocation"]["direction"]["direction"]["id"] = json!("pending");
+        assert!(PlanningState::decode(&old.to_string()).is_err());
+        old["drama"]["directions"] = json!([]);
+        let migrated = PlanningState::decode(&old.to_string()).unwrap();
+        let drama = migrated.drama.unwrap();
+        assert_eq!(drama.directions.len(), 1);
+        assert_eq!(drama.directions[0].core.id, "pending");
+        assert!(drama.directions[0].opening.is_none());
+        assert_eq!(drama.directions[0].core.selections.len(), 1);
+        assert_eq!(
+            serde_json::to_value(drama.creative).unwrap(),
+            old["drama"]["creative"]
+        );
+        old["drama"]["pending_allocation"]["direction"]["direction"]["selections"] = json!([]);
+        assert!(PlanningState::decode(&old.to_string()).is_err());
+    }
+
+    #[test]
     fn v20_migrates_direction_keys_strips_facet_profiles_and_remaps_candidate_ids() {
         let old = sample_v20_world();
         let state = PlanningState::decode(&old.to_string()).unwrap();
-        assert_eq!(state.version, 21);
+        assert_eq!(state.version, PlanningState::VERSION);
         let drama = state.drama.as_ref().unwrap();
         assert_eq!(
             drama.directions[0].core.selections[0]

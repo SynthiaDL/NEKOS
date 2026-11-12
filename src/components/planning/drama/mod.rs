@@ -148,13 +148,6 @@ impl Direction {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PendingAllocation {
-    pub direction: Direction,
-    pub eligibility: Vec<Eligibility>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ExitKind {
     Completed,
@@ -200,7 +193,6 @@ pub struct DramaState {
     pub activity_coupling: Option<ActivityCoupling>,
     pub activities: crate::components::planning::drama::activity::State,
     pub creative: crate::components::planning::drama::events::CreativeState,
-    pub pending_allocation: Option<PendingAllocation>,
     pub appearances: Vec<AppearanceBatch>,
     #[serde(rename = "appearances_through")]
     pub appearances_through_turn: usize,
@@ -343,7 +335,7 @@ pub struct Eligibility {
     pub exclusions: Vec<Exclusion>,
     /// Facets still driving the actor, not all facets ever observed.
     pub active_facets: Vec<ActiveFacet>,
-    /// Legacy projection field for diagnostics and pending allocations. Final foreground
+    /// Legacy projection field for diagnostics. Final foreground
     /// membership lives in Candidate during planning. Never requested from the model.
     #[serde(default)]
     #[schemars(skip)]
@@ -588,7 +580,6 @@ mod tests {
             ..Default::default()
         };
         advance_intervention(&mut state, &config, &assessment, &actors, 4, 0.0).unwrap();
-        assert!(state.pending_allocation.is_none());
         assert!(!state.directions.is_empty());
         assert!(
             state
@@ -624,7 +615,6 @@ mod tests {
         };
         advance_intervention(&mut empty, &config, &assessment, &actors, 4, 0.0).unwrap();
         assert!(empty.directions.is_empty());
-        assert!(empty.pending_allocation.is_none());
         assert!(empty.directions.is_empty());
         assert!(empty.pressure > 0.0);
     }
@@ -937,7 +927,7 @@ mod tests {
             .unwrap()
             .install();
         state
-            .accept_opening("takes-b", Some(opening("b")), &checked, 2)
+            .accept_comedy_opening("takes-b", Some(opening("b")))
             .unwrap();
         let ids: Vec<_> = state
             .directions
@@ -962,7 +952,7 @@ mod tests {
             .unwrap()
             .install();
         state
-            .accept_opening("takes-c", Some(opening("c")), &checked, 3)
+            .accept_comedy_opening("takes-c", Some(opening("c")))
             .unwrap();
         let ids: Vec<_> = state
             .directions
@@ -1002,7 +992,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["one", "two"],
         );
-        assert!(state.pending_allocation.is_none());
         assert_eq!(state.pressure, 0.0);
         assert_eq!(
             state.last_trace.as_ref().unwrap()["skip"],
@@ -1121,7 +1110,7 @@ mod tests {
 
     fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
         let actors: Vec<String> = ["a", "b", "c"].into_iter().map(String::from).collect();
-        let step = crate::components::planning::drama::events::OpeningStepConfig {
+        let step = crate::components::planning::drama::events::ComedyStepConfig {
             recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
@@ -1140,16 +1129,16 @@ mod tests {
                 candidates: vec![],
             },
             crate::components::planning::drama::events::CreativePlanningConfig {
-                opening_review_enabled: false,
-                opening_comedy: crate::components::planning::drama::events::OpeningComedyConfig {
+                comedy_review_enabled: false,
+                facet_comedy: crate::components::planning::drama::events::FacetComedyConfig {
                     enabled: false,
                     probability: 0.25,
                 },
-                opening: task.clone(),
+                comedy: task.clone(),
                 setups: task.clone(),
                 payoff: task,
-                opening_review: step.clone(),
-                opening_revision: step,
+                comedy_review: step.clone(),
+                comedy_revision: step,
             },
             InterventionConfig {
                 activity_coupling: ActivityCouplingConfig {

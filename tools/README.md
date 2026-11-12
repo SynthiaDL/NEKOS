@@ -29,7 +29,7 @@ Export-only Persona and Drama take an explicit `--config` planning file and load
 planning/Drama settings through the planning component's own loaders. Review backend
 comparisons load only `ReviewConfig` from their selected review file. These loaders
 require only their owning component's complete file schema and do not parse other component files.
-Writer and opening-pair exports use the runtime file and start no backend. The Claude latency
+Writer and comedy-pair exports use the runtime file and start no backend. The Claude latency
 experiment requires Claude Code to be selected for each audited function.
 No executable automatically imports `.env`.
 
@@ -43,11 +43,11 @@ Final request options remain subject to inference and backend call validation.
 
 | Binary | Arguments | Purpose |
 | --- | --- | --- |
-| `structured_probe` | `--backend … --model … --thinking backend\|enabled\|disabled [--effort …] [--provider …] [--max-output-tokens N\|unlimited] --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; backend-specific options follow `runtime v6`, optional `--developer-instructions FILE`. |
+| `structured_probe` | `--backend … --model … --thinking backend\|enabled\|disabled [--effort …] [--provider …] [--max-output-tokens N\|unlimited] --instructions FILE --input FILE --schema FILE --output FILE` | Execute an explicit frozen request; backend-specific options follow `runtime v7`, optional `--developer-instructions FILE`. |
 | `planner_latency_probe` | `--fixture FILE --output-dir DIR --component drama_events --backend codex --model … --effort … --repeats 3` | Current typed recognition tasks and semantic validation. `--request-file FILE` replays archived instructions/input/schema; `--continuous` appends controlled history. |
 | `persona_probe` | `--fixture FILE --output-dir DIR --config FILE [--result FILE]` | Export the current **Persona** task. Optional structured-probe result is validated offline. No model call. |
-| `drama_probe` | `--phase opening\|setups\|payoff --input FILE --output FILE --config FILE` | Export an isolated creative request using production prompts, schemas and candidate validation. `--call` invokes a model and adds output validation. |
-| `opening_latency_probe` | `DIR REPEATS CONCURRENCY [--model MODEL] [--export-only]` | Paired one/five-candidate experiment, alternating order. Export mode writes both requests without a call. |
+| `drama_probe` | `--phase comedy\|setups\|payoff --input FILE --output FILE --config FILE` | Export an isolated creative request using production prompts, schemas and candidate validation. `--call` invokes a model and adds output validation. |
+| `comedy_latency_probe` | `DIR REPEATS CONCURRENCY [--model MODEL] [--export-only]` | Paired one/five-candidate experiment, alternating order. Export mode writes both requests without a call. |
 | `corrector_backend_probe` | `DIR deepseek\|codex\|claude MODEL EFFORT LABEL PARALLEL_SESSIONS` | Full-context audit lanes run concurrently; attempts within a session run in order. Results live under `DIR/runs/LABEL`. |
 | `corrector_latency_probe` | `DIR` | Three rounds of Claude full/sliding audits, native-session reuse, per-lane metrics; configured expression task recognition is outside this audit-only experiment. |
 | `stable_character_probe` | `DIR REPEAT FIXTURE… [--export-only]` | A/B prompt comparisons on one selected audit, using the production per-audit history and request builder. |
@@ -76,14 +76,14 @@ documents must not require a local experiment directory to be understandable.
 
 ## Artifacts and variants
 
-Current business replay fixtures require v21 planning snapshots and the current typed response
+Current business replay fixtures require v22 planning snapshots and the current typed response
 contracts. Gameplay loading migrates supported v16/v17/v18/v19/v20 stored documents at the component boundary; raw typed tool fixtures must be exported in the current shape. Use `structured_probe` for exact historical wire requests; its results do
 not by themselves establish current business validity.
 
 `persona_probe` takes `{scene, foreground, turns:[{user,narrative}]}`.
 `drama_probe` takes the phase payload: player, foreground, committed turns and task
-(direction for opening, closed events for setups, hook for payoff). Opening latency
-reads `DIR/latency-cases.json`: `[{key,input:<opening payload>}]`. Candidate count is
+(direction_id and hit selections for comedy, closed events for setups, hook for payoff). Comedy latency
+reads `DIR/latency-cases.json`: `[{key,input:<comedy payload>}]`. Candidate count is
 a configuration value; the tool never edits production prompt sentences.
 
 Writer fixtures are `fixture-NAME.json`, with `session`, `transcript`, `current_time`,
@@ -143,9 +143,9 @@ Their source and historical hypotheses remain in Git; there are no forwarding al
 The three offline CLI peers live in `tests/support/bin/`, registered by the root
 package for `CARGO_BIN_EXE_*`. They are test fixtures, not experiment tools.
 
-Designer probe 的输入在工具文件边界解码为 `tools::designer::DesignerInput`，阶段与 Opening/Setups/Payoff 任务类型须一致。语义校验直接使用该输入及明确候选数，不再从已渲染请求恢复约束；额外参考字段可以作为不透明 JSON 透传，但不能选择任务、候选数或接受条件。隔离请求封装与结果报告也属于 `tools::designer`，候选约束与接受规则调用生产 `components::planning::designer`，不参与生产输入选择。导出仍产生通用 JSON artifact；实际模型调用继续需要显式 opt-in。
+Designer probe 的输入在工具文件边界解码为 `tools::designer::DesignerInput`，阶段与 Comedy/Setups/Payoff 任务类型须一致。语义校验直接使用该输入及明确候选数，不再从已渲染请求恢复约束；额外参考字段可以作为不透明 JSON 透传，但不能选择任务、候选数或接受条件。隔离请求封装与结果报告也属于 `tools::designer`，候选约束与接受规则调用生产 `components::planning::designer`，不参与生产输入选择。导出仍产生通用 JSON artifact；实际模型调用继续需要显式 opt-in。
 
-隔离 Designer 的输入在 `DesignerInput::check` 后按 Opening、Payoff 或 Setups 分别携带任务与接受参数，`designer_request` 只接收该已检查输入，避免独立传入互相矛盾的 phase 和 payload。模型请求及 fixture 文件格式保持有效现有形状。
+隔离 Designer 的输入在 `DesignerInput::check` 后按 Comedy、Payoff 或 Setups 分别携带任务与接受参数，`designer_request` 只接收该已检查输入，避免独立传入互相矛盾的 phase 和 payload。Comedy 输入使用明确的 direction_id 与命中 selections；不从旧方向快照猜测命中集合。
 
 工具修改同一功能的 backend/model/effort 时，通过完整客户端配置边界重新解码和检查；显式保留该功能的 thinking 与输出上限，新 backend 不支持这些已配置值时失败，不静默删除选项或沿用另一功能的设置。
 

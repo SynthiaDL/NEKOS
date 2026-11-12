@@ -1,6 +1,8 @@
 //! End-to-end workflow contracts, grouped by behavior.
 #[path = "runtime/audits.rs"]
 mod audits;
+#[path = "runtime/comedy_review.rs"]
+mod comedy_review;
 #[path = "runtime/commit.rs"]
 mod commit;
 mod common;
@@ -14,8 +16,6 @@ mod expression_tasks;
 mod history;
 #[path = "runtime/migration.rs"]
 mod migration;
-#[path = "runtime/opening_review.rs"]
-mod opening_review;
 #[path = "runtime/planning.rs"]
 mod planning;
 #[path = "runtime/proposal_feedback.rs"]

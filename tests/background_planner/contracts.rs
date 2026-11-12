@@ -72,11 +72,11 @@ fn disabled_drama_keeps_endpoint_authorship_and_exact_wire_contract() {
 fn obsolete_configuration_versions_and_fields_are_rejected() {
     let source = std::fs::read_to_string("planning.toml").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    for version in [0, 1, 2, 3, 4, 17] {
+    for version in [0, 1, 2, 3, 4, 5, 17] {
         let path = dir.path().join("planning.toml");
         std::fs::write(
             &path,
-            source.replacen("version = 5", &format!("version = {version}"), 1),
+            source.replacen("version = 6", &format!("version = {version}"), 1),
         )
         .unwrap();
         let error = anyhow::Error::new(
@@ -172,7 +172,7 @@ fn background_only_configuration_never_loads_drama_resources() {
     source["drama_designer"]["facet_catalog_file"] = "missing-drama-catalog.json".into();
     source["drama_designer"]["characterization_catalog_file"] =
         "missing-characterization-catalog.json".into();
-    source["drama_designer"]["event_designer"]["opening"]["instructions_files"] =
+    source["drama_designer"]["event_designer"]["comedy"]["instructions_files"] =
         toml::Value::Array(vec!["missing-opening.md".into()]);
     let file = PlanningConfigFile::parse(&toml::to_string(&source).unwrap()).unwrap();
     let (planning, drama) = file.resolve(Path::new(".")).unwrap();

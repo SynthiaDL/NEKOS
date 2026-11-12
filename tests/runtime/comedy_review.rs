@@ -4,7 +4,7 @@ use super::support::{
 };
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::planning::persistence::planning_state;
-use nekos::components::sessions::create_session;
+use nekos::components::sessions::{create_session, fork_before_validating_planning};
 use nekos::inference::Error as InferenceError;
 use nekos::inference::types::ModelOutput;
 use std::{
@@ -13,7 +13,7 @@ use std::{
 };
 
 #[derive(Clone)]
-struct OpeningReviewer {
+struct ComedyReviewer {
     planner: EndpointClient,
     calls: Arc<Mutex<Vec<serde_json::Value>>>,
     revise: bool,
@@ -21,16 +21,16 @@ struct OpeningReviewer {
     invalid_semantics: bool,
 }
 
-impl nekos::inference::types::StructuredClient for OpeningReviewer {
+impl nekos::inference::types::StructuredClient for ComedyReviewer {
     fn model_name(&self) -> &'static str {
-        "opening-review-fixture"
+        "comedy-review-fixture"
     }
     fn backend_name(&self) -> &'static str {
         "fixture"
     }
     fn cache_identity(&self) -> Option<String> {
         Some(format!(
-            "opening-review-{}-{}-{}",
+            "comedy-review-{}-{}-{}",
             self.revise, self.fail, self.invalid_semantics
         ))
     }
@@ -45,7 +45,7 @@ impl nekos::inference::types::StructuredClient for OpeningReviewer {
         >,
     > {
         Box::pin(async move {
-            if r.name != "drama_opening_review" {
+            if r.name != "drama_comedy_review" {
                 return self.planner.complete(r).await;
             }
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
@@ -58,7 +58,7 @@ impl nekos::inference::types::StructuredClient for OpeningReviewer {
                     .as_ref()
                     .unwrap()
                     .lane,
-                "drama_opening_review"
+                "drama_comedy_review"
             );
             self.calls.lock().unwrap().push(input.clone());
             if self.fail {
@@ -81,21 +81,21 @@ impl nekos::inference::types::StructuredClient for OpeningReviewer {
 }
 
 #[derive(Clone, Default)]
-struct OpeningReviser {
+struct ComedyReviser {
     creator: CreativeClient,
     revisions: Arc<Mutex<Vec<serde_json::Value>>>,
     invalid_cast: bool,
 }
 
-impl nekos::inference::types::StructuredClient for OpeningReviser {
+impl nekos::inference::types::StructuredClient for ComedyReviser {
     fn model_name(&self) -> &'static str {
-        "opening-revision-fixture"
+        "comedy-revision-fixture"
     }
     fn backend_name(&self) -> &'static str {
         "fixture"
     }
     fn cache_identity(&self) -> Option<String> {
-        Some(format!("opening-revision-{}", self.invalid_cast))
+        Some(format!("comedy-revision-{}", self.invalid_cast))
     }
     fn complete(
         &self,
@@ -108,7 +108,7 @@ impl nekos::inference::types::StructuredClient for OpeningReviser {
         >,
     > {
         Box::pin(async move {
-            if r.name != "drama_opening_revision" {
+            if r.name != "drama_comedy_revision" {
                 return self.creator.complete(r).await;
             }
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
@@ -126,21 +126,21 @@ impl nekos::inference::types::StructuredClient for OpeningReviser {
 }
 
 #[tokio::test]
-async fn opening_review_passes_or_skips_empty_pool_without_revision() {
+async fn comedy_review_passes_or_skips_empty_pool_without_revision() {
     for empty in [false, true] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
             .await
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
-        let reviewer = OpeningReviewer {
+        let reviewer = ComedyReviewer {
             planner: EndpointClient::default(),
             calls: Arc::default(),
             revise: false,
             fail: false,
             invalid_semantics: false,
         };
-        let creator = OpeningReviser {
+        let creator = ComedyReviser {
             creator: CreativeClient {
                 empty,
                 ..Default::default()
@@ -149,7 +149,7 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
         };
         let mut config = event_prompts();
         crate::typestate::edit_drama(&mut config, |drama| {
-            drama.event_designer_mut().opening_review_enabled = true;
+            drama.event_designer_mut().comedy_review_enabled = true;
         });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
@@ -173,26 +173,167 @@ async fn opening_review_passes_or_skips_empty_pool_without_revision() {
 }
 
 #[tokio::test]
-async fn selected_opening_review_and_revision_replay_after_writer_failure() {
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise no-hit, combined mixed-scale hits and partial-hit fork through the production workflow"
+)]
+async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
+    use nekos::components::planning::drama::realization::{Profile, Relation, Scale, Target};
+    use nekos::components::planning::drama::{CastSizeWeights, Impact};
+    for probability in [0.0, 1.0] {
+        let (_dir, storage) = database().await;
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+            .await
+            .unwrap();
+        let session = warmup_drama(&storage, &session).await;
+        let reviewer = ComedyReviewer {
+            planner: EndpointClient::default(),
+            calls: Arc::default(),
+            revise: false,
+            fail: false,
+            invalid_semantics: false,
+        };
+        let creator = CreativeClient::default();
+        let mut config = event_prompts();
+        crate::typestate::edit_drama(&mut config, |drama| {
+            drama.event_designer_mut().comedy_review_enabled = true;
+            drama.event_designer_mut().facet_comedy.probability = probability;
+            *drama.cast_size_weights_mut() = CastSizeWeights {
+                single: 0,
+                pair: 1,
+                trio: 0,
+            };
+            drama.characterizations_mut().candidates.clear();
+            let template = drama.facets()[0].clone();
+            *drama.facets_mut() = [("巧克力", Scale::SingleBeat), ("香草", Scale::MultiBeat)]
+                .into_iter()
+                .map(|(actor, scale)| {
+                    let mut facet = template.clone();
+                    facet.id = format!("test-{actor}");
+                    facet.characters = vec![actor.into()];
+                    facet.impact = Impact::SingleOrMultiBeat;
+                    facet.profiles = vec![Profile {
+                        scale,
+                        scale_weight: 1,
+                        relation_weight: 1,
+                        required: true,
+                        relation: Relation::Interaction,
+                        target: Target::Player,
+                    }];
+                    facet
+                })
+                .collect();
+        });
+        let writer = FakeWriter::successful(1);
+        let inputs = writer.writes.clone();
+        let runtime = fixture_runtime(
+            storage.clone(),
+            writer,
+            FakeReviewClient::passing(1),
+            config.clone(),
+        )
+        .unwrap()
+        .with_fixture_recognition(Arc::new(EndpointClient::default()))
+        .with_fixture_assessment(Arc::new(reviewer.clone()))
+        .with_fixture_creative(Arc::new(creator.clone()));
+        let committed = runtime
+            .run_turn(&session.id, "", "mixed-scales")
+            .await
+            .unwrap();
+        let state = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
+            .await
+            .unwrap()
+            .drama
+            .unwrap();
+        assert_eq!(state.directions.len(), 1);
+        assert_eq!(state.directions[0].core.selections.len(), 2);
+        assert!(inputs.lock().unwrap()[0].contains("single_beat"));
+        assert!(inputs.lock().unwrap()[0].contains("multi_beat"));
+        let calls = creator.calls.lock().unwrap().clone();
+        let reviews = reviewer.calls.lock().unwrap().clone();
+        if probability == 0.0 {
+            assert!(calls.is_empty());
+            assert!(reviews.is_empty());
+            assert!(state.directions[0].opening.is_none());
+        } else {
+            assert_eq!(calls.len(), 1);
+            assert_eq!(reviews.len(), 1);
+            assert_eq!(calls[0]["task"]["selections"].as_array().unwrap().len(), 2);
+            assert_eq!(calls[0]["task"], reviews[0]["task"]);
+            assert_eq!(calls[0]["facet_comedy"], reviews[0]["facet_comedy"]);
+            let opening = state.directions[0].opening.as_ref().unwrap();
+            assert_eq!(opening.selection_actors.len(), 2);
+            assert!(opening.actors.iter().any(|a| a == "嘉祥"));
+            // Same parent and configured seed, but a threshold between the two fixed rolls:
+            // exactly one facet gets a hook; both directions must still reach Writer.
+            let rolls = calls[0]["facet_comedy"]["facets"].as_array().unwrap();
+            let threshold = rolls[0]["roll"]
+                .as_f64()
+                .unwrap()
+                .midpoint(rolls[1]["roll"].as_f64().unwrap());
+            crate::typestate::edit_drama(&mut config, |drama| {
+                drama.event_designer_mut().facet_comedy.probability = threshold;
+            });
+            let fork = fork_before_validating_planning(&storage, &session.id, &committed.turn_id)
+                .await
+                .unwrap();
+            let partial_creator = CreativeClient::default();
+            let partial = fixture_runtime(
+                storage.clone(),
+                FakeWriter::successful(1),
+                FakeReviewClient::passing(1),
+                config,
+            )
+            .unwrap()
+            .with_fixture_recognition(Arc::new(EndpointClient::default()))
+            .with_fixture_assessment(Arc::new(reviewer.clone()))
+            .with_fixture_creative(Arc::new(partial_creator.clone()));
+            partial.run_turn(&fork.id, "", "partial-hit").await.unwrap();
+            let partial_state =
+                planning_state(&storage, &storage.boundary(&fork.id).await.unwrap())
+                    .await
+                    .unwrap()
+                    .drama
+                    .unwrap();
+            assert_eq!(partial_state.directions[0].core.selections.len(), 2);
+            let partial_calls = partial_creator.calls.lock().unwrap();
+            assert_eq!(partial_calls.len(), 1);
+            assert_eq!(
+                partial_calls[0]["task"]["selections"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            let brief = serde_json::to_value(partial_state.writer_projection(4)).unwrap();
+            let actors = brief["directions_by_actor"].as_array().unwrap();
+            assert_eq!(actors.len(), 2);
+            assert_eq!(actors.iter().filter(|a| !a["opening"].is_null()).count(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn selected_comedy_review_and_revision_replay_after_writer_failure() {
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
         .unwrap();
     let session = warmup_drama(&storage, &session).await;
     let before = planning_state(&storage, &session.boundary()).await.unwrap();
-    let reviewer = OpeningReviewer {
+    let reviewer = ComedyReviewer {
         planner: EndpointClient::default(),
         calls: Arc::default(),
         revise: true,
         fail: false,
         invalid_semantics: false,
     };
-    let creator = OpeningReviser::default();
+    let creator = ComedyReviser::default();
     let mut config = event_prompts();
     crate::typestate::edit_drama(&mut config, |drama| {
-        drama.event_designer_mut().opening_review_enabled = true;
-        drama.event_designer_mut().opening_comedy.enabled = true;
-        drama.event_designer_mut().opening_comedy.probability = 1.0;
+        drama.event_designer_mut().comedy_review_enabled = true;
+        drama.event_designer_mut().facet_comedy.enabled = true;
+        drama.event_designer_mut().facet_comedy.probability = 1.0;
     });
     let runtime = fixture_runtime(
         storage.clone(),
@@ -232,18 +373,15 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
         reviewer.calls.lock().unwrap()[0]["selected_opening"],
         creator.revisions.lock().unwrap()[0]["selected_opening"]
     );
-    let comedy = creator.creator.calls.lock().unwrap()[0]["opening_comedy"].clone();
+    let comedy = creator.creator.calls.lock().unwrap()[0]["facet_comedy"].clone();
     assert_eq!(comedy["requested"], true);
-    assert_eq!(reviewer.calls.lock().unwrap()[0]["opening_comedy"], comedy);
-    assert_eq!(
-        creator.revisions.lock().unwrap()[0]["opening_comedy"],
-        comedy
-    );
+    assert_eq!(reviewer.calls.lock().unwrap()[0]["facet_comedy"], comedy);
+    assert_eq!(creator.revisions.lock().unwrap()[0]["facet_comedy"], comedy);
     let committed = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap();
     assert_eq!(
-        committed.drama.unwrap().creative.opening_trace.unwrap()["opening_comedy"],
+        committed.drama.unwrap().creative.opening_trace.unwrap()["facet_comedy"],
         comedy
     );
     assert!(inputs.lock().unwrap()[0].contains("原事项暂缓"));
@@ -254,12 +392,12 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
     assert!(
         stages
             .iter()
-            .any(|s| s.stage == "drama_opening_review" && s.model == "opening-review-fixture")
+            .any(|s| s.stage == "drama_comedy_review" && s.model == "comedy-review-fixture")
     );
     assert!(
         stages
             .iter()
-            .any(|s| s.stage == "drama_opening_revision" && s.model == "opening-revision-fixture")
+            .any(|s| s.stage == "drama_comedy_revision" && s.model == "comedy-revision-fixture")
     );
     let retry = attempts.iter().find(|a| a.request_id == "retry").unwrap();
     assert!(
@@ -268,12 +406,12 @@ async fn selected_opening_review_and_revision_replay_after_writer_failure() {
             .await
             .unwrap()
             .iter()
-            .any(|s| s.stage == "drama_opening_revision_replay")
+            .any(|s| s.stage == "drama_comedy_revision_replay")
     );
 }
 
 #[tokio::test]
-async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_writer() {
+async fn comedy_review_failure_or_invalid_revision_never_commits_or_reaches_writer() {
     for (fail_review, invalid_review_semantics) in [(false, false), (true, false), (false, true)] {
         let (_dir, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -281,20 +419,20 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
             .unwrap();
         let session = warmup_drama(&storage, &session).await;
         let before = planning_state(&storage, &session.boundary()).await.unwrap();
-        let reviewer = OpeningReviewer {
+        let reviewer = ComedyReviewer {
             planner: EndpointClient::default(),
             calls: Arc::default(),
             revise: true,
             fail: fail_review,
             invalid_semantics: invalid_review_semantics,
         };
-        let creator = OpeningReviser {
+        let creator = ComedyReviser {
             invalid_cast: true,
             ..Default::default()
         };
         let mut config = event_prompts();
         crate::typestate::edit_drama(&mut config, |drama| {
-            drama.event_designer_mut().opening_review_enabled = true;
+            drama.event_designer_mut().comedy_review_enabled = true;
         });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
@@ -343,16 +481,16 @@ async fn opening_review_failure_or_invalid_revision_never_commits_or_reaches_wri
             assert_eq!(
                 stages
                     .iter()
-                    .filter(|s| s.stage == "drama_opening_review_invalid")
+                    .filter(|s| s.stage == "drama_comedy_review_invalid")
                     .count(),
                 3,
-                "protocol-correction events must be persisted before review_opening propagates error"
+                "protocol-correction events must be persisted before review_comedy propagates error"
             );
         } else if !fail_review {
             assert_eq!(
                 stages
                     .iter()
-                    .filter(|s| s.stage == "drama_opening_revision_invalid")
+                    .filter(|s| s.stage == "drama_comedy_revision_invalid")
                     .count(),
                 3,
                 "protocol-correction events must be persisted before revision error propagates"
