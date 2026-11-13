@@ -44,7 +44,6 @@ pub struct WorldPlanningSession<'cfg> {
     pub(super) context: StoryContext,
     pub(super) input: String,
     pub(super) seed_material: String,
-    pub(super) characterization_seed: Option<String>,
     pub(super) relationships: &'cfg crate::components::planning::relationship::Config,
     pub(super) relationship_pending: Option<RelationshipPending>,
     pub(super) relationship_finalized: bool,
@@ -107,7 +106,6 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             context,
             input,
             seed_material,
-            characterization_seed: None,
             relationships: settings.relationships(),
             relationship_pending: None,
             relationship_finalized: false,
@@ -177,10 +175,31 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         &self.context
     }
 
+    pub fn has_pending_ordinary_draw(&self) -> bool {
+        self.state
+            .drama
+            .as_ref()
+            .is_some_and(crate::components::planning::drama::DramaState::has_pending_ordinary_draw)
+    }
+
+    pub(crate) fn pending_ordinary_slots(
+        &self,
+    ) -> &[crate::components::planning::drama::PendingOrdinarySlot] {
+        self.state
+            .drama
+            .as_ref()
+            .map_or(&[], |state| state.pending_ordinary_slots())
+    }
+
     pub(crate) fn apply_creative_state(
         &mut self,
         creative: crate::components::planning::creative::CreativeUpdate,
     ) -> crate::Result<()> {
+        if self.has_pending_ordinary_draw() {
+            return Err(invalid(
+                "pending ordinary draw must be resolved before creative design",
+            ));
+        }
         self.state.drama = Some(creative.into_state(self.boundary)?);
         self.decision = super::super::drama::RoundDecision::default();
         self.boundary = PlanningBoundaryId::new();
@@ -201,6 +220,11 @@ impl<'cfg> WorldPlanningSession<'cfg> {
 
     /// Consume checked opportunities once, after ordinary characterization assignment.
     pub fn finalize_relationship_characterization(&mut self) -> Result<()> {
+        if self.has_pending_ordinary_draw() {
+            return Err(invalid(
+                "ordinary characterization must precede relationship finalization",
+            ));
+        }
         if !self.relationships.enabled {
             return Ok(());
         }
@@ -261,7 +285,7 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         Ok(())
     }
 
-    pub(crate) fn apply_draw_characterizations(
+    pub fn apply_draw_characterizations(
         &mut self,
         verdicts: crate::components::planning::recognition::DrawVerdicts<
             crate::components::planning::recognition::DrawChecked,
@@ -283,34 +307,16 @@ impl<'cfg> WorldPlanningSession<'cfg> {
         }
         let verdicts = verdicts.into_values_for(self.boundary)?.characterizations;
         let config = self.drama_config()?;
-        let turn = self.context.next_turn_number();
-        let seed = self
-            .characterization_seed
-            .as_deref()
-            .ok_or_else(|| invalid("characterization assignment requires an accepted draw"))?;
         let state = self
             .state
             .drama
             .as_mut()
             .ok_or_else(|| invalid("missing drama state"))?;
-        let mut traces = Vec::new();
-        for direction in state
-            .directions
-            .iter_mut()
-            .filter(|d| d.core.created_turn == turn)
-        {
-            let assigned =
-                config
-                    .characterizations()
-                    .assign(&mut direction.core.selections, &verdicts, seed);
-            traces.extend(assigned);
-        }
-        let realizations = serde_json::to_value(state.drawn_selections(turn))?;
-        if let Some(trace) = &mut state.last_trace {
-            trace["characterizations"] = serde_json::json!(traces);
-            if trace.get("realizations").is_some() {
-                trace["realizations"] = serde_json::json!(realizations);
-            }
+        let direction_id = state.resolve_pending_ordinary_draw(config, &verdicts)?;
+        if self.decision.allow_event_design && self.decision.target.is_none() {
+            self.decision.target = Some(crate::components::planning::drama::CreativeTarget::Comedy(
+                direction_id,
+            ));
         }
         self.boundary = PlanningBoundaryId::new();
         if let Some(pending) = &mut self.relationship_pending {

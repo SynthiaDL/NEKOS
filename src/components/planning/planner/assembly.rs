@@ -101,7 +101,6 @@ pub struct UpdateReady {
     origin: PlanningBoundaryId,
     world: PlanningState,
     output: WorldPlanningUpdate,
-    characterization_seed: Option<String>,
     relationships: Option<RelationshipInputReady>,
     decision: super::super::drama::RoundDecision,
 }
@@ -114,7 +113,6 @@ impl WorldUpdate<UpdateReady> {
         }
         planner.state = self.state.world;
         planner.output = Some(self.state.output);
-        planner.characterization_seed = self.state.characterization_seed;
         planner.decision = self.state.decision;
         planner.boundary = PlanningBoundaryId::new();
         planner.relationship_finalized = false;
@@ -253,7 +251,7 @@ impl WorldPlanningSession<'_> {
         .map(|t| t.turn.turn_sequence)
         .collect()
     }
-    pub(crate) fn characterization_template(&self) -> Result<Option<CharacterizationTemplate>> {
+    pub fn characterization_template(&self) -> Result<Option<CharacterizationTemplate>> {
         if !self.drama_enabled() || !self.drama_config()?.characterizations().enabled {
             return Ok(None);
         }
@@ -667,7 +665,7 @@ impl WorldPlanningSession<'_> {
                 .ok_or_else(|| invalid("missing drama state"))?
                 .activity_coupling = Some(coupling);
         }
-        let (characterization_seed, decision) = self.apply_prepared(
+        let decision = self.apply_prepared(
             &mut next,
             &mut output,
             background.state.next,
@@ -678,7 +676,6 @@ impl WorldPlanningSession<'_> {
                 origin: self.boundary,
                 world: next,
                 output,
-                characterization_seed,
                 relationships,
                 decision,
             },
@@ -731,6 +728,11 @@ impl WorldPlanningSession<'_> {
         &self.decision
     }
     pub(crate) fn into_plan(mut self) -> Result<(StoryContext, PlannedWorld)> {
+        if self.has_pending_ordinary_draw() {
+            return Err(invalid(
+                "pending ordinary draw must be resolved before finishing plan",
+            ));
+        }
         if self.relationships.enabled
             && (!self.relationship_finalized
                 || self.state.relationships.last_advanced_turn != self.context.next_turn_number())
@@ -758,9 +760,8 @@ impl WorldPlanningSession<'_> {
         value: &mut WorldPlanningUpdate,
         next: crate::components::planning::background::BackgroundState,
         checks: AdvanceChecks,
-    ) -> Result<(Option<String>, super::super::drama::RoundDecision)> {
+    ) -> Result<super::super::drama::RoundDecision> {
         let mut decision = super::super::drama::RoundDecision::default();
-        let mut characterization_seed = None;
         if let Some(c) = self.config {
             let v = c.intervention();
             let a = value
@@ -804,6 +805,7 @@ impl WorldPlanningSession<'_> {
                 foreground: &value.background.foreground,
                 context: crate::components::planning::drama::DramaAdvanceContext {
                     config: c,
+                    committed_foreground: &world.background.foreground,
                     player: &self.context.session.player_character,
                     seed: &seed,
                     turn: self.context.next_turn_number(),
@@ -816,7 +818,6 @@ impl WorldPlanningSession<'_> {
             .advance()?;
             world.drama = Some(advanced);
             decision = round_decision;
-            characterization_seed = Some(seed);
         } else {
             if value.drama.is_some() || !value.appearances.is_empty() {
                 return Err(invalid("disabled drama must not return assessments"));
@@ -828,7 +829,7 @@ impl WorldPlanningSession<'_> {
         world
             .observed_through_turn_id
             .clone_from(&self.context.session.last_turn_id);
-        Ok((characterization_seed, decision))
+        Ok(decision)
     }
 }
 

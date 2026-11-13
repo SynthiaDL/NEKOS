@@ -30,7 +30,9 @@ Persona、Characterizations 的输入只包含已提交回合；首轮同样不�
 
 生命周期模块统一提供容量预算和分配准备。普通选角按预算限制人数；成员安装统一释放旧占用并记录替换与来源。准备结果私有并绑定所属状态，安装只消费准备结果。替换不预先回收名额。两种 scale 的方向均直接安装，普通开端由 Writer 自行设计；不再保留 pending allocation。喜剧引子仅附加到对应已安装方向，身份不匹配时拒绝；空候选不取消方向或回退记账。
 
-Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可选结构。先选合法规模和 profile，再选合法对象，不用另一个人的抽签结果推断配对。权重属于演出采样策略，不代表原作发生频率。具体 profile、概率、时间桶以 [drama-facets.json](../prompts/drama-facets.json) 与配置为准。
+Facet 的 `impact`、realization profile、规模及 counterpart 关系决定可选结构。普通选角先选择合法规模（`scale-{actor}`）和 profile（`relation-{actor}`），结合 `stays_in` 与 `approachable()` 得到合法命名对象集合 `T`（可选 `!profile.required` 额外包含 `Solo`）及权重表 `W`，不提前用单个人的结果推断他人配对；当启用 Characterization 且 `T` 内存在活跃目录候选时，暂存待落定抽签并在收到适用性判定后再定最终对象与角色化、一次性安装方向，否则当场抽样对象并安装。
+
+基础对象权重对非独立核心对象采用“搭档姐妹 25% + 玩家 25%”策略：对拥有搭档姐妹（`巧克力↔香草`、`红豆↔椰子`、`枫↔桂`；`草莓`、`水无月时雨` 无搭档姐妹）的角色与非本人玩家主角（`!player.is_empty() && actor != player`），在合法命名对象列表 `T`（长度 `named`）中若在场核心对象数为 `k ∈ {0, 1, 2}` 且存在其他对象（`others = named - k > 0`），当 `named <= 4`、`k == 0` 或 `others == 0` 时全列表等权（使 `named = 3` 时旁人不反超核心对象且在 `named = 4` 平滑衔接 25%）；当 `named >= 5` 且 `k >= 1` 时，每个在场核心对象精确占命名总权重的 25%（权重 `others * named`，双核心各 25%、其余平分 50%；单核心占 25%、其余平分 75%，每项 `(4 - k) * named`），可选 `Solo` 权为 `4 * others` 以严格保持 `1 / (named + 1)`，最后乘以 `busy_weights` 忙碌折算。没有在大型场景继续给予单名姐妹 50% 权重，以免挤占其他角色及玩家对象的出场比例。权重属于演出采样策略，不代表原作发生频率；具体 profile、概率与时间桶以 [drama-facets.json](../prompts/drama-facets.json) 与 [planning.toml](../planning.toml) 为准。
 
 内部 `Realization` 保留独立的规模轴，对象关系由 `Relationship::{Solo, Optional, Required}` 表达，有对象的变体同时携带 relation 与 `Counterpart::{Npc, Player}`；required、counterpart 及 player-dependent 视图从变体导出。活动和场合独立识别具体事项、参与者与合理时长，通过上一已提交轮次的显式 index 延续计时，不再按人物组合推定同一活动。识别约束维护在 [互动识别指令](../prompts/planning/interaction.md)。
 
@@ -70,13 +72,19 @@ Interaction 只识别实际进行中的具体直接互动、场合、合理持�
 
 ## Characterization
 
-角色化是 facet/profile/counterpart 抽取后的可选 actor-local 层，默认目录为 [drama-characterizations.json](../prompts/drama-characterizations.json)。候选先从已提交上下文建立，再按本轮真正抽中的 actor、facet 和固定 counterpart 收窄；空候选不调用模型。选角前只捕获证据快照和请求元数据，收窄后一次渲染。角色化不进入首批识别聚合或选角算法；只有通过该抽选边界检查的 verdict 才在选角后赋值。
+角色化是普通选角与方向安装之间（或无候选时的快速路径之外）的 actor-local 表现层，默认目录为 [drama-characterizations.json](../prompts/drama-characterizations.json)。该设计将旧“先盲抽单个 `counterpart` 再匹配候选”改为“先定 `(actor, facet, 合法对象集 T)`、再一次性评估适用的活跃候选、最后结算对象并安装方向”，原因是在多角色场景中先盲抽对象会使大量有候选的 `(actor, facet)` 在进入前提识别前因对象错配而被跳过。
 
-判断只决定当前候选是否适用，不改选角、不另选对象、不重新解释已有方向。返回唯一且已提供的 ID；空列表合法，缺失字段或未知/重复 ID 进入有界协议纠错。回应类候选须有已建立触发，主动类须有合适材料。不能把尚未提交的玩家输入当作触发，后台本轮新到场人物也要在后续已提交边界才获得该候选资格。
+普通抽签抽出 `slots` 并算得各 slot 的合法命名对象集 `T`（严格过滤 `stays_in` 与 `approachable()`，不把禁止离场的场外玩家放入 `T`）与权重表 `W` 后按两条路径处理：
+- **快速路径**：若 `characterizations` 关闭，或全部 slot 在各自 `(actor, facet, T)` 内没有任何 `weight > 0` 的目录候选，不发起模型调用，直接按 `counterpart-{actor}` 在 `(T [+ None], W)` 上抽取对象并同步执行 `install()`（开启开关时 `last_trace["characterizations"]` 记为空数组）。
+- **延迟结算路径**：若 `characterizations` 开启且至少一个 slot 在 `(actor, facet, T)` 内存在 `weight > 0` 的目录候选，本轮在 `DramaState` 内存保留单轮待落定抽签（`#[serde(skip)]`，不进入 `PlanningState` v22 持久化，提交前必结清），暂不安装方向、不释放旧 `holder` 或 `required_counterpart`、也不重置压力和冷却。既有延迟 `PlanningTask::Characterizations` 一次性按目录顺序收窄所有待定 slot 在各自 `(actor, facet, T)` 内的唯一活跃候选（不新增额外模型调用，也不修改首批并行识别任务的输入），选角前只捕获证据快照与请求元数据。
 
-候选前提约束现场事实、可感知的实际由头和相容条件；候选正文提供本次可采用的主观取向，不要求 actor 已经表现同一兴趣、欣赏、快乐或相伴愿望。共同活动与单向可感知的具体言行、模样都可以提供由头，仅同场或既知关系亲密不够。真实邀请、已经完成的帮助、知识状态、分歧等事实条件仍须独立成立；不能靠角色化结果倒推历史。对象不必回应或接受，单向欣赏也不要求对象清醒；已有明确相反意图及玩家决定权仍受保护。具体判定与候选前提分别维护在 [角色化 prompt](../prompts/planning/characterizations.md) 和候选目录中。该兼容判定同时服务于候选的前提解释；独立调度入口的概率与结算规则见下节。
+`apply_draw_characterizations` 收到通过抽选边界校验的 `verdicts` 后逐 slot 结算，并依据各 slot 内命中 `verdicts` 的候选子集 `A(s)`（按 `id` 排序）分流：
+- 若 `A(s)` 为空：直接用 `counterpart-{actor}` 在完整 `(T [+ None], W)` 上抽取对象且不附带角色化，消耗的随机流与最终方向和关闭 `characterizations` 时完全一致。
+- 若 `A(s)` 非空：按独立标签 `characterization-prefer-{actor}-{facet_id}` 抽取 `[0, 1)` 随机值，与 `[drama_designer]` 显式配置的 `characterization_preference_probability`（有限浮点数，范围 `[0, 1]`，推荐值见 [planning.toml](../planning.toml)）比较。命中（`< p`）时在有适用候选的对象子集 `T_app ⊆ T` 内保持 `W` 相对权重、通过 `counterpart-applicable-{actor}` 抽取对象；未命中（`>= p`）时回退到完整 `(T [+ None], W)` 通过 `counterpart-{actor}` 正常抽取对象，但若正常抽取仍落入 `T_app`，依然保留附带对应角色化。只要最终抽中的 `counterpart` 属于 `T_app`，便使用 `characterization-{actor}-{facet_id}` 按候选 `weight` 抽取并附带角色化。
 
-当前已采纳候选的原作解释与摘录见 [来源证据](reference/characterization-evidence.json)。来源支持动机解释，不证明默认权重或单次生成质量；生产措辞只在 prompt 目录中维护。
+全部 slot 结算后一次性执行 `prepare_allocation(...).install()`，仅释放最终真实占用的旧 `required_counterpart` 与 `holder`，重置压力与冷却，并同步更新 `last_trace` 与喜剧创作目标。待落定抽签未结清前调用 `finalize_relationship_characterization`、`CreativePlanning::new`、`apply_creative_state`、`into_plan`、`advance` 或方向安装/喜剧附着入口均返回显式错误。没有采用在 `A(s)` 非空时 100% 强制锁定 `T_app`，以免通用侧面下被特定同场角色永久垄断而排挤其余家人或 `Solo`；没有采用先安装临时对象再事后换人，因为提前释放旧 `required_counterpart` 会破坏旧存活方向的独占成员保护；也没有为所有无候选侧面强行补齐候选。
+
+判断只决定当前提供的候选是否适用；返回唯一且已提供的 ID（空列表合法，缺失字段或未知/重复 ID 进入有界协议纠错）。回应类候选须有已建立触发，主动类须有合适材料，不能把尚未提交的玩家输入当作触发，后台本轮新到场人物也要在后续已提交边界才获得该候选资格。候选前提约束现场事实、可感知的实际由头和相容条件；候选正文提供本次可采用的主观取向，不要求 actor 已经表现同一兴趣、欣赏、快乐或相伴愿望。共同活动与单向可感知的具体言行、模样都可以提供由头，仅同场或既知关系亲密不够。真实邀请、已经完成的帮助、知识状态、分歧等事实条件仍须独立成立；不能靠角色化结果倒推历史。对象不必回应或接受，单向欣赏也不要求对象清醒；已有明确相反意图及玩家决定权仍受保护。具体判定与候选前提分别维护在 [角色化 prompt](../prompts/planning/characterizations.md) 和候选目录中，兼容性同时服务于下节独立调度入口。当前已采纳候选的原作解释与摘录见 [来源证据](reference/characterization-evidence.json)；来源支持动机解释，不证明默认权重或单次生成质量，生产措辞只在 prompt 目录中维护。
 
 ## 独立关系取向
 
@@ -84,7 +92,7 @@ Interaction 只识别实际进行中的具体直接互动、场合、合理持�
 
 该功能的 prompt、模型、窗口和策略配置独立声明，见 [配置设计](configuration.md)。显式有向动机组将 actor、counterpart、正文实现定义与候选 ID 绑定，生产组目录见 [relationship-groups.json](../prompts/relationship-groups.json)；不同措辞的同类候选共用累计值，不按文案数量增加机会。识别任务在首批并行运行：机会只依据近期已提交边界；当前玩家输入仅用于判定本轮是否明确禁止独立关系取向，不能充当已发生刺激或感情证据，也不把“不要换活动”自动扩大成禁止活动内的关系表达。该能力持有自己的明确禁止结果，不借用普通 Drama 对新方向的禁止判断。正文实现检查尚未消费的已提交正文，包括 Writer 自然表现、动作和旁白，不限被抽中的人物或候选。每轮正文须返回已检查结果，即使没有任何组实现也要明确为空，旧证据不能反复清零。
 
-设组的未实际实现合法机会数为 m，其触发概率为 `min(base_probability + missed_probability_step × m, 1)`；当前显式推荐值为 20% 与每次 5 个百分点，无额外概率上限、无冷却，累计计数本身不截断。先消费新正文实现证据清零，再按增加前的 m 计算概率；所有本轮合法且允许调度的组各累计一次，包括未被选中或已抽中但尚未写入正文的组。没有合法候选、最终现场不允许、玩家明确禁止或本轮普通角色化已安排同组时不累计。同批后台若将时间推进到已提交边界之后，旧正文刺激不能直接证明跳时后的机会仍成立，本轮保守不抽取、不累计；真实已提交正文的实现证据仍消费，待新正文提交后恢复识别，不增加串行模型迭代。自然写出同类动机也清零，不以调度成功冒充正文实现。
+设组的未实际实现合法机会数为 m，其触发概率为 `min(base_probability + missed_probability_step × m, 1)`；推荐取值见 [planning.toml](../planning.toml)（默认 `base_probability = 0.0` 消除刚实现后 `m = 0` 时的即时重抽，配以平缓累计步长 `0.02`），无额外概率上限、无冷却，累计计数本身不截断。先消费新正文实现证据清零，再按增加前的 m 计算概率；所有本轮合法且允许调度的组各累计一次，包括未被选中或已抽中但尚未写入正文的组。没有合法候选、最终现场不允许、玩家明确禁止或本轮普通角色化已安排同组时不累计。同批后台若将时间推进到已提交边界之后，旧正文刺激不能直接证明跳时后的机会仍成立，本轮保守不抽取、不累计；真实已提交正文的实现证据仍消费，待新正文提交后恢复识别，不增加串行模型迭代。自然写出同类动机也清零，不以调度成功冒充正文实现。
 
 普通选角与其角色化先完成。独立入口排除本轮普通角色化已经安排的组，随后在剩余合法组间等权选择一组，按该组概率判定是否触发，再按候选原权重选择取向。每轮最多一个独立取向；候选多的组不因此更容易被选中，候选也不叠加另一层未选中加权。随机流有独立标签，不消耗普通选角或旧角色化的随机流。旧 active 方向不自动永久封锁该组。
 

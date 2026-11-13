@@ -74,7 +74,7 @@ pub enum Counterpart {
     Player(String),
 }
 impl Counterpart {
-    fn name(&self) -> &String {
+    pub fn name(&self) -> &String {
         match self {
             Self::Npc(name) | Self::Player(name) => name,
         }
@@ -161,36 +161,54 @@ pub fn default_profiles() -> Vec<Profile> {
         .collect()
 }
 impl Profile {
-    pub(crate) fn targets<'a>(
+    pub(crate) fn targets_in_scene<'a>(
         &self,
         actor: &str,
         eligible: &'a [Candidate],
         player: &'a str,
+        scene_participants: Option<&[String]>,
     ) -> Vec<&'a str> {
+        let in_scene = |name: &str| {
+            scene_participants.is_none_or(|participants| participants.iter().any(|p| p == name))
+        };
         match &self.target {
-            Target::Player => vec![player],
+            Target::Player => {
+                if in_scene(player) {
+                    vec![player]
+                } else {
+                    vec![]
+                }
+            }
             Target::SceneParticipant => {
                 let mut targets: Vec<_> = eligible
                     .iter()
                     .filter(|e| {
-                        e.approachable() && e.facts().actor != actor && e.facts().actor != player
+                        e.approachable()
+                            && e.facts().actor != actor
+                            && e.facts().actor != player
+                            && in_scene(&e.facts().actor)
                     })
                     .map(|e| e.facts().actor.as_str())
                     .collect();
-                if !player.is_empty() && player != actor {
+                if !player.is_empty() && player != actor && in_scene(player) {
                     targets.push(player);
                 }
                 targets
             }
             Target::SceneNpc => eligible
                 .iter()
-                .filter(|e| e.approachable() && e.facts().actor != actor)
+                .filter(|e| {
+                    e.approachable() && e.facts().actor != actor && in_scene(&e.facts().actor)
+                })
                 .map(|e| e.facts().actor.as_str())
                 .collect(),
             Target::Specific(name) => eligible
                 .iter()
                 .filter(|e| {
-                    e.approachable() && &e.facts().actor == name && e.facts().actor != actor
+                    e.approachable()
+                        && &e.facts().actor == name
+                        && e.facts().actor != actor
+                        && in_scene(&e.facts().actor)
                 })
                 .map(|e| e.facts().actor.as_str())
                 .collect(),
@@ -203,12 +221,25 @@ pub fn legal_profiles<'a>(
     eligible: &[Candidate],
     player: &str,
 ) -> Vec<&'a Profile> {
+    legal_profiles_in_scene(f, actor, eligible, player, None)
+}
+
+pub(crate) fn legal_profiles_in_scene<'a>(
+    f: &'a Facet,
+    actor: &str,
+    eligible: &[Candidate],
+    player: &str,
+    scene_participants: Option<&[String]>,
+) -> Vec<&'a Profile> {
     f.profiles
         .iter()
         .filter(|p| {
             (f.impact != crate::components::planning::drama::Impact::MultiBeatOnly
                 || p.scale == Scale::MultiBeat)
-                && (!p.required || !p.targets(actor, eligible, player).is_empty())
+                && (!p.required
+                    || !p
+                        .targets_in_scene(actor, eligible, player, scene_participants)
+                        .is_empty())
         })
         .collect()
 }
@@ -216,14 +247,14 @@ pub fn legal_profiles<'a>(
 /// Scale named targets by `busy[name]` per mille (others keep 1000). Unchanged when no
 /// target is busy, so draws without busy candidates keep their existing streams.
 pub(crate) fn busy_weights(
-    targets: &[Option<&str>],
+    targets: &[Option<Counterpart>],
     weights: Vec<u64>,
     busy: &BTreeMap<String, u64>,
 ) -> Vec<u64> {
     if !targets
         .iter()
         .flatten()
-        .any(|name| busy.contains_key(*name))
+        .any(|cp| busy.contains_key(cp.name().as_str()))
     {
         return weights;
     }
@@ -233,37 +264,148 @@ pub(crate) fn busy_weights(
         .map(|(weight, target)| {
             weight
                 * target
-                    .and_then(|name| busy.get(name))
+                    .as_ref()
+                    .and_then(|cp| busy.get(cp.name().as_str()))
                     .copied()
                     .unwrap_or(1000)
         })
         .collect()
 }
 
-/// Give a legal sister half of named counterpart draws, sharing the other half
-/// equally. Preserve optional no-counterpart probability and single targets.
-pub(crate) fn counterpart_weights(actor: &str, targets: &[Option<&str>]) -> Vec<u64> {
-    let sister = match actor {
-        "巧克力" => "香草",
-        "香草" => "巧克力",
-        "红豆" => "椰子",
-        "椰子" => "红豆",
-        "枫" => "桂",
-        "桂" => "枫",
-        _ => return vec![1; targets.len()],
+pub(crate) fn paired_sister(actor: &str) -> Option<&'static str> {
+    match actor {
+        "巧克力" => Some("香草"),
+        "香草" => Some("巧克力"),
+        "红豆" => Some("椰子"),
+        "椰子" => Some("红豆"),
+        "枫" => Some("桂"),
+        "桂" => Some("枫"),
+        _ => None,
+    }
+}
+
+/// Give each core partner present (paired sister and non-self player) 25% of named weight
+/// when at least 5 named counterparts are legal and non-core targets exist; preserve optional
+/// no-counterpart probability `1 / (named + 1)` and fall back to uniform weights otherwise.
+pub(crate) fn counterpart_weights(
+    actor: &str,
+    player: &str,
+    targets: &[Option<Counterpart>],
+) -> Vec<u64> {
+    let sister = paired_sister(actor);
+    let is_core = |target: &Counterpart| match target {
+        Counterpart::Npc(name) => sister == Some(name.as_str()),
+        Counterpart::Player(name) => !player.is_empty() && actor != player && name == player,
     };
-    let named = targets.iter().filter(|target| target.is_some()).count() as u64;
-    if named < 2 || !targets.contains(&Some(sister)) {
+    let named_count = targets.iter().flatten().count();
+    let core_count = targets.iter().flatten().filter(|t| is_core(t)).count();
+    let other_count = named_count - core_count;
+    if named_count <= 4 || core_count == 0 || other_count == 0 {
         return vec![1; targets.len()];
     }
+    let named = u64::try_from(named_count).expect("counterpart count fits in u64");
+    let k = u64::try_from(core_count).expect("core partner count fits in u64");
+    let others = u64::try_from(other_count).expect("other counterpart count fits in u64");
     targets
         .iter()
         .map(|target| match target {
-            Some(name) if *name == sister => named * (named - 1),
-            Some(_) => named,
-            None => 2 * (named - 1),
+            Some(cp) if is_core(cp) => others * named,
+            Some(_) => (4 - k) * named,
+            None => 4 * others,
         })
         .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PreparedSlot {
+    pub scale: Scale,
+    pub required: bool,
+    pub relation: Relation,
+    pub options: Vec<Option<Counterpart>>,
+    pub weights: Vec<u64>,
+}
+
+impl PreparedSlot {
+    pub(crate) fn into_realization(self, chosen_index: usize) -> Realization {
+        let relationship = match self.options[chosen_index].clone() {
+            None => Relationship::Solo,
+            Some(counterpart) => {
+                if self.required {
+                    Relationship::Required {
+                        relation: self.relation,
+                        counterpart,
+                    }
+                } else {
+                    Relationship::Optional {
+                        relation: self.relation,
+                        counterpart,
+                    }
+                }
+            }
+        };
+        Realization {
+            scale: self.scale,
+            relationship,
+        }
+    }
+}
+
+pub(crate) fn prepare_slot(
+    f: &Facet,
+    actor: &str,
+    eligible: &[Candidate],
+    player: &str,
+    seed: &str,
+    busy: &BTreeMap<String, u64>,
+    scene_participants: Option<&[String]>,
+) -> Option<PreparedSlot> {
+    let profiles = legal_profiles_in_scene(f, actor, eligible, player, scene_participants);
+    if profiles.is_empty() {
+        return None;
+    }
+    let mut scales = std::collections::BTreeMap::new();
+    for p in &profiles {
+        scales.insert(p.scale, u64::from(p.scale_weight));
+    }
+    let scales: Vec<_> = scales.into_iter().collect();
+    let (index, _) = pick(
+        seed,
+        &format!("scale-{actor}"),
+        &scales.iter().map(|(_, w)| *w).collect::<Vec<_>>(),
+    );
+    let scale = scales[index].0;
+    let profile_options: Vec<_> = profiles.iter().filter(|p| p.scale == scale).collect();
+    let (index, _) = pick(
+        seed,
+        &format!("relation-{actor}"),
+        &profile_options
+            .iter()
+            .map(|p| u64::from(p.relation_weight))
+            .collect::<Vec<_>>(),
+    );
+    let p = profile_options[index];
+    let mut options: Vec<Option<Counterpart>> = p
+        .targets_in_scene(actor, eligible, player, scene_participants)
+        .into_iter()
+        .map(|name| {
+            Some(if name == player {
+                Counterpart::Player(name.to_owned())
+            } else {
+                Counterpart::Npc(name.to_owned())
+            })
+        })
+        .collect();
+    if !p.required {
+        options.push(None);
+    }
+    let weights = busy_weights(&options, counterpart_weights(actor, player, &options), busy);
+    Some(PreparedSlot {
+        scale,
+        required: p.required,
+        relation: p.relation,
+        options,
+        weights,
+    })
 }
 
 pub fn sample(
@@ -286,74 +428,10 @@ pub fn sample_weighted(
     seed: &str,
     busy: &BTreeMap<String, u64>,
 ) -> Realization {
-    let profiles = legal_profiles(f, actor, eligible, player);
-    let mut scales = std::collections::BTreeMap::new();
-    for p in &profiles {
-        scales.insert(p.scale, u64::from(p.scale_weight));
-    }
-    let scales: Vec<_> = scales.into_iter().collect();
-    let (index, _) = pick(
-        seed,
-        &format!("scale-{actor}"),
-        &scales.iter().map(|(_, w)| *w).collect::<Vec<_>>(),
-    );
-    let scale = scales[index].0;
-    let options: Vec<_> = profiles.iter().filter(|p| p.scale == scale).collect();
-    let (index, _) = pick(
-        seed,
-        &format!("relation-{actor}"),
-        &options
-            .iter()
-            .map(|p| u64::from(p.relation_weight))
-            .collect::<Vec<_>>(),
-    );
-    let p = options[index];
-    let mut targets: Vec<Option<&str>> = p
-        .targets(actor, eligible, player)
-        .into_iter()
-        .map(Some)
-        .collect();
-    if !p.required {
-        targets.push(None);
-    }
-    let (index, _) = pick(
-        seed,
-        &format!("counterpart-{actor}"),
-        &busy_weights(
-            &targets.iter().map(Option::as_deref).collect::<Vec<_>>(),
-            counterpart_weights(
-                actor,
-                &targets.iter().map(Option::as_deref).collect::<Vec<_>>(),
-            ),
-            busy,
-        ),
-    );
-    let counterpart = targets[index];
-    let relationship = match counterpart {
-        None => Relationship::Solo,
-        Some(name) => {
-            let counterpart = if name == player {
-                Counterpart::Player(name.to_owned())
-            } else {
-                Counterpart::Npc(name.to_owned())
-            };
-            if p.required {
-                Relationship::Required {
-                    relation: p.relation,
-                    counterpart,
-                }
-            } else {
-                Relationship::Optional {
-                    relation: p.relation,
-                    counterpart,
-                }
-            }
-        }
-    };
-    Realization {
-        scale,
-        relationship,
-    }
+    let slot = prepare_slot(f, actor, eligible, player, seed, busy, None)
+        .expect("facet must have at least one legal realization profile");
+    let (index, _) = pick(seed, &format!("counterpart-{actor}"), &slot.weights);
+    slot.into_realization(index)
 }
 
 impl Serialize for Realization {

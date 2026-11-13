@@ -99,9 +99,20 @@ pub fn advance(
         .into_iter()
         .map(|value| planner.check_recognition(Recognition::new(value), &bg))
         .collect::<nekos::Result<_>>()?;
+    let deferred = planner.characterization_template()?;
     planner
         .prepare_recognitions(bg, checked)?
         .apply(&mut planner)?;
+    if let Some(drawn) = deferred
+        .map(|template| template.narrow(&planner))
+        .transpose()?
+        .flatten()
+    {
+        let checked = drawn.check_output(nekos::components::planning::CharacterizationsResult {
+            characterizations: vec![],
+        })?;
+        planner.apply_draw_characterizations(checked)?;
+    }
     Ok(planner.state().drama.as_ref().unwrap().clone())
 }
 
@@ -112,8 +123,8 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
             characters,
             relationships: nekos::components::planning::relationship::Config {
                 enabled: false,
-                base_probability: 0.20,
-                missed_probability_step: 0.05,
+                base_probability: 0.0,
+                missed_probability_step: 0.02,
                 groups: vec![],
                 candidates: vec![],
             },

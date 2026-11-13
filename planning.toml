@@ -25,6 +25,7 @@ coupling = 8
 enabled = true
 facet_catalog_file = "prompts/drama-facets.json"
 characterizations_enabled = true
+characterization_preference_probability = 0.65
 characterization_catalog_file = "prompts/drama-characterizations.json"
 turn_pressure = 1.0
 minute_cap = 30.0
@@ -107,7 +108,7 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plan
 
 [relationship_characterizations]
 enabled = true
-base_probability = 0.20
-missed_probability_step = 0.05
+base_probability = 0.0
+missed_probability_step = 0.02
 candidate_catalog_file = "prompts/drama-characterizations.json"
 group_catalog_file = "prompts/relationship-groups.json"

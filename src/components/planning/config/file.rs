@@ -62,6 +62,7 @@ struct RawDrama {
     enabled: bool,
     facet_catalog_file: PathBuf,
     characterizations_enabled: bool,
+    characterization_preference_probability: f64,
     characterization_catalog_file: PathBuf,
 
     event_designer: RawDesigner,
@@ -208,6 +209,13 @@ fn checked_drama(
         >,
     >,
 > {
+    if !raw.characterization_preference_probability.is_finite()
+        || !(0.0..=1.0).contains(&raw.characterization_preference_probability)
+    {
+        return Err(Error::InvalidConfiguration(
+            "characterization_preference_probability must be finite and within [0.0, 1.0]".into(),
+        ));
+    }
     if !raw.enabled {
         return Ok(None);
     }
@@ -334,6 +342,7 @@ fn drama(base: &Path, d: RawDrama) -> Result<crate::components::planning::drama:
     Ok(crate::components::planning::drama::DramaConfig::new(
         crate::components::planning::characterization::Config {
             enabled: d.characterizations_enabled,
+            characterization_preference_probability: d.characterization_preference_probability,
             candidates: serde_json::from_str(&read(base, &d.characterization_catalog_file)?)?,
         },
         designer(base, &d.event_designer)?,

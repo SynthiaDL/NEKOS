@@ -249,6 +249,71 @@ impl CreativeUpdate {
         Ok(self.state)
     }
 }
+fn prepare_opening_plan(
+    decision: &super::drama::RoundDecision,
+    config: &DramaConfig<ConfigChecked>,
+    seed: &str,
+    foreground: Vec<String>,
+    state: &mut DramaState,
+) -> Result<Option<OpeningPlan>> {
+    match &decision.target {
+        Some(super::drama::CreativeTarget::Payoff(id)) => {
+            let hook = state
+                .creative
+                .hooks
+                .iter()
+                .find(|h| &h.id == id)
+                .ok_or_else(|| {
+                    ComponentError::InvalidModelOutput("decided payoff is missing".into())
+                })?;
+            Ok(Some(OpeningPlan::Payoff {
+                hook: hook.clone(),
+                foreground,
+            }))
+        }
+        Some(super::drama::CreativeTarget::Comedy(id)) => {
+            let direction = state
+                .directions
+                .iter()
+                .find(|d| &d.core.id == id)
+                .ok_or_else(|| {
+                    ComponentError::InvalidModelOutput("decided allocation is missing".into())
+                })?;
+            let comedy = FacetComedyDraws::prepare(
+                &config.event_designer().facet_comedy,
+                seed,
+                &direction.core.selections,
+            );
+            let selections: Vec<_> = direction
+                .core
+                .selections
+                .iter()
+                .filter(|s| comedy.includes(s))
+                .cloned()
+                .collect();
+            let required = selections.iter().map(|s| s.actor.clone()).collect();
+            let counterparts = selections
+                .iter()
+                .filter_map(|s| s.required_counterpart().map(str::to_owned))
+                .collect();
+            state.creative.opening_trace = Some(json!({"phase":"comedy","facet_comedy":&comedy}));
+            Ok(comedy.requested.then_some(OpeningPlan::Comedy {
+                task: ComedyTask {
+                    direction_id: id.clone(),
+                    selections,
+                },
+                comedy,
+                constraints: super::designer::OpeningConstraints {
+                    foreground,
+                    required,
+                    counterparts,
+                },
+            }))
+        }
+        None => Ok(None),
+    }
+}
+
 impl<'a> CreativePlanning<'a> {
     pub(crate) fn new(
         planner: &'a WorldPlanningSession<'a>,
@@ -256,6 +321,13 @@ impl<'a> CreativePlanning<'a> {
         attempt: &'a str,
         request_id: &'a str,
     ) -> Result<Option<Self>> {
+        if planner.has_pending_ordinary_draw() {
+            return Err(ComponentError::InvalidModelOutput(
+                "world planning: pending ordinary draw must be resolved before creative design"
+                    .into(),
+            )
+            .into());
+        }
         let decision = planner.creative_decision();
         if !decision.allow_event_design {
             return Ok(None);
@@ -280,60 +352,7 @@ impl<'a> CreativePlanning<'a> {
         )?;
         let settled_foreground = foreground.clone();
         let mut state = state.clone();
-        let opening = if let Some(super::drama::CreativeTarget::Payoff(id)) = &decision.target {
-            let hook = state
-                .creative
-                .hooks
-                .iter()
-                .find(|h| &h.id == id)
-                .ok_or_else(|| {
-                    ComponentError::InvalidModelOutput("decided payoff is missing".into())
-                })?;
-            Some(OpeningPlan::Payoff {
-                hook: hook.clone(),
-                foreground,
-            })
-        } else if let Some(super::drama::CreativeTarget::Comedy(id)) = &decision.target {
-            let direction = state
-                .directions
-                .iter()
-                .find(|d| &d.core.id == id)
-                .ok_or_else(|| {
-                    ComponentError::InvalidModelOutput("decided allocation is missing".into())
-                })?;
-            let comedy = FacetComedyDraws::prepare(
-                &config.event_designer().facet_comedy,
-                &seed,
-                &direction.core.selections,
-            );
-            let selections: Vec<_> = direction
-                .core
-                .selections
-                .iter()
-                .filter(|s| comedy.includes(s))
-                .cloned()
-                .collect();
-            let required = selections.iter().map(|s| s.actor.clone()).collect();
-            let counterparts = selections
-                .iter()
-                .filter_map(|s| s.required_counterpart().map(str::to_owned))
-                .collect();
-            state.creative.opening_trace = Some(json!({"phase":"comedy","facet_comedy":&comedy}));
-            comedy.requested.then_some(OpeningPlan::Comedy {
-                task: ComedyTask {
-                    direction_id: id.clone(),
-                    selections,
-                },
-                comedy,
-                constraints: super::designer::OpeningConstraints {
-                    foreground,
-                    required,
-                    counterparts,
-                },
-            })
-        } else {
-            None
-        };
+        let opening = prepare_opening_plan(decision, config, &seed, foreground, &mut state)?;
         Ok(Some(Self {
             origin: planner.boundary_id(),
             preparation: CreativePreparationId::new(),

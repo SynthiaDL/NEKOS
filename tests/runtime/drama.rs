@@ -485,7 +485,11 @@ async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_
     let assigned = state.last_trace.as_ref().unwrap()["characterizations"]
         .as_array()
         .unwrap();
-    assert_eq!(assigned.len(), candidates.len());
+    let realizations = state.last_trace.as_ref().unwrap()["realizations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(assigned.len(), realizations.len());
+    assert!(candidates.len() >= assigned.len());
     for choice in assigned {
         let candidate = candidates
             .iter()

@@ -6,7 +6,7 @@ pub mod output;
 pub mod persistence;
 mod planner;
 pub(crate) mod prepared;
-pub(crate) mod recognition;
+pub mod recognition;
 mod tasks;
 pub use output::{RepetitionView, ReviewView, WritingView};
 pub use planner::{
@@ -14,6 +14,7 @@ pub use planner::{
     RecognitionChecked, RecognitionPending, UpdatePending, UpdateReady, WorldPlanningSession,
     WorldUpdate,
 };
+pub use recognition::{CharacterizationTemplate, DrawCharacterizations, DrawChecked, DrawVerdicts};
 pub use tasks::{
     CharacterizationsResult, EventsResult, InteractionResult, PersonaResult, PlanningRequest,
     PlanningTask, RecognitionResult, RelationshipEvidence, RelationshipOpportunity,

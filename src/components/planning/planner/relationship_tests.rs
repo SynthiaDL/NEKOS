@@ -392,10 +392,8 @@ fn install_drawn_selection(
     planner: &mut WorldPlanningSession,
     config: &CheckedPlanningConfig,
 ) -> String {
-    use crate::components::planning::drama::realization::{
-        Counterpart, Realization, Relation, Relationship, Scale,
-    };
-    use crate::components::planning::drama::{Direction, DirectionCore, Selection, Status};
+    use crate::components::planning::drama::realization::{Counterpart, PreparedSlot, Relation, Scale};
+    use crate::components::planning::drama::{PendingOrdinaryDraw, PendingOrdinarySlot};
     let candidate = config
         .relationships
         .candidates
@@ -410,37 +408,24 @@ fn install_drawn_selection(
         .find(|f| f.id == candidate.facet_id)
         .unwrap()
         .clone();
-    planner
-        .state
-        .drama
-        .as_mut()
-        .unwrap()
-        .directions
-        .push(Direction {
-            core: DirectionCore {
-                id: "ordinary-drawn".into(),
-                created_turn: 4,
-                created_at: planner.context.current_time.clone(),
-                status: Status::Pending,
-                evidence: vec![],
-                reason: String::new(),
-                selections: vec![Selection {
-                    actor: candidate.actor.clone(),
-                    facet: facet.into(),
-                    stays_in: None,
-                    characterization: None,
-                    realization: Realization {
-                        scale: Scale::SingleBeat,
-                        relationship: Relationship::Required {
-                            relation: Relation::Interaction,
-                            counterpart: Counterpart::Npc(candidate.counterpart.clone()),
-                        },
-                    },
-                }],
+    planner.state.drama.as_mut().unwrap().pending_ordinary_draw = Some(PendingOrdinaryDraw {
+        seed: "ordinary-draw-seed".into(),
+        turn: 4,
+        at: planner.context.current_time.clone(),
+        slots: vec![PendingOrdinarySlot {
+            actor: candidate.actor.clone(),
+            facet: facet.into(),
+            realization: PreparedSlot {
+                scale: Scale::SingleBeat,
+                required: true,
+                relation: Relation::Interaction,
+                options: vec![Some(Counterpart::Npc(candidate.counterpart.clone()))],
+                weights: vec![1],
             },
-            opening: None,
-        });
-    planner.characterization_seed = Some("ordinary-draw-seed".into());
+            stays_in: None,
+        }],
+        eligibility: vec![],
+    });
     candidate.id.clone()
 }
 
@@ -475,6 +460,11 @@ fn ordinary_checked_assignment_transfers_pending_then_deduplicates_only_its_grou
             assert_eq!(planner.state, unchanged);
             planner.relationship_pending.as_mut().unwrap().origin = origin;
         }
+        let late = task
+            .check_output(crate::components::planning::CharacterizationsResult {
+                characterizations: vec![candidate_id.clone()],
+            })
+            .unwrap();
         let checked = task
             .check_output(crate::components::planning::CharacterizationsResult {
                 characterizations: vec![candidate_id.clone()],
@@ -495,17 +485,15 @@ fn ordinary_checked_assignment_transfers_pending_then_deduplicates_only_its_grou
                 0,
             );
         }
-        let late = planner
-            .characterization_template()
-            .unwrap()
-            .unwrap()
-            .narrow(&planner)
-            .unwrap()
-            .unwrap()
-            .check_output(crate::components::planning::CharacterizationsResult {
-                characterizations: vec![candidate_id],
-            })
-            .unwrap();
+        assert!(
+            planner
+                .characterization_template()
+                .unwrap()
+                .unwrap()
+                .narrow(&planner)
+                .unwrap()
+                .is_none()
+        );
         let finalized = planner.state.clone();
         assert!(planner.apply_draw_characterizations(late).is_err());
         assert_eq!(planner.state, finalized);
@@ -522,6 +510,44 @@ fn ordinary_checked_assignment_transfers_pending_then_deduplicates_only_its_grou
             );
         }
     }
+}
+
+#[test]
+fn pending_ordinary_draw_blocks_relationship_creative_and_plan_until_resolved() {
+    let config = ordinary_config();
+    let mut planner = planner(&config, "pending-guards");
+    accept_with_ordinary_drama(&mut planner, result(&config));
+    let candidate_id = install_drawn_selection(&mut planner, &config);
+    assert!(planner.has_pending_ordinary_draw());
+    assert!(planner.finalize_relationship_characterization().is_err());
+    assert!(
+        crate::components::planning::creative::CreativePlanning::new(
+            &planner,
+            "root",
+            "attempt-1",
+            "request-1",
+        )
+        .is_err()
+    );
+    let task = planner
+        .characterization_template()
+        .unwrap()
+        .unwrap()
+        .narrow(&planner)
+        .unwrap()
+        .unwrap();
+    let checked = task
+        .check_output(crate::components::planning::CharacterizationsResult {
+            characterizations: vec![candidate_id],
+        })
+        .unwrap();
+    planner.apply_draw_characterizations(checked).unwrap();
+    assert!(!planner.has_pending_ordinary_draw());
+    planner.finalize_relationship_characterization().unwrap();
+    let mut err_planner = self::planner(&config, "pending-into-plan");
+    accept_with_ordinary_drama(&mut err_planner, result(&config));
+    install_drawn_selection(&mut err_planner, &config);
+    assert!(err_planner.into_plan().is_err());
 }
 
 fn accept_relationships(

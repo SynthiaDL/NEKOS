@@ -236,11 +236,9 @@ fn ready_payoff_preempts_roll_even_during_cooldown_and_refusal_does_not_replace_
         block_new_reason: None,
         eligibility: characters.iter().map(|a| eligible(a, true)).collect(),
     };
-    let mut state = DramaState {
-        cooldown_remaining: 2,
-        pressure: 3.0,
-        ..DramaState::default()
-    };
+    let mut state = DramaState::default();
+    state.cooldown_remaining = 2;
+    state.pressure = 3.0;
     state.creative.hooks.push(Hook {
         id: "ready".into(),
         event_id: "closed".into(),

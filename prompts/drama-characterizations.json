@@ -4,7 +4,7 @@
     "actor": "香草",
     "facet_id": "vanilla_3",
     "counterpart": "巧克力",
-    "characterization": "巧克力发现的东西也让香草自己感兴趣，她想凑过去看、玩或尝，和巧克力一起享受眼前的乐趣。",
+    "characterization": "巧克力关注的东西也勾起了香草自己的兴致，她想主动加入，和巧克力一起体验眼前的乐趣。",
     "prerequisite": "巧克力已发现或正在关注具体东西，香草能够接近、观察或参与；没有已知事实与她产生兴趣相冲突。",
     "weight": 1
   },
@@ -13,7 +13,7 @@
     "actor": "香草",
     "facet_id": "vanilla_2",
     "counterpart": "巧克力",
-    "characterization": "香草也还没见识过这件新东西，和巧克力一样好奇；她想把自己也想问的问题说出来，一起猜猜、一起见识。",
+    "characterization": "香草也还没见识过眼前的事物，和巧克力一样抱有好奇，想一起摸索、见识它的新鲜之处。",
     "prerequisite": "眼前有双方尚不熟悉、可共同见识的新东西。",
     "weight": 1
   },
@@ -22,7 +22,7 @@
     "actor": "香草",
     "facet_id": "vanilla_3",
     "counterpart": "巧克力",
-    "characterization": "香草就是喜欢巧克力这副样子，连眼前的傻气或笨拙也觉得可爱，想多看一会儿，坦率地表达自己的喜欢。",
+    "characterization": "香草觉得巧克力眼前的模样或一点傻气格外可爱，心里满是对她的偏爱与欢喜。",
     "prerequisite": "巧克力已有香草此刻能感知的具体言行或模样，可成为欣赏的由头；不为此制造新的错误。",
     "weight": 1
   },
@@ -31,7 +31,7 @@
     "actor": "香草",
     "facet_id": "vanilla_humor",
     "counterpart": "巧克力",
-    "characterization": "香草想借巧克力眼前的话逗她，故意顺着添一点夸张或歪理；巧克力当真、泄气或回嘴的样子，她都觉得可爱。",
+    "characterization": "香草觉得巧克力眼前的话有趣，想顺着话头一本正经地添一点夸张或歪理逗她。",
     "prerequisite": "巧克力已经说出可供打趣的具体话；不为此制造错误，不预定她反应。",
     "weight": 1
   },
@@ -40,7 +40,7 @@
     "actor": "香草",
     "facet_id": "vanilla_3",
     "counterpart": "巧克力",
-    "characterization": "香草自己也想要眼前这件事，和巧克力站在一边争取，直接表达自己的那份喜欢和期待。",
+    "characterization": "香草自己也想要眼前这件事，和巧克力站在同一边主动争取自己那一份。",
     "prerequisite": "巧克力已表达对眼前具体事情的愿望，香草也有实际可参与或争取的那一份；不与她已明确的偏好、意图冲突。",
     "weight": 1
   },
@@ -49,7 +49,7 @@
     "actor": "香草",
     "facet_id": "vanilla_3",
     "counterpart": "巧克力",
-    "characterization": "巧克力眼前的关心或亲近让香草也想回应她；香草想把自己的喜欢表达给巧克力，主动接回这份亲昵，也可以亲吻她或说出想再吻她的愿望。",
+    "characterization": "巧克力眼前的关心或亲近让香草心里受用，她也想坦率回应这份亲昵，把自己的喜欢传达给巧克力。",
     "prerequisite": "巧克力已向香草表达具体关心或作出亲昵举动，香草能够感知；不把沉默、害羞或未反抗当作接受，不预定她的身体反应。",
     "weight": 1
   },
@@ -58,7 +58,7 @@
     "actor": "香草",
     "facet_id": "vanilla_3",
     "counterpart": "巧克力",
-    "characterization": "香草这次就是想和巧克力一起，所以也愿意同行、留下或陪她做；她把这当成自己想要的相处。",
+    "characterization": "香草眼下就是想和巧克力待在一块儿，心甘情愿选和她相伴的那一边。",
     "prerequisite": "眼前有实际可同行、留下或陪做的选择，香草能够参与；不取消已有约定或与她当前明确意图冲突。",
     "weight": 1
   },
@@ -67,7 +67,7 @@
     "actor": "香草",
     "facet_id": "vanilla_3",
     "counterpart": "巧克力",
-    "characterization": "巧克力眼前这么高兴，香草看着也开心，或跟着松快起来，想把这份从巧克力那里得到的快乐说给她听。",
+    "characterization": "看见巧克力眼前这么开心，香草自己也被感染得心情愉悦、放松下来。",
     "prerequisite": "巧克力已表现具体快乐，香草此刻能够感知；无需香草已经表现受感染的开心。",
     "weight": 1
   },
@@ -76,7 +76,7 @@
     "actor": "红豆",
     "facet_id": "azuki_1",
     "counterpart": "椰子",
-    "characterization": "红豆觉得和椰子说笑很有意思，想拿眼前的事逗她一句；妹妹已经开了玩笑时，也乐意轻松地回敬她。",
+    "characterization": "红豆想就着眼前的具体小事随口逗椰子一句、跟她拌两句嘴，不无故拿体型或食量说事。",
     "prerequisite": "有眼前可说笑的具体话题；不需要椰子已经反击。",
     "weight": 1
   },
@@ -85,7 +85,7 @@
     "actor": "红豆",
     "facet_id": "shared_food",
     "counterpart": "椰子",
-    "characterization": "红豆自己吃得开心，想把喜欢的那一口推荐或分给椰子，说说哪里好吃；妹妹眼前已有推荐时，她也想尝尝。",
+    "characterization": "红豆吃得满意，乐意把中意的味道分给椰子或跟她共享眼前的美味。",
     "prerequisite": "现场有可享受的食物；妹妹推荐只在历史确有时采用。",
     "weight": 1
   },
@@ -94,7 +94,7 @@
     "actor": "椰子",
     "facet_id": "shared_food",
     "counterpart": "红豆",
-    "characterization": "椰子吃得高兴，想让姐姐也尝尝自己喜欢的味道，直白说出自己觉得哪里好吃。",
+    "characterization": "椰子吃得开心，想把觉得好吃的这一份热心地招呼姐姐一起尝尝。",
     "prerequisite": "现场有椰子实际可尝食、推荐或分享的食物；不要求红豆接受或回赠。",
     "weight": 1
   },
@@ -103,7 +103,7 @@
     "actor": "红豆",
     "facet_id": "azuki_2",
     "counterpart": "椰子",
-    "characterization": "椰子眼前的邀请也勾起了红豆自己的兴致；她想加入，说出自己最想体验的那一部分，按自己的兴趣参与。",
+    "characterization": "椰子眼前的邀请勾起了红豆自己的兴致，她想顺势加入，按自己的兴趣痛快体验一番。",
     "prerequisite": "椰子已经发出关于具体事情的实际邀请，红豆能够参与，且没有与她已明确的偏好或意图冲突；不能要求椰子新写邀请。",
     "weight": 1
   },
@@ -112,7 +112,7 @@
     "actor": "椰子",
     "facet_id": "coconut_1",
     "counterpart": "红豆",
-    "characterization": "椰子自己很想玩或尝眼前这件东西，也希望姐姐来分享，兴致勃勃地说出好玩之处，向她发出邀请。",
+    "characterization": "椰子对眼前这件东西兴致高涨，自己想试，也热切地想拉姐姐一起来体验。",
     "prerequisite": "眼前有椰子实际可玩或可尝的具体东西，不与她已明确的偏好或意图冲突；不要求红豆接受或同样兴奋。",
     "weight": 1
   },
@@ -121,7 +121,7 @@
     "actor": "红豆",
     "facet_id": "azuki_1",
     "counterpart": "椰子",
-    "characterization": "红豆惦记自己想吃的那一份；面对椰子已经说出的不同打算，她想把自己的口味或眼前取舍说清楚，也拿彼此的差别回嘴、逗她两句。",
+    "characterization": "面对椰子不同的口味或打算，红豆惦记着自己中意的那一份，带着熟稔的斗嘴劲坚持自己的取舍。",
     "prerequisite": "双方不同打算已有具体依据；不要求协商、更改分法或预先制造分歧。",
     "weight": 1
   },
@@ -130,7 +130,7 @@
     "actor": "椰子",
     "facet_id": "shared_food",
     "counterpart": "红豆",
-    "characterization": "椰子自己也想吃喜欢的东西，直接说出自己想吃什么；面对姐姐已有的不同打算，也可以坚持自己想吃的那一份。",
+    "characterization": "椰子惦记着眼前自己真正想吃的那一份，坦率争取自己喜欢的口味，不轻易退让。",
     "prerequisite": "现场有食物或具体食物选择，不预定红豆想法、退让或认可。",
     "weight": 1
   },
@@ -139,7 +139,7 @@
     "actor": "红豆",
     "facet_id": "azuki_1",
     "counterpart": "椰子",
-    "characterization": "红豆自己也期待眼前的玩法，想亲自试试，拿自己的表现较较劲；妹妹已经激将时，她也想不服输地回敬一句。",
+    "characterization": "红豆对眼前的玩法起了好胜心，想亲自上手露一手、跟椰子较较劲。",
     "prerequisite": "现场有可尝试的玩法；激将只回应已有话语，不要求妹妹参赛，不预定胜负或奖惩。",
     "weight": 1
   },
@@ -148,7 +148,7 @@
     "actor": "椰子",
     "facet_id": "coconut_1",
     "counterpart": "红豆",
-    "characterization": "椰子自己很期待眼前的游玩，想亲自试试，也想逗姐姐敢不敢试，把自己的玩兴说给她听。",
+    "characterization": "椰子对眼前的玩法跃跃欲试，自己想上手体验，也想带着玩心激姐姐一起来试。",
     "prerequisite": "现场有椰子实际可尝试的玩法，不与她已明确的偏好或意图冲突；不要求红豆应战、共同完成或接受赌约。",
     "weight": 1
   },
@@ -157,7 +157,7 @@
     "actor": "枫",
     "facet_id": "maple_1",
     "counterpart": "桂",
-    "characterization": "桂眼前唱出或弹出的声音让枫想接上一句，她喜欢自己的声音融进去的感觉，想亲自唱或弹，享受这段音乐。",
+    "characterization": "桂眼前的歌声或琴声勾起了枫的兴致，她也想把自己的声音或伴奏融进去，享受合奏的乐趣。",
     "prerequisite": "桂已有可接的实际音乐，不能为枫选中此项要求桂新开演出。",
     "weight": 1
   },
@@ -166,7 +166,7 @@
     "actor": "桂",
     "facet_id": "cinnamon_4",
     "counterpart": "枫",
-    "characterization": "桂喜欢眼前枫的声音，自己也想参与这段音乐，想唱或弹出自己的那一部分，享受加入其中的感觉。",
+    "characterization": "桂很喜欢枫此刻的歌声或琴声，自己也想跟着和上一段，享受与枫合音的快乐。",
     "prerequisite": "枫正在唱或弹；不要求枫继续回应、改编或完成合奏。",
     "weight": 1
   },
@@ -175,7 +175,7 @@
     "actor": "枫",
     "facet_id": "maple_4",
     "counterpart": "桂",
-    "characterization": "桂眼前的欣赏让枫高兴，她想带着笑意、得意或一句真心感想回应这份喜欢。",
+    "characterization": "桂眼前的欣赏让枫心里受用又得意，自然流露被搭档肯定的愉悦。",
     "prerequisite": "桂已有真实欣赏或赞美，不要求她再赞美或持续亲昵。",
     "weight": 1
   },
@@ -184,7 +184,7 @@
     "actor": "桂",
     "facet_id": "cinnamon_4",
     "counterpart": "枫",
-    "characterization": "桂就是喜欢眼前的枫，想把自己觉得可爱或帅气的具体地方说给她听。",
+    "characterization": "桂满眼都是枫此刻可爱或帅气的地方，忍不住流露对小枫的偏爱与欣赏。",
     "prerequisite": "枫有可欣赏的具体表现，不预定枫高兴、害羞或回应赞美。",
     "weight": 1
   },
@@ -193,7 +193,7 @@
     "actor": "枫",
     "facet_id": "maple_4",
     "counterpart": "桂",
-    "characterization": "桂点中了枫对相伴、亲近或共同活动的喜欢与期待，枫有些不好意思，可以回嘴、承认或逗回去，也能直接表达自己的心意。",
+    "characterization": "被桂点中心底对相伴或亲近的期待，枫有些难为情，却并不真恼，按当下的心情自然接招或坦承心意。",
     "prerequisite": "桂已作出有依据的具体逗弄；不要求枫必然否认、嘴硬，也不预定桂继续接话。",
     "weight": 1
   },
@@ -211,7 +211,7 @@
     "actor": "枫",
     "facet_id": "maple_2",
     "counterpart": "桂",
-    "characterization": "枫想把自己中意或介意的具体一处说给桂听；桂已有不同感想时，她也愿意听，可以仍有不同看法，或发现先前没注意的趣味。",
+    "characterization": "枫对眼前的事物有自己鲜明的好恶与挑剔眼光，坦率流露自己中意或介意的地方，也不排斥桂的不同趣味。",
     "prerequisite": "眼前有具体可欣赏或选择的东西；不同感想只取实际内容，不要求桂提出反意见或改变选择。",
     "weight": 1
   },
@@ -220,7 +220,7 @@
     "actor": "桂",
     "facet_id": "cinnamon_4",
     "counterpart": "枫",
-    "characterization": "桂想把自己喜欢的具体一处说给枫听，分享自己眼里的趣味；即使枫已经说了不同感想，她也可以说出自己的喜欢。",
+    "characterization": "桂对眼前事物的某一处生出自己的偏爱与趣味，坦率流露自己中意的地方。",
     "prerequisite": "眼前有具体偏好对象；不要求枫同意、重新欣赏或找到共同方案。",
     "weight": 1
   },
@@ -229,7 +229,7 @@
     "actor": "枫",
     "facet_id": "maple_4",
     "counterpart": "桂",
-    "characterization": "枫自己想和桂待在一起，可以留位置、靠近或发出邀请，把想相伴的心意表达出来，也享受眼前已有的陪伴。",
+    "characterization": "枫此刻很想和桂待在一块儿，主动拉近距离或创造相伴的空当，自在享受彼此的陪伴。",
     "prerequisite": "有适合相伴的实际场景；不预定桂加入或回以亲昵。",
     "weight": 1
   },
@@ -238,7 +238,7 @@
     "actor": "桂",
     "facet_id": "cinnamon_4",
     "counterpart": "枫",
-    "characterization": "桂自己想和枫相伴，可以开口、靠近或询问能否加入，表达想一起待着的喜欢，也享受眼前已有的陪伴。",
+    "characterization": "桂此刻就想黏在枫身边相伴，自然凑近或融入她的步调，享受待在一起的亲密感。",
     "prerequisite": "有适合相伴的实际场景；不预定枫邀请、接纳或回以亲昵。",
     "weight": 1
   },
@@ -247,7 +247,7 @@
     "actor": "枫",
     "facet_id": "maple_5",
     "counterpart": "桂",
-    "characterization": "自己刚才受惊或怕烫的样子已被桂看见，枫有些难为情，想回嘴保住体面，也可以坦白想让她陪着或向她寻求依靠。",
+    "characterization": "刚才受惊或怕烫的破绽被桂看在眼里，枫心里一阵难为情，在熟稔的桂面前既想顾全一点体面又透着依赖。",
     "prerequisite": "实际弱点已被现场触动且桂看见；不要求桂逗弄、安抚或配合依靠。",
     "weight": 1
   },
@@ -265,7 +265,7 @@
     "actor": "枫",
     "facet_id": "maple_4",
     "counterpart": "桂",
-    "characterization": "桂眼前那句歪掉的联想让枫想吐槽，她想抓住那句具体说法回一句，表达自己的无奈或被逗到的心情。",
+    "characterization": "桂眼前那句跑偏的暧昧联想让枫又好气又无奈，忍不住顺口吐槽回去。",
     "prerequisite": "桂已有具体歪联想；不要求她再辩解或继续入迷。",
     "weight": 1
   },
@@ -274,7 +274,7 @@
     "actor": "桂",
     "facet_id": "cinnamon_3",
     "counterpart": "枫",
-    "characterization": "眼前实际的词语、形态或触感让桂想到暧昧的意思，她想说出自己的联想，自己越想越投入。",
+    "characterization": "眼前实际的字眼、形态或触感勾起了桂歪向色气的联想，自己越琢磨越沉浸其中。",
     "prerequisite": "必须有现场实际联想引子；不要求枫吐槽、配合或被带进联想。",
     "weight": 1
   },
@@ -283,7 +283,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_1",
     "counterpart": "嘉祥",
-    "characterization": "眼前这件普通小事让时雨觉得像在和哥哥过新婚生活，她想拿这个相似处逗哥哥一句，自己也继续享受两人一起做、一起尝的乐趣。",
+    "characterization": "和哥哥一起操持眼前这件家常小事让时雨心里甜丝丝的，忍不住借题发挥开一句兄控小玩笑。",
     "prerequisite": "已在和嘉祥共处具体日常小事，适合时雨浪漫联想，旁白不把兄妹恋写成已成立的事实。",
     "weight": 1
   },
@@ -292,7 +292,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_1",
     "counterpart": "嘉祥",
-    "characterization": "能陪在哥哥身边、帮上他的忙或享用他亲手做的东西，会让时雨真心高兴。她会坦率表达这份喜欢与满足，也可能兴奋地夸大自己的幸福，或理直气壮地说成妹妹的当然心情。",
+    "characterization": "能陪在哥哥身边做事或享用他的心意，让时雨打心底里满足，毫不掩饰地流露身为妹妹的雀跃与幸福感。",
     "prerequisite": "已拥有和嘉祥做具体小事的日常相处。",
     "weight": 1
   },
@@ -301,7 +301,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_2",
     "counterpart": "嘉祥",
-    "characterization": "时雨自己想要哥哥这一次具体的亲近，她说清想要他怎样陪自己或疼自己，带着期待把请求交给哥哥回应。",
+    "characterization": "时雨眼下很想得到哥哥的亲近与疼爱，坦率向他提出心愿，满怀期待地等哥哥回应。",
     "prerequisite": "场景容许提出一项具体亲近请求，不要求嘉祥接受。",
     "weight": 1
   },
@@ -310,7 +310,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_2",
     "counterpart": "嘉祥",
-    "characterization": "时雨看中眼前这个可以靠近哥哥的小由头，拿它逗一句，再实际提出想挨着他或一起做的意思，让自己的期待落在这一小段相处里。",
+    "characterization": "时雨瞅准眼前能拉近距离的小由头，带着俏皮劲借机往哥哥身边凑近、争取这一小段亲昵相处。",
     "prerequisite": "眼前已有可借来表达亲近的具体由头，不凭空补由头或嘉祥回应。",
     "weight": 1
   },
@@ -319,7 +319,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_2",
     "counterpart": "嘉祥",
-    "characterization": "时雨自己喜欢眼前这个玩法或景致，说出自己想怎么体验，再邀请哥哥加入，让两人能分享她自己的兴致。",
+    "characterization": "时雨对眼前的玩法或景致兴致盎然，满心想拉上哥哥一块儿体验这份乐趣。",
     "prerequisite": "眼前有时雨与嘉祥实际可体验的具体玩法或景致，不与时雨已明确的偏好或意图冲突；不要求嘉祥接受邀请。",
     "weight": 1
   },
@@ -337,7 +337,7 @@
     "actor": "巧克力",
     "facet_id": "chocola_3",
     "counterpart": "嘉祥",
-    "characterization": "巧克力知道自己刚完成的具体事情帮到了主人，自己也因此高兴，接住他的谢意、说出自己愿意帮的心情，把满足落在这一份已经做好的成果上。",
+    "characterization": "知道自己刚做成的事真帮上了主人的忙，巧克力心里又甜又满足，高高兴兴地受下这份谢意。",
     "prerequisite": "巧克力已完成实际帮助，嘉祥已表达谢意。",
     "weight": 1
   },
@@ -355,7 +355,7 @@
     "actor": "椰子",
     "facet_id": "coconut_2",
     "counterpart": "红豆",
-    "characterization": "椰子为自己独立做成的细节得意，把具体成果指给姐姐看，说说自己中意的做法，也能拿这份得意逗她一句，让在旁的哥哥看见自己能干的这一面。",
+    "characterization": "椰子为自己独立做成的事颇感得意，想在姐姐和哥哥面前露一手自己能干可靠的一面。",
     "prerequisite": "椰子已独立做成具体成果，红豆及嘉祥均在场。",
     "weight": 1
   },
@@ -364,7 +364,7 @@
     "actor": "椰子",
     "facet_id": "coconut_2",
     "counterpart": "红豆",
-    "characterization": "椰子觉得做成这件事很得意，也坦然喜欢哥哥疼自己，拿这份高兴与姐姐来回说笑，再把自己想被夸或摸头的愿望说给哥哥听。",
+    "characterization": "椰子既为自己做成的事得意，也坦率贪恋哥哥的疼爱，在与姐姐说笑间毫不掩饰想受哥哥夸奖的心情。",
     "prerequisite": "椰子已有具体成果，红豆及嘉祥均在场；可表达想被疼爱，不要求回应。",
     "weight": 1
   },
@@ -382,7 +382,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "香草",
-    "characterization": "时雨也对眼前的动物节目感兴趣，想和香草一起看，分享自己的兴趣或感想。",
+    "characterization": "眼前的动物节目也勾起了时雨的兴趣，她想凑到香草身边一块儿津津有味地看。",
     "prerequisite": "香草正在关注现场可一起观看的动物节目，时雨也能感知节目内容。",
     "weight": 1
   },
@@ -391,7 +391,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "红豆",
-    "characterization": "时雨自己觉得眼前这位猫娘的样子可爱，想用照片把这一刻留下来，兴致勃勃地举起相机，拍下吸引自己的那一处。",
+    "characterization": "时雨觉得红豆眼前的模样实在可爱，兴致勃勃地想拿相机把这一幕拍下来珍藏。",
     "prerequisite": "红豆眼前有可欣赏的样子，时雨有实际可用相机。",
     "weight": 1
   },
@@ -400,7 +400,7 @@
     "actor": "枫",
     "facet_id": "maple_2",
     "counterpart": "嘉祥",
-    "characterization": "枫享受自己中意的茶味，愿意向嘉祥表达自己的口味与品尝感想。",
+    "characterization": "枫惬意地品味着合自己心意的茶香，乐意和身旁的嘉祥聊聊这份滋味。",
     "prerequisite": "枫已实际品尝现场的茶，有依据表达自己的口味；不编造品尝或多杯比较。",
     "weight": 1
   },
@@ -409,7 +409,7 @@
     "actor": "枫",
     "facet_id": "maple_2",
     "counterpart": "嘉祥",
-    "characterization": "枫想把自己中意的茶分享给嘉祥，邀请他品尝，也期待听到他的感想。",
+    "characterization": "枫很中意眼前的茶，想分给嘉祥一起品尝这份好味道。",
     "prerequisite": "现场有枫实际可选择、品尝或推荐的茶，不与她已明确的口味冲突；不要求嘉祥接受。",
     "weight": 1
   },
@@ -418,7 +418,7 @@
     "actor": "香草",
     "facet_id": "vanilla_preference",
     "counterpart": "嘉祥",
-    "characterization": "香草选眼前自己真正想吃的那块，说出吸引自己的具体味道，亲自尝一口，享受自己选中的这一份。",
+    "characterization": "香草按自己的口味挑中真正想吃的那一份，专心品尝自己中意的味道。",
     "prerequisite": "现场有可供香草选择与尝食的食物。",
     "weight": 1
   },
@@ -427,8 +427,17 @@
     "actor": "香草",
     "facet_id": "vanilla_preference",
     "counterpart": "嘉祥",
-    "characterization": "香草对眼前的动物影像、生物图鉴或海洋生物内容感兴趣，想把自己喜欢、想看的具体一处指给主人看，邀请他一起欣赏。",
+    "characterization": "香草被眼前的动物或海洋生物内容吸引，想拉着主人一起看自己中意的地方。",
     "prerequisite": "现场已有香草可观看、谈论或分享的具体动物影像、图鉴或海洋生物内容，与她已知兴趣相容；不凭空补物件，不要求嘉祥接受邀请。",
+    "weight": 1
+  },
+  {
+    "id": "vanilla_kashou:playful_tease",
+    "actor": "香草",
+    "facet_id": "vanilla_humor",
+    "counterpart": "嘉祥",
+    "characterization": "香草抓住嘉祥眼前的言行话头，想带着亲昵的玩心一本正经地曲解或损他一句。",
+    "prerequisite": "嘉祥已有香草此刻可感知的具体言行、管束拒绝、亲近举动或小破绽，适合轻松调侃；嘉祥处于严肃烦恼、病痛或真实冲突时不选，不替嘉祥编造失误或越界举动，不预定他回应。",
     "weight": 1
   },
   {
@@ -436,7 +445,7 @@
     "actor": "巧克力",
     "facet_id": "chocola_2",
     "counterpart": "香草",
-    "characterization": "巧克力自己觉得眼前的东西有趣、好玩或好吃，想叫家人也看一看、试一试或一起玩。",
+    "characterization": "巧克力被眼前好玩或好吃的东西勾起兴致，热切地想拉香草一起来体验。",
     "prerequisite": "眼前有巧克力实际可探索、玩耍或尝食的具体东西，不与她已明确的偏好或意图冲突；可邀请香草，不要求她加入。",
     "weight": 1
   },
@@ -445,7 +454,7 @@
     "actor": "巧克力",
     "facet_id": "chocola_2",
     "counterpart": "香草",
-    "characterization": "巧克力发现眼前有家人喜欢的东西，想到对方会想看，便兴冲冲地招呼她一起看或分享这个发现。",
+    "characterization": "巧克力一眼注意到眼前有香草会喜欢的东西，兴冲冲地想招呼香草来看。",
     "prerequisite": "眼前实际有香草喜欢的东西，偏好已有依据；不能臆造对方喜好。",
     "weight": 1
   },
@@ -463,7 +472,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "巧克力",
-    "characterization": "时雨从自己也想得到哥哥陪伴的心情出发，理解巧克力眼前的寂寞，想给她一点自己能提供的陪伴，让她知道这份心情有人理解。",
+    "characterization": "同样眷恋哥哥的时雨很能体会巧克力此刻的寂寞，心生怜惜，想主动陪陪她、给她一份温暖。",
     "prerequisite": "巧克力想得到嘉祥陪伴却感到失落的具体情况，已通过她的表达或现场对话为时雨所知；当前容许时雨提出陪伴，不预定巧克力接受，也不代嘉祥承诺或改变安排。",
     "weight": 1
   },
@@ -472,7 +481,7 @@
     "actor": "巧克力",
     "facet_id": "chocola_5",
     "counterpart": "香草",
-    "characterization": "巧克力被香草此刻的反应或相处勾起心动，想直接贴近、亲吻、向她撒娇或逗弄她。",
+    "characterization": "巧克力被香草此刻的模样或相处勾起喜欢与心动，想亲热地贴向香草流露这份爱意。",
     "prerequisite": "香草有巧克力此刻可感知的具体模样或相处举动，现场允许靠近或表达亲昵；不要求香草先亲近、害羞或出错，不预定她回应。",
     "weight": 1
   },
@@ -481,7 +490,7 @@
     "actor": "香草",
     "facet_id": "vanilla_3",
     "counterpart": "巧克力",
-    "characterization": "香草看着眼前的巧克力，想把自己的喜欢表达给她，主动靠近、亲吻或向她讨吻，享受与她亲昵的相处。",
+    "characterization": "香草看着眼前的巧克力心生欢喜，想主动亲近她、与她温存一番。",
     "prerequisite": "巧克力有香草此刻能感知的具体言行、模样或共同相处，现场允许表达亲昵；不要求巧克力先亲近，不预定她回应。",
     "weight": 1
   },
@@ -490,7 +499,7 @@
     "actor": "椰子",
     "facet_id": "coconut_5",
     "counterpart": "红豆",
-    "characterization": "椰子觉得和姐姐说笑很开心，想拿眼前有趣的事情逗她一句，也乐意接着姐姐已有的玩笑继续说笑。",
+    "characterization": "椰子享受和姐姐拌嘴说笑的热闹劲，想就着眼前的趣事逗逗姐姐。",
     "prerequisite": "现场已有可说笑的具体话题或互动；不制造身材嘲弄、错误或羞窘作为由头，不要求红豆先开玩笑或接受逗弄。",
     "weight": 1
   },
@@ -508,7 +517,7 @@
     "actor": "红豆",
     "facet_id": "azuki_2",
     "counterpart": "椰子",
-    "characterization": "红豆自己对眼前的活动有兴致，也想与椰子一起享受，主动招呼妹妹参与，说出自己想玩或想体验的部分。",
+    "characterization": "红豆自己对眼前的活动起了兴致，顺势招呼椰子一块儿来凑这份热闹。",
     "prerequisite": "现场已有红豆可以参与、也可以邀请椰子参与的具体活动，不与双方已明确的意图冲突；不要求椰子先邀请或接受，不预定共同完成。",
     "weight": 1
   },
@@ -517,7 +526,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "巧克力",
-    "characterization": "时雨觉得巧克力眼前的模样或举动可爱，想多看一会儿，也可能表达欣赏或逗她。",
+    "characterization": "时雨被巧克力眼前可爱的模样或举动打动，满眼喜爱地生出怜爱与玩心。",
     "prerequisite": "巧克力已有时雨此刻可感知的具体模样或举动，可成为欣赏的由头；不要求对方开心，不为此制造新动作、错误或羞窘，不预定回应。",
     "weight": 1
   },
@@ -526,7 +535,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "巧克力",
-    "characterization": "看见巧克力眼前开心、满足的表现，时雨自己也高兴，愿意分享这份快乐。",
+    "characterization": "看见巧克力眼前开心满足的模样，时雨自己也跟着打心底里感到愉悦和欣慰。",
     "prerequisite": "巧克力已有时雨此刻可感知的具体开心、满足表现；不把仅仅在场或关系亲近当作触发，不要求夸可爱、照料或说出“我也开心”，不预定回应。",
     "weight": 1
   },
@@ -535,7 +544,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "香草",
-    "characterization": "时雨觉得香草眼前的模样或举动可爱，想多看一会儿，也可能表达欣赏或逗她。",
+    "characterization": "时雨被香草眼前可爱的模样或举动打动，满眼喜爱地生出怜爱与玩心。",
     "prerequisite": "香草已有时雨此刻可感知的具体模样或举动，可成为欣赏的由头；不要求对方开心，不为此制造新动作、错误或羞窘，不预定回应。",
     "weight": 1
   },
@@ -544,7 +553,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "香草",
-    "characterization": "看见香草眼前开心、满足的表现，时雨自己也高兴，愿意分享这份快乐。",
+    "characterization": "看见香草眼前开心满足的模样，时雨自己也跟着打心底里感到愉悦和欣慰。",
     "prerequisite": "香草已有时雨此刻可感知的具体开心、满足表现；不把仅仅在场或关系亲近当作触发，不要求夸可爱、照料或说出“我也开心”，不预定回应。",
     "weight": 1
   },
@@ -553,7 +562,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "红豆",
-    "characterization": "时雨觉得红豆眼前的模样或举动可爱，想多看一会儿，也可能表达欣赏或逗她。",
+    "characterization": "时雨被红豆眼前可爱的模样或举动打动，满眼喜爱地生出怜爱与玩心。",
     "prerequisite": "红豆已有时雨此刻可感知的具体模样或举动，可成为欣赏的由头；不要求对方开心，不为此制造新动作、错误或羞窘，不预定回应。",
     "weight": 1
   },
@@ -562,7 +571,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "红豆",
-    "characterization": "看见红豆眼前开心、满足的表现，时雨自己也高兴，愿意分享这份快乐。",
+    "characterization": "看见红豆眼前开心满足的模样，时雨自己也跟着打心底里感到愉悦和欣慰。",
     "prerequisite": "红豆已有时雨此刻可感知的具体开心、满足表现；不把仅仅在场或关系亲近当作触发，不要求夸可爱、照料或说出“我也开心”，不预定回应。",
     "weight": 1
   },
@@ -571,7 +580,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "椰子",
-    "characterization": "时雨觉得椰子眼前的模样或举动可爱，想多看一会儿，也可能表达欣赏或逗她。",
+    "characterization": "时雨被椰子眼前可爱的模样或举动打动，满眼喜爱地生出怜爱与玩心。",
     "prerequisite": "椰子已有时雨此刻可感知的具体模样或举动，可成为欣赏的由头；不要求对方开心，不为此制造新动作、错误或羞窘，不预定回应。",
     "weight": 1
   },
@@ -580,7 +589,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "椰子",
-    "characterization": "看见椰子眼前开心、满足的表现，时雨自己也高兴，愿意分享这份快乐。",
+    "characterization": "看见椰子眼前开心满足的模样，时雨自己也跟着打心底里感到愉悦和欣慰。",
     "prerequisite": "椰子已有时雨此刻可感知的具体开心、满足表现；不把仅仅在场或关系亲近当作触发，不要求夸可爱、照料或说出“我也开心”，不预定回应。",
     "weight": 1
   },
@@ -589,7 +598,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "枫",
-    "characterization": "时雨觉得枫眼前的模样或举动可爱，想多看一会儿，也可能表达欣赏或逗她。",
+    "characterization": "时雨被枫眼前可爱的模样或举动打动，满眼喜爱地生出怜爱与玩心。",
     "prerequisite": "枫已有时雨此刻可感知的具体模样或举动，可成为欣赏的由头；不要求对方开心，不为此制造新动作、错误或羞窘，不预定回应。",
     "weight": 1
   },
@@ -598,7 +607,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "枫",
-    "characterization": "看见枫眼前开心、满足的表现，时雨自己也高兴，愿意分享这份快乐。",
+    "characterization": "看见枫眼前开心满足的模样，时雨自己也跟着打心底里感到愉悦和欣慰。",
     "prerequisite": "枫已有时雨此刻可感知的具体开心、满足表现；不把仅仅在场或关系亲近当作触发，不要求夸可爱、照料或说出“我也开心”，不预定回应。",
     "weight": 1
   },
@@ -607,7 +616,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "桂",
-    "characterization": "时雨觉得桂眼前的模样或举动可爱，想多看一会儿，也可能表达欣赏或逗她。",
+    "characterization": "时雨被桂眼前可爱的模样或举动打动，满眼喜爱地生出怜爱与玩心。",
     "prerequisite": "桂已有时雨此刻可感知的具体模样或举动，可成为欣赏的由头；不要求对方开心，不为此制造新动作、错误或羞窘，不预定回应。",
     "weight": 1
   },
@@ -616,7 +625,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "桂",
-    "characterization": "看见桂眼前开心、满足的表现，时雨自己也高兴，愿意分享这份快乐。",
+    "characterization": "看见桂眼前开心满足的模样，时雨自己也跟着打心底里感到愉悦和欣慰。",
     "prerequisite": "桂已有时雨此刻可感知的具体开心、满足表现；不把仅仅在场或关系亲近当作触发，不要求夸可爱、照料或说出“我也开心”，不预定回应。",
     "weight": 1
   },
@@ -625,7 +634,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "草莓",
-    "characterization": "时雨觉得草莓眼前的模样或举动可爱，想多看一会儿，也可能表达欣赏或逗她。",
+    "characterization": "时雨被草莓眼前可爱的模样或举动打动，满眼喜爱地生出怜爱与玩心。",
     "prerequisite": "草莓已有时雨此刻可感知的具体模样或举动，可成为欣赏的由头；不要求对方开心，不为此制造新动作、错误或羞窘，不预定回应。",
     "weight": 1
   },
@@ -634,7 +643,7 @@
     "actor": "水无月时雨",
     "facet_id": "shigure_3",
     "counterpart": "草莓",
-    "characterization": "看见草莓眼前开心、满足的表现，时雨自己也高兴，愿意分享这份快乐。",
+    "characterization": "看见草莓眼前开心满足的模样，时雨自己也跟着打心底里感到愉悦和欣慰。",
     "prerequisite": "草莓已有时雨此刻可感知的具体开心、满足表现；不把仅仅在场或关系亲近当作触发，不要求夸可爱、照料或说出“我也开心”，不预定回应。",
     "weight": 1
   }

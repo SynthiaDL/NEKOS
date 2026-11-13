@@ -87,15 +87,13 @@ pub(super) fn fixture(
             })
             .collect(),
     };
-    let state = DramaState {
-        activities: history(
-            vec![activity(participants, 1)],
-            vec![activity(participants, 2)],
-        ),
-        pressure: 7.0,
-        cooldown_remaining: 2,
-        ..Default::default()
-    };
+    let mut state = DramaState::default();
+    state.activities = history(
+        vec![activity(participants, 1)],
+        vec![activity(participants, 2)],
+    );
+    state.pressure = 7.0;
+    state.cooldown_remaining = 2;
     (config, assessment, state, actors)
 }
 

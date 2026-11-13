@@ -63,6 +63,11 @@ impl<State> DramaConfig<State> {
     pub fn characterizations(&self) -> &crate::components::planning::characterization::Config {
         &self.config.characterizations
     }
+    pub fn characterization_preference_probability(&self) -> f64 {
+        self.config
+            .characterizations
+            .characterization_preference_probability
+    }
     pub fn event_designer(
         &self,
     ) -> &crate::components::planning::drama::events::CreativePlanningConfig {
@@ -141,6 +146,12 @@ impl DramaConfig {
         &mut self,
     ) -> &mut crate::components::planning::characterization::Config {
         &mut self.config.characterizations
+    }
+    pub fn characterization_preference_probability_mut(&mut self) -> &mut f64 {
+        &mut self
+            .config
+            .characterizations
+            .characterization_preference_probability
     }
     pub fn event_designer_mut(
         &mut self,

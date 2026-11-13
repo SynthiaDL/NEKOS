@@ -40,20 +40,20 @@ impl Recognizing<'_> {
         .await
     }
 }
-pub(crate) struct CharacterizationTemplate {
+pub struct CharacterizationTemplate {
     offered: Vec<crate::components::planning::characterization::Candidate>,
     snapshot: super::planner::requests::CharacterizationSnapshot,
 }
-pub(crate) struct DrawCharacterizations {
-    pub(crate) task: PlanningRequest,
+pub struct DrawCharacterizations {
+    pub task: PlanningRequest,
     ids: Vec<String>,
     origin: PlanningBoundaryId,
 }
-pub(crate) struct DrawVerdicts<State = crate::contracts::state::Unchecked> {
+pub struct DrawVerdicts<State = crate::contracts::state::Unchecked> {
     value: CharacterizationsResult,
     state: State,
 }
-pub(crate) struct DrawChecked {
+pub struct DrawChecked {
     origin: PlanningBoundaryId,
 }
 impl DrawVerdicts {
@@ -93,15 +93,27 @@ impl CharacterizationTemplate {
     ) -> Self {
         Self { offered, snapshot }
     }
-    pub(crate) fn narrow(
+    pub fn narrow(
         self,
         planner: &WorldPlanningSession,
     ) -> Result<Option<DrawCharacterizations>> {
-        let selections = planner.drawn_characterization_selections();
+        let pending = planner.pending_ordinary_slots();
         let selected: Vec<_> = self
             .offered
             .iter()
-            .filter(|c| selections.iter().any(|s| c.matches_selection(s)))
+            .filter(|c| {
+                c.weight > 0
+                    && pending.iter().any(|slot| {
+                        c.actor == slot.actor
+                            && c.facet_id == slot.facet.id
+                            && slot
+                                .realization
+                                .options
+                                .iter()
+                                .flatten()
+                                .any(|cp| cp.name() == &c.counterpart)
+                    })
+            })
             .collect();
         if selected.is_empty() {
             return Ok(None);
@@ -115,7 +127,10 @@ impl CharacterizationTemplate {
     }
 }
 impl DrawCharacterizations {
-    pub(crate) fn check_output(
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
+    pub fn check_output(
         &self,
         value: CharacterizationsResult,
     ) -> Result<DrawVerdicts<DrawChecked>> {

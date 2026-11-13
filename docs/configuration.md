@@ -57,7 +57,9 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 runtime v6 → v7、planning v5 → v6：将普通 opening、opening_review、opening_revision 的客户端及功能配置改为 comedy、comedy_review、comedy_revision，opening_review_enabled 改为 comedy_review_enabled，opening_comedy 改为 facet_comedy；prompt 改用 `prompts/planning/comedy*.md`。旧配置明确拒绝，不推断或继承新功能设置。业务策略是新 facet 各自抽签、同轮合并生成，未命中不再调用普通 Opening。
 
-迁移 planning v2 至 v3 时，显式增加 `[relationship_characterizations]` 的 `enabled`、`base_probability`、`missed_probability_step`、`candidate_catalog_file`、`group_catalog_file`；完整值见 [planning.toml](../planning.toml)。同时增加 `planner.instructions_files.relationships`、`planner.input_windows.relationships`，以及 runtime 中独立的 `[planning.relationships]` 模型绑定。关系候选目录与旧角色化目录可引用同一公共数据文件，但来源分别声明、独立加载，不继承旧功能配置；有向动机组、正文实现定义及候选归属维护在所选 group 目录中。禁用须显式声明，不能以缺少配置代替。该能力可在普通 Drama 关闭时独立运行。
+迁移 planning v2 至 v3 时，显式增加 `[relationship_characterizations]` 的 `enabled`、`base_probability`、`missed_probability_step`、`candidate_catalog_file`、`group_catalog_file`；完整推荐值（包含调低后的 `base_probability = 0.0` 与 `missed_probability_step = 0.02`）见 [planning.toml](../planning.toml)。同时增加 `planner.instructions_files.relationships`、`planner.input_windows.relationships`，以及 runtime 中独立的 `[planning.relationships]` 模型绑定。关系候选目录与旧角色化目录可引用同一公共数据文件，但来源分别声明、独立加载，不继承旧功能配置；有向动机组、正文实现定义及候选归属维护在所选 group 目录中。禁用须显式声明，不能以缺少配置代替。该能力可在普通 Drama 关闭时独立运行。
+
+`[drama_designer]` 显式声明 `characterization_preference_probability`（有限浮点数，范围 `[0, 1]`，推荐值 `0.65` 见 [planning.toml](../planning.toml)），即使 `characterizations_enabled = false` 或 `drama_designer.enabled = false` 也不可省略，校验失败或缺失即拒绝；详见 [Drama 规划](drama-designer.md#characterization)。
 
 迁移 writing v1 至 v2、planning v4 至 v5、review v3 至 v4、表达规则集 v1 至 v2 及场景 v1 至 v2 时，对齐文件字段与运行态契约并消除冗余死字段：
 - [writing.toml](../writing.toml)（`version = 2`）：`[writer]` 改为与 runtime 对齐的 `[draft]`，`options_enabled` 改为 `suggested_options_enabled`，`revision_thought_signatures` 改为 `retain_attempt_thought_signatures`，拒绝空串或纯空白 `turn_reminder_file`（关闭提醒只写 `"none"`）。

@@ -170,6 +170,11 @@ impl DramaState {
         direction_id: &str,
         opening: Option<crate::components::planning::drama::events::Opening>,
     ) -> Result<()> {
+        if self.has_pending_ordinary_draw() {
+            return Err(invalid(
+                "pending ordinary draw must be resolved before accepting comedy opening",
+            ));
+        }
         let direction = self
             .directions
             .iter_mut()
@@ -398,6 +403,26 @@ impl DramaState {
         config: &'a DramaConfig<ConfigChecked>,
         turn: usize,
     ) -> Result<PreparedAllocation<'a>> {
+        self.prepare_allocation_from_eligibility(
+            direction,
+            candidates.iter().map(super::Candidate::projection).collect(),
+            config,
+            turn,
+        )
+    }
+
+    pub(super) fn prepare_allocation_from_eligibility<'a>(
+        &'a mut self,
+        direction: Direction,
+        eligibility: Vec<super::Eligibility>,
+        config: &'a DramaConfig<ConfigChecked>,
+        turn: usize,
+    ) -> Result<PreparedAllocation<'a>> {
+        if self.has_pending_ordinary_draw() {
+            return Err(invalid(
+                "pending ordinary draw must be resolved before allocating",
+            ));
+        }
         let actors: BTreeSet<_> = direction.core.selections.iter().map(|s| &s.actor).collect();
         if actors.is_empty()
             || actors.len() != direction.core.selections.len()
@@ -408,10 +433,7 @@ impl DramaState {
         Ok(PreparedAllocation {
             state: self,
             direction,
-            eligibility: candidates
-                .iter()
-                .map(super::Candidate::projection)
-                .collect(),
+            eligibility,
             config,
             turn,
         })

@@ -74,10 +74,9 @@ fn planner(enabled: bool) -> WorldPlanningSession<'static> {
 fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession<'static> {
     let mut state = PlanningState::default();
     state.background.foreground = vec!["红豆".into(), "椰子".into()];
-    state.drama = Some(DramaState {
-        appearances_through_turn: usize::try_from(turns).unwrap(),
-        ..Default::default()
-    });
+    let mut drama = DramaState::default();
+    drama.appearances_through_turn = usize::try_from(turns).unwrap();
+    state.drama = Some(drama);
     WorldPlanningSession::new(
         state,
         settings(enabled),
@@ -116,7 +115,7 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession<'static
 fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams() {
     let cfg = config();
     let cs = cfg.characterizations();
-    assert_eq!(cs.candidates.len(), 71);
+    assert_eq!(cs.candidates.len(), 72);
     let offered = cs.offered(&["红豆".into(), "椰子".into()], "嘉祥");
     let verdicts: Vec<_> = offered.iter().map(|c| c.id.clone()).collect();
     let mut ss = vec![selection(
@@ -501,4 +500,700 @@ fn characterization_toggle_preserves_other_recognition_inputs_at_first_and_later
         assert_eq!(enabled, disabled);
         assert!(enabled.contains_key(&PlanningTask::Persona));
     }
+}
+
+fn two_phase_session<'cfg>(
+    settings: &'cfg nekos::components::planning::config::CheckedPlanningConfig,
+    mut drama: DramaState,
+    committed_foreground: Vec<String>,
+    committed_turns: u64,
+    seed_material: &str,
+) -> WorldPlanningSession<'cfg> {
+    let previous = "2025-12-31T23:55:00Z".to_string();
+    drama.appearances_through_turn = usize::try_from(committed_turns).unwrap();
+    let mut state = PlanningState {
+        drama: Some(drama),
+        through_time: Some(previous.clone()),
+        ..Default::default()
+    };
+    state.background.foreground = committed_foreground;
+    WorldPlanningSession::new(
+        state,
+        settings,
+        StoryContext {
+            session: Session {
+                id: "two-phase-fixture".into(),
+                player_character: "嘉祥".into(),
+                last_turn_id: (committed_turns > 0).then(|| format!("turn-{committed_turns}")),
+                context_revision: 0,
+                scene_id: None,
+                fork_origin: None,
+            },
+            current_time: previous.clone(),
+            scene_context: "大家在客厅。".into(),
+            transcript: (1..=committed_turns)
+                .map(|n| nekos::components::context::TranscriptTurn {
+                    turn: nekos::contracts::persistence::ArchivedTurn {
+                        id: format!("turn-{n}"),
+                        session_id: "two-phase-fixture".into(),
+                        parent_turn_id: None,
+                        request_id: format!("req-{n}"),
+                        turn_sequence: n,
+                        user_input: "继续".into(),
+                        end_time: previous.clone(),
+                    },
+                    narrative: "大家在客厅相处。".into(),
+                })
+                .collect(),
+        },
+        String::new(),
+        seed_material.into(),
+    )
+    .unwrap()
+}
+
+fn run_two_phase_round_with_committed(
+    settings: &nekos::components::planning::config::CheckedPlanningConfig,
+    drama: DramaState,
+    committed_foreground: &[String],
+    chars: &[String],
+    committed_turns: u64,
+    activity_turns: Vec<nekos::components::planning::drama::activity::Turn>,
+    seed_material: &str,
+    choose_verdicts: impl FnOnce(&[String]) -> Vec<String>,
+) -> (Option<Vec<String>>, DramaState) {
+    use nekos::components::planning::background::{BackgroundAction, BackgroundUpdate};
+    use nekos::components::planning::{
+        CharacterizationsResult, EventsResult, InteractionResult, PersonaResult, Recognition,
+        RecognitionResult,
+    };
+    let mut planner = two_phase_session(
+        settings,
+        drama,
+        committed_foreground.to_vec(),
+        committed_turns,
+        seed_material,
+    );
+    let background = BackgroundUpdate {
+        target_time: "2026-01-01T00:00:00Z".into(),
+        foreground: chars.to_vec(),
+        visible: vec![],
+        updates: Vec::<BackgroundAction>::new(),
+    };
+    let bg = planner
+        .check_background(nekos::components::planning::Background::new(background))
+        .unwrap();
+    let eligibility = chars
+        .iter()
+        .map(|actor| nekos::components::planning::drama::Eligibility {
+            actor: actor.clone(),
+            available: true,
+            exclusions: vec![],
+            active_facets: vec![],
+            present: true,
+        })
+        .collect();
+    let checked = vec![
+        RecognitionResult::Persona(PersonaResult {
+            eligibility,
+            appearances: vec![],
+        }),
+        RecognitionResult::Interaction(InteractionResult {
+            activity_recheck: None,
+            activity_turns,
+            required_actors: vec![],
+            pending_requests: vec![],
+        }),
+        RecognitionResult::Events(EventsResult {
+            reviews: vec![],
+            facts: serde_json::from_value(json!({"events":[],"event_updates":[],"hooks":[]}))
+                .unwrap(),
+            block_new_reason: None,
+        }),
+    ]
+    .into_iter()
+    .map(|value| planner.check_recognition(Recognition::new(value), &bg))
+    .collect::<nekos::Result<Vec<_>>>()
+    .unwrap();
+    let deferred = planner.characterization_template().unwrap();
+    planner
+        .prepare_recognitions(bg, checked)
+        .unwrap()
+        .apply(&mut planner)
+        .unwrap();
+    let offered_ids = if let Some(drawn) = deferred
+        .map(|template| template.narrow(&planner))
+        .transpose()
+        .unwrap()
+        .flatten()
+    {
+        assert!(planner.has_pending_ordinary_draw());
+        let ids = drawn.ids().to_vec();
+        let selected = choose_verdicts(&ids);
+        let checked = drawn
+            .check_output(CharacterizationsResult {
+                characterizations: selected,
+            })
+            .unwrap();
+        planner.apply_draw_characterizations(checked).unwrap();
+        assert!(!planner.has_pending_ordinary_draw());
+        Some(ids)
+    } else {
+        assert!(!planner.has_pending_ordinary_draw());
+        None
+    };
+    (
+        offered_ids,
+        planner.state().drama.as_ref().unwrap().clone(),
+    )
+}
+
+fn run_two_phase_round(
+    settings: &nekos::components::planning::config::CheckedPlanningConfig,
+    drama: DramaState,
+    chars: &[String],
+    committed_turns: u64,
+    activity_turns: Vec<nekos::components::planning::drama::activity::Turn>,
+    seed_material: &str,
+    choose_verdicts: impl FnOnce(&[String]) -> Vec<String>,
+) -> (Option<Vec<String>>, DramaState) {
+    run_two_phase_round_with_committed(
+        settings,
+        drama,
+        chars,
+        chars,
+        committed_turns,
+        activity_turns,
+        seed_material,
+        choose_verdicts,
+    )
+}
+
+fn two_phase_settings(
+    drama: nekos::components::planning::drama::DramaConfig,
+    chars: &[String],
+) -> nekos::components::planning::config::CheckedPlanningConfig {
+    let mut base = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let mut planning = base.planner.take().unwrap();
+    planning.characters = chars.to_vec();
+    planning.relationships.enabled = false;
+    planning.relationships.groups.clear();
+    planning.relationships.candidates.clear();
+    nekos::components::planning::config::CheckedPlanningConfig::new(
+        planning,
+        Some(drama.check(chars).unwrap()),
+    )
+    .unwrap()
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_empty_pools() {
+    use nekos::components::planning::characterization::Candidate;
+    use nekos::components::planning::drama::realization::{Profile, Relation, Target};
+
+    let chars = vec![
+        "巧克力".into(),
+        "香草".into(),
+        "红豆".into(),
+        "椰子".into(),
+    ];
+    let mut drama = config();
+    drama.intervention_mut().activity_coupling.enabled = false;
+    drama.facets_mut().retain(|f| f.id == "chocola_1");
+    drama.facets_mut()[0].profiles = vec![Profile {
+        scale: Scale::SingleBeat,
+        scale_weight: 1,
+        relation_weight: 1,
+        required: true,
+        relation: Relation::Interaction,
+        target: Target::SceneParticipant,
+    }];
+    *drama.probability_divisor_mut() = 0.00001;
+    *drama.cast_size_weights_mut() = nekos::components::planning::CastSizeWeights {
+        single: 1,
+        pair: 0,
+        trio: 0,
+    };
+    drama.characterizations_mut().enabled = true;
+    drama.characterizations_mut().candidates = vec![
+        Candidate {
+            id: "choc:vanilla".into(),
+            actor: "巧克力".into(),
+            facet_id: "chocola_1".into(),
+            counterpart: "香草".into(),
+            characterization: "想逗香草".into(),
+            prerequisite: "香草在场".into(),
+            weight: 1,
+        },
+        Candidate {
+            id: "choc:azuki".into(),
+            actor: "巧克力".into(),
+            facet_id: "chocola_1".into(),
+            counterpart: "红豆".into(),
+            characterization: "想和红豆斗嘴".into(),
+            prerequisite: "红豆在场".into(),
+            weight: 1,
+        },
+        Candidate {
+            id: "choc:kashou".into(),
+            actor: "巧克力".into(),
+            facet_id: "chocola_1".into(),
+            counterpart: "嘉祥".into(),
+            characterization: "想黏着嘉祥".into(),
+            prerequisite: "嘉祥在场".into(),
+            weight: 1,
+        },
+    ];
+    let settings_multi = two_phase_settings(drama.clone(), &chars);
+
+    // Multi-counterpart narrowing offers all legal counterparts in deterministic catalog order,
+    // and stays_in keeps out-of-scene player out of T (so choc:kashou is not offered).
+    let scene_without_kashou: Vec<nekos::components::planning::drama::activity::Turn> =
+        serde_json::from_value(json!([{
+            "turn": 1,
+            "scenes": [{
+                "continues": null,
+                "matter": "姐妹准备点心",
+                "participants": ["巧克力", "香草", "红豆", "椰子"],
+                "shortest": "quarter_hour",
+                "longest": "hour",
+                "duration_basis": "common_sense"
+            }],
+            "activities": []
+        }]))
+        .unwrap();
+    let initial_scene = DramaState::default();
+    let (offered, resolved) = run_two_phase_round(
+        &settings_multi,
+        initial_scene,
+        &chars,
+        1,
+        scene_without_kashou,
+        "multi-seed",
+        |_| vec![],
+    );
+    assert_eq!(
+        offered.as_deref(),
+        Some(&["choc:vanilla".to_string(), "choc:azuki".to_string()][..])
+    );
+    let trace = resolved.last_trace.as_ref().unwrap();
+    assert!(trace["realizations"].is_array());
+    assert!(trace["characterizations"].is_array());
+
+    // Empty verdicts produce the exact same direction as characterizations.enabled = false.
+    let mut off = drama.clone();
+    off.characterizations_mut().enabled = false;
+    let settings_off = two_phase_settings(off, &chars);
+    for seed_idx in 0..12 {
+        let seed = format!("equiv-{seed_idx}");
+        let (_, with_empty_verdicts) = run_two_phase_round(
+            &settings_multi,
+            DramaState::default(),
+            &chars,
+            0,
+            vec![],
+            &seed,
+            |_| vec![],
+        );
+        let (offered_off, with_disabled) = run_two_phase_round(
+            &settings_off,
+            DramaState::default(),
+            &chars,
+            0,
+            vec![],
+            &seed,
+            |_| unreachable!(),
+        );
+        assert!(offered_off.is_none());
+        assert_eq!(with_empty_verdicts.directions, with_disabled.directions);
+    }
+
+    // Fast path: enabled = true but zero candidates match any slot in T -> 0 LLM calls, no pending state.
+    let mut no_match = drama.clone();
+    no_match.characterizations_mut().candidates.retain(|c| c.actor == "香草");
+    let settings_fast = two_phase_settings(no_match, &chars);
+    let (offered_fast, fast_state) = run_two_phase_round(
+        &settings_fast,
+        DramaState::default(),
+        &chars,
+        0,
+        vec![],
+        "fast",
+        |_| unreachable!("fast path must not call Characterizations"),
+    );
+    assert!(offered_fast.is_none());
+    assert_eq!(
+        fast_state.last_trace.as_ref().unwrap()["characterizations"],
+        json!([])
+    );
+    assert_eq!(fast_state.directions.len(), 1);
+
+    // Newly arriving character in BackgroundUpdate.foreground (absent from committed foreground)
+    // is excluded from narrow and fast-paths cleanly without leaving a pending ordinary draw.
+    let mut arriving_only = drama.clone();
+    arriving_only
+        .characterizations_mut()
+        .candidates
+        .retain(|c| c.counterpart == "红豆");
+    let settings_arriving = two_phase_settings(arriving_only, &chars);
+    let committed_without_azuki = vec!["巧克力".into(), "香草".into(), "椰子".into()];
+    let (offered_arriving, arriving_state) = run_two_phase_round_with_committed(
+        &settings_arriving,
+        DramaState::default(),
+        &committed_without_azuki,
+        &chars,
+        0,
+        vec![],
+        "arriving",
+        |_| unreachable!("newly arriving counterpart must not enter Characterizations before commit"),
+    );
+    assert!(offered_arriving.is_none());
+    assert!(!arriving_state.has_pending_ordinary_draw());
+    assert_eq!(
+        arriving_state.last_trace.as_ref().unwrap()["characterizations"],
+        json!([])
+    );
+    assert_eq!(arriving_state.directions.len(), 1);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn characterization_preference_probability_routes_at_zero_default_and_one() {
+    use nekos::components::planning::characterization::Candidate;
+    use nekos::components::planning::drama::realization::{Profile, Relation, Target};
+
+    let chars = vec![
+        "巧克力".into(),
+        "香草".into(),
+        "红豆".into(),
+        "椰子".into(),
+        "枫".into(),
+    ];
+    let mut drama = config();
+    drama.intervention_mut().activity_coupling.enabled = false;
+    drama.facets_mut().retain(|f| f.id == "chocola_1");
+    drama.facets_mut()[0].profiles = vec![Profile {
+        scale: Scale::SingleBeat,
+        scale_weight: 1,
+        relation_weight: 1,
+        required: true,
+        relation: Relation::Interaction,
+        target: Target::SceneParticipant,
+    }];
+    *drama.probability_divisor_mut() = 0.00001;
+    *drama.cast_size_weights_mut() = nekos::components::planning::CastSizeWeights {
+        single: 1,
+        pair: 0,
+        trio: 0,
+    };
+    drama.characterizations_mut().enabled = true;
+    drama.characterizations_mut().candidates = vec![Candidate {
+        id: "choc:azuki".into(),
+        actor: "巧克力".into(),
+        facet_id: "chocola_1".into(),
+        counterpart: "红豆".into(),
+        characterization: "主动找红豆".into(),
+        prerequisite: "红豆在场".into(),
+        weight: 1,
+    }];
+
+    // p = 1.0 always picks T_app ("红豆") and attaches characterization.
+    *drama.characterization_preference_probability_mut() = 1.0;
+    let settings_one = two_phase_settings(drama.clone(), &chars);
+    for i in 0..20 {
+        let (_, state) = run_two_phase_round(
+            &settings_one,
+            DramaState::default(),
+            &chars,
+            0,
+            vec![],
+            &format!("pref-one-{i}"),
+            |_| vec!["choc:azuki".into()],
+        );
+        let sel = &state.directions[0].core.selections[0];
+        assert_eq!(sel.realization.counterpart().map(String::as_str), Some("红豆"));
+        assert_eq!(sel.characterization.as_ref().map(|c| c.id.as_str()), Some("choc:azuki"));
+    }
+
+    // p = 0.0 never boosts T_app (can pick other counterparts), but still attaches characterization when roll lands on "红豆".
+    *drama.characterization_preference_probability_mut() = 0.0;
+    let settings_zero = two_phase_settings(drama.clone(), &chars);
+    let mut zero_azuki = 0usize;
+    let mut zero_other = 0usize;
+    for i in 0..48 {
+        let (_, state) = run_two_phase_round(
+            &settings_zero,
+            DramaState::default(),
+            &chars,
+            0,
+            vec![],
+            &format!("pref-zero-{i}"),
+            |_| vec!["choc:azuki".into()],
+        );
+        let sel = &state.directions[0].core.selections[0];
+        if sel.realization.counterpart().map(String::as_str) == Some("红豆") {
+            zero_azuki += 1;
+            assert_eq!(sel.characterization.as_ref().map(|c| c.id.as_str()), Some("choc:azuki"));
+        } else {
+            zero_other += 1;
+            assert!(sel.characterization.is_none());
+        }
+    }
+    assert!(zero_azuki > 0 && zero_other > 0, "z_a={zero_azuki} z_o={zero_other}");
+
+    // p = 0.65 boosts T_app above p = 0.0 while still leaving non-T_app outcomes reachable.
+    *drama.characterization_preference_probability_mut() = 0.65;
+    let settings_mid = two_phase_settings(drama, &chars);
+    let mut mid_azuki = 0usize;
+    let mut mid_other = 0usize;
+    for i in 0..48 {
+        let (_, state) = run_two_phase_round(
+            &settings_mid,
+            DramaState::default(),
+            &chars,
+            0,
+            vec![],
+            &format!("pref-zero-{i}"),
+            |_| vec!["choc:azuki".into()],
+        );
+        let sel = &state.directions[0].core.selections[0];
+        if sel.realization.counterpart().map(String::as_str) == Some("红豆") {
+            mid_azuki += 1;
+            assert_eq!(sel.characterization.as_ref().map(|c| c.id.as_str()), Some("choc:azuki"));
+        } else {
+            mid_other += 1;
+            assert!(sel.characterization.is_none());
+        }
+    }
+    assert!(mid_azuki > zero_azuki && mid_other > 0, "mid_a={mid_azuki} zero_a={zero_azuki} mid_o={mid_other}");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn deferred_install_never_prematurely_releases_live_required_counterpart() {
+    use nekos::components::planning::background::{BackgroundAction, BackgroundUpdate};
+    use nekos::components::planning::characterization::Candidate;
+    use nekos::components::planning::drama::realization::{
+        Counterpart, Profile, Relation, Relationship, Target,
+    };
+    use nekos::components::planning::{
+        CharacterizationsResult, EventsResult, InteractionResult, PersonaResult, Recognition,
+        RecognitionResult,
+    };
+
+    let chars = vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()];
+    let mut drama = config();
+    drama.intervention_mut().activity_coupling.enabled = false;
+    drama.facets_mut().retain(|f| f.id == "chocola_1");
+    drama.facets_mut()[0].profiles = vec![Profile {
+        scale: Scale::SingleBeat,
+        scale_weight: 1,
+        relation_weight: 1,
+        required: true,
+        relation: Relation::Interaction,
+        target: Target::SceneNpc,
+    }];
+    *drama.probability_divisor_mut() = 0.00001;
+    *drama.cast_size_weights_mut() = nekos::components::planning::CastSizeWeights {
+        single: 1,
+        pair: 0,
+        trio: 0,
+    };
+    drama.characterizations_mut().enabled = true;
+    *drama.characterization_preference_probability_mut() = 1.0;
+    drama.characterizations_mut().candidates = vec![
+        Candidate {
+            id: "choc:coconut".into(),
+            actor: "巧克力".into(),
+            facet_id: "chocola_1".into(),
+            counterpart: "椰子".into(),
+            characterization: "找椰子".into(),
+            prerequisite: "椰子在场".into(),
+            weight: 1,
+        },
+        Candidate {
+            id: "choc:vanilla".into(),
+            actor: "巧克力".into(),
+            facet_id: "chocola_1".into(),
+            counterpart: "香草".into(),
+            characterization: "找香草".into(),
+            prerequisite: "香草在场".into(),
+            weight: 1,
+        },
+    ];
+    let mut base = crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap();
+    let mut rel_cfg = base.planner.take().unwrap();
+    rel_cfg.characters = chars.clone();
+    rel_cfg.relationships.enabled = true;
+    rel_cfg.relationships.base_probability = 0.0;
+    rel_cfg
+        .relationships
+        .groups
+        .retain(|g| chars.contains(&g.actor) && chars.contains(&g.counterpart));
+    let kept_ids: std::collections::BTreeSet<String> = rel_cfg
+        .relationships
+        .groups
+        .iter()
+        .flat_map(|g| g.candidate_ids.iter().cloned())
+        .collect();
+    rel_cfg
+        .relationships
+        .candidates
+        .retain(|c| kept_ids.contains(&c.id));
+    let checked_cfg = nekos::components::planning::config::CheckedPlanningConfig::new(
+        rel_cfg,
+        Some(drama.check(&chars).unwrap()),
+    )
+    .unwrap();
+
+    // Existing live multi-beat direction has actor "红豆" with required counterpart "椰子".
+    let live_direction = Direction {
+        core: DirectionCore {
+            id: "live-azuki".into(),
+            selections: vec![selection("红豆", "chocola_1", Some("椰子"), Scale::MultiBeat)],
+            created_turn: 1,
+            created_at: "2025-12-31T23:50:00Z".into(),
+            status: Status::Pending,
+            evidence: vec![],
+            reason: String::new(),
+        },
+        opening: None,
+    };
+    let mut initial_drama = DramaState::default();
+    initial_drama.directions.push(live_direction);
+    initial_drama.cooldown_remaining = 0;
+
+    let mut planner = two_phase_session(
+        &checked_cfg,
+        initial_drama,
+        chars.clone(),
+        0,
+        "protect-coconut",
+    );
+    let bg = planner
+        .check_background(nekos::components::planning::Background::new(
+            BackgroundUpdate {
+                target_time: "2026-01-01T00:00:00Z".into(),
+                foreground: chars.clone(),
+                visible: vec![],
+                updates: Vec::<BackgroundAction>::new(),
+            },
+        ))
+        .unwrap();
+    let eligibility = vec![
+        nekos::components::planning::drama::Eligibility {
+            actor: "巧克力".into(),
+            available: true,
+            exclusions: vec![],
+            active_facets: vec![],
+            present: true,
+        },
+        nekos::components::planning::drama::Eligibility {
+            actor: "香草".into(),
+            available: true,
+            exclusions: vec![],
+            active_facets: vec![],
+            present: true,
+        },
+        nekos::components::planning::drama::Eligibility {
+            actor: "椰子".into(),
+            available: true,
+            exclusions: vec![],
+            active_facets: vec![],
+            present: true,
+        },
+        nekos::components::planning::drama::Eligibility {
+            actor: "红豆".into(),
+            available: false,
+            exclusions: vec![],
+            active_facets: vec![],
+            present: true,
+        },
+    ];
+    let checked = vec![
+        RecognitionResult::Persona(PersonaResult {
+            eligibility,
+            appearances: vec![],
+        }),
+        RecognitionResult::Interaction(InteractionResult {
+            activity_recheck: None,
+            activity_turns: vec![],
+            required_actors: vec![],
+            pending_requests: vec![],
+        }),
+        RecognitionResult::Events(EventsResult {
+            reviews: serde_json::from_value(json!([{
+                "direction_id": "live-azuki",
+                "status": "pending",
+                "evidence": []
+            }]))
+            .unwrap(),
+            facts: serde_json::from_value(json!({"events":[],"event_updates":[],"hooks":[]}))
+                .unwrap(),
+            block_new_reason: None,
+        }),
+        RecognitionResult::Relationships(nekos::components::planning::RelationshipsResult {
+            opportunities: vec![],
+            realizations: vec![],
+            block_new_reason: None,
+        }),
+    ]
+    .into_iter()
+    .map(|value| planner.check_recognition(Recognition::new(value), &bg))
+    .collect::<nekos::Result<Vec<_>>>()
+    .unwrap();
+    let deferred = planner.characterization_template().unwrap().unwrap();
+    planner
+        .prepare_recognitions(bg, checked)
+        .unwrap()
+        .apply(&mut planner)
+        .unwrap();
+
+    assert!(planner.has_pending_ordinary_draw());
+    assert!(planner.finalize_relationship_characterization().is_err());
+    assert!(
+        planner
+            .state()
+            .drama
+            .as_ref()
+            .unwrap()
+            .clone()
+            .accept_comedy_opening("live-azuki", None)
+            .is_err()
+    );
+    let before_resolve = planner.state().drama.as_ref().unwrap();
+    assert_eq!(before_resolve.directions.len(), 1);
+    assert_eq!(before_resolve.directions[0].core.id, "live-azuki");
+    assert_eq!(before_resolve.directions[0].core.status, Status::Pending);
+    assert!(before_resolve.pressure > 0.0);
+
+    // Resolving with choc:vanilla picks "香草" and leaves live-azuki ("椰子") intact.
+    let drawn = deferred.narrow(&planner).unwrap().unwrap();
+    assert_eq!(drawn.ids(), &["choc:coconut", "choc:vanilla"]);
+    let checked_verdicts = drawn
+        .check_output(CharacterizationsResult {
+            characterizations: vec!["choc:vanilla".into()],
+        })
+        .unwrap();
+    planner
+        .apply_draw_characterizations(checked_verdicts)
+        .unwrap();
+    assert!(!planner.has_pending_ordinary_draw());
+    planner.finalize_relationship_characterization().unwrap();
+
+    let resolved = planner.state().drama.as_ref().unwrap();
+    assert!(resolved.pressure.abs() < f64::EPSILON);
+    assert_eq!(resolved.directions.len(), 2);
+    assert_eq!(resolved.directions[0].core.id, "live-azuki");
+    assert_eq!(resolved.directions[0].core.status, Status::Pending);
+    assert!(resolved.ended.is_empty());
+    assert!(resolved.replaced.is_empty());
+    assert_eq!(
+        resolved.directions[1].core.selections[0].realization.relationship,
+        Relationship::Required {
+            relation: Relation::Interaction,
+            counterpart: Counterpart::Npc("香草".into()),
+        }
+    );
 }

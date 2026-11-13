@@ -184,6 +184,7 @@ impl DramaState {
     ) -> Result<()> {
         let DramaAdvanceContext {
             config,
+            committed_foreground,
             player,
             seed,
             turn,
@@ -222,28 +223,46 @@ impl DramaState {
                 self.allocation_budget(config).remaining(),
             ) {
                 trace.casting = Some(casting);
-                let (selections, kept_in_scene) =
-                    self.realize_selections(ctx, &eligibility, leave, slots);
+                let (prepared_slots, kept_in_scene) =
+                    self.prepare_ordinary_slots(ctx, &eligibility, leave, slots);
                 trace.kept_in_scene = Some(kept_in_scene);
-                if selections.is_empty() {
+                if prepared_slots.is_empty() {
                     trace.skip = Some("no cast actor has a legal counterpart in her scene".into());
                     return Ok(());
                 }
-                trace.realizations = Some(selections.clone());
-                let direction = Direction {
-                    core: DirectionCore {
-                        id: format!("drama-{:x}", Sha256::digest(seed)),
-                        selections,
-                        created_turn: turn,
-                        created_at: at.into(),
-                        status: Status::Pending,
-                        evidence: vec![],
-                        reason: String::new(),
-                    },
-                    opening: None,
-                };
-                self.prepare_allocation(direction, &eligibility, config, turn)?
-                    .install();
+                let characterizations = config.characterizations();
+                let has_candidates = characterizations
+                    .offered(committed_foreground, player)
+                    .into_iter()
+                    .any(|c| {
+                        prepared_slots.iter().any(|slot| {
+                            c.actor == slot.actor
+                                && c.facet_id == slot.facet.id
+                                && slot
+                                    .realization
+                                    .options
+                                    .iter()
+                                    .flatten()
+                                    .any(|cp| cp.name() == &c.counterpart)
+                        })
+                    });
+                if has_candidates {
+                    self.pending_ordinary_draw = Some(super::PendingOrdinaryDraw {
+                        seed: seed.to_owned(),
+                        turn,
+                        at: at.into(),
+                        slots: prepared_slots,
+                        eligibility: eligibility.iter().map(Candidate::projection).collect(),
+                    });
+                } else {
+                    self.install_fast_ordinary_draw(
+                        ctx,
+                        prepared_slots,
+                        &eligibility,
+                        trace,
+                        characterizations.enabled,
+                    )?;
+                }
             }
         }
         Ok(())
@@ -251,13 +270,65 @@ impl DramaState {
 }
 
 impl DramaState {
-    fn realize_selections(
+    fn install_fast_ordinary_draw(
+        &mut self,
+        ctx: &DramaAdvanceContext<'_>,
+        prepared_slots: Vec<super::PendingOrdinarySlot>,
+        eligibility: &[Candidate],
+        trace: &mut DramaTrace,
+        characterizations_enabled: bool,
+    ) -> Result<()> {
+        let DramaAdvanceContext {
+            config,
+            seed,
+            turn,
+            at,
+            ..
+        } = *ctx;
+        let selections: Vec<Selection> = prepared_slots
+            .into_iter()
+            .map(|slot| {
+                let (index, _) = pick(
+                    seed,
+                    &format!("counterpart-{}", slot.actor),
+                    &slot.realization.weights,
+                );
+                Selection {
+                    characterization: None,
+                    actor: slot.actor,
+                    facet: slot.facet,
+                    realization: slot.realization.into_realization(index),
+                    stays_in: slot.stays_in,
+                }
+            })
+            .collect();
+        trace.realizations = Some(selections.clone());
+        if characterizations_enabled {
+            trace.characterizations = Some(Vec::new());
+        }
+        let direction = Direction {
+            core: DirectionCore {
+                id: format!("drama-{:x}", Sha256::digest(seed)),
+                selections,
+                created_turn: turn,
+                created_at: at.into(),
+                status: Status::Pending,
+                evidence: vec![],
+                reason: String::new(),
+            },
+            opening: None,
+        };
+        self.prepare_allocation(direction, eligibility, config, turn)?
+            .install();
+        Ok(())
+    }
+    fn prepare_ordinary_slots(
         &self,
         ctx: &DramaAdvanceContext<'_>,
         eligibility: &[Candidate],
         leave: &BTreeMap<String, DeparturePermission>,
         slots: Vec<CastSlot>,
-    ) -> (Vec<Selection>, Vec<String>) {
+    ) -> (Vec<super::PendingOrdinarySlot>, Vec<String>) {
         let DramaAdvanceContext {
             config,
             player,
@@ -265,7 +336,7 @@ impl DramaState {
             at,
             ..
         } = *ctx;
-        let mut selections = Vec::new();
+        let mut prepared = Vec::new();
         let mut kept_in_scene = Vec::new();
         for s in slots {
             // Not ready to walk away from her scene: only others in it.
@@ -285,39 +356,91 @@ impl DramaState {
                     }
                 }
             }
-            if crate::components::planning::drama::realization::legal_profiles(
-                &s.facet, &s.actor, &local, player,
-            )
-            .is_empty()
-            {
+            let scene_participants = scene.map(|sc| sc.participants.as_slice());
+            let busy = self.partner_weights(config, &local, at, &s.actor, player);
+            let Some(realization) = crate::components::planning::drama::realization::prepare_slot(
+                &s.facet,
+                &s.actor,
+                &local,
+                player,
+                seed,
+                &busy,
+                scene_participants,
+            ) else {
                 kept_in_scene.push(s.actor);
                 continue;
-            }
-            let busy = self.partner_weights(config, &local, at, &s.actor, player);
-            let realization = crate::components::planning::drama::realization::sample_weighted(
-                &s.facet, &s.actor, &local, player, seed, &busy,
-            );
-            let stays_in = if let Some(scene) = scene {
-                // A player target outside her scene would also mean leaving it.
-                if realization
-                    .counterpart()
-                    .is_some_and(|c| !scene.participants.contains(c))
-                {
-                    kept_in_scene.push(s.actor);
-                    continue;
-                }
-                Some(scene.matter.clone())
-            } else {
-                None
             };
-            selections.push(Selection {
-                characterization: None,
+            prepared.push(super::PendingOrdinarySlot {
                 actor: s.actor,
                 facet: s.facet.into(),
                 realization,
-                stays_in,
+                stays_in: scene.map(|sc| sc.matter.clone()),
             });
         }
-        (selections, kept_in_scene)
+        (prepared, kept_in_scene)
+    }
+
+    pub(crate) fn resolve_pending_ordinary_draw(
+        &mut self,
+        config: &DramaConfig<super::ConfigChecked>,
+        verdicts: &[String],
+    ) -> Result<String> {
+        let pending = self
+            .pending_ordinary_draw
+            .take()
+            .ok_or_else(|| invalid("no pending ordinary draw to resolve"))?;
+        let mut selections = Vec::with_capacity(pending.slots.len());
+        let mut draw_traces = Vec::with_capacity(pending.slots.len());
+        for slot in &pending.slots {
+            let (chosen_index, chosen, draw_trace) = config.characterizations().resolve_slot(
+                &slot.actor,
+                &slot.facet.id,
+                &slot.realization.options,
+                &slot.realization.weights,
+                verdicts,
+                &pending.seed,
+            );
+            draw_traces.push(draw_trace);
+            selections.push(Selection {
+                characterization: chosen,
+                actor: slot.actor.clone(),
+                facet: slot.facet.clone(),
+                realization: slot.realization.clone().into_realization(chosen_index),
+                stays_in: slot.stays_in.clone(),
+            });
+        }
+        let direction_id = format!("drama-{:x}", Sha256::digest(&pending.seed));
+        let direction = Direction {
+            core: DirectionCore {
+                id: direction_id.clone(),
+                selections: selections.clone(),
+                created_turn: pending.turn,
+                created_at: pending.at.clone(),
+                status: Status::Pending,
+                evidence: vec![],
+                reason: String::new(),
+            },
+            opening: None,
+        };
+        let allocation = match self.prepare_allocation_from_eligibility(
+            direction,
+            pending.eligibility.clone(),
+            config,
+            pending.turn,
+        ) {
+            Ok(allocation) => allocation,
+            Err(err) => {
+                self.pending_ordinary_draw = Some(pending);
+                return Err(err);
+            }
+        };
+        allocation.install();
+        if let Some(trace) = self.last_trace.as_mut() {
+            trace["characterizations"] = serde_json::to_value(&draw_traces)?;
+            trace["realizations"] = serde_json::to_value(&selections)?;
+            trace["pressure_after"] = serde_json::json!(self.pressure);
+            trace["cooldown_after"] = serde_json::json!(self.cooldown_remaining);
+        }
+        Ok(direction_id)
     }
 }

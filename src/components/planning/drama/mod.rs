@@ -207,6 +207,37 @@ pub struct DramaState {
     pub replaced: Vec<Replacement>,
     pub ended: Vec<RetiredDirection>,
     pub last_trace: Option<serde_json::Value>,
+    #[serde(skip)]
+    pub(crate) pending_ordinary_draw: Option<PendingOrdinaryDraw>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PendingOrdinarySlot {
+    pub actor: String,
+    pub facet: SelectedFacet,
+    pub realization: realization::PreparedSlot,
+    pub stays_in: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PendingOrdinaryDraw {
+    pub seed: String,
+    pub turn: usize,
+    pub at: String,
+    pub slots: Vec<PendingOrdinarySlot>,
+    pub eligibility: Vec<Eligibility>,
+}
+
+impl DramaState {
+    pub fn has_pending_ordinary_draw(&self) -> bool {
+        self.pending_ordinary_draw.is_some()
+    }
+
+    pub(crate) fn pending_ordinary_slots(&self) -> &[PendingOrdinarySlot] {
+        self.pending_ordinary_draw
+            .as_ref()
+            .map_or(&[], |pending| pending.slots.as_slice())
+    }
 }
 
 mod advance;
@@ -391,6 +422,11 @@ impl DirectionCore {
     pub fn is_realized(&self, selection: &Selection) -> bool {
         self.evidence.iter().any(|e| selection.is_realized_by(e))
     }
+}
+
+pub(crate) fn roll_f64(seed: &str, label: &str) -> f64 {
+    let mut rng = StdRng::from_seed(Sha256::digest(format!("{seed}\n{label}")).into());
+    rng.random()
 }
 
 pub(crate) fn pick(seed: &str, label: &str, weights: &[u64]) -> (usize, u64) {
@@ -1126,6 +1162,7 @@ mod tests {
         let config = DramaConfig::new(
             crate::components::planning::characterization::Config {
                 enabled: false,
+                characterization_preference_probability: 0.65,
                 candidates: vec![],
             },
             crate::components::planning::drama::events::CreativePlanningConfig {

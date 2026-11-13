@@ -96,10 +96,8 @@ fn future_rejection_keeps_event_source_resolvable() {
             unresolved: "next".into(),
         }),
     };
-    let mut drama = DramaState {
-        directions: vec![direction],
-        ..Default::default()
-    };
+    let mut drama = DramaState::default();
+    drama.directions = vec![direction];
     drama.creative.events.push(ActualEvent {
         id: "event".into(),
         source_direction: Some("direction".into()),

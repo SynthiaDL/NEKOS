@@ -15,6 +15,7 @@ pub(crate) enum CreativeTarget {
 #[derive(Clone, Copy)]
 pub struct DramaAdvanceContext<'a> {
     pub config: &'a super::DramaConfig<super::ConfigChecked>,
+    pub committed_foreground: &'a [String],
     pub player: &'a str,
     pub seed: &'a str,
     pub turn: usize,
@@ -55,6 +56,11 @@ impl DramaState {
             minutes,
             ..
         } = *ctx;
+        if self.has_pending_ordinary_draw() {
+            return Err(invalid(
+                "pending ordinary draw must be resolved before advancing",
+            ));
+        }
         self.apply_reviews(reviews, turn);
         let mut trace = DramaTrace::new(ctx, a, self);
         trace.assessment.eligibility = candidates

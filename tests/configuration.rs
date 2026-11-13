@@ -1256,6 +1256,67 @@ fn facet_comedy_configuration_is_explicit_and_validated_even_when_disabled() {
 }
 
 #[test]
+fn characterization_preference_probability_and_relationship_defaults_are_explicit_and_validated() {
+    let source = include_str!("../planning.toml");
+    let config =
+        crate::common::config_with_source("planning_config", source, Path::new(".")).unwrap();
+    let drama = config.drama_designer.as_ref().unwrap();
+    assert!((drama.characterization_preference_probability() - 0.65).abs() < f64::EPSILON);
+    assert!((config.planner.as_ref().unwrap().relationships.base_probability - 0.0).abs() < f64::EPSILON);
+    assert!(
+        (config
+            .planner
+            .as_ref()
+            .unwrap()
+            .relationships
+            .missed_probability_step
+            - 0.02)
+            .abs()
+            < f64::EPSILON
+    );
+
+    for drama_enabled in [true, false] {
+        for char_enabled in [true, false] {
+            let scoped = source
+                .replace(
+                    "[drama_designer]\nenabled = true",
+                    &format!("[drama_designer]\nenabled = {drama_enabled}"),
+                )
+                .replace(
+                    "characterizations_enabled = true",
+                    &format!("characterizations_enabled = {char_enabled}"),
+                );
+            for bad_value in ["-0.1", "1.1", "nan", "inf", "-inf"] {
+                let bad = scoped.replace(
+                    "characterization_preference_probability = 0.65",
+                    &format!("characterization_preference_probability = {bad_value}"),
+                );
+                assert!(
+                    crate::common::config_with_source("planning_config", &bad, Path::new("."))
+                        .is_err(),
+                    "drama_enabled={drama_enabled} char_enabled={char_enabled} val={bad_value}"
+                );
+            }
+            let missing = scoped.replace("characterization_preference_probability = 0.65\n", "");
+            assert!(
+                crate::common::config_with_source("planning_config", &missing, Path::new("."))
+                    .is_err()
+            );
+            for boundary in ["0.0", "1.0"] {
+                let ok = scoped.replace(
+                    "characterization_preference_probability = 0.65",
+                    &format!("characterization_preference_probability = {boundary}"),
+                );
+                assert!(
+                    crate::common::config_with_source("planning_config", &ok, Path::new("."))
+                        .is_ok()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn repetition_actors_must_belong_to_planning_roster_when_planning_is_enabled() {
     let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
     config.review.repetition.enabled = true;

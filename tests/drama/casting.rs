@@ -181,12 +181,12 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
         }
         assert_eq!(counts.len(), 5);
         assert!(
-            (1800..2200).contains(&counts[sister]),
+            (850..1150).contains(&counts[sister]),
             "{actor}: {counts:?}"
         );
         for (name, count) in &counts {
             if name != sister {
-                assert!((380..620).contains(count), "{actor}: {counts:?}");
+                assert!((620..880).contains(count), "{actor}: {counts:?}");
             }
         }
     }
@@ -206,7 +206,7 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
         }
     }
     assert!((850..1150).contains(&solo));
-    assert!((2300..2700).contains(&sister));
+    assert!((1100..1400).contains(&sister));
 
     // An unavailable sister gets no draw; remaining candidates stay uniform.
     f.profiles[0].required = true;
@@ -266,4 +266,105 @@ fn ordinary_counterparts_busy_elsewhere_are_drawn_less_often_and_idle_streams_ar
     }
     assert!(counts["红豆"] > 0);
     assert!(counts["椰子"] > 4 * counts["红豆"]);
+}
+
+#[test]
+fn core_counterpart_weights_give_sister_and_player_25_percent_each_when_five_plus_named() {
+    let c = catalog();
+    let mut facet = c.facets()[0].clone();
+    facet.impact = Impact::SingleOrMultiBeat;
+    facet.profiles = vec![Profile {
+        scale: Scale::SingleBeat,
+        scale_weight: 1,
+        relation_weight: 1,
+        required: true,
+        relation: Relation::Interaction,
+        target: Target::SceneParticipant,
+    }];
+
+    // Named = 5 with both paired sister and player present: 25% sister + 25% player + 50% others.
+    let pool_five: Vec<_> = ["巧克力", "香草", "红豆", "椰子", "枫"]
+        .into_iter()
+        .map(|name| eligible(name, true))
+        .collect();
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for seed in 0..8000 {
+        let s = sample(&facet, "巧克力", &pool_five, "嘉祥", &seed.to_string());
+        *counts.entry(s.counterpart().cloned().unwrap()).or_default() += 1;
+    }
+    assert_eq!(counts.len(), 5);
+    assert!((1800..2200).contains(&counts["香草"]), "{counts:?}");
+    assert!((1800..2200).contains(&counts["嘉祥"]), "{counts:?}");
+    for other in ["红豆", "椰子", "枫"] {
+        assert!((1150..1520).contains(&counts[other]), "{other}: {counts:?}");
+    }
+
+    // Optional profile strictly preserves 1 / (named + 1) Solo rate alongside 25% + 25% + 50%.
+    facet.profiles[0].required = false;
+    let mut solo = 0usize;
+    let mut opt_counts = std::collections::BTreeMap::<String, usize>::new();
+    for seed in 0..6000 {
+        let s = sample(&facet, "巧克力", &pool_five, "嘉祥", &seed.to_string());
+        match s.counterpart().cloned() {
+            None => solo += 1,
+            Some(cp) => *opt_counts.entry(cp).or_default() += 1,
+        }
+    }
+    assert!((850..1150).contains(&solo), "solo={solo}");
+    assert!((1100..1400).contains(&opt_counts["香草"]), "{opt_counts:?}");
+    assert!((1100..1400).contains(&opt_counts["嘉祥"]), "{opt_counts:?}");
+    for other in ["红豆", "椰子", "枫"] {
+        assert!((700..970).contains(&opt_counts[other]), "{other}: {opt_counts:?}");
+    }
+
+    // Single core partner (草莓 has no paired sister, SceneParticipant adds player): 25% + 75%.
+    facet.profiles[0].required = true;
+    let pool_single_core: Vec<_> = ["草莓", "巧克力", "香草", "红豆", "椰子"]
+        .into_iter()
+        .map(|name| eligible(name, true))
+        .collect();
+    let mut single_counts = std::collections::BTreeMap::<String, usize>::new();
+    for seed in 0..8000 {
+        let s = sample(&facet, "草莓", &pool_single_core, "嘉祥", &seed.to_string());
+        *single_counts
+            .entry(s.counterpart().cloned().unwrap())
+            .or_default() += 1;
+    }
+    assert_eq!(single_counts.len(), 5);
+    assert!((1800..2200).contains(&single_counts["嘉祥"]), "{single_counts:?}");
+    for other in ["巧克力", "香草", "红豆", "椰子"] {
+        assert!(
+            (1320..1680).contains(&single_counts[other]),
+            "{other}: {single_counts:?}"
+        );
+    }
+
+    // Below 5 named targets (named = 4 and named = 3): uniform weights even with core partners.
+    let pool_four: Vec<_> = ["巧克力", "香草", "红豆", "椰子"]
+        .into_iter()
+        .map(|name| eligible(name, true))
+        .collect();
+    let mut four_counts = std::collections::BTreeMap::<String, usize>::new();
+    for seed in 0..4000 {
+        let s = sample(&facet, "巧克力", &pool_four, "嘉祥", &seed.to_string());
+        *four_counts
+            .entry(s.counterpart().cloned().unwrap())
+            .or_default() += 1;
+    }
+    assert_eq!(four_counts.len(), 4);
+    assert!(four_counts.values().all(|n| (850..1150).contains(n)), "{four_counts:?}");
+
+    let pool_three: Vec<_> = ["巧克力", "香草", "红豆"]
+        .into_iter()
+        .map(|name| eligible(name, true))
+        .collect();
+    let mut three_counts = std::collections::BTreeMap::<String, usize>::new();
+    for seed in 0..3000 {
+        let s = sample(&facet, "巧克力", &pool_three, "嘉祥", &seed.to_string());
+        *three_counts
+            .entry(s.counterpart().cloned().unwrap())
+            .or_default() += 1;
+    }
+    assert_eq!(three_counts.len(), 3);
+    assert!(three_counts.values().all(|n| (850..1150).contains(n)), "{three_counts:?}");
 }
