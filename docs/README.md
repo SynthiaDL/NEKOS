@@ -25,7 +25,7 @@
 | [正文重复修正](repetition.md) | 单次逐人物作用与完整桥段判断、规划保护及 SOFT 返修 | 重复输入、保护范围、反馈及 workflow 接线 |
 | [台词密度](line-density.md) | 回合提醒的作用与边界 | Writer 提醒及其注入方式 |
 | [后端](backends.md) | CLI/HTTP 协议、会话复用、失败与计量 | 传输、认证、会话策略、超时 |
-| [命令行](cli.md) | 配置装配、继续、分支、导出 | CLI 参数、命令与交互语义 |
+| [命令行](cli.md) | 配置装配、会话与分支、调试自省、流边界与中断、导出 | CLI 参数、命令、调试视图与交互语义 |
 | [人物指南编写](authoring/characters.md) | 事实与演出层次、分类、证据 | 人物指南结构、候选及原作解释 |
 | [评估原则](authoring/evaluation.md) | 可复现实验、质量维度、结论边界 | 评估方法、采纳标准 |
 | [角色化来源证据](reference/characterization-evidence.json) | 当前候选、facet 与指南解释的原作摘录（通过 `nekos-tools` 的 `evidence` 命令查询与维护） | 对应候选、facet 或指南解释及其证据 |
