@@ -1,7 +1,12 @@
 //! Validate startup settings, open storage, build clients, and enter the REPL.
 use nekos::{Result, config::StartupConfig, orchestrator::Orchestrator, storage::Storage};
-pub(super) fn run(config: StartupConfig) -> impl std::future::Future<Output = Result<()>> {
+use std::path::Path;
+pub(super) fn run(
+    config: StartupConfig,
+    config_path: &Path,
+) -> impl std::future::Future<Output = Result<std::process::ExitCode>> {
     // Keep the startup future, which owns the complete runtime, off its caller's stack.
+    let config_dir = config_path.parent().unwrap_or(Path::new("")).to_path_buf();
     Box::pin(async move {
         let prepared = config.prepare()?;
         let database = prepared.database();
@@ -14,7 +19,8 @@ pub(super) fn run(config: StartupConfig) -> impl std::future::Future<Output = Re
         let storage = Storage::open(database).await?;
         let player_character = prepared.player_character().clone();
         let runtime = Orchestrator::from_startup(storage, prepared)?;
-        super::repl::run(&runtime, &player_character).await
+        let scenes_dir = config_dir.join("scenes");
+        Box::pin(super::repl::run(&runtime, &player_character, scenes_dir)).await
     })
 }
 
@@ -32,7 +38,7 @@ mod tests {
             .unwrap()
             .resolve(std::path::Path::new("runtime.toml"), |_| None)
             .unwrap();
-        let error = super::run(config).await.unwrap_err();
+        let error = super::run(config, std::path::Path::new("runtime.toml")).await.unwrap_err();
         assert!(format!("{error:#}").contains("cache read ratio"));
         assert!(!database.parent().unwrap().exists());
     }

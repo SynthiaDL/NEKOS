@@ -3,7 +3,7 @@
 pub use rusqlite;
 
 /// SQLite layout version; independent of the schema versions of stored documents.
-pub const VERSION: i32 = 4;
+pub const VERSION: i32 = 5;
 pub const SQL: &str = include_str!("current.sql");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,10 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
     }
     if version == VERSION {
         return Ok(DatabaseState::Current);
+    }
+    if version == 4 {
+        validate_v4(db)?;
+        return Ok(DatabaseState::Legacy);
     }
     if matches!(version, 2 | 3) {
         validate_v1_to_v3(db)?;
@@ -68,6 +72,26 @@ pub fn inspect(db: &rusqlite::Connection) -> rusqlite::Result<DatabaseState> {
 
 /// Check the current table/column contract without creating or repairing anything.
 pub fn validate(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    for query in [
+        "SELECT run_key, request_json, output_json FROM prepared_results LIMIT 0",
+        "SELECT id, title, initial_time, context, created_at FROM scenes LIMIT 0",
+        "SELECT id, player_character, initial_time, scene_id, parent_session_id, parent_session_last_turn_id, context_revision, created_at FROM sessions LIMIT 0",
+        "SELECT id, session_id, parent_turn_id, request_id, turn_sequence, user_input, end_time, usage_json, created_at FROM turns LIMIT 0",
+        "SELECT session_id, last_turn_id FROM session_last_turns LIMIT 0",
+        "SELECT id, session_id, request_id, parent_turn_id, status, error, linked_turn_id, created_at, finished_at FROM generation_attempts LIMIT 0",
+        "SELECT attempt_id, stage_index, stage, backend, model, input, output, usage_json, duration_ms, request_attempts, retry_wait_ms, created_at FROM generation_stages LIMIT 0",
+        "SELECT scope_key, backend, model, session_id, lane, state, attempt_id, record_json, updated_at FROM backend_conversations LIMIT 0",
+        "SELECT scope_key, record_json FROM backend_prefix_caches LIMIT 0",
+        "SELECT turn_id, kind, version, payload_json FROM commit_documents LIMIT 0",
+        "SELECT session_id, kind, version, payload_json FROM initial_documents LIMIT 0",
+        "SELECT namespace, cache_key, kind, version, payload_json FROM derived_documents LIMIT 0",
+    ] {
+        db.prepare(query)?;
+    }
+    Ok(())
+}
+
+fn validate_v4(db: &rusqlite::Connection) -> rusqlite::Result<()> {
     for query in [
         "SELECT run_key, request_json, output_json FROM prepared_results LIMIT 0",
         "SELECT id, title, initial_time, context, created_at FROM scenes LIMIT 0",

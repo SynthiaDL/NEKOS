@@ -141,6 +141,8 @@ pub struct GenerationAttempt {
     pub parent_turn_id: Option<String>,
     pub status: AttemptStatus,
     pub linked_turn_id: Option<String>,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +150,7 @@ pub enum AttemptStatus {
     Running,
     Completed,
     Duplicate,
+    Cancelled,
     Failed { error: String },
 }
 impl AttemptStatus {
@@ -156,6 +159,7 @@ impl AttemptStatus {
             Self::Running => "running",
             Self::Completed => "completed",
             Self::Duplicate => "duplicate",
+            Self::Cancelled => "cancelled",
             Self::Failed { .. } => "failed",
         }
     }
@@ -170,6 +174,7 @@ impl AttemptStatus {
             ("running", None) => Ok(Self::Running),
             ("completed", None) => Ok(Self::Completed),
             ("duplicate", None) => Ok(Self::Duplicate),
+            ("cancelled", None) => Ok(Self::Cancelled),
             ("failed", Some(error)) => Ok(Self::Failed { error }),
             _ => Err(DocumentError::InvalidStoredDocument(format!(
                 "invalid generation attempt status/error combination: {status}"
@@ -178,8 +183,8 @@ impl AttemptStatus {
     }
     pub fn validate_linked_turn(&self, linked_turn_id: Option<&str>) -> Result<()> {
         match (self, linked_turn_id) {
-            (Self::Running | Self::Failed { .. }, None) => Ok(()),
-            (Self::Running | Self::Failed { .. }, Some(_)) => {
+            (Self::Running | Self::Cancelled | Self::Failed { .. }, None) => Ok(()),
+            (Self::Running | Self::Cancelled | Self::Failed { .. }, Some(_)) => {
                 Err(DocumentError::InvalidStoredDocument(format!(
                     "generation attempt with status {} cannot link a committed turn",
                     self.as_str()
@@ -209,6 +214,8 @@ struct AttemptWire {
     status: String,
     error: Option<String>,
     linked_turn_id: Option<String>,
+    created_at: i64,
+    finished_at: Option<i64>,
 }
 impl TryFrom<AttemptWire> for GenerationAttempt {
     type Error = DocumentError;
@@ -222,6 +229,8 @@ impl TryFrom<AttemptWire> for GenerationAttempt {
             parent_turn_id: w.parent_turn_id,
             status,
             linked_turn_id: w.linked_turn_id,
+            created_at: w.created_at,
+            finished_at: w.finished_at,
         })
     }
 }
@@ -230,7 +239,7 @@ impl Serialize for GenerationAttempt {
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        let mut state = serializer.serialize_struct("AttemptWire", 7)?;
+        let mut state = serializer.serialize_struct("AttemptWire", 9)?;
         state.serialize_field("id", &self.id)?;
         state.serialize_field("session_id", &self.session_id)?;
         state.serialize_field("request_id", &self.request_id)?;
@@ -238,6 +247,8 @@ impl Serialize for GenerationAttempt {
         state.serialize_field("status", self.status.as_str())?;
         state.serialize_field("error", &self.status.error())?;
         state.serialize_field("linked_turn_id", &self.linked_turn_id)?;
+        state.serialize_field("created_at", &self.created_at)?;
+        state.serialize_field("finished_at", &self.finished_at)?;
         state.end()
     }
 }
@@ -249,6 +260,7 @@ pub struct GenerationStage {
     pub stage: String,
     pub backend: String,
     pub model: String,
+    pub input: Option<String>,
     pub output: String,
     pub usage: Usage,
     pub duration_ms: u64,
@@ -436,7 +448,9 @@ mod choice_tests {
             "parent_turn_id": null,
             "status": "failed",
             "error": "failure",
-            "linked_turn_id": null
+            "linked_turn_id": null,
+            "created_at": 100,
+            "finished_at": 200
         });
         let attempt: GenerationAttempt = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(
@@ -455,7 +469,9 @@ mod choice_tests {
             "parent_turn_id": "t0",
             "status": "completed",
             "error": null,
-            "linked_turn_id": "t1"
+            "linked_turn_id": "t1",
+            "created_at": 100,
+            "finished_at": 200
         });
         let decoded: GenerationAttempt = serde_json::from_value(completed.clone()).unwrap();
         assert_eq!(decoded.linked_turn_id.as_deref(), Some("t1"));
@@ -468,12 +484,31 @@ mod choice_tests {
             "parent_turn_id": "t0",
             "status": "duplicate",
             "error": null,
-            "linked_turn_id": "t1"
+            "linked_turn_id": "t1",
+            "created_at": 100,
+            "finished_at": 200
         });
         let decoded_dup: GenerationAttempt = serde_json::from_value(duplicate.clone()).unwrap();
         assert_eq!(decoded_dup.status, AttemptStatus::Duplicate);
         assert_eq!(decoded_dup.linked_turn_id.as_deref(), Some("t1"));
         assert_eq!(serde_json::to_value(decoded_dup).unwrap(), duplicate);
+
+        let cancelled = json!({
+            "id": "a3",
+            "session_id": "s",
+            "request_id": "r",
+            "parent_turn_id": "t0",
+            "status": "cancelled",
+            "error": null,
+            "linked_turn_id": null,
+            "created_at": 100,
+            "finished_at": 150
+        });
+        let decoded_cancelled: GenerationAttempt =
+            serde_json::from_value(cancelled.clone()).unwrap();
+        assert_eq!(decoded_cancelled.status, AttemptStatus::Cancelled);
+        assert_eq!(decoded_cancelled.linked_turn_id, None);
+        assert_eq!(serde_json::to_value(decoded_cancelled).unwrap(), cancelled);
 
         for (status, error, linked_turn_id) in [
             ("running", json!("failure"), json!(null)),
@@ -487,6 +522,8 @@ mod choice_tests {
             ("duplicate", json!(null), json!(null)),
             ("completed", json!(null), json!("")),
             ("duplicate", json!(null), json!("   ")),
+            ("cancelled", json!("failure"), json!(null)),
+            ("cancelled", json!(null), json!("t1")),
         ] {
             let mut invalid = wire.clone();
             invalid["status"] = json!(status);

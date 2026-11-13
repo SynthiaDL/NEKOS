@@ -427,6 +427,7 @@ async fn decode_openai_response<T: DeserializeOwned>(
         value,
         usage: envelope.usage.unwrap_or_default().into(),
         metrics: ModelMetrics::default(),
+        input: None,
         context: (),
     })
 }
@@ -442,6 +443,7 @@ async fn decode_chat_completion_response<T: DeserializeOwned>(
         value,
         usage,
         metrics: ModelMetrics::default(),
+        input: None,
         context: Some(ModelContent::model_text(text)),
     })
 }
@@ -761,6 +763,7 @@ impl crate::inference::Backend for OpenAiClient {
                 value,
                 usage,
                 metrics,
+                input: model_input,
                 context: response,
             } = out;
             Ok(crate::inference::BackendResponse {
@@ -769,6 +772,7 @@ impl crate::inference::Backend for OpenAiClient {
                     value,
                     usage,
                     metrics,
+                    input: model_input,
                     context: (),
                 },
                 response,

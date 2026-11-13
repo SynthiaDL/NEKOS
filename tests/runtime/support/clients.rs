@@ -324,6 +324,7 @@ pub(crate) fn output<T, C: Default>(value: T) -> ModelOutput<T, C> {
             reasoning_tokens: 1,
             total_tokens: 15,
         },
+        input: None,
         context: C::default(),
     }
 }

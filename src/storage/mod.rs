@@ -16,11 +16,13 @@ mod sessions;
 #[derive(Clone)]
 pub struct Storage {
     connection: Connection,
+    path: std::path::PathBuf,
 }
 
 impl Storage {
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
+        let path_buf = path.to_path_buf();
         if path.exists() {
             // A writable SQLite open/close can recover journals or checkpoint WAL.
             // Refuse incompatible files through a read-only connection first.
@@ -37,7 +39,13 @@ impl Storage {
         }
         let connection = Connection::open(path).await?;
         connection.call_raw(initialize).await??;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            path: path_buf,
+        })
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 }
 

@@ -1,51 +1,140 @@
 use super::{
-    command::Command,
+    command::{Command, DramaAction, PlanningAction},
     files::{export_session, scan_scenes},
 };
 use nekos::components::context::persistence as context_storage;
 use nekos::components::scenes::SceneFile;
 use nekos::components::sessions;
 use nekos::contracts::Usage;
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, path::Path, path::PathBuf};
 
 #[test]
-fn command_parser_distinguishes_commands_and_turns() {
+fn command_parser_parses_core_repl_commands() {
     for (input, expected) in [
         (":quit", Command::Quit),
-        (":continue", Command::Turn(String::new())),
-        (":new", Command::New(None)),
-        (":new bakery", Command::New(Some("bakery".into()))),
-        (":scene list", Command::SceneList),
-        (":load", Command::SessionList),
-        (":load abc", Command::SessionLoad("abc".into())),
-        (":player", Command::PlayerShow),
-        (":fork turn-1", Command::Fork("turn-1".into())),
-        (":debug state", Command::DebugState),
-        (":debug planning", Command::DebugPlanning),
-        (":debug context", Command::DebugContext),
-        (":debug history", Command::DebugHistory),
-        (":debug attempts", Command::DebugAttempts),
-        (":debug attempt", Command::DebugAttempt(None)),
+        (":continue", Command::Continue),
+        (":retry", Command::Retry),
+        (":choose 2", Command::Choose(2)),
+        (":session new", Command::SessionNew(None)),
         (
-            ":debug attempt latest",
-            Command::DebugAttempt(Some("latest".into())),
+            ":session new bakery",
+            Command::SessionNew(Some("bakery".into())),
         ),
-        (":debug drama   ", Command::DebugDrama(None)),
+        (":scene list", Command::SceneList),
+        (":session list", Command::SessionList),
+        (":session load abc", Command::SessionLoad("abc".into())),
+        (":player", Command::PlayerShow),
+        (
+            ":fork turn-1",
+            Command::Fork {
+                turn: Some("turn-1".into()),
+                before: None,
+            },
+        ),
+        (
+            ":fork --before turn-1",
+            Command::Fork {
+                turn: None,
+                before: Some("turn-1".into()),
+            },
+        ),
+        (
+            ":fork",
+            Command::Fork {
+                turn: None,
+                before: None,
+            },
+        ),
     ] {
         assert_eq!(Command::parse(input).unwrap(), expected, "{input}");
     }
-    for input in [
-        "嘉祥：*沉默*",
-        "嘉祥：你好。",
-        r"unclosed ' quote ",
-        "  ordinary text  ",
+}
+
+#[test]
+fn command_parser_parses_debug_commands() {
+    for (input, expected) in [
+        (":debug state", Command::DebugState),
+        (":debug planning", Command::DebugPlanning(None)),
+        (
+            ":debug planning background",
+            Command::DebugPlanning(Some(PlanningAction::Background)),
+        ),
+        (":debug context", Command::DebugContext),
+        (":debug config", Command::DebugConfig),
+        (":debug lanes", Command::DebugLanes),
+        (
+            ":debug history",
+            Command::DebugHistory {
+                all: false,
+                limit: None,
+                turn: None,
+            },
+        ),
+        (
+            ":debug attempts",
+            Command::DebugAttempts {
+                all: false,
+                limit: None,
+                status: None,
+            },
+        ),
+        (
+            ":debug attempt",
+            Command::DebugAttempt {
+                selector: None,
+                turn: None,
+                stage: None,
+                input: false,
+            },
+        ),
+        (
+            ":debug attempt latest",
+            Command::DebugAttempt {
+                selector: Some("latest".into()),
+                turn: None,
+                stage: None,
+                input: false,
+            },
+        ),
+        (
+            ":debug attempt --input",
+            Command::DebugAttempt {
+                selector: None,
+                turn: None,
+                stage: None,
+                input: true,
+            },
+        ),
+        (":debug drama   ", Command::DebugDrama(None)),
+        (
+            ":debug drama draw",
+            Command::DebugDrama(Some(DramaAction::Draw)),
+        ),
+        (
+            ":debug drama show d23",
+            Command::DebugDrama(Some(DramaAction::Show("d23".into()))),
+        ),
     ] {
-        assert_eq!(Command::parse(input).unwrap(), Command::Turn(input.into()));
+        assert_eq!(Command::parse(input).unwrap(), expected, "{input}");
     }
-    for value in ["draw", "history", "json", "d23"] {
+}
+
+#[test]
+fn command_parser_parses_turns_and_escapes() {
+    for (input, expected) in [
+        ("嘉祥：*沉默*", "嘉祥：*沉默*"),
+        ("嘉祥：你好。", "嘉祥：你好。"),
+        (r"unclosed ' quote ", r"unclosed ' quote "),
+        ("  ordinary text  ", "  ordinary text  "),
+        ("1", "1"),
+        ("2", "2"),
+        ("::嘉祥：你好", ":嘉祥：你好"),
+        (":::triple", "::triple"),
+    ] {
         assert_eq!(
-            Command::parse(&format!(":debug drama {value}")).unwrap(),
-            Command::DebugDrama(Some(value.into()))
+            Command::parse(input).unwrap(),
+            Command::Turn(expected.into()),
+            "{input}"
         );
     }
 }
@@ -59,9 +148,19 @@ fn command_arguments_use_shell_quoting_and_escaping() {
     ] {
         assert_eq!(
             Command::parse(input).unwrap(),
-            Command::Export("exports/my session.md".into())
+            Command::Export {
+                force: false,
+                path: "exports/my session.md".into(),
+            }
         );
     }
+    assert_eq!(
+        Command::parse(":export --force target.md").unwrap(),
+        Command::Export {
+            force: true,
+            path: "target.md".into(),
+        }
+    );
     assert_eq!(
         Command::parse(":player '山田 太郎'").unwrap(),
         Command::PlayerSet("山田 太郎".into())
@@ -72,15 +171,24 @@ fn command_arguments_use_shell_quoting_and_escaping() {
     );
     assert_eq!(
         Command::parse(":export -- -notes.md").unwrap(),
-        Command::Export("-notes.md".into())
+        Command::Export {
+            force: false,
+            path: "-notes.md".into(),
+        }
     );
     assert_eq!(
         Command::parse(r":export 'C:\notes\session.md'").unwrap(),
-        Command::Export(r"C:\notes\session.md".into())
+        Command::Export {
+            force: false,
+            path: r"C:\notes\session.md".into(),
+        }
     );
     assert_eq!(
         Command::parse(":export '$HOME/*.md'").unwrap(),
-        Command::Export("$HOME/*.md".into())
+        Command::Export {
+            force: false,
+            path: "$HOME/*.md".into(),
+        }
     );
 }
 
@@ -89,9 +197,14 @@ fn invalid_commands_return_diagnostics_without_exiting() {
     for input in [
         ":",
         ":unknown",
+        ":new",
+        ":load",
         ":canon facts",
         ":continue extra",
         ":quit extra",
+        ":retry extra",
+        ":choose",
+        ":choose not_a_number",
         ":scene",
         ":scene load",
         ":scene list extra",
@@ -99,12 +212,10 @@ fn invalid_commands_return_diagnostics_without_exiting() {
         ":export   ",
         ":export my session.md",
         ":player 山田 太郎",
-        ":fork",
+        ":fork 1 --before 2",
         ":debug",
         ":debug dramas",
         ":debug drama draw extra",
-        ":load a b",
-        ":new a b",
         ":export 'unfinished",
         ":player \\",
         ":export --unknown",
@@ -129,7 +240,7 @@ fn help_is_generated_from_commands_and_written_to_stdout() {
         (":export --help", "<PATH>"),
         (":scene --help", "load"),
         (":debug --help", "attempts"),
-        (":debug drama --help", "draw|history|json|id"),
+        (":debug drama --help", "draw"),
     ] {
         let help = Command::parse(input).unwrap_err();
         assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
@@ -142,7 +253,7 @@ fn help_is_generated_from_commands_and_written_to_stdout() {
 }
 
 #[tokio::test]
-async fn export_includes_branch_ancestors_and_preserves_existing_files() {
+async fn export_includes_branch_ancestors_and_supports_force() {
     use nekos::storage::Storage;
     use tokio_rusqlite::rusqlite::{Connection, params};
 
@@ -190,10 +301,10 @@ async fn export_includes_branch_ancestors_and_preserves_existing_files() {
         )
         .unwrap();
         db.execute(
-                "INSERT INTO commit_documents VALUES (?1, 'nekos.narrative', 1, json_object('narrative', ?2, 'options', json('[]')))",
-                params![id, narrative],
-            )
-            .unwrap();
+            "INSERT INTO commit_documents VALUES (?1, 'nekos.narrative', 1, json_object('narrative', ?2, 'options', json('[]')))",
+            params![id, narrative],
+        )
+        .unwrap();
     }
     db.execute(
         "UPDATE session_last_turns SET last_turn_id='child' WHERE session_id=?1",
@@ -205,27 +316,51 @@ async fn export_includes_branch_ancestors_and_preserves_existing_files() {
         [&parent.id],
     )
     .unwrap();
-    let output = directory.path().join("猫娘 session.md");
+    let nested_output = directory.path().join("subdir/nested/猫娘 session.md");
+    // Auto-create parent directory and succeed
     assert_eq!(
-        export_session(&storage, &branch.id, &output).await.unwrap(),
+        export_session(&storage, &branch.id, &nested_output, false)
+            .await
+            .unwrap(),
         2
     );
-    let text = std::fs::read_to_string(&output).unwrap();
+    let text = std::fs::read_to_string(&nested_output).unwrap();
     assert!(text.contains(&branch.id));
     assert!(text.contains("嘉祥：早安。\n*伸懒腰*"));
     assert!(text.contains("香草：早安。\n\n巧克力：喵！"));
     assert!(text.contains("### Player input\n\n(continue)"));
     assert!(text.find("## Turn 1").unwrap() < text.find("## Turn 2").unwrap());
     assert!(!text.contains("SIBLING MUST NOT APPEAR"));
-    assert!(export_session(&storage, &branch.id, &output).await.is_err());
-    assert_eq!(std::fs::read_to_string(&output).unwrap(), text);
+
+    // Overwrite without force fails
+    assert!(
+        export_session(&storage, &branch.id, &nested_output, false)
+            .await
+            .is_err()
+    );
+    // Overwrite with force succeeds
+    assert_eq!(
+        export_session(&storage, &branch.id, &nested_output, true)
+            .await
+            .unwrap(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn export_handles_empty_session_and_missing_session() {
+    use nekos::storage::Storage;
+
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("game.sqlite3");
+    let storage = Storage::open(&database).await.unwrap();
 
     let empty = sessions::create_session(&storage, "2026-10-01T09:00:00Z", "嘉祥")
         .await
         .unwrap();
     let empty_output = directory.path().join("empty.md");
     assert_eq!(
-        export_session(&storage, &empty.id, &empty_output)
+        export_session(&storage, &empty.id, &empty_output, false)
             .await
             .unwrap(),
         0
@@ -237,7 +372,7 @@ async fn export_includes_branch_ancestors_and_preserves_existing_files() {
     );
     let missing_output = directory.path().join("missing.md");
     assert!(
-        export_session(&storage, "missing", &missing_output)
+        export_session(&storage, "missing", &missing_output, false)
             .await
             .is_err()
     );
@@ -263,12 +398,12 @@ async fn bundled_scenes_are_valid_unique_and_discoverable() {
 }
 
 #[test]
-fn usage_summaries_include_cached_tokens() {
+fn usage_summaries_include_cached_and_write_tokens() {
     let usages = [
         Usage {
             input_tokens: 10,
             cached_input_tokens: 6,
-            cache_write_input_tokens: 0,
+            cache_write_input_tokens: 2,
             output_tokens: 3,
             visible_output_tokens: 2,
             reasoning_tokens: 1,
@@ -277,7 +412,7 @@ fn usage_summaries_include_cached_tokens() {
         Usage {
             input_tokens: 20,
             cached_input_tokens: 15,
-            cache_write_input_tokens: 0,
+            cache_write_input_tokens: 5,
             output_tokens: 4,
             visible_output_tokens: 1,
             reasoning_tokens: 3,
@@ -287,6 +422,7 @@ fn usage_summaries_include_cached_tokens() {
     let total: Usage = usages.iter().sum();
     assert_eq!(total.input_tokens, 30);
     assert_eq!(total.cached_input_tokens, 21);
+    assert_eq!(total.cache_write_input_tokens, 7);
     assert_eq!(total.output_tokens, 7);
     assert_eq!(total.visible_output_tokens, 3);
     assert_eq!(total.reasoning_tokens, 4);
@@ -366,11 +502,13 @@ async fn executor_changes_selection_only_after_success_and_returns_data() {
     };
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "嘉祥").await.unwrap();
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
     assert_eq!(executor.current_session_id(), None);
     let missing = executor.execute(Command::DebugContext).await;
     assert!(matches!(missing.failure, Some(Failure::Command(_))));
-    let created = executor.execute(Command::New(None)).await;
+    let created = executor.execute(Command::SessionNew(None)).await;
     assert!(created.failure.is_none());
     let [Event::SessionCreated { session, .. }] = created.events.as_slice() else {
         panic!("expected session data")
@@ -405,7 +543,9 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     use super::{execute::Executor, result::Failure, terminal};
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
-    let mut executor = Executor::new(&runtime, "嘉祥").await.unwrap();
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
     let missing = executor.execute(Command::Turn(String::new())).await;
     assert!(matches!(&missing.failure, Some(Failure::Command(_))));
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -414,9 +554,15 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     assert!(
         String::from_utf8(err)
             .unwrap()
-            .contains("Please correct the input")
+            .contains("请修正输入后重试")
     );
-    assert!(executor.execute(Command::New(None)).await.failure.is_none());
+    assert!(
+        executor
+            .execute(Command::SessionNew(None))
+            .await
+            .failure
+            .is_none()
+    );
     let selected = executor.current_session_id().unwrap().to_owned();
     let failed = executor.execute(Command::Turn(String::new())).await;
     assert!(matches!(&failed.failure, Some(Failure::Turn(_))));
@@ -424,11 +570,11 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     terminal::render(&failed, &mut out, &mut err).unwrap();
     let error = String::from_utf8(err).unwrap();
     assert!(
-        error.contains("turn failed (nothing committed):")
+        error.contains("回合执行失败（未提交任何变更）:")
             && error.contains("offline writer failure"),
         "{error}"
     );
-    assert!(!error.contains("Please correct"));
+    assert!(!error.contains("请修正输入后重试"));
     assert!(out.is_empty());
     assert_eq!(executor.current_session_id(), Some(selected.as_str()));
     assert!(
@@ -437,7 +583,13 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
             .unwrap()
             .is_empty()
     );
-    let attempts = executor.execute(Command::DebugAttempts).await;
+    let attempts = executor
+        .execute(Command::DebugAttempts {
+            all: false,
+            limit: None,
+            status: None,
+        })
+        .await;
     assert!(attempts.failure.is_none());
 }
 
@@ -459,10 +611,475 @@ fn presentation_preserves_completed_effects_before_a_later_failure() {
     terminal::render(&execution, &mut out, &mut err).unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
-        "Imported scene scene from scenes/example.toml\n"
+        "已从 scenes/example.toml 导入场景 scene\n"
     );
     assert_eq!(
         String::from_utf8(err).unwrap(),
-        "command failed: create failed\nPlease correct the input and try again.\n"
+        "命令执行失败: create failed\n请修正输入后重试。\n"
     );
 }
+
+#[tokio::test]
+async fn retry_and_choose_guards_work_properly() {
+    use super::{execute::Executor, result::Failure};
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = offline_runtime(&directory.path().join("game.db")).await;
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
+    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+
+    // Retry when nothing has failed yet
+    let retry = executor.execute(Command::Retry).await;
+    assert!(matches!(&retry.failure, Some(Failure::Command(err)) if err.to_string().contains("没有可重试")));
+
+    // Choose when there are no options
+    let choose = executor.execute(Command::Choose(1)).await;
+    assert!(matches!(&choose.failure, Some(Failure::Command(err)) if err.to_string().contains("没有可供选择")));
+}
+
+#[tokio::test]
+async fn debug_config_and_lanes_return_structured_data() {
+    use super::{execute::Executor, result::Event};
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = offline_runtime(&directory.path().join("game.db")).await;
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
+    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+
+    let config_res = executor.execute(Command::DebugConfig).await;
+    assert!(config_res.failure.is_none());
+    assert!(matches!(config_res.events.as_slice(), [Event::Config(_)]));
+
+    let lanes_res = executor.execute(Command::DebugLanes).await;
+    assert!(lanes_res.failure.is_none());
+    assert!(matches!(lanes_res.events.as_slice(), [Event::Lanes(_)]));
+}
+
+#[test]
+fn tab_completion_completes_commands_scenes_and_sessions() {
+    use super::terminal::ReplHelper;
+    use rustyline::completion::Completer;
+
+    let history = rustyline::history::DefaultHistory::new();
+    let ctx = rustyline::Context::new(&history);
+    let helper = ReplHelper {
+        file_completer: rustyline::completion::FilenameCompleter::new(),
+        scene_ids: vec!["bakery".into(), "beach".into(), "cafe".into()],
+        session_ids: vec!["11223344".into(), "55667788".into()],
+    };
+
+    // Command prefix completion
+    let (start, matches) = helper.complete(":sess", 5, &ctx).unwrap();
+    assert_eq!(start, 0);
+    let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
+    assert_eq!(
+        displays,
+        vec![":session", ":session list", ":session new", ":session load"]
+    );
+
+    // Subcommand completion
+    let (start, matches) = helper.complete(":debug dr", 9, &ctx).unwrap();
+    assert_eq!(start, 0);
+    let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
+    assert_eq!(
+        displays,
+        vec![
+            ":debug drama",
+            ":debug drama draw",
+            ":debug drama history",
+            ":debug drama json",
+            ":debug drama show"
+        ]
+    );
+
+    // Scene ID completion for :session new
+    let (start, matches) = helper.complete(":session new b", 14, &ctx).unwrap();
+    assert_eq!(start, 13);
+    let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
+    assert_eq!(displays, vec!["bakery", "beach"]);
+
+    // Session short ID completion for :session load
+    let (start, matches) = helper.complete(":session load 5", 15, &ctx).unwrap();
+    assert_eq!(start, 14);
+    let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
+    assert_eq!(displays, vec!["55667788"]);
+
+    // Extra spaces in :session load and :session new
+    let (start, matches) = helper.complete(":session load   5", 17, &ctx).unwrap();
+    assert_eq!(start, 16);
+    let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
+    assert_eq!(displays, vec!["55667788"]);
+
+    let (start, matches) = helper.complete(":session new   b", 16, &ctx).unwrap();
+    assert_eq!(start, 15);
+    let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
+    assert_eq!(displays, vec!["bakery", "beach"]);
+
+    // Command option completion for :export --force
+    let (start, matches) = helper.complete(":export --f", 11, &ctx).unwrap();
+    assert_eq!(start, 0);
+    let displays: Vec<_> = matches.iter().map(|m| m.display.as_str()).collect();
+    assert_eq!(displays, vec![":export --force"]);
+
+    // File completion for :export, :export --force, :export -f, and :scene load
+    assert!(helper.complete(":export ", 8, &ctx).is_ok());
+    assert!(helper.complete(":export --force ", 16, &ctx).is_ok());
+    assert!(helper.complete(":export -f ", 11, &ctx).is_ok());
+    assert!(helper.complete(":scene load ", 12, &ctx).is_ok());
+    assert!(helper.complete(":scene load   ", 14, &ctx).is_ok());
+}
+
+async fn populate_two_turn_session<
+    W: nekos::inference::types::StructuredClient,
+    C: nekos::inference::types::StructuredClient,
+    P: nekos::inference::types::StructuredClient,
+>(
+    runtime: &nekos::orchestrator::Orchestrator<W, C, P>,
+    db_path: &Path,
+) -> String {
+    use super::execute::Executor;
+    use tokio_rusqlite::rusqlite::{Connection, params};
+
+    let mut executor = Executor::new(runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
+    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+    let original_id = executor.current_session_id().unwrap().to_owned();
+
+    let db = Connection::open(db_path).unwrap();
+    db.execute(
+        "INSERT INTO turns(id, session_id, parent_turn_id, request_id,
+             turn_sequence, user_input, end_time, usage_json)
+         VALUES ('turn-1', ?1, NULL, 'req-1', 1, '早安', '2026-10-01T09:00:00Z', '{}'),
+                ('turn-2', ?1, 'turn-1', 'req-2', 2, '散步', '2026-10-01T09:05:00Z', '{}')",
+        params![original_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO commit_documents VALUES
+         ('turn-1', 'nekos.narrative', 1, json_object('narrative', '香草：早安。', 'options', json('[]'))),
+         ('turn-2', 'nekos.narrative', 1, json_object('narrative', '香草：去公园。', 'options', json('[]')))",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE session_last_turns SET last_turn_id='turn-2' WHERE session_id=?1",
+        [&original_id],
+    )
+    .unwrap();
+    original_id
+}
+
+#[tokio::test]
+async fn fork_command_execution_covers_head_and_sequence_selectors() {
+    use super::execute::Executor;
+
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("game.db");
+    let runtime = offline_runtime(&db_path).await;
+    let original_id = populate_two_turn_session(&runtime, &db_path).await;
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
+    assert!(
+        executor
+            .execute(Command::SessionLoad(original_id.clone()))
+            .await
+            .failure
+            .is_none()
+    );
+
+    // 1. Parameterless :fork forks at current HEAD (keeps both turns)
+    let fork_head = executor
+        .execute(Command::Fork {
+            turn: None,
+            before: None,
+        })
+        .await;
+    assert!(fork_head.failure.is_none());
+    let head_fork_id = executor.current_session_id().unwrap().to_owned();
+    assert_ne!(head_fork_id, original_id);
+    let head_history = runtime.storage().history(&head_fork_id).await.unwrap();
+    assert_eq!(head_history.len(), 2);
+
+    // Switch back to original
+    assert!(
+        executor
+            .execute(Command::SessionLoad(original_id.clone()))
+            .await
+            .failure
+            .is_none()
+    );
+
+    // 2. :fork 1 (keeps turn 1 only)
+    let fork_turn_1 = executor
+        .execute(Command::Fork {
+            turn: Some("1".into()),
+            before: None,
+        })
+        .await;
+    assert!(fork_turn_1.failure.is_none());
+    let fork_1_id = executor.current_session_id().unwrap().to_owned();
+    let history_1 = runtime.storage().history(&fork_1_id).await.unwrap();
+    assert_eq!(history_1.len(), 1);
+    assert_eq!(history_1[0].id, "turn-1");
+
+    // Switch back to original
+    assert!(
+        executor
+            .execute(Command::SessionLoad(original_id.clone()))
+            .await
+            .failure
+            .is_none()
+    );
+
+    // 3. :fork 0 (empty fork before turn 1)
+    let fork_zero = executor
+        .execute(Command::Fork {
+            turn: Some("0".into()),
+            before: None,
+        })
+        .await;
+    assert!(fork_zero.failure.is_none());
+    let fork_0_id = executor.current_session_id().unwrap().to_owned();
+    let history_0 = runtime.storage().history(&fork_0_id).await.unwrap();
+    assert_eq!(history_0.len(), 0);
+}
+
+#[tokio::test]
+async fn fork_command_execution_covers_before_and_error_cases() {
+    use super::{execute::Executor, result::Failure};
+
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("game.db");
+    let runtime = offline_runtime(&db_path).await;
+    let original_id = populate_two_turn_session(&runtime, &db_path).await;
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
+    assert!(
+        executor
+            .execute(Command::SessionLoad(original_id.clone()))
+            .await
+            .failure
+            .is_none()
+    );
+
+    // 4. :fork --before 2 (forks before turn 2, keeps turn 1)
+    let fork_before_2 = executor
+        .execute(Command::Fork {
+            turn: None,
+            before: Some("2".into()),
+        })
+        .await;
+    assert!(fork_before_2.failure.is_none());
+    let before_2_id = executor.current_session_id().unwrap().to_owned();
+    let history_before_2 = runtime.storage().history(&before_2_id).await.unwrap();
+    assert_eq!(history_before_2.len(), 1);
+    assert_eq!(history_before_2[0].id, "turn-1");
+
+    // 5. :fork --before 0 errors
+    let err_before_0 = executor
+        .execute(Command::Fork {
+            turn: None,
+            before: Some("0".into()),
+        })
+        .await;
+    assert!(matches!(&err_before_0.failure, Some(Failure::Command(err)) if err.to_string().contains("无法在第 0 轮之前分叉")));
+
+    // 6. Out of range sequence errors
+    let err_out_of_range = executor
+        .execute(Command::Fork {
+            turn: Some("99".into()),
+            before: None,
+        })
+        .await;
+    assert!(matches!(&err_out_of_range.failure, Some(Failure::Command(err)) if err.to_string().contains("超出范围")));
+}
+
+#[tokio::test]
+async fn turn_cancellation_persists_attempt_and_supports_retry() {
+    use super::{execute::Executor, result::Event};
+    use nekos::contracts::persistence::AttemptStatus;
+
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = offline_runtime(&directory.path().join("game.db")).await;
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
+    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+    let session_id = executor.current_session_id().unwrap().to_owned();
+
+    // Trigger turn with pre-cancelled channel
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    cancel_tx.send(()).unwrap();
+
+    let execution = executor
+        .execute_with(Command::Turn("你好".into()), &|_| {}, Some(cancel_rx))
+        .await;
+    assert!(execution.failure.is_none());
+    assert!(
+        execution
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::TurnCancelled)),
+        "cancellation event must be present"
+    );
+
+    // Storage attempt status should be Cancelled
+    let attempts = runtime.storage().attempts(&session_id).await.unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].status, AttemptStatus::Cancelled);
+
+    // Cancelled turn is retryable via :retry
+    let retry_exec = executor.execute(Command::Retry).await;
+    assert!(retry_exec.failure.is_some());
+    let attempts_after_retry = runtime.storage().attempts(&session_id).await.unwrap();
+    assert_eq!(attempts_after_retry.len(), 2);
+}
+
+#[tokio::test]
+async fn debug_attempts_status_filter_validation_and_total_count() {
+    use super::{execute::Executor, result::{Event, Failure}};
+
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = offline_runtime(&directory.path().join("game.db")).await;
+    let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
+        .await
+        .unwrap();
+    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+
+    // 1. Invalid status returns clear error
+    let invalid = executor
+        .execute(Command::DebugAttempts {
+            all: false,
+            limit: None,
+            status: Some("canceled".into()),
+        })
+        .await;
+    assert!(
+        matches!(&invalid.failure, Some(Failure::Command(err)) if err.to_string().contains("无效的状态过滤参数: canceled"))
+    );
+
+    // 2. Cancel a turn so we have 1 cancelled attempt
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    cancel_tx.send(()).unwrap();
+    executor
+        .execute_with(Command::Turn("你好".into()), &|_| {}, Some(cancel_rx))
+        .await;
+
+    // Fail a turn so we have 1 failed attempt
+    executor.execute(Command::Turn("再见".into())).await;
+
+    // Filter by cancelled: total should be 1, not 2
+    let cancelled_res = executor
+        .execute(Command::DebugAttempts {
+            all: false,
+            limit: None,
+            status: Some("cancelled".into()),
+        })
+        .await;
+    assert!(cancelled_res.failure.is_none());
+    let [Event::Attempts { total, rows }] = cancelled_res.events.as_slice() else {
+        panic!("expected Event::Attempts");
+    };
+    assert_eq!(*total, 1);
+    assert_eq!(rows.len(), 1);
+
+    // Filter by failed: total should be 1
+    let failed_res = executor
+        .execute(Command::DebugAttempts {
+            all: false,
+            limit: None,
+            status: Some("failed".into()),
+        })
+        .await;
+    assert!(failed_res.failure.is_none());
+    let [Event::Attempts { total, rows }] = failed_res.events.as_slice() else {
+        panic!("expected Event::Attempts");
+    };
+    assert_eq!(*total, 1);
+    assert_eq!(rows.len(), 1);
+
+    // Filter by running: total should be 0
+    let running_res = executor
+        .execute(Command::DebugAttempts {
+            all: false,
+            limit: None,
+            status: Some("running".into()),
+        })
+        .await;
+    let [Event::Attempts { total, rows }] = running_res.events.as_slice() else {
+        panic!("expected Event::Attempts");
+    };
+    assert_eq!(*total, 0);
+    assert_eq!(rows.len(), 0);
+}
+
+#[test]
+fn debug_state_and_config_and_planning_render_details() {
+    use super::terminal::{render_config, render_planning, render_state};
+    use nekos::components::context::StoryContext;
+    use nekos::components::planning::state::PlanningState;
+    use nekos::contracts::persistence::Session;
+    use nekos::orchestrator::DebugConfigInfo;
+
+    // 1. render_state includes revision={}
+    let mut state_out = Vec::new();
+    let context = StoryContext {
+        session: Session {
+            id: "01932345-aaaa-bbbb-cccc-111122223333".into(),
+            scene_id: Some("bakery".into()),
+            player_character: "嘉祥".into(),
+            last_turn_id: None,
+            context_revision: 42,
+            fork_origin: None,
+        },
+        scene_context: "scene context".into(),
+        current_time: "2026-01-01T00:00:00Z".into(),
+        transcript: vec![],
+    };
+    render_state(&mut state_out, &context).unwrap();
+    let state_str = String::from_utf8(state_out).unwrap();
+    assert!(state_str.contains("revision=42"), "{state_str}");
+
+    // 2. render_config includes repetition_binding
+    let mut config_out = Vec::new();
+    let config = DebugConfigInfo {
+        database_path: std::path::PathBuf::from("game.db"),
+        max_revision_rounds: 3,
+        writer_binding: ("backend_w".into(), "model_w".into()),
+        revision_writer_binding: ("backend_rw".into(), "model_rw".into()),
+        verification_binding: ("backend_v".into(), "model_v".into()),
+        revision_continuity_binding: ("backend_c".into(), "model_c".into()),
+        audit_bindings: vec![],
+        repetition: (true, 5),
+        repetition_binding: Some(("rep_backend".into(), "rep_model".into())),
+        expression_tasks: vec![],
+        planner_enabled: false,
+        planning_tasks: vec![],
+        drama_enabled: false,
+    };
+    render_config(&mut config_out, &config).unwrap();
+    let config_str = String::from_utf8(config_out).unwrap();
+    assert!(config_str.contains("绑定=rep_backend:rep_model"), "{config_str}");
+
+    // 3. render_planning summary
+    let mut plan_out = Vec::new();
+    let mut planning_state = PlanningState::default();
+    planning_state.background.actors.insert(
+        "红豆".into(),
+        nekos::components::planning::background::BackgroundAction {
+            actor: "红豆".into(),
+            location: "厨房".into(),
+            action: "做蛋糕".into(),
+        },
+    );
+    render_planning(&mut plan_out, &planning_state, None).unwrap();
+    let plan_str = String::from_utf8(plan_out).unwrap();
+    assert!(plan_str.contains("红豆@厨房"), "{plan_str}");
+    assert!(plan_str.contains("背景人物数: 1"), "{plan_str}");
+}
+

@@ -19,6 +19,10 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             let mut state = RevisionState::new(requirements);
             let mut accepted = None;
             for round in 1..=max_revision_rounds {
+                (self.progress)(crate::orchestrator::TurnProgress::Revision {
+                    round,
+                    max_rounds: max_revision_rounds,
+                });
                 let written = self
                     .revision_writing()
                     .revise(

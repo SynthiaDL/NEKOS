@@ -1,38 +1,220 @@
 //! Terminal interaction and result rendering, including non-interactive stdin.
-use super::result::{Event, Execution, Failure};
+use super::{
+    command::PlanningAction,
+    result::{Event, Execution, Failure, SessionEcho, SessionRow},
+    selector::short_id,
+};
 use nekos::Result;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::review::types::AuditResult;
 use nekos::components::review::types::VerificationResult;
 use nekos::components::writing::TurnDraft;
 use nekos::contracts::Usage;
+use nekos::contracts::backend::BackendConversation;
 use nekos::contracts::persistence::GenerationAttempt;
 use nekos::contracts::persistence::GenerationStage;
+use nekos::orchestrator::DebugConfigInfo;
+use rustyline::{
+    Editor, Helper,
+    completion::{Completer, FilenameCompleter, Pair},
+    error::ReadlineError,
+    highlight::Highlighter,
+    hint::Hinter,
+    history::DefaultHistory,
+    validate::Validator,
+};
 use std::{
     collections::HashSet,
     io::{self, IsTerminal, Write},
 };
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use rustyline::{DefaultEditor, error::ReadlineError};
+const COMMANDS: &[&str] = &[
+    ":quit",
+    ":continue",
+    ":retry",
+    ":choose",
+    ":session",
+    ":session list",
+    ":session new",
+    ":session load",
+    ":scene",
+    ":scene list",
+    ":scene load",
+    ":export",
+    ":export --force",
+    ":player",
+    ":fork",
+    ":fork --before",
+    ":debug",
+    ":debug state",
+    ":debug context",
+    ":debug config",
+    ":debug lanes",
+    ":debug planning",
+    ":debug planning background",
+    ":debug planning relationships",
+    ":debug planning json",
+    ":debug drama",
+    ":debug drama draw",
+    ":debug drama history",
+    ":debug drama json",
+    ":debug drama show",
+    ":debug history",
+    ":debug history --all",
+    ":debug history --limit",
+    ":debug history --turn",
+    ":debug attempts",
+    ":debug attempts --all",
+    ":debug attempts --limit",
+    ":debug attempts --status",
+    ":debug attempt",
+    ":debug attempt --turn",
+    ":debug attempt --stage",
+    ":debug attempt --input",
+    ":help",
+];
+
+pub(super) struct ReplHelper {
+    pub(super) file_completer: FilenameCompleter,
+    pub(super) scene_ids: Vec<String>,
+    pub(super) session_ids: Vec<String>,
+}
+
+impl Helper for ReplHelper {}
+impl Highlighter for ReplHelper {}
+impl Hinter for ReplHelper {
+    type Hint = String;
+}
+impl Validator for ReplHelper {}
+impl Completer for ReplHelper {
+    type Candidate = Pair;
+
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        ctx: &rustyline::Context<'_>,
+    ) -> rustyline::Result<(usize, Vec<Pair>)> {
+        let prefix = &line[..pos];
+        if let Some(rest) = prefix.strip_prefix(":scene") {
+            let after_scene = rest.trim_start();
+            if rest.len() > after_scene.len()
+                && let Some(sub_rest) = after_scene.strip_prefix("load")
+            {
+                let arg = sub_rest.trim_start();
+                if sub_rest.len() > arg.len() {
+                    return self.file_completer.complete(line, pos, ctx);
+                }
+            }
+        }
+        if let Some(rest) = prefix.strip_prefix(":export") {
+            let after_export = rest.trim_start();
+            if rest.len() > after_export.len() {
+                if after_export.starts_with("--force ") || after_export.starts_with("-f ") {
+                    return self.file_completer.complete(line, pos, ctx);
+                }
+                if !after_export.starts_with('-') {
+                    return self.file_completer.complete(line, pos, ctx);
+                }
+            }
+        }
+        if let Some(rest) = prefix.strip_prefix(":session") {
+            let after_session = rest.trim_start();
+            if rest.len() > after_session.len() {
+                if let Some(sub_rest) = after_session.strip_prefix("load") {
+                    let arg = sub_rest.trim_start();
+                    if sub_rest.len() > arg.len() {
+                        let start = pos - arg.len();
+                        let matches: Vec<Pair> = self
+                            .session_ids
+                            .iter()
+                            .filter(|id| id.starts_with(arg))
+                            .map(|id| Pair {
+                                display: (*id).clone(),
+                                replacement: (*id).clone(),
+                            })
+                            .collect();
+                        return Ok((start, matches));
+                    }
+                } else if let Some(sub_rest) = after_session.strip_prefix("new") {
+                    let arg = sub_rest.trim_start();
+                    if sub_rest.len() > arg.len() {
+                        let start = pos - arg.len();
+                        let matches: Vec<Pair> = self
+                            .scene_ids
+                            .iter()
+                            .filter(|id| id.starts_with(arg))
+                            .map(|id| Pair {
+                                display: (*id).clone(),
+                                replacement: (*id).clone(),
+                            })
+                            .collect();
+                        return Ok((start, matches));
+                    }
+                }
+            }
+        }
+        if prefix.starts_with(':') {
+            let matches: Vec<Pair> = COMMANDS
+                .iter()
+                .filter(|cmd| cmd.starts_with(prefix))
+                .map(|cmd| Pair {
+                    display: (*cmd).to_owned(),
+                    replacement: (*cmd).to_owned(),
+                })
+                .collect();
+            return Ok((0, matches));
+        }
+        Ok((pos, Vec::new()))
+    }
+}
 
 pub(super) struct Terminal {
-    interactive_editor: Option<DefaultEditor>,
+    interactive_editor: Option<Editor<ReplHelper, DefaultHistory>>,
+    consecutive_interrupts: u8,
 }
+
 impl Terminal {
     pub fn new() -> Result<Self> {
+        let interactive_editor = if io::stdin().is_terminal() {
+            let mut editor = Editor::<ReplHelper, DefaultHistory>::new()?;
+            editor.set_helper(Some(ReplHelper {
+                file_completer: FilenameCompleter::new(),
+                scene_ids: Vec::new(),
+                session_ids: Vec::new(),
+            }));
+            Some(editor)
+        } else {
+            None
+        };
         Ok(Self {
-            interactive_editor: io::stdin()
-                .is_terminal()
-                .then(DefaultEditor::new)
-                .transpose()?,
+            interactive_editor,
+            consecutive_interrupts: 0,
         })
     }
-    pub fn banner(current_session_id: Option<&str>) -> Result<()> {
-        banner(&mut io::stdout().lock(), current_session_id)
+
+    pub fn is_interactive(&self) -> bool {
+        self.interactive_editor.is_some()
     }
+
+    pub fn update_completions(&mut self, scene_ids: Vec<String>, session_ids: Vec<String>) {
+        if let Some(editor) = &mut self.interactive_editor
+            && let Some(helper) = editor.helper_mut()
+        {
+            helper.scene_ids = scene_ids;
+            helper.session_ids = session_ids;
+        }
+    }
+
+    pub fn banner(echo: Option<&SessionEcho>) -> Result<()> {
+        banner(&mut io::stdout().lock(), echo)
+    }
+
     pub fn render_parse_feedback(feedback: &clap::Error) -> Result<()> {
         render_parse_feedback(feedback, &mut io::stdout().lock(), &mut io::stderr().lock())
     }
+
     pub fn render(execution: &Execution) -> Result<()> {
         render(
             execution,
@@ -40,26 +222,71 @@ impl Terminal {
             &mut io::stderr().lock(),
         )
     }
+
     pub fn read_line(&mut self, current_session_id: Option<&str>) -> Result<Option<String>> {
-        let prompt = format!("{}> ", current_session_id.map_or("no-session", short_id));
-        if let Some(interactive_editor) = &mut self.interactive_editor {
-            return match interactive_editor.readline(&prompt) {
-                Ok(line) => Ok(Some(line)),
-                Err(ReadlineError::Interrupted) => Ok(Some(String::new())),
-                Err(ReadlineError::Eof) => Ok(None),
-                Err(error) => Err(error.into()),
+        let prompt = format!("{}> ", current_session_id.map_or("(未选择会话)", short_id));
+        let mut accumulated = String::new();
+        let mut is_continuation = false;
+
+        loop {
+            let line_result = if let Some(interactive_editor) = &mut self.interactive_editor {
+                let current_prompt = if is_continuation { ".. " } else { &prompt };
+                match interactive_editor.readline(current_prompt) {
+                    Ok(line) => {
+                        self.consecutive_interrupts = 0;
+                        Some(line)
+                    }
+                    Err(ReadlineError::Interrupted) => {
+                        if is_continuation {
+                            accumulated.clear();
+                            self.consecutive_interrupts = 0;
+                            return Ok(Some(String::new()));
+                        }
+                        self.consecutive_interrupts = self.consecutive_interrupts.saturating_add(1);
+                        if self.consecutive_interrupts == 1 {
+                            eprintln!("（再按一次 Ctrl+C 或输入 :quit 退出）");
+                            return Ok(Some(String::new()));
+                        }
+                        return Ok(None);
+                    }
+                    Err(ReadlineError::Eof) => None,
+                    Err(error) => return Err(error.into()),
+                }
+            } else {
+                let mut line = String::new();
+                if io::stdin().read_line(&mut line)? == 0 {
+                    None
+                } else {
+                    if line.ends_with('\n') {
+                        line.pop();
+                        if line.ends_with('\r') {
+                            line.pop();
+                        }
+                    }
+                    Some(line)
+                }
             };
-        }
-        let mut out = io::stdout().lock();
-        write!(out, "{prompt}")?;
-        out.flush()?;
-        let mut line = String::new();
-        if io::stdin().read_line(&mut line)? == 0 {
-            Ok(None)
-        } else {
-            Ok(Some(line))
+
+            let Some(line) = line_result else {
+                if accumulated.is_empty() {
+                    return Ok(None);
+                }
+                return Ok(Some(accumulated));
+            };
+
+            let trimmed = line.trim_end();
+            if trimmed.ends_with('\\') && !trimmed.ends_with(r"\\") {
+                let without_slash = &trimmed[..trimmed.len() - 1];
+                accumulated.push_str(without_slash);
+                accumulated.push('\n');
+                is_continuation = true;
+            } else {
+                accumulated.push_str(&line);
+                return Ok(Some(accumulated));
+            }
         }
     }
+
     pub fn record_input(&mut self, input: &str) -> Result<()> {
         if let Some(interactive_editor) = &mut self.interactive_editor {
             interactive_editor.add_history_entry(input)?;
@@ -68,16 +295,64 @@ impl Terminal {
     }
 }
 
-fn banner(out: &mut impl Write, current_session_id: Option<&str>) -> Result<()> {
-    writeln!(out, "NEKOS persistent RP runtime")?;
-    match current_session_id {
-        Some(id) => writeln!(out, "Loaded latest session {id}")?,
-        None => writeln!(out, "No sessions yet. Use :new to create one.")?,
+pub(super) fn banner(out: &mut impl Write, echo: Option<&SessionEcho>) -> Result<()> {
+    if !io::stdin().is_terminal() {
+        return Ok(());
     }
+    writeln!(out, "NEKOS 持久化 RP 运行时")?;
+    if let Some(echo) = echo {
+        render_session_echo(out, echo)?;
+    } else {
+        writeln!(out, "当前暂无会话。使用 :session new 创建新会话。")?;
+        writeln!(
+            out,
+            "输入 :help 查看可用命令，或 :<命令> --help 查看命令详情。"
+        )?;
+    }
+    Ok(())
+}
+
+fn render_session_echo(out: &mut impl Write, echo: &SessionEcho) -> Result<()> {
+    let fork_str = echo.fork_origin.as_ref().map_or("-".to_owned(), |orig| {
+        format!(
+            "{}:{}",
+            short_id(&orig.session_id),
+            orig.head.as_deref().map_or("-", short_id)
+        )
+    });
     writeln!(
         out,
-        "Use :help for commands, or :<command> --help for details."
+        "[会话 {} · 场景 {} · 角色 {} · 共 {} 轮 · 时间 {} · 分叉来源 {}]",
+        short_id(&echo.session_id),
+        echo.scene_id.as_deref().unwrap_or("-"),
+        if echo.player_character.is_empty() {
+            "-"
+        } else {
+            &echo.player_character
+        },
+        echo.turn_count,
+        echo.world_time,
+        fork_str
     )?;
+    if let Some(latest) = &echo.latest_turn {
+        writeln!(
+            out,
+            "\n[第 {} 轮 · 时间 {}]",
+            latest.turn_sequence, latest.end_time
+        )?;
+        if !latest.user_input.is_empty() {
+            writeln!(out, "玩家输入: {}", latest.user_input)?;
+        }
+        writeln!(out, "\n{}", latest.narrative)?;
+        if !latest.options.is_empty() {
+            writeln!(out, "\n建议选项:")?;
+            for (idx, opt) in latest.options.iter().enumerate() {
+                writeln!(out, "  {}. [{}] {}", idx + 1, opt.label, opt.input)?;
+            }
+        }
+    } else if let Some(title) = &echo.scene_title {
+        writeln!(out, "场景标题: {title}（新会话，尚未产生回合）")?;
+    }
     Ok(())
 }
 
@@ -104,93 +379,126 @@ pub(super) fn render(
     }
     match &execution.failure {
         Some(Failure::Command(error)) => {
-            writeln!(err, "command failed: {error:#}")?;
-            writeln!(err, "Please correct the input and try again.")?;
+            writeln!(err, "命令执行失败: {error:#}")?;
+            writeln!(err, "请修正输入后重试。")?;
         }
-        Some(Failure::Turn(error)) => writeln!(err, "turn failed (nothing committed): {error:#}")?,
+        Some(Failure::Turn(error)) => {
+            writeln!(err, "回合执行失败（未提交任何变更）: {error:#}")?;
+        }
         None => {}
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Result<()> {
     match event {
         Event::SessionCreated {
             session,
             scene,
             time,
-        } => match scene {
-            Some(scene) => writeln!(
-                out,
-                "Created session {} from scene {} (in-world time {})",
-                session.id, scene, time
-            )?,
-            None => writeln!(
-                out,
-                "Created session {} (in-world time {})",
-                session.id, time
-            )?,
-        },
+            echo,
+        } => {
+            match scene {
+                Some(scene) => writeln!(
+                    out,
+                    "已创建会话 {}（场景：{}，世界时间：{}）",
+                    short_id(&session.id),
+                    scene,
+                    time
+                )?,
+                None => writeln!(
+                    out,
+                    "已创建会话 {}（世界时间：{}）",
+                    short_id(&session.id),
+                    time
+                )?,
+            }
+            if let Some(echo) = echo {
+                render_session_echo(out, echo)?;
+            }
+        }
         Event::SceneImported { id, path } => {
-            writeln!(out, "Imported scene {id} from {}", path.display())?;
+            writeln!(out, "已从 {} 导入场景 {}", path.display(), id)?;
         }
         Event::SceneMissing(id) => {
-            writeln!(err, "command failed: scene not found: {id}")?;
+            writeln!(err, "命令失败：未找到场景 {id}")?;
             writeln!(
                 err,
-                "Use :scene list to inspect available files, or :scene load <path>."
+                "使用 :scene list 查看可用场景，或使用 :scene load <path> 导入。"
             )?;
         }
         Event::SceneWarning(warning) => writeln!(
             err,
-            "scene scan warning: {}: {:#}",
+            "场景扫描警告: {}: {:#}",
             warning.path.display(),
             warning.error
         )?,
         Event::PlayerRequired => writeln!(
             err,
-            "cannot create session: set player_character in the runtime configuration"
+            "无法创建会话：请在运行时配置中指定 player_character"
         )?,
-        Event::SceneLoaded(scene) => writeln!(out, "Loaded scene {} ({})", scene.id, scene.title)?,
+        Event::SceneLoaded(scene) => {
+            writeln!(out, "已加载场景 {}（{}）", scene.id, scene.title)?;
+        }
         Event::Scenes { imported, files } => render_scenes(out, imported, files)?,
         Event::Sessions(sessions) => render_sessions(out, sessions)?,
-        Event::SessionLoaded(id) => writeln!(out, "Loaded session {id}")?,
+        Event::SessionLoaded { id, echo } => {
+            writeln!(out, "已加载会话 {}", short_id(id))?;
+            if let Some(echo) = echo {
+                render_session_echo(out, echo)?;
+            }
+        }
         Event::Exported { path, turns } => {
-            writeln!(out, "Exported {turns} turns to {}", path.display())?;
+            writeln!(out, "已导出 {turns} 轮对话至 {}", path.display())?;
         }
         Event::Player(player) => writeln!(
             out,
             "{}",
             if player.is_empty() {
-                "(not set)"
+                "(未设置)"
             } else {
                 player
             }
         )?,
-        Event::PlayerSet(player) => writeln!(out, "Player-controlled character set to {player}.")?,
-        Event::Forked { session, turn } => {
-            writeln!(out, "Forked session {} before turn {turn}", session.id)?;
+        Event::PlayerSet(player) => {
+            writeln!(out, "主控角色已设置为：{player}")?;
+        }
+        Event::Forked {
+            session,
+            target_description,
+            echo,
+        } => {
+            writeln!(
+                out,
+                "已分叉新会话 {}（目标：{}）",
+                short_id(&session.id),
+                target_description
+            )?;
+            if let Some(echo) = echo {
+                render_session_echo(out, echo)?;
+            }
         }
         Event::State(context) => render_state(out, context)?,
-        Event::Planning(state) => writeln!(
-            out,
-            "Planning state:\n{}",
-            serde_json::to_string_pretty(state)?
-        )?,
+        Event::Config(config) => render_config(out, config)?,
+        Event::Lanes(lanes) => render_lanes(out, lanes)?,
+        Event::Planning { state, action } => {
+            render_planning(out, state, action.as_ref())?;
+        }
         Event::Drama { state, turn, view } => writeln!(
             out,
             "{}",
-            super::drama_debug::format(state.as_deref(), *turn, view.as_deref())?
+            super::drama_debug::format(state.as_deref(), *turn, view.as_ref())?
         )?,
         Event::Context { scene } => {
-            writeln!(out, "[scene context]\n{}", empty_label(scene))?;
+            writeln!(out, "[场景前情全文]\n{}", empty_label(scene))?;
         }
-        Event::History(entries) => render_history(out, entries)?,
+        Event::History { entries, attempts } => render_history(out, entries, attempts)?,
         Event::Attempts { total, rows } => {
             if *total > rows.len() {
                 writeln!(
                     out,
-                    "(showing latest {} of {total}; use :debug attempt <id> for details)",
+                    "（显示最近 {} 条，共 {total} 条；使用 :debug attempt <id> 查看阶段详情）",
                     rows.len()
                 )?;
             }
@@ -198,35 +506,58 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
                 render_attempt_row(out, attempt, stages)?;
             }
         }
-        Event::AttemptMissing(selector) => writeln!(
-            err,
-            "command failed: no generation attempt matches {selector:?}"
-        )?,
-        Event::AttemptAmbiguous(selector) => writeln!(
-            err,
-            "command failed: attempt prefix {selector:?} is ambiguous"
-        )?,
-        Event::Attempt { attempt, stages } => render_attempt(out, attempt, stages)?,
+        Event::Attempt {
+            attempt,
+            stages,
+            show_input,
+        } => render_attempt(out, attempt, stages, *show_input)?,
+        Event::OptionChosen {
+            index,
+            label,
+            input,
+        } => {
+            writeln!(out, "[选择选项 {index}] {label} => {input}\n")?;
+        }
+        Event::TurnCancelled => {
+            writeln!(err, "本轮已取消（未提交任何变更）")?;
+        }
         Event::Turn(turn) => render_turn(out, turn)?,
     }
     Ok(())
 }
+
 fn render_attempt_row(
     out: &mut impl Write,
     attempt: &GenerationAttempt,
     stages: &[GenerationStage],
 ) -> Result<()> {
     let usage = stages.iter().map(|s| &s.usage).sum::<Usage>();
+    let started = if attempt.created_at > 0 {
+        OffsetDateTime::from_unix_timestamp(attempt.created_at)
+            .ok()
+            .and_then(|t| t.format(&Rfc3339).ok())
+            .unwrap_or_else(|| attempt.created_at.to_string())
+    } else {
+        "-".to_string()
+    };
+    let elapsed_str = attempt.finished_at.map_or_else(
+        || "-".to_string(),
+        |f| format!("{}s", f.saturating_sub(attempt.created_at)),
+    );
     writeln!(
         out,
-        "attempt={} status={} request={} parent={} stages={} tokens=in:{} cached:{} out:{} visible:{} reasoning:{} total:{}{}",
+        "attempt={} status={} request={} parent={} turn={} started={} elapsed={} stages={} tokens=in:{} cached:{} cache_write:{} out:{} visible:{} reasoning:{} total:{}{}",
         short_id(&attempt.id),
         attempt.status,
         short_id(&attempt.request_id),
         attempt.parent_turn_id.as_deref().map_or("-", short_id),
+        attempt.linked_turn_id.as_deref().map_or("-", short_id),
+        started,
+        elapsed_str,
         stages.len(),
         usage.input_tokens,
         usage.cached_input_tokens,
+        usage.cache_write_input_tokens,
         usage.output_tokens,
         usage.visible_output_tokens,
         usage.reasoning_tokens,
@@ -238,30 +569,23 @@ fn render_attempt_row(
     )?;
     Ok(())
 }
-/// Decode historical stage logs only; active caches use the inference contract.
-#[derive(serde::Deserialize)]
-struct HistoricalCacheDiagnostic {
-    cache_name: String,
-    cached_tokens: u64,
-    expires_at: String,
-    anchor_turn_id: Option<String>,
-}
-fn short_id(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
-}
 
 fn empty_label(value: &str) -> &str {
     if value.trim().is_empty() {
-        "(empty)"
+        "(空)"
     } else {
         value
     }
 }
 
-fn print_stage_detail(out: &mut impl Write, stage: &GenerationStage) -> Result<()> {
+fn print_stage_detail(
+    out: &mut impl Write,
+    stage: &GenerationStage,
+    show_input: bool,
+) -> Result<()> {
     writeln!(
         out,
-        "\n[{} {}:{} model={}]\ntiming: duration_ms={} requests={} retry_wait_ms={}\nusage: input={} cached={} output={} visible={} reasoning={} total={}",
+        "\n[{} {}:{} model={}]\ntiming: duration_ms={} requests={} retry_wait_ms={}\nusage: input={} cached={} cache_write={} output={} visible={} reasoning={} total={}",
         stage.stage_index,
         stage.backend,
         stage.stage,
@@ -271,11 +595,15 @@ fn print_stage_detail(out: &mut impl Write, stage: &GenerationStage) -> Result<(
         stage.retry_wait_ms,
         stage.usage.input_tokens,
         stage.usage.cached_input_tokens,
+        stage.usage.cache_write_input_tokens,
         stage.usage.output_tokens,
         stage.usage.visible_output_tokens,
         stage.usage.reasoning_tokens,
         stage.usage.total_tokens
     )?;
+    if show_input && let Some(input_text) = &stage.input {
+        writeln!(out, "\n[阶段动态输入]\n{input_text}")?;
+    }
     if stage.stage == "writer_draft" || stage.stage.starts_with("writer_revision") {
         if let Ok(draft) = serde_json::from_str::<TurnDraft>(&stage.output) {
             writeln!(
@@ -308,34 +636,35 @@ fn print_stage_detail(out: &mut impl Write, stage: &GenerationStage) -> Result<(
             )?;
             return Ok(());
         }
-    } else if stage.stage.starts_with("verification") {
-        if let Ok(verification) = serde_json::from_str::<VerificationResult>(&stage.output) {
-            writeln!(
-                out,
-                "outcome: {}\n{}",
-                if verification.passed {
-                    "pass"
-                } else {
-                    "revise"
-                },
-                verification.review
-            )?;
-            return Ok(());
-        }
-    } else if (stage.stage == "cache_create" || stage.stage == "cache_renew")
-        && let Ok(cache) = serde_json::from_str::<HistoricalCacheDiagnostic>(&stage.output)
+    } else if stage.stage.starts_with("verification")
+        && let Ok(verification) = serde_json::from_str::<VerificationResult>(&stage.output)
     {
         writeln!(
             out,
-            "cache: {} tokens={} expires={} anchor={}",
-            cache.cache_name,
-            cache.cached_tokens,
-            cache.expires_at,
-            cache.anchor_turn_id.as_deref().map_or("-", short_id)
+            "outcome: {}\n{}",
+            if verification.passed {
+                "pass"
+            } else {
+                "revise"
+            },
+            verification.review
         )?;
         return Ok(());
     }
-    writeln!(out, "{}", stage.output)?;
+    if stage.stage == "drama_draw" {
+        writeln!(out, "[本地戏剧抽签诊断]")?;
+    } else if stage.stage == "relationship_draw" {
+        writeln!(out, "[本地关系机会抽签诊断]")?;
+    } else if stage.stage == "proposal_rejections" {
+        writeln!(out, "[提案否决与反馈记录]")?;
+    } else if stage.stage.starts_with("expression_task:") && stage.stage.ends_with(":decision") {
+        writeln!(out, "[表达任务决策诊断]")?;
+    }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&stage.output) {
+        writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
+    } else {
+        writeln!(out, "{}", stage.output)?;
+    }
     Ok(())
 }
 
@@ -345,16 +674,16 @@ fn render_scenes(
     files: &[(std::path::PathBuf, nekos::components::scenes::SceneFile)],
 ) -> Result<()> {
     let ids: HashSet<_> = imported.iter().map(|s| s.id.as_str()).collect();
-    writeln!(out, "Imported scenes:")?;
+    writeln!(out, "已导入场景:")?;
     if imported.is_empty() {
-        writeln!(out, "  (none)")?;
+        writeln!(out, "  (无)")?;
     }
     for scene in imported {
         writeln!(out, "  {}  {}", scene.id, scene.title)?;
     }
-    writeln!(out, "Scene files:")?;
+    writeln!(out, "场景文件:")?;
     if files.is_empty() {
-        writeln!(out, "  (none found under scenes/)")?;
+        writeln!(out, "  (scenes/ 目录下未发现场景文件)")?;
     }
     for (path, scene) in files {
         writeln!(
@@ -363,45 +692,59 @@ fn render_scenes(
             scene.id(),
             scene.title(),
             if ids.contains(scene.id().as_str()) {
-                "imported"
+                "已导入"
             } else {
-                "available"
+                "可用"
             },
             path.display()
         )?;
     }
-
     Ok(())
 }
-fn render_sessions(
-    out: &mut impl Write,
-    sessions: &[(nekos::contracts::persistence::Session, String)],
-) -> Result<()> {
-    for (session, time) in sessions {
+
+fn render_sessions(out: &mut impl Write, sessions: &[SessionRow]) -> Result<()> {
+    writeln!(out, "=== 会话列表 ===")?;
+    if sessions.is_empty() {
+        writeln!(out, "  (暂无会话)")?;
+    }
+    for row in sessions {
+        let fork_str = row
+            .session
+            .fork_origin
+            .as_ref()
+            .map_or("-".to_owned(), |orig| {
+                format!(
+                    "{}:{}",
+                    short_id(&orig.session_id),
+                    orig.head.as_deref().map_or("-", short_id)
+                )
+            });
         writeln!(
             out,
-            "{}  player={}  time={}  last={}",
-            session.id,
-            if session.player_character.is_empty() {
+            "{}  scene={}  player={}  turns={}  time={}  fork={}",
+            short_id(&row.session.id),
+            row.session.scene_id.as_deref().unwrap_or("-"),
+            if row.session.player_character.is_empty() {
                 "-"
             } else {
-                &session.player_character
+                &row.session.player_character
             },
-            time,
-            session.last_turn_id.as_deref().map_or("-", short_id)
+            row.turn_count,
+            row.time,
+            fork_str
         )?;
     }
-
     Ok(())
 }
-fn render_state(
+
+pub(super) fn render_state(
     out: &mut impl Write,
     context: &nekos::components::context::StoryContext,
 ) -> Result<()> {
     writeln!(
         out,
-        "session={} player={} scene={} time={} turns={} last={}",
-        context.session.id,
+        "session={} player={} scene={} time={} turns={} last={} revision={}",
+        short_id(&context.session.id),
         context.session.player_character,
         context.session.scene_id.as_deref().unwrap_or("-"),
         context.current_time,
@@ -410,7 +753,8 @@ fn render_state(
             .session
             .last_turn_id
             .as_deref()
-            .map_or("-", short_id)
+            .map_or("-", short_id),
+        context.session.context_revision
     )?;
     writeln!(
         out,
@@ -422,21 +766,216 @@ fn render_state(
             .map(|e| e.turn.user_input.chars().count() + e.narrative.chars().count())
             .sum::<usize>()
     )?;
-
     Ok(())
 }
+
+pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> Result<()> {
+    writeln!(out, "=== 生效配置 ===")?;
+    writeln!(out, "数据库路径: {}", config.database_path.display())?;
+    writeln!(out, "返修轮数上限: {}", config.max_revision_rounds)?;
+    writeln!(
+        out,
+        "正文初稿模型: {}:{}",
+        config.writer_binding.0, config.writer_binding.1
+    )?;
+    writeln!(
+        out,
+        "正文返修模型: {}:{}",
+        config.revision_writer_binding.0, config.revision_writer_binding.1
+    )?;
+    writeln!(
+        out,
+        "终验模型: {}:{}",
+        config.verification_binding.0, config.verification_binding.1
+    )?;
+    writeln!(
+        out,
+        "连续性检查模型: {}:{}",
+        config.revision_continuity_binding.0, config.revision_continuity_binding.1
+    )?;
+    if let Some((backend, model)) = &config.repetition_binding {
+        writeln!(
+            out,
+            "重复检查: 启用={}, 回放窗口={}, 绑定={}:{}",
+            config.repetition.0, config.repetition.1, backend, model
+        )?;
+    } else {
+        writeln!(
+            out,
+            "重复检查: 启用={}, 回放窗口={}",
+            config.repetition.0, config.repetition.1
+        )?;
+    }
+    writeln!(out, "审校任务绑定:")?;
+    for (id, backend, model) in &config.audit_bindings {
+        writeln!(out, "  - {id}: {backend}:{model}")?;
+    }
+    writeln!(out, "表现任务绑定:")?;
+    for (name, enabled, backend, model) in &config.expression_tasks {
+        writeln!(out, "  - {name} (启用={enabled}): {backend}:{model}")?;
+    }
+    writeln!(
+        out,
+        "规划器: 启用={}, Drama启用={}",
+        config.planner_enabled, config.drama_enabled
+    )?;
+    if config.planner_enabled {
+        writeln!(out, "规划任务绑定:")?;
+        for (task, enabled, backend, model) in &config.planning_tasks {
+            writeln!(out, "  - {task} (启用={enabled}): {backend}:{model}")?;
+        }
+    }
+    Ok(())
+}
+
+fn render_lanes(out: &mut impl Write, lanes: &[BackendConversation]) -> Result<()> {
+    writeln!(out, "=== 后端物理会话状态 (lanes) ===")?;
+    if lanes.is_empty() {
+        writeln!(out, "  (暂无活跃后端物理会话)")?;
+    }
+    for lane in lanes {
+        writeln!(
+            out,
+            "lane={} backend={} model={} state={} calls={} last_input_tokens={} growth_tokens={}",
+            lane.authority.lane,
+            lane.backend,
+            lane.model,
+            lane.state.as_str(),
+            lane.calls,
+            lane.last_input_tokens,
+            lane.growth_tokens
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn render_planning(
+    out: &mut impl Write,
+    state: &nekos::components::planning::state::PlanningState,
+    action: Option<&PlanningAction>,
+) -> Result<()> {
+    match action {
+        None => {
+            writeln!(out, "=== 规划状态摘要 ===")?;
+            writeln!(
+                out,
+                "时间水位: {}",
+                state.through_time.as_deref().unwrap_or("-")
+            )?;
+            writeln!(
+                out,
+                "已观察回合: {}",
+                state
+                    .observed_through_turn_id
+                    .as_deref()
+                    .map_or("-", short_id)
+            )?;
+            writeln!(out, "背景人物数: {}", state.background.actors.len())?;
+            if !state.background.actors.is_empty() {
+                let overview = state
+                    .background
+                    .actors
+                    .iter()
+                    .map(|(name, a)| {
+                        if a.location.is_empty() {
+                            name.clone()
+                        } else {
+                            format!("{name}@{loc}", loc = a.location)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(out, "背景人物概况: {overview}")?;
+            }
+            writeln!(out, "独立关系数: {}", state.relationships.groups.len())?;
+            if let Some(choice) = &state.relationships.choice {
+                writeln!(
+                    out,
+                    "当前关系选择: {} & {} -> {} (回合 #{})",
+                    choice.actor, choice.counterpart, choice.candidate_id, choice.turn
+                )?;
+            }
+            if let Some(drama) = &state.drama {
+                let active_activities = drama.activities.current_activities().count();
+                let open_events = drama
+                    .creative
+                    .events
+                    .iter()
+                    .filter(|e| e.status.is_open())
+                    .count();
+                let ready_established_hooks = drama
+                    .creative
+                    .hooks
+                    .iter()
+                    .filter(|h| {
+                        matches!(
+                            h.status,
+                            nekos::components::planning::drama::events::HookStatus::Ready
+                                | nekos::components::planning::drama::events::HookStatus::Established
+                        )
+                    })
+                    .count();
+                writeln!(out, "活跃活动数: {active_activities}")?;
+                writeln!(
+                    out,
+                    "Drama: 方向数={}, 开放事件数={}, 就绪/已确立钩子数={}",
+                    drama.directions().count(),
+                    open_events,
+                    ready_established_hooks
+                )?;
+            } else {
+                writeln!(out, "Drama: 未启用")?;
+            }
+        }
+        Some(PlanningAction::Background) => {
+            writeln!(
+                out,
+                "=== 背景事实状态 ===\n{}",
+                serde_json::to_string_pretty(&state.background)?
+            )?;
+        }
+        Some(PlanningAction::Relationships) => {
+            writeln!(
+                out,
+                "=== 独立关系状态 ===\n{}",
+                serde_json::to_string_pretty(&state.relationships)?
+            )?;
+        }
+        Some(PlanningAction::Json) => {
+            writeln!(out, "{}", serde_json::to_string_pretty(state)?)?;
+        }
+    }
+    Ok(())
+}
+
 fn render_attempt(
     out: &mut impl Write,
     attempt: &GenerationAttempt,
     stages: &[GenerationStage],
+    show_input: bool,
 ) -> Result<()> {
+    let started = if attempt.created_at > 0 {
+        OffsetDateTime::from_unix_timestamp(attempt.created_at)
+            .ok()
+            .and_then(|t| t.format(&Rfc3339).ok())
+            .unwrap_or_else(|| attempt.created_at.to_string())
+    } else {
+        "-".to_string()
+    };
+    let elapsed_str = attempt.finished_at.map_or_else(
+        || "-".to_string(),
+        |f| format!("{}s", f.saturating_sub(attempt.created_at)),
+    );
     writeln!(
         out,
-        "attempt={} status={} request={} parent={}",
-        attempt.id,
+        "attempt={} status={} request={} parent={} turn={} started={} elapsed={}",
+        short_id(&attempt.id),
         attempt.status,
-        attempt.request_id,
-        attempt.parent_turn_id.as_deref().unwrap_or("-")
+        short_id(&attempt.request_id),
+        attempt.parent_turn_id.as_deref().map_or("-", short_id),
+        attempt.linked_turn_id.as_deref().map_or("-", short_id),
+        started,
+        elapsed_str
     )?;
     if let Some(error) = attempt.status.error() {
         writeln!(out, "error: {error}")?;
@@ -444,42 +983,59 @@ fn render_attempt(
     let usage = stages.iter().map(|s| &s.usage).sum::<Usage>();
     writeln!(
         out,
-        "usage: input={} cached={} output={} visible={} reasoning={} total={}",
+        "usage: input={} cached={} cache_write={} output={} visible={} reasoning={} total={}",
         usage.input_tokens,
         usage.cached_input_tokens,
+        usage.cache_write_input_tokens,
         usage.output_tokens,
         usage.visible_output_tokens,
         usage.reasoning_tokens,
         usage.total_tokens
     )?;
     for stage in stages {
-        print_stage_detail(out, stage)?;
+        print_stage_detail(out, stage, show_input)?;
     }
-
     Ok(())
 }
-fn render_history(out: &mut impl Write, entries: &[TranscriptTurn]) -> Result<()> {
-    for entry in entries {
+
+fn render_history(
+    out: &mut impl Write,
+    entries: &[TranscriptTurn],
+    attempts: &[Option<String>],
+) -> Result<()> {
+    for (entry, attempt) in entries.iter().zip(attempts.iter()) {
+        let attempt_str = attempt.as_deref().map_or("-", short_id);
         writeln!(
             out,
-            "\n[turn {} seq={} time={}]\nuser: {}\n{}",
-            entry.turn.id,
+            "\n[第 {} 轮 seq={} attempt={} 时间={}]\n玩家输入: {}\n{}",
+            short_id(&entry.turn.id),
             entry.turn.turn_sequence,
+            attempt_str,
             entry.turn.end_time,
-            entry.turn.user_input,
+            if entry.turn.user_input.is_empty() {
+                "(继续)"
+            } else {
+                &entry.turn.user_input
+            },
             entry.narrative
         )?;
     }
-
     Ok(())
 }
 
 fn render_turn(out: &mut impl Write, turn: &nekos::components::turns::CompletedTurn) -> Result<()> {
     writeln!(out, "\n{}", turn.narrative)?;
-    for (index, option) in turn.options.iter().enumerate() {
-        writeln!(out, "{}. {}", index + 1, option.label)?;
+    if !turn.options.is_empty() {
+        writeln!(out, "\n建议选项:")?;
+        for (index, option) in turn.options.iter().enumerate() {
+            writeln!(out, "  {}. [{}] {}", index + 1, option.label, option.input)?;
+        }
     }
-    writeln!(out, "\n[turn {} · {}]", turn.turn_id, turn.end_time)?;
-
+    writeln!(
+        out,
+        "\n[第 {} 轮 · 时间 {}]",
+        short_id(&turn.turn_id),
+        turn.end_time
+    )?;
     Ok(())
 }

@@ -57,6 +57,7 @@ mod tests {
             value: serde_json::json!({"narrative":"visible"}),
             usage: Usage::ZERO,
             metrics: ModelMetrics::default(),
+            input: None,
             context: Some(native.clone()),
         };
         let (consumed, preserved) = extract_native_response(output, true).unwrap();

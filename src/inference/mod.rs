@@ -282,7 +282,7 @@ impl SessionEvents for Events {
         Box::pin(async move {
             let mut r = self.record.lock().await;
             r.handle = Some(handle.into());
-            tracing::info!(backend=%r.backend,model=%r.model,business_session=%r.authority.session_id,lane=%r.authority.lane,native_session=handle,"native session initialized");
+            tracing::debug!(backend=%r.backend,model=%r.model,business_session=%r.authority.session_id,lane=%r.authority.lane,native_session=handle,"native session initialized");
             if let Some(s) = &self.store {
                 s.save_backend_conversation(r.clone()).await?;
             }
@@ -421,7 +421,7 @@ impl Runtime {
         } else {
             self.execute_inner(request, context).await
         };
-        tracing::info!(backend=self.backend.name(),logical_context=%context.fingerprint(),elapsed_ms=started.elapsed().as_millis(),succeeded=output.is_ok(),"inference execution returned");
+        tracing::debug!(backend=self.backend.name(),logical_context=%context.fingerprint(),elapsed_ms=started.elapsed().as_millis(),succeeded=output.is_ok(),"inference execution returned");
         output
     }
     async fn execute_inner(
@@ -447,7 +447,7 @@ impl Runtime {
             record: events.record.clone(),
             armed: true,
         };
-        tracing::info!(backend=self.backend.name(),model=self.backend.model(),lane=%record.authority.lane,session=%record.authority.session_id,logical_context=%context.fingerprint(),native_action=reason,"inference context prepared");
+        tracing::debug!(backend=self.backend.name(),model=self.backend.model(),lane=%record.authority.lane,session=%record.authority.session_id,logical_context=%context.fingerprint(),native_action=reason,"inference context prepared");
         let delivery = crate::inference::cache::prepare(
             self.store.as_ref(),
             self.backend.as_ref(),
@@ -746,7 +746,7 @@ impl Runtime {
         } else if let Some(h) = &out.handle {
             self.backend.close(h).await?;
         }
-        tracing::info!(
+        tracing::debug!(
             backend = self.backend.name(),
             cached_input_tokens = out.output.usage.cached_input_tokens,
             cache_write_input_tokens = out.output.usage.cache_write_input_tokens,

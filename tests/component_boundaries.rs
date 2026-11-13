@@ -62,6 +62,7 @@ impl Backend for ProbeBackend {
                         request_attempts: 1,
                         ..Default::default()
                     },
+                    input: None,
                     context: (),
                 },
                 response: Some(ModelContent {

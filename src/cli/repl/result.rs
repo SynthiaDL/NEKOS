@@ -1,14 +1,15 @@
 //! Structured command outcomes, shared by execution and presentation.
+use super::command::{DramaAction, PlanningAction};
 use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
 use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::scenes::SceneFile;
 use nekos::components::turns::CompletedTurn;
-use nekos::contracts::persistence::GenerationAttempt;
-use nekos::contracts::persistence::GenerationStage;
-use nekos::contracts::persistence::Scene;
-use nekos::contracts::persistence::Session;
+use nekos::components::writing::SuggestedOption;
+use nekos::contracts::backend::BackendConversation;
+use nekos::contracts::persistence::{ForkOrigin, GenerationAttempt, GenerationStage, Scene, Session};
+use nekos::orchestrator::DebugConfigInfo;
 use std::path::PathBuf;
 
 pub(super) struct Execution {
@@ -22,11 +23,40 @@ pub(super) enum Failure {
     Turn(anyhow::Error),
 }
 
+#[derive(Debug, Clone)]
+pub(super) struct SessionEcho {
+    pub session_id: String,
+    pub scene_id: Option<String>,
+    pub player_character: String,
+    pub turn_count: usize,
+    pub world_time: String,
+    pub fork_origin: Option<ForkOrigin>,
+    pub scene_title: Option<String>,
+    pub latest_turn: Option<Box<LatestTurnEcho>>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct LatestTurnEcho {
+    pub turn_sequence: u64,
+    pub user_input: String,
+    pub narrative: String,
+    pub end_time: String,
+    pub options: Vec<SuggestedOption>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct SessionRow {
+    pub session: Session,
+    pub time: String,
+    pub turn_count: usize,
+}
+
 pub(super) enum Event {
     SessionCreated {
         session: Session,
         scene: Option<String>,
         time: String,
+        echo: Option<SessionEcho>,
     },
     SceneImported {
         id: String,
@@ -40,8 +70,11 @@ pub(super) enum Event {
         imported: Vec<Scene>,
         files: Vec<(PathBuf, SceneFile)>,
     },
-    Sessions(Vec<(Session, String)>),
-    SessionLoaded(String),
+    Sessions(Vec<SessionRow>),
+    SessionLoaded {
+        id: String,
+        echo: Option<SessionEcho>,
+    },
     Exported {
         path: PathBuf,
         turns: usize,
@@ -50,28 +83,42 @@ pub(super) enum Event {
     PlayerSet(String),
     Forked {
         session: Session,
-        turn: String,
+        target_description: String,
+        echo: Option<SessionEcho>,
     },
     State(Box<StoryContext>),
-    Planning(Box<PlanningState>),
+    Config(Box<DebugConfigInfo>),
+    Lanes(Vec<BackendConversation>),
+    Planning {
+        state: Box<PlanningState>,
+        action: Option<PlanningAction>,
+    },
     Drama {
         state: Option<Box<DramaState>>,
         turn: usize,
-        view: Option<String>,
+        view: Option<DramaAction>,
     },
     Context {
         scene: String,
     },
-    History(Vec<TranscriptTurn>),
+    History {
+        entries: Vec<TranscriptTurn>,
+        attempts: Vec<Option<String>>,
+    },
     Attempts {
         total: usize,
         rows: Vec<(GenerationAttempt, Vec<GenerationStage>)>,
     },
-    AttemptMissing(String),
-    AttemptAmbiguous(String),
     Attempt {
         attempt: GenerationAttempt,
         stages: Vec<GenerationStage>,
+        show_input: bool,
     },
+    OptionChosen {
+        index: usize,
+        label: String,
+        input: String,
+    },
+    TurnCancelled,
     Turn(CompletedTurn),
 }

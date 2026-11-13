@@ -37,15 +37,16 @@ impl Storage {
             .call(move |db| {
                 db.execute(
                     "INSERT INTO generation_stages
-                     (attempt_id, stage_index, stage, backend, model, output, usage_json,
+                     (attempt_id, stage_index, stage, backend, model, input, output, usage_json,
                       duration_ms, request_attempts, retry_wait_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     rusqlite::params![
                         stage.attempt_id,
                         i64::from(stage.stage_index),
                         stage.stage,
                         stage.backend,
                         stage.model,
+                        stage.input,
                         stage.output,
                         usage,
                         i64::try_from(stage.duration_ms).unwrap_or(i64::MAX),
@@ -53,6 +54,24 @@ impl Storage {
                         i64::try_from(stage.retry_wait_ms).unwrap_or(i64::MAX)
                     ],
                 )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn cancel_attempt(&self, attempt_id: &str) -> Result<()> {
+        let attempt_id = attempt_id.to_owned();
+        self.connection
+            .call(move |db| {
+                let tx = db.transaction()?;
+                tx.execute(
+                    "UPDATE generation_attempts
+                     SET status = 'cancelled', error = NULL, finished_at = unixepoch()
+                     WHERE id = ?1 AND linked_turn_id IS NULL",
+                    rusqlite::params![attempt_id],
+                )?;
+                tx.commit()?;
                 Ok(())
             })
             .await?;
@@ -84,7 +103,7 @@ impl Storage {
             .call(move |db| {
                 let mut statement = db.prepare(
                     "SELECT id, session_id, request_id, parent_turn_id, status, error,
-                            linked_turn_id
+                            linked_turn_id, created_at, finished_at
                      FROM generation_attempts
                      WHERE session_id = ?1
                      ORDER BY created_at, id",
@@ -96,13 +115,119 @@ impl Storage {
             .await?)
     }
 
+    pub async fn get_attempt(&self, attempt_id: &str) -> Result<Option<GenerationAttempt>> {
+        let attempt_id = attempt_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT id, session_id, request_id, parent_turn_id, status, error,
+                            linked_turn_id, created_at, finished_at
+                     FROM generation_attempts
+                     WHERE id = ?1",
+                )?;
+                let mut rows = statement.query_map([attempt_id], attempt_from_row)?;
+                match rows.next() {
+                    Some(row) => Ok(Some(row?)),
+                    None => Ok(None),
+                }
+            })
+            .await?)
+    }
+
+    pub async fn attempts_filtered(
+        &self,
+        session_id: &str,
+        status: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<Vec<GenerationAttempt>> {
+        let session_id = session_id.to_owned();
+        let status = status.map(str::to_owned);
+        Ok(self
+            .connection
+            .call(move |db| {
+                let (sql, params): (String, Vec<Box<dyn rusqlite::ToSql>>) = match (&status, limit) {
+                    (Some(st), Some(lim)) => (
+                        "SELECT id, session_id, request_id, parent_turn_id, status, error,
+                                linked_turn_id, created_at, finished_at
+                         FROM generation_attempts
+                         WHERE session_id = ?1 AND status = ?2
+                         ORDER BY created_at DESC, id DESC
+                         LIMIT ?3".to_owned(),
+                        vec![
+                            Box::new(session_id),
+                            Box::new(st.clone()),
+                            Box::new(i64::try_from(lim).unwrap_or(i64::MAX)),
+                        ],
+                    ),
+                    (Some(st), None) => (
+                        "SELECT id, session_id, request_id, parent_turn_id, status, error,
+                                linked_turn_id, created_at, finished_at
+                         FROM generation_attempts
+                         WHERE session_id = ?1 AND status = ?2
+                         ORDER BY created_at DESC, id DESC".to_owned(),
+                        vec![Box::new(session_id), Box::new(st.clone())],
+                    ),
+                    (None, Some(lim)) => (
+                        "SELECT id, session_id, request_id, parent_turn_id, status, error,
+                                linked_turn_id, created_at, finished_at
+                         FROM generation_attempts
+                         WHERE session_id = ?1
+                         ORDER BY created_at DESC, id DESC
+                         LIMIT ?2".to_owned(),
+                        vec![
+                            Box::new(session_id),
+                            Box::new(i64::try_from(lim).unwrap_or(i64::MAX)),
+                        ],
+                    ),
+                    (None, None) => (
+                        "SELECT id, session_id, request_id, parent_turn_id, status, error,
+                                linked_turn_id, created_at, finished_at
+                         FROM generation_attempts
+                         WHERE session_id = ?1
+                         ORDER BY created_at DESC, id DESC".to_owned(),
+                        vec![Box::new(session_id)],
+                    ),
+                };
+                let mut statement = db.prepare(&sql)?;
+                let params_ref: Vec<&dyn rusqlite::ToSql> =
+                    params.iter().map(AsRef::as_ref).collect();
+                statement
+                    .query_map(params_ref.as_slice(), attempt_from_row)?
+                    .collect()
+            })
+            .await?)
+    }
+
+    pub async fn completed_attempt_for_turn(&self, turn_id: &str) -> Result<Option<GenerationAttempt>> {
+        let turn_id = turn_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT id, session_id, request_id, parent_turn_id, status, error,
+                            linked_turn_id, created_at, finished_at
+                     FROM generation_attempts
+                     WHERE linked_turn_id = ?1 AND status = 'completed'
+                     ORDER BY created_at DESC
+                     LIMIT 1",
+                )?;
+                let mut rows = statement.query_map([turn_id], attempt_from_row)?;
+                match rows.next() {
+                    Some(row) => Ok(Some(row?)),
+                    None => Ok(None),
+                }
+            })
+            .await?)
+    }
+
     pub async fn stages(&self, attempt_id: &str) -> Result<Vec<GenerationStage>> {
         let attempt_id = attempt_id.to_owned();
         let rows = self
             .connection
             .call(move |db| {
                 let mut statement = db.prepare(
-                    "SELECT attempt_id, stage_index, stage, backend, model, output, usage_json,
+                    "SELECT attempt_id, stage_index, stage, backend, model, input, output, usage_json,
                             duration_ms, request_attempts, retry_wait_ms
                      FROM generation_stages
                      WHERE attempt_id = ?1
@@ -116,11 +241,12 @@ impl Storage {
                             row.get::<_, String>(2)?,
                             row.get::<_, String>(3)?,
                             row.get::<_, String>(4)?,
-                            row.get::<_, String>(5)?,
+                            row.get::<_, Option<String>>(5)?,
                             row.get::<_, String>(6)?,
-                            row.get::<_, u64>(7)?,
-                            row.get::<_, u32>(8)?,
-                            row.get::<_, u64>(9)?,
+                            row.get::<_, String>(7)?,
+                            row.get::<_, u64>(8)?,
+                            row.get::<_, u32>(9)?,
+                            row.get::<_, u64>(10)?,
                         ))
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()
@@ -134,11 +260,12 @@ impl Storage {
                     stage: row.2,
                     backend: row.3,
                     model: row.4,
-                    output: row.5,
-                    usage: serde_json::from_str(&row.6)?,
-                    duration_ms: row.7,
-                    request_attempts: row.8,
-                    retry_wait_ms: row.9,
+                    input: row.5,
+                    output: row.6,
+                    usage: serde_json::from_str(&row.7)?,
+                    duration_ms: row.8,
+                    request_attempts: row.9,
+                    retry_wait_ms: row.10,
                 })
             })
             .collect()
@@ -162,6 +289,8 @@ fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GenerationAttem
         parent_turn_id: row.get(3)?,
         status,
         linked_turn_id,
+        created_at: row.get(7)?,
+        finished_at: row.get(8)?,
     })
 }
 
@@ -169,6 +298,7 @@ fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GenerationAttem
 mod tests {
     use super::*;
 
+    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn stored_attempt_rejects_inconsistent_status_error_and_records_linked_turns() {
         let storage = Storage::open(":memory:").await.unwrap();
@@ -184,6 +314,8 @@ mod tests {
                 parent_turn_id: None,
                 status: AttemptStatus::Running,
                 linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
             })
             .await
             .unwrap();
@@ -238,6 +370,14 @@ mod tests {
         assert_eq!(after_fail[0].status, AttemptStatus::Completed);
         assert_eq!(after_fail[0].linked_turn_id.as_deref(), Some("turn-1"));
 
+        // Cancelling after commit must also never overwrite an already-linked attempt.
+        storage
+            .cancel_attempt("attempt")
+            .await
+            .unwrap();
+        let after_cancel = storage.attempts(&session.id).await.unwrap();
+        assert_eq!(after_cancel[0].status, AttemptStatus::Completed);
+
         assert!(
             storage
                 .start_attempt(GenerationAttempt {
@@ -247,6 +387,8 @@ mod tests {
                     parent_turn_id: None,
                     status: AttemptStatus::Completed,
                     linked_turn_id: None,
+                    created_at: 0,
+                    finished_at: None,
                 })
                 .await
                 .is_err()

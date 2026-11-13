@@ -538,3 +538,56 @@ fn version_three_upgrades_prepared_results_scene_initial_time_and_stage_backend(
     apply(&path).unwrap();
     assert_eq!(backup_paths(directory.path()).len(), 1);
 }
+
+#[test]
+fn version_four_adds_input_column_to_generation_stages() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("v4.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("../../tests/fixtures/storage_v4.sql"))
+        .unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         INSERT INTO scenes(id,title,initial_time,context,created_at)
+           VALUES('scene','Morning','2026-10-01T08:00:00Z','shop floor',100);
+         INSERT INTO sessions(id,player_character,initial_time,scene_id)
+           VALUES('session','嘉祥','2026-10-01T08:00:00Z','scene');
+         INSERT INTO session_last_turns(session_id,last_turn_id) VALUES('session',NULL);
+         INSERT INTO generation_attempts(id,session_id,request_id,status)
+           VALUES('attempt-1','session','req-1','running');
+         INSERT INTO generation_stages(attempt_id,stage_index,stage,backend,model,output,usage_json)
+           VALUES('attempt-1',0,'writer','openai-compatible','gpt-test','ok','{}');",
+    )
+    .unwrap();
+    drop(db);
+
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Legacy);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    apply(&path).unwrap();
+    assert_eq!(check(&path).unwrap(), DatabaseState::Current);
+
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value::<i32, _>(None, "user_version", |r| r.get(0))
+            .unwrap(),
+        VERSION
+    );
+    assert_eq!(
+        db.query_row::<Option<String>, _, _>(
+            "SELECT input FROM generation_stages WHERE attempt_id='attempt-1' AND stage_index=0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap(),
+        None
+    );
+
+    let backups = backup_paths(directory.path());
+    assert_eq!(backups.len(), 1);
+    assert_eq!(check(&backups[0]).unwrap(), DatabaseState::Legacy);
+    drop(db);
+    apply(&path).unwrap();
+    assert_eq!(backup_paths(directory.path()).len(), 1);
+}

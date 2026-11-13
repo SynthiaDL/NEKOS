@@ -34,11 +34,13 @@ Codex 直接拥有 `Rpc`，Claude 与 Antigravity 直接拥有 worker 池的 `Mu
 
 | 后端 | 实现 | NEKOS 的协议与隔离 |
 | --- | --- | --- |
-| Claude Code | [claude_code.rs](../src/inference/backends/claude_code.rs) | stream-json、system prompt 文件及 JSON schema；空工具和严格 MCP；仅接受 `StructuredOutput` 结构化返回 |
-| Antigravity | [antigravity.rs](../src/inference/backends/antigravity.rs) | stream-json、自定义精简 Agent 和 JSON schema；仅保留结构化返回的 `finish`，禁用业务工具、subagent、继承 MCP 及命令执行 |
-| Codex app-server | [codex_app_server.rs](../src/inference/backends/codex_app_server.rs) | RPC thread/turn 生命周期、结构化结果和独立 lane，会话恢复与轮换 |
+| Claude Code | [claude_code.rs](../src/inference/backends/claude_code.rs) | stream-json、system prompt 文件及 JSON schema；独立进程组隔离；空工具和严格 MCP；仅接受 `StructuredOutput` 结构化返回 |
+| Antigravity | [antigravity.rs](../src/inference/backends/antigravity.rs) | stream-json、自定义精简 Agent 和 JSON schema；独立进程组隔离；仅保留结构化返回的 `finish`，禁用业务工具、subagent、继承 MCP 及命令执行 |
+| Codex app-server | [codex_app_server.rs](../src/inference/backends/codex_app_server.rs) | RPC thread/turn 生命周期、独立进程组隔离、drop 时发送异步 `turn/interrupt`、结构化结果和独立 lane，会话恢复与轮换 |
 
-Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../src/inference/backends/cli.rs)。意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 明确失败，不切换模型或 backend。
+Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../src/inference/backends/cli.rs)。意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 明确失败，不切换模型或 backend。Unix 平台下，所有 CLI 后端子进程均显式配置独立进程组（`process_group(0)`），防止终端用户按下 `Ctrl+C` 产生的前景进程组信号直接杀死共享常驻进程；生成取消时，Codex 通过 `TurnInterruptGuard` 发送 `turn/interrupt` 协议通知上游服务端中断本轮生成。
+
+为减少日常交互日志干扰，底层传输与握手细节（逐次 RPC 启停、上下文指纹准备、原生会话初始化与清理等）统一归入 `tracing::debug!` 级别；编排与业务里程碑保持为 `tracing::info!`。日常使用时推荐 `runtime.toml` 设置 `logging.filter = "nekos=warn"`。
 
 Claude 与 Antigravity 的工作目录由共享所有权管理，最后一个 worker 或文件准备任务释放后才删除。文件准备与清理进入阻塞任务，同一目录的准备任务持锁串行执行；取消等待不会提前删除仍在写入的目录，也不会让旧准备任务覆盖后来的文件。同一路径在延迟清理前被重新使用时不会被旧清理任务删除。工作目录路径及原生恢复身份保持稳定。
 

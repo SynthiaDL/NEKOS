@@ -77,6 +77,7 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
                     value,
                     usage: Usage::ZERO,
                     metrics: ModelMetrics::default(),
+                    input: None,
                     context: (),
                 },
             });
@@ -90,10 +91,14 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
             succeeded = result.is_ok(),
             "planner component returned"
         );
+        let input_text = request.input.text().into_owned();
         result
-            .map(|output| PreparedOutput {
-                origin: OutputOrigin::Model,
-                output,
+            .map(|mut output| {
+                output.input = Some(input_text);
+                PreparedOutput {
+                    origin: OutputOrigin::Model,
+                    output,
+                }
             })
             .with_context(|| format!("calling planning component {}", request.name))
     }
@@ -147,6 +152,7 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
                                     value: winner,
                                     usage: Usage::ZERO,
                                     metrics: ModelMetrics::default(),
+                                    input: None,
                                     context: (),
                                 },
                             });
@@ -175,7 +181,9 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
                     let Some(repair) = repair? else {
                         return Err(error);
                     };
+                    let repair_input = repair.input.text().into_owned();
                     raw = self.client.complete(repair).await?;
+                    raw.input = Some(repair_input);
                     origin = OutputOrigin::Model;
                 }
             }
@@ -230,6 +238,7 @@ mod tests {
                     ..Usage::ZERO
                 },
                 metrics: ModelMetrics::default(),
+                input: None,
                 context: (),
             })))
         }

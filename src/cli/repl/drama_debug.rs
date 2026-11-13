@@ -7,21 +7,21 @@ use nekos::components::planning::drama::events::HookStatus;
 use serde_json::{Value, json};
 use strum::VariantArray;
 
-const USAGE: &str = "用法：:debug drama [draw|history|json|<id>]";
+const USAGE: &str = "用法：:debug drama [draw|history|json|show <id>]";
 
 pub(super) fn format(
     state: Option<&DramaState>,
     turn: usize,
-    view: Option<&str>,
+    view: Option<&super::command::DramaAction>,
 ) -> Result<String> {
     let Some(state) = state else {
         return Ok("Drama 未启用".into());
     };
     match view {
         None => summary(state, turn),
-        Some("draw") => Ok(draw(state, turn, true)),
-        Some("history") => history(state),
-        Some("json") => {
+        Some(super::command::DramaAction::Draw) => Ok(draw(state, turn, true)),
+        Some(super::command::DramaAction::History) => history(state),
+        Some(super::command::DramaAction::Json) => {
             let ages: Vec<_> = state
                 .directions()
                 .map(|d| {
@@ -41,7 +41,7 @@ pub(super) fn format(
                 &json!({"drama":state,"direction_debug":ages}),
             )?)
         }
-        Some(id) => detail(state, id),
+        Some(super::command::DramaAction::Show(id)) => detail(state, id),
     }
 }
 
@@ -504,6 +504,7 @@ fn detail(s: &DramaState, id: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::repl::command::DramaAction;
     use nekos::components::planning::drama::ExitKind;
     use nekos::components::planning::drama::RetiredDirection;
     use nekos::components::planning::drama::events::ActualEvent;
@@ -595,7 +596,7 @@ mod tests {
     #[test]
     fn draw_uses_saved_turn_and_explains_success_failure_and_missing_data() {
         let mut s = fixture();
-        let text = format(Some(&s), 25, Some("draw")).unwrap();
+        let text = format(Some(&s), 25, Some(&DramaAction::Draw)).unwrap();
         for expected in [
             "第 24 轮 · 已提交",
             "当前已提交第 25 轮",
@@ -609,7 +610,7 @@ mod tests {
             assert!(text.contains(expected), "missing {expected}: {text}");
         }
         s.last_trace = Some(json!({"turn":25, "skip":"cooldown"}));
-        let text = format(Some(&s), 25, Some("draw")).unwrap();
+        let text = format(Some(&s), 25, Some(&DramaAction::Draw)).unwrap();
         assert!(text.contains("第 25 轮 · 已提交"));
         assert!(text.contains("跳过常规抽选（冷却中）"));
         assert!(text.contains("压力（之前）：未记录"));
@@ -657,7 +658,7 @@ mod tests {
     fn json_keeps_original_structure_and_unrealized_calculation() {
         let mut s = fixture();
         let value: Value =
-            serde_json::from_str(&format(Some(&s), 24, Some("json")).unwrap()).unwrap();
+            serde_json::from_str(&format(Some(&s), 24, Some(&DramaAction::Json)).unwrap()).unwrap();
         assert_eq!(value["drama"], serde_json::to_value(&s).unwrap());
         assert_eq!(
             value["direction_debug"],
@@ -665,7 +666,7 @@ mod tests {
         );
         s.directions[0].core.evidence.clear();
         let value: Value =
-            serde_json::from_str(&format(Some(&s), 24, Some("json")).unwrap()).unwrap();
+            serde_json::from_str(&format(Some(&s), 24, Some(&DramaAction::Json)).unwrap()).unwrap();
         assert_eq!(
             value["direction_debug"][0]["unrealized"],
             json!(s.directions[0].core.selections)
@@ -676,12 +677,12 @@ mod tests {
     fn disabled_and_empty_states_and_long_text_are_readable() {
         for view in [
             None,
-            Some("draw"),
-            Some("history"),
-            Some("json"),
-            Some("unknown"),
+            Some(DramaAction::Draw),
+            Some(DramaAction::History),
+            Some(DramaAction::Json),
+            Some(DramaAction::Show("unknown".into())),
         ] {
-            assert_eq!(format(None, 0, view).unwrap(), "Drama 未启用");
+            assert_eq!(format(None, 0, view.as_ref()).unwrap(), "Drama 未启用");
         }
         let s = DramaState::default();
         assert!(format(Some(&s), 0, None).unwrap().contains("方向：无"));

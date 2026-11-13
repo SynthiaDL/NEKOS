@@ -247,6 +247,7 @@ mod task_contract_tests {
                         value,
                         usage: Usage::ZERO,
                         metrics: ModelMetrics::default(),
+                        input: None,
                         context: (),
                     },
                     response: None,

@@ -273,9 +273,20 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 }
             });
         let mut pending: FuturesUnordered<_> = requests.collect();
+        let total = self.review.audits.len();
+        (self.progress)(crate::orchestrator::TurnProgress::ReviewProgress {
+            completed: 0,
+            total,
+        });
+        let mut completed_count = 0;
         let mut outputs = Vec::new();
         let mut first_error = None;
         while let Some((index, audit_config, result)) = pending.next().await {
+            completed_count += 1;
+            (self.progress)(crate::orchestrator::TurnProgress::ReviewProgress {
+                completed: completed_count,
+                total,
+            });
             let result = match result {
                 Ok(output) => {
                     tracing::info!(

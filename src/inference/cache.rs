@@ -55,7 +55,7 @@ pub(crate) async fn prepare<'a>(
                         }
                     }
                 }
-                tracing::info!(
+                tracing::debug!(
                     backend = backend.name(),
                     cache_action = "reuse",
                     cached_messages = saved.message_count,
@@ -86,7 +86,7 @@ pub(crate) async fn prepare<'a>(
                 digest: configuration_fingerprint(&json!(messages)),
             };
             store.save_backend_prefix_cache(&key, &saved).await?;
-            tracing::info!(
+            tracing::debug!(
                 backend = backend.name(),
                 cache_action = "create",
                 cached_messages = messages.len(),

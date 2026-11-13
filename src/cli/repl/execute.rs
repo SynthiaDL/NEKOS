@@ -2,7 +2,8 @@
 use super::{
     command::Command,
     files,
-    result::{Event, Execution, Failure},
+    result::{Event, Execution, Failure, LatestTurnEcho, SessionEcho, SessionRow},
+    selector,
 };
 use nekos::Result;
 use nekos::components::context::StoryContext;
@@ -12,23 +13,20 @@ use nekos::components::planning::persistence as planning_storage;
 use nekos::components::scenes::SceneFile;
 use nekos::components::scenes::persistence as scene_storage;
 use nekos::components::sessions;
+use nekos::components::writing::persistence as writing_storage;
+use nekos::contracts::persistence::Boundary;
 use nekos::inference::types::StructuredClient;
-use nekos::orchestrator::Orchestrator;
+use nekos::orchestrator::{Orchestrator, TurnProgress};
 use nekos::storage::Error as StorageError;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-
-enum PlanningView {
-    Planning,
-    Drama(Option<String>),
-}
-
-const RECENT_ATTEMPTS: usize = 10;
 
 pub(super) struct Executor<'a, W, C, P> {
     runtime: &'a Orchestrator<W, C, P>,
     player_character: &'a str,
     current_session_id: Option<String>,
+    scenes_dir: PathBuf,
+    last_retryable: Option<(Boundary, String, String)>, // (boundary, input, request_id)
 }
 
 impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::StructuredClient>
@@ -37,6 +35,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
     pub async fn new(
         runtime: &'a Orchestrator<W, C, P>,
         player_character: &'a str,
+        scenes_dir: PathBuf,
     ) -> Result<Self> {
         let current_session_id = runtime
             .storage()
@@ -49,19 +48,103 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             runtime,
             player_character,
             current_session_id,
+            scenes_dir,
+            last_retryable: None,
         })
     }
+
     pub fn current_session_id(&self) -> Option<&str> {
         self.current_session_id.as_deref()
     }
+
+    pub async fn initial_echo(&self) -> Option<SessionEcho> {
+        if let Some(session_id) = self.current_session_id() {
+            self.session_echo(session_id).await.ok()
+        } else {
+            None
+        }
+    }
+
+    pub async fn available_scene_ids(&self) -> Vec<String> {
+        let mut ids = std::collections::BTreeSet::new();
+        if let Ok(imported) = self.runtime.storage().list_scenes().await {
+            for scene in imported {
+                ids.insert(scene.id);
+            }
+        }
+        if let Ok(scan) = crate::cli::repl::files::scan_scenes(&self.scenes_dir).await {
+            for (_, scene) in scan.files {
+                ids.insert(scene.id().to_owned());
+            }
+        }
+        ids.into_iter().collect()
+    }
+
+    pub async fn available_session_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        if let Ok(sessions) = self.runtime.storage().list_sessions().await {
+            for session in sessions {
+                ids.push(crate::cli::repl::selector::short_id(&session.id).to_owned());
+            }
+        }
+        ids
+    }
+
+    pub async fn session_echo(&self, session_id: &str) -> Result<SessionEcho> {
+        let context = context_storage::load_context(self.runtime.storage(), session_id).await?;
+        let session = &context.session;
+        let scene_title = if let Some(scene_id) = &session.scene_id {
+            self.runtime
+                .storage()
+                .list_scenes()
+                .await?
+                .into_iter()
+                .find(|s| s.id == *scene_id)
+                .map(|s| s.title)
+        } else {
+            None
+        };
+        let latest_turn = if let Some(last) = context.transcript.last() {
+            let options = writing_storage::last_options(self.runtime.storage(), session_id)
+                .await
+                .unwrap_or_default();
+            Some(Box::new(LatestTurnEcho {
+                turn_sequence: last.turn.turn_sequence,
+                user_input: last.turn.user_input.clone(),
+                narrative: last.narrative.clone(),
+                end_time: last.turn.end_time.clone(),
+                options,
+            }))
+        } else {
+            None
+        };
+        Ok(SessionEcho {
+            session_id: session.id.clone(),
+            scene_id: session.scene_id.clone(),
+            player_character: session.player_character.clone(),
+            turn_count: context.transcript.len(),
+            world_time: context.current_time,
+            fork_origin: session.fork_origin.clone(),
+            scene_title,
+            latest_turn,
+        })
+    }
+
     fn session_id(&self) -> Result<&str> {
         self.current_session_id()
             .ok_or_else(|| crate::cli::error::Error::NoCurrentSession.into())
     }
+
     async fn context(&self) -> Result<StoryContext> {
         Ok(context_storage::load_context(self.runtime.storage(), self.session_id()?).await?)
     }
-    pub async fn execute(&mut self, command: Command) -> Execution {
+
+    pub async fn execute_with(
+        &mut self,
+        command: Command,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+    ) -> Execution {
         let mut execution = Execution {
             events: vec![],
             quit: false,
@@ -71,180 +154,521 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             execution.quit = true;
             return execution;
         }
-        if let Err(error) = self.apply(command, &mut execution).await {
+        if let Err(error) =
+            Box::pin(self.apply(command, progress, cancel, &mut execution)).await
+        {
             execution.failure = Some(Failure::Command(error));
         }
         execution
     }
-    async fn apply(&mut self, command: Command, execution: &mut Execution) -> Result<()> {
+
+    pub async fn execute(&mut self, command: Command) -> Execution {
+        self.execute_with(command, &|_| {}, None).await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn apply(
+        &mut self,
+        command: Command,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+        execution: &mut Execution,
+    ) -> Result<()> {
         let events = &mut execution.events;
-        let event = match command {
+        match command {
             Command::Quit => unreachable!("quit is handled before applying commands"),
-            Command::New(scene) => {
+            Command::Continue => {
+                self.execute_turn(
+                    "",
+                    uuid::Uuid::now_v7().to_string(),
+                    progress,
+                    cancel,
+                    execution,
+                )
+                .await?;
+            }
+            Command::Retry => {
+                let Some((saved_boundary, input, request_id)) = self.last_retryable.clone() else {
+                    anyhow::bail!("当前没有可重试的回合");
+                };
+                let current_boundary = self.runtime.storage().boundary(self.session_id()?).await?;
+                if current_boundary != saved_boundary {
+                    anyhow::bail!("当前会话状态已改变，无法重试");
+                }
+                self.execute_turn(&input, request_id, progress, cancel, execution)
+                    .await?;
+            }
+            Command::Choose(index) => {
+                let session_id = self.session_id()?;
+                let options =
+                    writing_storage::last_options(self.runtime.storage(), session_id).await?;
+                if options.is_empty() {
+                    anyhow::bail!("当前回合没有可供选择的建议选项");
+                }
+                if index == 0 || index > options.len() {
+                    anyhow::bail!(
+                        "选项编号无效: {index}（有效范围: 1..={}）",
+                        options.len()
+                    );
+                }
+                let option = &options[index - 1];
+                events.push(Event::OptionChosen {
+                    index,
+                    label: option.label.clone(),
+                    input: option.input.clone(),
+                });
+                self.execute_turn(
+                    &option.input,
+                    uuid::Uuid::now_v7().to_string(),
+                    progress,
+                    cancel,
+                    execution,
+                )
+                .await?;
+            }
+            Command::SessionList => {
+                let event = self.list_sessions().await?;
+                events.push(event);
+            }
+            Command::SessionNew(scene) => {
                 self.create_session(scene.as_deref(), events).await?;
-                return Ok(());
             }
-            Command::SceneLoad(path) => Event::SceneLoaded(
-                scene_storage::import_scene(self.runtime.storage(), files::load_scene(path).await?)
+            Command::SessionLoad(selector) => {
+                let event = self.load_session(selector).await?;
+                events.push(event);
+            }
+            Command::SceneLoad(path) => {
+                let event = Event::SceneLoaded(
+                    scene_storage::import_scene(
+                        self.runtime.storage(),
+                        files::load_scene(path).await?,
+                    )
                     .await?,
-            ),
-            Command::SceneList => self.list_scenes(events).await?,
-            Command::SessionList => self.list_sessions().await?,
-            Command::SessionLoad(id) => self.load_session(id).await?,
-            Command::Export(path) => {
-                let turns =
-                    files::export_session(self.runtime.storage(), self.session_id()?, &path)
-                        .await?;
-                Event::Exported { path, turns }
+                );
+                events.push(event);
             }
-            Command::PlayerShow => Event::Player(
-                self.runtime
+            Command::SceneList => {
+                let event = self.list_scenes(events).await?;
+                events.push(event);
+            }
+            Command::Export { force, path } => {
+                let turns = files::export_session(
+                    self.runtime.storage(),
+                    self.session_id()?,
+                    &path,
+                    force,
+                )
+                .await?;
+                events.push(Event::Exported { path, turns });
+            }
+            Command::PlayerShow => {
+                let player = self
+                    .runtime
                     .storage()
                     .get_session(self.session_id()?)
                     .await?
-                    .player_character,
-            ),
+                    .player_character;
+                events.push(Event::Player(player));
+            }
             Command::PlayerSet(player) => {
+                self.last_retryable = None;
                 self.runtime
                     .storage()
                     .set_player_character(self.session_id()?, &player)
                     .await?;
-                Event::PlayerSet(player)
+                events.push(Event::PlayerSet(player));
             }
-            Command::Fork(turn) => self.fork(turn).await?,
-            Command::DebugState => Event::State(Box::new(self.context().await?)),
+            Command::Fork { turn, before } => {
+                let event = self.fork(turn, before).await?;
+                events.push(event);
+            }
+            Command::DebugState => {
+                events.push(Event::State(Box::new(self.context().await?)));
+            }
             Command::DebugContext => {
                 let context = self.context().await?;
-                Event::Context {
+                events.push(Event::Context {
                     scene: context.scene_context,
-                }
+                });
             }
-            Command::DebugPlanning => self.planning(PlanningView::Planning).await?,
-            Command::DebugDrama(view) => self.planning(PlanningView::Drama(view)).await?,
-            Command::DebugHistory => Event::History(
-                context_storage::transcript(self.runtime.storage(), self.session_id()?).await?,
-            ),
-            Command::DebugAttempts => self.attempts().await?,
-            Command::DebugAttempt(selector) => self.attempt(selector).await?,
+            Command::DebugConfig => {
+                events.push(Event::Config(Box::new(self.runtime.debug_config())));
+            }
+            Command::DebugLanes => {
+                let lanes = self
+                    .runtime
+                    .storage()
+                    .backend_conversations_for_session(self.session_id()?)
+                    .await?;
+                events.push(Event::Lanes(lanes));
+            }
+            Command::DebugPlanning(action) => {
+                let boundary = self
+                    .runtime
+                    .storage()
+                    .boundary(self.session_id()?)
+                    .await?;
+                let state =
+                    planning_storage::planning_state(self.runtime.storage(), &boundary).await?;
+                events.push(Event::Planning {
+                    state: Box::new(state),
+                    action,
+                });
+            }
+            Command::DebugDrama(view) => {
+                let context = self.context().await?;
+                let state = planning_storage::planning_state(
+                    self.runtime.storage(),
+                    &context.session.boundary(),
+                )
+                .await?;
+                let turn = context
+                    .transcript
+                    .last()
+                    .map(|t| t.turn.turn_number())
+                    .transpose()?
+                    .unwrap_or(0);
+                events.push(Event::Drama {
+                    state: state.drama.map(Box::new),
+                    turn,
+                    view,
+                });
+            }
+            Command::DebugHistory { all, limit, turn } => {
+                let event = self.history(all, limit, turn).await?;
+                events.push(event);
+            }
+            Command::DebugAttempts { all, limit, status } => {
+                let event = self.attempts(all, limit, status).await?;
+                events.push(event);
+            }
+            Command::DebugAttempt {
+                selector,
+                turn,
+                stage,
+                input,
+            } => {
+                let event = self.attempt(selector, turn, stage, input).await?;
+                events.push(event);
+            }
             Command::Turn(input) => {
-                // Resolve selection first: missing selection is a command error, not a generation failure.
-                let id = self.session_id()?;
-                let request_id = uuid::Uuid::now_v7().to_string();
-                match self.runtime.run_turn(id, &input, &request_id).await {
-                    Ok(turn) => Event::Turn(turn),
-                    Err(error) => {
-                        execution.failure = Some(Failure::Turn(error));
-                        return Ok(());
-                    }
-                }
+                self.execute_turn(
+                    &input,
+                    uuid::Uuid::now_v7().to_string(),
+                    progress,
+                    cancel,
+                    execution,
+                )
+                .await?;
             }
-        };
-        events.push(event);
+        }
         Ok(())
     }
+
+    async fn execute_turn(
+        &mut self,
+        input: &str,
+        request_id: String,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+        execution: &mut Execution,
+    ) -> Result<()> {
+        let session_id = self.session_id()?.to_owned();
+        let boundary = self.runtime.storage().boundary(&session_id).await?;
+
+        let result = self
+            .runtime
+            .run_turn_cancellable(
+                &session_id,
+                input,
+                &request_id,
+                progress,
+                cancel,
+            )
+            .await;
+
+        match result {
+            Ok(turn) => {
+                self.last_retryable = None;
+                execution.events.push(Event::Turn(turn));
+            }
+            Err(err) if err.downcast_ref::<nekos::orchestrator::TurnCancelled>().is_some() => {
+                self.last_retryable = Some((boundary, input.to_owned(), request_id));
+                execution.events.push(Event::TurnCancelled);
+            }
+            Err(err) => {
+                self.last_retryable = Some((boundary, input.to_owned(), request_id));
+                execution.failure = Some(Failure::Turn(err));
+            }
+        }
+        Ok(())
+    }
+
     async fn list_scenes(&self, events: &mut Vec<Event>) -> Result<Event> {
         let imported = self.runtime.storage().list_scenes().await?;
-        let files = discover_scenes(Path::new("scenes"), events).await?;
+        let files = discover_scenes(&self.scenes_dir, events).await?;
         Ok(Event::Scenes { imported, files })
     }
+
     async fn list_sessions(&self) -> Result<Event> {
-        let mut sessions = Vec::new();
+        let mut rows = Vec::new();
         for session in self.runtime.storage().list_sessions().await? {
             let time = context_storage::load_context(self.runtime.storage(), &session.id)
                 .await?
                 .current_time;
-            sessions.push((session, time));
+            let turn_count = self
+                .runtime
+                .storage()
+                .history(&session.id)
+                .await?
+                .len();
+            rows.push(SessionRow {
+                session,
+                time,
+                turn_count,
+            });
         }
-        Ok(Event::Sessions(sessions))
+        Ok(Event::Sessions(rows))
     }
-    async fn load_session(&mut self, id: String) -> Result<Event> {
-        let session = self.runtime.storage().get_session(&id).await?;
+
+    async fn load_session(&mut self, selector: String) -> Result<Event> {
+        let sessions = self.runtime.storage().list_sessions().await?;
+        let session = selector::resolve_identifier(&sessions, &selector, |s| &s.id)?;
         if self.runtime.planner_enabled() {
             planning_storage::planning_state(self.runtime.storage(), &session.boundary()).await?;
         }
-        self.current_session_id = Some(session.id);
-        Ok(Event::SessionLoaded(id))
-    }
-    async fn fork(&mut self, turn: String) -> Result<Event> {
-        let session = if self.runtime.planner_enabled() {
-            sessions::fork_before_validating_planning(
-                self.runtime.storage(),
-                self.session_id()?,
-                &turn,
-            )
-            .await?
-        } else {
-            self.runtime
-                .storage()
-                .fork_before(self.session_id()?, &turn)
-                .await?
-        };
+        self.last_retryable = None;
         self.current_session_id = Some(session.id.clone());
-        Ok(Event::Forked { session, turn })
-    }
-    async fn attempts(&self) -> Result<Event> {
-        let attempts = self.runtime.storage().attempts(self.session_id()?).await?;
-        // The command lists recent attempts; load stage payloads only for those rows.
-        let total = attempts.len();
-        let mut rows = Vec::new();
-        for attempt in attempts
-            .into_iter()
-            .skip(total.saturating_sub(RECENT_ATTEMPTS))
-        {
-            let stages = self.runtime.storage().stages(&attempt.id).await?;
-            rows.push((attempt, stages));
-        }
-        Ok(Event::Attempts { total, rows })
-    }
-    async fn attempt(&self, selector: Option<String>) -> Result<Event> {
-        let attempts = self.runtime.storage().attempts(self.session_id()?).await?;
-        let selector = selector.unwrap_or_default();
-        let matches = if selector.is_empty() || selector == "latest" {
-            attempts.into_iter().last().into_iter().collect::<Vec<_>>()
-        } else {
-            attempts
-                .into_iter()
-                .filter(|a| a.id.starts_with(&selector))
-                .collect::<Vec<_>>()
-        };
-        let mut matches = matches.into_iter();
-        Ok(match (matches.next(), matches.next()) {
-            (None, _) => Event::AttemptMissing(selector),
-            (Some(attempt), None) => {
-                let stages = self.runtime.storage().stages(&attempt.id).await?;
-                Event::Attempt { attempt, stages }
-            }
-            _ => Event::AttemptAmbiguous(selector),
+        let echo = self.session_echo(&session.id).await.ok();
+        Ok(Event::SessionLoaded {
+            id: session.id.clone(),
+            echo,
         })
     }
 
-    async fn planning(&self, view: PlanningView) -> Result<Event> {
-        let session_id = self.session_id()?;
-        Ok(if let PlanningView::Drama(view) = view {
-            let context = context_storage::load_context(self.runtime.storage(), session_id).await?;
-            let state = planning_storage::planning_state(
-                self.runtime.storage(),
-                &context.session.boundary(),
-            )
-            .await?;
-            let turn = context
-                .transcript
-                .last()
-                .map(|t| t.turn.turn_number())
-                .transpose()?
-                .unwrap_or(0);
-            Event::Drama {
-                state: state.drama.map(Box::new),
-                turn,
-                view,
+    async fn fork(&mut self, turn: Option<String>, before: Option<String>) -> Result<Event> {
+        let session_id = self.session_id()?.to_owned();
+        let history = self.runtime.storage().history(&session_id).await?;
+        let (new_session, desc) = if let Some(before_sel) = before {
+            match selector::resolve_turn(&history, &before_sel, |t| &t.id)? {
+                selector::TurnSelection::Empty => {
+                    anyhow::bail!("无法在第 0 轮之前分叉");
+                }
+                selector::TurnSelection::Turn(target) => {
+                    let s = if self.runtime.planner_enabled() {
+                        sessions::fork_before_validating_planning(
+                            self.runtime.storage(),
+                            &session_id,
+                            &target.id,
+                        )
+                        .await?
+                    } else {
+                        self.runtime
+                            .storage()
+                            .fork_before(&session_id, &target.id)
+                            .await?
+                    };
+                    (s, format!("回合 #{} 之前", target.turn_sequence))
+                }
+            }
+        } else if let Some(turn_sel) = turn {
+            match selector::resolve_turn(&history, &turn_sel, |t| &t.id)? {
+                selector::TurnSelection::Empty => {
+                    let s = if self.runtime.planner_enabled() {
+                        sessions::fork_at_validating_planning(
+                            self.runtime.storage(),
+                            &session_id,
+                            None,
+                        )
+                        .await?
+                    } else {
+                        self.runtime.storage().fork_at(&session_id, None).await?
+                    };
+                    (s, "第 0 轮（首轮之前的空白分支）".to_string())
+                }
+                selector::TurnSelection::Turn(target) => {
+                    let s = if self.runtime.planner_enabled() {
+                        sessions::fork_at_validating_planning(
+                            self.runtime.storage(),
+                            &session_id,
+                            Some(&target.id),
+                        )
+                        .await?
+                    } else {
+                        self.runtime
+                            .storage()
+                            .fork_at(&session_id, Some(&target.id))
+                            .await?
+                    };
+                    (s, format!("回合 #{}（含）", target.turn_sequence))
+                }
             }
         } else {
-            let boundary = self.runtime.storage().boundary(session_id).await?;
-            let state = planning_storage::planning_state(self.runtime.storage(), &boundary).await?;
-            Event::Planning(Box::new(state))
+            let head = self
+                .runtime
+                .storage()
+                .get_session(&session_id)
+                .await?
+                .last_turn_id;
+            let s = if self.runtime.planner_enabled() {
+                sessions::fork_at_validating_planning(
+                    self.runtime.storage(),
+                    &session_id,
+                    head.as_deref(),
+                )
+                .await?
+            } else {
+                self.runtime
+                    .storage()
+                    .fork_at(&session_id, head.as_deref())
+                    .await?
+            };
+            (s, format!("当前 HEAD（保留全部 {} 轮）", history.len()))
+        };
+        self.last_retryable = None;
+        self.current_session_id = Some(new_session.id.clone());
+        let echo = self.session_echo(&new_session.id).await.ok();
+        Ok(Event::Forked {
+            session: new_session,
+            target_description: desc,
+            echo,
         })
     }
-    async fn create_session(&mut self, scene: Option<&str>, events: &mut Vec<Event>) -> Result<()> {
+
+    async fn history(
+        &self,
+        all: bool,
+        limit: Option<usize>,
+        turn: Option<String>,
+    ) -> Result<Event> {
+        let session_id = self.session_id()?;
+        let transcript =
+            context_storage::transcript(self.runtime.storage(), session_id).await?;
+        let entries = if let Some(turn_sel) = turn {
+            match selector::resolve_turn(&transcript, &turn_sel, |t| &t.turn.id)? {
+                selector::TurnSelection::Empty => vec![],
+                selector::TurnSelection::Turn(t) => vec![t.clone()],
+            }
+        } else {
+            let count = if all {
+                transcript.len()
+            } else {
+                limit.unwrap_or(10)
+            };
+            let start = transcript.len().saturating_sub(count);
+            transcript[start..].to_vec()
+        };
+        let mut attempts = Vec::with_capacity(entries.len());
+        for entry in &entries {
+            let attempt = self
+                .runtime
+                .storage()
+                .completed_attempt_for_turn(&entry.turn.id)
+                .await?
+                .map(|a| a.id);
+            attempts.push(attempt);
+        }
+        Ok(Event::History { entries, attempts })
+    }
+
+    async fn attempts(
+        &self,
+        all: bool,
+        limit: Option<usize>,
+        status: Option<String>,
+    ) -> Result<Event> {
+        const VALID_STATUSES: &[&str] = &[
+            "running",
+            "completed",
+            "duplicate",
+            "cancelled",
+            "failed",
+        ];
+        if let Some(s) = &status
+            && !VALID_STATUSES.contains(&s.as_str())
+        {
+            anyhow::bail!(
+                "无效的状态过滤参数: {s}（有效取值: {}）",
+                VALID_STATUSES.join(", ")
+            );
+        }
+        let session_id = self.session_id()?;
+        let limit_val = if all {
+            None
+        } else {
+            Some(limit.unwrap_or(10))
+        };
+        let attempts = self
+            .runtime
+            .storage()
+            .attempts_filtered(session_id, status.as_deref(), limit_val)
+            .await?;
+        let total = self
+            .runtime
+            .storage()
+            .attempts_filtered(session_id, status.as_deref(), None)
+            .await?
+            .len();
+        let mut rows = Vec::with_capacity(attempts.len());
+        for attempt in attempts {
+            let stages = self.runtime.storage().stages(&attempt.id).await?;
+            rows.push((attempt, stages));
+        }
+        rows.reverse();
+        Ok(Event::Attempts { total, rows })
+    }
+
+    async fn attempt(
+        &self,
+        selector_str: Option<String>,
+        turn: Option<String>,
+        stage_filter: Option<String>,
+        input: bool,
+    ) -> Result<Event> {
+        let session_id = self.session_id()?;
+        let attempt = if let Some(turn_sel) = turn {
+            let transcript =
+                context_storage::transcript(self.runtime.storage(), session_id).await?;
+            let target = match selector::resolve_turn(&transcript, &turn_sel, |t| &t.turn.id)? {
+                selector::TurnSelection::Empty => anyhow::bail!("第 0 轮没有关联的生成尝试"),
+                selector::TurnSelection::Turn(t) => t,
+            };
+            self.runtime
+                .storage()
+                .completed_attempt_for_turn(&target.turn.id)
+                .await?
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "未找到生成回合 #{} 的已完成尝试",
+                        target.turn.turn_sequence
+                    )
+                })?
+        } else if let Some(sel) = selector_str {
+            let attempts = self.runtime.storage().attempts(session_id).await?;
+            selector::resolve_identifier(&attempts, &sel, |a| &a.id)?.clone()
+        } else {
+            let attempts = self.runtime.storage().attempts(session_id).await?;
+            attempts
+                .into_iter()
+                .last()
+                .ok_or_else(|| anyhow::anyhow!("当前会话暂无生成尝试"))?
+        };
+        let mut stages = self.runtime.storage().stages(&attempt.id).await?;
+        if let Some(filter) = stage_filter {
+            stages.retain(|s| s.stage.contains(&filter));
+        }
+        Ok(Event::Attempt {
+            attempt,
+            stages,
+            show_input: input,
+        })
+    }
+
+    async fn create_session(
+        &mut self,
+        scene: Option<&str>,
+        events: &mut Vec<Event>,
+    ) -> Result<()> {
         if self.player_character.trim().is_empty() {
             events.push(Event::PlayerRequired);
             return Ok(());
@@ -259,7 +683,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             {
                 Ok(session) => session,
                 Err(PersistenceError::Storage(StorageError::SceneNotFound(_))) => {
-                    let Some((path, scene)) = discover_scenes(Path::new("scenes"), events)
+                    let Some((path, scene)) = discover_scenes(&self.scenes_dir, events)
                         .await?
                         .into_iter()
                         .find(|(_, scene)| scene.id() == scene_id)
@@ -297,11 +721,14 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                     .await?;
             (session, time)
         };
+        self.last_retryable = None;
         self.current_session_id = Some(session.id.clone());
+        let echo = self.session_echo(&session.id).await.ok();
         events.push(Event::SessionCreated {
             session,
             scene: scene.map(str::to_owned),
             time,
+            echo,
         });
         Ok(())
     }

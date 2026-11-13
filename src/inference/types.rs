@@ -10,6 +10,7 @@ pub struct ModelOutput<T, C = ()> {
     pub value: T,
     pub usage: Usage,
     pub metrics: ModelMetrics,
+    pub input: Option<String>,
     pub context: C,
 }
 impl<T, C> ModelOutput<T, C> {
@@ -21,6 +22,7 @@ impl<T, C> ModelOutput<T, C> {
             value: f(self.value)?,
             usage: self.usage,
             metrics: self.metrics,
+            input: self.input,
             context: self.context,
         })
     }
@@ -29,6 +31,7 @@ impl<T, C> ModelOutput<T, C> {
             value: f(self.value),
             usage: self.usage,
             metrics: self.metrics,
+            input: self.input,
             context: self.context,
         }
     }
@@ -37,6 +40,7 @@ impl<T, C> ModelOutput<T, C> {
             value: self.value,
             usage: self.usage,
             metrics: self.metrics,
+            input: self.input,
             context,
         }
     }
@@ -463,9 +467,11 @@ pub async fn execute_typed<T: DeserializeOwned>(
     client: &(impl StructuredClient + ?Sized),
     request: StructuredRequest,
 ) -> Result<NativeOutput<T>> {
+    let input = Some(request.input.text().into_owned());
     let schema = request.schema.clone();
     let name = request.name.clone();
-    let output = client.complete_native(request).await?;
+    let mut output = client.complete_native(request).await?;
+    output.input = input;
     output.try_map(|value| SchemaValue::new(value).check(&schema, &name)?.decode())
 }
 
@@ -497,6 +503,7 @@ mod tests {
                     value: serde_json::to_value(request.options)?,
                     usage: crate::contracts::Usage::ZERO,
                     metrics: ModelMetrics::default(),
+                    input: None,
                     context: (),
                 })
             })

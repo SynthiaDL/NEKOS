@@ -555,8 +555,7 @@ fn two_phase_session<'cfg>(
 fn run_two_phase_round_with_committed(
     settings: &nekos::components::planning::config::CheckedPlanningConfig,
     drama: DramaState,
-    committed_foreground: &[String],
-    chars: &[String],
+    foregrounds: (&[String], &[String]),
     committed_turns: u64,
     activity_turns: Vec<nekos::components::planning::drama::activity::Turn>,
     seed_material: &str,
@@ -567,6 +566,7 @@ fn run_two_phase_round_with_committed(
         CharacterizationsResult, EventsResult, InteractionResult, PersonaResult, Recognition,
         RecognitionResult,
     };
+    let (committed_foreground, chars) = foregrounds;
     let mut planner = two_phase_session(
         settings,
         drama,
@@ -660,8 +660,7 @@ fn run_two_phase_round(
     run_two_phase_round_with_committed(
         settings,
         drama,
-        chars,
-        chars,
+        (chars, chars),
         committed_turns,
         activity_turns,
         seed_material,
@@ -841,8 +840,7 @@ fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_
     let (offered_arriving, arriving_state) = run_two_phase_round_with_committed(
         &settings_arriving,
         DramaState::default(),
-        &committed_without_azuki,
-        &chars,
+        (&committed_without_azuki, &chars),
         0,
         vec![],
         "arriving",

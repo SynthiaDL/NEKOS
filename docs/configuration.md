@@ -47,7 +47,7 @@ LLM 后端连接配置由 `LlmBackendsConfig` 汇总，按 `llm_backends.claude_
 
 [runtime.toml](../runtime.toml) 提供各后端的推荐设置，默认只启用当前功能使用的 Antigravity 和 Codex；实验选择其他后端前须显式启用其完整设置。禁用不等于从功能模型绑定中删除 backend 字段。
 
-进程日志独立使用 `[logging]` 的 `filter`。文件态 `LoggingConfigFile` 保留字符串，`resolve` 将其解析一次后存入运行态 `LoggingConfig.filter`（`EnvFilter`）；CLI 和工具入口直接使用已解析的过滤器初始化日志设施。无效过滤表达式在配置加载时定位到 `logging.filter`。
+进程日志独立使用 `[logging]` 的 `filter`。文件态 `LoggingConfigFile` 保留字符串，`resolve` 将其解析一次后存入运行态 `LoggingConfig.filter`（`EnvFilter`）；CLI 和工具入口直接使用已解析的过滤器初始化日志设施。无效过滤表达式在配置加载时定位到 `logging.filter`。日常交互推荐设置为 `logging.filter = "nekos=warn"`，避免底层传输日志与实时进度行重复；调试或排障时可设置为 `nekos=info` 或 `nekos=debug`。
 
 旧版本及旧配置结构不再接受。迁移至 runtime v4 时：删除 `prompt_config`，完整声明 `planning_config`、`writing_config`、`review_config`；把原 `[workflow]` 移入 runtime；原 `[planner]` 和 `[drama_designer]` 移入 planning，原 `[writer]` 和 `[revision]` 移入 writing v1，原 `[corrector]` 的内容移入 review v2 的根表。review 的审校列表及 `[revision_continuity]` 中的 `name` 改为 `id`，保留原文本值；review v1 及 `name` 字段明确拒绝，不提供别名。
 

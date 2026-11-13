@@ -179,6 +179,7 @@ impl GeminiClient {
                 request_attempts,
                 retry_wait_ms,
             },
+            input: None,
             context: Some(content),
         })
     }
@@ -503,6 +504,7 @@ impl crate::inference::Backend for GeminiClient {
                 value,
                 usage,
                 metrics,
+                input: model_input,
                 context: response,
             } = out;
             Ok(crate::inference::BackendResponse {
@@ -511,6 +513,7 @@ impl crate::inference::Backend for GeminiClient {
                     value,
                     usage,
                     metrics,
+                    input: model_input,
                     context: (),
                 },
                 response,

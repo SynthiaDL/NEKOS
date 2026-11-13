@@ -85,6 +85,10 @@ pub fn apply(path: impl AsRef<Path>) -> Result<()> {
             )
             .context("upgrade prepared results, scene initial time, and stage backend columns")?;
         }
+        if version < 5 {
+            tx.execute_batch("ALTER TABLE generation_stages ADD COLUMN input TEXT;")
+                .context("add input column to generation_stages")?;
+        }
         tx.execute_batch(SQL)?;
         validate(&tx).context("validate migrated database layout")?;
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {

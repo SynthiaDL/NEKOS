@@ -22,6 +22,7 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             .prepare(&scope.writing(&world_context.writer_world_input))
             .await?;
         let turn = scope.turn();
+        (self.progress)(crate::orchestrator::TurnProgress::DraftGeneration);
         let output = writing.draft(&turn, &session).await?;
         trace
             .record_model_stage(

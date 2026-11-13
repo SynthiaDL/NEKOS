@@ -583,7 +583,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
         .unwrap();
-    assert_eq!(config.logging().filter.to_string(), "nekos=info");
+    assert_eq!(config.logging().filter.to_string(), "nekos=warn");
     assert_eq!(
         config.llm_backends().codex_app_server.as_ref().unwrap().bin,
         "codex"

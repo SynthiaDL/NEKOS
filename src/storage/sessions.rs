@@ -181,18 +181,17 @@ impl Storage {
             .await?)
     }
 
-    pub async fn fork_before(&self, session_id: &str, target_turn_id: &str) -> Result<Session> {
+    pub async fn fork_at(&self, session_id: &str, head_turn_id: Option<&str>) -> Result<Session> {
         let source = self.get_session(session_id).await?;
-        let chain = self.history(session_id).await?;
-        let target_index = chain
-            .iter()
-            .position(|turn| turn.id == target_turn_id)
-            .ok_or_else(|| Error::TurnNotFound(target_turn_id.to_owned()))?;
-        let boundary = target_index
-            .checked_sub(1)
-            .and_then(|index| chain.into_iter().nth(index));
-        let (initial_time, head) = match boundary {
-            Some(turn) => (turn.end_time, Some(turn.id)),
+        let (initial_time, head) = match head_turn_id {
+            Some(head_id) => {
+                let chain = self.history(session_id).await?;
+                let turn = chain
+                    .into_iter()
+                    .find(|turn| turn.id == head_id)
+                    .ok_or_else(|| Error::TurnNotFound(head_id.to_owned()))?;
+                (turn.end_time, Some(turn.id))
+            }
             None => (self.session_initial_time(session_id).await?, None),
         };
         let origin = ForkOrigin {
@@ -207,7 +206,8 @@ impl Storage {
             source.scene_id,
             origin,
         );
-        let id = self.connection
+        let id = self
+            .connection
             .call(move |db| {
                 let (parent_session_id, parent_head) = ForkOrigin::encode(Some(&values.4));
                 let tx = db.transaction()?;
@@ -229,14 +229,28 @@ impl Storage {
                     rusqlite::params![values.0, parent_head],
                 )?;
                 // For an empty fork inherit the source's initial state, never its future.
-                tx.execute("INSERT INTO initial_documents(session_id,kind,version,payload_json)
-                    SELECT ?1,kind,version,payload_json FROM initial_documents WHERE session_id=?2",
-                    rusqlite::params![values.0, parent_session_id])?;
+                tx.execute(
+                    "INSERT INTO initial_documents(session_id,kind,version,payload_json)
+                     SELECT ?1,kind,version,payload_json FROM initial_documents WHERE session_id=?2",
+                    rusqlite::params![values.0, parent_session_id],
+                )?;
                 tx.commit()?;
                 Ok(values.0)
             })
             .await?;
         self.get_session(&id).await
+    }
+
+    pub async fn fork_before(&self, session_id: &str, target_turn_id: &str) -> Result<Session> {
+        let chain = self.history(session_id).await?;
+        let target_index = chain
+            .iter()
+            .position(|turn| turn.id == target_turn_id)
+            .ok_or_else(|| Error::TurnNotFound(target_turn_id.to_owned()))?;
+        let head = target_index
+            .checked_sub(1)
+            .and_then(|index| chain.get(index).map(|t| t.id.as_str()));
+        self.fork_at(session_id, head).await
     }
 
     pub async fn set_player_character(

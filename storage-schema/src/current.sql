@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS generation_stages (
     stage TEXT NOT NULL,
     backend TEXT NOT NULL,
     model TEXT NOT NULL,
+    input TEXT,
     output TEXT NOT NULL,
     usage_json TEXT NOT NULL,
     duration_ms INTEGER NOT NULL DEFAULT 0,

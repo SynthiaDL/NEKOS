@@ -18,6 +18,8 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
             parent_turn_id: None,
             status: crate::contracts::persistence::AttemptStatus::Running,
             linked_turn_id: None,
+            created_at: 0,
+            finished_at: None,
         })
         .await
         .unwrap();
@@ -27,6 +29,7 @@ async fn stage_integers_reject_negative_and_overflowing_values() {
         stage: "stage".into(),
         backend: "provider".into(),
         model: "model".into(),
+        input: None,
         output: "output".into(),
         usage: crate::contracts::Usage::ZERO,
         duration_ms: u64::try_from(i64::MAX).unwrap(),

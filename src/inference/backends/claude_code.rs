@@ -147,6 +147,8 @@ fn subscription_command(binary: &str) -> Command {
         }
     }
     command.kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
     command
 }
 
@@ -310,7 +312,7 @@ impl ClaudeTransport {
             expected.push(ModelContent::model_text(serde_json::to_string(&raw)?));
             worker.reference_history = Some(expected);
         }
-        tracing::info!(backend = BACKEND, model = %self.model, session_id = %id,
+        tracing::debug!(backend = BACKEND, model = %self.model, session_id = %id,
             process_id = worker.child.id(), input_bytes = sent_input.len(),
             elapsed_ms = started.elapsed().as_millis(), "Claude structured result received");
         *slot = Some(worker);
@@ -325,6 +327,7 @@ impl ClaudeTransport {
                     request_attempts: 1,
                     retry_wait_ms: 0,
                 },
+                input: None,
                 context: (),
             },
             conversation_id: id,

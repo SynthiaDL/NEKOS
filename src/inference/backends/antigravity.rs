@@ -322,6 +322,7 @@ impl AntigravityTransport {
                     request_attempts: 1,
                     retry_wait_ms: 0,
                 },
+                input: None,
                 context: (),
             },
             conversation_id: state.conversation_id,
@@ -486,6 +487,8 @@ impl AntigravityTransport {
         })
         .await?;
         let mut command = Command::new(&self.binary);
+        #[cfg(unix)]
+        command.process_group(0);
         command
             .current_dir(cwd)
             .args([
@@ -686,7 +689,7 @@ impl AntigravityTransport {
                     {
                         let usage = parse_usage(usage);
                         if !state.step_usage.contains_key(&index) {
-                            tracing::info!(
+                            tracing::debug!(
                                 model = %self.model,
                                 conversation_id = %state.conversation_id,
                                 step_index = index,
@@ -744,7 +747,7 @@ impl AntigravityTransport {
                             Some(ModelContent::model_text(serde_json::to_string(&value)?));
                     }
                     let value = T::deserialize(&value)?;
-                    tracing::info!(model = %self.model, conversation_id = %state.conversation_id,
+                    tracing::debug!(model = %self.model, conversation_id = %state.conversation_id,
                             process_id = worker.child.id(),
                             conversation_reused = resumed,
                             sent_input_bytes = sent_input.len(),

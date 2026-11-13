@@ -43,6 +43,7 @@ impl<'a> AttemptTrace<'a> {
             stage,
             backend,
             model,
+            output.input.clone(),
             serde_json::to_string_pretty(&output.value)?,
             output.usage.clone(),
             output.metrics,
@@ -61,15 +62,17 @@ impl<'a> AttemptTrace<'a> {
         output: impl Into<String>,
         metrics: ModelMetrics,
     ) -> Result<()> {
-        self.persist_stage(stage, backend, model, output.into(), Usage::ZERO, metrics)
+        self.persist_stage(stage, backend, model, None, output.into(), Usage::ZERO, metrics)
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn persist_stage(
         &mut self,
         stage: &str,
         backend: &str,
         model: &str,
+        input: Option<String>,
         output: String,
         usage: Usage,
         metrics: ModelMetrics,
@@ -83,6 +86,7 @@ impl<'a> AttemptTrace<'a> {
                 stage: stage.to_owned(),
                 backend: backend.to_owned(),
                 model: model.to_owned(),
+                input,
                 output,
                 usage: usage.clone(),
                 duration_ms: metrics.duration_ms,
@@ -134,6 +138,8 @@ mod tests {
                 parent_turn_id: None,
                 status: crate::contracts::persistence::AttemptStatus::Running,
                 linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
             })
             .await
             .unwrap();
@@ -153,6 +159,7 @@ mod tests {
                 request_attempts: 2,
                 retry_wait_ms: 3,
             },
+            input: None,
             context: (),
         }
     }

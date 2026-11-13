@@ -13,18 +13,28 @@ pub(super) async fn export_session(
     storage: &nekos::storage::Storage,
     session_id: &str,
     path: &Path,
+    force: bool,
 ) -> Result<usize> {
     let transcript = context_storage::transcript(storage, session_id).await?;
     let markdown = export_markdown(session_id, &transcript)?;
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("创建导出目录 {} 失败", parent.display()))?;
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true);
+        if force {
+            options.create(true).truncate(true);
+        } else {
+            options.create_new(true);
+        }
+        let mut file = options
             .open(&path)
-            .with_context(|| format!("creating export {}", path.display()))?;
+            .with_context(|| format!("创建导出文件 {} 失败", path.display()))?;
         file.write_all(&markdown)
-            .with_context(|| format!("writing export {}", path.display()))?;
+            .with_context(|| format!("写入导出文件 {} 失败", path.display()))?;
         Ok(())
     })
     .await??;
@@ -62,7 +72,7 @@ pub(super) async fn scan_scenes(directory: &Path) -> Result<SceneScan> {
     let directory = directory.to_owned();
     tokio::task::spawn_blocking(move || {
         let entries = std::fs::read_dir(&directory)
-            .with_context(|| format!("reading scene directory {}", directory.display()))?;
+            .with_context(|| format!("读取场景目录 {} 失败", directory.display()))?;
         Ok(scan_paths(
             &directory,
             entries.map(|entry| entry.map(|entry| entry.path())),
@@ -113,7 +123,7 @@ fn scan_paths(
 
 pub(super) async fn load_scene(path: PathBuf) -> Result<SceneFile> {
     tokio::task::spawn_blocking(move || {
-        SceneFile::load(&path).with_context(|| format!("loading scene {}", path.display()))
+        SceneFile::load(&path).with_context(|| format!("加载场景文件 {} 失败", path.display()))
     })
     .await?
 }

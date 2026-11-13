@@ -58,6 +58,7 @@ pub async fn write_context(
         value: draft,
         usage: decoded.usage,
         metrics: decoded.metrics,
+        input: decoded.input,
         context: response,
     })
 }
@@ -94,6 +95,7 @@ mod tests {
                     value: serde_json::json!({"narrative":"香草：你好。"}),
                     usage: Usage::ZERO,
                     metrics: ModelMetrics::default(),
+                    input: None,
                     context: Some(ModelContent {
                         role: "model".into(),
                         parts: vec![

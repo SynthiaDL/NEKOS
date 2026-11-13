@@ -9,7 +9,7 @@ player_character = "嘉祥"
 max_revision_rounds = 3
 
 [logging]
-filter = "nekos=info"
+filter = "nekos=warn"
 
 # Enable only the backends used by active functions or explicit experiments.
 [llm_backends.claude_code]

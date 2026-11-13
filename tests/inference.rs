@@ -92,6 +92,7 @@ impl Backend for Fake {
                         ..Usage::ZERO
                     },
                     metrics: ModelMetrics::default(),
+                    input: None,
                     context: (),
                 },
             })
@@ -513,6 +514,7 @@ impl Backend for CacheBackend {
                     value: json!({"answer":c.input.text(),"messages":delivered}),
                     usage: Usage::ZERO,
                     metrics: ModelMetrics::default(),
+                    input: None,
                     context: (),
                 },
                 response: None,

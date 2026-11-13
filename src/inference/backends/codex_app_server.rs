@@ -226,7 +226,7 @@ impl Rpc {
         method: &str,
         params: Value,
     ) -> Result<Value> {
-        tracing::info!(rpc_method = method, "Codex RPC started");
+        tracing::debug!(rpc_method = method, "Codex RPC started");
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut receiver = process.events.subscribe();
         write_json(
@@ -246,7 +246,7 @@ impl Rpc {
                 if let Some(error) = value.get("error") {
                     return Err(Error::AppServer(error.to_string()));
                 }
-                tracing::info!(rpc_method = method, "Codex RPC completed");
+                tracing::debug!(rpc_method = method, "Codex RPC completed");
                 return Ok(value.get_mut("result").map_or(Value::Null, Value::take));
             }
         }
@@ -279,7 +279,10 @@ fn app_server_command(binary: &str) -> Command {
         .arg("apps._default.enabled=false")
         .arg("--listen")
         .arg("stdio://")
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
@@ -300,8 +303,35 @@ async fn write_json_inner(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()
     Ok(())
 }
 
+struct TurnInterruptGuard {
+    rpc: Arc<Rpc>,
+    thread_id: String,
+    turn_id: String,
+    active: bool,
+}
+
+impl Drop for TurnInterruptGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let rpc = Arc::clone(&self.rpc);
+            let thread_id = std::mem::take(&mut self.thread_id);
+            let turn_id = std::mem::take(&mut self.turn_id);
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    let _ = rpc
+                        .request(
+                            "turn/interrupt",
+                            json!({"threadId": thread_id, "turnId": turn_id}),
+                        )
+                        .await;
+                });
+            }
+        }
+    }
+}
+
 pub struct CodexTransport {
-    rpc: Rpc,
+    rpc: Arc<Rpc>,
     model: String,
     effort: String,
     cwd: PathBuf,
@@ -350,7 +380,7 @@ impl CodexTransport {
         let cwd = std::env::temp_dir().join(format!("nekos-codex-{}", std::process::id()));
         std::fs::create_dir_all(&cwd)?;
         Ok(Self {
-            rpc: Rpc::new(binary),
+            rpc: Arc::new(Rpc::new(binary)),
             model,
             effort,
             cwd,
@@ -398,6 +428,7 @@ impl CodexTransport {
             .await
             .map(|_| ())
     }
+
     pub(crate) async fn run_turn<T: DeserializeOwned>(
         &self,
         thread_id: &str,
@@ -421,15 +452,15 @@ impl CodexTransport {
         let turn_id = find_string(&result, &["turn", "id"])
             .or_else(|| find_string(&result, &["turnId"]))
             .ok_or_else(|| Error::AppServer("turn/start returned no turn id".into()))?;
+        let mut interrupt_guard = TurnInterruptGuard {
+            rpc: Arc::clone(&self.rpc),
+            thread_id: thread_id.to_owned(),
+            turn_id: turn_id.clone(),
+            active: true,
+        };
         let result = Self::read_turn(events, thread_id, &turn_id, TURN_TIMEOUT, USAGE_GRACE).await;
-        if matches!(result, Err(Error::RequestTimeout(_))) {
-            let _ = self
-                .rpc
-                .request(
-                    "turn/interrupt",
-                    json!({"threadId":thread_id,"turnId":turn_id}),
-                )
-                .await;
+        if result.is_ok() {
+            interrupt_guard.active = false;
         }
         result
     }
@@ -444,7 +475,7 @@ impl CodexTransport {
         let mut usage = Usage::ZERO;
         let mut usage_seen = false;
         let mut completed = false;
-        tracing::info!(%thread_id,%turn_id,"Codex turn started");
+        tracing::debug!(%thread_id,%turn_id,"Codex turn started");
         let deadline = tokio::time::Instant::now() + limit;
         let mut completion_deadline = None;
         loop {
@@ -522,7 +553,7 @@ impl CodexTransport {
                     }
                     completed = true;
                     completion_deadline = Some((tokio::time::Instant::now() + grace).min(deadline));
-                    tracing::info!(%thread_id,%turn_id,usage_seen,message_seen=message.is_some(),"Codex turn completed notification");
+                    tracing::debug!(%thread_id,%turn_id,usage_seen,message_seen=message.is_some(),"Codex turn completed notification");
                 }
                 _ => {}
             }
@@ -622,6 +653,7 @@ impl crate::inference::Backend for CodexTransport {
                         request_attempts: 1,
                         retry_wait_ms: 0,
                     },
+                    input: None,
                     context: (),
                 },
                 response: None,

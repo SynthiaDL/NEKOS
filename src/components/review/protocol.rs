@@ -157,6 +157,7 @@ async fn execute_with_feedback_check<T: ProposalFeedbackPayload, C: ReviewCall<T
                                 request_attempts,
                                 retry_wait_ms,
                             },
+                            input: output.input,
                             context: output.context,
                         });
                     }

@@ -35,25 +35,45 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 
 | 命令 | 含义 |
 | --- | --- |
-| `:new` 或 `:new <scene-id>` | 新建空白会话或从指定场景新建会话 |
-| `:scene list`、`:scene load <path>` | 列出或加载场景 |
-| `:load`、`:load <session-id>` | 列出或加载会话 |
-| `:player`、`:player <name>` | 查看或设置玩家人物 |
-| `:fork <turn-id>` | 在指定回合之前建立分支（该回合不继承） |
-| `:continue` | 无新增玩家动作地继续生成一轮 |
-| `:export <path>` | 导出当前分支已提交正文 |
-| `:debug state/planning/drama/context/history/attempts` | 检查状态、上下文及诊断 |
-| `:debug drama [draw|history|json|<id>]`、`:debug attempt [id]` | 查看定向诊断 |
+| `:session list` | 列出所有会话及其轮次、场景、分叉来源与时间 |
+| `:session new [scene-id]` | 新建空白会话或从指定场景新建会话 |
+| `:session load <session-id>` | 加载指定会话（支持 UUIDv7 末 8 位短 ID） |
+| `:scene list`、`:scene load <path>` | 列出或加载场景（场景相对 `--config` 目录的 `scenes/` 发现） |
+| `:choose <N>` | 选择当前建议的选项（从 1 开始），回显展开后的台词并推进回合 |
+| `:retry` | 在当前会话边界复用原请求重试上一次失败或被取消的回合 |
+| `:player`、`:player <name>` | 查看或设置主控角色 |
+| `:fork [turn]` | 在当前 `HEAD` 或指定回合（含）建立分支会话（`0` 表示空分支） |
+| `:fork --before <turn>` | 在指定回合之前建立分支（排除该回合） |
+| `:continue` | 无新增玩家台词地继续推进一轮 |
+| `:export [--force] <path>` | 导出当前分支已提交正文（自动创建父目录，`--force` 允许覆盖） |
+| `:debug state` | 查看当前会话状态摘要、上下文统计与边界修订号 |
+| `:debug context` | 查看场景前情全文 |
+| `:debug config` | 查看脱敏生效配置与模型绑定（不含凭据） |
+| `:debug lanes` | 查看当前会话物理后端会话状态与 Token 统计 |
+| `:debug planning [background\|relationships\|json]` | 查看规划摘要或指定子视图 |
+| `:debug drama [draw\|history\|json\|show <id>]` | 查看戏剧演进状态或单项详情 |
+| `:debug history [--limit <N>\|--all\|--turn <turn>]` | 查看回合历史（头部含关联 attempt 短 ID） |
+| `:debug attempts [--limit <N>\|--all] [--status <status>]` | 查看生成尝试记录（含 `cache_write` 汇总） |
+| `:debug attempt [id] [--turn <turn>] [--stage <filter>] [--input]` | 查看单次尝试详情（支持反查与动态输入展开） |
 | `:help`、`:help <command>`、`:<command> --help` | 查看自动生成的命令帮助 |
 | `:quit` | 退出 |
 
 冒号命令使用 shell 风格的参数分词：空格分隔参数，单引号、双引号和反斜杠用于引用或转义；带空格的参数必须引用或转义，例如 `:export "my session.md"`、`:player '山田 太郎'`。不执行变量、通配符、命令替换或 shell 命令。路径中的反斜杠可用单引号保留，例如 `:export 'C:\notes\session.md'`；以 `-` 开头的参数用 `--` 分隔，例如 `:export -- -notes.md`。未闭合引号、缺失必填参数、多余参数及未知命令会报错；帮助写入标准输出，解析错误写入标准错误。
 
+普通文本是本轮玩家输入，不做命令分词。纯数字输入（如 `"1"`）保留为普通台词，不隐式触发建议选项；选择选项必须显式输入 `:choose <N>`。以单个 `:` 开头的台词可通过 `::` 转义（例如输入 `::你好` 发送台词 `:你好`）。支持行尾单个 `\` 跨行续行输入。终端支持基于 `rustyline` 的内存态 Tab 补全（命令、子命令、场景短 ID、会话短 ID 与文件路径），历史记录不写磁盘。
+
+### 标准流边界与中断机制
+
+- **标准流分离**：`tracing` 日志与模型传输进度（`TurnProgress`）写入 `stderr`；非交互式（`stdin` 为非 TTY 管道/脚本输入）时，静默启动 Banner 与 `session> ` 行提示符，使 `stdout` 仅承载纯净的命令与正文输出。
+- **`Ctrl+C` 中断与子进程隔离**：Unix 下 CLI 后端子进程（`codex app-server`、`agy`、`claude`）运行于独立进程组（`process_group(0)`），防止终端中断信号击穿整个进程树。生成正文期间首次按 `Ctrl+C` 取消当前回合，向存储记录 `AttemptStatus::Cancelled` 并失效物理复用会话后返回提示符；清理等待期间收到第二次 `Ctrl+C` 立即退出。非 TTY 下收到中断在完成取消落库后退出进程。一旦进入本地 `commit_turn` 事务，提交将原子跑完而不半途撕裂。
+- **短 ID 与回合选择器**：UUIDv7 采用末 8 位随机十六进制字符作为短 ID，避免同一分钟内前缀碰撞。Session、Turn 与 Attempt 统一通过“精确匹配 → 唯一前缀/后缀匹配 → 多重匹配报错”规则解析。回合支持 1 进位数字（`1..=N`）、`#N` 或短 ID。
+- **会话恢复回显**：启动加载、`:session load` 及 `:fork` 成功后回显会话状态头与最近 1 轮正文及选项（0 轮会话显示场景标题）。
+
 独立关系角色化的累计、证据水位和本轮选择可在 `:debug planning` 的 `relationships` 中查看；attempt 的 `relationship_characterizations` 是模型识别，`relationship_draw` 是本地抽签诊断，包含合法组、累计变化、概率与骰点。它们与普通选角的 `drama_draw` 分开，不能只从后者判断本轮有没有关系取向安排。
 
 普通文本是本轮玩家输入，不做命令分词。空白行忽略；`:continue` 将空输入送入同一规划、生成、审校和提交管线，不代表玩家采取动作、同意建议或默认继续先前计划。重复调用的幂等由请求身份控制，新的继续命令是新的请求。
 
-`:scene list` 扫描 `scenes/` 中的 TOML 文件；`:new <scene-id>` 在已导入场景中找不到 ID 时执行相同扫描。扫描按路径排序并检查所有候选文件，即使已找到目标场景也继续检查。单个文件读取或解析失败、单个目录项读取失败时，向错误流报告路径及原因并继续；有效场景仍可列出、导入及新建会话。无法打开场景目录则作为命令失败报告。显式 `:scene load <path>` 的加载错误直接使该命令失败。
+`:scene list` 扫描相对于 `--config` 所在目录的 `scenes/` TOML 文件；`:session new [scene-id]` 在已导入场景中找不到 ID 时执行相同扫描。扫描按路径排序并检查所有候选文件，即使已找到目标场景也继续检查。单个文件读取或解析失败、单个目录项读取失败时，向错误流报告路径及原因并继续；有效场景仍可列出、导入及新建会话。无法打开场景目录则作为命令失败报告。显式 `:scene load <path>` 的加载错误直接使该命令失败。
 
 场景扫描、文件加载和导出写入在阻塞任务中执行，避免占用异步运行时的工作线程。
 
@@ -61,6 +81,6 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 
 `:export session.md` 将当前 session 的提交历史保存为 UTF-8 Markdown，按 parent 链包含 fork 前共同历史，排除其他分支。内容为回合序号、世界终点时间、玩家输入和最终正文；空输入显示 `(continue)`，不包含 draft、审校、选项和模型日志。空会话导出零回合标题。
 
-相对路径基于工作目录；包含空格时需加引号或转义，例如 `:export "exports/my session.md"`。父目录须已存在，文件已存在则失败，不覆盖。导出仅访问已存储数据，不调用模型。
+相对路径基于工作目录；包含空格时需加引号或转义，例如 `:export "exports/my session.md"`。自动创建缺失的父目录；若目标文件已存在且未提供 `--force`，操作被拒绝以防止误覆盖；添加 `--force` 允许覆盖已有文件。导出仅访问已存储数据，不调用模型。
 
 配置或持久化语义变化必须同时检查本页；分支和世界版本限制见 [持久化](persistence.md)，模型调用行为见 [后端](backends.md)。

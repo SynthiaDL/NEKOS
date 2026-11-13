@@ -240,7 +240,7 @@ mod tests {
             .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("toml"))
             .collect();
         paths.sort();
-        assert_eq!(paths.len(), 16, "expected all 16 bundled scene files");
+        assert_eq!(paths.len(), 17, "expected all 17 bundled scene files");
         let mut ids = std::collections::BTreeSet::new();
         for path in paths {
             let checked = SceneFile::load(&path)

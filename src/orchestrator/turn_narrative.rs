@@ -68,6 +68,7 @@ pub(super) struct TurnNarrativePipeline<'a, W, R> {
     pub(super) writer: &'a CheckedWritingConfig,
     pub(super) revision_writer: &'a CheckedWritingConfig,
     pub(super) review: &'a CheckedReviewConfig,
+    pub(super) progress: &'a (dyn Fn(super::TurnProgress) + Send + Sync),
 }
 mod audit;
 mod draft;

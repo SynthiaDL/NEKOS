@@ -33,6 +33,7 @@ impl StructuredClient for Echo {
                 value: serde_json::to_value(&request.options)?,
                 usage: Usage::ZERO,
                 metrics: ModelMetrics::default(),
+                input: None,
                 context: (),
             })
         })

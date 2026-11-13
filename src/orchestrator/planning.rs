@@ -19,6 +19,7 @@ pub(super) struct PlanningPipeline<'a, P> {
     pub(super) storage: &'a Storage,
     pub(super) config: Option<&'a crate::components::planning::config::CheckedPlanningConfig>,
     pub(super) clients: &'a std::collections::BTreeMap<PlanningTask, P>,
+    pub(super) progress: &'a (dyn Fn(super::TurnProgress) + Send + Sync),
 }
 struct RecognizedWorld {
     background:
@@ -60,6 +61,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         )?;
         let attempt_id = trace.attempt_id().to_owned();
         let request_id = trace.request_id().to_owned();
+        (self.progress)(super::TurnProgress::WorldRecognition);
         let RecognizedWorld {
             background,
             results,
@@ -75,6 +77,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
             .transpose()?
             .flatten()
         {
+            (self.progress)(super::TurnProgress::CastingAndCharacterization);
             drawn
                 .task
                 .bind(planner.context(), &attempt_id, &request_id)?;
@@ -87,6 +90,7 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         }
         planner.finalize_relationship_characterization()?;
         if drama_config.is_some() {
+            (self.progress)(super::TurnProgress::DramaCreation);
             self.design_creative(&mut planner, root_session_id, trace)
                 .await?;
         }
