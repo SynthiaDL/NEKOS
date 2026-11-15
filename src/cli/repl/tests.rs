@@ -551,11 +551,7 @@ async fn executor_keeps_generation_failure_separate_from_command_failure() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     terminal::render(&missing, &mut out, &mut err).unwrap();
     assert!(out.is_empty());
-    assert!(
-        String::from_utf8(err)
-            .unwrap()
-            .contains("请修正输入后重试")
-    );
+    assert!(String::from_utf8(err).unwrap().contains("请修正输入后重试"));
     assert!(
         executor
             .execute(Command::SessionNew(None))
@@ -627,15 +623,25 @@ async fn retry_and_choose_guards_work_properly() {
     let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
         .await
         .unwrap();
-    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+    assert!(
+        executor
+            .execute(Command::SessionNew(None))
+            .await
+            .failure
+            .is_none()
+    );
 
     // Retry when nothing has failed yet
     let retry = executor.execute(Command::Retry).await;
-    assert!(matches!(&retry.failure, Some(Failure::Command(err)) if err.to_string().contains("没有可重试")));
+    assert!(
+        matches!(&retry.failure, Some(Failure::Command(err)) if err.to_string().contains("没有可重试"))
+    );
 
     // Choose when there are no options
     let choose = executor.execute(Command::Choose(1)).await;
-    assert!(matches!(&choose.failure, Some(Failure::Command(err)) if err.to_string().contains("没有可供选择")));
+    assert!(
+        matches!(&choose.failure, Some(Failure::Command(err)) if err.to_string().contains("没有可供选择"))
+    );
 }
 
 #[tokio::test]
@@ -646,7 +652,13 @@ async fn debug_config_and_lanes_return_structured_data() {
     let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
         .await
         .unwrap();
-    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+    assert!(
+        executor
+            .execute(Command::SessionNew(None))
+            .await
+            .failure
+            .is_none()
+    );
 
     let config_res = executor.execute(Command::DebugConfig).await;
     assert!(config_res.failure.is_none());
@@ -745,7 +757,13 @@ async fn populate_two_turn_session<
     let mut executor = Executor::new(runtime, "嘉祥", PathBuf::from("scenes"))
         .await
         .unwrap();
-    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+    assert!(
+        executor
+            .execute(Command::SessionNew(None))
+            .await
+            .failure
+            .is_none()
+    );
     let original_id = executor.current_session_id().unwrap().to_owned();
 
     let db = Connection::open(db_path).unwrap();
@@ -887,7 +905,9 @@ async fn fork_command_execution_covers_before_and_error_cases() {
             before: Some("0".into()),
         })
         .await;
-    assert!(matches!(&err_before_0.failure, Some(Failure::Command(err)) if err.to_string().contains("无法在第 0 轮之前分叉")));
+    assert!(
+        matches!(&err_before_0.failure, Some(Failure::Command(err)) if err.to_string().contains("无法在第 0 轮之前分叉"))
+    );
 
     // 6. Out of range sequence errors
     let err_out_of_range = executor
@@ -896,7 +916,9 @@ async fn fork_command_execution_covers_before_and_error_cases() {
             before: None,
         })
         .await;
-    assert!(matches!(&err_out_of_range.failure, Some(Failure::Command(err)) if err.to_string().contains("超出范围")));
+    assert!(
+        matches!(&err_out_of_range.failure, Some(Failure::Command(err)) if err.to_string().contains("超出范围"))
+    );
 }
 
 #[tokio::test]
@@ -909,7 +931,13 @@ async fn turn_cancellation_persists_attempt_and_supports_retry() {
     let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
         .await
         .unwrap();
-    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+    assert!(
+        executor
+            .execute(Command::SessionNew(None))
+            .await
+            .failure
+            .is_none()
+    );
     let session_id = executor.current_session_id().unwrap().to_owned();
 
     // Trigger turn with pre-cancelled channel
@@ -942,14 +970,23 @@ async fn turn_cancellation_persists_attempt_and_supports_retry() {
 
 #[tokio::test]
 async fn debug_attempts_status_filter_validation_and_total_count() {
-    use super::{execute::Executor, result::{Event, Failure}};
+    use super::{
+        execute::Executor,
+        result::{Event, Failure},
+    };
 
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
     let mut executor = Executor::new(&runtime, "嘉祥", PathBuf::from("scenes"))
         .await
         .unwrap();
-    assert!(executor.execute(Command::SessionNew(None)).await.failure.is_none());
+    assert!(
+        executor
+            .execute(Command::SessionNew(None))
+            .await
+            .failure
+            .is_none()
+    );
 
     // 1. Invalid status returns clear error
     let invalid = executor
@@ -1048,6 +1085,7 @@ fn debug_state_and_config_and_planning_render_details() {
     // 2. render_config includes repetition_binding
     let mut config_out = Vec::new();
     let config = DebugConfigInfo {
+        backend_environments: vec!["test：直连；内置根证书".into()],
         database_path: std::path::PathBuf::from("game.db"),
         max_revision_rounds: 3,
         writer_binding: ("backend_w".into(), "model_w".into()),
@@ -1084,9 +1122,15 @@ fn debug_state_and_config_and_planning_render_details() {
     };
     render_config(&mut config_out, &config).unwrap();
     let config_str = String::from_utf8(config_out).unwrap();
-    assert!(config_str.contains("绑定=rep_backend:rep_model"), "{config_str}");
+    assert!(config_str.contains("test：直连；内置根证书"));
     assert!(
-        config_str.contains("侧面喜剧: 启用=true, 概率=0.25, 具备喜剧资格侧面=23/41, 候选数=3, 前置审校=false"),
+        config_str.contains("绑定=rep_backend:rep_model"),
+        "{config_str}"
+    );
+    assert!(
+        config_str.contains(
+            "侧面喜剧: 启用=true, 概率=0.25, 具备喜剧资格侧面=23/41, 候选数=3, 前置审校=false"
+        ),
         "{config_str}"
     );
 
@@ -1153,12 +1197,9 @@ fn debug_drama_renders_comedy_opening_summary() {
         drama_summary.contains("喜剧机制：一本正经的歪理升级"),
         "{drama_summary}"
     );
-    let drama_draw = super::drama_debug::format(
-        Some(&drama),
-        1,
-        Some(&super::command::DramaAction::Draw),
-    )
-    .unwrap();
+    let drama_draw =
+        super::drama_debug::format(Some(&drama), 1, Some(&super::command::DramaAction::Draw))
+            .unwrap();
     assert!(drama_draw.contains("具备喜剧资格：是"), "{drama_draw}");
 }
 
@@ -1188,4 +1229,3 @@ fn debug_drama_renders_running_gag_and_reactive_cooldown() {
     assert!(summary.contains("gag-debug-1"), "{summary}");
     assert!(summary.contains("把菜单当暗号"), "{summary}");
 }
-

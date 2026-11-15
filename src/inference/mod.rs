@@ -237,6 +237,15 @@ impl Delivery<'_> {
 }
 
 pub trait Backend: Send + Sync {
+    fn check_configuration(&self) -> Result<()> {
+        Ok(())
+    }
+    fn invalidate_configuration(&self) -> BackendFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+    fn configuration_summary(&self) -> Option<String> {
+        None
+    }
     fn name(&self) -> &'static str;
     fn model(&self) -> &str;
     fn identity(&self) -> String;
@@ -342,6 +351,9 @@ impl Runtime {
         self.policy = policy;
         Ok(self)
     }
+    pub fn configuration_summary(&self) -> Option<String> {
+        self.backend.configuration_summary()
+    }
     pub fn identity(&self) -> String {
         configuration_fingerprint(
             &json!({"protocol":"inference-runtime-v1","backend":self.backend.identity(),"policy":self.policy}),
@@ -407,6 +419,10 @@ impl Runtime {
         request: &types::Invocation<types::OptionsChecked>,
         context: &LogicalContext,
     ) -> Result<BackendResponse> {
+        if let Err(error) = self.backend.check_configuration() {
+            self.backend.invalidate_configuration().await?;
+            return Err(error);
+        }
         let started = std::time::Instant::now();
         let output = if let Some(limit) = self.backend.execution_timeout() {
             tokio::time::timeout(limit, self.execute_inner(request, context))
@@ -494,6 +510,12 @@ impl Runtime {
                     out.output.metrics.request_attempts += 1;
                     out
                 });
+        }
+        if result.is_ok() {
+            if let Err(error) = self.backend.check_configuration() {
+                self.backend.invalidate_configuration().await?;
+                result = Err(error);
+            }
         }
         match result {
             Ok(out) => {
@@ -934,6 +956,7 @@ impl crate::inference::types::StructuredClient for InferenceClient {
         Some(&self.runtime)
     }
     fn cache_identity(&self) -> Option<String> {
+        self.runtime.backend.check_configuration().ok()?;
         Some(self.runtime.identity())
     }
     fn model_name(&self) -> &str {

@@ -1,4 +1,5 @@
 //! A new business result uses unchanged inference and storage implementations.
+mod common;
 use nekos::storage::Error as StorageError;
 use nekos::{
     Result,
@@ -335,7 +336,10 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
     let backends: Vec<Arc<dyn Backend>> = vec![
         Arc::new(
             nekos::inference::backends::claude_code::ClaudeTransport::new(
-                env!("CARGO_BIN_EXE_fake_claude").into(),
+                crate::common::cli_environment(
+                    env!("CARGO_BIN_EXE_fake_claude").into(),
+                    "claude-code",
+                ),
                 "model".into(),
                 "low".into(),
                 128_000,
@@ -344,7 +348,10 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
         ),
         Arc::new(
             nekos::inference::backends::antigravity::AntigravityTransport::new(
-                env!("CARGO_BIN_EXE_fake_agy").into(),
+                crate::common::cli_environment(
+                    env!("CARGO_BIN_EXE_fake_agy").into(),
+                    "antigravity",
+                ),
                 "model".into(),
                 "low".into(),
             )

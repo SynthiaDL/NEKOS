@@ -1,6 +1,6 @@
 //! Gemini HTTP transport and explicit context cache adapter.
 use super::{
-    decode_api_response, duration_ms, elapsed_ms, http_client, normalize_schema_for_provider,
+    NetworkSettings, decode_api_response, duration_ms, elapsed_ms, normalize_schema_for_provider,
     retryable_model_error,
 };
 use crate::{
@@ -27,6 +27,8 @@ use std::{
 pub struct GeminiClient {
     thinking_enabled: bool,
     http: reqwest::Client,
+    network: NetworkSettings,
+    bind_address: Option<IpAddr>,
     api_key: SecretString,
     api_base: String,
     model: String,
@@ -49,12 +51,14 @@ impl GeminiClient {
         api_base: &str,
         model: &str,
         max_attempts: u32,
-        proxy: Option<&str>,
+        network: NetworkSettings,
         bind_address: Option<IpAddr>,
     ) -> Result<Self> {
         Ok(Self {
             thinking_enabled: false,
-            http: http_client(proxy, bind_address)?,
+            http: network.client(bind_address, super::DEFAULT_REQUEST_TIMEOUT)?,
+            network,
+            bind_address,
             api_key: SecretString::from(api_key),
             api_base: api_base.trim_end_matches('/').to_owned(),
             model: model.trim_start_matches("models/").to_owned(),
@@ -399,6 +403,8 @@ impl StructuredClient for GeminiClient {
     fn cache_identity(&self) -> Option<String> {
         Some(crate::inference::types::configuration_fingerprint(
             &serde_json::json!({
+                "network": self.network.identity(),
+                "bind_address": self.bind_address,
                 "endpoint": self.api_base,
                 "model": self.model,
                 "thinking": self.thinking_enabled
@@ -473,6 +479,13 @@ impl crate::inference::Backend for GeminiClient {
         self.model_name()
     }
 
+    fn configuration_summary(&self) -> Option<String> {
+        Some(format!(
+            "{}：{}",
+            self.backend_name(),
+            self.network.summary()
+        ))
+    }
     fn identity(&self) -> String {
         StructuredClient::cache_identity(self).unwrap()
     }

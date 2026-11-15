@@ -221,14 +221,6 @@ impl ClientConfig {
                     require_backend(backends.gemini.as_ref(), self.backend.kind().wire_id())?;
                 config.api_key.value()?;
                 check_http_backend(&config.api_base, config.max_attempts)?;
-                if let Some(proxy) = &config.proxy {
-                    require("Gemini proxy", proxy)?;
-                    reqwest::Proxy::all(proxy).map_err(|error| {
-                        crate::config::Error::InvalidConfiguration(format!(
-                            "invalid proxy URL: {error}"
-                        ))
-                    })?;
-                }
             }
             BackendSettings::OpenAi { .. } => {
                 let config =
@@ -272,7 +264,7 @@ impl ClientConfig {
             BackendSettings::ClaudeCode(options) => {
                 let config = backends.claude_code.as_ref().expect("validated backend");
                 Arc::new(ClaudeTransport::new(
-                    config.bin.clone(),
+                    config.environment.prepare(&config.bin, "claude-code")?,
                     self.model.clone(),
                     options.reasoning_effort.clone(),
                     config.rotation_input_limit,
@@ -281,7 +273,7 @@ impl ClientConfig {
             BackendSettings::Antigravity(options) => {
                 let config = backends.antigravity.as_ref().expect("validated backend");
                 Arc::new(AntigravityTransport::new(
-                    config.bin.clone(),
+                    config.environment.prepare(&config.bin, "antigravity")?,
                     self.model.clone(),
                     options.reasoning_effort.clone(),
                 )?)
@@ -293,7 +285,9 @@ impl ClientConfig {
                     .expect("validated backend");
                 Arc::new(
                     CodexTransport::new(
-                        config.bin.clone(),
+                        config
+                            .environment
+                            .prepare(&config.bin, "codex-app-server")?,
                         self.model.clone(),
                         options.reasoning_effort.clone(),
                     )?
@@ -307,7 +301,7 @@ impl ClientConfig {
                     &config.api_base,
                     &self.model,
                     config.max_attempts,
-                    config.proxy.as_deref(),
+                    config.network.clone(),
                     config.bind_address,
                 )?)
             }
@@ -321,6 +315,7 @@ impl ClientConfig {
                     self.model.clone(),
                     config.max_attempts,
                     reasoning_effort.clone(),
+                    config.network.clone(),
                 )?)
             }
             BackendSettings::DeepSeek {
@@ -333,6 +328,7 @@ impl ClientConfig {
                     self.model.clone(),
                     config.max_attempts,
                     reasoning_effort.clone(),
+                    config.network.clone(),
                 )?)
             }
             BackendSettings::OpenRouter {
@@ -348,6 +344,7 @@ impl ClientConfig {
                     config.max_attempts,
                     reasoning_effort.clone(),
                     provider.clone(),
+                    config.network.clone(),
                 )?)
             }
         })

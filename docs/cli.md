@@ -84,3 +84,13 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 相对路径基于工作目录；包含空格时需加引号或转义，例如 `:export "exports/my session.md"`。自动创建缺失的父目录；若目标文件已存在且未提供 `--force`，操作被拒绝以防止误覆盖；添加 `--force` 允许覆盖已有文件。导出仅访问已存储数据，不调用模型。
 
 配置或持久化语义变化必须同时检查本页；分支和世界版本限制见 [持久化](persistence.md)，模型调用行为见 [后端](backends.md)。
+
+## 后端专属环境操作
+
+`nekos --config runtime.toml backend inspect <backend>` 查看后端配置。四个 HTTP 后端展示脱敏网络策略；CLI 展示 profile、工作目录、允许例外，并在同一受管环境运行 `--version`（10 秒期限，不发送模型请求）。检查会创建尚不存在的专属目录。未完成真实兼容验证时显示“未验证”，允许例外时显示“部分隔离”。`:debug config` 同步展示运行中后端的脱敏环境与网络摘要。
+
+`backend auth <backend> login|status|logout` 在相同受管环境执行上游认证入口，不装配业务客户端或打开剧情数据库。CLI backend 使用 `claude-code`、`codex-app-server`、`antigravity` 标识。登录要求交互终端；Unix 下认证子进程取得终端前台权，退出时归还。Codex 使用文件凭据存储；Claude 保留 claude.ai 登录。Antigravity 的 login 打开上游交互界面供人工登录后退出，status/logout 尚无经验证的专用入口，明确报错。显式共享 keyring 时拒绝 logout，避免影响个人 CLI。
+
+login/logout 在调用上游前使旧客户端身份失效，同一 profile 的并发认证会立即拒绝；状态查询与凭据变更互斥。查询和注销限时 30 秒，人工登录不限时。退出、取消和超时清理子进程组。认证收尾会显式检查身份轮换是否成功，失败返回非零退出状态。
+
+若认证异常退出、被强杀或收尾失败，profile 保留 `authentication/pending` 标记，普通客户端准备及生成拒绝使用。`backend inspect` 在错误输出中解释当前阻塞原因；可执行 `backend auth <backend> status` 查询，但查询不解除阻塞。重新执行 login/logout 并正常收尾后恢复，随后重启 NEKOS。不要手工删除标记来绕过恢复。机器 profile 状态属于当前运维状态，持久会话及 backend 身份仍通过 Boundary 固定的 `:debug lanes` 查询。

@@ -1,3 +1,4 @@
+mod common;
 use nekos::{
     contracts::Usage,
     inference::{
@@ -134,7 +135,15 @@ async fn configured_defaults_affect_identity_and_preserve_call_overrides() {
 #[test]
 fn http_identities_cover_inference_settings_but_exclude_credentials() {
     let openai = |key: &str, endpoint: &str, effort: &str| {
-        OpenAiClient::new(key.into(), endpoint, "model".into(), 1, effort.into()).unwrap()
+        OpenAiClient::new(
+            key.into(),
+            endpoint,
+            "model".into(),
+            1,
+            effort.into(),
+            nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        )
+        .unwrap()
     };
     let baseline = openai("secret-a", "http://localhost/a", "medium").cache_identity();
     assert_eq!(
@@ -156,6 +165,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             "model".into(),
             1,
             "medium".into(),
+            nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
         )
         .unwrap()
         .with_openrouter_provider(provider.into())
@@ -166,9 +176,16 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
         router("second").cache_identity()
     );
     let gemini = |thinking| {
-        GeminiClient::new_with_network("key".into(), "http://localhost", "model", 1, None, None)
-            .unwrap()
-            .with_thinking(thinking)
+        GeminiClient::new_with_network(
+            "key".into(),
+            "http://localhost",
+            "model",
+            1,
+            nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+            None,
+        )
+        .unwrap()
+        .with_thinking(thinking)
     };
     assert_ne!(
         gemini(true).cache_identity(),
@@ -183,14 +200,24 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
         antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };
     let codex = |binary: &str, effort: &str| {
-        CodexTransport::new(binary.into(), "model".into(), effort.into()).unwrap()
+        CodexTransport::new(
+            crate::common::cli_environment(binary.into(), "codex-app-server"),
+            "model".into(),
+            effort.into(),
+        )
+        .unwrap()
     };
     let baseline = codex("codex", "medium").identity();
     assert_eq!(baseline, codex("codex", "medium").identity());
     assert_ne!(baseline, codex("other-codex", "medium").identity());
     assert_ne!(baseline, codex("codex", "high").identity());
     let agy = |binary: &str, effort: &str| {
-        AntigravityTransport::new(binary.into(), "model".into(), effort.into()).unwrap()
+        AntigravityTransport::new(
+            crate::common::cli_environment(binary.into(), "antigravity"),
+            "model".into(),
+            effort.into(),
+        )
+        .unwrap()
     };
     let baseline = agy("agy", "medium").identity();
     assert_eq!(baseline, agy("agy", "medium").identity());

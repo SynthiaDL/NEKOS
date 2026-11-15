@@ -1,3 +1,4 @@
+mod common;
 use nekos::components::expression_tasks::client::recognize;
 use nekos::components::sessions::create_session;
 use nekos::storage::Storage;
@@ -21,7 +22,7 @@ mod lifecycle {
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fake_codex"), &binary).unwrap();
         std::fs::write(binary.with_extension("json"), control.to_string()).unwrap();
         let client = CodexTransport::new(
-            binary.to_str().unwrap().into(),
+            crate::common::cli_environment(binary.to_str().unwrap().into(), "codex-app-server"),
             "fixture".into(),
             "low".into(),
         )
@@ -154,7 +155,7 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
         .await
         .unwrap();
     let client = nekos::inference::backends::codex_app_server::CodexTransport::new(
-        env!("CARGO_BIN_EXE_fake_codex").into(),
+        crate::common::cli_environment(env!("CARGO_BIN_EXE_fake_codex").into(), "codex-app-server"),
         "gpt-6.1-sol".into(),
         "medium".into(),
     )

@@ -1,3 +1,4 @@
+use super::environment::PreparedEnvironment;
 use crate::inference::{Error, Result};
 // Subscription-backed, headless Antigravity inference. `finish` is the only
 // enabled tool: it carries the JSON result, without workspace operations.
@@ -16,7 +17,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout},
     sync::Mutex,
 };
 
@@ -49,7 +50,7 @@ const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation pro
     Follow only the latest current input's task and revision directions.";
 
 pub struct AntigravityTransport {
-    binary: String,
+    binary: PreparedEnvironment,
     model: String,
     effort: String,
     root: PathBuf,
@@ -136,7 +137,7 @@ fn parse_usage(v: &Value) -> Usage {
 }
 
 impl AntigravityTransport {
-    pub fn new(binary: String, model: String, effort: String) -> Result<Self> {
+    pub fn new(binary: PreparedEnvironment, model: String, effort: String) -> Result<Self> {
         if model.trim().is_empty() {
             return Err(Error::InvalidConfiguration(
                 "Antigravity requires an explicit model slug (agy models)".into(),
@@ -147,7 +148,7 @@ impl AntigravityTransport {
                 "unsupported Antigravity effort {effort:?}; use low, medium, high, xhigh, or max"
             )));
         }
-        let root = std::env::temp_dir().join("nekos-antigravity");
+        let root = binary.work_dir().to_path_buf();
         std::fs::create_dir_all(&root)?;
         tracing::warn!(
             backend = BACKEND,
@@ -348,9 +349,21 @@ impl crate::inference::Backend for AntigravityTransport {
     fn model(&self) -> &str {
         &self.model
     }
+    fn invalidate_configuration(&self) -> crate::inference::BackendFuture<'_, ()> {
+        Box::pin(async move {
+            self.workers.lock().await.clear();
+            Ok(())
+        })
+    }
+    fn check_configuration(&self) -> Result<()> {
+        self.binary.check_identity()
+    }
+    fn configuration_summary(&self) -> Option<String> {
+        Some(self.binary.summary())
+    }
     fn identity(&self) -> String {
         crate::inference::types::configuration_fingerprint(
-            &json!({"binary":self.binary,"cwd":self.root,"model":self.model,"effort":self.effort}),
+            &json!({"binary":self.binary.identity(),"cwd":self.root,"model":self.model,"effort":self.effort}),
         )
     }
     fn policy(&self) -> crate::inference::SessionPolicy {
@@ -367,6 +380,7 @@ impl crate::inference::Backend for AntigravityTransport {
         delivery: &'a crate::inference::Delivery<'a>,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
+            self.binary.check_identity()?;
             let messages = delivery.inline_messages()?;
             let crate::inference::backends::cli::PreparedCall {
                 effort,
@@ -486,7 +500,7 @@ impl AntigravityTransport {
             Self::prepare_agent(cwd, &instructions)
         })
         .await?;
-        let mut command = Command::new(&self.binary);
+        let mut command = self.binary.command()?;
         #[cfg(unix)]
         command.process_group(0);
         command
@@ -508,8 +522,6 @@ impl AntigravityTransport {
                 "--json-schema",
             ])
             .arg(serde_json::to_string(&schema)?)
-            .env_remove("GEMINI_API_KEY")
-            .env_remove("OPENAI_API_KEY")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

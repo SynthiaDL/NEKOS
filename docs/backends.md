@@ -44,13 +44,13 @@ Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../src/inferen
 
 Claude 与 Antigravity 的工作目录由共享所有权管理，最后一个 worker 或文件准备任务释放后才删除。文件准备与清理进入阻塞任务，同一目录的准备任务持锁串行执行；取消等待不会提前删除仍在写入的目录，也不会让旧准备任务覆盖后来的文件。同一路径在延迟清理前被重新使用时不会被旧清理任务删除。工作目录路径及原生恢复身份保持稳定。
 
-Codex 专用推理进程在启动参数和 thread 配置中均显式设置 `skills.bundled.enabled=false`，thread 继续禁止 skill 指令注入。启动参数必须先于 `initialize` 生效，避免多个功能进程及其他 Codex 版本并发刷新共享的 `CODEX_HOME/skills/.system` 缓存。此策略不删除或隔离用户已有的 skills，也不改变各功能独立的模型与推理设置。
+Codex 专用推理进程在启动参数和 thread 配置中均显式设置 `skills.bundled.enabled=false`，thread 继续禁止 skill 指令注入。启动参数必须先于 `initialize` 生效，避免多个功能进程及其他 Codex 版本并发刷新共享的 `CODEX_HOME/skills/.system` 缓存。此策略继续用于专属 CODEX_HOME 内的推理进程；该目录与个人 Codex 状态分开，各功能仍使用独立模型与推理设置。
 
 Codex app-server 在 `initialize` 响应和 `initialized` 通知完成后才向并发调用公开进程。初始化失败或取消会释放尚未公开的进程，后续调用可以重新初始化。最后一个进程持有者释放时终止 reader 和子进程；运行时仍可执行任务时，等待并回收子进程。
 
 ### Claude Code
 
-先在终端完成 `claude auth login`，用 `claude auth status` 检查。适配器要求本机 `claude.ai` 登录，不接受 API key、云供应商或网关认证。子进程清除认证覆盖环境变量，保留 CLI 读取登录所需的 HOME/配置路径，不复制登录 token。
+先在终端运行 `nekos --config runtime.toml backend auth claude-code login`，用同一入口的 `status` 检查。适配器要求本机 `claude.ai` 登录，不接受 API key、云供应商或网关认证。子进程清空继承环境，使用该 backend 的专属 HOME/配置路径，不复制个人登录 token。通过 `backend auth claude-code login` 在专属环境登录。
 
 在 `runtime.toml` 的 `llm_backends.claude_code` 中显式启用后端并声明 `bin`，并为每项选用 Claude 的功能分别填写 backend、model 和推理选项。字段见 [显式配置](configuration.md)。适配器依赖 Claude Code 2.1.296+ 所用的认证状态及结构化协议；这不是对所有后续 CLI 版本的兼容承诺。effort 由适配器及上游模型校验，不隐式降级。显式禁用 thinking、`max_output_tokens` 和应用显式 `cache_key` 不受支持。
 
@@ -58,7 +58,7 @@ Snapshot 判定调用新建物理会话，History 在原生前缀兼容时可复
 
 ### Antigravity
 
-先使用 `agy` 完成本机登录。在 `runtime.toml` 的 `llm_backends.antigravity` 中显式启用后端并声明 `bin` 及各功能的模型/effort；不作模型替换。子进程移除 `GEMINI_API_KEY` 和 `OPENAI_API_KEY`，避免其他 HTTP 后端的 key 改变认证来源。
+先使用 `nekos --config runtime.toml backend auth antigravity login` 在专属环境完成人工登录。在 `runtime.toml` 的 `llm_backends.antigravity` 中显式启用后端并声明 `bin` 及各功能的模型/effort；不作模型替换。子进程清空继承环境，再设置专属 HOME、XDG、TMPDIR 和显式 PATH，避免其他 HTTP 后端的 key 改变认证来源。
 
 Agent 使用 `excludeDefaultComponents`，独立临时工作目录，关闭 slash commands，仅允许 `finish` 作为结构化返回协议。不会修改用户全局配置；上游环境包装、账号策略及 hooks 仍可能存在，不能据此声称完全等同于裸 API。启动工具列表不是实际权限的可靠证明；运行中的非 finish 工具或 subagent 事件按失败处理。
 
@@ -77,6 +77,8 @@ Codex/Antigravity 的经济轮换是依据配置的缓存价格比、干净输�
 极小的合法缓存价格比可能使经济轮换周期超出 `u64` 计数范围；此时不设置经济周期，硬输入阈值仍生效，不通过饱和转换或加法溢出生成错误周期。
 
 ## HTTP 后端
+
+HTTP transport 统一使用显式网络设置，关闭环境代理、系统 CA 和 TLS 密钥日志环境变量继承。四个后端分别声明直连或代理，以及内置根证书或内置根证书加指定 PEM CA；配置契约见 [配置](configuration.md#cli-环境隔离runtime-v9)。主机名与证书链验证始终启用。配置身份包含有效网络设置及 CA 内容，Gemini 另包含显式绑定地址。
 
 [http/mod.rs](../src/inference/backends/http/mod.rs) 提供 Gemini、OpenAI、OpenRouter 和 DeepSeek（OpenAI 兼容协议）适配；CLI 允许哪些角色选择它们由参数类型定义。凭据环境变量名、base URL 及重试次数在 `runtime.toml` 各自的 `llm_backends.<backend>` 表中显式声明，OpenRouter provider 在各功能的调用配置中分别给出。OpenRouter 固定所选 provider，不自动回退到另一 provider。
 
@@ -103,3 +105,9 @@ Claude 与 Antigravity 分别持有自身的 worker 准备和事件收集过程�
 审校请求删除末尾空 input part，保留实际共享输入的缓存边界。该变化会改变相关请求/准备指纹，旧缓存不再等价；不将旧请求指纹映射到新请求。识别与创作准备重放均保留来源，诊断使用 `local/prepared_cache`，用量为零。
 
 CLI transport 通过通用 `SessionEvents::initialized` 回调记录原生会话，初始化事件在发送输入前等待持久化完成。相同事件接口直接传入协议收集器；失败清理仍由 transport 和 Runtime 各自负责，取消时的后台回收及会话失效规则保持不变。
+
+认证入口以 profile 的跨进程锁串行执行 login/logout；状态查询持共享锁，与凭据变更互斥。认证开始前创建 `authentication/pending` 标记并轮换 profile 身份。正常收尾须显式完成第二次身份轮换并移除标记，任一步失败都返回错误；不依赖 Drop 报告成功。异常中断或强杀后标记保留，普通准备和生成拒绝使用该 profile，必须重新执行同一 profile 的 login/logout 恢复。认证期间拒绝准备新客户端，已有客户端在调用前和接受模型结果前检查身份；失效客户端清理进程、停止准备缓存重放。认证完成后需重启 NEKOS，不修改剧情存档。
+
+CLI binary 身份纳入实际目标路径及文件的设备、inode、大小、mtime/ctime（含纳秒）；同路径替换、原地更新或 symlink 目标变化会使旧客户端失效，新客户端使用新身份。该检查不代表版本能力认证，也不覆盖启动脚本间接加载的依赖文件。真实版本范围仍需实测。
+
+认证进程的状态查询、注销限时 30 秒，人工登录不设此期限。结束、超时和取消均清理独立进程组并回收直接子进程；清理失败使命令失败，凭据变更保持未完成标记。进程组清理不保证终止主动脱离该进程组的上游服务。外部共享 keyring 的账号变更不受本机制监视，token 自动刷新也不等同于账号切换。

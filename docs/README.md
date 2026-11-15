@@ -6,6 +6,8 @@
 
 ## 当前文档
 
+已批准、实施中：[LLM 后端配置与状态隔离提案](backend-isolation-proposal.md)。
+
 已批准并实施的反应式吐槽与多拍连续回方案：[反应式吐槽入口与多拍连续回加码机制提案](reactive-multibeat-comedy-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会) 与 [正文重复修正](repetition.md)。
 
 已批准并实施的喜剧包袱核与侧面资格方案：[结构化喜剧包袱核、侧面喜剧资格与泛化对象解锁提案](comedy-beat-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会)。

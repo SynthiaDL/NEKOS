@@ -218,14 +218,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<CompletedTurn> {
-        Box::pin(self.run_turn_cancellable_inner(
-            session_id,
-            input,
-            request_id,
-            progress,
-            cancel,
-        ))
-        .await
+        Box::pin(self.run_turn_cancellable_inner(session_id, input, request_id, progress, cancel))
+            .await
     }
 
     #[allow(clippy::too_many_lines)]
@@ -317,8 +311,15 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         let result = match model_result {
             Ok(artifacts) => {
                 progress(TurnProgress::Committing);
-                self.commit_turn_artifacts(context, input, request_id, &attempt_id, trace, artifacts)
-                    .await
+                self.commit_turn_artifacts(
+                    context,
+                    input,
+                    request_id,
+                    &attempt_id,
+                    trace,
+                    artifacts,
+                )
+                .await
             }
             Err(err) if err.downcast_ref::<TurnCancelled>().is_some() => {
                 backend_session_cleanup.finish(None).await;
@@ -403,15 +404,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             response: final_writer_response,
             expression_labels,
             proposal_rejections,
-        } = Box::pin(narrative
-            .generate(
-                &context,
-                input,
-                request_id,
-                root_session_id,
-                plan,
-                trace,
-            ))
+        } = Box::pin(narrative.generate(&context, input, request_id, root_session_id, plan, trace))
             .await?;
         if !proposal_rejections.is_empty() {
             trace
@@ -444,11 +437,8 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     ) -> Result<(CompletedTurn, Option<String>)> {
         let pending_turn_id = Uuid::now_v7().to_string();
         let turn_sequence = context.next_turn_sequence();
-        let prepared = crate::components::turns::PreparedTurn::new(
-            &context,
-            artifacts.draft,
-            artifacts.plan,
-        )?;
+        let prepared =
+            crate::components::turns::PreparedTurn::new(&context, artifacts.draft, artifacts.plan)?;
         let completed = turn_storage::commit_turn(
             &self.storage,
             PendingTurn {
@@ -494,6 +484,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
     pub fn debug_config(&self) -> DebugConfigInfo {
         use strum::VariantArray;
         DebugConfigInfo {
+            backend_environments: self
+                .inference_runtimes()
+                .iter()
+                .filter_map(|r| r.configuration_summary())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
             database_path: self.storage.path().to_path_buf(),
             max_revision_rounds: self.workflow.max_revision_rounds,
             writer_binding: (
@@ -516,7 +513,13 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .clients
                 .audits
                 .iter()
-                .map(|(id, c)| (id.as_str().into(), c.backend_name().into(), c.model_name().into()))
+                .map(|(id, c)| {
+                    (
+                        id.as_str().into(),
+                        c.backend_name().into(),
+                        c.model_name().into(),
+                    )
+                })
                 .collect(),
             repetition: (
                 self.review.repetition.enabled,
@@ -578,14 +581,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     hard_max_beats: ce.hard_max_beats,
                 }
             }),
-            reactive_gate_window: self
-                .planner
-                .as_ref()
-                .and_then(|p| {
-                    p.input_windows
-                        .get(&crate::components::planning::PlanningTask::ReactiveGate)
-                        .copied()
-                }),
+            reactive_gate_window: self.planner.as_ref().and_then(|p| {
+                p.input_windows
+                    .get(&crate::components::planning::PlanningTask::ReactiveGate)
+                    .copied()
+            }),
         }
     }
 }
@@ -617,6 +617,7 @@ pub struct DebugComedyEscalationConfig {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugConfigInfo {
+    pub backend_environments: Vec<String>,
     pub database_path: std::path::PathBuf,
     pub max_revision_rounds: usize,
     pub writer_binding: (String, String),

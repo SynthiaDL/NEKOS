@@ -98,6 +98,7 @@ async fn experimental_schema_keeps_task_contract_and_configured_options() {
                 "model".into(),
                 1,
                 "none".into(),
+                nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
             )
             .unwrap();
             let transport = if openrouter {

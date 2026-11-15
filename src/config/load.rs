@@ -49,6 +49,26 @@ impl RuntimeConfigFile {
             Self::parse(&super::files::read_path(path)?).map_err(|error| error.at_file(path))?;
         file.resolve(path, |name| std::env::var(name).ok())
     }
+    /// Read connection settings for backend operations without preparing business clients.
+    pub fn load_backends(path: &Path) -> Result<super::LlmBackendsConfig> {
+        let file =
+            Self::parse(&super::files::read_path(path)?).map_err(|error| error.at_file(path))?;
+        if file.version != 9 {
+            return Err(Error::InvalidConfiguration(format!(
+                "unsupported runtime config version {}",
+                file.version
+            ))
+            .at_file(path));
+        }
+        file.llm_backends
+            .resolve(
+                path.parent().unwrap_or_else(|| Path::new(".")),
+                |backend, name| {
+                    resolve_credential(backend, name, &mut |name| std::env::var(name).ok())
+                },
+            )
+            .map_err(|error| error.at_file(path))
+    }
     pub fn resolve(
         self,
         path: &Path,
@@ -62,7 +82,7 @@ impl RuntimeConfigFile {
         path: &Path,
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
-        if self.version != 8 {
+        if self.version != 9 {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 self.version
@@ -72,21 +92,8 @@ impl RuntimeConfigFile {
         let base = path.parent().unwrap_or_else(|| Path::new("."));
         let filter = tracing_subscriber::EnvFilter::try_new(self.logging.filter)
             .map_err(|source| Error::LoggingFilter(source).at_field("logging.filter"))?;
-        let llm_backends = self.llm_backends.resolve(|backend, name| {
-            if name.trim().is_empty() {
-                return Err(Error::InvalidConfiguration(
-                    "credential environment variable name must be explicit".into(),
-                )
-                .at_field(format!(
-                    "llm_backends.{}.api_key_env",
-                    backend.backends_table_key()
-                )));
-            }
-            Ok(ApiCredential::from_environment(
-                backend,
-                name,
-                environment(name),
-            ))
+        let llm_backends = self.llm_backends.resolve(base, |backend, name| {
+            resolve_credential(backend, name, &mut environment)
         })?;
         let planning_path = base.join(&self.planning_config);
         let writing_path = base.join(&self.writing_config);
@@ -141,4 +148,25 @@ impl RuntimeConfigFile {
         );
         config.check()
     }
+}
+
+fn resolve_credential(
+    backend: super::BackendKind,
+    name: &str,
+    environment: &mut impl FnMut(&str) -> Option<String>,
+) -> Result<ApiCredential> {
+    if name.trim().is_empty() {
+        return Err(Error::InvalidConfiguration(
+            "credential environment variable name must be explicit".into(),
+        )
+        .at_field(format!(
+            "llm_backends.{}.api_key_env",
+            backend.backends_table_key()
+        )));
+    }
+    Ok(ApiCredential::from_environment(
+        backend,
+        name,
+        environment(name),
+    ))
 }

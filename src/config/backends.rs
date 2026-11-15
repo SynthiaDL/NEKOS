@@ -1,5 +1,6 @@
 //! Independent connection settings for each LLM backend.
 use super::{ApiCredential, BackendKind, Error, Result};
+use crate::inference::backends::http::NetworkSettings;
 use serde::Deserialize;
 use std::net::IpAddr;
 
@@ -17,6 +18,7 @@ pub struct LlmBackendsConfig {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaudeCodeConfig {
+    pub environment: crate::inference::backends::environment::CliEnvironment,
     pub bin: String,
     pub rotation_input_limit: u64,
 }
@@ -24,12 +26,14 @@ pub struct ClaudeCodeConfig {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AntigravityConfig {
+    pub environment: crate::inference::backends::environment::CliEnvironment,
     pub bin: String,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CodexAppServerConfig {
+    pub environment: crate::inference::backends::environment::CliEnvironment,
     pub bin: String,
     pub cache_read_ratio: f64,
 }
@@ -37,16 +41,17 @@ pub struct CodexAppServerConfig {
 /// Credentials are excluded from Debug and serialized diagnostics.
 #[derive(Clone)]
 pub struct GeminiConfig {
+    pub network: NetworkSettings,
     pub api_key: ApiCredential,
     pub api_base: String,
     pub max_attempts: u32,
-    pub proxy: Option<String>,
     pub bind_address: Option<IpAddr>,
 }
 
 /// Credentials are excluded from Debug and serialized diagnostics.
 #[derive(Clone)]
 pub struct OpenAiConfig {
+    pub network: NetworkSettings,
     pub api_key: ApiCredential,
     pub api_base: String,
     pub max_attempts: u32,
@@ -55,6 +60,7 @@ pub struct OpenAiConfig {
 /// Credentials are excluded from Debug and serialized diagnostics.
 #[derive(Clone)]
 pub struct OpenRouterConfig {
+    pub network: NetworkSettings,
     pub api_key: ApiCredential,
     pub api_base: String,
     pub max_attempts: u32,
@@ -63,6 +69,7 @@ pub struct OpenRouterConfig {
 /// Credentials are excluded from Debug and serialized diagnostics.
 #[derive(Clone)]
 pub struct DeepSeekConfig {
+    pub network: NetworkSettings,
     pub api_key: ApiCredential,
     pub api_base: String,
     pub max_attempts: u32,
@@ -108,6 +115,8 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for BackendFile<T> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HttpBackendFile {
+    pub tls: TlsFile,
+    pub proxy: String,
     pub api_key_env: String,
     pub api_base: String,
     pub max_attempts: u32,
@@ -116,6 +125,7 @@ pub(super) struct HttpBackendFile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GeminiFile {
+    pub tls: TlsFile,
     pub api_key_env: String,
     pub api_base: String,
     pub max_attempts: u32,
@@ -149,23 +159,12 @@ fn check_http(backend: BackendKind, api_base: &str, max_attempts: u32) -> Result
 
 fn resolve_gemini(
     config: GeminiFile,
+    base: &std::path::Path,
     key: &mut impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
 ) -> Result<GeminiConfig> {
     check_http(BackendKind::Gemini, &config.api_base, config.max_attempts)?;
-    let proxy = if config.proxy == "none" {
-        None
-    } else if config.proxy.trim().is_empty() {
-        return Err(
-            Error::InvalidConfiguration("proxy must be a URL or \"none\"".into())
-                .at_field("llm_backends.gemini.proxy"),
-        );
-    } else {
-        reqwest::Proxy::all(&config.proxy).map_err(|error| {
-            Error::InvalidConfiguration(format!("invalid proxy URL: {error}"))
-                .at_field("llm_backends.gemini.proxy")
-        })?;
-        Some(config.proxy)
-    };
+    let network = resolve_network(&config.proxy, config.tls, base)
+        .map_err(|e| e.at_field("llm_backends.gemini.network"))?;
     let bind_address = if config.bind_address == "none" {
         None
     } else {
@@ -178,16 +177,46 @@ fn resolve_gemini(
         api_key: key(BackendKind::Gemini, &config.api_key_env)?,
         api_base: config.api_base,
         max_attempts: config.max_attempts,
-        proxy,
+        network,
         bind_address,
     })
 }
 
 impl LlmBackendsFile {
     pub(super) fn resolve(
-        self,
+        mut self,
+        base: &std::path::Path,
         mut key: impl FnMut(BackendKind, &str) -> Result<ApiCredential>,
     ) -> Result<LlmBackendsConfig> {
+        for environment in [
+            self.claude_code.0.as_mut().map(|c| &mut c.environment),
+            self.antigravity.0.as_mut().map(|c| &mut c.environment),
+            self.codex_app_server.0.as_mut().map(|c| &mut c.environment),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            environment.resolve(base)?;
+        }
+        let environments: Vec<_> = [
+            self.claude_code.0.as_ref().map(|c| &c.environment),
+            self.antigravity.0.as_ref().map(|c| &c.environment),
+            self.codex_app_server.0.as_ref().map(|c| &c.environment),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        for (index, environment) in environments.iter().enumerate() {
+            for other in &environments[..index] {
+                if environment.profile_dir.starts_with(&other.profile_dir)
+                    || other.profile_dir.starts_with(&environment.profile_dir)
+                {
+                    return Err(Error::InvalidConfiguration(
+                        "CLI backend profiles overlap".into(),
+                    ));
+                }
+            }
+        }
         if let Some(config) = &self.claude_code.0 {
             check_non_blank("llm_backends.claude_code.bin", &config.bin)?;
         }
@@ -212,7 +241,7 @@ impl LlmBackendsFile {
             gemini: self
                 .gemini
                 .0
-                .map(|config| resolve_gemini(config, &mut key))
+                .map(|config| resolve_gemini(config, base, &mut key))
                 .transpose()?,
             openai: self
                 .openai
@@ -220,6 +249,8 @@ impl LlmBackendsFile {
                 .map(|config| -> Result<OpenAiConfig> {
                     check_http(BackendKind::OpenAi, &config.api_base, config.max_attempts)?;
                     Ok(OpenAiConfig {
+                        network: resolve_network(&config.proxy, config.tls, base)
+                            .map_err(|e| e.at_field("llm_backends.openai.network"))?,
                         api_key: key(BackendKind::OpenAi, &config.api_key_env)?,
                         api_base: config.api_base,
                         max_attempts: config.max_attempts,
@@ -236,6 +267,8 @@ impl LlmBackendsFile {
                         config.max_attempts,
                     )?;
                     Ok(OpenRouterConfig {
+                        network: resolve_network(&config.proxy, config.tls, base)
+                            .map_err(|e| e.at_field("llm_backends.openrouter.network"))?,
                         api_key: key(BackendKind::OpenRouter, &config.api_key_env)?,
                         api_base: config.api_base,
                         max_attempts: config.max_attempts,
@@ -248,6 +281,8 @@ impl LlmBackendsFile {
                 .map(|config| -> Result<DeepSeekConfig> {
                     check_http(BackendKind::DeepSeek, &config.api_base, config.max_attempts)?;
                     Ok(DeepSeekConfig {
+                        network: resolve_network(&config.proxy, config.tls, base)
+                            .map_err(|e| e.at_field("llm_backends.deepseek.network"))?,
                         api_key: key(BackendKind::DeepSeek, &config.api_key_env)?,
                         api_base: config.api_base,
                         max_attempts: config.max_attempts,
@@ -256,4 +291,28 @@ impl LlmBackendsFile {
                 .transpose()?,
         })
     }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "kebab-case", deny_unknown_fields)]
+pub(super) enum TlsFile {
+    Builtin,
+    BuiltinAndFile { path: std::path::PathBuf },
+}
+fn resolve_network(proxy: &str, tls: TlsFile, base: &std::path::Path) -> Result<NetworkSettings> {
+    let ca = match tls {
+        TlsFile::Builtin => None,
+        TlsFile::BuiltinAndFile { path } => {
+            if path.as_os_str().is_empty() {
+                return Err(Error::InvalidConfiguration(
+                    "CA path must not be empty".into(),
+                ));
+            }
+            Some(base.join(path))
+        }
+    };
+    Ok(NetworkSettings::new(
+        (proxy != "none").then_some(proxy),
+        ca.as_deref(),
+    )?)
 }

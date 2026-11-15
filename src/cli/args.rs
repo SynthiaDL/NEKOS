@@ -6,6 +6,36 @@ pub(super) struct Args {
     /// Path to the complete runtime configuration file.
     #[arg(long, env = "NEKOS_CONFIG")]
     pub config: PathBuf,
+    #[command(subcommand)]
+    pub command: Option<BackendCommand>,
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub(super) enum BackendCommand {
+    /// 后端配置与认证管理
+    Backend {
+        #[command(subcommand)]
+        action: BackendAction,
+    },
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub(super) enum BackendAction {
+    /// 查看后端隔离配置（不输出凭据）
+    Inspect { backend: String },
+    /// 在后端专属环境中管理登录
+    Auth {
+        backend: String,
+        #[arg(value_enum)]
+        action: AuthAction,
+    },
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub(super) enum AuthAction {
+    Login,
+    Status,
+    Logout,
 }
 
 #[cfg(test)]

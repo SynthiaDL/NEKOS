@@ -16,6 +16,7 @@ enabled = true
 api_key_env = "GEMINI_API_KEY"
 api_base = "https://generativelanguage.googleapis.com/v1beta"
 proxy = "none"
+tls = { mode = "builtin" }
 bind_address = "none"
 max_attempts = 3
 "#,
@@ -94,6 +95,7 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
         ),
         api_base: "https://openrouter.example/v1".into(),
         max_attempts: 1,
+        network: nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     });
     let openrouter_source = |provider: &str| {
         format!(
@@ -140,6 +142,7 @@ fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
         api_key: ApiCredential::from_environment(BackendKind::OpenAi, "EXPLICIT_FACTORY_KEY", None),
         api_base: "http://unused.example/v1".into(),
         max_attempts: 1,
+        network: nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     });
     let mut client = ClientConfig::new(
         BackendSettings::OpenAi {
@@ -302,7 +305,7 @@ fn missing_credentials_report_actual_environment_names_and_function_bindings() {
         let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
         let mut settings = enabled_gemini();
         if backend != "gemini" {
-            settings.as_table_mut().unwrap().remove("proxy");
+            // HTTP backends now all declare proxy and TLS explicitly.
             settings.as_table_mut().unwrap().remove("bind_address");
         }
         settings["api_key_env"] = toml::Value::String("MY_CUSTOM_TOKEN".into());
@@ -391,6 +394,10 @@ fn validation_errors_keep_fields_and_typed_causes_without_credential_values() {
         .as_table_mut()
         .unwrap()
         .remove("cache_read_ratio");
+    file["llm_backends"]["codex_app_server"]
+        .as_table_mut()
+        .unwrap()
+        .remove("environment");
     let error = resolve_diagnostic(&file, |_| None);
     let rendered = format!("{error:#}");
     assert!(rendered.contains("configuration field planning."));
@@ -451,6 +458,7 @@ fn backend_sections_require_explicit_states_and_complete_scoped_settings() {
         "api_key_env",
         "api_base",
         "proxy",
+        "tls",
         "bind_address",
         "max_attempts",
     ] {
@@ -510,7 +518,7 @@ fn http_backends_resolve_independent_connections_retries_and_credential_sources(
     file["llm_backends"]["gemini"] = enabled_gemini();
     for (backend, attempts) in [("openai", 2), ("openrouter", 4), ("deepseek", 5)] {
         file["llm_backends"][backend] = toml::from_str(&format!(
-            "enabled = true\napi_key_env = \"{backend}_KEY\"\napi_base = \"https://{backend}.example/v1\"\nmax_attempts = {attempts}\n"
+            "enabled = true\napi_key_env = \"{backend}_KEY\"\napi_base = \"https://{backend}.example/v1\"\nmax_attempts = {attempts}\nproxy = \"none\"\ntls = {{ mode = \"builtin\" }}\n"
         )).unwrap();
     }
     let mut read = Vec::new();
@@ -574,7 +582,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
     assert!(RuntimeConfigFile::parse(&toml::to_string(&old).unwrap()).is_err());
 
     assert!(
-        RuntimeConfigFile::parse(&source.replacen("version = 8", "version = 7", 1))
+        RuntimeConfigFile::parse(&source.replacen("version = 9", "version = 7", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -765,6 +773,16 @@ fn disabled_expression_task_does_not_require_its_provider_credentials() {
 #[test]
 fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepare() {
     let mut config = crate::common::load_config(Path::new("runtime.toml")).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let antigravity = config.llm_backends.antigravity.as_mut().unwrap();
+    antigravity.bin = env!("CARGO_BIN_EXE_fake_agy").into();
+    antigravity.environment.profile_dir = directory.path().join("agy-profile");
+    antigravity.environment.work_dir = directory.path().join("agy-work");
+    let codex = config.llm_backends.codex_app_server.as_mut().unwrap();
+    codex.bin = env!("CARGO_BIN_EXE_fake_codex").into();
+    codex.environment.profile_dir = directory.path().join("codex-profile");
+    codex.environment.work_dir = directory.path().join("codex-work");
+
     config.drama_designer = None;
     for task in &mut config.review.expression_tasks {
         task.enabled = false;
@@ -1262,7 +1280,17 @@ fn characterization_preference_probability_and_relationship_defaults_are_explici
         crate::common::config_with_source("planning_config", source, Path::new(".")).unwrap();
     let drama = config.drama_designer.as_ref().unwrap();
     assert!((drama.characterization_preference_probability() - 0.65).abs() < f64::EPSILON);
-    assert!((config.planner.as_ref().unwrap().relationships.base_probability - 0.0).abs() < f64::EPSILON);
+    assert!(
+        (config
+            .planner
+            .as_ref()
+            .unwrap()
+            .relationships
+            .base_probability
+            - 0.0)
+            .abs()
+            < f64::EPSILON
+    );
     assert!(
         (config
             .planner
@@ -1437,6 +1465,10 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
             table.insert("bin".into(), blank.into());
             if cli == "claude_code" {
                 table.insert("rotation_input_limit".into(), 100_000.into());
+                let mut environment = base["llm_backends"]["antigravity"]["environment"].clone();
+                environment["profile_dir"] = ".nekos/backends/claude_code".into();
+                environment["work_dir"] = "/tmp/nekos-isolated-claude-code".into();
+                table.insert("environment".into(), environment);
             }
             if cli == "codex_app_server" {
                 table.insert("cache_read_ratio".into(), 0.8.into());
@@ -1468,7 +1500,7 @@ fn backend_settings_reject_blank_endpoints_zero_attempts_invalid_ratios_and_bad_
             enabled_gemini()
         } else {
             toml::from_str(&format!(
-                "enabled = true\napi_key_env = \"{http}_KEY\"\napi_base = \"https://{http}.example/v1\"\nmax_attempts = 1\n"
+                "enabled = true\napi_key_env = \"{http}_KEY\"\napi_base = \"https://{http}.example/v1\"\nmax_attempts = 1\nproxy = \"none\"\ntls = {{ mode = \"builtin\" }}\n"
             ))
             .unwrap()
         };
@@ -1555,7 +1587,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
     let runtime_source = include_str!("../runtime.toml");
     let planning_source = include_str!("../planning.toml");
 
-    // Current versions (runtime v8, planning v7) load cleanly; obsolete versions are rejected.
+    // Current versions (runtime v9, planning v7) load cleanly; obsolete versions are rejected.
     let runtime = nekos::config::RuntimeConfigFile::parse(runtime_source)
         .unwrap()
         .resolve(Path::new("runtime.toml"), |_| None)
@@ -1576,7 +1608,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 8", "version = 7", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 9", "version = 7", 1);
     assert!(
         nekos::config::RuntimeConfigFile::parse(&obsolete_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
@@ -1611,11 +1643,12 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             "[drama_designer.event_designer.comedy_escalation]\n",
             "[drama_designer.event_designer.comedy_escalation]\nextra_key = true\n",
         ),
-        planning_source.replace(
-            "[drama_designer.event_designer.reactive_comedy]\nenabled = true",
-            "[drama_designer.event_designer.reactive_comedy]\nenabled = false",
-        )
-        .replace("soft_beats = 3", "soft_beats = 1"),
+        planning_source
+            .replace(
+                "[drama_designer.event_designer.reactive_comedy]\nenabled = true",
+                "[drama_designer.event_designer.reactive_comedy]\nenabled = false",
+            )
+            .replace("soft_beats = 3", "soft_beats = 1"),
     ] {
         assert!(
             crate::common::config_with_source("planning_config", &bad, Path::new(".")).is_err()
@@ -1628,7 +1661,10 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             "[drama_designer.event_designer.reactive_comedy]\nenabled = true",
             "[drama_designer.event_designer.reactive_comedy]\nenabled = false",
         )
-        .replace("reactive_gate = \"prompts/planning/reactive-gate.md\"\n", "");
+        .replace(
+            "reactive_gate = \"prompts/planning/reactive-gate.md\"\n",
+            "",
+        );
     assert!(
         crate::common::config_with_source(
             "planning_config",
@@ -1639,10 +1675,29 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
     );
     let disabled_reactive_runtime = runtime_source
         .replace("[planning.reactive_gate]", "[planning.unused_rg_disabled]")
-        .replace("[planning.reactive_comedy]", "[planning.unused_rc_disabled]");
+        .replace(
+            "[planning.reactive_comedy]",
+            "[planning.unused_rc_disabled]",
+        );
     assert!(
         nekos::config::RuntimeConfigFile::parse(&disabled_reactive_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
+}
+
+#[test]
+fn invalid_runtime_diagnostics_do_not_retain_proxy_credentials() {
+    let mut file: toml::Value = toml::from_str(include_str!("../runtime.toml")).unwrap();
+    file["llm_backends"]["gemini"] = enabled_gemini();
+    file["llm_backends"]["gemini"]["proxy"] =
+        "http://user:private-proxy-password@localhost:8080".into();
+    file["llm_backends"]["gemini"]
+        .as_table_mut()
+        .unwrap()
+        .remove("tls");
+    let error = RuntimeConfigFile::parse(&toml::to_string(&file).unwrap())
+        .err()
+        .unwrap();
+    assert!(!format!("{error:?} {error}").contains("private-proxy-password"));
 }

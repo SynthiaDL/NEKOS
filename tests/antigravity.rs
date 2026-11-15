@@ -8,7 +8,7 @@ use nekos::storage::Storage;
 use serde_json::Value;
 fn client(storage: &Storage, model: &str) -> nekos::inference::InferenceClient {
     nekos::inference::backends::antigravity::AntigravityTransport::new(
-        env!("CARGO_BIN_EXE_fake_agy").into(),
+        crate::common::cli_environment(env!("CARGO_BIN_EXE_fake_agy").into(), "antigravity"),
         model.into(),
         "low".into(),
     )
@@ -293,7 +293,7 @@ async fn configuration_is_explicit() {
     let (_, storage, _) = fixture().await;
     assert!(
         nekos::inference::backends::antigravity::AntigravityTransport::new(
-            "agy".into(),
+            crate::common::cli_environment("agy".into(), "antigravity"),
             String::new(),
             "low".into()
         )
@@ -305,7 +305,7 @@ async fn configuration_is_explicit() {
     );
     assert!(
         nekos::inference::backends::antigravity::AntigravityTransport::new(
-            "agy".into(),
+            crate::common::cli_environment("agy".into(), "antigravity"),
             "model".into(),
             "none".into()
         )

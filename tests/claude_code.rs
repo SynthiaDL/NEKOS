@@ -1,3 +1,4 @@
+mod common;
 use nekos::components::sessions::create_session;
 use nekos::inference::Error as InferenceError;
 use nekos::{
@@ -7,7 +8,7 @@ use nekos::{
 use serde_json::Value;
 fn client(storage: &Storage, model: &str) -> nekos::inference::InferenceClient {
     nekos::inference::backends::claude_code::ClaudeTransport::new(
-        env!("CARGO_BIN_EXE_fake_claude").into(),
+        crate::common::cli_environment(env!("CARGO_BIN_EXE_fake_claude").into(), "claude-code"),
         model.into(),
         "low".into(),
         128_000,
@@ -72,7 +73,7 @@ async fn clients_sharing_a_backend_authenticate_once_and_survive_an_owner_drop()
     std::fs::write(&auth_calls, "").unwrap();
     let backend: Arc<dyn Backend> = Arc::new(
         ClaudeTransport::new(
-            binary.to_str().unwrap().into(),
+            crate::common::cli_environment(binary.to_str().unwrap().into(), "claude-code"),
             "fixture".into(),
             "low".into(),
             128_000,
@@ -152,7 +153,10 @@ async fn structured_components_isolate_processes_and_support_overrides() {
     let client = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
-                env!("CARGO_BIN_EXE_fake_claude").into(),
+                crate::common::cli_environment(
+                    env!("CARGO_BIN_EXE_fake_claude").into(),
+                    "claude-code",
+                ),
                 "fixture".into(),
                 "low".into(),
                 128_000,
@@ -213,7 +217,10 @@ async fn fresh_snapshot_workers_release_system_files_after_every_call() {
     let client = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
-                env!("CARGO_BIN_EXE_fake_claude").into(),
+                crate::common::cli_environment(
+                    env!("CARGO_BIN_EXE_fake_claude").into(),
+                    "claude-code",
+                ),
                 "fixture".into(),
                 "low".into(),
                 128_000,
@@ -262,7 +269,10 @@ async fn fixed_snapshot_fields_use_system_reference_and_dynamic_fields_stay_in_b
     let client = nekos::inference::InferenceClient::new(
         std::sync::Arc::new(
             ClaudeTransport::new(
-                env!("CARGO_BIN_EXE_fake_claude").into(),
+                crate::common::cli_environment(
+                    env!("CARGO_BIN_EXE_fake_claude").into(),
+                    "claude-code",
+                ),
                 "fixture".into(),
                 "medium".into(),
                 128_000,

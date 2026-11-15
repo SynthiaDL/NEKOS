@@ -17,6 +17,7 @@ fn live_corrector(_prompts: &StartupFixture) -> nekos::inference::InferenceClien
         required("NEKOS_CORRECTOR_MODEL"),
         3,
         env::var("NEKOS_CORRECTOR_REASONING_EFFORT").unwrap_or_else(|_| "medium".into()),
+        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     )
     .map(|backend| nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None))
     .unwrap()
@@ -38,7 +39,11 @@ fn live_writer(model: &str) -> nekos::inference::InferenceClient {
             .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into()),
         model,
         3,
-        env::var("NEKOS_GEMINI_PROXY").ok().as_deref(),
+        nekos::inference::backends::http::NetworkSettings::new(
+            env::var("NEKOS_GEMINI_PROXY").ok().as_deref(),
+            None,
+        )
+        .unwrap(),
         bind_address,
     )
     .map(|backend| nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None))

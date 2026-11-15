@@ -1,7 +1,9 @@
 //! HTTP provider transports. Business roles and their output contracts live above this layer.
 mod gemini;
+mod network;
 mod openai_compatible;
 mod schema;
+pub use network::NetworkSettings;
 
 pub use gemini::GeminiClient;
 pub use openai_compatible::OpenAiClient;
@@ -11,7 +13,9 @@ pub(super) use super::{duration_ms, elapsed_ms};
 use crate::inference::{Error, Result};
 use reqwest::header::RETRY_AFTER;
 use serde::{Deserialize, de::DeserializeOwned};
-use std::{net::IpAddr, time::Duration};
+#[cfg(test)]
+use std::net::IpAddr;
+use std::time::Duration;
 
 pub(super) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -25,33 +29,13 @@ pub(super) struct ApiError {
     pub(super) message: String,
 }
 
-pub(super) fn http_client(
+#[cfg(test)]
+fn http_client_with_timeout(
     proxy: Option<&str>,
-    bind_address: Option<IpAddr>,
-) -> Result<reqwest::Client> {
-    http_client_with_timeout(proxy, bind_address, DEFAULT_REQUEST_TIMEOUT)
-}
-
-pub(super) fn http_client_with_timeout(
-    proxy: Option<&str>,
-    bind_address: Option<IpAddr>,
+    bind: Option<IpAddr>,
     timeout: Duration,
 ) -> Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(timeout)
-        .user_agent(concat!(
-            env!("CARGO_PKG_NAME"),
-            "/",
-            env!("CARGO_PKG_VERSION")
-        ));
-    if let Some(proxy) = proxy.map(str::trim).filter(|proxy| !proxy.is_empty()) {
-        builder = builder.proxy(reqwest::Proxy::all(proxy)?);
-    }
-    if let Some(bind_address) = bind_address {
-        builder = builder.local_address(bind_address);
-    }
-    Ok(builder.build()?)
+    NetworkSettings::new(proxy, None)?.client(bind, timeout)
 }
 
 pub(super) async fn decode_api_response<T: DeserializeOwned>(
@@ -100,6 +84,98 @@ fn retry_after(value: Option<&reqwest::header::HeaderValue>) -> Option<Duration>
 #[cfg(test)]
 mod tests {
     use super::{http_client_with_timeout, retryable_model_error};
+
+    #[test]
+    fn explicit_network_settings_ignore_ambient_proxy_variables() {
+        use std::io::{Read, Write};
+        const CHILD: &str = "NEKOS_NETWORK_ISOLATION_TEST";
+        if let Ok(mode) = std::env::var(CHILD) {
+            let address = std::env::var("NEKOS_NETWORK_TEST_ADDRESS").unwrap();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(async {
+                let proxy = (mode == "proxy").then_some(address.as_str());
+                let client =
+                    http_client_with_timeout(proxy, None, std::time::Duration::from_secs(3))
+                        .unwrap();
+                let target = if proxy.is_some() {
+                    "http://nekos-proxy-test.invalid/request"
+                } else {
+                    &address
+                };
+                assert_eq!(
+                    client
+                        .get(target)
+                        .send()
+                        .await
+                        .unwrap()
+                        .text()
+                        .await
+                        .unwrap(),
+                    "ok"
+                );
+            });
+            return;
+        }
+        for mode in ["direct", "proxy"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let address = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => break socket,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                std::time::Instant::now() < deadline,
+                                "request never arrived"
+                            );
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        Err(error) => panic!("{error}"),
+                    }
+                };
+                socket
+                    .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                    .unwrap();
+                let mut request = [0; 4096];
+                let count = socket.read(&mut request).unwrap();
+                if mode == "proxy" {
+                    assert!(
+                        String::from_utf8_lossy(&request[..count])
+                            .starts_with("GET http://nekos-proxy-test.invalid/request ")
+                    );
+                }
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    )
+                    .unwrap();
+            });
+            // A separate process avoids unsafe environment mutation and races
+            // with parallel HTTP tests. An unusable proxy must never be used.
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "inference::backends::http::tests::explicit_network_settings_ignore_ambient_proxy_variables", "--nocapture"])
+                .env(CHILD, mode)
+                .env("NEKOS_NETWORK_TEST_ADDRESS", address)
+                .env("HTTP_PROXY", "http://127.0.0.1:1")
+                .env("HTTPS_PROXY", "http://127.0.0.1:1")
+                .env("ALL_PROXY", "http://127.0.0.1:1")
+                .env("http_proxy", "http://127.0.0.1:1")
+                .env("https_proxy", "http://127.0.0.1:1")
+                .env("all_proxy", "http://127.0.0.1:1")
+                .env("NO_PROXY", "")
+                .env("no_proxy", "")
+                .output().unwrap();
+            server.join().unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 
     #[test]
     fn retry_policy_distinguishes_transient_api_failures_from_terminal_responses() {

@@ -434,10 +434,9 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
             warning.path.display(),
             warning.error
         )?,
-        Event::PlayerRequired => writeln!(
-            err,
-            "无法创建会话：请在运行时配置中指定 player_character"
-        )?,
+        Event::PlayerRequired => {
+            writeln!(err, "无法创建会话：请在运行时配置中指定 player_character")?
+        }
         Event::SceneLoaded(scene) => {
             writeln!(out, "已加载场景 {}（{}）", scene.id, scene.title)?;
         }
@@ -777,6 +776,9 @@ pub(super) fn render_state(
 
 pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> Result<()> {
     writeln!(out, "=== 生效配置 ===")?;
+    for environment in &config.backend_environments {
+        writeln!(out, "后端环境: {environment}")?;
+    }
     writeln!(out, "数据库路径: {}", config.database_path.display())?;
     writeln!(out, "返修轮数上限: {}", config.max_revision_rounds)?;
     writeln!(

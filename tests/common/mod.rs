@@ -306,3 +306,33 @@ fn unused_planning_clients() -> std::collections::BTreeMap<PlanningTask, TestPla
         })
         .collect()
 }
+
+#[allow(dead_code)]
+pub fn cli_environment(
+    binary: String,
+    backend: &str,
+) -> nekos::inference::backends::environment::PreparedEnvironment {
+    use nekos::inference::backends::environment::CliEnvironment;
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    binary.hash(&mut hash);
+    backend.hash(&mut hash);
+    let root = std::env::temp_dir().join(format!(
+        "nekos-env-test-{}-{}",
+        std::process::id(),
+        hash.finish()
+    ));
+    let executable = if std::path::Path::new(&binary).is_file() {
+        binary.clone()
+    } else {
+        "/bin/true".into()
+    };
+    CliEnvironment {
+        profile_dir: root.join("profile"),
+        work_dir: root.join("work"),
+        execution_path: vec!["/usr/bin".into(), "/bin".into()],
+        allowed_exceptions: vec![],
+    }
+    .prepare(&executable, backend)
+    .unwrap()
+}

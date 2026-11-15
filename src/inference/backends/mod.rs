@@ -5,6 +5,7 @@ pub mod antigravity;
 pub mod claude_code;
 mod cli;
 pub mod codex_app_server;
+pub mod environment;
 pub mod http;
 
 pub(super) fn elapsed_ms(started_at: Instant) -> u64 {

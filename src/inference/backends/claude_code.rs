@@ -1,3 +1,4 @@
+use super::environment::PreparedEnvironment;
 use crate::inference::{Error, Result};
 // Subscription-backed Claude Code structured inference.
 use crate::{
@@ -14,7 +15,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout},
     sync::Mutex,
 };
 
@@ -37,7 +38,7 @@ const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation pro
     Follow only the latest current input's task and revision directions.";
 
 pub struct ClaudeTransport {
-    binary: String,
+    binary: PreparedEnvironment,
     model: String,
     effort: String,
     root: PathBuf,
@@ -122,39 +123,9 @@ fn parse_usage(v: &Value) -> Usage {
     }
 }
 
-/// Remove alternate authentication and inherited CLI behavior, preserving HOME and
-/// `CLAUDE_CONFIG_DIR` so the CLI itself can use the user's cached login.
-fn subscription_command(binary: &str) -> Command {
-    let mut command = Command::new(binary);
-    for (key, _) in std::env::vars_os() {
-        let name = key.to_string_lossy();
-        if name.starts_with("ANTHROPIC_")
-            || name.starts_with("CLAUDE_CODE_USE_")
-            || name.starts_with("CLAUDE_CODE_OAUTH_")
-            || name.starts_with("CLAUDE_AGENT_SDK_")
-            || matches!(
-                name.as_ref(),
-                "CLAUDE_CODE_SIMPLE"
-                    | "CLAUDE_CODE_SKIP_PROMPT_HISTORY"
-                    | "CLAUDE_CODE_RESUME_INTERRUPTED_TURN"
-                    | "CLAUDE_CODE_DISABLE_STRUCTURED_OUTPUT"
-                    | "CLAUDECODE"
-                    | "GEMINI_API_KEY"
-                    | "OPENAI_API_KEY"
-            )
-        {
-            command.env_remove(key);
-        }
-    }
-    command.kill_on_drop(true);
-    #[cfg(unix)]
-    command.process_group(0);
-    command
-}
-
 impl ClaudeTransport {
     pub fn new(
-        binary: String,
+        binary: PreparedEnvironment,
         model: String,
         effort: String,
         rotation_input_limit: u64,
@@ -171,7 +142,7 @@ impl ClaudeTransport {
                 "Claude rotation input limit must be positive".into(),
             ));
         }
-        let root = std::env::temp_dir().join("nekos-claude-code");
+        let root = binary.work_dir().to_path_buf();
         Ok(Self {
             root,
             binary,
@@ -190,7 +161,7 @@ impl ClaudeTransport {
     async fn authenticate(&self) -> Result<()> {
         self.authenticated.get_or_try_init(|| async {
             let output = tokio::time::timeout(Duration::from_secs(30),
-                subscription_command(&self.binary).args(["--safe-mode", "--setting-sources", "", "auth", "status"]).output())
+                self.binary.command()?.args(["--safe-mode", "--setting-sources", "", "auth", "status"]).output())
                 .await.map_err(|_| Error::RequestTimeout("Claude authentication status".into()))??;
             let status: Value = serde_json::from_slice(&output.stdout)
                 .map_err(|_| Error::ClaudeCode("unsupported CLI or authentication status; requires Claude Code 2.1.296+".into()))?;
@@ -355,9 +326,21 @@ impl crate::inference::Backend for ClaudeTransport {
     fn model(&self) -> &str {
         &self.model
     }
+    fn invalidate_configuration(&self) -> crate::inference::BackendFuture<'_, ()> {
+        Box::pin(async move {
+            self.workers.lock().await.clear();
+            Ok(())
+        })
+    }
+    fn check_configuration(&self) -> Result<()> {
+        self.binary.check_identity()
+    }
+    fn configuration_summary(&self) -> Option<String> {
+        Some(self.binary.summary())
+    }
     fn identity(&self) -> String {
         crate::inference::types::configuration_fingerprint(
-            &json!({"binary": self.binary, "model": self.model,
+            &json!({"binary": self.binary.identity(), "model": self.model,
             "effort": self.effort, "rotation_input_limit": self.rotation_input_limit, "protocol": "claude-code-v1"}),
         )
     }
@@ -376,6 +359,7 @@ impl crate::inference::Backend for ClaudeTransport {
         delivery: &'a crate::inference::Delivery<'a>,
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         Box::pin(async move {
+            self.binary.check_identity()?;
             let messages = delivery.inline_messages()?;
             let crate::inference::backends::cli::PreparedCall {
                 effort,
@@ -505,7 +489,7 @@ impl ClaudeTransport {
             })
             .await?;
         let id = conversation.map_or_else(|| uuid::Uuid::now_v7().to_string(), str::to_owned);
-        let mut command = subscription_command(&self.binary);
+        let mut command = self.binary.command()?;
         command
             .current_dir(cwd)
             .args([

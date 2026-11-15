@@ -1,0 +1,147 @@
+use super::args::{AuthAction, BackendAction, BackendCommand};
+use nekos::{Result, config::RuntimeConfigFile};
+use std::{io::IsTerminal, path::Path, process::ExitCode};
+
+pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode> {
+    let config = RuntimeConfigFile::load_backends(path)?;
+    let BackendCommand::Backend { action } = command;
+    let name = match &action {
+        BackendAction::Inspect { backend } | BackendAction::Auth { backend, .. } => backend,
+    };
+    if matches!(action, BackendAction::Inspect { .. }) {
+        let network = match name.as_str() {
+            "gemini" => config.gemini.as_ref().map(|c| &c.network),
+            "openai" => config.openai.as_ref().map(|c| &c.network),
+            "openrouter" => config.openrouter.as_ref().map(|c| &c.network),
+            "deepseek" => config.deepseek.as_ref().map(|c| &c.network),
+            _ => None,
+        };
+        if let Some(network) = network {
+            println!("后端：{name}\n网络：{}", network.summary());
+            return Ok(ExitCode::SUCCESS);
+        }
+        if matches!(
+            name.as_str(),
+            "gemini" | "openai" | "openrouter" | "deepseek"
+        ) {
+            anyhow::bail!("后端 {name} 未启用");
+        }
+    }
+    let (binary, environment) = match name.as_str() {
+        "claude-code" => config
+            .claude_code
+            .as_ref()
+            .map(|c| (&c.bin, &c.environment)),
+        "antigravity" => config
+            .antigravity
+            .as_ref()
+            .map(|c| (&c.bin, &c.environment)),
+        "codex-app-server" => config
+            .codex_app_server
+            .as_ref()
+            .map(|c| (&c.bin, &c.environment)),
+        _ => anyhow::bail!("此命令当前仅支持 CLI 后端"),
+    }
+    .ok_or_else(|| anyhow::anyhow!("后端 {name} 未启用"))?;
+    if matches!(action, BackendAction::Inspect { .. }) {
+        println!(
+            "后端：{name}\n程序：{binary}\n隔离状态：{}\n配置目录：{}\n工作目录：{}\n允许例外：{:?}",
+            if environment.allowed_exceptions.is_empty() {
+                "未验证"
+            } else {
+                "部分隔离"
+            },
+            environment.profile_dir.display(),
+            environment.work_dir.display(),
+            environment.allowed_exceptions
+        );
+        let prepared = environment.prepare(binary, name)?;
+        eprintln!("正在检查 {name} 版本（不发送模型请求）…");
+        let version = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            super::backend_terminal::output(prepared.command()?.arg("--version")),
+        )
+        .await??;
+        if !version.status.success() {
+            anyhow::bail!("后端版本检查失败；无法确认兼容性");
+        }
+        println!("版本：{}", String::from_utf8_lossy(&version.stdout).trim());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let BackendAction::Auth { action, .. } = action else {
+        unreachable!()
+    };
+    if matches!(action, AuthAction::Login) && !std::io::stdin().is_terminal() {
+        anyhow::bail!("登录需要交互式终端");
+    }
+    if matches!(action, AuthAction::Logout)
+        && environment
+            .allowed_exceptions
+            .contains(&nekos::inference::backends::environment::IsolationException::SharedKeyring)
+    {
+        anyhow::bail!("共享 keyring 时无法保证独立注销，拒绝操作");
+    }
+    let prepared = environment.prepare_for_authentication(binary, name)?;
+    let mut child = prepared.command_for_authentication()?;
+    match (name.as_str(), action) {
+        ("codex-app-server", action) => {
+            child.args(["-c", "cli_auth_credentials_store=\"file\""]);
+            match action {
+                AuthAction::Login => {
+                    child.arg("login");
+                }
+                AuthAction::Status => {
+                    child.args(["login", "status"]);
+                }
+                AuthAction::Logout => {
+                    child.arg("logout");
+                }
+            }
+        }
+        ("claude-code", action) => {
+            child.args([
+                "--safe-mode",
+                "--setting-sources",
+                "",
+                "auth",
+                match action {
+                    AuthAction::Login => "login",
+                    AuthAction::Status => "status",
+                    AuthAction::Logout => "logout",
+                },
+            ]);
+        }
+        ("antigravity", AuthAction::Login) => {
+            eprintln!("请在 Antigravity 界面中完成独立登录，完成后退出；不要发送生成请求。");
+        }
+        ("antigravity", _) => {
+            anyhow::bail!("当前 Antigravity 版本没有经验证的独立认证状态或注销命令")
+        }
+        _ => unreachable!(),
+    }
+    child
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit());
+    let _status_lock = if matches!(action, AuthAction::Status) {
+        Some(prepared.authentication_status_lock()?)
+    } else {
+        None
+    };
+    let _authentication_change = if matches!(action, AuthAction::Status) {
+        None
+    } else {
+        Some(prepared.begin_authentication_change()?)
+    };
+    let result =
+        super::backend_terminal::authenticate(child, matches!(action, AuthAction::Login)).await;
+    let status = result?;
+    if let Some(change) = _authentication_change {
+        change.finish()?;
+    }
+    Ok(if status.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}

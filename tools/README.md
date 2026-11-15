@@ -1,5 +1,11 @@
 # Experiment and replay tools
 
+Rust source size: run `python3 tools/count_rust.py` (Python standard library and
+Git only). It counts tracked and unignored untracked `.rs` files in the working
+tree, grouped by top-level directory, excluding deleted files and symlinks.
+Totals include tests and comments; nonblank lines are not a comment-free code
+count. Ignored build outputs and `worklog/` are excluded.
+
 Run from the repository root:
 
 ```sh

@@ -1,3 +1,4 @@
+use super::environment::PreparedEnvironment;
 use crate::inference::{Error, Result};
 use std::{
     future::Future,
@@ -116,13 +117,13 @@ impl Drop for Process {
 }
 
 struct Rpc {
-    binary: String,
+    binary: PreparedEnvironment,
     next_id: AtomicU64,
     process: Mutex<Option<Arc<Process>>>,
 }
 
 impl Rpc {
-    fn new(binary: String) -> Self {
+    fn new(binary: PreparedEnvironment) -> Self {
         Self {
             binary,
             next_id: AtomicU64::new(1),
@@ -138,7 +139,7 @@ impl Rpc {
             return Ok(Arc::clone(process));
         }
         *slot = None;
-        let mut child = app_server_command(&self.binary).spawn()?;
+        let mut child = app_server_command(&self.binary)?.spawn()?;
         let stdin = child
             .stdin
             .take()
@@ -261,20 +262,17 @@ impl Rpc {
     }
 }
 
-fn app_server_command(binary: &str) -> Command {
-    let mut command = Command::new(binary);
+fn app_server_command(binary: &PreparedEnvironment) -> Result<Command> {
+    let mut command = binary.command()?;
     command
         .arg("app-server")
-        // dotenv may load OPENAI_API_KEY for an independently configured
-        // OpenAI backend. Codex app-server must instead use `codex login`
-        // or CODEX_ACCESS_TOKEN, so do not let that unrelated key override
-        // its persisted authentication.
-        .env_remove("OPENAI_API_KEY")
         // This is a dedicated inference process. Do not let user-level Codex
         // configuration expose MCP servers or connected apps before a NEKOS
         // thread applies its own zero-tool configuration.
         .arg("-c")
         .arg("mcp_servers={}")
+        .arg("-c")
+        .arg("cli_auth_credentials_store=\"file\"")
         .arg("-c")
         .arg("apps._default.enabled=false")
         // Disable installation before initialize; thread overrides arrive too late
@@ -290,7 +288,7 @@ fn app_server_command(binary: &str) -> Command {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    command
+    Ok(command)
 }
 
 async fn write_json(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()> {
@@ -380,8 +378,8 @@ fn parse_usage(value: &Value) -> Usage {
 }
 
 impl CodexTransport {
-    pub fn new(binary: String, model: String, effort: String) -> Result<Self> {
-        let cwd = std::env::temp_dir().join(format!("nekos-codex-{}", std::process::id()));
+    pub fn new(binary: PreparedEnvironment, model: String, effort: String) -> Result<Self> {
+        let cwd = binary.work_dir().to_path_buf();
         std::fs::create_dir_all(&cwd)?;
         Ok(Self {
             rpc: Arc::new(Rpc::new(binary)),
@@ -586,9 +584,21 @@ impl crate::inference::Backend for CodexTransport {
     fn model(&self) -> &str {
         &self.model
     }
+    fn invalidate_configuration(&self) -> crate::inference::BackendFuture<'_, ()> {
+        Box::pin(async move {
+            self.rpc.process.lock().await.take();
+            Ok(())
+        })
+    }
+    fn check_configuration(&self) -> Result<()> {
+        self.rpc.binary.check_identity()
+    }
+    fn configuration_summary(&self) -> Option<String> {
+        Some(self.rpc.binary.summary())
+    }
     fn identity(&self) -> String {
         crate::inference::types::configuration_fingerprint(
-            &json!({"binary":self.rpc.binary,"cwd_root":std::env::temp_dir(),"model":self.model,"effort":self.effort,"policy":ZERO_TOOL_POLICY_VERSION,"cache_read_ratio":self.cache_read_ratio}),
+            &json!({"binary":self.rpc.binary.identity(),"cwd_root":self.cwd,"model":self.model,"effort":self.effort,"policy":ZERO_TOOL_POLICY_VERSION,"cache_read_ratio":self.cache_read_ratio}),
         )
     }
     fn generate<'a>(
@@ -601,6 +611,7 @@ impl crate::inference::Backend for CodexTransport {
     ) -> crate::inference::BackendFuture<'a, crate::inference::BackendResponse> {
         let request = request.request();
         Box::pin(async move {
+            self.rpc.binary.check_identity()?;
             delivery.inline_messages()?;
             if context.kind == crate::inference::ContextKind::History {
                 return Err(crate::inference::types::CallOptions::unsupported(
@@ -826,15 +837,39 @@ mod tests {
 
     #[test]
     fn app_server_uses_codex_auth_instead_of_openai_backend_key() {
-        let command = app_server_command("codex");
-        assert!(command.as_std().get_envs().any(|(key, value)| {
-            key == std::ffi::OsStr::new("OPENAI_API_KEY") && value.is_none()
+        let directory = tempfile::tempdir().unwrap();
+        let environment = super::super::environment::CliEnvironment {
+            profile_dir: directory.path().join("profile"),
+            work_dir: directory.path().join("work"),
+            execution_path: vec!["/usr/bin".into(), "/bin".into()],
+            allowed_exceptions: vec![],
+        }
+        .prepare("/bin/true", "codex-app-server")
+        .unwrap();
+        let command = app_server_command(&environment).unwrap();
+        assert!(!command.as_std().get_envs().any(|(key, value)| {
+            key == std::ffi::OsStr::new("OPENAI_API_KEY") && value.is_some()
         }));
+        assert!(
+            command
+                .as_std()
+                .get_args()
+                .any(|arg| arg == "cli_auth_credentials_store=\"file\"")
+        );
     }
 
     #[test]
     fn app_server_disables_bundled_skills_before_initialize() {
-        let command = app_server_command("codex");
+        let directory = tempfile::tempdir().unwrap();
+        let environment = super::super::environment::CliEnvironment {
+            profile_dir: directory.path().join("profile"),
+            work_dir: directory.path().join("work"),
+            execution_path: vec!["/usr/bin".into(), "/bin".into()],
+            allowed_exceptions: vec![],
+        }
+        .prepare("/bin/true", "codex-app-server")
+        .unwrap();
+        let command = app_server_command(&environment).unwrap();
         let args: Vec<_> = command.as_std().get_args().collect();
         assert!(
             args.windows(2)

@@ -32,8 +32,13 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 anyhow = "1"
+webpki-root-certs = "1"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", features = ["term", "process", "signal"] }
 
 [dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 dotenvy = "0.15"
 nekos-storage-migrate = { path = "storage-migrate" }
 nekos-tools = { path = "tools" }

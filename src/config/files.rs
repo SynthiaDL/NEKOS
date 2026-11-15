@@ -12,5 +12,10 @@ pub fn read(base: &Path, path: &Path) -> Result<String> {
     read_path(&base.join(path))
 }
 pub fn parse<T: DeserializeOwned>(source: &str) -> Result<T> {
-    Ok(toml::from_str(source)?)
+    toml::from_str(source).map_err(|mut error: toml::de::Error| {
+        // Connection URLs can contain proxy credentials. Retain the typed
+        // decode error and field path without retaining the whole source file.
+        error.set_input(None);
+        Error::Toml(error)
+    })
 }

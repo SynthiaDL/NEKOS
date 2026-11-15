@@ -1,4 +1,5 @@
 //! Native transport tests for the common session manager, independent of business role schemas.
+mod common;
 use nekos::components::context::persistence::load_context;
 use nekos::inference::Error as InferenceError;
 use nekos::{
@@ -14,7 +15,10 @@ fn backend(kind: &str) -> Arc<dyn Backend> {
     match kind {
         "codex" => Arc::new(
             nekos::inference::backends::codex_app_server::CodexTransport::new(
-                env!("CARGO_BIN_EXE_fake_codex").into(),
+                crate::common::cli_environment(
+                    env!("CARGO_BIN_EXE_fake_codex").into(),
+                    "codex-app-server",
+                ),
                 "fixture".into(),
                 "low".into(),
             )
@@ -22,7 +26,10 @@ fn backend(kind: &str) -> Arc<dyn Backend> {
         ),
         "claude" => Arc::new(
             nekos::inference::backends::claude_code::ClaudeTransport::new(
-                env!("CARGO_BIN_EXE_fake_claude").into(),
+                crate::common::cli_environment(
+                    env!("CARGO_BIN_EXE_fake_claude").into(),
+                    "claude-code",
+                ),
                 "fixture".into(),
                 "low".into(),
                 128_000,
@@ -31,7 +38,10 @@ fn backend(kind: &str) -> Arc<dyn Backend> {
         ),
         "agy" => Arc::new(
             nekos::inference::backends::antigravity::AntigravityTransport::new(
-                env!("CARGO_BIN_EXE_fake_agy").into(),
+                crate::common::cli_environment(
+                    env!("CARGO_BIN_EXE_fake_agy").into(),
+                    "antigravity",
+                ),
                 "fixture".into(),
                 "low".into(),
             )
@@ -287,7 +297,10 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
             if kind == "claude" {
                 Arc::new(
                     nekos::inference::backends::claude_code::ClaudeTransport::new(
-                        env!("CARGO_BIN_EXE_fake_claude").into(),
+                        crate::common::cli_environment(
+                            env!("CARGO_BIN_EXE_fake_claude").into(),
+                            "claude-code",
+                        ),
                         "restore-missing".into(),
                         "low".into(),
                         128_000,
@@ -297,7 +310,10 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
             } else {
                 Arc::new(
                     nekos::inference::backends::antigravity::AntigravityTransport::new(
-                        env!("CARGO_BIN_EXE_fake_agy").into(),
+                        crate::common::cli_environment(
+                            env!("CARGO_BIN_EXE_fake_agy").into(),
+                            "antigravity",
+                        ),
                         "restore-missing".into(),
                         "low".into(),
                     )

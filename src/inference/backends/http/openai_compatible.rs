@@ -1,7 +1,7 @@
 //! `OpenAI` Responses and `OpenAI`-compatible Chat Completions HTTP transports.
 use super::{
-    ApiError, DEFAULT_REQUEST_TIMEOUT, decode_api_response, duration_ms, elapsed_ms,
-    http_client_with_timeout, normalize_strict_schema_for_provider, retryable_model_error,
+    ApiError, DEFAULT_REQUEST_TIMEOUT, NetworkSettings, decode_api_response, duration_ms,
+    elapsed_ms, normalize_strict_schema_for_provider, retryable_model_error,
 };
 use crate::{
     contracts::Usage,
@@ -29,6 +29,7 @@ const DEEPSEEK_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 #[derive(Clone)]
 pub struct OpenAiClient {
     http: reqwest::Client,
+    network: NetworkSettings,
     api_key: SecretString,
     api_base: String,
     model: String,
@@ -88,9 +89,11 @@ impl OpenAiClient {
         max_attempts: u32,
         reasoning_effort: String,
         provider_mode: HttpProviderMode,
+        network: NetworkSettings,
     ) -> Result<Self> {
         Ok(Self {
-            http: http_client_with_timeout(None, None, provider_mode.request_timeout())?,
+            http: network.client(None, provider_mode.request_timeout())?,
+            network,
             api_key: SecretString::from(api_key),
             api_base: api_base.trim_end_matches('/').to_owned(),
             model,
@@ -106,6 +109,7 @@ impl OpenAiClient {
         model: String,
         max_attempts: u32,
         reasoning_effort: String,
+        network: NetworkSettings,
     ) -> Result<Self> {
         Self::new_with_mode(
             api_key,
@@ -114,6 +118,7 @@ impl OpenAiClient {
             max_attempts,
             reasoning_effort,
             HttpProviderMode::OpenAi,
+            network,
         )
     }
 
@@ -124,6 +129,7 @@ impl OpenAiClient {
         model: String,
         max_attempts: u32,
         reasoning_effort: String,
+        network: NetworkSettings,
     ) -> Result<Self> {
         Self::new_with_mode(
             api_key,
@@ -132,6 +138,7 @@ impl OpenAiClient {
             max_attempts,
             reasoning_effort,
             HttpProviderMode::DeepSeek,
+            network,
         )
     }
 
@@ -143,6 +150,7 @@ impl OpenAiClient {
         max_attempts: u32,
         reasoning_effort: String,
         provider: String,
+        network: NetworkSettings,
     ) -> Result<Self> {
         Self::new_with_mode(
             api_key,
@@ -151,13 +159,14 @@ impl OpenAiClient {
             max_attempts,
             reasoning_effort,
             HttpProviderMode::OpenRouter { route: provider },
+            network,
         )
     }
 
     /// Use `DeepSeek`'s OpenAI-compatible Chat Completions endpoint (JSON mode, no developer role).
     pub fn with_deepseek(mut self) -> Result<Self> {
         let mode = HttpProviderMode::DeepSeek;
-        self.http = http_client_with_timeout(None, None, mode.request_timeout())?;
+        self.http = self.network.client(None, mode.request_timeout())?;
         self.provider_mode = mode;
         Ok(self)
     }
@@ -165,7 +174,7 @@ impl OpenAiClient {
     /// Route OpenAI-compatible chat requests through one pinned `OpenRouter` provider.
     pub fn with_openrouter_provider(mut self, provider: String) -> Result<Self> {
         let mode = HttpProviderMode::OpenRouter { route: provider };
-        self.http = http_client_with_timeout(None, None, mode.request_timeout())?;
+        self.http = self.network.client(None, mode.request_timeout())?;
         self.provider_mode = mode;
         Ok(self)
     }
@@ -660,6 +669,7 @@ impl StructuredClient for OpenAiClient {
     fn cache_identity(&self) -> Option<String> {
         Some(crate::inference::types::configuration_fingerprint(
             &serde_json::json!({
+                "network": self.network.identity(),
                 "endpoint": self.api_base,
                 "model": self.model,
                 "effort": self.reasoning_effort,
@@ -709,6 +719,13 @@ impl crate::inference::Backend for OpenAiClient {
         self.model_name()
     }
 
+    fn configuration_summary(&self) -> Option<String> {
+        Some(format!(
+            "{}：{}",
+            self.backend_name(),
+            self.network.summary()
+        ))
+    }
     fn identity(&self) -> String {
         StructuredClient::cache_identity(self).unwrap()
     }
@@ -934,6 +951,7 @@ mod tests {
             "model".into(),
             1,
             "none".into(),
+            super::NetworkSettings::new(None, None).unwrap(),
         )
         .unwrap();
         let deepseek = base
@@ -988,6 +1006,7 @@ mod tests {
                 "model".into(),
                 1,
                 "none".into(),
+                super::NetworkSettings::new(None, None).unwrap(),
             )
             .unwrap();
             client.provider_mode = mode;
