@@ -108,6 +108,7 @@ fn production_targets_preserve_specific_relationships_and_reach_characterization
     let c = catalog();
     for (id, target) in [
         ("maple_3", Target::Player),
+        ("maple_6", Target::Player),
         ("shigure_3", Target::SceneNpc),
         ("vanilla_3", Target::Specific("巧克力".into())),
         ("chocola_5", Target::Specific("香草".into())),

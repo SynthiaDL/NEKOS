@@ -2,8 +2,9 @@
 
 use clap::{Parser, Subcommand};
 use nekos_tools::evidence::{
-    check_evidence, compute_entry_line_ranges, list_entries, show_entries, upsert_source,
-    CharacterizationEvidenceFile,
+    CatalogPaths, CharacterizationEvidenceFile, check_evidence_with_catalogs,
+    compute_entry_line_ranges, list_entries, remove_candidates, show_entries, upsert_candidate,
+    upsert_facet_interpretation, upsert_source,
 };
 use std::fs;
 use std::io::{self, Write as _};
@@ -25,6 +26,19 @@ struct Cli {
 
     #[arg(long, global = true, default_value = "raw_transcripts")]
     transcripts_dir: PathBuf,
+
+    #[arg(long, global = true, default_value = "prompts/drama-facets.json")]
+    facets_path: PathBuf,
+
+    #[arg(
+        long,
+        global = true,
+        default_value = "prompts/drama-characterizations.json"
+    )]
+    characterizations_path: PathBuf,
+
+    #[arg(long, global = true, default_value = "prompts/relationship-groups.json")]
+    groups_path: PathBuf,
 
     #[command(subcommand)]
     command: Commands,
@@ -65,7 +79,52 @@ enum Commands {
         topic: String,
     },
 
-    /// Perform comprehensive structural, citation, and transcript alignment hygiene check
+    /// Insert or update a candidate evidence record in `.candidates`
+    UpsertCandidate {
+        #[arg(long)]
+        id: String,
+
+        /// Comma-separated or repeated source IDs (omit when updating only portability/scope)
+        #[arg(long = "source-ref", value_delimiter = ',')]
+        source_refs: Option<Vec<String>>,
+
+        #[arg(long)]
+        portability: Option<String>,
+
+        #[arg(long)]
+        scope: Option<String>,
+    },
+
+    /// Remove one or more candidate records from `.candidates`
+    RemoveCandidate {
+        #[arg(required = true)]
+        ids: Vec<String>,
+
+        /// Also delete sources owned by removed candidates that have zero remaining references
+        #[arg(long)]
+        prune_orphan_sources: bool,
+    },
+
+    /// Insert or update a facet interpretation record in `.facet_interpretations`
+    UpsertFacet {
+        #[arg(long)]
+        id: String,
+
+        #[arg(long)]
+        candidate: Option<String>,
+
+        /// Comma-separated or repeated source IDs (omit when updating only reason/limits)
+        #[arg(long = "source-ref", value_delimiter = ',')]
+        source_refs: Option<Vec<String>>,
+
+        #[arg(long)]
+        reason: Option<String>,
+
+        #[arg(long = "limit")]
+        limits: Option<Vec<String>>,
+    },
+
+    /// Perform comprehensive structural, catalog alignment, citation, and transcript check
     Check,
 }
 
@@ -77,46 +136,96 @@ fn write_stdout(s: &str) -> io::Result<bool> {
     }
 }
 
+fn run_list(
+    cli: &Cli,
+    character: Option<&str>,
+    query: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let evidence = CharacterizationEvidenceFile::load_from_path(&cli.evidence_path)?;
+    let raw = fs::read_to_string(&cli.evidence_path)?;
+    let line_ranges = compute_entry_line_ranges(&raw);
+    let entries = list_entries(&evidence, &line_ranges, character, query);
+
+    if !write_stdout(&format!(
+        "Matched {} evidence entries in {}:\n",
+        entries.len(),
+        cli.evidence_path.display()
+    ))? {
+        return Ok(());
+    }
+    for e in entries {
+        let range_str = if e.start_line > 0 {
+            format!("L{}-L{}", e.start_line, e.end_line)
+        } else {
+            "unindexed".to_string()
+        };
+        if !write_stdout(&format!(
+            "[{:<21}] {:<38} ({:<11}): {}\n",
+            e.section, e.id, range_str, e.summary
+        ))? {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+fn run_check(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
+    let report = check_evidence_with_catalogs(
+        &cli.evidence_path,
+        Some(&cli.markdown_path),
+        cli.transcripts_dir.is_dir().then_some(&cli.transcripts_dir),
+        CatalogPaths {
+            facets_path: Some(&cli.facets_path),
+            characterizations_path: Some(&cli.characterizations_path),
+            groups_path: Some(&cli.groups_path),
+        },
+    )?;
+
+    println!("Evidence Catalog Check Summary ({}):", cli.evidence_path.display());
+    println!("  - Candidates: {}", report.candidate_count);
+    println!("  - Facet Interpretations: {}", report.facet_interpretation_count);
+    println!("  - Guide Interpretations: {}", report.guide_interpretation_count);
+    println!("  - Sources: {}", report.source_count);
+    println!("  - Markdown Citations Checked: {}", report.markdown_citation_count);
+    if report.catalog_checked {
+        println!(
+            "  - Production Catalog Alignment: Verified ({}, {}, {})",
+            cli.facets_path.display(),
+            cli.characterizations_path.display(),
+            cli.groups_path.display()
+        );
+    }
+    if report.tsv_skipped {
+        println!("  - Raw TSV Transcripts: Skipped (no local raw_transcripts directory)");
+    } else {
+        println!(
+            "  - Raw TSV Transcripts: {} sources verified against local TSVs",
+            report.tsv_verified_sources
+        );
+    }
+
+    if report.errors.is_empty() {
+        println!("\nHygiene check PASSED with 0 errors.");
+    } else {
+        eprintln!("\nHygiene check FAILED with {} errors:", report.errors.len());
+        for err in &report.errors {
+            eprintln!("  - {err}");
+        }
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
-    match cli.command {
+    match &cli.command {
         Commands::List { character, query } => {
-            let evidence = CharacterizationEvidenceFile::load_from_path(&cli.evidence_path)?;
-            let raw = fs::read_to_string(&cli.evidence_path)?;
-            let line_ranges = compute_entry_line_ranges(&raw);
-
-            let entries = list_entries(
-                &evidence,
-                &line_ranges,
-                character.as_deref(),
-                query.as_deref(),
-            );
-
-            if !write_stdout(&format!(
-                "Matched {} evidence entries in {}:\n",
-                entries.len(),
-                cli.evidence_path.display()
-            ))? {
-                return Ok(());
-            }
-            for e in entries {
-                let range_str = if e.start_line > 0 {
-                    format!("L{}-L{}", e.start_line, e.end_line)
-                } else {
-                    "unindexed".to_string()
-                };
-                if !write_stdout(&format!(
-                    "[{:<21}] {:<38} ({:<11}): {}\n",
-                    e.section, e.id, range_str, e.summary
-                ))? {
-                    return Ok(());
-                }
-            }
+            run_list(&cli, character.as_deref(), query.as_deref())?;
         }
         Commands::Show { ids, with_sources } => {
             let evidence = CharacterizationEvidenceFile::load_from_path(&cli.evidence_path)?;
-            let output = show_entries(&evidence, &ids, with_sources);
+            let output = show_entries(&evidence, ids, *with_sources);
             write_stdout(&output)?;
         }
         Commands::UpsertSource {
@@ -125,7 +234,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             lines,
             topic,
         } => {
-            let source = upsert_source(&cli.evidence_path, &id, &file, &lines, &topic)?;
+            let source = upsert_source(&cli.evidence_path, id, file, lines, topic)?;
             println!(
                 "Successfully upserted source '{}' ({} lines {}-{}) into {}",
                 source.id,
@@ -135,38 +244,68 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cli.evidence_path.display()
             );
         }
-        Commands::Check => {
-            let report = check_evidence(
+        Commands::UpsertCandidate {
+            id,
+            source_refs,
+            portability,
+            scope,
+        } => {
+            let entry = upsert_candidate(
                 &cli.evidence_path,
-                Some(&cli.markdown_path),
-                cli.transcripts_dir.is_dir().then_some(&cli.transcripts_dir),
+                id,
+                source_refs.clone(),
+                portability.clone(),
+                scope.clone(),
             )?;
-
-            println!("Evidence Catalog Check Summary ({}):", cli.evidence_path.display());
-            println!("  - Candidates: {}", report.candidate_count);
-            println!("  - Facet Interpretations: {}", report.facet_interpretation_count);
-            println!("  - Guide Interpretations: {}", report.guide_interpretation_count);
-            println!("  - Sources: {}", report.source_count);
-            println!("  - Markdown Citations Checked: {}", report.markdown_citation_count);
-            if report.tsv_skipped {
-                println!("  - Raw TSV Transcripts: Skipped (no local raw_transcripts directory)");
-            } else {
+            println!(
+                "Successfully upserted candidate '{}' ({} source_refs) into {}",
+                entry.id,
+                entry.source_refs.len(),
+                cli.evidence_path.display()
+            );
+        }
+        Commands::RemoveCandidate {
+            ids,
+            prune_orphan_sources,
+        } => {
+            let res = remove_candidates(&cli.evidence_path, ids, *prune_orphan_sources)?;
+            println!(
+                "Removed {} candidate(s) from {}: {}",
+                res.removed_candidates.len(),
+                cli.evidence_path.display(),
+                res.removed_candidates.join(", ")
+            );
+            if !res.pruned_sources.is_empty() {
                 println!(
-                    "  - Raw TSV Transcripts: {} sources verified against local TSVs",
-                    report.tsv_verified_sources
+                    "Pruned {} orphaned source(s): {}",
+                    res.pruned_sources.len(),
+                    res.pruned_sources.join(", ")
                 );
             }
-
-            if report.errors.is_empty() {
-                println!("\nHygiene check PASSED with 0 errors.");
-            } else {
-                eprintln!("\nHygiene check FAILED with {} errors:", report.errors.len());
-                for err in &report.errors {
-                    eprintln!("  - {err}");
-                }
-                std::process::exit(1);
-            }
         }
+        Commands::UpsertFacet {
+            id,
+            candidate,
+            source_refs,
+            reason,
+            limits,
+        } => {
+            let entry = upsert_facet_interpretation(
+                &cli.evidence_path,
+                id,
+                candidate.clone(),
+                source_refs.clone(),
+                reason.clone(),
+                limits.clone(),
+            )?;
+            println!(
+                "Successfully upserted facet interpretation '{}' ({} source_refs) into {}",
+                entry.entry_id(),
+                entry.source_refs.len(),
+                cli.evidence_path.display()
+            );
+        }
+        Commands::Check => run_check(&cli)?,
     }
 
     Ok(())

@@ -44,6 +44,8 @@ Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../src/inferen
 
 Claude 与 Antigravity 的工作目录由共享所有权管理，最后一个 worker 或文件准备任务释放后才删除。文件准备与清理进入阻塞任务，同一目录的准备任务持锁串行执行；取消等待不会提前删除仍在写入的目录，也不会让旧准备任务覆盖后来的文件。同一路径在延迟清理前被重新使用时不会被旧清理任务删除。工作目录路径及原生恢复身份保持稳定。
 
+Codex 专用推理进程在启动参数和 thread 配置中均显式设置 `skills.bundled.enabled=false`，thread 继续禁止 skill 指令注入。启动参数必须先于 `initialize` 生效，避免多个功能进程及其他 Codex 版本并发刷新共享的 `CODEX_HOME/skills/.system` 缓存。此策略不删除或隔离用户已有的 skills，也不改变各功能独立的模型与推理设置。
+
 Codex app-server 在 `initialize` 响应和 `initialized` 通知完成后才向并发调用公开进程。初始化失败或取消会释放尚未公开的进程，后续调用可以重新初始化。最后一个进程持有者释放时终止 reader 和子进程；运行时仍可执行任务时，等待并回收子进程。
 
 ### Claude Code

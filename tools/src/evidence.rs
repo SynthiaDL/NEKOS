@@ -586,6 +586,186 @@ pub fn upsert_source(
     Ok(source)
 }
 
+fn ensure_known_sources(
+    evidence: &CharacterizationEvidenceFile,
+    owner_kind: &str,
+    owner_id: &str,
+    refs: &[String],
+) -> Result<(), String> {
+    for r in refs {
+        if !evidence.sources.contains_key(r) {
+            return Err(format!(
+                "{owner_kind} '{owner_id}' references unknown source '{r}' (upsert-source first)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Insert or update a candidate entry in `.candidates`.
+/// When updating an existing candidate, `None` fields preserve existing values.
+pub fn upsert_candidate(
+    evidence_path: &Path,
+    id: &str,
+    source_refs: Option<Vec<String>>,
+    portability: Option<String>,
+    scope: Option<String>,
+) -> Result<CandidateEvidence, String> {
+    if id.trim().is_empty() {
+        return Err("candidate id must not be empty".into());
+    }
+    let mut evidence = CharacterizationEvidenceFile::load_from_path(evidence_path)?;
+    if let Some(refs) = &source_refs {
+        ensure_known_sources(&evidence, "candidate", id, refs)?;
+    }
+
+    let updated = if let Some(existing) = evidence.candidates.iter_mut().find(|c| c.id == id) {
+        if let Some(refs) = source_refs {
+            existing.source_refs = refs;
+        }
+        if let Some(port) = portability {
+            existing.portability = (!port.is_empty()).then_some(port);
+        }
+        if let Some(sc) = scope {
+            existing.source_assessment_scope = (!sc.is_empty()).then_some(sc);
+        }
+        existing.clone()
+    } else {
+        let entry = CandidateEvidence {
+            id: id.to_string(),
+            source_refs: source_refs.unwrap_or_default(),
+            source_assessment_scope: scope.filter(|s| !s.is_empty()),
+            portability: portability.filter(|p| !p.is_empty()),
+        };
+        evidence.candidates.push(entry.clone());
+        entry
+    };
+
+    evidence.save_to_path(evidence_path)?;
+    Ok(updated)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RemoveCandidatesResult {
+    pub removed_candidates: Vec<String>,
+    pub pruned_sources: Vec<String>,
+}
+
+/// Remove one or more candidate entries from `.candidates`.
+/// When `prune_orphan_sources` is true, any source previously referenced by the removed candidates
+/// that is no longer referenced by any remaining candidate, facet interpretation, or guide interpretation is deleted.
+pub fn remove_candidates(
+    evidence_path: &Path,
+    ids: &[String],
+    prune_orphan_sources: bool,
+) -> Result<RemoveCandidatesResult, String> {
+    if ids.is_empty() {
+        return Err("no candidate IDs specified for removal".into());
+    }
+    let mut evidence = CharacterizationEvidenceFile::load_from_path(evidence_path)?;
+    let requested: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+    let existing_ids: BTreeSet<&str> = evidence.candidates.iter().map(|c| c.id.as_str()).collect();
+
+    for &req in &requested {
+        if !existing_ids.contains(req) {
+            return Err(format!("candidate '{req}' not found in evidence catalog"));
+        }
+    }
+
+    let mut candidate_sources = BTreeSet::new();
+    let mut removed_candidates = Vec::new();
+    evidence.candidates.retain(|c| {
+        if requested.contains(c.id.as_str()) {
+            removed_candidates.push(c.id.clone());
+            for r in &c.source_refs {
+                candidate_sources.insert(r.clone());
+            }
+            false
+        } else {
+            true
+        }
+    });
+
+    let mut pruned_sources = Vec::new();
+    if prune_orphan_sources && !candidate_sources.is_empty() {
+        let mut still_referenced = BTreeSet::new();
+        for c in &evidence.candidates {
+            still_referenced.extend(c.source_refs.iter().cloned());
+        }
+        for f in &evidence.facet_interpretations {
+            still_referenced.extend(f.source_refs.iter().cloned());
+        }
+        for g in &evidence.guide_interpretations {
+            still_referenced.extend(g.source_refs.iter().cloned());
+        }
+
+        for src_id in candidate_sources {
+            if !still_referenced.contains(&src_id) && evidence.sources.remove(&src_id).is_some() {
+                pruned_sources.push(src_id);
+            }
+        }
+    }
+
+    evidence.save_to_path(evidence_path)?;
+    Ok(RemoveCandidatesResult {
+        removed_candidates,
+        pruned_sources,
+    })
+}
+
+/// Insert or update a facet interpretation entry in `.facet_interpretations`.
+/// When updating an existing entry, `None` fields preserve existing values.
+pub fn upsert_facet_interpretation(
+    evidence_path: &Path,
+    id: &str,
+    candidate: Option<String>,
+    source_refs: Option<Vec<String>>,
+    reason: Option<String>,
+    limits: Option<Vec<String>>,
+) -> Result<FacetInterpretation, String> {
+    if id.trim().is_empty() {
+        return Err("facet interpretation id must not be empty".into());
+    }
+    let mut evidence = CharacterizationEvidenceFile::load_from_path(evidence_path)?;
+    if let Some(refs) = &source_refs {
+        ensure_known_sources(&evidence, "facet interpretation", id, refs)?;
+    }
+
+    let updated = if let Some(existing) = evidence
+        .facet_interpretations
+        .iter_mut()
+        .find(|f| f.entry_id() == id)
+    {
+        if let Some(cand) = candidate {
+            existing.candidate = (!cand.is_empty()).then_some(cand);
+        }
+        if let Some(refs) = source_refs {
+            existing.source_refs = refs;
+        }
+        if let Some(rsn) = reason {
+            existing.reason = (!rsn.is_empty()).then_some(rsn);
+        }
+        if let Some(lims) = limits {
+            existing.limits = (!lims.is_empty()).then_some(lims);
+        }
+        existing.clone()
+    } else {
+        let entry = FacetInterpretation {
+            id: Some(id.to_string()),
+            facet_id: None,
+            candidate: candidate.filter(|c| !c.is_empty()),
+            source_refs: source_refs.unwrap_or_default(),
+            reason: reason.filter(|r| !r.is_empty()),
+            limits: limits.filter(|l| !l.is_empty()),
+        };
+        evidence.facet_interpretations.push(entry.clone());
+        entry
+    };
+
+    evidence.save_to_path(evidence_path)?;
+    Ok(updated)
+}
+
 /// Extract evidence IDs cited in markdown (e.g. `docs/authoring/characters.md`).
 #[must_use]
 pub fn extract_markdown_evidence_citations(markdown: &str) -> BTreeSet<String> {
@@ -646,6 +826,7 @@ pub fn extract_markdown_evidence_citations(markdown: &str) -> BTreeSet<String> {
                         || token.starts_with("maple_")
                         || token.starts_with("cinnamon_")
                         || token.starts_with("shigure_")
+                        || token.starts_with("fraise_")
                         || token.starts_with("shared_")
                     {
                         citations.insert(token.to_string());
@@ -677,7 +858,15 @@ pub struct CheckReport {
     pub markdown_citation_count: usize,
     pub tsv_verified_sources: usize,
     pub tsv_skipped: bool,
+    pub catalog_checked: bool,
     pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CatalogPaths<'a> {
+    pub facets_path: Option<&'a Path>,
+    pub characterizations_path: Option<&'a Path>,
+    pub groups_path: Option<&'a Path>,
 }
 
 fn check_unique_ids(
@@ -893,11 +1082,121 @@ fn check_transcripts(
     }
 }
 
-/// Comprehensive verification of characterization evidence structure, citations, and optional local TSV alignment.
-pub fn check_evidence(
+#[derive(Deserialize)]
+struct CatalogFacetStub {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct CatalogCandidateStub {
+    id: String,
+    actor: String,
+    facet_id: String,
+    counterpart: String,
+}
+
+#[derive(Deserialize)]
+struct CatalogGroupStub {
+    id: String,
+    actor: String,
+    counterpart: String,
+    candidate_ids: Vec<String>,
+}
+
+fn check_catalog_alignment(
+    evidence: &CharacterizationEvidenceFile,
+    catalogs: CatalogPaths<'_>,
+    report: &mut CheckReport,
+) -> Result<(), String> {
+    let Some(chars_path) = catalogs.characterizations_path.filter(|p| p.exists()) else {
+        return Ok(());
+    };
+    report.catalog_checked = true;
+
+    let raw_chars = fs::read_to_string(chars_path)
+        .map_err(|e| format!("failed to read {}: {e}", chars_path.display()))?;
+    let candidates: Vec<CatalogCandidateStub> = serde_json::from_str(&raw_chars)
+        .map_err(|e| format!("failed to parse {}: {e}", chars_path.display()))?;
+
+    let mut catalog_by_id = BTreeMap::new();
+    for c in &candidates {
+        if catalog_by_id.insert(c.id.clone(), c).is_some() {
+            report.errors.push(format!(
+                "duplicate candidate id '{}' in {}",
+                c.id,
+                chars_path.display()
+            ));
+        }
+    }
+
+    if let Some(facets_path) = catalogs.facets_path.filter(|p| p.exists()) {
+        let raw_facets = fs::read_to_string(facets_path)
+            .map_err(|e| format!("failed to read {}: {e}", facets_path.display()))?;
+        let facets: Vec<CatalogFacetStub> = serde_json::from_str(&raw_facets)
+            .map_err(|e| format!("failed to parse {}: {e}", facets_path.display()))?;
+        let facet_ids: BTreeSet<&str> = facets.iter().map(|f| f.id.as_str()).collect();
+        for c in &candidates {
+            if !facet_ids.contains(c.facet_id.as_str()) {
+                report.errors.push(format!(
+                    "candidate '{}' in {} references unknown facet_id '{}'",
+                    c.id,
+                    chars_path.display(),
+                    c.facet_id
+                ));
+            }
+        }
+    }
+
+    if let Some(groups_path) = catalogs.groups_path.filter(|p| p.exists()) {
+        let raw_groups = fs::read_to_string(groups_path)
+            .map_err(|e| format!("failed to read {}: {e}", groups_path.display()))?;
+        let groups: Vec<CatalogGroupStub> = serde_json::from_str(&raw_groups)
+            .map_err(|e| format!("failed to parse {}: {e}", groups_path.display()))?;
+        for g in &groups {
+            for cid in &g.candidate_ids {
+                if let Some(cand) = catalog_by_id.get(cid) {
+                    if cand.actor != g.actor || cand.counterpart != g.counterpart {
+                        report.errors.push(format!(
+                            "relationship group '{}' ({} -> {}) references candidate '{}' with mismatched pair ({} -> {})",
+                            g.id, g.actor, g.counterpart, cid, cand.actor, cand.counterpart
+                        ));
+                    }
+                } else {
+                    report.errors.push(format!(
+                        "relationship group '{}' in {} references unknown candidate_id '{}'",
+                        g.id,
+                        groups_path.display(),
+                        cid
+                    ));
+                }
+            }
+        }
+    }
+
+    let catalog_ids: BTreeSet<String> = catalog_by_id.into_keys().collect();
+    let evidence_ids: BTreeSet<String> = evidence.candidates.iter().map(|c| c.id.clone()).collect();
+    for missing in catalog_ids.difference(&evidence_ids) {
+        report.errors.push(format!(
+            "candidate '{missing}' exists in {} but is missing in characterization-evidence.json",
+            chars_path.display()
+        ));
+    }
+    for extra in evidence_ids.difference(&catalog_ids) {
+        report.errors.push(format!(
+            "candidate '{extra}' exists in characterization-evidence.json but is missing in {}",
+            chars_path.display()
+        ));
+    }
+
+    Ok(())
+}
+
+/// Comprehensive verification of characterization evidence structure, citations, optional local TSV alignment, and optional production catalogs.
+pub fn check_evidence_with_catalogs(
     evidence_path: &Path,
     markdown_path: Option<&Path>,
     transcripts_dir: Option<&Path>,
+    catalogs: CatalogPaths<'_>,
 ) -> Result<CheckReport, String> {
     let mut report = CheckReport::default();
     let evidence = CharacterizationEvidenceFile::load_from_path(evidence_path)?;
@@ -911,8 +1210,23 @@ pub fn check_evidence(
     check_source_references(&evidence, &source_ids, &mut report);
     check_markdown_citations(markdown_path, &all_evidence_ids, &mut report)?;
     check_transcripts(&evidence, transcripts_dir, &mut report);
+    check_catalog_alignment(&evidence, catalogs, &mut report)?;
 
     Ok(report)
+}
+
+/// Comprehensive verification of characterization evidence structure, citations, and optional local TSV alignment.
+pub fn check_evidence(
+    evidence_path: &Path,
+    markdown_path: Option<&Path>,
+    transcripts_dir: Option<&Path>,
+) -> Result<CheckReport, String> {
+    check_evidence_with_catalogs(
+        evidence_path,
+        markdown_path,
+        transcripts_dir,
+        CatalogPaths::default(),
+    )
 }
 
 #[cfg(test)]
@@ -1003,6 +1317,7 @@ mod tests {
                   双子亲吻复核来源见 `vanilla_chocola:V4_romantic_affection`。\n\
                   打扫自夸片段（`four_facets:H05`）。\n\
                   独立音乐 facet 来源见 `cinnamon:V3S005` 与 `cinnamon_5`。\n\
+                  草莓侧面来源见 `fraise_closeness`。\n\
                   此处 `raw_transcripts/v15538_zh_no_h.tsv:100` 应被跳过。\n";
 
         let citations = extract_markdown_evidence_citations(md);
@@ -1012,6 +1327,7 @@ mod tests {
         assert!(citations.contains("four_facets:H05"));
         assert!(citations.contains("cinnamon:V3S005"));
         assert!(citations.contains("cinnamon_5"));
+        assert!(citations.contains("fraise_closeness"));
         assert!(!citations.iter().any(|c| c.contains("raw_transcripts")));
     }
 
@@ -1047,5 +1363,96 @@ mod tests {
         let report = check_evidence(&evidence_path, None, None).unwrap();
         assert!(report.errors.iter().any(|e| e.contains("duplicate candidate id 'test:dup'")));
         assert!(report.errors.iter().any(|e| e.contains("references unknown source 'missing:source'")));
+    }
+
+    #[test]
+    fn test_upsert_remove_candidate_and_facet_interpretation() {
+        let dir = tempdir().unwrap();
+        let evidence_path = dir.path().join("evidence.json");
+        let make_src = |id: &str| SourceExcerpt {
+            id: id.into(),
+            file: "raw_transcripts/sample.tsv".into(),
+            start_line: 2,
+            end_line: 2,
+            topic: None,
+            excerpt: vec![],
+            transcript_sha256: "abc".into(),
+        };
+        let mut sources = BTreeMap::new();
+        sources.insert("s:shared".into(), make_src("s:shared"));
+        sources.insert("s:exclusive".into(), make_src("s:exclusive"));
+        sources.insert("s:historical_unreferenced".into(), make_src("s:historical_unreferenced"));
+
+        let catalog = CharacterizationEvidenceFile {
+            schema_version: 1,
+            purpose: "test".into(),
+            limits: vec![],
+            candidates: vec![],
+            facet_interpretations: vec![],
+            sources,
+            guide_interpretations: vec![],
+        };
+        catalog.save_to_path(&evidence_path).unwrap();
+
+        assert!(
+            upsert_candidate(
+                &evidence_path,
+                "chocola_kashou:test_one",
+                Some(vec!["s:unknown".into()]),
+                None,
+                None,
+            )
+            .is_err()
+        );
+
+        let inserted = upsert_candidate(
+            &evidence_path,
+            "chocola_kashou:test_one",
+            Some(vec!["s:shared".into(), "s:exclusive".into()]),
+            Some("initial portability".into()),
+            Some("initial scope".into()),
+        )
+        .unwrap();
+        assert_eq!(inserted.source_refs.len(), 2);
+
+        let updated = upsert_candidate(
+            &evidence_path,
+            "chocola_kashou:test_one",
+            None,
+            Some("updated portability".into()),
+            None,
+        )
+        .unwrap();
+        assert_eq!(updated.portability.as_deref(), Some("updated portability"));
+        assert_eq!(updated.source_assessment_scope.as_deref(), Some("initial scope"));
+        assert_eq!(updated.source_refs, vec!["s:shared", "s:exclusive"]);
+
+        let facet = upsert_facet_interpretation(
+            &evidence_path,
+            "chocola_3",
+            None,
+            Some(vec!["s:shared".into()]),
+            Some("facet reason".into()),
+            Some(vec!["limit 1".into()]),
+        )
+        .unwrap();
+        assert_eq!(facet.entry_id(), "chocola_3");
+
+        let removed = remove_candidates(
+            &evidence_path,
+            &["chocola_kashou:test_one".into()],
+            true,
+        )
+        .unwrap();
+        assert_eq!(removed.removed_candidates, vec!["chocola_kashou:test_one"]);
+        // Only s:exclusive becomes orphaned from this removal; s:shared is still used by chocola_3,
+        // and s:historical_unreferenced was not owned by the removed candidate.
+        assert_eq!(removed.pruned_sources, vec!["s:exclusive"]);
+
+        let reloaded = CharacterizationEvidenceFile::load_from_path(&evidence_path).unwrap();
+        assert!(reloaded.candidates.is_empty());
+        assert!(reloaded.sources.contains_key("s:shared"));
+        assert!(reloaded.sources.contains_key("s:historical_unreferenced"));
+        assert!(!reloaded.sources.contains_key("s:exclusive"));
     }
 }

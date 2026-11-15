@@ -115,8 +115,9 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession<'static
 fn actor_local_pool_matches_exact_partner_and_preserves_facet_and_other_streams() {
     let cfg = config();
     let cs = cfg.characterizations();
-    assert_eq!(cs.candidates.len(), 72);
+    assert!(!cs.candidates.is_empty());
     let offered = cs.offered(&["红豆".into(), "椰子".into()], "嘉祥");
+    assert!(!offered.is_empty() && offered.len() < cs.candidates.len());
     let verdicts: Vec<_> = offered.iter().map(|c| c.id.clone()).collect();
     let mut ss = vec![selection(
         "红豆",

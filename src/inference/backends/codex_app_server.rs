@@ -43,7 +43,7 @@ async fn bounded<T>(
         Error::RequestTimeout(format!("{label} after {} ms", limit.as_millis()))
     })?
 }
-const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v4-no-host-context";
+const ZERO_TOOL_POLICY_VERSION: &str = "zero-tools-v5-no-bundled-skills";
 
 fn zero_tool_config() -> Value {
     json!({
@@ -56,7 +56,7 @@ fn zero_tool_config() -> Value {
         "tools": { "view_image": false },
         "agents": { "enabled": false },
         "apps": { "_default": { "enabled": false } },
-        "skills": { "include_instructions": false },
+        "skills": { "bundled": { "enabled": false }, "include_instructions": false },
         "orchestrator_skills": { "enabled": false, "include_instructions": false },
         "mcp_servers": {},
         "features": {
@@ -277,6 +277,10 @@ fn app_server_command(binary: &str) -> Command {
         .arg("mcp_servers={}")
         .arg("-c")
         .arg("apps._default.enabled=false")
+        // Disable installation before initialize; thread overrides arrive too late
+        // to prevent concurrent refreshes of the shared system-skills cache.
+        .arg("-c")
+        .arg("skills.bundled.enabled=false")
         .arg("--listen")
         .arg("stdio://")
         .kill_on_drop(true);
@@ -801,6 +805,10 @@ mod tests {
             Some(&serde_json::json!(false))
         );
         assert_eq!(
+            config.pointer("/skills/bundled/enabled"),
+            Some(&serde_json::json!(false))
+        );
+        assert_eq!(
             config.pointer("/skills/include_instructions"),
             Some(&serde_json::json!(false))
         );
@@ -822,6 +830,16 @@ mod tests {
         assert!(command.as_std().get_envs().any(|(key, value)| {
             key == std::ffi::OsStr::new("OPENAI_API_KEY") && value.is_none()
         }));
+    }
+
+    #[test]
+    fn app_server_disables_bundled_skills_before_initialize() {
+        let command = app_server_command("codex");
+        let args: Vec<_> = command.as_std().get_args().collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| { pair[0] == "-c" && pair[1] == "skills.bundled.enabled=false" })
+        );
     }
 
     #[test]

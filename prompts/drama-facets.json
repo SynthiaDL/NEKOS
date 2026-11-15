@@ -1057,7 +1057,7 @@
     "characters": [
       "枫"
     ],
-    "description": "怕黑、怕烫等弱点被现场情境触动时一时失态，心里难为情，在顾全体面与向熟人流露依赖之间摇摆。",
+    "description": "怕黑、怕鬼或冷不防受惊等弱点被现场情境触动时一时失态，心里难为情，在顾全体面与向熟人流露依赖之间摇摆。",
     "boundary": "需有现场实际触发，不演变为真正的惊恐创伤或恶语伤人；失态后可嘴硬掩饰，也可坦率抱怨或向熟人寻求依靠，不固定为单一傲娇套路。",
     "profiles": [
       {
@@ -1107,6 +1107,49 @@
         "required": false,
         "relation": "interaction",
         "target": "scene_participant"
+      }
+    ],
+    "impact": "single_or_multi_beat"
+  },
+  {
+    "id": "maple_6",
+    "characters": [
+      "枫"
+    ],
+    "description": "想与嘉祥享受恋人间的温存与陪伴，放下逞强向他靠近、撒娇并流露爱意。",
+    "boundary": "保留自尊矜持的底色，靠近前可能略微难为情或顺着眼前的事自然流露，不写成毫无羞涩的黏腻，也不退回告白前否认恋慕或暗自嫉妒的旧阶段；不预定嘉祥回应。",
+    "profiles": [
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "single_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "participation",
+        "target": "player"
+      },
+      {
+        "scale": "multi_beat",
+        "scale_weight": 1,
+        "relation_weight": 1,
+        "required": true,
+        "relation": "interaction",
+        "target": "player"
       }
     ],
     "impact": "single_or_multi_beat"
@@ -1705,7 +1748,7 @@
       "草莓"
     ],
     "description": "享受各色美食，沉浸于口腹满足并乐于分享或讨食",
-    "boundary": "结合具体角色的食性与偏好（如猫咪喜鱼类甜品、猫舌怕烫、椰子好大份、时雨为人类饮食）；不写成死板的美食鉴赏报告。",
+    "boundary": "结合具体角色的食性与偏好（如猫娘喜鱼肉与甜品、枫等猫舌怕烫、椰子好大份、时雨为人类饮食）；不写成死板的美食鉴赏报告。",
     "profiles": [
       {
         "scale": "single_beat",
@@ -1831,8 +1874,7 @@
       "红豆",
       "椰子",
       "枫",
-      "桂",
-      "草莓"
+      "桂"
     ],
     "description": "遇到舒爽的天气或暖和舒服的地方，会犯懒放松下来，贪恋这份安逸或生出一点睡意。",
     "profiles": [
@@ -1895,8 +1937,7 @@
       "红豆",
       "椰子",
       "枫",
-      "桂",
-      "草莓"
+      "桂"
     ],
     "description": "容易被眼前新奇、动态或可摆弄的小物件勾起玩心，顺手追弄把玩、乐在其中。",
     "boundary": "由眼前刺激引出实际追弄、把玩或探索，优先就地取材于现场已有的自然物件或动静，不为凑齐追弄反复给人物衣物临时硬添垂挂丝带或滚珠。通常以注视和动手把玩表现兴趣与投入，不逐步解说自己怎么玩、为什么想玩或有多好玩。可以招呼同伴、惊呼、回应对方或误碰，也能在被问及时解释；连续玩弄不必逐次配对白，旁人可依关系和现场调侃。仅评论别人玩耍不算评论者自身实现本项。",

@@ -113,7 +113,7 @@ Vol1 P036 已在巧克力的 Action tendencies 中补入恋爱亲近时表达自
 
 P035 的恋爱主动性同步到 `chocola_4` 与 `vanilla_4` 的 description，避免规划方向仍只明确摸头、拥抱或泛称亲近。两者当前没有对应角色化候选，不以补齐数量为目的新建候选；原有成果求认可仍保留其独立含义。香草的 `vanilla_4` 移除少言限制，`vanilla_preference` 移除简洁要求，与此前取消专属短句约束的决策一致；冷面幽默描述表达方式，不要求短句或没有情绪。profiles、权重、对象与调度规则不变，生成效果尚未实测。
 
-Vol1 P005 复核后，双子候选 `vanilla_chocola:return_affection` 聚焦香草回应巧克力已有亲近、主动表达喜欢的当下动机。普通帮助、被说中心思和被逗后的害羞或回嘴不再混为同一候选触发，仍由人物指南按实际情境承接。候选前提要求具体关心或亲昵已发生且为香草感知；已移除局部前提中抽象的当前意愿冲突表述。沉默、害羞与未反抗不能替代接受依据，不预定身体反应。直接来源收窄为 `vanilla_chocola:V04_07` 中主动请求继续亲吻的表现。普通角色化目录及独立关系组引用同步更名，actor、counterpart、facet、权重和组 ID 保持原配置。生成效果尚未实测。
+Vol1 P005 复核后，双子候选 `vanilla_chocola:return_affection` 聚焦香草回应巧克力已有亲近或喜爱、主动表达喜欢的当下动机。普通帮助、被说中心思和被逗后的害羞或回嘴不再混为同一候选触发，仍由人物指南按实际情境承接。候选前提要求具体喜爱或亲昵已发生且为香草感知；已移除局部前提中抽象的当前意愿冲突表述与无直接依据的“关心”触发。沉默、害羞与未反抗不能替代接受依据，不预定身体反应。直接来源收窄为 `vanilla_chocola:V04_07` 中主动请求继续亲吻的表现。普通角色化目录及独立关系组引用同步更名，actor、counterpart、facet、权重和组 ID 保持原配置。生成效果尚未实测。
 
 V0P028 已在巧克力 Traits 补入听主人童年故事的兴趣；主动请求与时雨对其已有喜好的说明共同支持该条。对未见过的主人的好奇指向未亲历的过去，不补写具体故事、年龄或入家时间，不要求每次睡前讲述或预定他人回应。来源证据见 `chocola:V0P028`。未将香草的局部兴趣或时雨当时的知识缺口、年龄差感受新增为当前长期设定；未新增 facet、角色化候选或调度机制，生成效果尚未实测。
 
@@ -143,13 +143,13 @@ Characterization 的 prerequisite 写可核实的现场材料、已发生触发�
 
 [characterization-evidence.json](../reference/characterization-evidence.json) 保存当前候选、已采纳 facet 及人物指南解释对应的来源 ID、原作行号、摘录和解释边界。它不参与运行时加载，不保存模型响应、逐次采样状态或重复的生产文案。证据路径中的 `raw_transcripts/` 标识本地原作数据；摘录已嵌入，阅读证据无需拥有整份本地语料。
 
-来源可以支持人物动机与解释，但不证明该表现的原作频率，不自动支持生成文案的每个细节，也不证明默认权重或生产质量。改变候选或 facet 解释时，在同一提交中检查来源映射是否仍成立；新增断言须有证据或明确标为未验证解释。在已采纳证据覆盖范围内做表达措辞调优、句法收紧或候选去脚本化收平时，直接复用既有 `source_refs`（按需更新解释边界即可），无需每次新增原文摘录。查阅与维护证据库统一使用 `evidence` 工具（`cargo run -p nekos-tools --bin evidence -- <list|show|upsert-source|check>`），其结构校验与原作核对已复用到自动化测试，无需每轮手写一次性校验脚本。
+来源可以支持人物动机与解释，但不证明该表现的原作频率，不自动支持生成文案的每个细节，也不证明默认权重或生产质量。改变候选或 facet 解释时，在同一提交中检查来源映射是否仍成立；新增断言须有证据或明确标为未验证解释。在已采纳证据覆盖范围内做表达措辞调优、句法收紧或候选去脚本化收平时，直接复用既有 `source_refs`（按需更新解释边界即可），无需每次新增原文摘录。查阅与维护证据库统一使用 `evidence` 工具（`cargo run -p nekos-tools --bin evidence -- <list|show|upsert-source|upsert-candidate|remove-candidate|upsert-facet|check>`），其结构校验、生产目录对齐与原作核对已复用到自动化测试，无需每轮手写一次性脚本修改 JSON 或校验。
 
 源语料 → 候选规律 → 反例与语境复核 → 评估 → 采纳，是分析过程；完整过程放 worklog，采纳结果和必要证据进入 Git。评价方法见 [evaluation](evaluation.md)。
 
 香草的 `vanilla_2` 聚焦对尚不熟悉事物的主动探索，原有理解不足不再作为规划方向，知识边界按共同信息规则与具体经历判断，不另设香草容易理解不足或犯错的倾向。`vanilla_chocola:shared_unknown` 保留在该 facet；`vanilla_chocola:join_interest` 不要求对象陌生，改挂 `vanilla_3`，表达加入巧克力兴趣与共享体验。候选正文、前提、ID、权重及独立关系组成员不变，普通角色化按新的 facet 归属收窄。来源见证据文件中的 `vanilla_2` 解释及原候选来源映射；不据好奇强制生成失误，生成效果尚未实测。
 
-Vol4 双子亲吻复核已明确香草对巧克力的恋爱感情，以及巧克力主动索吻、回应亲昵的行为，来源见 `vanilla_chocola:V4_romantic_affection`。关系称谓采用“亲密的双子姐妹”，另行明确彼此的恋爱感情及主动、回应亲昵，不以含混的“伴侣”代替，也不补造正式确认情侣身份的事件。安抚之后双方仍主动请求继续亲吻，支持亲密本身也是各自想要的体验。人物指南、`vanilla_3` 与 `vanilla_chocola:return_affection` 同步表达这一层，普通相伴与共同兴趣仍独立成立；不补造正式关系确认事件，不固定每次关心都亲吻，不复制呼吸相关夸张为能力或目标。候选前提、权重、ID、profiles 和关系组成员不变，生成效果尚未实测。
+Vol4 双子亲吻复核已明确香草对巧克力的恋爱感情，以及巧克力主动索吻、回应亲昵的行为，来源见 `vanilla_chocola:V4_romantic_affection`。关系称谓采用“亲密的双子姐妹”，另行明确彼此的恋爱感情及主动、回应亲昵，不以含混的“伴侣”代替，也不补造正式确认情侣身份的事件。安抚之后双方仍主动请求继续亲吻，支持亲密本身也是各自想要的体验。人物指南、`vanilla_3` 与 `vanilla_chocola:return_affection` 同步表达这一层，普通相伴与共同兴趣仍独立成立；不补造正式关系确认事件，不固定每次亲昵都亲吻，不复制呼吸相关夸张为能力或目标。候选前提、权重、ID、profiles 和关系组成员不变，生成效果尚未实测。
 
 Vol1 P039 已在香草的 Appraisal priors 中补入认真表达后被敷衍可能加深不满、直接指出的反应，来源证据见 `vanilla:V1P039`。这与 P002 被认真了解的意义互补，不要求对方必须赞同或满足愿望，不把每次玩笑视为严肃诉求，也不把摸头或道歉自动视为安抚成功。嘉祥的局部误读与女客的关系意图不固化为人物事实。未新增 facet、角色化候选或调度机制，生成效果尚未实测。
 
@@ -251,15 +251,15 @@ Vol2 补充来源 A009、A012 分别采用为香草的动物影像兴趣与嘉�
 
 枫与桂的 `maple_cinnamon:playful_exposure`、`cinnamon_maple:playful_exposure` 两侧候选及前提同步收窄到枫对相伴、亲近或共同活动已经流露、却未坦率说出的喜欢与期待。原作直接依据是 Vol3 共同练习与对嘉祥的恋爱心意；普通失误（如扣错衣扣）不作为替代触发。桂侧点出有依据的心思，枫侧保留回嘴、承认、逗回去或直接表达的空间，不固定否认或害羞的结果。具体依据与迁移边界见来源证据中两侧候选的记录；未调整所属 facet、关系组或权重，生成效果待验证。
 
-椰子的亲近与成果讨夸分由两个既有 facet 承接：`coconut_4` 专门表达向嘉祥撒娇、讨摸头和陪伴；`coconut_2` 表达已有具体成果或表现后的展示与讨夸。人物指南的行动条目同步拆分。沿用 `coconut_azuki:capability_display` 的既有成果前提，不新增重复侧面。facet 数量、profiles、关系组与权重均不变，避免新增目录项改变内部抽样份额；既有历史记录不改写。边界由现有识别和生成流程消费，未新增确定性前提过滤，实际效果待验证。原作依据见来源证据中这两个 facet 的记录。
+椰子的亲近与成果讨夸分由两个既有 facet 承接：`coconut_4` 专门表达向嘉祥撒娇、争取疼爱和陪伴；`coconut_2` 表达已有具体成果或表现后的展示与讨夸。人物指南的行动条目同步拆分。面向红豆的 `coconut_azuki:capability_display` 与 `coconut_azuki:capable_and_cute` 保留成果或表现前提，移除要求嘉祥同时在场的人为门槛，不新增重复侧面。facet 数量、profiles、关系组与权重均不变，避免新增目录项改变内部抽样份额；既有历史记录不改写。边界由现有识别和生成流程消费，未新增确定性前提过滤，实际效果待验证。原作依据见来源证据中这两个 facet 的记录。
 
 时雨的后勤能力保留在人物指南中，按已经成立的生活、店务需要发挥，不作为独立的主动剧情侧面抽签。facet 目录不再提供 `shigure_4`，以免仅为展示能干而在休息或游玩中反复生成采购、库存与资源安排。亲近哥哥的独立关系取向仍可从实际互动取材，不依赖新增后勤事务作为借口。此调整仅移除未来抽签入口，不改写已提交剧情或历史方向；不增加替代候选或特殊调度分支。
 
-共同舒适侧面拆分为一般享受 `shared_comfort` 与猫娘窝憩倾向 `shared_cozy_rest`，定义以 facet 目录为准。前者保留时雨，不预设疲劳、困倦或停止活动；后者只面向猫娘，依据 Vol2 舒爽天气下香草与椰子想窝成一团、Vol0 双子钻被窝后产生困意。猫娘限定属于侧面抽签范围，不意味着人类不能小憩（Vol0 时雨也一起睡着）。新项沿用原项的显式 profiles，增加猫娘可选侧面；不修改抽样算法、关系候选或历史记录。摘录与解释见来源证据中这两个 facet 的记录，生成效果待验证。
+共同舒适侧面拆分为一般享受 `shared_comfort` 与猫娘窝憩倾向 `shared_cozy_rest`，定义以 facet 目录为准。前者保留时雨与草莓，不预设疲劳、困倦或停止活动；后者面向水无月家六只猫娘（草莓在 Vol4 缺乏犯困窝憩表现，不纳入该抽签入口），依据 Vol2 舒爽天气下香草与椰子想窝成一团、Vol0 双子钻被窝后产生困意。猫娘限定属于侧面抽签范围，不意味着人类不能小憩（Vol0 时雨也一起睡着）。新项沿用原项的显式 profiles，增加六只猫娘可选侧面；不修改抽样算法、关系候选或历史记录。摘录与解释见来源证据中这两个 facet 的记录，生成效果待验证。
 
 红豆 Expression style 补入接枫的叫阵、称赞嘉祥后回应其怀疑，以及被摸头时承认喜欢并靠近的原作互动，来源见 `azuki:familiar_affection_delivery_examples`。示例保留具体接话起因，用于解释随口应声、挤兑与享受亲近的差别，不把舒服固定演成脸红、瞪人或否认，也不要求每次挤兑或先辩解后承认。仅使用原始对白与旁白，未新增 facet、角色化候选或调度要求；生成效果待重放验证。
 
-`shared_play` 的表达边界明确为通常直接玩，以注视、伸手追弄和拨弄把玩表现兴趣与投入，减少逐步解说玩法、动机或乐趣，并优先就地取材于现场已有的自然物件或动静，不为凑齐追弄反复给人物衣物临时硬添垂挂丝带或滚珠。依据为 Vol0 双子拍打电灯拉绳（`raw_transcripts/v17763_zh.tsv:427` 起）与 Vol1 双子盯着并连续拍打猫用玩具（`raw_transcripts/v15538_zh_no_h.tsv:882` 起）。这是一项演出取向，不禁止招呼同伴、惊呼、回应或被问及后的解释，也不要求玩耍全程沉默；保留实际参与判定与调度配置。
+`shared_play` 面向水无月家六只猫娘（不含缺乏追逐扑弄原作表现的草莓），其表达边界明确为通常直接玩，以注视、伸手追弄和拨弄把玩表现兴趣与投入，减少逐步解说玩法、动机或乐趣，并优先就地取材于现场已有的自然物件或动静，不为凑齐追弄反复给人物衣物临时硬添垂挂丝带或滚珠。依据为 Vol0 双子拍打电灯拉绳（`raw_transcripts/v17763_zh.tsv:427` 起）与 Vol1 双子盯着并连续拍打猫用玩具（`raw_transcripts/v15538_zh_no_h.tsv:882` 起）。这是一项演出取向，不禁止招呼同伴、惊呼、回应或被问及后的解释，也不要求玩耍全程沉默；保留实际参与判定与调度配置。
 
 `azuki_1` 的边界去掉“傲娇情趣”的概括，明确调侃、较劲或谈条件围绕眼前具体事情展开，不固定为心思被揭穿后的否认和辩解，也允许笑着接招或直接承认喜欢。沿用 `azuki:barbed_playful_delivery` 与 `azuki:familiar_affection_delivery_examples` 的原作解释，保留家庭玩闹、不上升为真正敌意或刻薄攻击、也不无故拿家人敏感的体型尺寸或饭量打趣的范围；不禁止有具体起因的嘴硬，未修改抽样权重、互动对象或人物指南。
 
@@ -304,7 +304,7 @@ V3R2S006 在桂的 Relationship 补充第三位来到水无月家的背景事实
 V3R2S007 在香草 Expression style 补入观演后坦率表达感动、自豪的原作示例，在椰子 Expression style 补入被家人表现打动时哽咽、流泪并直接表达感动的反应；来源见 `family:V3R2S007`。不将香草语调收敛等同感受平淡，不设置逢演出必哭的流程。红豆哭泣保留为椰子翌日转述，香槟被下药不采为事实；巧克力与红豆已有覆盖不重复扩写。未新增 facet 或角色化候选，生成效果待验证。
 
 
-时雨的 `next_five:s_admire` 已拆为“欣赏可爱”和“因对方快乐而高兴”两种 characterization，均挂在 `shigure_3` 下，不新增 facet。旧来源 `next_five:S1` 实际是初见草莓，不能证明巧克力专属性或看她吃饭的固定流程；双子幸福相处与游乐园群体兴致提供另一动机的独立证据，见 `shigure:V1_twins_happiness`、`shigure:V3_family_enthusiasm`。直接说“我也开心”原作确有，不禁止这种台词，但不要求总结情绪、身体照料或按步骤接话。
+时雨的 `next_five:s_admire` 已拆为“欣赏可爱”和“因对方快乐而高兴”两种 characterization，均挂在 `shigure_3` 下，不新增 facet。旧来源 `next_five:S1` 实际是初见草莓，不能证明巧克力专属性或看她吃饭的固定流程；经跨卷补证后，14 条候选分别锚定各猫娘在 Vol1–4 中的直接互动证据（见 `shigure:V3_twins_cute_photo`、`shigure:V3_coconut_azuki_dresses`、`shigure:V3_maple_singing_and_dress`、`shigure:V3_cinnamon_joy`、`shigure:V2_cheer_azuki_coconut`、`shigure:V4_fraise_cute_and_shared_joy`、`shigure:V1_twins_happiness`、`shigure:V3_family_enthusiasm`），欣赏可爱去掉与夸赞捆绑的“与玩心”并区分自家猫娘与草莓，草莓的分享喜悦也不再套用无她在场的 Vol1/Vol3 旧引用。直接说“我也开心”原作确有，不禁止这种台词，但不要求总结情绪、身体照料或按步骤接话。
 
 当前两种取向的 characterization 仍分别为七只猫娘显式配置，供普通 `shigure_3` 调度按现场前提选择对象；不再为每个对象配置 appreciation 独立关系组。它们提炼的是时雨对猫娘们的通用欣赏与分享快乐倾向，不构成七份需要独立补足的关系表现。旧巧克力专属 admiration 组也不恢复；旧提交中的组计数保留为历史记录，新目录不再提供这些组的调度入口。未改动概率参数、抽样算法或对象匹配契约，正文频率效果待重放验证。
 
@@ -326,9 +326,7 @@ V3P010 结合 Vol0–2 前例扩充时雨 Expression style：戏剧性措辞不�
 
 V3P011 在枫既有歌唱事业 Goals 中补充从小就想当歌手的历史来源，依据幼时明确愿望及后来主动认真学唱歌的选择，来源见 `maple:V3P011`。不将历史愿望理解为从未动摇，追梦话题后停步的具体心理仍留白，不设羞于承认梦想或转题的固定习惯。未新增行为条目、facet 或角色化候选，生成效果待验证。
 
-时雨对红豆的拍照候选 `shigure_azuki:record` 保留在普通 `shigure_3` 候选中；独立拍照组 `shigure_azuki_record` 与逐对象 appreciation 组均已移除，拍照不再拥有专属关系机会计数。Vol3 的 `next_five:S2` 直接支持时雨觉得红豆游玩后的模样可爱并打趣她；`shigure:V3_family_enthusiasm` 支持她因包括红豆在内的大家有干劲而高兴，Vol1 双子幸福片段为跨对象补充，不宣称红豆独有动机或原作频率。保留候选及原有前提、权重；配置引用校验通过，生成频率效果尚未重放验证。
-
-时雨的 `shigure_coconut_play`、`shigure_vanilla_interest` 与枫的 `maple_player_taste` 独立关系组已移除。对应普通候选继续分别由 `shigure_3`、`maple_2` 承载：来源支持时雨对猫娘们的玩心、共同兴趣及陪伴，和枫享受、分享自己的茶饮品味，不支持给这些具体配对单独累计展示机会。`shigure_coconut:tease` 删除实验场景中的抱鱼靠垫及预设回嘴；节目分享与茶饮候选改为动机描述，去掉固定演出步骤。候选仍显式限定对象，不新增对象通配或展开机制；直接证据与迁移边界维护于角色化证据文件对应条目。配置引用及 JSON 校验通过，尚未重放验证。
+早期 `next_five` 实验把时雨对全体猫娘的拍照、打趣与陪伴倾向切分为绑定单一对象的普通候选（对红豆拍照、对椰子逗弄、陪香草看节目）及对应独立关系组，现已连同普通候选一并从生产目录移除；`maple_player_taste` 独立关系组移除后，枫的茶饮品味候选继续由普通 `maple_2` 承载。时雨的拍照传博客、打趣与陪伴通性统一由人物指南承接，`shigure_3` 下对猫娘们仅保留对称配置的 `admire_cuteness`、`share_happiness` 与 `offer_company`，避免对红豆、椰子、香草产生无原作专属性依据的额外抽签倾斜；历史存档与 v20→v21 迁移映射不受影响。
 
 初稿与返修 Writer 已补充人物取向的演出解释：动机可以由动作、选择与互动体现，候选列举的多种表现不构成逐项完成的清单，已经表达清楚时不追加同义评价或动机总结。此约束针对把内部动机逐项改写成台词的倾向，不禁止自然赞美、感受表达或亲昵请求；具体指令分别维护在两个 Writer prompt 中。格式检查通过，生成效果尚未重放验证。
 
@@ -339,3 +337,10 @@ V3P012 仅在枫 Expression style 补入买吉他弦时提出自费、随后开�
 共同指南的固定称呼已将“我”“我们”“人家”等普通代词收紧为按各人物原有习惯使用，并在桂的 Expression style 明确日常通常以“我”自称，“人家”主要见于情色兴奋或局部撒娇嗔怪，依据见 `cinnamon:everyday_first_person`。同时按解开心结后的跨卷对白与用户拍板，将 Post-Vol.4 椰子对红豆的日常称呼收紧为称“姐姐”（不称“红豆”或“红豆姐姐”），对枫、桂及其他猫娘直接称名字（不采用 Vol.3 中译本的“枫姐姐”“桂姐姐”，合称年长猫娘时仍可说“姐姐们”），两个 Writer 提示词的排版样例二同步对齐椰子称“姐姐”及日常以“人家”自称的柔和口吻；依据与各卷分布边界见 `coconut:post_v4_fixed_address`、`coconut:expressive_range`。固定称呼另补注巧克力偶见亲昵称“小枫”“小桂”（依据见 `chocola:voice_pronouns_and_register`），与收拾餐桌示例一致。共同层身体设定补明猫娘手脚按人类的手、手指与脚描写，无肉垫或胡须，除惯用语外不把猫娘的手写成“爪子”；共同层与巧克力 Expression style 同步明确即使受抚摸，呼噜也首先写在 `*动作*` 中，偶入台词写作“咕噜咕噜”或“呼噜呼噜”（独立满足声或撒娇句尾），正常接话不在句首拼“呼噜噜……”（依据见 `shared:human_limbs_and_purr_placement`）。不改变 `self_reference` 审校范围，未新增 facet、角色化候选或调度机制。
 
 由于 `ActorDirection` 会将选中的 `facet.description` 与 `characterization` 一并交给初稿与返修 Writer，当目录条目带有分步脚本、具体动作菜单或原作孤例原词时，Writer 仍会跨回合按字面清单逐拍打钩。据此对 `drama-characterizations.json`（64 条候选）与 `drama-facets.json`（16 条 `description`、3 条 `boundary`，含 `maple_5` 去掉“常以傲娇嘴硬或找借口掩饰”的刻板限定）做系统性去脚本化收平，并同步泛化共同指南中时雨将日常同住安排单一锚定为“新婚体验”及重复出现“理直气壮”的表述，统一遵循五条改写准则：（1）只写人物当下的内在感受与关系取向，去掉“说给对方听／说出具体味道／指出来”等元话语汇报动词；（2）拆掉多步流程与具体动作菜单（如多项 `或` 分支及“讨吻／讨摸头／窝成一团”等具象口令），合并为单一情绪冲动；（3）严守单角色视角，不倒推对方先开口或预设对方反应，也不替对方制造体型、害羞、逞强等未成立靶子；（4）剥离单场景孤例词（如“新婚生活”“理直气壮”“数拍领唱”“利落”），提炼为可迁移的关系心意；（5）`prerequisite` 仅承担识别期场景准入，而需要约束正文的边界直接写入 Writer 可见的 `characterization`、`facet.boundary` 或共同指南，不改动任何 ID、前提、权重、profile 或调度算法，复用既有 `source_refs` 同步证据注释。在 `gemini-4-argon-low` 冻结上下文首稿重放对比（6 个历史回合 × 每组 `repeat=2`，对比“仅更新共同指南＋旧目录”与“更新共同指南＋收平目录”）中，旧目录组在 `vanilla_kashou:choose` 未尝先报“我要吃这个”、`azuki_coconut:reciprocal_banter` 无故拿嘴大／饭量打趣、`cinnamon_maple:different_preferences` 先操控枫表态再唱反调、`shigure_kashou:sincere_living` 拔高“全天下／全世界最幸福”与 `*理直气壮*`、`vanilla_chocola:playful_tease` 复刻第三拍“看着巧克力……嘴角浅浅弯了弯”及 `shared_cozy_rest` 机械 `*缩／蜷成一团*` 上均为 2/2 触发，收平目录后全部降至 0/2（椰子对红豆亦在全部 29 句台词中 0 次直呼“红豆”）；同时验证暴露出 `shigure_kashou:playful_domestic` 因共同指南保留唯一“新婚体验”示例仍 2/2 触发“新婚夫妻”，已在指南与目录两侧一并泛化。该验证限于固定历史上下文的单回合 Writer 首稿重放，不覆盖上游识别／规划的连锁变化与全新长会话漂移；巧克力受既有 150 回合历史惯性影响仍偶发疑问句尾叠“吗喵”，当前保持 `argon-expression-rules.json` 不变，暂不引入确定性审校拦截。
+
+经 Vol.3 与 Vol.4 原始对白与旁白全卷复核，将此前未覆盖的世界家庭背景与人物事实合并入 [nekopara-shared-sequence-guide.md](../../prompts/nekopara-shared-sequence-guide.md)，新增枫的独立恋爱向侧面 `maple_6`，并在 [drama-characterizations.json](../../prompts/drama-characterizations.json) 普通角色化入口补齐核心对嘉祥缺口、草莓关系候选及高频跨搭档猫娘候选（不新增独立关系组）：
+
+- **世界、家族与各人物事实合并**：共同状态与固定称呼补齐猫娘舌面肉刺与柔软可控舌尖、日常身体照料反应，La Soleil 独栋厚墙隔音、迎宾红茶与平日分房入睡基线，猫娘满三个月取名、法日银铃考试差异、部分正式服饰／内衣店监护人陪同与跨国旅行许可，小猫娘牛奶成长跑腿，水无月州滨与淡雪背景及各猫娘实证固定称呼，贝涅亲祖母身份（仍在巴黎、尚未与州滨当面重逢）与 `La Soleil` 店名由来，以及球形手拿和风西点“华火”的具体构成，依据见 `shared:vol3_vol4_world_and_family_facts`。各角色分栏同步并入双子手工巧拙、鲸鲨喜好、桌球敏捷与借暖贴近及安慰同伴（依据见 `twins:vol3_vol4_craft_warmth_and_play`），红豆高峰统筹、休息原则、隐私边界、熟客实例开导与人前矜持及椰子失控高处恐惧、祭典与食物偏好、轻柔力道与替红豆请托（依据见 `azuki_coconut:vol3_vol4_care_and_traits`），枫浓郁甜点偏好与暗中控重、拒淋枫糖、收银较真、红茶配角观、对等“好朋友”定义、照拂椰子、陌生孩童摸耳尾边界与恋人双向撒娇，以及桂怕烫、孩童前收敛、非情色高唤醒“滋润起来了”、严厉挽留枫与共情嘉祥（依据见 `maple_cinnamon:vol3_vol4_traits_and_bonds`），并补齐时雨经营公司（以猫娘博客等收入承担猫娘服饰与银铃考开销）与儿时合唱团练就的近职业级歌喉（搬入 La Soleil 工作后的上学安排原作留白，不写入当前提示词）、草莓娇小大力与法国警察银铃考及初见同伴背景、嘉祥厨师嗅觉与海外直采及专注研发忘买礼物（依据见 `shigure_fraise_kashou:vol4_backgrounds_and_traits`）。
+- **独立恋爱向侧面 `maple_6` 与普通角色化候选扩充**：在 [drama-facets.json](../../prompts/drama-facets.json) 新增 `maple_6`（面向 `player`），与 `maple_3`（音乐、茶饮与店务努力被嘉祥看见）解耦，同其余五只成年猫娘恋人的恋爱向侧面结构一致，依据见 `maple_6` 与 `maple_kashou:lover_closeness`。普通角色化目录遵循去脚本化与非人类指称准则新增 26 条候选（权重均为 `1`）：草莓补入 `fraise_kashou:macaron_fondness`、`fraise_kashou:attentive_assist`、`fraise_shigure:poise_and_camera_shy`、`fraise_azuki:wagashi_curiosity`、`fraise_chocola:peer_company`；对嘉祥方向补入 `maple_kashou:music_recognition`、`maple_kashou:craft_ally`、`maple_kashou:lover_closeness`、`cinnamon_kashou:earnest_company`、`cinnamon_kashou:tease_sincerity`、`cinnamon_kashou:tender_empathy`、`azuki_kashou:work_trust`、`azuki_kashou:gruff_watch`、`azuki_kashou:private_sweetness`、`coconut_kashou:reliable_strength`、`coconut_kashou:gentle_warmth`、`coconut_kashou:quiet_care_for_azuki`、`chocola_kashou:hand_and_snuggle`、`vanilla_kashou:pretexted_warmth`；跨搭档猫娘互动补入 `azuki_maple:banter_and_trust`、`maple_azuki:sparring_peer`、`maple_coconut:tea_and_sisterly_care`、`coconut_maple:admire_taste_and_tea`、`vanilla_maple:deadpan_playful_jab`、`maple_vanilla:competitive_retort`、`chocola_coconut:sunny_comfort`。全部新增项仅走普通侧面与角色化抽样，不修改 [relationship-groups.json](../../prompts/relationship-groups.json) 或调度算法；已完成目录配置、选角可达性与证据对齐离线校验，实际生成效果待重放验证。
+
+经全量 facet 与 characterization 对照 Vol.0–Vol.4 原始对白与旁白复核，删除早期 `next_five` 遗留、缺乏单猫专属性依据的三条时雨普通候选（对红豆拍照、对椰子逗弄、陪香草看节目，目录收为 41 条 facet、95 条 characterization），并收紧其余缺乏直接证据或与人物语感错位的措辞与来源映射：草莓保留赴日向嘉祥学做甜点的场景前提设定（`fraise_learning`、`fraise_azuki:wagashi_curiosity`、`fraise_chocola:peer_company`），但从缺乏原作表现的 `shared_cozy_rest` 与 `shared_play` 中移出；`maple_5`、`maple_cinnamon:weakspot_tease` 与 `cinnamon_maple:weakspot_tease` 移除误引 `maple_cinnamon:V03_MC_06`（实为桂试喝 95℃ 红茶烫嘴、枫淡定提醒）的“怕烫”失态触发，聚焦怕黑、怕鬼、受惊露怯与私密窘迫，吃喝猫舌怕烫由枫个人 Traits 与修正后的 `shared_food` 边界（“猫娘喜鱼肉与甜品、枫等猫舌怕烫”）承接；`vanilla_kashou:share` 补入 `vanilla:V1_aquarium_fascination` 并去掉偏巧克力式的“拉着主人看中意的地方”，回归专注观赏海洋生物或动物内容并分享奇特感想；`coconut_kashou:gentle_warmth` 去掉温泉搓背特化的“放柔力道细心亲近”，聚焦温柔贴近与害羞悸动的爱意传达；`azuki_coconut:invite_company`（补入 `next_five:S4`）由外放“凑热闹”收为长女式顺口招呼参与眼前安排或分食，`azuki_coconut:different_wants` 收为吃喝时机与安排上的不同盘算；`chocola_kashou:hand_and_snuggle` 补入 `chocola:V0_kashou_scent` 以覆盖气味与温暖依据。其余 `shigure_3` 下 14 条欣赏／同乐候选、`vanilla_chocola:return_affection` 及 `coconut_azuki` 成果／讨宠候选已同步完成跨卷证据锚定与前置条件收紧，详见前文各条记录与 [characterization-evidence.json](../reference/characterization-evidence.json)。
