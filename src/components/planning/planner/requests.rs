@@ -76,9 +76,24 @@ struct RecognitionState<'a, C> {
     creative: C,
 }
 #[derive(Serialize)]
+struct PendingRunningGagView<'a> {
+    id: &'a str,
+    origin: crate::components::planning::drama::events::RunningGagOrigin,
+    premise: &'a str,
+    actors: &'a [String],
+    current_beat: usize,
+    prior_beats: &'a [String],
+    pending_resolution: bool,
+    status: crate::components::planning::drama::events::RunningGagStatus,
+    source_turn: usize,
+}
+#[derive(Serialize)]
 struct EventCreative<'a> {
     events: Vec<&'a ActualEvent>,
     hooks: Vec<crate::components::planning::proposals::HookView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending_running_gag: Option<PendingRunningGagView<'a>>,
+    pending_reactive_beat: bool,
 }
 #[derive(Serialize)]
 struct InteractionState<'a> {
@@ -195,6 +210,15 @@ struct CouplingInput<'a> {
     current_input: &'a str,
     committed_turns: Vec<CommittedTurn<'a>>,
 }
+#[derive(Serialize)]
+struct ReactiveGateInput<'a> {
+    scene: &'a str,
+    current_time: &'a str,
+    foreground: &'a [String],
+    player_character: &'a str,
+    current_input: &'a str,
+    committed_turns: Vec<CommittedTurn<'a>>,
+}
 /// The committed evidence and world projections needed after the draw, captured by value.
 pub(crate) struct CharacterizationSnapshot {
     instructions: String,
@@ -300,13 +324,26 @@ impl WorldPlanningSession<'_> {
         instructions: &str,
         input: &T,
     ) -> Result<StructuredRequest> {
+        Self::request_with_schema(
+            task,
+            instructions,
+            input,
+            serde_json::to_value(schemars::schema_for!(O))?,
+        )
+    }
+    fn request_with_schema<T: Serialize>(
+        task: PlanningTask,
+        instructions: &str,
+        input: &T,
+        schema: serde_json::Value,
+    ) -> Result<StructuredRequest> {
         Ok(StructuredRequest {
             logical_context: None,
             name: task.label().into(),
             instructions: instructions.into(),
             developer_instructions: String::new(),
             input: serde_json::to_string(input)?.into(),
-            schema: serde_json::to_value(schemars::schema_for!(O))?,
+            schema,
             options: CallOptions::default(),
         })
     }
@@ -365,12 +402,63 @@ impl WorldPlanningSession<'_> {
         )?;
         Ok(Some(request))
     }
+    pub fn reactive_gate_request(&self) -> Result<Option<StructuredRequest>> {
+        if !self.drama_enabled() {
+            return Ok(None);
+        }
+        let config = self.drama_config()?;
+        if !config.event_designer().reactive_comedy.enabled {
+            return Ok(None);
+        }
+        let creative = &self
+            .state()
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?
+            .creative;
+        if creative.reactive_cooldown_remaining > 0 || creative.running_gag.is_some() {
+            return Ok(None);
+        }
+        let request = Self::request_for::<
+            _,
+            crate::components::planning::drama::events::ReactiveGateVerdict,
+        >(
+            PlanningTask::ReactiveGate,
+            &self.instructions[&PlanningTask::ReactiveGate],
+            &ReactiveGateInput {
+                scene: &self.context().scene_context,
+                current_time: &self.context().current_time,
+                foreground: &self.state().background.foreground,
+                player_character: &self.context().session.player_character,
+                current_input: self.input(),
+                committed_turns: self
+                    .recent_committed_turns(self.input_window(PlanningTask::ReactiveGate)),
+            },
+        )?;
+        Ok(Some(request))
+    }
     fn recognition_request<D: Serialize, O: schemars::JsonSchema>(
         &self,
         task: PlanningTask,
         drama: D,
         turns: BTreeSet<u64>,
         rules: &str,
+    ) -> Result<PlanningRequest> {
+        self.recognition_request_with_schema(
+            task,
+            drama,
+            turns,
+            rules,
+            serde_json::to_value(schemars::schema_for!(O))?,
+        )
+    }
+    fn recognition_request_with_schema<D: Serialize>(
+        &self,
+        task: PlanningTask,
+        drama: D,
+        turns: BTreeSet<u64>,
+        rules: &str,
+        schema: serde_json::Value,
     ) -> Result<PlanningRequest> {
         let include_input = !matches!(
             task,
@@ -383,7 +471,7 @@ impl WorldPlanningSession<'_> {
         Ok(PlanningRequest {
             task,
             committed_turns: turns.into_iter().collect(),
-            request: Self::request_for::<_, O>(task, rules, &input)?,
+            request: Self::request_with_schema(task, rules, &input, schema)?,
         })
     }
     pub(crate) fn characterization_snapshot(&self) -> Result<CharacterizationSnapshot> {
@@ -572,7 +660,16 @@ impl WorldPlanningSession<'_> {
             .collect();
         turns.extend(&event_turns);
         let view = CreativeView::new(state, true);
-        self.recognition_request::<_, EventsResult>(
+        let pending_gag = state
+            .creative
+            .running_gag
+            .as_ref()
+            .filter(|g| g.pending_beat_review);
+        let schema = EventsResult::schema(
+            pending_gag.map(|g| g.id.as_str()),
+            state.creative.pending_reactive_review,
+        )?;
+        self.recognition_request_with_schema(
             PlanningTask::Events,
             EventInput {
                 enabled: true,
@@ -582,11 +679,24 @@ impl WorldPlanningSession<'_> {
                     creative: EventCreative {
                         events: view.events,
                         hooks: view.hooks,
+                        pending_running_gag: pending_gag.map(|g| PendingRunningGagView {
+                            id: &g.id,
+                            origin: g.origin,
+                            premise: &g.premise,
+                            actors: &g.actors,
+                            current_beat: g.current_beat,
+                            prior_beats: &g.prior_beats,
+                            pending_resolution: g.pending_resolution,
+                            status: g.status,
+                            source_turn: g.source_turn,
+                        }),
+                        pending_reactive_beat: state.creative.pending_reactive_review,
                     },
                 },
             },
             turns,
             rules,
+            schema,
         )
     }
     fn relationships_request(&self) -> Result<PlanningRequest> {

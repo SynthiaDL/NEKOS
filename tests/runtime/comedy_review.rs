@@ -49,7 +49,7 @@ impl nekos::inference::types::StructuredClient for ComedyReviewer {
                 return self.planner.complete(r).await;
             }
             let input: serde_json::Value = serde_json::from_str(&r.input.text())?;
-            assert!(input["selected_opening"]["beginning"].is_string());
+            assert!(input["selected_opening"]["setup"].is_string());
             assert_eq!(
                 r.logical_context
                     .as_ref()
@@ -116,7 +116,7 @@ impl nekos::inference::types::StructuredClient for ComedyReviser {
             assert_eq!(input["candidate_count"], 1);
             assert_eq!(input["diagnosis"]["requires_revision"], true);
             let mut opening = input["selected_opening"].clone();
-            opening["beginning"] = "原事项暂缓，人物保留新请求并等候回应".into();
+            opening["setup"] = "原事项暂缓，人物保留新请求并等候回应".into();
             if self.invalid_cast {
                 opening["actors"] = serde_json::json!(["离屏陌生人"]);
             }
@@ -150,6 +150,9 @@ async fn comedy_review_passes_or_skips_empty_pool_without_revision() {
         let mut config = event_prompts();
         crate::typestate::edit_drama(&mut config, |drama| {
             drama.event_designer_mut().comedy_review_enabled = true;
+            for f in drama.facets_mut() {
+                f.comedy_eligible = true;
+            }
         });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();
@@ -334,6 +337,9 @@ async fn selected_comedy_review_and_revision_replay_after_writer_failure() {
         drama.event_designer_mut().comedy_review_enabled = true;
         drama.event_designer_mut().facet_comedy.enabled = true;
         drama.event_designer_mut().facet_comedy.probability = 1.0;
+        for f in drama.facets_mut() {
+            f.comedy_eligible = true;
+        }
     });
     let runtime = fixture_runtime(
         storage.clone(),
@@ -433,6 +439,9 @@ async fn comedy_review_failure_or_invalid_revision_never_commits_or_reaches_writ
         let mut config = event_prompts();
         crate::typestate::edit_drama(&mut config, |drama| {
             drama.event_designer_mut().comedy_review_enabled = true;
+            for f in drama.facets_mut() {
+                f.comedy_eligible = true;
+            }
         });
         let writer = FakeWriter::successful(1);
         let inputs = writer.writes.clone();

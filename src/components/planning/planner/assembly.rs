@@ -33,6 +33,7 @@ pub(super) enum CheckedRecognition {
         through: usize,
     },
     Coupling(crate::components::planning::drama::ActivityCoupling),
+    ReactiveGate(crate::components::planning::drama::events::ReactiveGateVerdict),
     Persona {
         value: PersonaResult,
         appearances: Vec<crate::components::planning::drama::AppearanceBatch>,
@@ -131,6 +132,7 @@ struct Recognitions {
     interaction: Option<InteractionResult>,
     events: Option<EventsResult>,
     coupling: Option<crate::components::planning::drama::ActivityCoupling>,
+    reactive_gate: Option<crate::components::planning::drama::events::ReactiveGateVerdict>,
 }
 impl Recognitions {
     fn output(
@@ -146,6 +148,7 @@ impl Recognitions {
                 || self.interaction.is_some()
                 || self.events.is_some()
                 || self.coupling.is_some()
+                || self.reactive_gate.is_some()
             {
                 return Err(invalid("disabled drama must not return assessments"));
             }
@@ -200,6 +203,7 @@ struct AdvanceChecks {
             crate::components::planning::drama::ReviewChecked,
         >,
     >,
+    reactive_gate: Option<crate::components::planning::drama::events::ReactiveGateVerdict>,
 }
 type AdvanceParts<'a> = (
     &'a InterventionAssessment,
@@ -211,6 +215,7 @@ type AdvanceParts<'a> = (
             crate::components::planning::drama::ReviewChecked,
         >,
     >,
+    Option<crate::components::planning::drama::events::ReactiveGateVerdict>,
 );
 impl<'a> PreparedAdvance<'a> {
     /// Consuming the proof exposes its bound inputs without permitting reassembly.
@@ -222,7 +227,14 @@ impl<'a> PreparedAdvance<'a> {
             snapshot,
             checks,
         } = self;
-        (assessment, foreground, context, snapshot, checks.reviews)
+        (
+            assessment,
+            foreground,
+            context,
+            snapshot,
+            checks.reviews,
+            checks.reactive_gate,
+        )
     }
 }
 
@@ -241,6 +253,15 @@ impl WorldPlanningSession<'_> {
             request,
             committed_turns: self.recent_turns(PlanningTask::Coupling),
         }))
+    }
+    pub fn reactive_gate_task(&self) -> Result<Option<PlanningRequest>> {
+        Ok(self
+            .reactive_gate_request()?
+            .map(|request| PlanningRequest {
+                task: PlanningTask::ReactiveGate,
+                request,
+                committed_turns: self.recent_turns(PlanningTask::ReactiveGate),
+            }))
     }
     pub(super) fn recent_turns(&self, task: PlanningTask) -> Vec<u64> {
         crate::components::context::recent_slice(
@@ -304,6 +325,7 @@ impl WorldPlanningSession<'_> {
                 value.validate()?;
                 CheckedRecognition::Coupling(value)
             }
+            RecognitionResult::ReactiveGate(value) => CheckedRecognition::ReactiveGate(value),
             RecognitionResult::Persona(value) => {
                 let state = state.ok_or_else(|| invalid("missing drama state"))?;
                 crate::components::planning::drama::validate::validate_persona(
@@ -531,12 +553,15 @@ impl WorldPlanningSession<'_> {
         let creative = state.creative.clone();
         let mut characters = self.characters.clone();
         characters.push(player.clone());
+        let event_designer = self.drama_config()?.event_designer();
         let creative = creative.reconciled(
             &value.facts,
             &committed,
             &characters,
             &background.target_time,
             turn,
+            event_designer.reactive_comedy.cooldown_turns,
+            event_designer.comedy_escalation.hard_max_beats,
         )?;
         if value
             .block_new_reason
@@ -615,6 +640,9 @@ impl WorldPlanningSession<'_> {
                     batch.relationships.replace(input).is_some()
                 }
                 CheckedRecognition::Coupling(value) => batch.coupling.replace(value).is_some(),
+                CheckedRecognition::ReactiveGate(value) => {
+                    batch.reactive_gate.replace(value).is_some()
+                }
                 CheckedRecognition::Persona {
                     value,
                     appearances,
@@ -658,6 +686,7 @@ impl WorldPlanningSession<'_> {
         if self.relationships.enabled && relationships.is_none() {
             return Err(invalid("missing relationship recognition"));
         }
+        let reactive_gate = batch.reactive_gate.take();
         let (mut output, coupling) = batch.output(background.value, self.config.is_some())?;
         if let Some(coupling) = coupling {
             next.drama
@@ -669,7 +698,10 @@ impl WorldPlanningSession<'_> {
             &mut next,
             &mut output,
             background.state.next,
-            AdvanceChecks { reviews },
+            AdvanceChecks {
+                reviews,
+                reactive_gate,
+            },
         )?;
         Ok(WorldUpdate {
             state: UpdateReady {

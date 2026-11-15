@@ -312,11 +312,18 @@ impl<'cfg> WorldPlanningSession<'cfg> {
             .drama
             .as_mut()
             .ok_or_else(|| invalid("missing drama state"))?;
-        let direction_id = state.resolve_pending_ordinary_draw(config, &verdicts)?;
-        if self.decision.allow_event_design && self.decision.target.is_none() {
-            self.decision.target = Some(crate::components::planning::drama::CreativeTarget::Comedy(
-                direction_id,
-            ));
+        let (direction_id, facet_comedy) =
+            state.resolve_pending_ordinary_draw(config, &verdicts)?;
+        if self.decision.allow_event_design
+            && self.decision.target.is_none()
+            && let Some(facet_comedy) = facet_comedy
+        {
+            self.decision.target = Some(
+                crate::components::planning::drama::CreativeTarget::Comedy {
+                    direction_id,
+                    facet_comedy,
+                },
+            );
         }
         self.boundary = PlanningBoundaryId::new();
         if let Some(pending) = &mut self.relationship_pending {

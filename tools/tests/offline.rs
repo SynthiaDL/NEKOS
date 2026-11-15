@@ -102,7 +102,9 @@ fn designer_export_and_candidate_count_pair_need_no_backend() {
         serde_json::from_slice(&std::fs::read(dir.path().join("request-beach-n5.json")).unwrap())
             .unwrap();
     assert_eq!(one["instructions"], five["instructions"]);
-    assert_eq!(one["schema"], five["schema"]);
+    assert_eq!(one["schema"]["$defs"], five["schema"]["$defs"]);
+    assert_eq!(one["schema"]["properties"]["candidates"]["maxItems"], 1);
+    assert_eq!(five["schema"]["properties"]["candidates"]["maxItems"], 5);
     assert_eq!(one["input"]["candidate_count"], 1);
     assert_eq!(five["input"]["candidate_count"], 5);
 }
@@ -121,7 +123,16 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
         &comedy_input().check(DesignerPhase::Comedy).unwrap(),
     )
     .unwrap();
-    let mut candidate = json!({"beginning":"巧克力邀请香草一起挖沙。","new_details":[],"actors":["巧克力","香草"],"selection_actors":["巧克力"],"unresolved":"香草是否一起挖沙"});
+    let mut candidate = json!({
+        "setup":"巧克力邀请香草一起挖沙。",
+        "comic_mechanism":"一本正经把挖沙当成筑城防线",
+        "foil_or_ally":"香草配合递上小桶但冷面吐槽工程进度",
+        "sample_line":"这是战略级防御沙堡。",
+        "new_details":[],
+        "actors":["巧克力","香草"],
+        "selection_actors":["巧克力"],
+        "unresolved":"香草是否一起挖沙"
+    });
     assert_eq!(
         validate_designer_output(
             &comedy_input().check(DesignerPhase::Comedy).unwrap(),
@@ -134,14 +145,9 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
         json!([0])
     );
     assert!(
-        validate_designer_output(
-            &comedy_input().check(DesignerPhase::Comedy).unwrap(),
-            config.comedy.candidate_count,
-            request
-                .check_output(json!({"candidates":[candidate.clone(),candidate.clone()]}))
-                .unwrap()
-        )
-        .is_err()
+        request
+            .check_output(json!({"candidates":[candidate.clone(),candidate.clone()]}))
+            .is_err()
     );
     candidate["actors"] = json!(["巧克力", "不在场的人"]);
     assert_eq!(

@@ -174,6 +174,8 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
             evidence: vec![citation(1)],
             reason: "has shell".into(),
         }],
+        running_gag: None,
+        reactive_performed: None,
     };
     assert!(
         s.reconcile(&ready, &committed, &["a".into()], "2026-10-04T10:00:00Z", 3)

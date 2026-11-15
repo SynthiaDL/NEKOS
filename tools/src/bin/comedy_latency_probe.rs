@@ -14,7 +14,7 @@ struct Args {
     model: Option<String>,
 }
 use futures::{StreamExt, stream};
-use nekos::components::planning::drama::events::Openings;
+use nekos::components::planning::drama::events::ComedyOpenings;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 
@@ -104,8 +104,10 @@ async fn main() -> nekos::Result<()> {
                     &run_config, &case.input)?;
                 let started = Instant::now();
                 let result = tokio::time::timeout(
-                    std::time::Duration::from_secs(180), nekos::inference::types::execute_typed::<Openings>(client, request),
-                ).await;
+                    std::time::Duration::from_secs(180),
+                    nekos::inference::types::execute_typed::<ComedyOpenings>(client, request),
+                )
+                .await;
                 let wall_ms = started.elapsed().as_millis();
                 let decoded = match result {
                     Ok(Ok(result)) => Ok(result),
@@ -117,10 +119,10 @@ async fn main() -> nekos::Result<()> {
                 match decoded {
                     Ok(result) => {
                         let constraints = case.input.opening_constraints()?;
-                        let validation = nekos::components::planning::designer::valid_opening_indices(
-                            nekos::components::planning::designer::OpeningMode::Comedy, &result.value, constraints, count);
+                        let validation = nekos::components::planning::designer::valid_comedy_opening_indices(
+                            &result.value, constraints, count, true);
                         artifact["ok"] = true.into();
-                        artifact["count_matches"] = (result.value.candidates.len() == count).into();
+                        artifact["count_matches"] = (result.value.candidates.len() <= count).into();
                         artifact["valid_indices"] = match validation {
                             Ok(valid) => serde_json::json!(valid),
                             Err(error) => { artifact["validation_error"] = error.to_string().into(); serde_json::json!([]) }

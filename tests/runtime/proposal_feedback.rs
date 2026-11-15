@@ -183,7 +183,7 @@ impl nekos::inference::types::StructuredClient for SupplyCreator {
             let mut result = self.0.complete(r).await?;
             if let Some(items) = result.value["candidates"].as_array_mut() {
                 for (i, item) in items.iter_mut().enumerate() {
-                    item["beginning"] =
+                    item["setup"] =
                         format!("供货单{i}：时雨把确认单夹进书里，便算嘉祥已经接受供货").into();
                     item["unresolved"] = "嘉祥已接单，众人讨论如何赶工".into();
                 }
@@ -210,7 +210,13 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
         Ok(draft("时雨：这张供货单先给哥哥看看，要不要接由哥哥决定。")),
     ]);
     let captured_inputs = writer.writes.clone();
-    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
+    let mut prompts = event_prompts();
+    crate::typestate::edit_drama(&mut prompts, |drama| {
+        for f in drama.facets_mut() {
+            f.comedy_eligible = true;
+        }
+    });
+    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), prompts.clone())
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
         .with_fixture_creative(Arc::new(creator.clone()));
@@ -244,7 +250,7 @@ async fn proposal_rejection_repairs_commits_and_forks_without_a_designer_redraw(
     else {
         panic!("opening archive")
     };
-    assert!(opening.beginning.contains("供货单"));
+    assert!(opening.setup.contains("供货单"));
     let same = runtime
         .run_turn(&session.id, "ignored", "reject-supply")
         .await
@@ -291,7 +297,13 @@ async fn verification_can_reject_a_future_plan_without_more_designer_calls() {
         Ok(draft("时雨：那我们先替哥哥安排赶工。")),
         Ok(draft("时雨：先看看委托内容吧。")),
     ]);
-    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
+    let mut prompts = event_prompts();
+    crate::typestate::edit_drama(&mut prompts, |drama| {
+        for f in drama.facets_mut() {
+            f.comedy_eligible = true;
+        }
+    });
+    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), prompts.clone())
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))
         .with_fixture_creative(Arc::new(creator.clone()));
@@ -333,7 +345,13 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             Ok(draft("时雨：哥哥已经接单。")),
             Err(ComponentError::InvalidModelOutput("revision failed".into()).into()),
         ]);
-        let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), event_prompts())
+        let mut prompts = event_prompts();
+    crate::typestate::edit_drama(&mut prompts, |drama| {
+        for f in drama.facets_mut() {
+            f.comedy_eligible = true;
+        }
+    });
+    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), prompts.clone())
             .unwrap()
             .with_fixture_recognition(Arc::new(EndpointClient::default()))
             .with_fixture_creative(Arc::new(creator.clone()));
@@ -359,7 +377,7 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             storage.clone(),
             FakeWriter::successful(1),
             FakeReviewClient::passing(1),
-            event_prompts(),
+            prompts,
         )
         .unwrap()
         .with_fixture_recognition(Arc::new(EndpointClient::default()))

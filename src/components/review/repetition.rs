@@ -587,7 +587,7 @@ mod tests {
     fn opening_edit_authority_uses_typed_pending_proposals_not_reference_spelling() {
         use crate::components::planning::{
             WritingView,
-            drama::events::{HookCandidate, Opening},
+            drama::events::{ComedyOpening, HookCandidate},
             proposals::{Proposal, ProposalContent},
         };
         let context = context();
@@ -596,12 +596,16 @@ mod tests {
                 reference: "renamed-current-proposal".into(),
                 content: ProposalContent::Opening {
                     direction_id: "d".into(),
-                    opening: Opening {
-                        beginning: "extra comment".into(),
+                    opening: ComedyOpening {
+                        setup: "extra comment".into(),
+                        comic_mechanism: "mechanism".into(),
+                        foil_or_ally: "foil".into(),
+                        sample_line: "line".into(),
                         new_details: vec![],
                         actors: vec!["npc".into()],
                         selection_actors: vec!["npc".into()],
                         unresolved: "response".into(),
+                        gag_premise: None,
                     },
                 },
             },
@@ -639,6 +643,7 @@ mod tests {
                         relationship_characterization: None,
                     },
                     proposals: &proposals,
+                    active_running_gag: None,
                 }),
                 attempt_id: "attempt",
                 request_id: "request",

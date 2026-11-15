@@ -1,4 +1,4 @@
-version = 6
+version = 7
 
 [planner]
 enabled = true
@@ -11,6 +11,7 @@ interaction = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/in
 events = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/events.md"]
 characterizations = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/characterizations.md"]
 relationships = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/relationships.md"]
+reactive_gate = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/reactive-gate.md"]
 
 [planner.input_windows]
 background = 8
@@ -20,6 +21,7 @@ events = 0
 characterizations = 8
 relationships = 8
 coupling = 8
+reactive_gate = 4
 
 [drama_designer]
 enabled = true
@@ -67,14 +69,14 @@ appearance_window = 8
 appearance_penalty = 2
 
 [drama_designer.event_designer]
-comedy_review_enabled = true
+comedy_review_enabled = false
 
 [drama_designer.event_designer.facet_comedy]
 enabled = true
 probability = 0.25
 
 [drama_designer.event_designer.comedy]
-candidate_count = 5
+candidate_count = 3
 recent_events = 8
 history_window = 8
 timeout_seconds = 180
@@ -105,6 +107,25 @@ recent_events = 8
 history_window = 8
 timeout_seconds = 180
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-revision.md"]
+
+[drama_designer.event_designer.reactive_comedy]
+enabled = true
+cooldown_turns = 2
+probability = 1.0
+candidate_count = 3
+recent_events = 8
+history_window = 8
+timeout_seconds = 180
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/reactive-comedy.md"]
+
+[drama_designer.event_designer.comedy_escalation]
+enabled = true
+soft_beats = 3
+hard_max_beats = 5
+recent_events = 8
+history_window = 8
+timeout_seconds = 180
+instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/planning/comedy-escalation.md"]
 
 [relationship_characterizations]
 enabled = true

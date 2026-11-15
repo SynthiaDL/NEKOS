@@ -2,9 +2,10 @@
 use nekos::Result;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::designer::{
-    OpeningConstraints, OpeningMode, valid_opening_indices,
+    OpeningConstraints, valid_comedy_opening_indices, valid_payoff_opening_indices,
 };
 use nekos::components::planning::drama::events::ActualEvent;
+use nekos::components::planning::drama::events::ComedyOpenings;
 use nekos::components::planning::drama::events::CreativePlanningConfig;
 use nekos::components::planning::drama::events::CreativeState;
 use nekos::components::planning::drama::events::HookProposals;
@@ -72,7 +73,8 @@ pub fn designer_request(
                 &events.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
                 config.candidate_count,
             )?,
-            _ => serde_json::to_value(schemars::schema_for!(Openings))?,
+            PhaseChecked::Comedy { .. } => ComedyOpenings::schema(config.candidate_count)?,
+            PhaseChecked::Payoff { .. } => serde_json::to_value(schemars::schema_for!(Openings))?,
         },
         options: CallOptions::default(),
     })
@@ -315,10 +317,16 @@ pub fn validate_designer_output(
     raw: nekos::inference::types::SchemaValue<nekos::inference::types::SchemaChecked>,
 ) -> Result<Value> {
     match &input.state {
-        PhaseChecked::Comedy { constraints, .. } | PhaseChecked::Payoff { constraints, .. } => {
+        PhaseChecked::Comedy { constraints, .. } => {
+            let result: ComedyOpenings = raw.decode()?;
+            Ok(
+                serde_json::json!({"valid_indices": valid_comedy_opening_indices(&result, constraints, candidate_count, true)?}),
+            )
+        }
+        PhaseChecked::Payoff { constraints, .. } => {
             let result: Openings = raw.decode()?;
             Ok(
-                serde_json::json!({"valid_indices":valid_opening_indices(if matches!(input.state, PhaseChecked::Comedy { .. }) { OpeningMode::Comedy } else { OpeningMode::Payoff }, &result, constraints, candidate_count)?}),
+                serde_json::json!({"valid_indices": valid_payoff_opening_indices(&result, constraints, candidate_count)?}),
             )
         }
         PhaseChecked::Setups { events } => {

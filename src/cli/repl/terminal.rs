@@ -657,6 +657,12 @@ fn print_stage_detail(
         writeln!(out, "[本地关系机会抽签诊断]")?;
     } else if stage.stage == "proposal_rejections" {
         writeln!(out, "[提案否决与反馈记录]")?;
+    } else if stage.stage == "drama_reactive_gate" {
+        writeln!(out, "[反应式吐槽门控]")?;
+    } else if stage.stage == "drama_reactive_comedy" {
+        writeln!(out, "[反应式吐槽生成]")?;
+    } else if stage.stage == "drama_comedy_escalation" {
+        writeln!(out, "[连续回加码规划]")?;
     } else if stage.stage.starts_with("expression_task:") && stage.stage.ends_with(":decision") {
         writeln!(out, "[表达任务决策诊断]")?;
     }
@@ -824,6 +830,38 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
         for (task, enabled, backend, model) in &config.planning_tasks {
             writeln!(out, "  - {task} (启用={enabled}): {backend}:{model}")?;
         }
+    }
+    if let Some(fc) = &config.facet_comedy {
+        writeln!(
+            out,
+            "侧面喜剧: 启用={}, 概率={}, 具备喜剧资格侧面={}/{}, 候选数={}, 前置审校={}",
+            fc.enabled,
+            fc.probability,
+            fc.eligible_facets,
+            fc.total_facets,
+            fc.candidate_count,
+            fc.comedy_review_enabled
+        )?;
+    }
+    if let Some(rc) = &config.reactive_comedy {
+        writeln!(
+            out,
+            "反应式吐槽: 启用={}, 冷却轮数={}, 概率={}, 候选数={}, 门控窗口={}",
+            rc.enabled,
+            rc.cooldown_turns,
+            rc.probability,
+            rc.candidate_count,
+            config
+                .reactive_gate_window
+                .map_or_else(|| "-".into(), |w| w.to_string())
+        )?;
+    }
+    if let Some(ce) = &config.comedy_escalation {
+        writeln!(
+            out,
+            "连续回加码: 启用={}, 软上限={}, 硬上限={}",
+            ce.enabled, ce.soft_beats, ce.hard_max_beats
+        )?;
     }
     Ok(())
 }

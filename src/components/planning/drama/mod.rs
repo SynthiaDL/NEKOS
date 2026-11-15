@@ -137,10 +137,12 @@ pub struct InterventionAssessment {
 pub struct Direction {
     #[serde(rename = "direction")]
     pub core: DirectionCore,
-    pub opening: Option<crate::components::planning::drama::events::Opening>,
+    pub opening: Option<crate::components::planning::drama::events::ComedyOpening>,
 }
 impl Direction {
-    pub fn pending_opening(&self) -> Option<&crate::components::planning::drama::events::Opening> {
+    pub fn pending_opening(
+        &self,
+    ) -> Option<&crate::components::planning::drama::events::ComedyOpening> {
         (self.core.status == Status::Pending)
             .then_some(self.opening.as_ref())
             .flatten()
@@ -215,6 +217,7 @@ pub struct DramaState {
 pub(crate) struct PendingOrdinarySlot {
     pub actor: String,
     pub facet: SelectedFacet,
+    pub comedy_eligible: bool,
     pub realization: realization::PreparedSlot,
     pub stays_in: Option<String>,
 }
@@ -224,6 +227,7 @@ pub(crate) struct PendingOrdinaryDraw {
     pub seed: String,
     pub turn: usize,
     pub at: String,
+    pub allow_comedy: bool,
     pub slots: Vec<PendingOrdinarySlot>,
     pub eligibility: Vec<Eligibility>,
 }
@@ -262,6 +266,7 @@ pub struct Facet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
     pub impact: Impact,
+    pub comedy_eligible: bool,
     pub profiles: Vec<crate::components::planning::drama::realization::Profile>,
 }
 
@@ -771,12 +776,16 @@ mod tests {
     fn writer_gets_pending_opening_but_not_consumed_opening_or_duplicate_progress() {
         let (config, _, _) = intervention_fixture();
         let mut direction = test_direction(&config, "a", "game");
-        direction.opening = Some(crate::components::planning::drama::events::Opening {
-            beginning: "pick up rope".into(),
+        direction.opening = Some(crate::components::planning::drama::events::ComedyOpening {
+            setup: "pick up rope".into(),
+            comic_mechanism: "takes rope way too seriously".into(),
+            foil_or_ally: "b points out the obvious".into(),
+            sample_line: "this is a tactical rope".into(),
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
             unresolved: "will play".into(),
+            gag_premise: None,
         });
         let mut state = DramaState {
             directions: vec![direction],
@@ -784,7 +793,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(state.writer_projection(2)).unwrap()["directions_by_actor"][0]["opening"]
-                ["beginning"],
+                ["setup"],
             "pick up rope"
         );
         state.directions[0].core.status = Status::Active;
@@ -933,12 +942,16 @@ mod tests {
     fn assign_releases_members_and_their_dependents_without_claiming_completion() {
         let (c, a, actors) = intervention_fixture();
         let checked = c.clone().check(&actors).unwrap();
-        let opening = |actor: &str| super::events::Opening {
-            beginning: "start".into(),
+        let opening = |actor: &str| super::events::ComedyOpening {
+            setup: "start".into(),
+            comic_mechanism: "mechanism".into(),
+            foil_or_ally: "foil".into(),
+            sample_line: "line".into(),
             new_details: vec![],
             actors: vec![actor.into()],
             selection_actors: vec![actor.into()],
             unresolved: "continue".into(),
+            gag_premise: None,
         };
         let mut needs_b = test_direction(&c, "a", "needs-b");
         needs_b.core.selections[0].realization.relationship = realization::Relationship::Required {
@@ -1144,39 +1157,67 @@ mod tests {
         }
     }
 
-    fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
-        let actors: Vec<String> = ["a", "b", "c"].into_iter().map(String::from).collect();
-        let step = crate::components::planning::drama::events::ComedyStepConfig {
+    fn fixture_creative_config() -> crate::components::planning::drama::events::CreativePlanningConfig
+    {
+        use crate::components::planning::drama::events::{
+            ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
+            FacetComedyConfig, ReactiveComedyConfig,
+        };
+        let step = ComedyStepConfig {
             recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
             instructions: "fixture step instructions".into(),
         };
-        let task = crate::components::planning::drama::events::CreativeTaskConfig {
+        let task = CreativeTaskConfig {
             candidate_count: 5,
             recent_events: 8,
             history_window: 8,
             timeout_seconds: 180,
             instructions: "fixture creative instructions".into(),
         };
+        CreativePlanningConfig {
+            comedy_review_enabled: false,
+            facet_comedy: FacetComedyConfig {
+                enabled: false,
+                probability: 0.25,
+            },
+            comedy: task.clone(),
+            setups: task.clone(),
+            payoff: task,
+            comedy_review: step.clone(),
+            comedy_revision: step,
+            reactive_comedy: ReactiveComedyConfig {
+                enabled: false,
+                cooldown_turns: 2,
+                probability: 1.0,
+                candidate_count: 3,
+                recent_events: 8,
+                history_window: 8,
+                timeout_seconds: 180,
+                instructions: "reactive fixture".into(),
+            },
+            comedy_escalation: ComedyEscalationConfig {
+                enabled: false,
+                soft_beats: 3,
+                hard_max_beats: 5,
+                recent_events: 8,
+                history_window: 8,
+                timeout_seconds: 180,
+                instructions: "escalation fixture".into(),
+            },
+        }
+    }
+
+    fn fixture() -> (DramaConfig, InterventionAssessment, Vec<String>) {
+        let actors: Vec<String> = ["a", "b", "c"].into_iter().map(String::from).collect();
         let config = DramaConfig::new(
             crate::components::planning::characterization::Config {
                 enabled: false,
                 characterization_preference_probability: 0.65,
                 candidates: vec![],
             },
-            crate::components::planning::drama::events::CreativePlanningConfig {
-                comedy_review_enabled: false,
-                facet_comedy: crate::components::planning::drama::events::FacetComedyConfig {
-                    enabled: false,
-                    probability: 0.25,
-                },
-                comedy: task.clone(),
-                setups: task.clone(),
-                payoff: task,
-                comedy_review: step.clone(),
-                comedy_revision: step,
-            },
+            fixture_creative_config(),
             InterventionConfig {
                 activity_coupling: ActivityCouplingConfig {
                     enabled: false,
@@ -1201,6 +1242,7 @@ mod tests {
                     description: "a desire".into(),
                     boundary: Some("facts first".into()),
                     impact: Impact::SingleOrMultiBeat,
+                    comedy_eligible: true,
                     profiles: crate::components::planning::drama::realization::default_profiles()
                         .into_iter()
                         .take(1)
@@ -1436,12 +1478,16 @@ mod tests {
     fn selection_direction_and_hook_predicates_distinguish_roles_and_states() {
         let (config, _, _) = intervention_fixture();
         let mut direction = test_direction(&config, "a", "predicates");
-        direction.opening = Some(events::Opening {
-            beginning: "begin".into(),
+        direction.opening = Some(events::ComedyOpening {
+            setup: "begin".into(),
+            comic_mechanism: "mechanism".into(),
+            foil_or_ally: "foil".into(),
+            sample_line: "line".into(),
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
             unresolved: "next".into(),
+            gag_premise: None,
         });
         assert!(direction.pending_opening().is_some());
         direction.core.status = Status::Active;
@@ -1492,5 +1538,435 @@ mod tests {
         assert!(events::HookStatus::Ready.is_open());
         assert!(!events::HookStatus::Recovered.is_open());
         assert!(!events::HookStatus::Invalidated.is_open());
+    }
+
+    #[test]
+    fn facet_catalog_declares_exact_comedy_eligibility_split_and_rejects_missing_field() {
+        let raw = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/prompts/drama-facets.json"
+        ))
+        .unwrap();
+        let facets: Vec<Facet> = serde_json::from_str(&raw).unwrap();
+        assert_eq!(facets.len(), 41);
+        assert_eq!(facets.iter().filter(|f| f.comedy_eligible).count(), 23);
+        assert_eq!(facets.iter().filter(|f| !f.comedy_eligible).count(), 18);
+
+        let mut missing: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        missing[0].as_object_mut().unwrap().remove("comedy_eligible");
+        assert!(serde_json::from_value::<Vec<Facet>>(missing).is_err());
+    }
+
+    #[test]
+    fn pre_install_comedy_unlocks_general_counterparts_without_evicting_bystanders() {
+        use crate::components::planning::drama::realization::{
+            Profile, Relation, Relationship, Scale, Target,
+        };
+        const NOW: &str = "2026-10-01T12:00:00Z";
+        let (mut config, mut assessment, actors) = intervention_fixture();
+        config.event_designer_mut().facet_comedy.enabled = true;
+        config.event_designer_mut().facet_comedy.probability = 1.0;
+        *config.cast_size_weights_mut() = crate::components::planning::CastSizeWeights {
+            single: 1,
+            pair: 0,
+            trio: 0,
+        };
+        *config.facets_mut() = vec![Facet {
+            id: "f0".into(),
+            characters: vec!["a".into()],
+            description: "general".into(),
+            boundary: None,
+            impact: Impact::SingleOrMultiBeat,
+            comedy_eligible: true,
+            profiles: vec![Profile {
+                scale: Scale::SingleBeat,
+                scale_weight: 1,
+                relation_weight: 1,
+                required: true,
+                relation: Relation::Interaction,
+                target: Target::SceneParticipant,
+            }],
+        }];
+        let mut bystander_dir = test_direction(&config, "b", "bystander-live");
+        let checked = config.check(&actors).unwrap();
+        bystander_dir.core.selections[0].realization.relationship = Relationship::Solo;
+        let mut state = DramaState {
+            pressure: 100.0,
+            directions: vec![bystander_dir],
+            ..Default::default()
+        };
+        // Only a can initiate; b is present as a bystander with a live direction.
+        assessment.eligibility[1].available = false;
+        assessment.eligibility[2].present = false;
+        assessment.eligibility[2].available = false;
+        let candidates: Vec<_> = assessment
+            .eligibility
+            .iter()
+            .map(|e| Candidate::at_boundary(e, true))
+            .collect();
+        let ctx = DramaAdvanceContext {
+            config: &checked,
+            committed_foreground: &actors,
+            player: "player",
+            seed: "unlock-seed",
+            turn: 2,
+            at: NOW,
+            minutes: 5.0,
+        };
+        let mut trace = DramaTrace::new(&ctx, &assessment, &state);
+        let leave = state.draw_departure_permissions(&ctx, &assessment, &candidates);
+        let comedy = state
+            .draw_ordinary(&ctx, &candidates, &leave, &mut trace, 1.0, true)
+            .unwrap()
+            .unwrap();
+        assert!(comedy.includes_actor_facet("a", "f0"));
+        assert_eq!(state.directions.len(), 2);
+        let new_dir = state
+            .directions
+            .iter()
+            .find(|d| d.core.created_turn == 2)
+            .unwrap();
+        assert_eq!(
+            new_dir.core.selections[0].realization.relationship,
+            Relationship::Solo
+        );
+        assert!(state.replaced.is_empty());
+        assert!(state.ended.is_empty());
+    }
+
+    #[test]
+    fn pending_ordinary_draw_comedy_unlocks_npc_and_keeps_player() {
+        use crate::components::planning::drama::realization::{
+            Counterpart, Profile, Relation, Relationship, Scale, Target,
+        };
+        const NOW: &str = "2026-10-01T12:00:00Z";
+        let (mut config, assessment, actors) = intervention_fixture();
+        config.event_designer_mut().facet_comedy.enabled = true;
+        config.event_designer_mut().facet_comedy.probability = 1.0;
+        *config.facets_mut() = vec![Facet {
+            id: "f0".into(),
+            characters: vec!["a".into()],
+            description: "general".into(),
+            boundary: None,
+            impact: Impact::SingleOrMultiBeat,
+            comedy_eligible: true,
+            profiles: vec![Profile {
+                scale: Scale::SingleBeat,
+                scale_weight: 1,
+                relation_weight: 1,
+                required: true,
+                relation: Relation::Interaction,
+                target: Target::SceneParticipant,
+            }],
+        }];
+        let checked = config.check(&actors).unwrap();
+        let candidates: Vec<_> = assessment
+            .eligibility
+            .iter()
+            .map(|e| Candidate::at_boundary(e, true))
+            .collect();
+        let mut delayed_state = DramaState {
+            pending_ordinary_draw: Some(PendingOrdinaryDraw {
+                seed: "delayed-seed".into(),
+                turn: 3,
+                at: NOW.into(),
+                allow_comedy: true,
+                slots: vec![
+                    PendingOrdinarySlot {
+                        actor: "a".into(),
+                        facet: SelectedFacet::from(&checked.facets()[0]),
+                        comedy_eligible: true,
+                        realization: realization::PreparedSlot {
+                            scale: Scale::SingleBeat,
+                            required: true,
+                            relation: Relation::Interaction,
+                            target: Target::SceneNpc,
+                            options: vec![Some(Counterpart::Npc("b".into()))],
+                            weights: vec![1],
+                        },
+                        stays_in: Some("喝茶".into()),
+                    },
+                    PendingOrdinarySlot {
+                        actor: "c".into(),
+                        facet: SelectedFacet::from(&checked.facets()[0]),
+                        comedy_eligible: true,
+                        realization: realization::PreparedSlot {
+                            scale: Scale::SingleBeat,
+                            required: true,
+                            relation: Relation::Interaction,
+                            target: Target::Player,
+                            options: vec![Some(Counterpart::Player("player".into()))],
+                            weights: vec![1],
+                        },
+                        stays_in: None,
+                    },
+                ],
+                eligibility: candidates.iter().map(Candidate::projection).collect(),
+            }),
+            ..Default::default()
+        };
+        let (dir_id, delayed_comedy) = delayed_state
+            .resolve_pending_ordinary_draw(&checked, &[])
+            .unwrap();
+        assert!(delayed_comedy.unwrap().includes_actor_facet("a", "f0"));
+        let delayed_dir = delayed_state
+            .directions
+            .iter()
+            .find(|d| d.core.id == dir_id)
+            .unwrap();
+        assert_eq!(
+            delayed_dir.core.selections[0].realization.relationship,
+            Relationship::Solo
+        );
+        assert_eq!(
+            delayed_dir.core.selections[0].stays_in.as_deref(),
+            Some("喝茶")
+        );
+        assert_eq!(
+            delayed_dir.core.selections[1]
+                .realization
+                .required_counterpart(),
+            Some("player")
+        );
+    }
+
+    #[test]
+    fn reactive_comedy_triggers_with_gate() {
+        use crate::components::planning::drama::events::{ReactiveGateVerdict, ReactiveToneCategory};
+
+        let (mut cfg, mut assessment, actors) = fixture();
+        cfg.event_designer_mut().reactive_comedy.enabled = true;
+        cfg.event_designer_mut().reactive_comedy.probability = 1.0;
+        let checked = cfg.check(&actors).unwrap();
+        let foreground = vec!["a".to_owned(), "b".to_owned()];
+        assessment.eligibility = foreground
+            .iter()
+            .map(|actor| Eligibility {
+                actor: actor.clone(),
+                available: true,
+                exclusions: vec![],
+                active_facets: vec![],
+                present: true,
+            })
+            .collect();
+        let gate_yes = ReactiveGateVerdict {
+            should_trigger: true,
+            tone_category: ReactiveToneCategory::Riffable,
+            hook_summary: Some("misheard tea order".into()),
+            prohibition_reason: None,
+        };
+        let mut state = DramaState::default();
+        let decision = state
+            .advance_inner(
+                &DramaAdvanceContext {
+                    config: &checked,
+                    committed_foreground: &foreground,
+                    player: "player",
+                    seed: "reactive-seed",
+                    turn: 1,
+                    at: "2026-09-06T08:00:00+09:00",
+                    minutes: 1.0,
+                },
+                &assessment,
+                &foreground,
+                &[],
+                vec![],
+                Some(&gate_yes),
+            )
+            .unwrap();
+        assert!(matches!(
+            decision.target,
+            Some(advance::CreativeTarget::ReactiveComedy { .. })
+        ));
+        assert_eq!(
+            state.last_trace.as_ref().unwrap()["reactive_comedy"]["triggered"],
+            true
+        );
+    }
+
+    #[test]
+    fn comedy_escalation_preempts_and_drops_on_departure() {
+        use crate::components::planning::drama::events::{
+            ReactiveGateVerdict, ReactiveToneCategory, RunningGag, RunningGagOrigin,
+            RunningGagStatus,
+        };
+
+        let (mut cfg, mut assessment, actors) = fixture();
+        cfg.event_designer_mut().reactive_comedy.enabled = true;
+        cfg.event_designer_mut().comedy_escalation.enabled = true;
+        let checked = cfg.check(&actors).unwrap();
+        let foreground = vec!["a".to_owned(), "b".to_owned()];
+        assessment.eligibility = foreground
+            .iter()
+            .map(|actor| Eligibility {
+                actor: actor.clone(),
+                available: true,
+                exclusions: vec![],
+                active_facets: vec![],
+                present: true,
+            })
+            .collect();
+        let gate_yes = ReactiveGateVerdict {
+            should_trigger: true,
+            tone_category: ReactiveToneCategory::Riffable,
+            hook_summary: Some("misheard tea order".into()),
+            prohibition_reason: None,
+        };
+        let mut esc_state = DramaState::default();
+        esc_state.creative.running_gag = Some(RunningGag {
+            id: "gag-1".into(),
+            origin: RunningGagOrigin::ReactiveComedy,
+            premise: "tea mixup".into(),
+            actors: vec!["a".into()],
+            current_beat: 1,
+            prior_beats: vec!["beat 1".into()],
+            pending_beat_review: false,
+            pending_resolution: false,
+            status: RunningGagStatus::Active,
+            end_reason: None,
+            source_turn: 1,
+        });
+        let mut dropped_state = esc_state.clone();
+        let esc_decision = esc_state
+            .advance_inner(
+                &DramaAdvanceContext {
+                    config: &checked,
+                    committed_foreground: &foreground,
+                    player: "player",
+                    seed: "esc-seed",
+                    turn: 2,
+                    at: "2026-09-06T08:05:00+09:00",
+                    minutes: 1.0,
+                },
+                &assessment,
+                &foreground,
+                &[],
+                vec![],
+                Some(&gate_yes),
+            )
+            .unwrap();
+        assert!(matches!(
+            esc_decision.target,
+            Some(advance::CreativeTarget::ComedyEscalation { ref gag_id }) if gag_id == "gag-1"
+        ));
+
+        let no_a_foreground = vec!["b".to_owned()];
+        assessment.eligibility.retain(|e| e.actor == "b");
+        let dropped_decision = dropped_state
+            .advance_inner(
+                &DramaAdvanceContext {
+                    config: &checked,
+                    committed_foreground: &no_a_foreground,
+                    player: "player",
+                    seed: "drop-seed",
+                    turn: 2,
+                    at: "2026-09-06T08:05:00+09:00",
+                    minutes: 1.0,
+                },
+                &assessment,
+                &no_a_foreground,
+                &[],
+                vec![],
+                None,
+            )
+            .unwrap();
+        assert!(dropped_state.creative.running_gag.is_none());
+        assert_eq!(dropped_state.creative.ended_running_gags.len(), 1);
+        assert_eq!(
+            dropped_state.creative.ended_running_gags[0].status,
+            RunningGagStatus::Dropped
+        );
+        assert!(dropped_decision.target.is_none());
+    }
+
+    #[test]
+    fn reject_proposals_handles_reactive_comedy_and_comedy_escalation() {
+        use crate::components::planning::drama::events::{
+            ComedyOpening, RunningGag, RunningGagOrigin, RunningGagStatus, SelectedComedyBeat,
+            StandaloneComedyKind,
+        };
+        use crate::components::planning::proposals::{
+            Proposal, ProposalContent, ProposalRejection, RejectionRecord, RejectionScope,
+        };
+
+        let opening = ComedyOpening {
+            setup: "s".into(),
+            comic_mechanism: "m".into(),
+            foil_or_ally: "f".into(),
+            sample_line: "l".into(),
+            new_details: vec![],
+            actors: vec!["a".into()],
+            selection_actors: vec!["a".into()],
+            unresolved: "u".into(),
+            gag_premise: None,
+        };
+        let mut rej_state = DramaState::default();
+        rej_state.creative.selected_comedy_beat = Some(SelectedComedyBeat {
+            id: "beat-r".into(),
+            kind: StandaloneComedyKind::Reactive,
+            closing_beat: false,
+            opening: opening.clone(),
+        });
+        rej_state.creative.pending_reactive_review = true;
+        rej_state.reject_proposals(&[RejectionRecord {
+            turn: 1,
+            original: Proposal {
+                reference: "reactive_comedy:beat-r".into(),
+                content: ProposalContent::ReactiveComedy {
+                    beat_id: "beat-r".into(),
+                    opening: opening.clone(),
+                },
+            },
+            sources: vec![],
+            rejection: ProposalRejection {
+                proposal_ref: "reactive_comedy:beat-r".into(),
+                scope: RejectionScope::CurrentProposal,
+                faulty_premise: "wrong tone".into(),
+                basis: "observed".into(),
+            },
+        }]);
+        assert!(rej_state.creative.selected_comedy_beat.is_none());
+        assert!(!rej_state.creative.pending_reactive_review);
+        assert_eq!(rej_state.creative.reactive_cooldown_remaining, 0);
+
+        let mut esc_rej_state = DramaState::default();
+        esc_rej_state.creative.running_gag = Some(RunningGag {
+            id: "gag-1".into(),
+            origin: RunningGagOrigin::ReactiveComedy,
+            premise: "tea mixup".into(),
+            actors: vec!["a".into()],
+            current_beat: 1,
+            prior_beats: vec!["beat 1".into()],
+            pending_beat_review: false,
+            pending_resolution: false,
+            status: RunningGagStatus::Active,
+            end_reason: None,
+            source_turn: 1,
+        });
+        esc_rej_state.reject_proposals(&[RejectionRecord {
+            turn: 2,
+            original: Proposal {
+                reference: "comedy_escalation:gag-1:2".into(),
+                content: ProposalContent::ComedyEscalation {
+                    gag_id: "gag-1".into(),
+                    opening,
+                },
+            },
+            sources: vec![],
+            rejection: ProposalRejection {
+                proposal_ref: "comedy_escalation:gag-1:2".into(),
+                scope: RejectionScope::FuturePlan {
+                    impact: "drop running gag".into(),
+                },
+                faulty_premise: "premise invalid".into(),
+                basis: "observed".into(),
+            },
+        }]);
+        assert!(esc_rej_state.creative.running_gag.is_none());
+        assert_eq!(esc_rej_state.creative.ended_running_gags.len(), 1);
+        assert_eq!(
+            esc_rej_state.creative.ended_running_gags[0].status,
+            RunningGagStatus::Dropped
+        );
     }
 }

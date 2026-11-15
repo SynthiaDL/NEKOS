@@ -17,6 +17,9 @@ pub enum PlanningTask {
     Payoff,
     ComedyReview,
     ComedyRevision,
+    ReactiveGate,
+    ReactiveComedy,
+    ComedyEscalation,
 }
 
 impl PlanningTask {
@@ -28,13 +31,16 @@ impl PlanningTask {
             | Self::Interaction
             | Self::Events
             | Self::Characterizations
-            | Self::Relationships => true,
+            | Self::Relationships
+            | Self::ReactiveGate => true,
             Self::Coupling
             | Self::Setups
             | Self::Comedy
             | Self::Payoff
             | Self::ComedyReview
-            | Self::ComedyRevision => false,
+            | Self::ComedyRevision
+            | Self::ReactiveComedy
+            | Self::ComedyEscalation => false,
         }
     }
 
@@ -47,12 +53,15 @@ impl PlanningTask {
             | Self::Events
             | Self::Characterizations
             | Self::Relationships
-            | Self::Coupling => true,
+            | Self::Coupling
+            | Self::ReactiveGate => true,
             Self::Setups
             | Self::Comedy
             | Self::Payoff
             | Self::ComedyReview
-            | Self::ComedyRevision => false,
+            | Self::ComedyRevision
+            | Self::ReactiveComedy
+            | Self::ComedyEscalation => false,
         }
     }
 
@@ -71,6 +80,9 @@ impl PlanningTask {
             Self::Payoff => "drama_payoff",
             Self::ComedyReview => "drama_comedy_review",
             Self::ComedyRevision => "drama_comedy_revision",
+            Self::ReactiveGate => "drama_reactive_gate",
+            Self::ReactiveComedy => "drama_reactive_comedy",
+            Self::ComedyEscalation => "drama_comedy_escalation",
         }
     }
 
@@ -89,6 +101,9 @@ impl PlanningTask {
             Self::Payoff => "payoff",
             Self::ComedyReview => "comedy_review",
             Self::ComedyRevision => "comedy_revision",
+            Self::ReactiveGate => "reactive_gate",
+            Self::ReactiveComedy => "reactive_comedy",
+            Self::ComedyEscalation => "comedy_escalation",
         }
     }
 }

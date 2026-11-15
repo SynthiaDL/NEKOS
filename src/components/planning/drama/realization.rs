@@ -321,6 +321,7 @@ pub(crate) struct PreparedSlot {
     pub scale: Scale,
     pub required: bool,
     pub relation: Relation,
+    pub target: Target,
     pub options: Vec<Option<Counterpart>>,
     pub weights: Vec<u64>,
 }
@@ -403,6 +404,7 @@ pub(crate) fn prepare_slot(
         scale,
         required: p.required,
         relation: p.relation,
+        target: p.target.clone(),
         options,
         weights,
     })

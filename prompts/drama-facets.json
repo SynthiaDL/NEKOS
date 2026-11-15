@@ -55,7 +55,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "chocola_2",
@@ -97,7 +98,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "chocola_3",
@@ -139,7 +141,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "chocola_4",
@@ -181,7 +184,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "vanilla_humor",
@@ -239,7 +243,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "vanilla_preference",
@@ -297,7 +302,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "vanilla_2",
@@ -355,7 +361,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "vanilla_3",
@@ -405,7 +412,8 @@
         }
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "vanilla_4",
@@ -447,7 +455,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "azuki_1",
@@ -490,7 +499,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "azuki_2",
@@ -548,7 +558,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "azuki_3",
@@ -590,7 +601,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "azuki_4",
@@ -648,7 +660,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "coconut_1",
@@ -690,7 +703,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "coconut_2",
@@ -749,7 +763,8 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "boundary": "已有具体成果或表现作为依据；不为落实侧面临时制造功劳，也不把普通看见、听见的新鲜事自动算作成果。展现能干与坦率撒娇可以并存，不要求否认想被疼爱。"
+    "boundary": "已有具体成果或表现作为依据；不为落实侧面临时制造功劳，也不把普通看见、听见的新鲜事自动算作成果。展现能干与坦率撒娇可以并存，不要求否认想被疼爱。",
+    "comedy_eligible": true
   },
   {
     "id": "coconut_3",
@@ -807,7 +822,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "coconut_4",
@@ -850,7 +866,8 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "boundary": "亲近愿望不需要先做成事情或立功；不为讨摸头临时把普通见闻包装成值得夸奖的成果。"
+    "boundary": "亲近愿望不需要先做成事情或立功；不为讨摸头临时把普通见闻包装成值得夸奖的成果。",
+    "comedy_eligible": false
   },
   {
     "id": "maple_1",
@@ -908,7 +925,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "maple_2",
@@ -966,7 +984,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "maple_3",
@@ -1008,7 +1027,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "maple_4",
@@ -1050,7 +1070,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "maple_5",
@@ -1109,7 +1130,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "maple_6",
@@ -1152,7 +1174,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "cinnamon_1",
@@ -1194,7 +1217,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "cinnamon_2",
@@ -1236,7 +1260,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "cinnamon_3",
@@ -1295,7 +1320,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "cinnamon_4",
@@ -1345,7 +1371,8 @@
         }
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "cinnamon_5",
@@ -1404,7 +1431,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "shigure_1",
@@ -1447,7 +1475,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "shigure_2",
@@ -1489,7 +1518,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "shigure_3",
@@ -1531,7 +1561,8 @@
         "target": "scene_npc"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "fraise_learning",
@@ -1589,7 +1620,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "fraise_companionship",
@@ -1631,7 +1663,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "fraise_closeness",
@@ -1674,7 +1707,8 @@
         "target": "player"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "fraise_attention",
@@ -1733,7 +1767,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "shared_food",
@@ -1799,7 +1834,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "shared_comfort",
@@ -1864,7 +1900,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "shared_cozy_rest",
@@ -1927,7 +1964,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": false
   },
   {
     "id": "shared_play",
@@ -1991,7 +2029,8 @@
         "target": "scene_participant"
       }
     ],
-    "impact": "single_or_multi_beat"
+    "impact": "single_or_multi_beat",
+    "comedy_eligible": true
   },
   {
     "id": "chocola_5",
@@ -2042,7 +2081,8 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "boundary": "不要求香草先亲近、害羞或出错，不预定她的回应；不把普通相伴都解释成亲热，也不以抗议作为继续的理由。"
+    "boundary": "不要求香草先亲近、害羞或出错，不预定她的回应；不把普通相伴都解释成亲热，也不以抗议作为继续的理由。",
+    "comedy_eligible": false
   },
   {
     "id": "coconut_5",
@@ -2093,6 +2133,7 @@
       }
     ],
     "impact": "single_or_multi_beat",
-    "boundary": "围绕现场实际话题或表现，不为逗弄制造红豆害羞、出错或身材受嘲的情境，不预定她回嘴或接受；不把普通否认当作隐藏心意的证明。"
+    "boundary": "围绕现场实际话题或表现，不为逗弄制造红豆害羞、出错或身材受嘲的情境，不预定她回嘴或接受；不把普通否认当作隐藏心意的证明。",
+    "comedy_eligible": true
   }
 ]

@@ -23,6 +23,55 @@ pub(crate) struct EndpointClient {
     pub(crate) facts: Arc<Mutex<nekos::components::planning::drama::events::FactReview>>,
 }
 
+impl EndpointClient {
+    fn dynamic_facts(
+        &self,
+        r: &nekos::inference::types::StructuredRequest,
+        state: &serde_json::Value,
+        input: &serde_json::Value,
+    ) -> nekos::components::planning::drama::events::FactReview {
+        let mut facts = self.facts.lock().unwrap().clone();
+        if facts.reactive_performed.is_none()
+            && r.schema["$defs"]["FactReview"]["properties"]["reactive_performed"]["type"]
+                == "boolean"
+        {
+            facts.reactive_performed = Some(true);
+        }
+        if facts.running_gag.is_none()
+            && let Some(gag) = state["creative"]
+                .get("pending_running_gag")
+                .filter(|g| !g.is_null())
+        {
+            let turn = input["drama"]["event_turns"]
+                .as_array()
+                .and_then(|turns| turns.last())
+                .and_then(|t| t["turn"].as_u64())
+                .and_then(|t| usize::try_from(t).ok())
+                .unwrap_or(1);
+            let pending_resolution = gag["pending_resolution"].as_bool().unwrap_or(false);
+            facts.running_gag = Some(
+                nekos::components::planning::drama::events::RunningGagReview {
+                    id: gag["id"].as_str().unwrap().to_owned(),
+                    performed: true,
+                    beat_summary: Some(format!(
+                        "beat {}",
+                        gag["current_beat"].as_u64().unwrap_or(0) + 1
+                    )),
+                    closed_in_narrative: pending_resolution,
+                    evidence: vec![nekos::components::planning::drama::events::Citation { turn }],
+                    reason: if pending_resolution {
+                        "resolved"
+                    } else {
+                        "performed"
+                    }
+                    .to_owned(),
+                },
+            );
+        }
+        facts
+    }
+}
+
 impl nekos::inference::types::StructuredClient for EndpointClient {
     fn cache_identity(&self) -> Option<String> {
         Some(format!("endpoint-fixture:{}", self.model_name()))
@@ -57,6 +106,14 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
                 && (self.persistent_invalid || input.get("protocol_correction").is_none())
             {
                 return Ok(output(serde_json::json!({"background_pipeline":{}})));
+            }
+            if r.name == "drama_reactive_gate" {
+                return Ok(output(serde_json::json!({
+                    "should_trigger": true,
+                    "tone_category": "riffable",
+                    "hook_summary": "misheard order",
+                    "prohibition_reason": null
+                })));
             }
             if matches!(r.name.as_str(), "drama_persona" | "drama_characterizations") {
                 assert!(
@@ -101,10 +158,11 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
             let reviews = state["directions"].as_array().into_iter().flatten().filter_map(|d| d.get("direction")).map(|e| {
                 serde_json::json!({"direction_id":e["id"],"status":"pending","evidence":e["selections"].as_array().unwrap().iter().map(|s| serde_json::json!({"actor":s["actor"],"facet_id":s["facet"]["id"],"realized":false,"turn":null})).collect::<Vec<_>>()})
             }).collect::<Vec<_>>();
+            let facts = self.dynamic_facts(&r, state, &input);
             let assessment = serde_json::json!({"reviews":reviews,
                 "characterizations":input["drama"]["characterization_candidates"].as_array().into_iter().flatten().map(|c|c["id"].clone()).collect::<Vec<_>>(),
                 "eligibility":chars.iter().map(|a|serde_json::json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>(),
-                "block_new_reason":null,"facts":*self.facts.lock().unwrap(),"required_actors":[],"pending_requests":[],"activity_recheck":null,"activity_turns":input["drama"]["activity_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"scenes":[],"activities":[]})).collect::<Vec<_>>()});
+                "block_new_reason":null,"facts":facts,"required_actors":[],"pending_requests":[],"activity_recheck":null,"activity_turns":input["drama"]["activity_turns"].as_array().into_iter().flatten().map(|t|serde_json::json!({"turn":t["turn"],"scenes":[],"activities":[]})).collect::<Vec<_>>()});
             let mut fields = assessment.as_object().unwrap().clone();
             fields.insert(
                 "appearances".into(),
@@ -145,6 +203,8 @@ pub(crate) fn endpoint_prompts() -> StartupFixture {
         // Existing fixtures exercise the pre-review pipeline; review regressions opt in below.
         drama.event_designer_mut().comedy_review_enabled = false;
         drama.event_designer_mut().facet_comedy.enabled = false;
+        drama.event_designer_mut().reactive_comedy.enabled = false;
+        drama.event_designer_mut().comedy_escalation.enabled = false;
         *drama.turn_pressure_mut() = 12.0;
         // Most endpoint fixtures do not exercise characterization applicability.
         drama.characterizations_mut().enabled = false;
@@ -203,6 +263,8 @@ pub(crate) struct CreativeClient {
     pub(crate) calls: Arc<Mutex<Vec<serde_json::Value>>>,
     pub(crate) empty: bool,
     pub(crate) slow: bool,
+    pub(crate) gag_premise: Option<&'static str>,
+    pub(crate) escalation_decision: Option<nekos::components::planning::designer::EscalationDecision>,
 }
 
 impl nekos::inference::types::StructuredClient for CreativeClient {
@@ -239,6 +301,37 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
                     "detail":"巧克力收好贝壳挂件", "existing_evidence":null, "future_direction":"向大家展示挂件", "earliest_time":null,
                     "required_conditions":["挂件已收好"], "invalidating_conditions":["挂件丢失"]
                 }]})).collect::<Vec<_>>()})
+            } else if input["phase"] == "comedy_escalation" {
+                let decision = self
+                    .escalation_decision
+                    .unwrap_or(nekos::components::planning::designer::EscalationDecision::Resolve);
+                match decision {
+                    nekos::components::planning::designer::EscalationDecision::Drop => {
+                        serde_json::json!({
+                            "decision": "drop",
+                            "opening": null,
+                            "drop_reason": "dropped in fixture"
+                        })
+                    }
+                    nekos::components::planning::designer::EscalationDecision::Escalate
+                    | nekos::components::planning::designer::EscalationDecision::Resolve => {
+                        serde_json::json!({
+                            "decision": decision,
+                            "opening": {
+                                "setup": "升级开端：巧克力继续把小物当成重要线索",
+                                "comic_mechanism": "把误会进一步放大",
+                                "foil_or_ally": "香草无奈扶额",
+                                "sample_line": "“这次绝对不会看错！”",
+                                "new_details": ["升级细节"],
+                                "actors": input["foreground"],
+                                "selection_actors": [],
+                                "unresolved": "收尾反应",
+                                "gag_premise": null
+                            },
+                            "drop_reason": null
+                        })
+                    }
+                }
             } else {
                 let mut selected: Vec<_> = input["task"]["selections"]
                     .as_array()
@@ -249,9 +342,23 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
                 if input["phase"] == "payoff" {
                     selected = vec![serde_json::json!("巧克力")];
                 }
-                serde_json::json!({"candidates": if self.empty { vec![] } else {
-                    (0..5).map(|n| serde_json::json!({"beginning":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),"new_details":[format!("相容细节{n}")],
+                let count = usize::try_from(input["candidate_count"].as_u64().unwrap_or(3))
+                    .expect("candidate_count fits in usize");
+                serde_json::json!({"candidates": if self.empty { vec![] } else if input["phase"] == "payoff" {
+                    (0..count).map(|n| serde_json::json!({"beginning":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),"new_details":[format!("相容细节{n}")],
                         "actors":input["foreground"],"selection_actors":selected,"unresolved":"尚待展开的行动"})).collect::<Vec<_>>()
+                } else {
+                    (0..count).map(|n| serde_json::json!({
+                        "setup":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),
+                        "comic_mechanism":format!("一本正经地把小物当成重要线索{n}"),
+                        "foil_or_ally":"香草冷静吐槽她根本没收好东西",
+                        "sample_line":"“这可是今天最重要的发现！”",
+                        "new_details":[format!("相容细节{n}")],
+                        "actors":input["foreground"],
+                        "selection_actors":selected,
+                        "unresolved":"尚待展开的行动",
+                        "gag_premise": self.gag_premise
+                    })).collect::<Vec<_>>()
                 }})
             };
             Ok(output(value))
@@ -269,6 +376,7 @@ pub(crate) fn event_prompts() -> StartupFixture {
             .facets_mut()
             .clone_from(original.drama_designer.unwrap().facets());
         for f in drama.facets_mut() {
+            f.comedy_eligible = true;
             f.profiles.retain(|p| {
                 p.scale == nekos::components::planning::drama::realization::Scale::MultiBeat
             });

@@ -94,6 +94,44 @@ pub struct EventsResult {
     #[schemars(required, schema_with = "nullable_schema::<String>")]
     pub block_new_reason: Option<String>,
 }
+impl EventsResult {
+    pub fn schema(
+        pending_gag_id: Option<&str>,
+        pending_reactive_beat: bool,
+    ) -> Result<serde_json::Value> {
+        let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
+        if let Some(gag_id) = pending_gag_id {
+            schema["$defs"]["FactReview"]["properties"]["running_gag"] =
+                serde_json::json!({"$ref": "#/$defs/RunningGagReview"});
+            schema["$defs"]["RunningGagReview"]["properties"]["id"]["enum"] =
+                serde_json::json!([gag_id]);
+        } else {
+            schema["$defs"]["FactReview"]["properties"]["running_gag"] =
+                serde_json::json!({"type": "null"});
+        }
+        schema["$defs"]["FactReview"]["properties"]["reactive_performed"] =
+            if pending_reactive_beat {
+                serde_json::json!({"type": "boolean"})
+            } else {
+                serde_json::json!({"type": "null"})
+            };
+        for field in ["running_gag", "reactive_performed"] {
+            ensure_required(&mut schema["$defs"]["FactReview"], field);
+        }
+        ensure_required(&mut schema["$defs"]["RunningGagReview"], "beat_summary");
+        Ok(schema)
+    }
+}
+
+fn ensure_required(schema: &mut serde_json::Value, field: &str) {
+    let required = schema["required"]
+        .as_array_mut()
+        .expect("object schema has required array");
+    let key = serde_json::Value::String(field.to_owned());
+    if !required.contains(&key) {
+        required.push(key);
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CharacterizationsResult {
@@ -133,6 +171,7 @@ pub enum RecognitionResult {
     Events(EventsResult),
     Relationships(RelationshipsResult),
     Coupling(crate::components::planning::drama::ActivityCoupling),
+    ReactiveGate(crate::components::planning::drama::events::ReactiveGateVerdict),
 }
 impl RecognitionResult {
     pub fn decode(task: PlanningTask, value: serde_json::Value) -> Result<Self> {
@@ -142,6 +181,7 @@ impl RecognitionResult {
             PlanningTask::Events => Self::Events(serde_json::from_value(value)?),
             PlanningTask::Relationships => Self::Relationships(serde_json::from_value(value)?),
             PlanningTask::Coupling => Self::Coupling(serde_json::from_value(value)?),
+            PlanningTask::ReactiveGate => Self::ReactiveGate(serde_json::from_value(value)?),
             _ => {
                 return Err(ComponentError::InvalidModelOutput(
                     "task is not a recognition component".into(),
@@ -179,7 +219,9 @@ mod tests {
             "facts": {
                 "events": [],
                 "event_updates": [],
-                "hooks": []
+                "hooks": [],
+                "running_gag": null,
+                "reactive_performed": null
             }
         });
         assert!(serde_json::from_value::<EventsResult>(missing_events.clone()).is_err());
@@ -204,5 +246,19 @@ mod tests {
         let mut null_interaction = missing_interaction;
         null_interaction["activity_recheck"] = serde_json::Value::Null;
         assert!(serde_json::from_value::<InteractionResult>(null_interaction).is_ok());
+    }
+
+    #[test]
+    fn events_schema_requires_nullable_comedy_review_fields() {
+        let schema = EventsResult::schema(Some("gag-1"), true).unwrap();
+        let fact_required = schema["$defs"]["FactReview"]["required"]
+            .as_array()
+            .unwrap();
+        assert!(fact_required.contains(&json!("running_gag")));
+        assert!(fact_required.contains(&json!("reactive_performed")));
+        let gag_required = schema["$defs"]["RunningGagReview"]["required"]
+            .as_array()
+            .unwrap();
+        assert!(gag_required.contains(&json!("beat_summary")));
     }
 }

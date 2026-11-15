@@ -1,6 +1,6 @@
 # Drama 识别、选角与创作
 
-当前实现使用 v22 世界状态（v16/v17/v18/v19/v20/v21 在读取边界迁移），领域规则位于 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
+当前实现使用 v23 世界状态（v16–v22 在读取边界迁移），领域规则位于 Planning 内部的 [drama/](../src/components/planning/drama/)，规划部件在 [components/planning/](../src/components/planning/)，编排在 [orchestrator/planning.rs](../src/orchestrator/planning.rs)。模型配置入口为 [runtime.toml](../runtime.toml)，领域与 prompt 配置为 [planning.toml](../planning.toml)。
 
 ## 识别与规划
 
@@ -76,7 +76,7 @@ Interaction 只识别实际进行中的具体直接互动、场合、合理持�
 
 普通抽签抽出 `slots` 并算得各 slot 的合法命名对象集 `T`（严格过滤 `stays_in` 与 `approachable()`，不把禁止离场的场外玩家放入 `T`）与权重表 `W` 后按两条路径处理：
 - **快速路径**：若 `characterizations` 关闭，或全部 slot 在各自 `(actor, facet, T)` 内没有任何 `weight > 0` 的目录候选，不发起模型调用，直接按 `counterpart-{actor}` 在 `(T [+ None], W)` 上抽取对象并同步执行 `install()`（开启开关时 `last_trace["characterizations"]` 记为空数组）。
-- **延迟结算路径**：若 `characterizations` 开启且至少一个 slot 在 `(actor, facet, T)` 内存在 `weight > 0` 的目录候选，本轮在 `DramaState` 内存保留单轮待落定抽签（`#[serde(skip)]`，不进入 `PlanningState` v22 持久化，提交前必结清），暂不安装方向、不释放旧 `holder` 或 `required_counterpart`、也不重置压力和冷却。既有延迟 `PlanningTask::Characterizations` 一次性按目录顺序收窄所有待定 slot 在各自 `(actor, facet, T)` 内的唯一活跃候选（不新增额外模型调用，也不修改首批并行识别任务的输入），选角前只捕获证据快照与请求元数据。
+- **延迟结算路径**：若 `characterizations` 开启且至少一个 slot 在 `(actor, facet, T)` 内存在 `weight > 0` 的目录候选，本轮在 `DramaState` 内存保留单轮待落定抽签（`#[serde(skip)]`，不进入 `PlanningState` v23 持久化，提交前必结清），暂不安装方向、不释放旧 `holder` 或 `required_counterpart`、也不重置压力和冷却。既有延迟 `PlanningTask::Characterizations` 一次性按目录顺序收窄所有待定 slot 在各自 `(actor, facet, T)` 内的唯一活跃候选（不新增额外模型调用，也不修改首批并行识别任务的输入），选角前只捕获证据快照与请求元数据。
 
 `apply_draw_characterizations` 收到通过抽选边界校验的 `verdicts` 后逐 slot 结算，并依据各 slot 内命中 `verdicts` 的候选子集 `A(s)`（按 `id` 排序）分流：
 - 若 `A(s)` 为空：直接用 `counterpart-{actor}` 在完整 `(T [+ None], W)` 上抽取对象且不附带角色化，消耗的随机流与最终方向和关闭 `characterizations` 时完全一致。
@@ -128,20 +128,26 @@ Setups 的 `task` 是已结束且尚未尝试生成伏笔的完整事件清单�
 
 ## Facet 喜剧机会
 
-每个新选中的 actor/facet 独立获得一次喜剧机会，single-beat 与 multi-beat 都参与；参数由 [planning.toml](../planning.toml) 的 `drama_designer.event_designer.facet_comedy` 显式声明，推荐概率 25%。只有正常调度允许 creative 且没有优先 payoff 时抽取，不建立挂起请求、冷却或补偿。已有方向、Writer 自发表现、独立关系取向、payoff 和 setups 不参与。两个新 facet 至少一次命中的概率为 43.75%，不是每轮固定 25%。
+每个新选中的 actor/facet 只有在侧面目录 [drama-facets.json](../prompts/drama-facets.json) 中显式声明 `comedy_eligible = true` 时才参与喜剧机会抽签（`Facet.comedy_eligible: bool` 为必填字段，不向 `SelectedFacet` 及生成/审校 brief 泄漏）；`single-beat` 与 `multi-beat` 均按此资格参与，参数由 [planning.toml](../planning.toml) 的 `drama_designer.event_designer.facet_comedy` 显式声明，推荐概率 25%。只有正常调度允许 creative 且没有优先 payoff 时抽取，不建立挂起请求、冷却或补偿。已有方向、Writer 自发表现、独立关系取向、payoff 和 setups 不参与。两个具备资格的新 facet 至少一次命中的概率为 43.75%，不是每轮固定 25%。
 
-`OpeningPlan::Comedy` 持有固定的 `FacetComedyDraws`。每项由既有语义种子、独立标签 `facet-comedy-v1` 与 actor/facet 身份派生，不受 selections 顺序影响。关闭时不生成随机值；启用时比较 `[0,1)` 随机值与概率。`facet_comedy` 携带 enabled、probability、逐项 actor/facet_id/roll/requested 和汇总 requested，进入请求/缓存身份。同边界技术重试、协议纠错和返修不重抽。
+`FacetComedyDraws::prepare` 接收来自目录的 `comedy_eligible`，按既有语义种子、独立标签 `facet-comedy-v1` 与 `(seed, actor, facet_id)` 派生随机流，不受 selections 顺序影响。当 `!config.enabled` 或 `!comedy_eligible` 时，**不生成随机数**（`roll: None, requested: false`），并在逐项 `FacetComedyDraw` 诊断中显式记录 `eligible: bool`。在普通抽签结算阶段（快速路径与延迟角色化结算路径）且满足 `allow_event_design && payoff.is_none()` 时，于 `prepare_allocation(...).install()` **之前**完成 `FacetComedyDraws::prepare` 与泛化对象解锁：对于命中喜剧（`requested == true`）、`Profile.target` 属于泛化对象池（`Target::SceneParticipant` 或 `Target::SceneNpc`）且 `characterization.is_none()` 的 slot，其 `Selection.realization` 直接结算为 `Realization { scale, relationship: Relationship::Solo }` 后再统一安装，从而避免误把盲抽的旁观 NPC 作为 `required_counterpart` 驱逐其原有存活方向；`Target::Player`、`Target::Specific` 及 `characterization.is_some()` 的固有/角色化对象以及 `stays_in` 约束、`strongly_coupled` 门控均原样保留。同一 `FacetComedyDraws` 结果直接传递给后续 `CreativePlanning`，不再二次重算；同边界技术重试、协议纠错和返修不重抽。
 
-零命中不调用生成、审核或返修。同轮多命中合成一批候选，只选择一份引子并审核，必要时返修一次。`task` 明确提供 direction_id 与命中 selections；包含各自 scale、角色化和必要对象，完整方向不被筛掉。引子只要求命中者，未命中者可以自然参与。single-beat 不因喜剧升级成跨轮义务。配置与模型分别为 comedy、comedy_review、comedy_revision，不再有普通 Opening 生成入口。
+零命中不调用生成、审核或返修。同轮多命中合成一批结构化喜剧包袱核候选（`ComedyOpenings`），`PlanningTask::Comedy` 允许返回 `0..=candidate_count` 条候选（空数组 `[]` 表示无合适笑点，不因少于上限报错），组件按 `setup.trim()` 去重并在合法候选中按固定种子等权抽取一条；`task` 明确提供 `direction_id` 与命中 `selections`（含各自 `scale`、角色化与必要对象），完整方向不被筛掉。包袱核只要求命中者，`actors` 须属于 `foreground` 并包含全部 `selection_actors` 及必需对象，未命中在场同伴可自然参与垫话或接招。`single-beat` 不因喜剧升级成跨轮义务。配置与模型分别为 `comedy`、`comedy_review`、`comedy_revision`（`planning.toml` 默认设置 `comedy_review_enabled = false`，关闭前置独立审校时由 Writer 边界与初稿后的多路 `audits`/`verification` `ProposalKind::Opening` 否决兜底）。
 
-候选的 `beginning` 提供具体、可接话的喜剧引子，必要时带一句关键台词；后续回应、往返和笑点落点交给 Writer。生成范围以 [comedy prompt](../prompts/planning/comedy.md) 为准。这里的引子不是 setups/payoff 的伏笔对象；共享 `Opening` 内容载荷保持不变，不能把反应链移到 new_details 或 unresolved 绕过范围。
+`ComedyOpening` 与 `Payoff` 使用的 `Opening` 各自独立：方向与喜剧提案使用 `ComedyOpening { setup, comic_mechanism, foil_or_ally, sample_line, new_details, actors, selection_actors, unresolved }`，而 `Payoff`（`SelectedPayoff`、`ProposalContent::Payoff`）保持 `Opening { beginning, new_details, actors, selection_actors, unresolved }` 不变。生成范围以 [comedy prompt](../prompts/planning/comedy.md) 为准，要求直写人物逻辑反差与当拍互动闭环，禁用现代职场/理工/公文术语、呛水摔跤套路与捏造前史。
 
-喜剧引子仍是可调整的未发生提案，不建立角色知识、意愿、承诺或实际事件，不预定玩家的新对白、行动与决定。Writer 初稿和返修在采用引子时保留其具体联系或关键措辞，自行组织自然回应，不要求逐字照抄、当轮完成笑点或追加旁观总结；不增加全局喜剧要求。Comedy review 仍只审既有行动的因果衔接，不把省略后续回应判为缺漏，不评分笑点；revision 局部修复并保留相容引子，冲突部分可调整或放弃。实际状态仍仅由已提交正文建立。
+喜剧包袱核仍是可调整的未发生提案，不建立角色知识、意愿、承诺或实际事件，不预定玩家的新对白、行动与决定。Writer 初稿和返修在采用时围绕其具体由头、反差机制与接招方向自然成文，化用 `sample_line` 而非机械照抄，与事实、人设或玩家输入冲突时优先服从事实与玩家边界并自行调整或放弃。若显式开启 `comedy_review_enabled = true`，`ComedyReview` 只审查既有行动因果衔接与在场/玩家/scale 边界、不给笑点打分；`ComedyRevision` 固定返回恰好 `1` 条候选且保留原 `actors` 与 `selection_actors`。
 
-候选按资格检查与抽签选择。没有合法候选或引子被否决时只撤去引子，原方向及正常压力/冷却记账保留；不补发、不重抽、不转普通生成。`opening_trace.facet_comedy` 保存逐项抽签及汇总，零命中也有诊断，随正常提交落盘。失败不提交世界变化，不记录“喜剧成功”。旧世界迁至 v22，处理见 [持久化](persistence.md#v22-普通-opening-退役)。
+没有合法候选、返回 `[]` 或提案被 `ProposalKind::Opening` 否决时只撤去 `opening`（置为 `None`），保留原方向（含已解锁的 `Relationship::Solo` 与 `scale`/`stays_in`）及正常压力/冷却记账；不补发、不重抽、不转普通生成。`opening_trace.facet_comedy` 保存逐项抽签及汇总，零命中也有诊断，随正常提交落盘。失败不提交世界变化，不记录“喜剧成功”。旧世界迁至 v24，处理见 [持久化](persistence.md#v24-反应式吐槽与多拍连续回状态)；本次演进的动因、对照实验结论与不采用方案见 [采用方案](comedy-beat-proposal.md)。
 
-沿用简短引子的依据来自此前两个场景各四次、每组八份正文的离线对照：引子组更容易出现不同的具体接话路径，正文较短；主观评读中较突出局部落点为引子组3/8、梗概组1/8，但前者两份重复同一种关系矛盾。两组均存在声线和编造前史问题，且未经过生产返修，不能证明稳定的强喜剧概率提升。本次删除普通 Opening 首先减少调用；六个无 Opening 首轮及十二个完整续写的实验只支持有限可运行性，不证明正文质量提升。迁移决策与限制见 [采用方案](facet-comedy-proposal.md)。
+验证覆盖显式 `comedy_eligible` 校验与抽样确定性、前置泛化对象解锁与独占成员保护、`ComedyOpening` 契约与 `0..=candidate_count` 候选验收、`comedy_review_enabled` 开关与后置 `ProposalKind::Opening` 否决、`setups`/`payoff` 隔离以及 v24 存档迁移。真实效果须分别观察构思差异、人物吻合和正文表现，不以触发率或模型自评分代替质量评估。
 
-没有采用完整反应链（容易固定惯用展开）、强制照抄完整对话（会传递不合适措辞）、另加对话生成阶段（增加调用且尚无必要性证据）、全局增强 Writer（影响所有场景）、固定喜剧套路或模型评分调频（缺少可靠判定）。组件所有权、workflow 调度与原子提交规则保持不变；Inference/Storage 无喜剧业务分支。
+## 反应式吐槽入口与多拍连续回（`RunningGag`）
 
-验证覆盖显式配置及概率边界、独立抽样、生成/审校/返修一致、失败重放、配置改变后的缓存失效、空候选不补发，以及 setups/payoff 隔离。真实效果须分别观察构思差异、人物吻合和正文表现，不以触发率或模型自评分代替质量评估。
+当未安装新方向或已有活跃连续回时，Drama 规划通过独立入口与 `RunningGag` 状态机覆盖日常反应式吐槽与跨轮阶梯加码，详细设计与实验依据见 [反应式吐槽与多拍连续回提案](reactive-multibeat-comedy-proposal.md)：
+
+1. **Batch-1 并行门控（`PlanningTask::ReactiveGate`）**：当 `drama_designer.enabled && event_designer.reactive_comedy.enabled`、`reactive_cooldown_remaining == 0` 且无活跃/待核验 `RunningGag` 时，在识别阶段并发发出 `ReactiveGate`，输出 `ReactiveGateVerdict { should_trigger, tone_category, hook_summary, prohibition_reason }`（纯温存、安静休息、严肃协调与平淡过渡严格静默）。
+2. **四级互斥 `CreativeTarget` 优先级**：当 `!strongly_coupled()` 且 `block_new_reason.is_none()` 时，每轮至多选择一个主目标：`Payoff > ComedyEscalation > FacetComedy > ReactiveComedy`。其中 `ComedyEscalation` 在同轮安装普通方向时屏蔽 `FacetComedyDraws` 以避免双喜剧撞车；`ReactiveComedy` 仅在本轮未安装新方向（`new_direction.is_none()`）、冷却归零、`foreground` 含非玩家 NPC 且 `ReactiveGate` 放行并通过 `reactive_comedy.probability` 确定性抽签时触发，不创建 `Direction`、不占 `max_direction_actors`、不修改普通压力与冷却。
+3. **`RunningGag` 立项与 `single_beat` 边界**：`ReactiveComedy`（携带非空 `gag_premise`）或包含至少一项 `Scale::MultiBeat` 侧面的 `FacetComedy`（携带非空 `gag_premise`）可立项 `status = Proposed` 的 `RunningGag`（全 `Scale::SingleBeat` 方向强制 `gag_premise == None`）。`RunningGag` 独立于 `Direction` 生命周期保存，原 `Direction` 在 `T+1` 正常归档。
+4. **终稿核验与两段式弹性拍数**：Batch-1 的 `Events` 依据 `event_turns` 核验 `facts.running_gag` 与 `facts.reactive_performed`；未在终稿实际演出时丢弃 `Proposed` 或 `Dropped` 既有 `Active` 实例，绝不把未演出提案带入下一拍。演出确认后 `current_beat += 1` 并追加 `beat_summary` 至 `prior_beats`；若 `closed_in_narrative == true`、`pending_resolution == true` 或 `current_beat >= hard_max_beats` 则转为 `Resolved` 归档（源自 `ReactiveComedy` 的在演出/收束后启动 `reactive_cooldown_remaining`）。`PlanningTask::ComedyEscalation` 根据 `(next_beat, soft_beats, hard_max_beats, current_input)` 动态约束请求 Schema 中的 `allowed_decisions`：第 2 拍允许 `Escalate`/`Resolve`/`Drop`（鼓励自然见顶时提前收束）；`soft_beats <= next_beat < hard_max_beats` 时空白输入确定性禁止 `Escalate`，非空输入标注 `past_soft_horizon = true` 仅在玩家主动续火且有新台阶时允许 `Escalate`；到达 `hard_max_beats` 时仅允许 `Resolve`/`Drop`。若发生强耦合、禁止新介入、优先 `Payoff` 或核心 `actors` 全部离场，活跃 `RunningGag` 自动 `Dropped` 退场。
+5. **Writer 投影与否决清理**：`WriterBrief.comedy_beat` 仅向 Writer 投影只读 `{ kind, closing_beat, ... }`（不暴露内部拍数账本）；`ProposalCatalog` 新增 `reactive_comedy:<id>:turn-<n>` 与 `comedy_escalation:<gag_id>:turn-<n>`，遭 `audits`/`verification` 打回时立即清空 `selected_comedy_beat` 并在首拍或 `FuturePlan` 打回时同步清理/终止 `RunningGag`。

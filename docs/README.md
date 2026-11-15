@@ -6,6 +6,10 @@
 
 ## 当前文档
 
+已批准并实施的反应式吐槽与多拍连续回方案：[反应式吐槽入口与多拍连续回加码机制提案](reactive-multibeat-comedy-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会) 与 [正文重复修正](repetition.md)。
+
+已批准并实施的喜剧包袱核与侧面资格方案：[结构化喜剧包袱核、侧面喜剧资格与泛化对象解锁提案](comedy-beat-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会)。
+
 已批准的迁移及取舍：[普通 Opening 删除与 facet 喜剧迁移方案](facet-comedy-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会)。
 
 已批准的表达任务重构与取舍：[模型专属表达识别任务配置提案](expression-task-configuration-proposal.md)；当前契约见[表达控制](expression-controls.md)。

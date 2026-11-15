@@ -516,13 +516,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .clients
                 .audits
                 .iter()
-                .map(|(id, c)| {
-                    (
-                        id.as_str().to_string(),
-                        c.backend_name().to_string(),
-                        c.model_name().to_string(),
-                    )
-                })
+                .map(|(id, c)| (id.as_str().into(), c.backend_name().into(), c.model_name().into()))
                 .collect(),
             repetition: (
                 self.review.repetition.enabled,
@@ -556,8 +550,69 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 })
                 .collect(),
             drama_enabled: self.planner.as_ref().is_some_and(|p| p.drama().is_some()),
+            facet_comedy: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
+                let ed = d.event_designer();
+                DebugFacetComedyConfig {
+                    enabled: ed.facet_comedy.enabled,
+                    probability: ed.facet_comedy.probability,
+                    eligible_facets: d.facets().iter().filter(|f| f.comedy_eligible).count(),
+                    total_facets: d.facets().len(),
+                    candidate_count: ed.comedy.candidate_count,
+                    comedy_review_enabled: ed.comedy_review_enabled,
+                }
+            }),
+            reactive_comedy: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
+                let rc = &d.event_designer().reactive_comedy;
+                DebugReactiveComedyConfig {
+                    enabled: rc.enabled,
+                    cooldown_turns: rc.cooldown_turns,
+                    probability: rc.probability,
+                    candidate_count: rc.candidate_count,
+                }
+            }),
+            comedy_escalation: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
+                let ce = &d.event_designer().comedy_escalation;
+                DebugComedyEscalationConfig {
+                    enabled: ce.enabled,
+                    soft_beats: ce.soft_beats,
+                    hard_max_beats: ce.hard_max_beats,
+                }
+            }),
+            reactive_gate_window: self
+                .planner
+                .as_ref()
+                .and_then(|p| {
+                    p.input_windows
+                        .get(&crate::components::planning::PlanningTask::ReactiveGate)
+                        .copied()
+                }),
         }
     }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugFacetComedyConfig {
+    pub enabled: bool,
+    pub probability: f64,
+    pub eligible_facets: usize,
+    pub total_facets: usize,
+    pub candidate_count: usize,
+    pub comedy_review_enabled: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugReactiveComedyConfig {
+    pub enabled: bool,
+    pub cooldown_turns: usize,
+    pub probability: f64,
+    pub candidate_count: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugComedyEscalationConfig {
+    pub enabled: bool,
+    pub soft_beats: usize,
+    pub hard_max_beats: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -575,6 +630,10 @@ pub struct DebugConfigInfo {
     pub planner_enabled: bool,
     pub planning_tasks: Vec<(String, bool, String, String)>,
     pub drama_enabled: bool,
+    pub facet_comedy: Option<DebugFacetComedyConfig>,
+    pub reactive_comedy: Option<DebugReactiveComedyConfig>,
+    pub comedy_escalation: Option<DebugComedyEscalationConfig>,
+    pub reactive_gate_window: Option<usize>,
 }
 
 struct GeneratedTurnArtifacts {

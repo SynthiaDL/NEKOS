@@ -30,8 +30,22 @@ pub(super) struct DramaTrace {
     pub characterizations: Option<Vec<crate::components::planning::characterization::DrawTrace>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub realizations: Option<Vec<Selection>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reactive_comedy: Option<ReactiveComedyTrace>,
     pub pressure_after: f64,
     pub cooldown_after: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct ReactiveComedyTrace {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<super::events::ReactiveGateVerdict>,
+    pub probability: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roll: Option<f64>,
+    pub triggered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,6 +88,7 @@ impl DramaTrace {
             kept_in_scene: None,
             characterizations: None,
             realizations: None,
+            reactive_comedy: None,
             pressure_after: state.pressure,
             cooldown_after: state.cooldown_remaining,
         }

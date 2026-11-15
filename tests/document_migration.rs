@@ -38,7 +38,7 @@ async fn v16_load_migrates_at_the_visible_commit_boundary_without_rewriting_hist
     let storage = Storage::open(&path).await.unwrap();
     let session = storage.get_session("session").await.unwrap();
     let migrated = planning_state(&storage, &session.boundary()).await.unwrap();
-    assert_eq!(migrated.version, 22);
+    assert_eq!(migrated.version, PlanningState::VERSION);
     assert_eq!(json!(migrated.drama.as_ref().unwrap().pressure), json!(0.0));
     let stored = storage
         .document_at(&session.boundary(), "nekos.planning")

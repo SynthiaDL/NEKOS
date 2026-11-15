@@ -1,4 +1,4 @@
-version = 7
+version = 8
 database = ".nekos/nekos_v3.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
@@ -169,9 +169,9 @@ thinking = "enabled"
 
 [planning.comedy]
 backend = "antigravity"
-model = "gemini-3.8-flash-low"
+model = "gemini-4-argon-low"
 reasoning_effort = "low"
-thinking = "enabled"
+thinking = "backend"
 
 [planning.payoff]
 backend = "antigravity"
@@ -187,9 +187,27 @@ thinking = "backend"
 
 [planning.comedy_revision]
 backend = "antigravity"
-model = "gemini-3.8-flash-low"
+model = "gemini-4-argon-low"
 reasoning_effort = "low"
-thinking = "enabled"
+thinking = "backend"
+
+[planning.reactive_gate]
+backend = "antigravity"
+model = "gemini-4-argon-low"
+reasoning_effort = "low"
+thinking = "backend"
+
+[planning.reactive_comedy]
+backend = "antigravity"
+model = "gemini-4-argon-low"
+reasoning_effort = "low"
+thinking = "backend"
+
+[planning.comedy_escalation]
+backend = "antigravity"
+model = "gemini-4-argon-low"
+reasoning_effort = "low"
+thinking = "backend"
 
 [repetition]
 backend = "codex-app-server"

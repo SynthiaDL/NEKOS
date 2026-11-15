@@ -1060,13 +1060,37 @@ fn debug_state_and_config_and_planning_render_details() {
         expression_tasks: vec![],
         planner_enabled: false,
         planning_tasks: vec![],
-        drama_enabled: false,
+        drama_enabled: true,
+        facet_comedy: Some(nekos::orchestrator::DebugFacetComedyConfig {
+            enabled: true,
+            probability: 0.25,
+            eligible_facets: 23,
+            total_facets: 41,
+            candidate_count: 3,
+            comedy_review_enabled: false,
+        }),
+        reactive_comedy: Some(nekos::orchestrator::DebugReactiveComedyConfig {
+            enabled: true,
+            cooldown_turns: 2,
+            probability: 1.0,
+            candidate_count: 3,
+        }),
+        comedy_escalation: Some(nekos::orchestrator::DebugComedyEscalationConfig {
+            enabled: true,
+            soft_beats: 3,
+            hard_max_beats: 5,
+        }),
+        reactive_gate_window: Some(4),
     };
     render_config(&mut config_out, &config).unwrap();
     let config_str = String::from_utf8(config_out).unwrap();
     assert!(config_str.contains("绑定=rep_backend:rep_model"), "{config_str}");
+    assert!(
+        config_str.contains("侧面喜剧: 启用=true, 概率=0.25, 具备喜剧资格侧面=23/41, 候选数=3, 前置审校=false"),
+        "{config_str}"
+    );
 
-    // 3. render_planning summary
+    // 3. render_planning summary & drama_debug ComedyOpening summary
     let mut plan_out = Vec::new();
     let mut planning_state = PlanningState::default();
     planning_state.background.actors.insert(
@@ -1081,5 +1105,87 @@ fn debug_state_and_config_and_planning_render_details() {
     let plan_str = String::from_utf8(plan_out).unwrap();
     assert!(plan_str.contains("红豆@厨房"), "{plan_str}");
     assert!(plan_str.contains("背景人物数: 1"), "{plan_str}");
+}
+
+#[test]
+fn debug_drama_renders_comedy_opening_summary() {
+    let mut drama = nekos::components::planning::drama::DramaState::default();
+    drama
+        .directions
+        .push(nekos::components::planning::drama::Direction {
+            core: nekos::components::planning::drama::DirectionCore {
+                id: "dir-1".into(),
+                selections: vec![],
+                created_turn: 1,
+                created_at: "2026-10-01T12:00:00Z".into(),
+                status: nekos::components::planning::drama::Status::Pending,
+                evidence: vec![],
+                reason: String::new(),
+            },
+            opening: Some(nekos::components::planning::drama::events::ComedyOpening {
+                setup: "把点心盒当成机密档案".into(),
+                comic_mechanism: "一本正经的歪理升级".into(),
+                foil_or_ally: "香草冷面拆穿".into(),
+                sample_line: "“这是绝密文件。”".into(),
+                new_details: vec![],
+                actors: vec!["巧克力".into(), "香草".into()],
+                selection_actors: vec!["巧克力".into()],
+                unresolved: "香草是否拆穿".into(),
+                gag_premise: None,
+            }),
+        });
+    drama.last_trace = Some(serde_json::json!({
+        "turn": 1,
+        "facet_comedy": {
+            "enabled": true,
+            "probability": 0.25,
+            "requested": true,
+            "facets": [{"actor": "巧克力", "facet_id": "chocola_1", "eligible": true, "roll": 0.1, "requested": true}]
+        }
+    }));
+    let drama_summary = super::drama_debug::format(Some(&drama), 1, None).unwrap();
+    assert!(drama_summary.contains("喜剧包袱核："), "{drama_summary}");
+    assert!(
+        drama_summary.contains("触发由头：把点心盒当成机密档案"),
+        "{drama_summary}"
+    );
+    assert!(
+        drama_summary.contains("喜剧机制：一本正经的歪理升级"),
+        "{drama_summary}"
+    );
+    let drama_draw = super::drama_debug::format(
+        Some(&drama),
+        1,
+        Some(&super::command::DramaAction::Draw),
+    )
+    .unwrap();
+    assert!(drama_draw.contains("具备喜剧资格：是"), "{drama_draw}");
+}
+
+#[test]
+fn debug_drama_renders_running_gag_and_reactive_cooldown() {
+    use nekos::components::planning::drama::events::{
+        RunningGag, RunningGagOrigin, RunningGagStatus,
+    };
+
+    let mut drama = nekos::components::planning::drama::DramaState::default();
+    drama.creative.reactive_cooldown_remaining = 2;
+    drama.creative.running_gag = Some(RunningGag {
+        id: "gag-debug-1".into(),
+        origin: RunningGagOrigin::ReactiveComedy,
+        premise: "把菜单当暗号".into(),
+        actors: vec!["巧克力".into(), "香草".into()],
+        current_beat: 2,
+        prior_beats: vec!["第一拍".into()],
+        pending_beat_review: true,
+        pending_resolution: false,
+        status: RunningGagStatus::Active,
+        end_reason: None,
+        source_turn: 1,
+    });
+    let summary = super::drama_debug::format(Some(&drama), 2, None).unwrap();
+    assert!(summary.contains("反应式冷却剩余：2 轮"), "{summary}");
+    assert!(summary.contains("gag-debug-1"), "{summary}");
+    assert!(summary.contains("把菜单当暗号"), "{summary}");
 }
 

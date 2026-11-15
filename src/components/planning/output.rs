@@ -67,12 +67,25 @@ pub struct WritingView<'a> {
     pub relationship_characterization: Option<RelationshipView<'a>>,
 }
 
+/// Read-only running gag progression context for repetition review.
+#[derive(Serialize)]
+pub struct RunningGagRepetitionView<'a> {
+    pub id: &'a str,
+    pub premise: &'a str,
+    pub actors: &'a [String],
+    pub next_beat: usize,
+    pub closing_beat: bool,
+    pub prior_beats: &'a [String],
+}
+
 /// Read-only provenance for repetition review. Directions remain creative requirements;
 /// proposal references identify uncommitted implementations, never cancellation authority.
 #[derive(Serialize)]
 pub struct RepetitionView<'a> {
     pub writing: WritingView<'a>,
     pub proposals: &'a [super::proposals::Proposal],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_running_gag: Option<RunningGagRepetitionView<'a>>,
 }
 impl RepetitionView<'_> {
     pub fn references(&self) -> Vec<&str> {
@@ -89,6 +102,8 @@ impl RepetitionView<'_> {
                     p.kind(),
                     super::proposals::ProposalKind::Opening
                         | super::proposals::ProposalKind::Payoff
+                        | super::proposals::ProposalKind::ReactiveComedy
+                        | super::proposals::ProposalKind::ComedyEscalation
                 )
             })
             .map(|p| p.reference.as_str())
@@ -235,7 +250,17 @@ mod repetition_tests {
                 reference: "opening:d1:turn-4".into(),
                 content: ProposalContent::Opening {
                     direction_id: "d1".into(),
-                    opening: opening.clone(),
+                    opening: crate::components::planning::drama::events::ComedyOpening {
+                        setup: "起手".into(),
+                        comic_mechanism: "机制".into(),
+                        foil_or_ally: "接招".into(),
+                        sample_line: "台词".into(),
+                        new_details: vec![],
+                        actors: vec!["香草".into()],
+                        selection_actors: vec!["香草".into()],
+                        unresolved: "眼前互动".into(),
+                        gag_premise: None,
+                    },
                 },
             },
             Proposal {
@@ -269,6 +294,7 @@ mod repetition_tests {
         let view = RepetitionView {
             writing: inputs.writing_view(None, 4),
             proposals: &proposals,
+            active_running_gag: None,
         };
         assert_eq!(
             view.references(),

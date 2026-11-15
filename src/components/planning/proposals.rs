@@ -67,12 +67,14 @@ pub enum ProposalKind {
     Opening,
     Setup,
     Payoff,
+    ReactiveComedy,
+    ComedyEscalation,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProposalContent {
     Opening {
         direction_id: String,
-        opening: crate::components::planning::drama::events::Opening,
+        opening: crate::components::planning::drama::events::ComedyOpening,
     },
     Setup {
         hook_id: String,
@@ -81,6 +83,14 @@ pub enum ProposalContent {
     Payoff {
         hook_id: String,
         opening: crate::components::planning::drama::events::Opening,
+    },
+    ReactiveComedy {
+        beat_id: String,
+        opening: crate::components::planning::drama::events::ComedyOpening,
+    },
+    ComedyEscalation {
+        gag_id: String,
+        opening: crate::components::planning::drama::events::ComedyOpening,
     },
 }
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -95,6 +105,8 @@ impl Proposal {
             ProposalContent::Opening { .. } => ProposalKind::Opening,
             ProposalContent::Setup { .. } => ProposalKind::Setup,
             ProposalContent::Payoff { .. } => ProposalKind::Payoff,
+            ProposalContent::ReactiveComedy { .. } => ProposalKind::ReactiveComedy,
+            ProposalContent::ComedyEscalation { .. } => ProposalKind::ComedyEscalation,
         }
     }
     pub fn owner_id(&self) -> &str {
@@ -103,6 +115,8 @@ impl Proposal {
             ProposalContent::Setup { hook_id, .. } | ProposalContent::Payoff { hook_id, .. } => {
                 hook_id
             }
+            ProposalContent::ReactiveComedy { beat_id, .. } => beat_id,
+            ProposalContent::ComedyEscalation { gag_id, .. } => gag_id,
         }
     }
 }
@@ -116,6 +130,7 @@ struct ProposalWire {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 enum ProposalContentWire {
+    ComedyOpening(crate::components::planning::drama::events::ComedyOpening),
     Opening(crate::components::planning::drama::events::Opening),
     Setup(crate::components::planning::drama::events::HookCandidate),
 }
@@ -123,7 +138,7 @@ impl TryFrom<ProposalWire> for Proposal {
     type Error = String;
     fn try_from(w: ProposalWire) -> std::result::Result<Self, Self::Error> {
         let content = match (w.kind, w.content) {
-            (ProposalKind::Opening, ProposalContentWire::Opening(opening)) => {
+            (ProposalKind::Opening, ProposalContentWire::ComedyOpening(opening)) => {
                 ProposalContent::Opening {
                     direction_id: w.owner_id,
                     opening,
@@ -138,6 +153,18 @@ impl TryFrom<ProposalWire> for Proposal {
             (ProposalKind::Payoff, ProposalContentWire::Opening(opening)) => {
                 ProposalContent::Payoff {
                     hook_id: w.owner_id,
+                    opening,
+                }
+            }
+            (ProposalKind::ReactiveComedy, ProposalContentWire::ComedyOpening(opening)) => {
+                ProposalContent::ReactiveComedy {
+                    beat_id: w.owner_id,
+                    opening,
+                }
+            }
+            (ProposalKind::ComedyEscalation, ProposalContentWire::ComedyOpening(opening)) => {
+                ProposalContent::ComedyEscalation {
+                    gag_id: w.owner_id,
                     opening,
                 }
             }
@@ -204,6 +231,30 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
                 opening: payoff.opening.clone(),
             },
         });
+    }
+    if let Some(beat) = &state.creative.selected_comedy_beat {
+        match &beat.kind {
+            crate::components::planning::drama::events::StandaloneComedyKind::Reactive => {
+                out.push(Proposal {
+                    reference: format!("reactive_comedy:{}:turn-{turn}", beat.id),
+                    content: ProposalContent::ReactiveComedy {
+                        beat_id: beat.id.clone(),
+                        opening: beat.opening.clone(),
+                    },
+                });
+            }
+            crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
+                gag_id,
+            } => {
+                out.push(Proposal {
+                    reference: format!("comedy_escalation:{gag_id}:turn-{turn}"),
+                    content: ProposalContent::ComedyEscalation {
+                        gag_id: gag_id.clone(),
+                        opening: beat.opening.clone(),
+                    },
+                });
+            }
+        }
     }
     out
 }
@@ -470,9 +521,10 @@ impl Serialize for ProposalContent {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         match self {
-            Self::Opening { opening, .. } | Self::Payoff { opening, .. } => {
-                opening.serialize(serializer)
-            }
+            Self::Opening { opening, .. }
+            | Self::ReactiveComedy { opening, .. }
+            | Self::ComedyEscalation { opening, .. } => opening.serialize(serializer),
+            Self::Payoff { opening, .. } => opening.serialize(serializer),
             Self::Setup { candidate, .. } => candidate.serialize(serializer),
         }
     }
@@ -500,7 +552,7 @@ mod wire_tests {
 
     #[test]
     fn proposal_wire_dispatches_content_by_kind() {
-        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"beginning":"begin","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next"}});
+        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"setup":"begin","comic_mechanism":"mechanism","foil_or_ally":"foil","sample_line":"line","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
         let opening: Proposal = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(opening.owner_id(), "d");
         assert_eq!(serde_json::to_value(opening).unwrap(), wire);

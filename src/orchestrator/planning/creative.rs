@@ -117,7 +117,7 @@ impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
                     &task,
                     creative.timeout_seconds(task.task),
                     &mut events,
-                    |value| selected.prepare_revision(value),
+                    |value| selected.prepare_revision(value, creative.player()),
                 )
                 .await;
             self.record_events(&task, events, trace).await?;

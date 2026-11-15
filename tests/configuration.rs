@@ -574,7 +574,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
     assert!(RuntimeConfigFile::parse(&toml::to_string(&old).unwrap()).is_err());
 
     assert!(
-        RuntimeConfigFile::parse(&source.replacen("version = 7", "version = 6", 1))
+        RuntimeConfigFile::parse(&source.replacen("version = 8", "version = 7", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -683,7 +683,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("version = 6", "version = 5", 1),
+            &source.replacen("version = 7", "version = 6", 1),
             Path::new(".")
         )
         .is_err()
@@ -1548,4 +1548,101 @@ fn expression_ruleset_v2_rejects_v1_legacy_fields_and_legacy_context_keys() {
             "legacy field {legacy} must be rejected"
         );
     }
+}
+
+#[test]
+fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_version_gated() {
+    let runtime_source = include_str!("../runtime.toml");
+    let planning_source = include_str!("../planning.toml");
+
+    // Current versions (runtime v8, planning v7) load cleanly; obsolete versions are rejected.
+    let runtime = nekos::config::RuntimeConfigFile::parse(runtime_source)
+        .unwrap()
+        .resolve(Path::new("runtime.toml"), |_| None)
+        .unwrap();
+    assert!(
+        runtime
+            .planning()
+            .contains_key(&nekos::components::planning::PlanningTask::ReactiveGate)
+    );
+    assert!(
+        runtime
+            .planning()
+            .contains_key(&nekos::components::planning::PlanningTask::ReactiveComedy)
+    );
+    assert!(
+        runtime
+            .planning()
+            .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
+    );
+
+    let obsolete_runtime = runtime_source.replacen("version = 8", "version = 7", 1);
+    assert!(
+        nekos::config::RuntimeConfigFile::parse(&obsolete_runtime)
+            .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
+            .is_err()
+    );
+    let obsolete_planning = planning_source.replacen("version = 7", "version = 6", 1);
+    assert!(
+        crate::common::config_with_source("planning_config", &obsolete_planning, Path::new("."))
+            .is_err()
+    );
+
+    let planning =
+        crate::common::config_with_source("planning_config", planning_source, Path::new("."))
+            .unwrap();
+    let designer = planning.drama_designer.as_ref().unwrap().event_designer();
+    assert!(designer.reactive_comedy.enabled);
+    assert_eq!(designer.reactive_comedy.cooldown_turns, 2);
+    assert!((designer.reactive_comedy.probability - 1.0).abs() < f64::EPSILON);
+    assert!(designer.comedy_escalation.enabled);
+    assert_eq!(designer.comedy_escalation.soft_beats, 3);
+    assert_eq!(designer.comedy_escalation.hard_max_beats, 5);
+
+    // Invalid bounds, missing fields, and unknown fields are rejected even when disabled.
+    for bad in [
+        planning_source.replace("probability = 1.0", "probability = -0.1"),
+        planning_source.replace("probability = 1.0", "probability = 1.1"),
+        planning_source.replace("probability = 1.0", "probability = nan"),
+        planning_source.replace("soft_beats = 3", "soft_beats = 1"),
+        planning_source.replace("hard_max_beats = 5", "hard_max_beats = 2"),
+        planning_source.replace("cooldown_turns = 2\n", ""),
+        planning_source.replace(
+            "[drama_designer.event_designer.comedy_escalation]\n",
+            "[drama_designer.event_designer.comedy_escalation]\nextra_key = true\n",
+        ),
+        planning_source.replace(
+            "[drama_designer.event_designer.reactive_comedy]\nenabled = true",
+            "[drama_designer.event_designer.reactive_comedy]\nenabled = false",
+        )
+        .replace("soft_beats = 3", "soft_beats = 1"),
+    ] {
+        assert!(
+            crate::common::config_with_source("planning_config", &bad, Path::new(".")).is_err()
+        );
+    }
+
+    // Disabling reactive_comedy skips requiring planner.instructions_files.reactive_gate and runtime clients.
+    let disabled_reactive_planning = planning_source
+        .replace(
+            "[drama_designer.event_designer.reactive_comedy]\nenabled = true",
+            "[drama_designer.event_designer.reactive_comedy]\nenabled = false",
+        )
+        .replace("reactive_gate = \"prompts/planning/reactive-gate.md\"\n", "");
+    assert!(
+        crate::common::config_with_source(
+            "planning_config",
+            &disabled_reactive_planning,
+            Path::new("."),
+        )
+        .is_ok()
+    );
+    let disabled_reactive_runtime = runtime_source
+        .replace("[planning.reactive_gate]", "[planning.unused_rg_disabled]")
+        .replace("[planning.reactive_comedy]", "[planning.unused_rc_disabled]");
+    assert!(
+        nekos::config::RuntimeConfigFile::parse(&disabled_reactive_runtime)
+            .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
+            .is_err()
+    );
 }

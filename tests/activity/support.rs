@@ -41,6 +41,8 @@ pub(super) fn fixture(
     config.characterizations_mut().candidates.clear();
     config.event_designer_mut().comedy_review_enabled = false;
     config.event_designer_mut().facet_comedy.enabled = false;
+    config.event_designer_mut().reactive_comedy.enabled = false;
+    config.event_designer_mut().comedy_escalation.enabled = false;
     config.intervention_mut().activity_coupling.enabled = false;
     config
         .intervention_mut()
@@ -55,6 +57,7 @@ pub(super) fn fixture(
         description: "play".into(),
         boundary: None,
         impact: Impact::SingleOrMultiBeat,
+        comedy_eligible: true,
         profiles: default_profiles()
             .into_iter()
             .filter(|p| p.scale == Scale::SingleBeat)

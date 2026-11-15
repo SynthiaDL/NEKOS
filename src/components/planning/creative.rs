@@ -9,6 +9,8 @@ use crate::components::planning::WorldPlanningSession;
 use crate::components::planning::drama::ConfigChecked;
 use crate::components::planning::drama::DramaConfig;
 use crate::components::planning::drama::DramaState;
+use crate::components::planning::drama::events::ComedyOpening;
+use crate::components::planning::drama::events::ComedyOpenings;
 use crate::components::planning::drama::events::ComedyReview;
 use crate::components::planning::drama::events::HookProposals;
 use crate::components::planning::drama::events::Opening;
@@ -30,26 +32,25 @@ pub(crate) struct FacetComedyDraws {
     requested: bool,
 }
 #[derive(Debug, Clone, Serialize, PartialEq)]
-struct FacetComedyDraw {
+pub(crate) struct FacetComedyDraw {
     actor: String,
     facet_id: String,
+    eligible: bool,
     roll: Option<f64>,
     requested: bool,
 }
 impl FacetComedyDraws {
-    fn prepare(
+    pub(crate) fn prepare_eligible(
         config: &crate::components::planning::drama::events::FacetComedyConfig,
         seed: &str,
-        selections: &[crate::components::planning::drama::Selection],
+        candidates: &[(&str, &str, bool)],
     ) -> Self {
         use rand::{Rng, SeedableRng, rngs::StdRng};
         use sha2::{Digest, Sha256};
-        let facets: Vec<_> = selections
+        let facets: Vec<_> = candidates
             .iter()
-            .map(|selection| {
-                let actor = &selection.actor;
-                let facet_id = &selection.facet.id;
-                let roll = config.enabled.then(|| {
+            .map(|&(actor, facet_id, eligible)| {
+                let roll = (config.enabled && eligible).then(|| {
                     let mut rng = StdRng::from_seed(
                         Sha256::digest(format!("{seed}\nfacet-comedy-v1\n{actor:?}\n{facet_id:?}"))
                             .into(),
@@ -57,8 +58,9 @@ impl FacetComedyDraws {
                     rng.random::<f64>()
                 });
                 FacetComedyDraw {
-                    actor: actor.clone(),
-                    facet_id: facet_id.clone(),
+                    actor: actor.to_owned(),
+                    facet_id: facet_id.to_owned(),
+                    eligible,
                     requested: roll.is_some_and(|value| value < config.probability),
                     roll,
                 }
@@ -71,10 +73,13 @@ impl FacetComedyDraws {
             facets,
         }
     }
-    fn includes(&self, selection: &crate::components::planning::drama::Selection) -> bool {
+    pub(crate) fn includes_actor_facet(&self, actor: &str, facet_id: &str) -> bool {
         self.facets
             .iter()
-            .any(|f| f.requested && f.actor == selection.actor && f.facet_id == selection.facet.id)
+            .any(|f| f.requested && f.actor == actor && f.facet_id == facet_id)
+    }
+    fn includes(&self, selection: &crate::components::planning::drama::Selection) -> bool {
+        self.includes_actor_facet(&selection.actor, &selection.facet.id)
     }
 }
 
@@ -83,6 +88,22 @@ impl FacetComedyDraws {
 pub(crate) struct ComedyTask {
     direction_id: String,
     selections: Vec<crate::components::planning::drama::Selection>,
+}
+#[derive(Clone, Serialize)]
+pub(crate) struct ReactiveComedyTask {
+    hook_summary: String,
+}
+#[derive(Clone, Serialize)]
+pub(crate) struct ComedyEscalationTask {
+    gag_id: String,
+    origin: crate::components::planning::drama::events::RunningGagOrigin,
+    premise: String,
+    actors: Vec<String>,
+    current_beat: usize,
+    next_beat: usize,
+    prior_beats: Vec<String>,
+    past_soft_horizon: bool,
+    allowed_decisions: Vec<super::designer::EscalationDecision>,
 }
 
 fn same_origin<T: PartialEq>(actual: &T, expected: &T) -> Result<()> {
@@ -101,9 +122,18 @@ pub(crate) enum OpeningPlan {
         task: ComedyTask,
         constraints: super::designer::OpeningConstraints,
         comedy: FacetComedyDraws,
+        allow_gag_premise: bool,
     },
     Payoff {
         hook: crate::components::planning::drama::events::Hook,
+        foreground: Vec<String>,
+    },
+    ReactiveComedy {
+        task: ReactiveComedyTask,
+        foreground: Vec<String>,
+    },
+    ComedyEscalation {
+        task: ComedyEscalationTask,
         foreground: Vec<String>,
     },
 }
@@ -111,19 +141,25 @@ impl OpeningPlan {
     fn comedy(&self) -> Option<&FacetComedyDraws> {
         match self {
             Self::Comedy { comedy, .. } => Some(comedy),
-            Self::Payoff { .. } => None,
+            Self::Payoff { .. }
+            | Self::ReactiveComedy { .. }
+            | Self::ComedyEscalation { .. } => None,
         }
     }
     fn mode(&self) -> OpeningMode {
         match self {
             Self::Comedy { .. } => OpeningMode::Comedy,
             Self::Payoff { .. } => OpeningMode::Payoff,
+            Self::ReactiveComedy { .. } => OpeningMode::ReactiveComedy,
+            Self::ComedyEscalation { .. } => OpeningMode::ComedyEscalation,
         }
     }
     fn constraints(&self) -> super::designer::OpeningConstraints {
         match self {
             Self::Comedy { constraints, .. } => constraints.clone(),
-            Self::Payoff { foreground, .. } => super::designer::OpeningConstraints {
+            Self::Payoff { foreground, .. }
+            | Self::ReactiveComedy { foreground, .. }
+            | Self::ComedyEscalation { foreground, .. } => super::designer::OpeningConstraints {
                 foreground: foreground.clone(),
                 required: vec![],
                 counterparts: vec![],
@@ -133,7 +169,9 @@ impl OpeningPlan {
     fn foreground(&self) -> &[String] {
         match self {
             Self::Comedy { constraints, .. } => &constraints.foreground,
-            Self::Payoff { foreground, .. } => foreground,
+            Self::Payoff { foreground, .. }
+            | Self::ReactiveComedy { foreground, .. }
+            | Self::ComedyEscalation { foreground, .. } => foreground,
         }
     }
 }
@@ -145,6 +183,8 @@ impl Serialize for OpeningPlan {
         match self {
             Self::Comedy { task, .. } => task.serialize(serializer),
             Self::Payoff { hook, .. } => hook.serialize(serializer),
+            Self::ReactiveComedy { task, .. } => task.serialize(serializer),
+            Self::ComedyEscalation { task, .. } => task.serialize(serializer),
         }
     }
 }
@@ -185,7 +225,7 @@ struct CreativeInput<'a, T> {
     #[serde(skip_serializing_if = "Option::is_none")]
     facet_comedy: Option<&'a FacetComedyDraws>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    selected_opening: Option<&'a Opening>,
+    selected_opening: Option<&'a ComedyOpening>,
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnosis: Option<&'a ComedyReview>,
 }
@@ -211,18 +251,38 @@ pub(crate) struct PreparedSetups {
     origin: CreativePreparationId,
     state: crate::components::planning::drama::events::CreativeState,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OpeningCandidate {
+    Comedy(ComedyOpening),
+    Payoff(Opening),
+    Escalation {
+        opening: ComedyOpening,
+        closing_beat: bool,
+    },
+}
+
 pub(crate) struct SelectedOpening {
     origin: CreativePreparationId,
     revision: OpeningRevisionId,
     plan: OpeningPlan,
-    opening: Opening,
+    opening: OpeningCandidate,
+}
+impl SelectedOpening {
+    fn comedy_opening(&self) -> Option<&ComedyOpening> {
+        match &self.opening {
+            OpeningCandidate::Comedy(opening)
+            | OpeningCandidate::Escalation { opening, .. } => Some(opening),
+            OpeningCandidate::Payoff(_) => None,
+        }
+    }
 }
 pub(crate) struct RevisedOpening {
     origin: OpeningRevisionId,
-    opening: Opening,
+    opening: ComedyOpening,
 }
 enum OpeningOutcome {
     Empty { mode: OpeningMode, owner_id: String },
+    EscalationDrop { gag_id: String, reason: String },
     Selected(Box<SelectedOpening>),
 }
 pub(crate) struct OpeningSelection {
@@ -234,7 +294,7 @@ impl OpeningSelection {
     pub(crate) fn selected_mut(&mut self) -> Option<&mut SelectedOpening> {
         match &mut self.outcome {
             OpeningOutcome::Selected(selected) => Some(selected),
-            OpeningOutcome::Empty { .. } => None,
+            OpeningOutcome::Empty { .. } | OpeningOutcome::EscalationDrop { .. } => None,
         }
     }
 }
@@ -252,7 +312,7 @@ impl CreativeUpdate {
 fn prepare_opening_plan(
     decision: &super::drama::RoundDecision,
     config: &DramaConfig<ConfigChecked>,
-    seed: &str,
+    input: &str,
     foreground: Vec<String>,
     state: &mut DramaState,
 ) -> Result<Option<OpeningPlan>> {
@@ -271,19 +331,18 @@ fn prepare_opening_plan(
                 foreground,
             }))
         }
-        Some(super::drama::CreativeTarget::Comedy(id)) => {
+        Some(super::drama::CreativeTarget::Comedy {
+            direction_id,
+            facet_comedy,
+        }) => {
             let direction = state
                 .directions
                 .iter()
-                .find(|d| &d.core.id == id)
+                .find(|d| &d.core.id == direction_id)
                 .ok_or_else(|| {
                     ComponentError::InvalidModelOutput("decided allocation is missing".into())
                 })?;
-            let comedy = FacetComedyDraws::prepare(
-                &config.event_designer().facet_comedy,
-                seed,
-                &direction.core.selections,
-            );
+            let comedy = facet_comedy.clone();
             let selections: Vec<_> = direction
                 .core
                 .selections
@@ -291,6 +350,12 @@ fn prepare_opening_plan(
                 .filter(|s| comedy.includes(s))
                 .cloned()
                 .collect();
+            let allow_gag_premise = state.creative.running_gag.is_none()
+                && direction
+                    .core
+                    .selections
+                    .iter()
+                    .any(|s| s.realization.scale == super::drama::realization::Scale::MultiBeat);
             let required = selections.iter().map(|s| s.actor.clone()).collect();
             let counterparts = selections
                 .iter()
@@ -299,10 +364,11 @@ fn prepare_opening_plan(
             state.creative.opening_trace = Some(json!({"phase":"comedy","facet_comedy":&comedy}));
             Ok(comedy.requested.then_some(OpeningPlan::Comedy {
                 task: ComedyTask {
-                    direction_id: id.clone(),
+                    direction_id: direction_id.clone(),
                     selections,
                 },
                 comedy,
+                allow_gag_premise,
                 constraints: super::designer::OpeningConstraints {
                     foreground,
                     required,
@@ -310,8 +376,65 @@ fn prepare_opening_plan(
                 },
             }))
         }
+        Some(super::drama::CreativeTarget::ReactiveComedy { hook_summary }) => {
+            state.creative.opening_trace =
+                Some(json!({"phase":"reactive_comedy","hook_summary":hook_summary}));
+            Ok(Some(OpeningPlan::ReactiveComedy {
+                task: ReactiveComedyTask {
+                    hook_summary: hook_summary.clone(),
+                },
+                foreground,
+            }))
+        }
+        Some(super::drama::CreativeTarget::ComedyEscalation { gag_id }) => {
+            prepare_comedy_escalation_plan(gag_id, config, input, foreground, state)
+        }
         None => Ok(None),
     }
+}
+
+fn prepare_comedy_escalation_plan(
+    gag_id: &str,
+    config: &DramaConfig<ConfigChecked>,
+    input: &str,
+    foreground: Vec<String>,
+    state: &mut DramaState,
+) -> Result<Option<OpeningPlan>> {
+    let gag = state
+        .creative
+        .running_gag
+        .as_ref()
+        .filter(|g| g.id == gag_id)
+        .ok_or_else(|| ComponentError::InvalidModelOutput("decided running_gag is missing".into()))?;
+    let esc_cfg = &config.event_designer().comedy_escalation;
+    let next_beat = gag.current_beat + 1;
+    let (allowed_decisions, past_soft_horizon) = super::designer::allowed_escalation_decisions(
+        next_beat,
+        esc_cfg.soft_beats,
+        esc_cfg.hard_max_beats,
+        input,
+    );
+    state.creative.opening_trace = Some(json!({
+        "phase": "comedy_escalation",
+        "gag_id": gag_id,
+        "next_beat": next_beat,
+        "allowed_decisions": &allowed_decisions,
+        "past_soft_horizon": past_soft_horizon,
+    }));
+    Ok(Some(OpeningPlan::ComedyEscalation {
+        task: ComedyEscalationTask {
+            gag_id: gag.id.clone(),
+            origin: gag.origin,
+            premise: gag.premise.clone(),
+            actors: gag.actors.clone(),
+            current_beat: gag.current_beat,
+            next_beat,
+            prior_beats: gag.prior_beats.clone(),
+            past_soft_horizon,
+            allowed_decisions,
+        },
+        foreground,
+    }))
 }
 
 impl<'a> CreativePlanning<'a> {
@@ -352,7 +475,7 @@ impl<'a> CreativePlanning<'a> {
         )?;
         let settled_foreground = foreground.clone();
         let mut state = state.clone();
-        let opening = prepare_opening_plan(decision, config, &seed, foreground, &mut state)?;
+        let opening = prepare_opening_plan(decision, config, input, foreground, &mut state)?;
         Ok(Some(Self {
             origin: planner.boundary_id(),
             preparation: CreativePreparationId::new(),
@@ -409,11 +532,68 @@ impl<'a> CreativePlanning<'a> {
                 ed.comedy_revision.timeout_seconds,
                 &ed.comedy_revision.instructions,
             ),
+            PlanningTask::ReactiveComedy => (
+                Some(ed.reactive_comedy.candidate_count),
+                ed.reactive_comedy.recent_events,
+                ed.reactive_comedy.history_window,
+                ed.reactive_comedy.timeout_seconds,
+                &ed.reactive_comedy.instructions,
+            ),
+            PlanningTask::ComedyEscalation => (
+                None,
+                ed.comedy_escalation.recent_events,
+                ed.comedy_escalation.history_window,
+                ed.comedy_escalation.timeout_seconds,
+                &ed.comedy_escalation.instructions,
+            ),
             _ => unreachable!("creative task"),
         }
     }
     pub(crate) fn timeout_seconds(&self, task: PlanningTask) -> u64 {
         self.step_settings(task).3
+    }
+    fn output_schema(&self, kind: PlanningTask) -> Result<Value> {
+        Ok(match kind {
+            PlanningTask::Setups => HookProposals::schema(
+                &self
+                    .state
+                    .creative
+                    .closed_unattempted()
+                    .iter()
+                    .map(|e| e.id.as_str())
+                    .collect::<Vec<_>>(),
+                self.config.event_designer().setups.candidate_count,
+            )?,
+            PlanningTask::ComedyReview => serde_json::to_value(schemars::schema_for!(ComedyReview))?,
+            PlanningTask::Comedy => {
+                let allow_gag = matches!(
+                    self.opening,
+                    Some(OpeningPlan::Comedy {
+                        allow_gag_premise: true,
+                        ..
+                    })
+                );
+                let mut schema =
+                    ComedyOpenings::schema(self.config.event_designer().comedy.candidate_count)?;
+                if !allow_gag {
+                    schema["$defs"]["ComedyOpening"]["properties"]["gag_premise"] =
+                        json!({"type": "null"});
+                }
+                schema
+            }
+            PlanningTask::ReactiveComedy => ComedyOpenings::schema(
+                self.config.event_designer().reactive_comedy.candidate_count,
+            )?,
+            PlanningTask::ComedyEscalation => {
+                let allowed = match &self.opening {
+                    Some(OpeningPlan::ComedyEscalation { task, .. }) => &task.allowed_decisions,
+                    _ => return Err(ComponentError::InvalidModelOutput("missing escalation plan".into()).into()),
+                };
+                super::designer::ComedyEscalationOutput::schema(allowed)?
+            }
+            PlanningTask::ComedyRevision => ComedyOpenings::schema(1)?,
+            _ => serde_json::to_value(schemars::schema_for!(Openings))?,
+        })
     }
     fn task(&self, request: CreativeRequest<'_>) -> Result<PlanningRequest> {
         let (kind, task_payload, foreground, selected_opening, diagnosis) = match request {
@@ -435,7 +615,7 @@ impl<'a> CreativePlanning<'a> {
                 PlanningTask::ComedyReview,
                 serde_json::to_value(&selected.plan)?,
                 selected.plan.foreground(),
-                Some(&selected.opening),
+                selected.comedy_opening(),
                 None,
             ),
             CreativeRequest::Revise {
@@ -445,7 +625,7 @@ impl<'a> CreativePlanning<'a> {
                 PlanningTask::ComedyRevision,
                 serde_json::to_value(&selected.plan)?,
                 selected.plan.foreground(),
-                Some(&selected.opening),
+                selected.comedy_opening(),
                 Some(diagnosis),
             ),
         };
@@ -472,6 +652,8 @@ impl<'a> CreativePlanning<'a> {
                 PlanningTask::Setups => "setups",
                 PlanningTask::Payoff => "payoff",
                 PlanningTask::ComedyRevision => "revision",
+                PlanningTask::ReactiveComedy => "reactive_comedy",
+                PlanningTask::ComedyEscalation => "comedy_escalation",
                 _ => "comedy",
             },
             task: &task_payload,
@@ -479,22 +661,7 @@ impl<'a> CreativePlanning<'a> {
             selected_opening,
             diagnosis,
         };
-        let schema = match kind {
-            PlanningTask::Setups => HookProposals::schema(
-                &self
-                    .state
-                    .creative
-                    .closed_unattempted()
-                    .iter()
-                    .map(|e| e.id.as_str())
-                    .collect::<Vec<_>>(),
-                self.config.event_designer().setups.candidate_count,
-            )?,
-            PlanningTask::ComedyReview => {
-                serde_json::to_value(schemars::schema_for!(ComedyReview))?
-            }
-            _ => serde_json::to_value(schemars::schema_for!(Openings))?,
-        };
+        let schema = self.output_schema(kind)?;
         let mut task = PlanningRequest {
             task: kind,
             committed_turns: selected.iter().map(|t| t.turn.turn_sequence).collect(),
@@ -550,42 +717,80 @@ impl<'a> CreativePlanning<'a> {
             .opening
             .as_ref()
             .ok_or_else(|| ComponentError::InvalidModelOutput("no opening was decided".into()))?;
-        let mut result: Openings = raw.decode()?;
-        let constraints = plan.constraints();
         let mode = plan.mode();
-        let valid = super::designer::valid_opening_indices(
-            mode,
-            &result,
-            &constraints,
-            match mode {
-                OpeningMode::Comedy => self.config.event_designer().comedy.candidate_count,
-                OpeningMode::Payoff => self.config.event_designer().payoff.candidate_count,
-            },
-        )?;
         let phase = mode.phase();
-        let (mut trace, outcome) = if valid.is_empty() {
-            (
-                json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate"}),
-                OpeningOutcome::Empty {
-                    mode,
-                    owner_id: match plan {
-                        OpeningPlan::Comedy { task, .. } => task.direction_id.clone(),
-                        OpeningPlan::Payoff { hook, .. } => hook.id.clone(),
-                    },
-                },
-            )
-        } else {
-            let (index, point) =
-                crate::components::planning::drama::pick(&self.seed, phase, &vec![1; valid.len()]);
-            (
-                json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":valid[index]}),
-                OpeningOutcome::Selected(Box::new(SelectedOpening {
-                    origin: self.preparation,
-                    revision: OpeningRevisionId::new(),
-                    plan: plan.clone(),
-                    opening: result.candidates.swap_remove(valid[index]),
-                })),
-            )
+        let (mut trace, outcome) = match plan {
+            OpeningPlan::Comedy {
+                task,
+                constraints,
+                allow_gag_premise,
+                ..
+            } => {
+                let mut result: ComedyOpenings = raw.decode()?;
+                let valid = super::designer::valid_comedy_opening_indices(
+                    &result,
+                    constraints,
+                    self.config.event_designer().comedy.candidate_count,
+                    *allow_gag_premise,
+                )?;
+                self.pick_comedy_outcome(plan, &task.direction_id, &valid, &mut result.candidates)
+            }
+            OpeningPlan::ReactiveComedy { foreground, .. } => {
+                let mut result: ComedyOpenings = raw.decode()?;
+                let valid = super::designer::valid_reactive_comedy_indices(
+                    &result,
+                    foreground,
+                    &self.context.session.player_character,
+                    self.config.event_designer().reactive_comedy.candidate_count,
+                )?;
+                self.pick_comedy_outcome(
+                    plan,
+                    &format!("reactive-turn-{}", self.turn),
+                    &valid,
+                    &mut result.candidates,
+                )
+            }
+            OpeningPlan::Payoff { hook, foreground } => {
+                let mut result: Openings = raw.decode()?;
+                let constraints = super::designer::OpeningConstraints {
+                    foreground: foreground.clone(),
+                    required: vec![],
+                    counterparts: vec![],
+                };
+                let valid = super::designer::valid_payoff_opening_indices(
+                    &result,
+                    &constraints,
+                    self.config.event_designer().payoff.candidate_count,
+                )?;
+                if valid.is_empty() {
+                    (
+                        json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate"}),
+                        OpeningOutcome::Empty {
+                            mode,
+                            owner_id: hook.id.clone(),
+                        },
+                    )
+                } else {
+                    let (index, point) = crate::components::planning::drama::pick(
+                        &self.seed,
+                        phase,
+                        &vec![1; valid.len()],
+                    );
+                    let chosen = result.candidates.swap_remove(valid[index]);
+                    (
+                        json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":valid[index]}),
+                        OpeningOutcome::Selected(Box::new(SelectedOpening {
+                            origin: self.preparation,
+                            revision: OpeningRevisionId::new(),
+                            plan: plan.clone(),
+                            opening: OpeningCandidate::Payoff(chosen),
+                        })),
+                    )
+                }
+            }
+            OpeningPlan::ComedyEscalation { task, foreground } => {
+                self.choose_comedy_escalation(plan, task, foreground, raw)?
+            }
         };
         if let Some(comedy) = plan.comedy() {
             trace["facet_comedy"] = serde_json::to_value(comedy)?;
@@ -595,6 +800,114 @@ impl<'a> CreativePlanning<'a> {
             trace,
             outcome,
         })
+    }
+    fn choose_comedy_escalation(
+        &self,
+        plan: &OpeningPlan,
+        task: &ComedyEscalationTask,
+        foreground: &[String],
+        raw: SchemaValue<SchemaChecked>,
+    ) -> Result<(Value, OpeningOutcome)> {
+        let phase = plan.mode().phase();
+        let result: super::designer::ComedyEscalationOutput = raw.decode()?;
+        super::designer::validate_escalation_output(
+            &result,
+            &task.allowed_decisions,
+            foreground,
+            &self.context.session.player_character,
+        )?;
+        Ok(match result.decision {
+            super::designer::EscalationDecision::Drop => (
+                json!({"phase":phase,"decision":"drop","reason":result.drop_reason}),
+                OpeningOutcome::EscalationDrop {
+                    gag_id: task.gag_id.clone(),
+                    reason: result.drop_reason.expect("checked"),
+                },
+            ),
+            super::designer::EscalationDecision::Escalate
+            | super::designer::EscalationDecision::Resolve => {
+                let closing_beat =
+                    result.decision == super::designer::EscalationDecision::Resolve;
+                let opening = result.opening.expect("checked");
+                (
+                    json!({"phase":phase,"decision":result.decision,"next_beat":task.next_beat,"closing_beat":closing_beat}),
+                    OpeningOutcome::Selected(Box::new(SelectedOpening {
+                        origin: self.preparation,
+                        revision: OpeningRevisionId::new(),
+                        plan: plan.clone(),
+                        opening: OpeningCandidate::Escalation {
+                            opening,
+                            closing_beat,
+                        },
+                    })),
+                )
+            }
+        })
+    }
+    fn pick_comedy_outcome(
+        &self,
+        plan: &OpeningPlan,
+        owner_id: &str,
+        valid: &[usize],
+        candidates: &mut Vec<ComedyOpening>,
+    ) -> (Value, OpeningOutcome) {
+        let mode = plan.mode();
+        let phase = mode.phase();
+        if valid.is_empty() {
+            (
+                json!({"phase":phase,"valid_indices":[],"selected_index":null,"reason":"no eligible candidate"}),
+                OpeningOutcome::Empty {
+                    mode,
+                    owner_id: owner_id.to_owned(),
+                },
+            )
+        } else {
+            let (index, point) = crate::components::planning::drama::pick(
+                &self.seed,
+                phase,
+                &vec![1; valid.len()],
+            );
+            let chosen = candidates.swap_remove(valid[index]);
+            (
+                json!({"phase":phase,"valid_indices":&valid,"point":point,"selected_index":valid[index]}),
+                OpeningOutcome::Selected(Box::new(SelectedOpening {
+                    origin: self.preparation,
+                    revision: OpeningRevisionId::new(),
+                    plan: plan.clone(),
+                    opening: OpeningCandidate::Comedy(chosen),
+                })),
+            )
+        }
+    }
+    fn propose_running_gag(
+        &mut self,
+        id: String,
+        origin: crate::components::planning::drama::events::RunningGagOrigin,
+        premise: &str,
+        actors: &[String],
+    ) {
+        if self.state.creative.running_gag.is_some() {
+            return;
+        }
+        let npc_actors: Vec<String> = actors
+            .iter()
+            .filter(|a| *a != &self.context.session.player_character)
+            .cloned()
+            .collect();
+        self.state.creative.running_gag =
+            Some(crate::components::planning::drama::events::RunningGag {
+                id,
+                origin,
+                premise: premise.trim().to_owned(),
+                actors: npc_actors,
+                current_beat: 0,
+                prior_beats: vec![],
+                pending_beat_review: true,
+                pending_resolution: false,
+                status: crate::components::planning::drama::events::RunningGagStatus::Proposed,
+                end_reason: None,
+                source_turn: self.turn,
+            });
     }
     pub(crate) fn finish(mut self, selection: Option<OpeningSelection>) -> Result<CreativeUpdate> {
         if self.opening.is_some() != selection.is_some() {
@@ -607,19 +920,7 @@ impl<'a> CreativePlanning<'a> {
             same_origin(&selection.origin, &self.preparation)?;
             self.state.creative.opening_trace = Some(selection.trace);
             match selection.outcome {
-                OpeningOutcome::Selected(selected) => match selected.plan {
-                    OpeningPlan::Payoff { hook, .. } => {
-                        self.state.creative.selected_payoff =
-                            Some(crate::components::planning::drama::events::SelectedPayoff {
-                                hook_id: hook.id,
-                                opening: selected.opening,
-                            });
-                    }
-                    OpeningPlan::Comedy { task, .. } => {
-                        self.state
-                            .accept_comedy_opening(&task.direction_id, Some(selected.opening))?;
-                    }
-                },
+                OpeningOutcome::Selected(selected) => self.finish_selected(*selected)?,
                 OpeningOutcome::Empty {
                     mode: OpeningMode::Comedy,
                     owner_id,
@@ -627,9 +928,36 @@ impl<'a> CreativePlanning<'a> {
                     self.state.accept_comedy_opening(&owner_id, None)?;
                 }
                 OpeningOutcome::Empty {
-                    mode: OpeningMode::Payoff,
+                    mode: OpeningMode::Payoff | OpeningMode::ReactiveComedy,
                     ..
                 } => {}
+                OpeningOutcome::EscalationDrop { gag_id, reason } => {
+                    let mut gag = self
+                        .state
+                        .creative
+                        .running_gag
+                        .take()
+                        .filter(|g| g.id == gag_id)
+                        .ok_or_else(|| {
+                            ComponentError::InvalidModelOutput("missing running_gag for drop".into())
+                        })?;
+                    gag.pending_beat_review = false;
+                    gag.pending_resolution = false;
+                    gag.status =
+                        crate::components::planning::drama::events::RunningGagStatus::Dropped;
+                    gag.end_reason = Some(reason);
+                    self.state.creative.ended_running_gags.push(gag);
+                    self.state.creative.selected_comedy_beat = None;
+                }
+                OpeningOutcome::Empty {
+                    mode: OpeningMode::ComedyEscalation,
+                    ..
+                } => {
+                    return Err(ComponentError::InvalidModelOutput(
+                        "comedy escalation cannot be empty".into(),
+                    )
+                    .into());
+                }
             }
         }
         Ok(CreativeUpdate {
@@ -637,8 +965,97 @@ impl<'a> CreativePlanning<'a> {
             state: self.state,
         })
     }
+    fn finish_selected(&mut self, selected: SelectedOpening) -> Result<()> {
+        match (selected.plan, selected.opening) {
+            (OpeningPlan::Payoff { hook, .. }, OpeningCandidate::Payoff(opening)) => {
+                self.state.creative.selected_payoff =
+                    Some(crate::components::planning::drama::events::SelectedPayoff {
+                        hook_id: hook.id,
+                        opening,
+                    });
+            }
+            (OpeningPlan::Comedy { task, .. }, OpeningCandidate::Comedy(opening)) => {
+                let premise = opening.gag_premise.clone();
+                let actors = opening.actors.clone();
+                self.state
+                    .accept_comedy_opening(&task.direction_id, Some(opening))?;
+                if let Some(premise) = premise {
+                    self.propose_running_gag(
+                        format!("gag-{}-turn-{}", task.direction_id, self.turn),
+                        crate::components::planning::drama::events::RunningGagOrigin::FacetComedy,
+                        &premise,
+                        &actors,
+                    );
+                }
+            }
+            (OpeningPlan::ReactiveComedy { .. }, OpeningCandidate::Comedy(opening)) => {
+                let beat_id = format!("reactive-turn-{}", self.turn);
+                let has_premise = opening
+                    .gag_premise
+                    .as_deref()
+                    .is_some_and(|p| !p.trim().is_empty());
+                if let Some(premise) = opening.gag_premise.as_deref().filter(|p| !p.trim().is_empty()) {
+                    self.propose_running_gag(
+                        format!("gag-{beat_id}"),
+                        crate::components::planning::drama::events::RunningGagOrigin::ReactiveComedy,
+                        premise,
+                        &opening.actors,
+                    );
+                } else {
+                    self.state.creative.pending_reactive_review = true;
+                }
+                self.state.creative.selected_comedy_beat = Some(
+                    crate::components::planning::drama::events::SelectedComedyBeat {
+                        id: beat_id,
+                        kind: crate::components::planning::drama::events::StandaloneComedyKind::Reactive,
+                        closing_beat: !has_premise,
+                        opening,
+                    },
+                );
+            }
+            (
+                OpeningPlan::ComedyEscalation { task, .. },
+                OpeningCandidate::Escalation {
+                    opening,
+                    closing_beat,
+                },
+            ) => {
+                let gag = self
+                    .state
+                    .creative
+                    .running_gag
+                    .as_mut()
+                    .filter(|g| g.id == task.gag_id)
+                    .ok_or_else(|| {
+                        ComponentError::InvalidModelOutput("missing running_gag for escalation".into())
+                    })?;
+                gag.pending_beat_review = true;
+                gag.pending_resolution = closing_beat;
+                self.state.creative.selected_comedy_beat = Some(
+                    crate::components::planning::drama::events::SelectedComedyBeat {
+                        id: format!("escalation-{}-turn-{}", task.gag_id, self.turn),
+                        kind: crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
+                            gag_id: task.gag_id,
+                        },
+                        closing_beat,
+                        opening,
+                    },
+                );
+            }
+            _ => {
+                return Err(ComponentError::InvalidModelOutput(
+                    "opening candidate does not match plan".into(),
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
 }
 impl CreativePlanning<'_> {
+    pub(crate) fn player(&self) -> &str {
+        &self.context.session.player_character
+    }
     pub(crate) fn opening_task(&self) -> Result<Option<PlanningRequest>> {
         self.opening
             .as_ref()
@@ -657,7 +1074,8 @@ impl SelectedOpening {
     ) -> Result<Option<PlanningRequest>> {
         same_origin(&self.origin, &creative.preparation)?;
         if !creative.config.event_designer().comedy_review_enabled
-            || !matches!(self.plan, OpeningPlan::Comedy { .. })
+            || matches!(self.plan, OpeningPlan::Payoff { .. })
+            || self.comedy_opening().is_none()
         {
             return Ok(None);
         }
@@ -682,8 +1100,9 @@ impl SelectedOpening {
     pub(crate) fn prepare_revision(
         &self,
         raw: SchemaValue<SchemaChecked>,
+        player: &str,
     ) -> Result<RevisedOpening> {
-        let mut value: Openings = raw.decode()?;
+        let mut value: ComedyOpenings = raw.decode()?;
         if value.candidates.len() != 1 {
             return Err(ComponentError::InvalidModelOutput(
                 "opening revision must return exactly one candidate".into(),
@@ -691,21 +1110,34 @@ impl SelectedOpening {
             .into());
         }
         let candidate = value.candidates.remove(0);
-        let original = &self.opening;
+        let original = self.comedy_opening().ok_or_else(|| {
+            ComponentError::InvalidModelOutput("only comedy openings can be revised".into())
+        })?;
         let plan = self.plan.constraints();
         let same_members = |a: &[String], b: &[String]| {
             a.iter().collect::<BTreeSet<_>>() == b.iter().collect::<BTreeSet<_>>()
         };
-        if !candidate.validate(&plan.foreground, &plan.required)
-            || !plan
-                .counterparts
-                .iter()
-                .all(|a| candidate.actors.contains(a))
+        let valid_structure = match &self.plan {
+            OpeningPlan::Comedy { .. } => {
+                candidate.validate(&plan.foreground, &plan.required)
+                    && plan
+                        .counterparts
+                        .iter()
+                        .all(|a| candidate.actors.contains(a))
+            }
+            OpeningPlan::ReactiveComedy { .. } | OpeningPlan::ComedyEscalation { .. } => {
+                candidate.validate_standalone(&plan.foreground, player)
+            }
+            OpeningPlan::Payoff { .. } => false,
+        };
+        if !valid_structure
             || !same_members(&candidate.actors, &original.actors)
             || !same_members(&candidate.selection_actors, &original.selection_actors)
+            || candidate.gag_premise != original.gag_premise
         {
             return Err(ComponentError::InvalidModelOutput(
-                "opening revision must preserve selected casting and eligibility".into(),
+                "opening revision must preserve selected casting, eligibility, and gag_premise"
+                    .into(),
             )
             .into());
         }
@@ -716,7 +1148,20 @@ impl SelectedOpening {
     }
     pub(crate) fn accept_revision(&mut self, value: RevisedOpening) -> Result<()> {
         same_origin(&value.origin, &self.revision)?;
-        self.opening = value.opening;
+        match &mut self.opening {
+            OpeningCandidate::Comedy(_) => {
+                self.opening = OpeningCandidate::Comedy(value.opening);
+            }
+            OpeningCandidate::Escalation { opening, .. } => {
+                *opening = value.opening;
+            }
+            OpeningCandidate::Payoff(_) => {
+                return Err(ComponentError::InvalidModelOutput(
+                    "only comedy openings can be revised".into(),
+                )
+                .into());
+            }
+        }
         self.revision = OpeningRevisionId::new();
         Ok(())
     }
@@ -763,26 +1208,8 @@ mod tests {
     #[test]
     fn comedy_draw_is_stable_bounded_and_independent_of_candidate_selection() {
         use crate::components::planning::drama::events::FacetComedyConfig;
-        use crate::components::planning::drama::realization::{Realization, Relationship, Scale};
-        use crate::components::planning::drama::{SelectedFacet, Selection};
-        let selections: Vec<_> = [("a", Scale::SingleBeat), ("b", Scale::MultiBeat)]
+        let selections: Vec<_> = [("a", "facet", true), ("b", "facet", true)]
             .into_iter()
-            .map(|(actor, scale)| Selection {
-                actor: actor.into(),
-                facet: SelectedFacet {
-                    id: "facet".into(),
-                    description: "test".into(),
-                    characters: vec!["a".into(), "b".into()],
-                    boundary: None,
-                    impact: crate::components::planning::drama::Impact::SingleOrMultiBeat,
-                },
-                realization: Realization {
-                    scale,
-                    relationship: Relationship::Solo,
-                },
-                characterization: None,
-                stays_in: None,
-            })
             .collect();
         let mut results = BTreeSet::new();
         for n in 0..128 {
@@ -792,24 +1219,27 @@ mod tests {
                 enabled: true,
                 probability: 0.25,
             };
-            let draw = FacetComedyDraws::prepare(&config, &seed, &selections);
-            assert_eq!(draw, FacetComedyDraws::prepare(&config, &seed, &selections));
+            let draw = FacetComedyDraws::prepare_eligible(&config, &seed, &selections);
+            assert_eq!(
+                draw,
+                FacetComedyDraws::prepare_eligible(&config, &seed, &selections)
+            );
             let mut reversed = selections.clone();
             reversed.reverse();
-            let reverse_draw = FacetComedyDraws::prepare(&config, &seed, &reversed);
+            let reverse_draw = FacetComedyDraws::prepare_eligible(&config, &seed, &reversed);
             assert!(draw.facets.iter().eq(reverse_draw.facets.iter().rev()));
-            let alone = FacetComedyDraws::prepare(&config, &seed, &selections[..1]);
+            let alone = FacetComedyDraws::prepare_eligible(&config, &seed, &selections[..1]);
             assert_eq!(alone.facets[0], draw.facets[0]);
-            assert!(!FacetComedyDraws::prepare(&config, &seed, &[]).requested);
+            assert!(!FacetComedyDraws::prepare_eligible(&config, &seed, &[]).requested);
             assert!(
                 draw.facets
                     .iter()
-                    .all(|f| (0.0..1.0).contains(&f.roll.unwrap()))
+                    .all(|f| f.eligible && (0.0..1.0).contains(&f.roll.unwrap()))
             );
             assert_ne!(draw.facets[0].roll, draw.facets[1].roll);
             results.insert(draw.requested);
             assert!(
-                !FacetComedyDraws::prepare(
+                !FacetComedyDraws::prepare_eligible(
                     &FacetComedyConfig {
                         enabled: true,
                         probability: 0.0
@@ -820,7 +1250,7 @@ mod tests {
                 .requested
             );
             assert!(
-                FacetComedyDraws::prepare(
+                FacetComedyDraws::prepare_eligible(
                     &FacetComedyConfig {
                         enabled: true,
                         probability: 1.0
@@ -830,7 +1260,7 @@ mod tests {
                 )
                 .requested
             );
-            let disabled = FacetComedyDraws::prepare(
+            let disabled = FacetComedyDraws::prepare_eligible(
                 &FacetComedyConfig {
                     enabled: false,
                     probability: 1.0,
@@ -840,7 +1270,18 @@ mod tests {
             );
             assert!(disabled.facets.iter().all(|f| f.roll.is_none()));
             assert!(!disabled.requested);
-            let all = FacetComedyDraws::prepare(
+            let ineligible = FacetComedyDraws::prepare_eligible(
+                &FacetComedyConfig {
+                    enabled: true,
+                    probability: 1.0,
+                },
+                &seed,
+                &[("a", "facet", false)],
+            );
+            assert!(!ineligible.requested);
+            assert!(!ineligible.facets[0].eligible);
+            assert!(ineligible.facets[0].roll.is_none());
+            let all = FacetComedyDraws::prepare_eligible(
                 &FacetComedyConfig {
                     enabled: true,
                     probability: 1.0,
@@ -848,7 +1289,11 @@ mod tests {
                 &seed,
                 &selections,
             );
-            assert!(selections.iter().all(|s| all.includes(s)));
+            assert!(
+                selections
+                    .iter()
+                    .all(|(actor, facet_id, _)| all.includes_actor_facet(actor, facet_id))
+            );
             assert_eq!(
                 before,
                 crate::components::planning::drama::pick(&seed, "opening", &[1; 5])
@@ -947,18 +1392,23 @@ mod tests {
 
     #[test]
     fn selected_opening_rejects_casting_changes_and_accepts_a_prepared_revision() {
-        let original = Opening {
-            beginning: "first".into(),
+        let original = ComedyOpening {
+            setup: "first".into(),
+            comic_mechanism: "mechanism".into(),
+            foil_or_ally: "foil".into(),
+            sample_line: "line".into(),
             new_details: vec![],
             actors: vec!["a".into(), "b".into()],
             selection_actors: vec!["a".into()],
             unresolved: "continue".into(),
+            gag_premise: None,
         };
         let mut selected = SelectedOpening {
             origin: CreativePreparationId::new(),
             revision: OpeningRevisionId::new(),
             plan: OpeningPlan::Comedy {
-                comedy: FacetComedyDraws::prepare(
+                allow_gag_premise: true,
+                comedy: FacetComedyDraws::prepare_eligible(
                     &crate::components::planning::drama::events::FacetComedyConfig {
                         enabled: true,
                         probability: 0.25,
@@ -976,20 +1426,20 @@ mod tests {
                     counterparts: vec!["b".into()],
                 },
             },
-            opening: original.clone(),
+            opening: OpeningCandidate::Comedy(original.clone()),
         };
         let mut invalid = original.clone();
         invalid.actors.push("c".into());
         assert!(
             selected
-                .prepare_revision(checked::<Openings>(json!({"candidates":[invalid]})))
+                .prepare_revision(checked::<ComedyOpenings>(json!({"candidates":[invalid]})), "player")
                 .is_err()
         );
-        assert_eq!(selected.opening, original);
+        assert_eq!(selected.opening, OpeningCandidate::Comedy(original.clone()));
         let mut revised = original;
-        revised.beginning = "revised".into();
+        revised.setup = "revised".into();
         let prepared = selected
-            .prepare_revision(checked::<Openings>(json!({"candidates":[revised]})))
+            .prepare_revision(checked::<ComedyOpenings>(json!({"candidates":[revised]})), "player")
             .unwrap();
         let mut other = SelectedOpening {
             origin: CreativePreparationId::new(),
@@ -998,20 +1448,20 @@ mod tests {
             opening: selected.opening.clone(),
         };
         let foreign = selected
-            .prepare_revision(checked::<Openings>(json!({"candidates":[revised]})))
+            .prepare_revision(checked::<ComedyOpenings>(json!({"candidates":[revised]})), "player")
             .unwrap();
         let before = other.opening.clone();
         assert!(other.accept_revision(foreign).is_err());
         assert_eq!(other.opening, before);
         let stale = selected
-            .prepare_revision(checked::<Openings>(json!({"candidates":[revised]})))
+            .prepare_revision(checked::<ComedyOpenings>(json!({"candidates":[revised]})), "player")
             .unwrap();
         selected.accept_revision(prepared).unwrap();
         let after = selected.opening.clone();
         assert!(selected.accept_revision(stale).is_err());
         assert_eq!(selected.opening, after);
-        assert_eq!(selected.opening.beginning, "revised");
-        assert_eq!(selected.opening.actors, ["a", "b"]);
+        assert_eq!(selected.comedy_opening().unwrap().setup, "revised");
+        assert_eq!(selected.comedy_opening().unwrap().actors, ["a", "b"]);
     }
     fn ready_payoff_hook() -> crate::components::planning::drama::events::Hook {
         use crate::components::planning::drama::events::HookCandidate;
@@ -1266,6 +1716,101 @@ mod tests {
                 .unwrap()
                 .creative
                 .selected_payoff
+        );
+    }
+
+    #[test]
+    fn single_beat_rejects_gag_premise_and_two_tier_escalation_enforces_schema_bounds() {
+        use super::super::designer::{
+            ComedyEscalationOutput, EscalationDecision, OpeningConstraints,
+            allowed_escalation_decisions, validate_escalation_output,
+            valid_comedy_opening_indices,
+        };
+        use super::super::drama::events::{ComedyOpening, ComedyOpenings};
+
+        let constraints = OpeningConstraints {
+            foreground: vec!["a".into(), "b".into()],
+            required: vec!["a".into()],
+            counterparts: vec!["b".into()],
+        };
+        let with_premise = ComedyOpenings {
+            candidates: vec![ComedyOpening {
+                setup: "setup".into(),
+                comic_mechanism: "mech".into(),
+                foil_or_ally: "foil".into(),
+                sample_line: "line".into(),
+                new_details: vec![],
+                actors: vec!["a".into(), "b".into()],
+                selection_actors: vec!["a".into()],
+                unresolved: "next".into(),
+                gag_premise: Some("ongoing bit".into()),
+            }],
+        };
+        assert!(valid_comedy_opening_indices(&with_premise, &constraints, 3, false).is_err());
+        assert_eq!(
+            valid_comedy_opening_indices(&with_premise, &constraints, 3, true).unwrap(),
+            vec![0]
+        );
+
+        // Two-tier beat control (soft_beats = 3, hard_max_beats = 5)
+        let (b2, past2) = allowed_escalation_decisions(2, 3, 5, "");
+        assert_eq!(
+            b2,
+            vec![
+                EscalationDecision::Escalate,
+                EscalationDecision::Resolve,
+                EscalationDecision::Drop
+            ]
+        );
+        assert!(!past2);
+
+        let (b3_blank, past3_blank) = allowed_escalation_decisions(3, 3, 5, "   ");
+        assert_eq!(
+            b3_blank,
+            vec![EscalationDecision::Resolve, EscalationDecision::Drop]
+        );
+        assert!(!past3_blank);
+        let schema_blank = ComedyEscalationOutput::schema(&b3_blank).unwrap();
+        let schema_required = schema_blank["required"].as_array().unwrap();
+        assert!(schema_required.contains(&json!("opening")));
+        assert!(schema_required.contains(&json!("drop_reason")));
+        let enum_vals = schema_blank["properties"]["decision"]["enum"]
+            .as_array()
+            .unwrap();
+        assert_eq!(enum_vals, &vec![json!("resolve"), json!("drop")]);
+
+        let (b3_input, past3_input) = allowed_escalation_decisions(3, 3, 5, "player chimes in");
+        assert_eq!(
+            b3_input,
+            vec![
+                EscalationDecision::Escalate,
+                EscalationDecision::Resolve,
+                EscalationDecision::Drop
+            ]
+        );
+        assert!(past3_input);
+
+        let (b5, past5) = allowed_escalation_decisions(5, 3, 5, "player chimes in");
+        assert_eq!(b5, vec![EscalationDecision::Resolve, EscalationDecision::Drop]);
+        assert!(!past5);
+        let escalate_out = ComedyEscalationOutput {
+            decision: EscalationDecision::Escalate,
+            drop_reason: None,
+            opening: Some(ComedyOpening {
+                setup: "s".into(),
+                comic_mechanism: "m".into(),
+                foil_or_ally: "f".into(),
+                sample_line: "l".into(),
+                new_details: vec![],
+                actors: vec!["a".into()],
+                selection_actors: vec!["a".into()],
+                unresolved: "u".into(),
+                gag_premise: None,
+            }),
+        };
+        assert!(
+            validate_escalation_output(&escalate_out, &b5, &["a".into(), "b".into()], "player")
+                .is_err()
         );
     }
 }

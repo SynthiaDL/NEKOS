@@ -124,11 +124,18 @@ fn label(key: &str) -> &str {
         "realized" => "已兑现",
         "created_turn" => "创建轮次",
         "created_at" => "创建时间",
-        "opening" => "开场提案",
+        "opening" => "喜剧包袱核",
+        "setup" => "触发由头",
+        "comic_mechanism" => "喜剧机制",
+        "foil_or_ally" => "接招/帮腔",
+        "sample_line" => "参考台词",
         "beginning" => "开场",
         "new_details" => "新增细节",
         "selection_actors" => "发起人物",
         "unresolved" => "待回应事项",
+        "facet_comedy" => "侧面喜剧抽签",
+        "eligible" => "具备喜剧资格",
+        "requested" => "命中喜剧",
         "counterpart" => "对象",
         "scale" => "规模",
         "relation" => "关系",
@@ -141,6 +148,13 @@ fn label(key: &str) -> &str {
         "exit" => "退出类型",
         "direction" => "方向详情",
         "cause" => "起因",
+        "reactive_comedy" => "反应式吐槽抽选",
+        "gate" => "门控结果",
+        "should_trigger" => "是否触发",
+        "tone_category" => "语境分类",
+        "hook_summary" => "笑点支点",
+        "prohibition_reason" => "静默原因",
+        "triggered" => "命中触发",
         "matter" => "事项",
         "changes" => "已发生变化",
         "source_direction" => "来源方向",
@@ -304,6 +318,14 @@ fn direction(out: &mut String, d: &Direction, turn: usize) -> Result<()> {
         };
         field(out, "兑现证据", &text, 3);
     }
+    if let Some(opening) = d.pending_opening() {
+        field(out, "喜剧包袱核", "", 2);
+        field(out, "触发由头", &opening.setup, 3);
+        field(out, "喜剧机制", &opening.comic_mechanism, 3);
+        field(out, "接招/帮腔", &opening.foil_or_ally, 3);
+        field(out, "参考台词", &opening.sample_line, 3);
+        field(out, "待回应事项", &opening.unresolved, 3);
+    }
     Ok(())
 }
 
@@ -387,9 +409,75 @@ fn summary(s: &DramaState, turn: usize) -> Result<String> {
     {
         hook_line(&mut out, h)?;
     }
+    write_comedy_summary(&mut out, s);
     out.push('\n');
     out.push_str(&draw(s, turn, false));
     Ok(out)
+}
+
+fn write_comedy_summary(out: &mut String, s: &DramaState) {
+    out.push_str("\n反应式吐槽与连续回\n");
+    field(
+        out,
+        "反应式冷却剩余",
+        &format!("{} 轮", s.creative.reactive_cooldown_remaining),
+        1,
+    );
+    if let Some(beat) = &s.creative.selected_comedy_beat {
+        let kind_label = match &beat.kind {
+            nekos::components::planning::drama::events::StandaloneComedyKind::Reactive => {
+                "反应式吐槽"
+            }
+            nekos::components::planning::drama::events::StandaloneComedyKind::Escalation {
+                ..
+            } => {
+                if beat.closing_beat {
+                    "连续回收束拍"
+                } else {
+                    "连续回加码拍"
+                }
+            }
+        };
+        field(out, "本轮待展开包袱", &format!("{} ({kind_label})", beat.id), 1);
+        field(out, "触发由头", &beat.opening.setup, 2);
+    } else {
+        field(out, "本轮待展开包袱", "无", 1);
+    }
+    if let Some(gag) = &s.creative.running_gag {
+        field(
+            out,
+            "活跃连续笑点",
+            &format!(
+                "{} · {:?} · {:?} · 已演 {} 拍",
+                gag.id, gag.origin, gag.status, gag.current_beat
+            ),
+            1,
+        );
+        field(out, "核心前提", &gag.premise, 2);
+        field(out, "参与人物", &gag.actors.join("、"), 2);
+        if !gag.prior_beats.is_empty() {
+            tree(out, "历拍摘要", &json!(gag.prior_beats), 2);
+        }
+    } else {
+        field(out, "活跃连续笑点", "无", 1);
+    }
+    for gag in s.creative.ended_running_gags.iter().rev().take(3) {
+        let status_label = match gag.status {
+            nekos::components::planning::drama::events::RunningGagStatus::Resolved => "已收束",
+            nekos::components::planning::drama::events::RunningGagStatus::Dropped => "已放弃",
+            _ => "已结束",
+        };
+        field(
+            out,
+            "已结束连续笑点",
+            &format!(
+                "{} · {status_label}（{}）",
+                gag.id,
+                gag.end_reason.as_deref().unwrap_or("无原因")
+            ),
+            1,
+        );
+    }
 }
 
 fn draw(s: &DramaState, turn: usize, full: bool) -> String {
@@ -490,6 +578,10 @@ fn detail(s: &DramaState, id: &str) -> Result<String> {
         Some(serde_json::to_value(e)?)
     } else if let Some(h) = s.creative.hooks.iter().find(|h| h.id == id) {
         Some(serde_json::to_value(h)?)
+    } else if let Some(g) = s.creative.running_gag.as_ref().filter(|g| g.id == id) {
+        Some(serde_json::to_value(g)?)
+    } else if let Some(g) = s.creative.ended_running_gags.iter().find(|g| g.id == id) {
+        Some(serde_json::to_value(g)?)
     } else {
         None
     };

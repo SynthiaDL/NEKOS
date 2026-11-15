@@ -88,12 +88,16 @@ fn future_rejection_keeps_event_source_resolvable() {
             evidence: vec![],
             reason: String::new(),
         },
-        opening: Some(Opening {
-            beginning: "start".into(),
+        opening: Some(nekos::components::planning::drama::events::ComedyOpening {
+            setup: "start".into(),
+            comic_mechanism: "mechanism".into(),
+            foil_or_ally: "foil".into(),
+            sample_line: "line".into(),
             new_details: vec![],
             actors: vec![actor.clone()],
             selection_actors: vec![actor.clone()],
             unresolved: "next".into(),
+            gag_premise: None,
         }),
     };
     let mut drama = DramaState::default();
@@ -200,6 +204,7 @@ fn capacity_limits_new_batch() {
         description: "simple".into(),
         boundary: None,
         impact: Impact::SingleOrMultiBeat,
+        comedy_eligible: true,
         profiles: vec![Profile {
             scale: Scale::SingleBeat,
             scale_weight: 1,

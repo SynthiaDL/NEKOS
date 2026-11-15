@@ -412,13 +412,16 @@ fn install_drawn_selection(
         seed: "ordinary-draw-seed".into(),
         turn: 4,
         at: planner.context.current_time.clone(),
+        allow_comedy: false,
         slots: vec![PendingOrdinarySlot {
             actor: candidate.actor.clone(),
+            comedy_eligible: facet.comedy_eligible,
             facet: facet.into(),
             realization: PreparedSlot {
                 scale: Scale::SingleBeat,
                 required: true,
                 relation: Relation::Interaction,
+                target: crate::components::planning::drama::realization::Target::SceneParticipant,
                 options: vec![Some(Counterpart::Npc(candidate.counterpart.clone()))],
                 weights: vec![1],
             },

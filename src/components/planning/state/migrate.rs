@@ -593,7 +593,10 @@ pub(super) fn migrate_v21_to_v22(mut world: Value) -> crate::components::error::
                 .ok_or(Error::IncompatiblePlanningState)?
                 .insert("opening".into(), Value::Null);
         }
-        if let Some(pending) = pending {
+        if let Some(mut pending) = pending {
+            if let Some(dir) = pending.get_mut("direction").and_then(Value::as_object_mut) {
+                dir.insert("opening".into(), Value::Null);
+            }
             let LegacyPendingAllocation {
                 mut direction,
                 eligibility,
@@ -638,6 +641,125 @@ pub(super) fn migrate_v21_to_v22(mut world: Value) -> crate::components::error::
         }
     }
     world["version"] = json!(22);
+    Ok(world)
+}
+
+pub(super) fn migrate_v22_to_v23(mut world: Value) -> crate::components::error::Result<Value> {
+    use crate::components::error::Error;
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let drama = drama
+            .as_object_mut()
+            .ok_or(Error::IncompatiblePlanningState)?;
+        let directions = drama
+            .get_mut("directions")
+            .and_then(Value::as_array_mut)
+            .ok_or(Error::IncompatiblePlanningState)?;
+        for direction in directions.iter_mut() {
+            direction
+                .as_object_mut()
+                .ok_or(Error::IncompatiblePlanningState)?
+                .insert("opening".into(), Value::Null);
+        }
+        let ended = drama
+            .get_mut("ended")
+            .and_then(Value::as_array_mut)
+            .ok_or(Error::IncompatiblePlanningState)?;
+        for entry in ended.iter_mut() {
+            let direction = entry
+                .as_object_mut()
+                .and_then(|o| o.get_mut("direction"))
+                .and_then(Value::as_object_mut)
+                .ok_or(Error::IncompatiblePlanningState)?;
+            direction.insert("opening".into(), Value::Null);
+        }
+        let creative = drama
+            .get_mut("creative")
+            .and_then(Value::as_object_mut)
+            .ok_or(Error::IncompatiblePlanningState)?;
+        let rejections = creative
+            .get_mut("proposal_rejections")
+            .and_then(Value::as_array_mut)
+            .ok_or(Error::IncompatiblePlanningState)?;
+        for item in rejections.iter() {
+            let kind = item
+                .as_object()
+                .and_then(|o| o.get("original"))
+                .and_then(Value::as_object)
+                .and_then(|o| o.get("kind"))
+                .and_then(Value::as_str)
+                .ok_or(Error::IncompatiblePlanningState)?;
+            if !matches!(kind, "opening" | "setup" | "payoff") {
+                return Err(Error::IncompatiblePlanningState);
+            }
+        }
+        rejections.retain(|item| item["original"]["kind"] != "opening");
+    }
+    world["version"] = json!(23);
+    Ok(world)
+}
+
+pub(super) fn migrate_v23_to_v24(mut world: Value) -> crate::components::error::Result<Value> {
+    use crate::components::error::Error;
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let drama = drama
+            .as_object_mut()
+            .ok_or(Error::IncompatiblePlanningState)?;
+        let directions = drama
+            .get_mut("directions")
+            .and_then(Value::as_array_mut)
+            .ok_or(Error::IncompatiblePlanningState)?;
+        for direction in directions.iter_mut() {
+            if let Some(opening) = direction
+                .as_object_mut()
+                .ok_or(Error::IncompatiblePlanningState)?
+                .get_mut("opening")
+                .and_then(Value::as_object_mut)
+            {
+                opening.insert("gag_premise".into(), Value::Null);
+            }
+        }
+        let ended = drama
+            .get_mut("ended")
+            .and_then(Value::as_array_mut)
+            .ok_or(Error::IncompatiblePlanningState)?;
+        for entry in ended.iter_mut() {
+            if let Some(opening) = entry
+                .as_object_mut()
+                .and_then(|o| o.get_mut("direction"))
+                .and_then(Value::as_object_mut)
+                .and_then(|o| o.get_mut("opening"))
+                .and_then(Value::as_object_mut)
+            {
+                opening.insert("gag_premise".into(), Value::Null);
+            }
+        }
+        let creative = drama
+            .get_mut("creative")
+            .and_then(Value::as_object_mut)
+            .ok_or(Error::IncompatiblePlanningState)?;
+        if let Some(rejections) = creative
+            .get_mut("proposal_rejections")
+            .and_then(Value::as_array_mut)
+        {
+            for item in rejections.iter_mut() {
+                if item["original"]["kind"] == "opening"
+                    && let Some(content) = item["original"]["content"].as_object_mut()
+                {
+                    content.insert("gag_premise".into(), Value::Null);
+                }
+            }
+        }
+        creative.insert("reactive_cooldown_remaining".into(), json!(0));
+        creative.insert("selected_comedy_beat".into(), Value::Null);
+        creative.insert("pending_reactive_review".into(), json!(false));
+        creative.insert("running_gag".into(), Value::Null);
+        creative.insert("ended_running_gags".into(), json!([]));
+    }
+    world["version"] = json!(24);
     Ok(world)
 }
 
@@ -769,7 +891,7 @@ mod tests {
         let direction = &state.drama.as_ref().unwrap().ended[0].direction;
         assert_eq!(direction.core.id, "topology-old");
         assert_eq!(direction.core.evidence[0].turn, Some(1));
-        assert_eq!(direction.opening.as_ref().unwrap().beginning, "a asks b");
+        assert!(direction.opening.is_none());
         let saved = serde_json::to_value(&state).unwrap();
         assert!(saved["drama"].get("main").is_none());
         assert!(
@@ -1017,5 +1139,171 @@ mod tests {
         let mut legacy_marked_v21 = old;
         legacy_marked_v21["version"] = json!(21);
         assert!(PlanningState::decode(&legacy_marked_v21.to_string()).is_err());
+    }
+
+    fn v22_legacy_opening_fixture() -> Value {
+        let mut old = serde_json::to_value(PlanningState::default()).unwrap();
+        old["version"] = json!(22);
+        let live_core = json!({
+            "id": "live-1",
+            "selections": [],
+            "created_turn": 2,
+            "created_at": "2026-10-01T12:00:00Z",
+            "status": "pending",
+            "evidence": [{"actor": "a", "facet_id": "f0", "realized": false, "turn": null}],
+            "reason": "cast"
+        });
+        let ended_core = json!({
+            "id": "ended-1",
+            "selections": [],
+            "created_turn": 1,
+            "created_at": "2026-10-01T11:00:00Z",
+            "status": "completed",
+            "evidence": [{"actor": "b", "facet_id": "f1", "realized": true, "turn": 1}],
+            "reason": "done"
+        });
+        let legacy_opening = json!({
+            "beginning": "legacy half opening",
+            "new_details": [],
+            "actors": ["a"],
+            "selection_actors": ["a"],
+            "unresolved": "wait"
+        });
+        old["drama"]["directions"] = json!([{"direction": live_core, "opening": legacy_opening}]);
+        old["drama"]["ended"] = json!([{
+            "direction": {"direction": ended_core, "opening": legacy_opening},
+            "exit": "completed",
+            "turn": 2,
+            "reason": "done"
+        }]);
+        old["drama"]["creative"]["events"] = json!([{
+            "id": "ev-1",
+            "source_direction": "ended-1",
+            "actors": ["b"],
+            "cause": "c",
+            "matter": "m",
+            "changes": [],
+            "unresolved": [],
+            "player_dependency": null,
+            "status": "active",
+            "evidence": [{"turn": 1}]
+        }]);
+        old["drama"]["creative"]["proposal_rejections"] = json!([
+            {
+                "turn": 2,
+                "sources": ["audit"],
+                "rejection": {
+                    "proposal_ref": "opening:live-1:turn-2",
+                    "scope": "current_proposal",
+                    "faulty_premise": "bad opening",
+                    "basis": "fact",
+                    "future_impact": null
+                },
+                "original": {
+                    "reference": "opening:live-1:turn-2",
+                    "kind": "opening",
+                    "owner_id": "live-1",
+                    "content": legacy_opening
+                }
+            },
+            {
+                "turn": 2,
+                "sources": ["verification"],
+                "rejection": {
+                    "proposal_ref": "setup:h1:turn-2",
+                    "scope": "current_proposal",
+                    "faulty_premise": "bad setup",
+                    "basis": "fact",
+                    "future_impact": null
+                },
+                "original": {
+                    "reference": "setup:h1:turn-2",
+                    "kind": "setup",
+                    "owner_id": "h1",
+                    "content": {
+                        "detail": "d",
+                        "existing_evidence": null,
+                        "future_direction": "f",
+                        "earliest_time": null,
+                        "required_conditions": [],
+                        "invalidating_conditions": []
+                    }
+                }
+            }
+        ]);
+        old
+    }
+
+    #[test]
+    fn v22_to_v23_clears_legacy_openings_and_opening_rejections_only() {
+        let old = v22_legacy_opening_fixture();
+        let decoded = PlanningState::decode(&old.to_string()).unwrap();
+        assert_eq!(decoded.version, 24);
+        let drama = decoded.drama.as_ref().unwrap();
+        assert!(drama.directions[0].opening.is_none());
+        assert_eq!(drama.directions[0].core.id, "live-1");
+        assert!(drama.ended[0].direction.opening.is_none());
+        assert_eq!(drama.ended[0].direction.core.id, "ended-1");
+        assert_eq!(drama.creative.events.len(), 1);
+        assert_eq!(drama.creative.proposal_rejections.len(), 1);
+        assert_eq!(
+            drama.creative.proposal_rejections[0].original.reference,
+            "setup:h1:turn-2"
+        );
+
+        let mut malformed = old.clone();
+        malformed["drama"]["ended"] = json!([{"direction": "not-an-object"}]);
+        assert!(PlanningState::decode(&malformed.to_string()).is_err());
+
+        let mut bad_rejection = old;
+        bad_rejection["drama"]["creative"]["proposal_rejections"] = json!([{"original": {"kind": "unknown"}}]);
+        assert!(PlanningState::decode(&bad_rejection.to_string()).is_err());
+    }
+
+    #[test]
+    fn v23_to_v24_migrates_creative_state_and_rejects_invalid_v24() {
+        let mut v23 = v22_legacy_opening_fixture();
+        v23["version"] = json!(23);
+        v23["drama"]["directions"][0]["opening"] = json!({
+            "setup": "begin",
+            "comic_mechanism": "mech",
+            "foil_or_ally": "foil",
+            "sample_line": "line",
+            "new_details": [],
+            "actors": ["a"],
+            "selection_actors": ["a"],
+            "unresolved": "next"
+        });
+        v23["drama"]["ended"] = json!([]);
+        v23["drama"]["creative"]["proposal_rejections"] = json!([]);
+
+        let decoded = PlanningState::decode(&v23.to_string()).unwrap();
+        assert_eq!(decoded.version, 24);
+        let drama = decoded.drama.as_ref().unwrap();
+        assert_eq!(drama.creative.reactive_cooldown_remaining, 0);
+        assert!(drama.creative.selected_comedy_beat.is_none());
+        assert!(!drama.creative.pending_reactive_review);
+        assert!(drama.creative.running_gag.is_none());
+        assert!(drama.creative.ended_running_gags.is_empty());
+        assert_eq!(
+            drama.directions[0].pending_opening().unwrap().gag_premise,
+            None
+        );
+
+        let mut invalid_v24 = serde_json::to_value(&decoded).unwrap();
+        invalid_v24["drama"]["creative"]["running_gag"] = json!({
+            "id": "g1",
+            "origin": "reactive_comedy",
+            "premise": "p",
+            "actors": [],
+            "current_beat": 0,
+            "prior_beats": [],
+            "pending_beat_review": false,
+            "pending_resolution": false,
+            "status": "active",
+            "end_reason": null,
+            "source_turn": 1
+        });
+        assert!(PlanningState::decode(&invalid_v24.to_string()).is_err());
     }
 }

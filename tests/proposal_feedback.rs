@@ -232,11 +232,17 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
     ] {
         let mut s = fixture();
         s.directions.push(Direction {
-            opening: s
-                .creative
-                .selected_payoff
-                .as_ref()
-                .map(|p| p.opening.clone()),
+            opening: Some(nekos::components::planning::drama::events::ComedyOpening {
+                setup: "setup".into(),
+                comic_mechanism: "mechanism".into(),
+                foil_or_ally: "foil".into(),
+                sample_line: "line".into(),
+                new_details: vec![],
+                actors: vec!["a".into()],
+                selection_actors: vec!["a".into()],
+                unresolved: "next".into(),
+                gag_premise: None,
+            }),
             core: DirectionCore {
                 id: "recipe-direction".into(),
                 selections: vec![],

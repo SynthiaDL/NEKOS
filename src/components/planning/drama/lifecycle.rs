@@ -168,7 +168,7 @@ impl DramaState {
     pub fn accept_comedy_opening(
         &mut self,
         direction_id: &str,
-        opening: Option<crate::components::planning::drama::events::Opening>,
+        opening: Option<crate::components::planning::drama::events::ComedyOpening>,
     ) -> Result<()> {
         if self.has_pending_ordinary_draw() {
             return Err(invalid(
@@ -326,6 +326,7 @@ impl DramaState {
         &mut self,
         records: &[crate::components::planning::proposals::RejectionRecord],
     ) {
+        use crate::components::planning::drama::events::{RunningGagOrigin, RunningGagStatus};
         use crate::components::planning::proposals::ProposalKind;
         for r in records {
             r.clone().merge_into(&mut self.creative.proposal_rejections);
@@ -335,6 +336,13 @@ impl DramaState {
                         if d.core.id == r.original.owner_id() {
                             d.opening = None;
                         }
+                    }
+                    if self.creative.running_gag.as_ref().is_some_and(|g| {
+                        g.status == RunningGagStatus::Proposed
+                            && g.origin == RunningGagOrigin::FacetComedy
+                            && g.source_turn == r.turn
+                    }) {
+                        self.creative.running_gag = None;
                     }
                 }
                 ProposalKind::Setup | ProposalKind::Payoff => {
@@ -346,6 +354,46 @@ impl DramaState {
                         == Some(r.original.owner_id())
                     {
                         self.creative.selected_payoff = None;
+                    }
+                }
+                ProposalKind::ReactiveComedy => {
+                    if self
+                        .creative
+                        .selected_comedy_beat
+                        .as_ref()
+                        .is_some_and(|b| b.id == r.original.owner_id())
+                    {
+                        self.creative.selected_comedy_beat = None;
+                        self.creative.pending_reactive_review = false;
+                    }
+                    if self.creative.running_gag.as_ref().is_some_and(|g| {
+                        g.status == RunningGagStatus::Proposed
+                            && g.origin == RunningGagOrigin::ReactiveComedy
+                            && g.source_turn == r.turn
+                    }) {
+                        self.creative.running_gag = None;
+                    }
+                }
+                ProposalKind::ComedyEscalation => {
+                    self.creative.selected_comedy_beat = None;
+                    if let Some(gag) = self
+                        .creative
+                        .running_gag
+                        .as_mut()
+                        .filter(|g| g.id == r.original.owner_id())
+                    {
+                        gag.pending_beat_review = false;
+                        gag.pending_resolution = false;
+                    }
+                    if r.rejection.scope.is_future()
+                        && let Some(mut gag) = self
+                            .creative
+                            .running_gag
+                            .take_if(|g| g.id == r.original.owner_id())
+                    {
+                        gag.status = RunningGagStatus::Dropped;
+                        gag.end_reason = Some(r.rejection.faulty_premise.clone());
+                        self.creative.ended_running_gags.push(gag);
                     }
                 }
             }

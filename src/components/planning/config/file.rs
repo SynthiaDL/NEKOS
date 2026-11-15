@@ -76,9 +76,9 @@ struct RawDrama {
 impl PlanningConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 6 {
+        if file.version != 7 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported planning config version {}; only v6 is supported",
+                "unsupported planning config version {}; only v7 is supported",
                 file.version
             )));
         }
@@ -94,6 +94,7 @@ impl PlanningConfigFile {
             self.planner,
             self.drama_designer.enabled,
             self.drama_designer.characterizations_enabled,
+            self.drama_designer.event_designer.reactive_comedy.enabled,
             self.relationship_characterizations.resolve(base)?,
         )?;
         if let Some(planning) = &planning {
@@ -157,6 +158,7 @@ impl PlanningConfigFile {
             self.planner,
             self.drama_designer.enabled,
             self.drama_designer.characterizations_enabled,
+            self.drama_designer.event_designer.reactive_comedy.enabled,
             self.relationship_characterizations.resolve(base)?,
         )?;
         let drama = checked_drama(base, self.drama_designer, planner.as_ref())?;
@@ -168,6 +170,7 @@ fn planner(
     raw: RawPlanner,
     drama_enabled: bool,
     characterizations_enabled: bool,
+    reactive_comedy_enabled: bool,
     relationships: crate::components::planning::relationship::Config,
 ) -> Result<Option<PlanningConfig>> {
     if !raw.enabled {
@@ -180,7 +183,8 @@ fn planner(
                 || (*task == PlanningTask::Relationships && relationships.enabled)
                 || (drama_enabled
                     && *task != PlanningTask::Relationships
-                    && (*task != PlanningTask::Characterizations || characterizations_enabled)))
+                    && (*task != PlanningTask::Characterizations || characterizations_enabled)
+                    && (*task != PlanningTask::ReactiveGate || reactive_comedy_enabled)))
     }) {
         let files = raw.instructions_files.get(&task).ok_or_else(|| {
             Error::InvalidConfiguration(format!(
@@ -243,6 +247,29 @@ struct RawComedyStep {
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawReactiveComedy {
+    enabled: bool,
+    cooldown_turns: usize,
+    probability: f64,
+    candidate_count: usize,
+    recent_events: usize,
+    history_window: usize,
+    timeout_seconds: u64,
+    instructions_files: Vec<PathBuf>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawComedyEscalation {
+    enabled: bool,
+    soft_beats: usize,
+    hard_max_beats: usize,
+    recent_events: usize,
+    history_window: usize,
+    timeout_seconds: u64,
+    instructions_files: Vec<PathBuf>,
+}
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawDesigner {
     comedy_review_enabled: bool,
     facet_comedy: crate::components::planning::drama::events::FacetComedyConfig,
@@ -251,6 +278,8 @@ struct RawDesigner {
     payoff: RawCreative,
     comedy_review: RawComedyStep,
     comedy_revision: RawComedyStep,
+    reactive_comedy: RawReactiveComedy,
+    comedy_escalation: RawComedyEscalation,
 }
 fn creative(
     base: &Path,
@@ -279,6 +308,39 @@ fn comedy_step(
         },
     )
 }
+fn reactive_comedy(
+    base: &Path,
+    r: &RawReactiveComedy,
+) -> Result<crate::components::planning::drama::events::ReactiveComedyConfig> {
+    let config = crate::components::planning::drama::events::ReactiveComedyConfig {
+        enabled: r.enabled,
+        cooldown_turns: r.cooldown_turns,
+        probability: r.probability,
+        candidate_count: r.candidate_count,
+        recent_events: r.recent_events,
+        history_window: r.history_window,
+        timeout_seconds: r.timeout_seconds,
+        instructions: instructions(base, &r.instructions_files)?,
+    };
+    config.validate()?;
+    Ok(config)
+}
+fn comedy_escalation(
+    base: &Path,
+    r: &RawComedyEscalation,
+) -> Result<crate::components::planning::drama::events::ComedyEscalationConfig> {
+    let config = crate::components::planning::drama::events::ComedyEscalationConfig {
+        enabled: r.enabled,
+        soft_beats: r.soft_beats,
+        hard_max_beats: r.hard_max_beats,
+        recent_events: r.recent_events,
+        history_window: r.history_window,
+        timeout_seconds: r.timeout_seconds,
+        instructions: instructions(base, &r.instructions_files)?,
+    };
+    config.validate()?;
+    Ok(config)
+}
 fn designer(
     base: &Path,
     r: &RawDesigner,
@@ -293,6 +355,8 @@ fn designer(
             payoff: creative(base, &r.payoff)?,
             comedy_review: comedy_step(base, &r.comedy_review)?,
             comedy_revision: comedy_step(base, &r.comedy_revision)?,
+            reactive_comedy: reactive_comedy(base, &r.reactive_comedy)?,
+            comedy_escalation: comedy_escalation(base, &r.comedy_escalation)?,
         },
     )
 }

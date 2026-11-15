@@ -397,7 +397,7 @@ fn individual_recognition_checks_contracts_without_drawing_or_advancing_state() 
         serde_json::json!({"activity_recheck":null,"activity_turns":[],"required_actors":[],"pending_requests":[]}),
     )
     .unwrap();
-    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":null})).unwrap();
+    let events = RecognitionResult::decode(PlanningTask::Events, serde_json::json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null},"block_new_reason":null})).unwrap();
     let validated = [&persona, &interaction, &events]
         .into_iter()
         .map(|result| {
@@ -565,7 +565,7 @@ fn migration_recheck_is_explicit_atomic_and_feeds_new_activity_continuations() {
     assert_eq!(planner.state(), &before);
 
     let persona = RecognitionResult::decode(PlanningTask::Persona,json!({"appearances":[],"eligibility":cast.iter().map(|a|json!({"actor":a,"available":true,"exclusions":[],"active_facets":[]})).collect::<Vec<_>>()})).unwrap();
-    let events = RecognitionResult::decode(PlanningTask::Events,json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[]},"block_new_reason":null})).unwrap();
+    let events = RecognitionResult::decode(PlanningTask::Events,json!({"reviews":[],"facts":{"events":[],"event_updates":[],"hooks":[],"running_gag":null,"reactive_performed":null},"block_new_reason":null})).unwrap();
     let persona = planner
         .check_recognition(Recognition::new(persona), &background)
         .unwrap();
