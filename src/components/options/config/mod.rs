@@ -1,0 +1,178 @@
+//! Advisory options prompt and generation policies.
+pub mod file;
+
+use crate::{
+    components::context::HistorySelection,
+    config::{Error, Result},
+};
+
+#[derive(Debug, Clone)]
+pub struct OptionsConfig {
+    pub enabled: bool,
+    pub option_count: usize,
+    pub history_window: HistorySelection,
+    pub recent_events: usize,
+    pub thinking_enabled: bool,
+    pub protocol_repair_attempts: usize,
+    pub instructions: String,
+}
+
+impl OptionsConfig {
+    fn validate(&self) -> Result<()> {
+        if !(1..=8).contains(&self.option_count) {
+            return Err(Error::InvalidConfiguration(
+                "options.option_count must be in 1..=8".into(),
+            ));
+        }
+        if !self.history_window.is_valid() {
+            return Err(Error::InvalidConfiguration(
+                "options.history_window must be \"full\" or in 1..=1000".into(),
+            ));
+        }
+        if self.protocol_repair_attempts > 3 {
+            return Err(Error::InvalidConfiguration(
+                "options.protocol_repair_attempts must be in 0..=3".into(),
+            ));
+        }
+        if self.instructions.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "options instructions must not be empty".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn check(self) -> Result<CheckedOptionsConfig> {
+        self.validate()?;
+        Ok(CheckedOptionsConfig(self))
+    }
+}
+
+/// Options settings whose component-owned invariants have been checked.
+/// The inner settings are readable, but cannot be changed without checking again.
+///
+/// ```compile_fail
+/// use nekos::components::options::config::CheckedOptionsConfig;
+/// fn change_checked(config: &mut CheckedOptionsConfig) {
+///     config.instructions.clear();
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct CheckedOptionsConfig(OptionsConfig);
+
+impl std::ops::Deref for CheckedOptionsConfig {
+    type Target = OptionsConfig;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl CheckedOptionsConfig {
+    pub fn into_unchecked(self) -> OptionsConfig {
+        self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_config() -> OptionsConfig {
+        file::OptionsConfigFile::parse(include_str!("../../../../options.toml"))
+            .unwrap()
+            .resolve(std::path::Path::new("."))
+            .unwrap()
+            .into_unchecked()
+    }
+
+    #[test]
+    fn tracked_options_toml_loads_and_checks_with_expected_values() {
+        let checked = file::OptionsConfigFile::load(std::path::Path::new("options.toml"))
+            .unwrap()
+            .resolve(std::path::Path::new("."))
+            .unwrap();
+        assert!(checked.enabled);
+        assert_eq!(checked.option_count, 3);
+        assert_eq!(checked.history_window, HistorySelection::Full);
+        assert_eq!(checked.recent_events, 8);
+        assert!(checked.thinking_enabled);
+        assert_eq!(checked.protocol_repair_attempts, 1);
+        assert!(checked.instructions.contains("{{PLAYER_CHARACTER}}"));
+    }
+
+    #[test]
+    fn rejects_unknown_fields_wrong_version_and_missing_fields() {
+        let with_unknown = format!(
+            "{}\nextra_field = true\n",
+            include_str!("../../../../options.toml")
+        );
+        let err = file::OptionsConfigFile::parse(&with_unknown).err().unwrap();
+        assert!(err.to_string().contains("extra_field"));
+
+        let wrong_version =
+            include_str!("../../../../options.toml").replace("version = 1", "version = 2");
+        let err = file::OptionsConfigFile::parse(&wrong_version)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("unsupported options config version"));
+
+        let missing_enabled = include_str!("../../../../options.toml").replace("enabled = true\n", "");
+        assert!(file::OptionsConfigFile::parse(&missing_enabled).is_err());
+    }
+
+    #[test]
+    fn enforces_option_count_repair_budget_history_and_instructions_bounds() {
+        for bad_count in [0, 9, 100] {
+            let mut raw = valid_config();
+            raw.option_count = bad_count;
+            assert!(raw.check().is_err(), "count={bad_count}");
+        }
+        for good_count in 1..=8 {
+            let mut raw = valid_config();
+            raw.option_count = good_count;
+            assert_eq!(raw.check().unwrap().option_count, good_count);
+        }
+
+        for bad_repair in [4, 10] {
+            let mut raw = valid_config();
+            raw.protocol_repair_attempts = bad_repair;
+            assert!(raw.check().is_err(), "repair={bad_repair}");
+        }
+        for good_repair in 0..=3 {
+            let mut raw = valid_config();
+            raw.protocol_repair_attempts = good_repair;
+            assert_eq!(raw.check().unwrap().protocol_repair_attempts, good_repair);
+        }
+
+        let mut bad_history = valid_config();
+        bad_history.history_window = HistorySelection::Recent { turns: 0 };
+        assert!(bad_history.check().is_err());
+
+        let mut empty_instructions = valid_config();
+        empty_instructions.instructions = " \t\n".into();
+        assert!(empty_instructions.check().is_err());
+
+        let empty_files = include_str!("../../../../options.toml").replace(
+            "instructions_files = [\"prompts/nekopara-shared-sequence-guide.md\", \"prompts/nekopara-options.md\"]",
+            "instructions_files = []",
+        );
+        assert!(
+            file::OptionsConfigFile::parse(&empty_files)
+                .unwrap()
+                .resolve(std::path::Path::new("."))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn disabled_options_config_still_validates_all_fields_and_instructions() {
+        let disabled = include_str!("../../../../options.toml").replace("enabled = true", "enabled = false");
+        let checked = file::OptionsConfigFile::parse(&disabled)
+            .unwrap()
+            .resolve(std::path::Path::new("."))
+            .unwrap();
+        assert!(!checked.enabled);
+        assert_eq!(checked.option_count, 3);
+    }
+}

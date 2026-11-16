@@ -130,7 +130,7 @@ pub fn prepare(
         "actors":&actors,
         "recent_history":turns(recent),
         "replay_history":turns(replay),
-        "current":{"turn":input.context.next_turn_sequence(),"time":input.context.current_time,"user_input":input.user_input,"narrative":input.draft.narrative,"options":input.draft.options},
+        "current":{"turn":input.context.next_turn_sequence(),"time":input.context.current_time,"user_input":input.user_input,"narrative":input.draft.narrative},
         "planner_context":input.planner_context,
         "policy":{"recent_window":config.recent_window,"focus_window":config.focus_window,"replay_window":config.replay_window},
     });
@@ -433,7 +433,6 @@ mod tests {
                 draft: &TurnDraft {
                     elapsed_minutes: 99,
                     narrative: "npc repeats the extra comment".into(),
-                    options: vec![],
                 },
                 planner_context: None,
                 attempt_id: "attempt",
@@ -472,6 +471,7 @@ mod tests {
         assert_eq!(input["policy"]["replay_window"], 16);
         assert_eq!(input["current"]["turn"], 21);
         assert!(input["current"].get("elapsed_minutes").is_none());
+        assert!(input["current"].get("options").is_none());
         assert!(input["planner_context"].is_null());
         assert_eq!(request.instructions, "for player");
         assert_eq!(
@@ -632,7 +632,6 @@ mod tests {
                 draft: &TurnDraft {
                     elapsed_minutes: 99,
                     narrative: "npc repeats the extra comment".into(),
-                    options: vec![],
                 },
                 planner_context: Some(RepetitionView {
                     writing: WritingView {
@@ -699,7 +698,6 @@ mod tests {
                 draft: &TurnDraft {
                     elapsed_minutes: 99,
                     narrative: "player and npc repeat the extra comment".into(),
-                    options: vec![],
                 },
                 planner_context: None,
                 attempt_id: "attempt",

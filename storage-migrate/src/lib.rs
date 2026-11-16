@@ -89,6 +89,12 @@ pub fn apply(path: impl AsRef<Path>) -> Result<()> {
             tx.execute_batch("ALTER TABLE generation_stages ADD COLUMN input TEXT;")
                 .context("add input column to generation_stages")?;
         }
+        if version < 6 {
+            tx.execute_batch(
+                "ALTER TABLE generation_attempts ADD COLUMN kind TEXT NOT NULL DEFAULT 'turn';",
+            )
+            .context("add kind column to generation_attempts")?;
+        }
         tx.execute_batch(SQL)?;
         validate(&tx).context("validate migrated database layout")?;
         if tx.prepare("PRAGMA foreign_key_check")?.exists([])? {

@@ -44,6 +44,13 @@ fn command(binary: &str, temp: &Path) -> Command {
             ),
         )
         .replace(
+            "options_config = \"options.toml\"",
+            &format!(
+                "options_config = {}",
+                serde_json::to_string(root().join("options.toml").to_str().unwrap()).unwrap()
+            ),
+        )
+        .replace(
             "bin = \"claude\"",
             "bin = \"/nonexistent/nekos-offline-claude\"",
         )

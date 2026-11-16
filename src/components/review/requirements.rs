@@ -287,7 +287,6 @@ mod tests {
         let candidate = TurnDraft {
             elapsed_minutes: 99,
             narrative: "candidate".into(),
-            options: vec![],
         };
         let mut state = RevisionState::new(requirements);
         state.retry(candidate, "first failure".into());
@@ -298,7 +297,6 @@ mod tests {
         let next = TurnDraft {
             elapsed_minutes: 100,
             narrative: "next".into(),
-            options: vec![],
         };
         state.retry(next, "latest failure".into());
         assert!(state.repair().contains("original fact"));
@@ -311,7 +309,6 @@ mod tests {
             let candidate = TurnDraft {
                 elapsed_minutes: 99,
                 narrative: "candidate".into(),
-                options: vec![],
             };
             let requirements = RepairRequirements::new(
                 vec![finding("audit", RequirementScope::Required, "repair")],

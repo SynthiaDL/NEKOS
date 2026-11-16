@@ -1,5 +1,5 @@
 //! Writing request construction and generation contracts.
-use super::types::{WriterResult, WriterResultWithOptions};
+use super::types::WriterResult;
 use crate::Result;
 use crate::components::writing::TurnDraft;
 use crate::inference::LogicalContext;
@@ -9,12 +9,10 @@ use crate::inference::types::ModelOutput;
 use crate::inference::types::StructuredClient;
 use crate::inference::types::StructuredRequest;
 use schemars::schema_for;
-use serde_json::Value;
 pub type WriterOutput<T> = ModelOutput<T, Option<ModelContent>>;
 /// Explicit independent choices for a Writer call.
 #[derive(Debug, Clone, Copy)]
 pub struct WriterOptions {
-    pub suggested_options_enabled: bool,
     pub thinking_enabled: bool,
 }
 
@@ -31,11 +29,7 @@ pub async fn write_context(
         instructions: instructions.into(),
         developer_instructions: String::new(),
         input: context.input.clone(),
-        schema: if options.suggested_options_enabled {
-            serde_json::to_value(schema_for!(WriterResultWithOptions))?
-        } else {
-            serde_json::to_value(schema_for!(WriterResult))?
-        },
+        schema: serde_json::to_value(schema_for!(WriterResult))?,
         options: CallOptions {
             thinking_enabled: client
                 .effective_options(CallOptions::default())
@@ -44,14 +38,9 @@ pub async fn write_context(
             ..Default::default()
         },
     };
-    let decoded = crate::inference::types::execute_typed::<Value>(client, task).await?;
+    let decoded = crate::inference::types::execute_typed::<WriterResult>(client, task).await?;
     let response = decoded.context;
-    let value = decoded.value;
-    let draft: TurnDraft = if options.suggested_options_enabled {
-        serde_json::from_value::<WriterResultWithOptions>(value)?.into()
-    } else {
-        serde_json::from_value::<WriterResult>(value)?.into()
-    };
+    let draft: TurnDraft = decoded.value.into();
     // Preserve actual usage and native message parts (including same-attempt signatures).
     // The schema was checked before interpreting the business result.
     Ok(ModelOutput {
@@ -68,6 +57,7 @@ mod tests {
     use super::*;
     use crate::contracts::Usage;
     use crate::inference::types::{CacheFuture, ConfiguredClient, ModelMetrics, NativeOutput};
+    use serde_json::Value;
 
     struct Probe;
     impl StructuredClient for Probe {
@@ -122,7 +112,6 @@ mod tests {
             "instructions",
             &context,
             WriterOptions {
-                suggested_options_enabled: false,
                 thinking_enabled: true,
             },
         )

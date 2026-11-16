@@ -163,17 +163,14 @@ mod tests {
         let original = TurnDraft {
             elapsed_minutes: 1,
             narrative: "时雨：时雨和哥哥的单人合照也像画一样呢！".into(),
-            options: Vec::new(),
         };
         let previous = TurnDraft {
             elapsed_minutes: 2,
             narrative: "时雨去玄关拿回手机。时雨：时雨和哥哥的单人合照也像画一样呢！".into(),
-            options: Vec::new(),
         };
         let revised = TurnDraft {
             elapsed_minutes: 2,
             narrative: "时雨去玄关拿回手机。时雨：大家都拍得特别可爱呢！".into(),
-            options: Vec::new(),
         };
 
         let input = verification_input("只修复手机位置。", &original, &previous, &revised);
@@ -193,7 +190,6 @@ mod tests {
         let draft = TurnDraft {
             elapsed_minutes: 1,
             narrative: "时雨：合照很好看！".into(),
-            options: Vec::new(),
         };
         let audit = AuditResult {
             proposal_rejections: Vec::new(),
@@ -250,7 +246,6 @@ mod tests {
             &TurnDraft {
                 elapsed_minutes: 1,
                 narrative: "巧克力：蛋糕！".into(),
-                options: Vec::new(),
             },
         );
         assert!(prefix.contains("嘉祥：我回来了。"));
@@ -273,7 +268,6 @@ mod tests {
             &TurnDraft {
                 elapsed_minutes: 1,
                 narrative: "巧克力：蛋糕！".into(),
-                options: Vec::new(),
             },
         );
 

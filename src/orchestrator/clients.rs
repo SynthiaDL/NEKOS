@@ -12,6 +12,7 @@ pub struct Clients<W, R, P> {
     pub revision_continuity: R,
     pub expression_tasks: BTreeMap<String, Box<dyn StructuredClient>>,
     pub repetition: Option<Box<dyn StructuredClient>>,
+    pub options: Option<Box<dyn StructuredClient>>,
     pub planning: BTreeMap<PlanningTask, P>,
 }
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Clients<W, R, P> {
@@ -37,6 +38,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Clients<W, R
             }
         }
         if let Some(c) = &self.repetition
+            && let Some(r) = c.runtime()
+        {
+            runtimes.push(r);
+        }
+        if let Some(c) = &self.options
             && let Some(r) = c.runtime()
         {
             runtimes.push(r);

@@ -6,6 +6,8 @@
 
 ## 当前文档
 
+已批准并实施：[建议选项（Options）独立重设计提案](options-redesign-proposal.md)；当前契约见 [配置设计与迁移](configuration.md)、[持久化](persistence.md)、[运行时架构](runtime-architecture.md) 与 [命令行](cli.md)。
+
 已批准、实施中：[LLM 后端配置与状态隔离提案](backend-isolation-proposal.md)。
 
 已批准并实施的反应式吐槽与多拍连续回方案：[反应式吐槽入口与多拍连续回加码机制提案](reactive-multibeat-comedy-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#facet-喜剧机会) 与 [正文重复修正](repetition.md)。

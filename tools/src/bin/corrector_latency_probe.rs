@@ -153,7 +153,7 @@ async fn main() -> nekos::Result<()> {
                 runtime
                     .finish_attempt(
                         &format!("corrector-probe-{round}"),
-                        Some("frozen-reference"),
+                        nekos::inference::AttemptCompletion::TurnCommitted("frozen-reference"),
                     )
                     .await?;
             }

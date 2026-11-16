@@ -17,12 +17,17 @@ use turn_narrative::TurnNarrativePipeline;
 
 use crate::Result;
 use crate::components::context::StoryContext;
+use crate::components::options::{
+    CheckedOptionsConfig, GenerateOptionsError, GeneratedOptions, StoredOptions,
+    generate_options, persistence as options_storage,
+};
 use crate::components::planning::config::CheckedPlanningConfig;
 use crate::components::review::config::CheckedReviewConfig;
 use crate::components::turns::CompletedTurn;
 use crate::components::turns::PendingTurn;
 use crate::components::writing::config::CheckedWritingConfig;
-use crate::contracts::persistence::GenerationAttempt;
+use crate::contracts::persistence::{AttemptKind, GenerationAttempt};
+use crate::inference::AttemptCompletion;
 use crate::inference::types::StructuredClient;
 use crate::storage::Storage;
 use std::time::Instant;
@@ -35,6 +40,7 @@ pub enum TurnProgress {
     WorldRecognition,
     CastingAndCharacterization,
     DramaCreation,
+    OptionsGeneration,
     DraftGeneration,
     ReviewProgress { completed: usize, total: usize },
     Revision { round: usize, max_rounds: usize },
@@ -47,6 +53,7 @@ impl TurnProgress {
             Self::WorldRecognition => "正在识别世界状态...".to_owned(),
             Self::CastingAndCharacterization => "正在进行选角与角色化...".to_owned(),
             Self::DramaCreation => "正在规划戏剧场景...".to_owned(),
+            Self::OptionsGeneration => "正在生成建议选项...".to_owned(),
             Self::DraftGeneration => "正在生成正文初稿...".to_owned(),
             Self::ReviewProgress { completed, total } => {
                 format!("正在进行并发审校 ({completed}/{total})...")
@@ -71,6 +78,7 @@ pub struct Orchestrator<W, R, P> {
     writer: CheckedWritingConfig,
     revision_writer: CheckedWritingConfig,
     review: CheckedReviewConfig,
+    options: CheckedOptionsConfig,
 }
 
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator<W, R, P> {
@@ -83,6 +91,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         writer: CheckedWritingConfig,
         revision_writer: CheckedWritingConfig,
         review: CheckedReviewConfig,
+        options: CheckedOptionsConfig,
     ) -> Result<Self> {
         use strum::VariantArray;
         if let Some(planner) = &planner {
@@ -143,6 +152,12 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             )
             .into());
         }
+        if options.enabled && clients.options.is_none() {
+            return Err(ConfigError::InvalidConfiguration(
+                "enabled options requires its own client".into(),
+            )
+            .into());
+        }
         Ok(Self::assembled(
             storage,
             clients,
@@ -151,6 +166,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             writer,
             revision_writer,
             review,
+            options,
         ))
     }
 
@@ -164,6 +180,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         writer: CheckedWritingConfig,
         revision_writer: CheckedWritingConfig,
         review: CheckedReviewConfig,
+        options: CheckedOptionsConfig,
     ) -> Self {
         Self {
             clients,
@@ -173,6 +190,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             writer,
             revision_writer,
             review,
+            options,
         }
     }
     pub fn planner_enabled(&self) -> bool {
@@ -258,6 +276,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     session_id: session_id.to_owned(),
                     request_id: request_id.to_owned(),
                     parent_turn_id: context.session.last_turn_id.clone(),
+                    kind: AttemptKind::Turn,
                     status: crate::contracts::persistence::AttemptStatus::Running,
                     linked_turn_id: None,
                     created_at: 0,
@@ -314,7 +333,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     .await
                 }
                 Err(err) if err.downcast_ref::<TurnCancelled>().is_some() => {
-                    backend_session_cleanup.finish(None).await;
+                    backend_session_cleanup
+                        .finish(AttemptCompletion::Aborted)
+                        .await;
                     if let Err(record_error) = self.storage.cancel_attempt(&attempt_id).await {
                         tracing::error!(%attempt_id, error = %record_error, "failed to persist cancelled attempt");
                     }
@@ -326,7 +347,10 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
 
             match &result {
                 Ok((turn, committed)) => {
-                    backend_session_cleanup.finish(committed.as_deref()).await;
+                    let completion = committed
+                        .as_deref()
+                        .map_or(AttemptCompletion::Aborted, AttemptCompletion::TurnCommitted);
+                    backend_session_cleanup.finish(completion).await;
                     tracing::info!(
                         attempt_id = %attempt_id,
                         turn_id = %turn.turn_id,
@@ -341,7 +365,9 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                         error = %format_args!("{error:#}"),
                         "turn failed; gameplay state was not advanced"
                     );
-                    backend_session_cleanup.finish(None).await;
+                    backend_session_cleanup
+                        .finish(AttemptCompletion::Aborted)
+                        .await;
                     if let Err(record_error) = self
                         .storage
                         .fail_attempt(&attempt_id, &format!("{error:#}"))
@@ -355,6 +381,195 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             result.map(|(turn, _)| turn)
         })
         .await
+    }
+
+    pub async fn run_options(
+        &self,
+        session_id: &str,
+        player_hint: Option<&str>,
+        request_id: &str,
+    ) -> Result<StoredOptions> {
+        self.run_options_cancellable(session_id, player_hint, request_id, &|_| {}, None)
+            .await
+    }
+
+    pub async fn run_options_cancellable(
+        &self,
+        session_id: &str,
+        player_hint: Option<&str>,
+        request_id: &str,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+    ) -> Result<StoredOptions> {
+        if !self.options.enabled {
+            anyhow::bail!("建议选项功能已禁用（可在 options.toml 中启用）");
+        }
+        let client = self.clients.options.as_deref().ok_or_else(|| {
+            ConfigError::InvalidConfiguration("enabled options requires its own client".into())
+        })?;
+        let initial_context = context_storage::load_context(&self.storage, session_id).await?;
+        initial_context.require_player()?;
+        let planning_state = if self.planner_enabled() {
+            Some(
+                planning_storage::planning_state(
+                    &self.storage,
+                    &initial_context.session.boundary(),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let backend_session_reuse_lease =
+            crate::inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
+        let backend_session_reuse_lock = if let Some(guard) = backend_session_reuse_lease {
+            if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
+                return Err(StorageError::ConcurrentTurnConflict.into());
+            }
+            Some(guard)
+        } else {
+            None
+        };
+        if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
+            return Err(StorageError::ConcurrentTurnConflict.into());
+        }
+
+        let attempt_id = Uuid::now_v7().to_string();
+        let started_at = Instant::now();
+        self.storage
+            .start_attempt(GenerationAttempt {
+                id: attempt_id.clone(),
+                session_id: session_id.to_owned(),
+                request_id: request_id.to_owned(),
+                parent_turn_id: initial_context.session.last_turn_id.clone(),
+                kind: AttemptKind::Options,
+                status: crate::contracts::persistence::AttemptStatus::Running,
+                linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
+            })
+            .await?;
+        tracing::info!(
+            attempt_id = %attempt_id,
+            session_id = %session_id,
+            turn_sequence = initial_context.next_turn_number(),
+            "options generation started"
+        );
+        let backend_session_cleanup = crate::inference::SessionReuseCleanupGuard::new(
+            self.inference_runtimes().into_iter().cloned().collect(),
+            attempt_id.clone(),
+        );
+        let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
+
+        progress(TurnProgress::OptionsGeneration);
+        let world_view = planning_state
+            .as_ref()
+            .map(|state| state.options_view(self.options.recent_events));
+        let turn_ctx =
+            crate::components::context::TurnContext::new(&initial_context, "", request_id, &attempt_id);
+
+        let gen_future = Box::pin(generate_options(
+            client,
+            &self.options,
+            &turn_ctx,
+            world_view.as_ref(),
+            player_hint,
+        ));
+        let outcome = if let Some(mut cancel_rx) = cancel {
+            tokio::select! {
+                biased;
+                _ = &mut cancel_rx => OptionsOutcome::Cancelled,
+                res = gen_future => OptionsOutcome::Completed(res),
+            }
+        } else {
+            OptionsOutcome::Completed(gen_future.await)
+        };
+
+        let gen_res = match outcome {
+            OptionsOutcome::Cancelled => {
+                backend_session_cleanup
+                    .finish(AttemptCompletion::Aborted)
+                    .await;
+                if let Err(record_error) = self.storage.cancel_attempt(&attempt_id).await {
+                    tracing::error!(%attempt_id, error = %record_error, "failed to persist cancelled options attempt");
+                }
+                drop(backend_session_reuse_lock);
+                return Err(crate::Error::from(TurnCancelled));
+            }
+            OptionsOutcome::Completed(res) => res,
+        };
+
+        let (option_set_res, stages) = match gen_res {
+            Ok(generated) => (Ok(generated.option_set), generated.stages),
+            Err(gen_err) => (Err(gen_err.source), gen_err.stages),
+        };
+        let mut trace_error = None;
+        for (stage_name, output) in &stages {
+            if let Err(err) = trace
+                .record_model_stage(stage_name, client.backend_name(), client.model_name(), output)
+                .await
+            {
+                trace_error = Some(err);
+                break;
+            }
+        }
+
+        let final_result = match (trace_error, option_set_res) {
+            (Some(err), _) | (None, Err(err)) => Err(err),
+            (None, Ok(option_set)) => {
+                let boundary = initial_context.session.boundary();
+                if self.storage.boundary(session_id).await? == boundary {
+                    let normalized_hint = player_hint
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    let stored = StoredOptions {
+                        player_character: initial_context.session.player_character.trim().to_owned(),
+                        player_hint: normalized_hint,
+                        attempt_id: attempt_id.clone(),
+                        options: option_set.options,
+                    };
+                    options_storage::save_options(&self.storage, &boundary, &stored).await?;
+                    self.storage.complete_options_attempt(&attempt_id).await?;
+                    Ok(stored)
+                } else {
+                    Err(StorageError::ConcurrentTurnConflict.into())
+                }
+            }
+        };
+
+        match &final_result {
+            Ok(_) => {
+                backend_session_cleanup
+                    .finish(AttemptCompletion::ReadOnlyCompleted)
+                    .await;
+                tracing::info!(
+                    attempt_id = %attempt_id,
+                    elapsed_ms = started_at.elapsed().as_millis(),
+                    "options generation completed"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(
+                    attempt_id = %attempt_id,
+                    elapsed_ms = started_at.elapsed().as_millis(),
+                    error = %format_args!("{error:#}"),
+                    "options generation failed"
+                );
+                backend_session_cleanup
+                    .finish(AttemptCompletion::Aborted)
+                    .await;
+                if let Err(record_error) = self
+                    .storage
+                    .fail_attempt(&attempt_id, &format!("{error:#}"))
+                    .await
+                {
+                    tracing::error!(%attempt_id, error = %record_error, "failed to persist options generation failure");
+                }
+            }
+        }
+        drop(backend_session_reuse_lock);
+        final_result
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -580,8 +795,32 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     .get(&crate::components::planning::PlanningTask::ReactiveGate)
                     .copied()
             }),
+            options: DebugOptionsConfig {
+                enabled: self.options.enabled,
+                option_count: self.options.option_count,
+                history_window: self.options.history_window,
+                recent_events: self.options.recent_events,
+                thinking_enabled: self.options.thinking_enabled,
+                protocol_repair_attempts: self.options.protocol_repair_attempts,
+                binding: self
+                    .clients
+                    .options
+                    .as_ref()
+                    .map(|c| (c.backend_name().to_string(), c.model_name().to_string())),
+            },
         }
     }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugOptionsConfig {
+    pub enabled: bool,
+    pub option_count: usize,
+    pub history_window: crate::components::context::HistorySelection,
+    pub recent_events: usize,
+    pub thinking_enabled: bool,
+    pub protocol_repair_attempts: usize,
+    pub binding: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -629,6 +868,12 @@ pub struct DebugConfigInfo {
     pub reactive_comedy: Option<DebugReactiveComedyConfig>,
     pub comedy_escalation: Option<DebugComedyEscalationConfig>,
     pub reactive_gate_window: Option<usize>,
+    pub options: DebugOptionsConfig,
+}
+
+enum OptionsOutcome {
+    Completed(std::result::Result<GeneratedOptions, GenerateOptionsError>),
+    Cancelled,
 }
 
 struct GeneratedTurnArtifacts {
@@ -657,6 +902,7 @@ impl
             writer,
             revision_writer,
             review,
+            options,
             bindings,
             ..
         } = config.into_parts();
@@ -691,6 +937,14 @@ impl
                         .map(|client| Box::new(client) as Box<dyn StructuredClient>)
                 })
                 .transpose()?,
+            options: bindings
+                .options
+                .map(|binding| {
+                    binding
+                        .build_structured(Some(&storage))
+                        .map(|client| Box::new(client) as Box<dyn StructuredClient>)
+                })
+                .transpose()?,
             planning: bindings
                 .planning
                 .into_iter()
@@ -705,6 +959,7 @@ impl
             writer,
             revision_writer,
             review,
+            options,
         ))
     }
 }

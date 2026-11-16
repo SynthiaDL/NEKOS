@@ -8,25 +8,40 @@ use super::{
 use nekos::Result;
 use nekos::components::context::StoryContext;
 use nekos::components::context::persistence as context_storage;
+use nekos::components::options::persistence as options_storage;
 use nekos::components::persistence::Error as PersistenceError;
 use nekos::components::planning::persistence as planning_storage;
 use nekos::components::scenes::SceneFile;
 use nekos::components::scenes::persistence as scene_storage;
 use nekos::components::sessions;
-use nekos::components::writing::persistence as writing_storage;
-use nekos::contracts::persistence::Boundary;
+use nekos::contracts::persistence::{AttemptKind, Boundary};
 use nekos::inference::types::StructuredClient;
 use nekos::orchestrator::{Orchestrator, TurnProgress};
 use nekos::storage::Error as StorageError;
 use std::path::{Path, PathBuf};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
+#[derive(Clone)]
+enum RetryableAction {
+    Turn {
+        boundary: Boundary,
+        input: String,
+        request_id: String,
+    },
+    Options {
+        boundary: Boundary,
+        hint: Option<String>,
+        request_id: String,
+    },
+}
+
 pub(super) struct Executor<'a, W, C, P> {
     runtime: &'a Orchestrator<W, C, P>,
     player_character: &'a str,
     current_session_id: Option<String>,
     scenes_dir: PathBuf,
-    last_retryable: Option<(Boundary, String, String)>, // (boundary, input, request_id)
+    interactive: bool,
+    last_retryable: Option<RetryableAction>,
 }
 
 impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::StructuredClient>
@@ -49,8 +64,14 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             player_character,
             current_session_id,
             scenes_dir,
+            interactive: false,
             last_retryable: None,
         })
+    }
+
+    pub fn with_interactive(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
+        self
     }
 
     pub fn current_session_id(&self) -> Option<&str> {
@@ -104,20 +125,22 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         } else {
             None
         };
-        let latest_turn = if let Some(last) = context.transcript.last() {
-            let options = writing_storage::last_options(self.runtime.storage(), session_id)
-                .await
-                .unwrap_or_default();
-            Some(Box::new(LatestTurnEcho {
+        let latest_turn = context.transcript.last().map(|last| {
+            Box::new(LatestTurnEcho {
                 turn_sequence: last.turn.turn_sequence,
                 user_input: last.turn.user_input.clone(),
                 narrative: last.narrative.clone(),
                 end_time: last.turn.end_time.clone(),
-                options,
-            }))
-        } else {
-            None
-        };
+            })
+        });
+        let options = options_storage::load_options(
+            self.runtime.storage(),
+            &session.boundary(),
+            &session.player_character,
+        )
+        .await
+        .ok()
+        .flatten();
         Ok(SessionEcho {
             session_id: session.id.clone(),
             scene_id: session.scene_id.clone(),
@@ -127,6 +150,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             fork_origin: session.fork_origin.clone(),
             scene_title,
             latest_turn,
+            options,
         })
     }
 
@@ -185,40 +209,87 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 .await?;
             }
             Command::Retry => {
-                let Some((saved_boundary, input, request_id)) = self.last_retryable.clone() else {
-                    anyhow::bail!("当前没有可重试的回合");
+                let Some(action) = self.last_retryable.clone() else {
+                    anyhow::bail!("当前没有可重试的回合或建议选项请求");
                 };
                 let current_boundary = self.runtime.storage().boundary(self.session_id()?).await?;
-                if current_boundary != saved_boundary {
-                    anyhow::bail!("当前会话状态已改变，无法重试");
+                match action {
+                    RetryableAction::Turn {
+                        boundary,
+                        input,
+                        request_id,
+                    } => {
+                        if current_boundary != boundary {
+                            anyhow::bail!("当前会话状态已改变，无法重试");
+                        }
+                        self.execute_turn(&input, request_id, progress, cancel, execution)
+                            .await?;
+                    }
+                    RetryableAction::Options {
+                        boundary,
+                        hint,
+                        request_id,
+                    } => {
+                        if current_boundary != boundary {
+                            anyhow::bail!("当前会话状态已改变，无法重试");
+                        }
+                        self.execute_options(hint, request_id, progress, cancel, execution)
+                            .await?;
+                    }
                 }
-                self.execute_turn(&input, request_id, progress, cancel, execution)
-                    .await?;
             }
-            Command::Choose(index) => {
-                let session_id = self.session_id()?;
-                let options =
-                    writing_storage::last_options(self.runtime.storage(), session_id).await?;
-                if options.is_empty() {
-                    anyhow::bail!("当前回合没有可供选择的建议选项");
-                }
-                if index == 0 || index > options.len() {
-                    anyhow::bail!("选项编号无效: {index}（有效范围: 1..={}）", options.len());
-                }
-                let option = &options[index - 1];
-                events.push(Event::OptionChosen {
-                    index,
-                    label: option.label.clone(),
-                    input: option.input.clone(),
-                });
-                self.execute_turn(
-                    &option.input,
+            Command::Options(hint) => {
+                self.execute_options(
+                    hint,
                     uuid::Uuid::now_v7().to_string(),
                     progress,
                     cancel,
                     execution,
                 )
                 .await?;
+            }
+            Command::Choose { index, edit } => {
+                let session_id = self.session_id()?.to_owned();
+                let context =
+                    context_storage::load_context(self.runtime.storage(), &session_id).await?;
+                let stored = options_storage::load_options(
+                    self.runtime.storage(),
+                    &context.session.boundary(),
+                    &context.session.player_character,
+                )
+                .await?;
+                let Some(stored) = stored else {
+                    anyhow::bail!("当前边界没有可供选择的建议选项（可使用 :options 生成）");
+                };
+                if index == 0 || index > stored.options.len() {
+                    anyhow::bail!(
+                        "选项编号无效: {index}（有效范围: 1..={}）",
+                        stored.options.len()
+                    );
+                }
+                let option = &stored.options[index - 1];
+                if edit {
+                    if !self.interactive {
+                        anyhow::bail!("--edit 仅支持交互式终端");
+                    }
+                    events.push(Event::OptionPrefill {
+                        index,
+                        input: option.input.clone(),
+                    });
+                } else {
+                    events.push(Event::OptionChosen {
+                        index,
+                        input: option.input.clone(),
+                    });
+                    self.execute_turn(
+                        &option.input,
+                        uuid::Uuid::now_v7().to_string(),
+                        progress,
+                        cancel,
+                        execution,
+                    )
+                    .await?;
+                }
             }
             Command::SessionList => {
                 let event = self.list_sessions().await?;
@@ -292,6 +363,16 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                     .await?;
                 events.push(Event::Lanes(lanes));
             }
+            Command::DebugOptions { json } => {
+                let context = self.context().await?;
+                let options = options_storage::load_options(
+                    self.runtime.storage(),
+                    &context.session.boundary(),
+                    &context.session.player_character,
+                )
+                .await?;
+                events.push(Event::DebugOptions { options, json });
+            }
             Command::DebugPlanning(action) => {
                 let boundary = self.runtime.storage().boundary(self.session_id()?).await?;
                 let state =
@@ -324,17 +405,23 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 let event = self.history(all, limit, turn).await?;
                 events.push(event);
             }
-            Command::DebugAttempts { all, limit, status } => {
-                let event = self.attempts(all, limit, status).await?;
+            Command::DebugAttempts {
+                all,
+                limit,
+                kind,
+                status,
+            } => {
+                let event = self.attempts(all, limit, kind, status).await?;
                 events.push(event);
             }
             Command::DebugAttempt {
                 selector,
                 turn,
+                kind,
                 stage,
                 input,
             } => {
-                let event = self.attempt(selector, turn, stage, input).await?;
+                let event = self.attempt(selector, turn, kind, stage, input).await?;
                 events.push(event);
             }
             Command::Turn(input) => {
@@ -377,11 +464,64 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                     .downcast_ref::<nekos::orchestrator::TurnCancelled>()
                     .is_some() =>
             {
-                self.last_retryable = Some((boundary, input.to_owned(), request_id));
+                self.last_retryable = Some(RetryableAction::Turn {
+                    boundary,
+                    input: input.to_owned(),
+                    request_id,
+                });
                 execution.events.push(Event::TurnCancelled);
             }
             Err(err) => {
-                self.last_retryable = Some((boundary, input.to_owned(), request_id));
+                self.last_retryable = Some(RetryableAction::Turn {
+                    boundary,
+                    input: input.to_owned(),
+                    request_id,
+                });
+                execution.failure = Some(Failure::Turn(err));
+            }
+        }
+        Ok(())
+    }
+
+    async fn execute_options(
+        &mut self,
+        hint: Option<String>,
+        request_id: String,
+        progress: &(dyn Fn(TurnProgress) + Send + Sync),
+        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
+        execution: &mut Execution,
+    ) -> Result<()> {
+        let session_id = self.session_id()?.to_owned();
+        let boundary = self.runtime.storage().boundary(&session_id).await?;
+
+        let result = self
+            .runtime
+            .run_options_cancellable(&session_id, hint.as_deref(), &request_id, progress, cancel)
+            .await;
+
+        match result {
+            Ok(stored) => {
+                self.last_retryable = None;
+                execution.events.push(Event::Options(stored));
+            }
+            Err(err)
+                if err
+                    .downcast_ref::<nekos::orchestrator::TurnCancelled>()
+                    .is_some() =>
+            {
+                self.last_retryable = Some(RetryableAction::Options {
+                    boundary,
+                    hint,
+                    request_id,
+                });
+                execution.events.push(Event::TurnCancelled);
+            }
+            Err(err) => {
+                self.last_retryable = Some(RetryableAction::Options {
+                    boundary,
+                    hint,
+                    request_id,
+                });
                 execution.failure = Some(Failure::Turn(err));
             }
         }
@@ -504,6 +644,15 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             };
             (s, format!("当前 HEAD（保留全部 {} 轮）", history.len()))
         };
+        if !self.runtime.planner_enabled() {
+            options_storage::copy_options_for_fork(
+                self.runtime.storage(),
+                &session_id,
+                new_session.last_turn_id.as_deref(),
+                &new_session,
+            )
+            .await?;
+        }
         self.last_retryable = None;
         self.current_session_id = Some(new_session.id.clone());
         let echo = self.session_echo(&new_session.id).await.ok();
@@ -553,10 +702,12 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         &self,
         all: bool,
         limit: Option<usize>,
+        kind: Option<String>,
         status: Option<String>,
     ) -> Result<Event> {
         const VALID_STATUSES: &[&str] =
             &["running", "completed", "duplicate", "cancelled", "failed"];
+        let kind_filter = parse_attempt_kind(kind.as_deref())?;
         if let Some(s) = &status
             && !VALID_STATUSES.contains(&s.as_str())
         {
@@ -570,12 +721,12 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         let attempts = self
             .runtime
             .storage()
-            .attempts_filtered(session_id, status.as_deref(), limit_val)
+            .attempts_filtered(session_id, kind_filter, status.as_deref(), limit_val)
             .await?;
         let total = self
             .runtime
             .storage()
-            .attempts_filtered(session_id, status.as_deref(), None)
+            .attempts_filtered(session_id, kind_filter, status.as_deref(), None)
             .await?
             .len();
         let mut rows = Vec::with_capacity(attempts.len());
@@ -591,11 +742,16 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         &self,
         selector_str: Option<String>,
         turn: Option<String>,
+        kind: Option<String>,
         stage_filter: Option<String>,
         input: bool,
     ) -> Result<Event> {
+        let kind_filter = parse_attempt_kind(kind.as_deref())?;
         let session_id = self.session_id()?;
         let attempt = if let Some(turn_sel) = turn {
+            if kind_filter == Some(AttemptKind::Options) {
+                anyhow::bail!("--turn 与 --kind options 不能同时使用");
+            }
             let transcript =
                 context_storage::transcript(self.runtime.storage(), session_id).await?;
             let target = match selector::resolve_turn(&transcript, &turn_sel, |t| &t.turn.id)? {
@@ -610,14 +766,25 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                     anyhow::anyhow!("未找到生成回合 #{} 的已完成尝试", target.turn.turn_sequence)
                 })?
         } else if let Some(sel) = selector_str {
-            let attempts = self.runtime.storage().attempts(session_id).await?;
+            let attempts = self
+                .runtime
+                .storage()
+                .attempts_filtered(session_id, kind_filter, None, None)
+                .await?;
             selector::resolve_identifier(&attempts, &sel, |a| &a.id)?.clone()
         } else {
-            let attempts = self.runtime.storage().attempts(session_id).await?;
-            attempts
-                .into_iter()
-                .last()
-                .ok_or_else(|| anyhow::anyhow!("当前会话暂无生成尝试"))?
+            let target_kind = kind_filter.unwrap_or(AttemptKind::Turn);
+            let attempts = self
+                .runtime
+                .storage()
+                .attempts_filtered(session_id, Some(target_kind), None, Some(1))
+                .await?;
+            attempts.into_iter().next().ok_or_else(|| match target_kind {
+                AttemptKind::Turn => {
+                    anyhow::anyhow!("当前会话暂无正文生成尝试（可使用 --kind options 查看选项尝试）")
+                }
+                AttemptKind::Options => anyhow::anyhow!("当前会话暂无建议选项生成尝试"),
+            })?
         };
         let mut stages = self.runtime.storage().stages(&attempt.id).await?;
         if let Some(filter) = stage_filter {
@@ -693,6 +860,15 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             echo,
         });
         Ok(())
+    }
+}
+
+fn parse_attempt_kind(raw: Option<&str>) -> Result<Option<AttemptKind>> {
+    match raw {
+        None => Ok(None),
+        Some("turn") => Ok(Some(AttemptKind::Turn)),
+        Some("options") => Ok(Some(AttemptKind::Options)),
+        Some(other) => anyhow::bail!("无效的类型过滤参数: {other}（有效取值: turn, options）"),
     }
 }
 

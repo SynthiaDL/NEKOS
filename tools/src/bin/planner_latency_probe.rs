@@ -263,7 +263,7 @@ async fn main() -> nekos::Result<()> {
             runtime
                 .finish_attempt(
                     &attempt,
-                    Some(
+                    nekos::inference::AttemptCompletion::TurnCommitted(
                         context
                             .session
                             .last_turn_id

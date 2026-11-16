@@ -99,7 +99,6 @@ mod tests {
         let draft = TurnDraft {
             elapsed_minutes: 9,
             narrative: "时雨：合照很好看！".into(),
-            options: vec![],
         };
         let request = writer_revision_input(
             &context(),

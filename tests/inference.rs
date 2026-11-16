@@ -2,8 +2,8 @@ use nekos::inference::Error as InferenceError;
 use nekos::{
     contracts::Usage,
     inference::{
-        Authority, Backend, BackendFuture, BackendResponse, ContextKind, LogicalContext, Runtime,
-        SessionEvents, SessionPolicy,
+        AttemptCompletion, Authority, Backend, BackendFuture, BackendResponse, ContextKind,
+        LogicalContext, Runtime, SessionEvents, SessionPolicy,
         types::{CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredRequest},
     },
     storage::Storage,
@@ -185,11 +185,15 @@ async fn commit_promotes_authority_without_carrying_another_attempts_candidate()
     let (rt, calls) = runtime("codex-app-server", None);
     let mut c = context("one", "audit", "a");
     let a = rt.execute(request(), &c).await.unwrap().handle;
-    rt.finish_attempt("a", Some("turn1")).await.unwrap();
+    rt.finish_attempt("a", AttemptCompletion::TurnCommitted("turn1"))
+        .await
+        .unwrap();
     c.authority.as_mut().unwrap().parent_turn_id = Some("turn1".into());
     c.authority.as_mut().unwrap().attempt_id = Some("b".into());
     assert_eq!(a, rt.execute(request(), &c).await.unwrap().handle);
-    rt.finish_attempt("b", None).await.unwrap();
+    rt.finish_attempt("b", AttemptCompletion::Aborted)
+        .await
+        .unwrap();
     assert_ne!(a, rt.execute(request(), &c).await.unwrap().handle);
     assert!(!calls.closed.lock().unwrap().is_empty());
 }
@@ -235,7 +239,9 @@ async fn failed_or_invalid_output_is_not_reused() {
         if text == "bad-schema" {
             let raw = rt.execute(request(), &c).await.unwrap();
             assert!(request().decode::<Value, _>(raw.output).is_err());
-            rt.finish_attempt("a", None).await.unwrap();
+            rt.finish_attempt("a", AttemptCompletion::Aborted)
+                .await
+                .unwrap();
         } else {
             assert!(rt.execute(request(), &c).await.is_err());
         }
@@ -367,7 +373,9 @@ async fn lifecycle_isolates_different_backends_sharing_storage() {
     let c = context("one", "audit", "a");
     a.execute(request(), &c).await.unwrap();
     b.execute(request(), &c).await.unwrap();
-    a.finish_attempt("a", None).await.unwrap();
+    a.finish_attempt("a", AttemptCompletion::Aborted)
+        .await
+        .unwrap();
     assert!(closed.closed.lock().unwrap().is_empty());
     let rows = s.backend_conversations_for_session("one").await.unwrap();
     assert_eq!(
@@ -673,7 +681,9 @@ async fn same_backend_executors_close_only_handles_they_own() {
     b.execute(request(), &context("one", "audit", "a"))
         .await
         .unwrap();
-    a.finish_attempt("a", None).await.unwrap();
+    a.finish_attempt("a", AttemptCompletion::Aborted)
+        .await
+        .unwrap();
     assert_eq!(ac.closed.lock().unwrap().len(), 1);
     assert!(bc.closed.lock().unwrap().is_empty());
     let rows = s.backend_conversations_for_session("one").await.unwrap();
@@ -684,7 +694,9 @@ async fn same_backend_executors_close_only_handles_they_own() {
             .state,
         nekos::inference::ConversationState::Pending
     );
-    b.finish_attempt("a", None).await.unwrap();
+    b.finish_attempt("a", AttemptCompletion::Aborted)
+        .await
+        .unwrap();
     assert_eq!(bc.closed.lock().unwrap().len(), 1);
     assert!(
         s.backend_conversations_for_session("one")
@@ -761,7 +773,10 @@ fn model_content_text_keeps_owned_string_allocation() {
 
 #[tokio::test]
 async fn attempt_finish_commits_or_discards_sessions_before_returning() {
-    for committed in [Some("turn-one"), None] {
+    for completion in [
+        AttemptCompletion::TurnCommitted("turn-one"),
+        AttemptCompletion::Aborted,
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().join("db")).await.unwrap();
         let (runtime, calls) = runtime("codex-app-server", Some(storage.clone()));
@@ -770,7 +785,7 @@ async fn attempt_finish_commits_or_discards_sessions_before_returning() {
             .await
             .unwrap();
         nekos::inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into())
-            .finish(committed)
+            .finish(completion)
             .await;
         let records = storage
             .backend_conversations_for_session("one")
@@ -778,7 +793,7 @@ async fn attempt_finish_commits_or_discards_sessions_before_returning() {
             .unwrap();
         assert_eq!(records.len(), 1);
         let record = &records[0];
-        if let Some(turn) = committed {
+        if let AttemptCompletion::TurnCommitted(turn) = completion {
             assert_eq!(record.state, nekos::inference::ConversationState::Clean);
             assert_eq!(record.authority.parent_turn_id.as_deref(), Some(turn));
             assert_eq!(record.authority.attempt_id, None);
@@ -804,6 +819,54 @@ async fn attempt_finish_commits_or_discards_sessions_before_returning() {
 }
 
 #[tokio::test]
+async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path().join("db")).await.unwrap();
+    let (runtime, calls) = runtime("codex-app-server", Some(storage.clone()));
+
+    let mut first_ctx = context("one", "options", "opt-1");
+    first_ctx.authority.as_mut().unwrap().parent_turn_id = Some("turn-1".into());
+    let first_handle = runtime.execute(request(), &first_ctx).await.unwrap().handle;
+    nekos::inference::SessionReuseCleanupGuard::new(vec![runtime.clone()], "opt-1".into())
+        .finish(AttemptCompletion::ReadOnlyCompleted)
+        .await;
+
+    let records = storage
+        .backend_conversations_for_session("one")
+        .await
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].state, nekos::inference::ConversationState::Clean);
+    assert_eq!(records[0].authority.parent_turn_id.as_deref(), Some("turn-1"));
+    assert_eq!(records[0].authority.attempt_id, None);
+    assert!(calls.closed.lock().unwrap().is_empty());
+
+    let mut second_ctx = context("one", "options", "opt-2");
+    second_ctx.authority.as_mut().unwrap().parent_turn_id = Some("turn-1".into());
+    let second_handle = runtime
+        .execute(request(), &second_ctx)
+        .await
+        .unwrap()
+        .handle;
+    assert_eq!(first_handle, second_handle);
+
+    nekos::inference::SessionReuseCleanupGuard::new(vec![runtime.clone()], "opt-2".into())
+        .finish(AttemptCompletion::Aborted)
+        .await;
+    let after_abort = storage
+        .backend_conversations_for_session("one")
+        .await
+        .unwrap();
+    assert_eq!(after_abort[0].state, nekos::inference::ConversationState::Stale);
+    assert_eq!(calls.closed.lock().unwrap().len(), 1);
+
+    let mut third_ctx = context("one", "options", "opt-3");
+    third_ctx.authority.as_mut().unwrap().parent_turn_id = Some("turn-1".into());
+    let third_handle = runtime.execute(request(), &third_ctx).await.unwrap().handle;
+    assert_ne!(second_handle, third_handle);
+}
+
+#[tokio::test]
 async fn cancelling_attempt_finish_keeps_cleanup_armed() {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path().join("db")).await.unwrap();
@@ -814,7 +877,7 @@ async fn cancelling_attempt_finish_keeps_cleanup_armed() {
         .unwrap();
     calls.block_next_close.store(true, Ordering::SeqCst);
     let guard = nekos::inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into());
-    let task = tokio::spawn(guard.finish(None));
+    let task = tokio::spawn(guard.finish(AttemptCompletion::Aborted));
     tokio::time::timeout(
         std::time::Duration::from_secs(1),
         calls.close_started.notified(),

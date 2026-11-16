@@ -9,7 +9,8 @@
 | 模块 | 职责 |
 | --- | --- |
 | [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v24 加载、v16/v17/v18/v19/v20/v21/v22/v23 迁移 |
-| [Writing persistence](../src/components/writing/persistence.rs) | 正文与 Writer 原生响应编解码、历史响应及选项读取 |
+| [Writing persistence](../src/components/writing/persistence.rs) | 正文（v2 写入与 v1→v2 迁移）与 Writer 原生响应编解码、历史响应读取 |
+| [Options persistence](../src/components/options/persistence.rs) | 建议选项 `nekos.options`（v1）按边界存取与分叉继承复制 |
 | [ExpressionTasks persistence](../src/components/expression_tasks/persistence.rs) | 标签缓存命名空间与编解码 |
 | [Scenes persistence](../src/components/scenes/persistence.rs) | 将已检查场景转换为存储记录并导入 |
 | [Sessions](../src/components/sessions.rs) | 使用 Planning 编码产物初始化会话、在分支前检查目标边界的世界 |
@@ -44,6 +45,7 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 ## 版本与迁移
 
+布局 v6 为 `generation_attempts` 表增加非空列 `kind TEXT NOT NULL`（无 SQL 默认值，插入时显式传入 `"turn"` 或 `"options"`；`nekos-storage-migrate` 的 `v5 → v6` 迁移在备份后为历史记录回填 `'turn'`）。
 布局 v5 为 `generation_stages` 表增加可空列 `input TEXT`，记录模型调用阶段的动态 `request.input` 文本（不含静态 `instructions`、`schema` 与 `logical_context` 历史消息），本地诊断/抽签阶段以及从 v4 迁移的历史阶段保持为 `NULL`。
 布局 v4 将准备结果表 `activity_planner_steps(run_key, step_index, request_json, output_json)` 收敛为单键 `prepared_results(run_key, request_json, output_json)`（对 v2/v3 旧库保留 `step_index = 0` 的准备结果），并将 `scenes.in_world_time` 重命名为 `scenes.initial_time`、`generation_stages.provider` 重命名为 `generation_stages.backend`。布局 v3 将 `initial_documents` 和 `commit_documents` 中的 `nekos.world` 标识统一改为 `nekos.planning`，涵盖所有分支、初始状态及 tombstone；payload、文档版本和提交关系保持不变。转换由离线迁移工具在最终事务中执行，runtime 只读写当前标识与列名，不做双名称回退。若同一边界同时存在新旧文档标识，唯一键冲突使事务回滚，不覆盖任一记录。迁移前自动备份，失败不发布新版标记；重复执行当前版本不再转换。
 
@@ -51,7 +53,9 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 
 SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/README.md) 的 `nekos-storage-migrate` 执行。运行时打开空库时直接建立当前布局；打开已有数据库时先检查布局，旧布局、未知布局和较新版本均明确拒绝，不在启动时迁移。旧库需停止所有访问它的 runtime，再显式运行工具。普通读写只使用当前布局，不向旧业务表镜像写入。
 
-[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 5，与规划状态文档 v24 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 6，与规划状态文档 v24 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+
+`nekos.narrative` 文档当前写入 v2（仅含 `{ elapsed_minutes, narrative }`，启用 `deny_unknown_fields`）；读取 v1 历史存档时在 `Writing persistence` 边界通过 `migrate_v1_to_v2` 丢弃已退役的 `options` 字段，不原地改写旧库。建议选项单独编码为 `nekos.options`（v1，包含 `player_character`、`player_hint`、`attempt_id` 与 `options`），存放于 `derived_documents` 的 `"nekos.options"` 命名空间，按当前 `Boundary` 与 `player_character` 隔离读写；`:fork` / `:fork --before` 在分叉点存在同角色选项时通过 `copy_options_for_fork` 复制到新分支起始边界，后续父子分支各自重刷互不干扰。
 
 布局 v2 已移除 `scenes.character_canon` 列和会话 `character_canon` 表。显式 v1 旧库由独立工具在最终事务中删除这两处数据、清空旧准备结果及会话/前缀缓存，再依次完成 v3 文档标识转换与 v4 表列收敛，检查布局与外键后升级为当前版本；不重跑未标版本旧库的历史导入。backend 会话和前缀缓存随上下文变化清空时不删除远端资源。场景其他字段、会话关联及文档保留，移除的文本可从迁移前完整备份中恢复。
 
@@ -77,7 +81,7 @@ SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/
 
 内部 Rust 名称保留的存档字段：`appearances_through_turn` 序列化为 `appearances_through`，activities 的 `recognized_through_turn` 为 `through`，`replacement_direction_id` 为 `by`，`CreativeState.selected_payoff` 在内存中以一个 `SelectedPayoff` 同时保存 hook ID 与 opening，文件仍编码为 `selected_payoff` / `payoff_opening`；两者只出现一项时拒绝解码。`setup_attempted_event_ids` 保留 `setup_attempted`。`Direction.core`（`direction`）、`Replacement.direction_id`（`direction_id`）、`SceneRecord.initial_time`（`scenes.initial_time`）及 `GenerationStage.backend`（`generation_stages.backend`）已与存档及 SQL 字段一致。
 
-生成尝试在内存中使用 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }, Cancelled}` 与 `linked_turn_id: Option<String>`，SQL 与 JSON 映射 `status` / `error` / `linked_turn_id` 列或字段。未知状态、失败却没有错误、非失败却附带错误、`running` / `failed` / `cancelled` 携带 `linked_turn_id`，以及 `completed` / `duplicate` 缺少非空 `linked_turn_id` 均在边界拒绝；完成或幂等重复提交会明确清空 SQL error 并关联已提交回合，失败写入与取消写入遵循同一保护条件（`WHERE id = ?1 AND linked_turn_id IS NULL`），绝不会覆盖已关联回合的提交记录。`GenerationAttempt` 读取 `created_at` 与 `finished_at` 秒级时间戳，供 CLI 展示耗时与启动时间。Session 的分支来源使用 `Option<ForkOrigin { session_id, head }>`；head 自身可为空以支持从首回合前分支，不能在没有父 session 时携带父回合。UUIDv7 统一使用末 8 位随机十六进制字符作为交互短 ID。原 SQL 与 JSON 字段仍由存储边界映射。
+生成尝试在内存中使用正交的 `kind: AttemptKind::{Turn, Options}` 与 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }, Cancelled}` 以及 `linked_turn_id: Option<String>`，SQL 与 JSON 映射 `kind` / `status` / `error` / `linked_turn_id` 列或字段。`AttemptKind::Turn` 下，`completed` / `duplicate` 要求非空 `linked_turn_id`，`running` / `failed` / `cancelled` 要求 `linked_turn_id == None`；`AttemptKind::Options` 下，所有允许状态（`running` / `completed` / `failed` / `cancelled`）均要求 `linked_turn_id == None` 且拒绝 `duplicate`，完成更新使用 `WHERE id = ?1 AND kind = 'options' AND linked_turn_id IS NULL`。未知状态或类型、失败却没有错误、非失败却附带错误均在边界拒绝；失败写入与取消写入遵循 `WHERE id = ?1 AND linked_turn_id IS NULL`，绝不会覆盖已关联回合的提交记录。`GenerationAttempt` 读取 `created_at` 与 `finished_at` 秒级时间戳，供 CLI 展示耗时与启动时间。Session 的分支来源使用 `Option<ForkOrigin { session_id, head }>`；head 自身可为空以支持从首回合前分支，不能在没有父 session 时携带父回合。UUIDv7 统一使用末 8 位随机十六进制字符作为交互短 ID。原 SQL 与 JSON 字段仍由存储边界映射。
 
 文档查找内部通过 `Invisible | Visible(Option<Row>)` 区分无权限边界与可见查询结果；对外仍分别返回 `TurnNotFound` 或文档有无。无记录、tombstone 与 JSON null 的继承含义保持独立。
 

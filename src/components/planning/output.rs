@@ -131,6 +131,38 @@ impl<'a> From<&'a super::relationship::Choice> for RelationshipView<'a> {
     }
 }
 
+/// Observable committed event summary for advisory player options, free of internal direction IDs.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct OptionsEventView<'a> {
+    pub id: &'a str,
+    pub matter: &'a str,
+    pub actors: &'a [String],
+    pub status: super::drama::events::EventStatus,
+    pub unresolved: &'a [String],
+}
+
+impl<'a> From<&'a super::drama::events::ActualEvent> for OptionsEventView<'a> {
+    fn from(event: &'a super::drama::events::ActualEvent) -> Self {
+        Self {
+            id: &event.id,
+            matter: &event.matter,
+            actors: &event.actors,
+            status: event.status,
+            unresolved: &event.unresolved,
+        }
+    }
+}
+
+/// Read-only observable world projection for `Options` generation.
+/// Strictly excludes off-screen private locations, uncommitted directions, openings,
+/// running gags, hooks, payoffs, proposal rejections, and internal pressures/counters.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct OptionsWorldView<'a> {
+    pub foreground: &'a [String],
+    pub actual_events: Vec<OptionsEventView<'a>>,
+    pub paused_events: Vec<OptionsEventView<'a>>,
+}
+
 /// Authoritative facts and provisional proposals intentionally made available to Review.
 #[derive(Serialize)]
 pub struct ReviewView<'a> {
@@ -174,6 +206,41 @@ impl super::state::PlanningState {
                 .relationships
                 .selection_for_turn(turn)
                 .map(RelationshipView::from),
+        }
+    }
+
+    pub fn options_view(&self, recent_events: usize) -> OptionsWorldView<'_> {
+        use super::drama::events::EventStatus;
+        use crate::components::context::recent_slice;
+
+        let (actual_events, paused_events) = if recent_events == 0 {
+            (Vec::new(), Vec::new())
+        } else if let Some(drama) = self.drama.as_ref() {
+            let actual: Vec<_> = drama
+                .creative
+                .events
+                .iter()
+                .filter(|e| matches!(e.status, EventStatus::Active | EventStatus::Waiting))
+                .map(OptionsEventView::from)
+                .collect();
+            let paused: Vec<_> = drama
+                .creative
+                .events
+                .iter()
+                .filter(|e| e.status == EventStatus::Paused)
+                .map(OptionsEventView::from)
+                .collect();
+            (
+                recent_slice(&actual, recent_events).to_vec(),
+                recent_slice(&paused, recent_events).to_vec(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        OptionsWorldView {
+            foreground: &self.background.foreground,
+            actual_events,
+            paused_events,
         }
     }
 }
@@ -307,5 +374,340 @@ mod repetition_tests {
         let payload = serde_json::to_value(&view).unwrap();
         assert_eq!(payload["proposals"][0]["reference"], "opening:d1:turn-4");
         assert!(payload["writing"].get("appearances").is_none());
+    }
+}
+
+#[cfg(test)]
+mod options_world_view_tests {
+    use super::super::{
+        background::BackgroundAction,
+        drama::{
+            Appearance, AppearanceBatch, Direction, DirectionCore, Facet, Selection, Status,
+            events::{
+                ActualEvent, Citation, ComedyOpening, EventStatus, Hook, HookCandidate, HookStatus,
+                Opening, RunningGag, RunningGagOrigin, RunningGagStatus, SelectedComedyBeat,
+                SelectedPayoff, StandaloneComedyKind,
+            },
+            realization::{Realization, Relationship, Scale},
+        },
+        proposals::RejectionRecord,
+        state::PlanningState,
+    };
+
+    #[test]
+    fn options_world_view_excludes_offscreen_locations_directions_hooks_payoffs_and_counters() {
+        let facets: Vec<Facet> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/prompts/drama-facets.json"
+        )))
+        .unwrap();
+
+        let mut state = PlanningState::default();
+        state.background.foreground = vec!["巧克力".into(), "香草".into()];
+        state.background.actors.insert(
+            "红豆".into(),
+            BackgroundAction {
+                actor: "红豆".into(),
+                location: "SECRET_PRIVATE_ROOM".into(),
+                action: "SECRET_OFFSCREEN_ACTION".into(),
+            },
+        );
+
+        let drama = state.drama.as_mut().unwrap();
+        drama.pressure = 99.5;
+        drama.cooldown_remaining = 4;
+        drama.appearances_through_turn = 7;
+        drama.appearances.push(AppearanceBatch {
+            turn: 7,
+            facets: vec![Appearance {
+                actor: "巧克力".into(),
+                facet_id: facets[0].id.clone(),
+            }],
+        });
+
+        drama.directions.push(Direction {
+            core: DirectionCore {
+                id: "SECRET_DIR_ID".into(),
+                selections: vec![Selection {
+                    actor: "巧克力".into(),
+                    facet: (&facets[0]).into(),
+                    characterization: Some(
+                        crate::components::planning::characterization::Chosen {
+                            id: "SECRET_CHAR_ID".into(),
+                            characterization: "SECRET_CHARACTERIZATION".into(),
+                        },
+                    ),
+                    stays_in: Some("厨房".into()),
+                    realization: Realization {
+                        scale: Scale::SingleBeat,
+                        relationship: Relationship::Solo,
+                    },
+                }],
+                created_turn: 3,
+                created_at: "2026-09-06T08:00:00+09:00".into(),
+                status: Status::Pending,
+                evidence: vec![],
+                reason: "SECRET_DIRECTION_REASON".into(),
+            },
+            opening: Some(ComedyOpening {
+                setup: "SECRET_OPENING_SETUP".into(),
+                comic_mechanism: "SECRET_COMIC_MECHANISM".into(),
+                foil_or_ally: "香草".into(),
+                sample_line: "SECRET_SAMPLE_LINE".into(),
+                new_details: vec!["SECRET_NEW_DETAIL".into()],
+                actors: vec!["巧克力".into()],
+                selection_actors: vec!["巧克力".into()],
+                unresolved: "SECRET_OPENING_UNRESOLVED".into(),
+                gag_premise: Some("SECRET_GAG_PREMISE".into()),
+            }),
+        });
+
+        drama.creative.hooks.push(Hook {
+            id: "SECRET_HOOK_ID".into(),
+            event_id: "evt-1".into(),
+            proposal: HookCandidate {
+                detail: "SECRET_HOOK_DETAIL".into(),
+                existing_evidence: None,
+                future_direction: "SECRET_FUTURE_DIRECTION".into(),
+                earliest_time: None,
+                required_conditions: vec![],
+                invalidating_conditions: vec![],
+            },
+            status: HookStatus::Ready,
+            evidence: vec![],
+            ready_since: Some(2),
+            created_turn: 1,
+            reason: "SECRET_HOOK_REASON".into(),
+        });
+
+        drama.creative.selected_payoff = Some(SelectedPayoff {
+            hook_id: "SECRET_HOOK_ID".into(),
+            opening: Opening {
+                beginning: "SECRET_PAYOFF_BEGINNING".into(),
+                new_details: vec![],
+                actors: vec!["香草".into()],
+                selection_actors: vec!["香草".into()],
+                unresolved: "SECRET_PAYOFF_UNRESOLVED".into(),
+            },
+        });
+
+        drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
+            id: "SECRET_BEAT_ID".into(),
+            kind: StandaloneComedyKind::Reactive,
+            closing_beat: false,
+            opening: ComedyOpening {
+                setup: "SECRET_BEAT_SETUP".into(),
+                comic_mechanism: "SECRET_BEAT_MECH".into(),
+                foil_or_ally: "巧克力".into(),
+                sample_line: "SECRET_BEAT_LINE".into(),
+                new_details: vec![],
+                actors: vec!["香草".into()],
+                selection_actors: vec![],
+                unresolved: "SECRET_BEAT_UNRESOLVED".into(),
+                gag_premise: None,
+            },
+        });
+
+        drama.creative.running_gag = Some(RunningGag {
+            id: "SECRET_GAG_ID".into(),
+            origin: RunningGagOrigin::ReactiveComedy,
+            premise: "SECRET_RUNNING_GAG".into(),
+            actors: vec!["巧克力".into()],
+            current_beat: 2,
+            prior_beats: vec!["SECRET_PRIOR_BEAT".into()],
+            pending_beat_review: false,
+            pending_resolution: false,
+            status: RunningGagStatus::Active,
+            end_reason: None,
+            source_turn: 1,
+        });
+
+        drama.creative.proposal_rejections.push(RejectionRecord {
+            turn: 2,
+            sources: vec!["audit:general".into()],
+            rejection: crate::components::planning::proposals::ProposalRejection {
+                proposal_ref: "SECRET_REJECTION_REF".into(),
+                scope: crate::components::planning::proposals::RejectionScope::CurrentProposal,
+                faulty_premise: "SECRET_FAULTY_PREMISE".into(),
+                basis: "SECRET_REJECTION_BASIS".into(),
+            },
+            original: crate::components::planning::proposals::Proposal {
+                reference: "SECRET_REJECTION_REF".into(),
+                content: crate::components::planning::proposals::ProposalContent::Payoff {
+                    hook_id: "SECRET_HOOK_ID".into(),
+                    opening: Opening {
+                        beginning: "SECRET_PAYOFF_BEGINNING".into(),
+                        new_details: vec![],
+                        actors: vec!["香草".into()],
+                        selection_actors: vec!["香草".into()],
+                        unresolved: "SECRET_PAYOFF_UNRESOLVED".into(),
+                    },
+                },
+            },
+        });
+
+        drama.creative.events.extend([
+            ActualEvent {
+                id: "evt-old".into(),
+                source_direction: Some("SECRET_SRC_DIR_OLD".into()),
+                actors: vec!["巧克力".into()],
+                cause: "SECRET_EVENT_CAUSE".into(),
+                matter: "清点早间存货".into(),
+                changes: vec!["SECRET_EVENT_CHANGE".into()],
+                unresolved: vec![],
+                player_dependency: Some("SECRET_PLAYER_DEP".into()),
+                status: EventStatus::Active,
+                evidence: vec![Citation { turn: 1 }],
+            },
+            ActualEvent {
+                id: "evt-new".into(),
+                source_direction: Some("SECRET_SRC_DIR_NEW".into()),
+                actors: vec!["香草".into()],
+                cause: "SECRET_EVENT_CAUSE_2".into(),
+                matter: "询问今天新蛋糕的试吃安排".into(),
+                changes: vec![],
+                unresolved: vec!["等嘉祥决定先试哪种蛋糕".into()],
+                player_dependency: Some("SECRET_PLAYER_DEP_2".into()),
+                status: EventStatus::Waiting,
+                evidence: vec![Citation { turn: 2 }],
+            },
+            ActualEvent {
+                id: "evt-paused-old".into(),
+                source_direction: None,
+                actors: vec!["巧克力".into()],
+                cause: "cause".into(),
+                matter: "旧的搁置打扫".into(),
+                changes: vec![],
+                unresolved: vec![],
+                player_dependency: None,
+                status: EventStatus::Paused,
+                evidence: vec![Citation { turn: 1 }],
+            },
+            ActualEvent {
+                id: "evt-paused-new".into(),
+                source_direction: None,
+                actors: vec!["香草".into()],
+                cause: "cause".into(),
+                matter: "收起订购表单".into(),
+                changes: vec![],
+                unresolved: vec!["待确认草莓粉库存".into()],
+                player_dependency: None,
+                status: EventStatus::Paused,
+                evidence: vec![Citation { turn: 2 }],
+            },
+            ActualEvent {
+                id: "evt-completed".into(),
+                source_direction: None,
+                actors: vec!["巧克力".into()],
+                cause: "cause".into(),
+                matter: "已完成事项".into(),
+                changes: vec![],
+                unresolved: vec![],
+                player_dependency: None,
+                status: EventStatus::Completed,
+                evidence: vec![Citation { turn: 1 }],
+            },
+        ]);
+
+        let view = state.options_view(1);
+        let json_value = serde_json::to_value(&view).unwrap();
+        let serialized = serde_json::to_string(&json_value).unwrap();
+
+        assert_eq!(json_value["foreground"], serde_json::json!(["巧克力", "香草"]));
+        assert_eq!(
+            json_value["actual_events"],
+            serde_json::json!([{
+                "id": "evt-new",
+                "matter": "询问今天新蛋糕的试吃安排",
+                "actors": ["香草"],
+                "status": "waiting",
+                "unresolved": ["等嘉祥决定先试哪种蛋糕"]
+            }])
+        );
+        assert_eq!(
+            json_value["paused_events"],
+            serde_json::json!([{
+                "id": "evt-paused-new",
+                "matter": "收起订购表单",
+                "actors": ["香草"],
+                "status": "paused",
+                "unresolved": ["待确认草莓粉库存"]
+            }])
+        );
+
+        for forbidden_key in [
+            "actors",
+            "location",
+            "directions",
+            "opening",
+            "selected_comedy_beat",
+            "running_gag",
+            "hooks",
+            "future_direction",
+            "payoff",
+            "selected_payoff",
+            "proposal_rejections",
+            "pressure",
+            "cooldown_remaining",
+            "appearances",
+            "source_direction",
+            "evidence",
+            "cause",
+            "changes",
+            "player_dependency",
+        ] {
+            // Note: `actors` exists inside each event object, so check top-level keys separately.
+            if forbidden_key != "actors" {
+                assert!(
+                    !serialized.contains(&format!("\"{forbidden_key}\"")),
+                    "forbidden key {forbidden_key} leaked into {serialized}"
+                );
+            }
+            assert!(
+                json_value.get(forbidden_key).is_none(),
+                "top-level key {forbidden_key} leaked"
+            );
+        }
+
+        for secret in [
+            "SECRET_PRIVATE_ROOM",
+            "SECRET_OFFSCREEN_ACTION",
+            "SECRET_DIR_ID",
+            "SECRET_CHAR_ID",
+            "SECRET_CHARACTERIZATION",
+            "SECRET_DIRECTION_REASON",
+            "SECRET_OPENING_SETUP",
+            "SECRET_SAMPLE_LINE",
+            "SECRET_GAG_PREMISE",
+            "SECRET_HOOK_ID",
+            "SECRET_HOOK_DETAIL",
+            "SECRET_FUTURE_DIRECTION",
+            "SECRET_PAYOFF_BEGINNING",
+            "SECRET_BEAT_ID",
+            "SECRET_BEAT_SETUP",
+            "SECRET_GAG_ID",
+            "SECRET_RUNNING_GAG",
+            "SECRET_PRIOR_BEAT",
+            "SECRET_REJECTION_REF",
+            "SECRET_FAULTY_PREMISE",
+            "SECRET_SRC_DIR_OLD",
+            "SECRET_SRC_DIR_NEW",
+            "SECRET_EVENT_CAUSE",
+            "SECRET_EVENT_CHANGE",
+            "SECRET_PLAYER_DEP",
+            "evt-old",
+            "evt-paused-old",
+            "evt-completed",
+        ] {
+            assert!(
+                !serialized.contains(secret),
+                "secret {secret} leaked into {serialized}"
+            );
+        }
+
+        let zero_view = serde_json::to_value(state.options_view(0)).unwrap();
+        assert_eq!(zero_view["foreground"], serde_json::json!(["巧克力", "香草"]));
+        assert_eq!(zero_view["actual_events"], serde_json::json!([]));
+        assert_eq!(zero_view["paused_events"], serde_json::json!([]));
     }
 }

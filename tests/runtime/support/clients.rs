@@ -117,10 +117,7 @@ impl StructuredClient for FakeWriter {
                             "thoughtSignature": format!("signature:{}", draft.narrative)
                         })],
                     };
-                    let mut value = serde_json::json!({"narrative":draft.narrative});
-                    if request.schema["properties"].get("options").is_some() {
-                        value["options"] = serde_json::to_value(draft.options).unwrap();
-                    }
+                    let value = serde_json::json!({"narrative":draft.narrative});
                     let mut output = output(value);
                     output.context = Some(response);
                     output
@@ -226,14 +223,12 @@ pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
         planner: None,
         writer: WritingConfig {
             instructions: "writer style".into(),
-            suggested_options_enabled: false,
             thinking_enabled: true,
             retain_attempt_thought_signatures: true,
             turn_reminder: None,
         },
         revision_writer: WritingConfig {
             instructions: "writer style".into(),
-            suggested_options_enabled: false,
             thinking_enabled: true,
             retain_attempt_thought_signatures: true,
             turn_reminder: None,
@@ -285,7 +280,6 @@ pub(crate) fn draft(narrative: &str) -> TurnDraft {
     TurnDraft {
         elapsed_minutes: 0,
         narrative: narrative.into(),
-        options: Vec::new(),
     }
 }
 

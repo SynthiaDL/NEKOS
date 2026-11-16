@@ -1,15 +1,13 @@
-version = 2
+version = 3
 
 [draft]
 turn_reminder_file = "prompts/nekopara-writer-turn-reminder.md"
-suggested_options_enabled = false
 thinking_enabled = true
 retain_attempt_thought_signatures = true
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-background-writer.md"]
 
 [revision]
 turn_reminder_file = "prompts/nekopara-revision-turn-reminder.md"
-suggested_options_enabled = false
 thinking_enabled = true
 retain_attempt_thought_signatures = true
 instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/nekopara-revision-writer.md"]

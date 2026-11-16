@@ -78,6 +78,7 @@ fn runtime(
     tasks: Vec<TaskConfig>,
 ) -> Orchestrator<FakeWriter, FakeReviewClient, TestPlanningClient> {
     let mut p = prompts();
+    p.options.enabled = false;
     p.review.expression_tasks = tasks;
     let bindings = Clients {
         draft: writer.clone(),
@@ -103,6 +104,7 @@ fn runtime(
             })
             .collect(),
         repetition: None,
+        options: None,
         planning: BTreeMap::new(),
     };
     Orchestrator::new(
@@ -113,6 +115,7 @@ fn runtime(
         p.writer.check().unwrap(),
         p.revision_writer.check().unwrap(),
         p.review.check().unwrap(),
+        p.options.check().unwrap(),
     )
     .unwrap()
 }
@@ -240,6 +243,7 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
         entry.as_mut().unwrap().elapsed_minutes = Some(0);
     }
     let mut p = background_prompts();
+    p.options.enabled = false;
     p.review.expression_tasks = vec![t];
     let bindings = Clients {
         draft: writer.clone(),
@@ -257,6 +261,7 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
             Box::new(classifier.clone()) as Box<dyn StructuredClient>,
         )]),
         repetition: None,
+        options: None,
         planning: BTreeMap::from([(
             PlanningTask::Background,
             TestPlanningClient(Arc::new(EndpointClient::default())),
@@ -270,6 +275,7 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
         p.writer.check().unwrap(),
         p.revision_writer.check().unwrap(),
         p.review.check().unwrap(),
+        p.options.check().unwrap(),
     )
     .unwrap();
     engine

@@ -134,9 +134,15 @@ async fn run_attempt(
         serde_json::to_string_pretty(&summary)?,
     )?;
     if let Some(runtime) = client.runtime() {
-        runtime
-            .finish_attempt(&attempt_id, fixture.attempt.linked_turn_id.as_deref())
-            .await?;
+        let completion = fixture
+            .attempt
+            .linked_turn_id
+            .as_deref()
+            .map_or(
+                nekos::inference::AttemptCompletion::Aborted,
+                nekos::inference::AttemptCompletion::TurnCommitted,
+            );
+        runtime.finish_attempt(&attempt_id, completion).await?;
     }
     Ok(())
 }

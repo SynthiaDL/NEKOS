@@ -460,11 +460,11 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
 }
 
 #[tokio::test]
-async fn gemini_writing_preserves_native_history_and_selects_business_schema() -> Result<()> {
+async fn gemini_writing_preserves_native_history_and_uses_writer_schema() -> Result<()> {
     let response = |text: &str| json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"thought":true,"text":"private reasoning"},{"text":text,"thoughtSignature":"opaque-signature"}]}}]});
     let (url, captured) = mock_http_many(vec![
         response(r#"{"narrative":"draft"}"#),
-        response(r#"{"narrative":"revision","options":[{"label":"Next","input":"continue"}]}"#),
+        response(r#"{"narrative":"revision"}"#),
     ]);
     let writer = nekos::inference::backends::http::GeminiClient::new_with_network(
         "fake".into(),
@@ -480,7 +480,6 @@ async fn gemini_writing_preserves_native_history_and_selects_business_schema() -
         "writer instructions",
         &common::history_context(&[], "input"),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: true,
         },
     )
@@ -493,13 +492,11 @@ async fn gemini_writing_preserves_native_history_and_selects_business_schema() -
         "writer instructions",
         &common::history_context(&[history], "revision request"),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: true,
             thinking_enabled: false,
         },
     )
     .await?;
     assert_eq!(second.value.narrative, "revision");
-    assert_eq!(second.value.options.len(), 1);
     let calls = captured.join().unwrap();
     assert!(
         calls[0]["generationConfig"]["responseJsonSchema"]["properties"]
@@ -509,6 +506,11 @@ async fn gemini_writing_preserves_native_history_and_selects_business_schema() -
     assert!(
         calls[1]["generationConfig"]["responseJsonSchema"]["properties"]
             .get("options")
+            .is_none()
+    );
+    assert!(
+        calls[1]["generationConfig"]["responseJsonSchema"]["properties"]
+            .get("narrative")
             .is_some()
     );
     assert_eq!(

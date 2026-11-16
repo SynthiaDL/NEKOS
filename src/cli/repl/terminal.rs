@@ -6,6 +6,7 @@ use super::{
 };
 use nekos::Result;
 use nekos::components::context::TranscriptTurn;
+use nekos::components::options::{OptionSet, StoredOptions, SuggestedOption};
 use nekos::components::review::types::AuditResult;
 use nekos::components::review::types::VerificationResult;
 use nekos::components::writing::TurnDraft;
@@ -33,7 +34,9 @@ const COMMANDS: &[&str] = &[
     ":quit",
     ":continue",
     ":retry",
+    ":options",
     ":choose",
+    ":choose --edit",
     ":session",
     ":session list",
     ":session new",
@@ -51,6 +54,8 @@ const COMMANDS: &[&str] = &[
     ":debug context",
     ":debug config",
     ":debug lanes",
+    ":debug options",
+    ":debug options json",
     ":debug planning",
     ":debug planning background",
     ":debug planning relationships",
@@ -67,9 +72,11 @@ const COMMANDS: &[&str] = &[
     ":debug attempts",
     ":debug attempts --all",
     ":debug attempts --limit",
+    ":debug attempts --kind",
     ":debug attempts --status",
     ":debug attempt",
     ":debug attempt --turn",
+    ":debug attempt --kind",
     ":debug attempt --stage",
     ":debug attempt --input",
     ":help",
@@ -173,6 +180,7 @@ impl Completer for ReplHelper {
 pub(super) struct Terminal {
     interactive_editor: Option<Editor<ReplHelper, DefaultHistory>>,
     consecutive_interrupts: u8,
+    next_prefill: Option<String>,
 }
 
 impl Terminal {
@@ -191,7 +199,12 @@ impl Terminal {
         Ok(Self {
             interactive_editor,
             consecutive_interrupts: 0,
+            next_prefill: None,
         })
+    }
+
+    pub fn set_prefill(&mut self, prefill: String) {
+        self.next_prefill = Some(prefill);
     }
 
     pub fn is_interactive(&self) -> bool {
@@ -231,7 +244,12 @@ impl Terminal {
         loop {
             let line_result = if let Some(interactive_editor) = &mut self.interactive_editor {
                 let current_prompt = if is_continuation { ".. " } else { &prompt };
-                match interactive_editor.readline(current_prompt) {
+                let read = if !is_continuation && let Some(prefill) = self.next_prefill.take() {
+                    interactive_editor.readline_with_initial(current_prompt, (&prefill, ""))
+                } else {
+                    interactive_editor.readline(current_prompt)
+                };
+                match read {
                     Ok(line) => {
                         self.consecutive_interrupts = 0;
                         Some(line)
@@ -344,14 +362,23 @@ fn render_session_echo(out: &mut impl Write, echo: &SessionEcho) -> Result<()> {
             writeln!(out, "玩家输入: {}", latest.user_input)?;
         }
         writeln!(out, "\n{}", latest.narrative)?;
-        if !latest.options.is_empty() {
-            writeln!(out, "\n建议选项:")?;
-            for (idx, opt) in latest.options.iter().enumerate() {
-                writeln!(out, "  {}. [{}] {}", idx + 1, opt.label, opt.input)?;
-            }
-        }
     } else if let Some(title) = &echo.scene_title {
         writeln!(out, "场景标题: {title}（新会话，尚未产生回合）")?;
+    }
+    if let Some(stored) = &echo.options {
+        writeln!(out)?;
+        render_options_list(out, &stored.options)?;
+    }
+    Ok(())
+}
+
+fn render_options_list(out: &mut impl Write, options: &[SuggestedOption]) -> Result<()> {
+    writeln!(out, "建议选项:")?;
+    for (idx, opt) in options.iter().enumerate() {
+        writeln!(out, "  {}. {}", idx + 1, opt.input)?;
+        if let Some(note) = &opt.note {
+            writeln!(out, "     注：{note}")?;
+        }
     }
     Ok(())
 }
@@ -480,6 +507,7 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
         Event::State(context) => render_state(out, context)?,
         Event::Config(config) => render_config(out, config)?,
         Event::Lanes(lanes) => render_lanes(out, lanes)?,
+        Event::DebugOptions { options, json } => render_debug_options(out, options.as_ref(), *json)?,
         Event::Planning { state, action } => {
             render_planning(out, state, action.as_ref())?;
         }
@@ -509,17 +537,47 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
             stages,
             show_input,
         } => render_attempt(out, attempt, stages, *show_input)?,
-        Event::OptionChosen {
-            index,
-            label,
-            input,
-        } => {
-            writeln!(out, "[选择选项 {index}] {label} => {input}\n")?;
+        Event::Options(stored) => render_options_list(out, &stored.options)?,
+        Event::OptionChosen { index, input } => {
+            writeln!(out, "[选择选项 {index}] => {input}\n")?;
+        }
+        Event::OptionPrefill { index, .. } => {
+            writeln!(out, "已预填选项 {index} 至输入行，编辑后回车发送。")?;
         }
         Event::TurnCancelled => {
             writeln!(err, "本轮已取消（未提交任何变更）")?;
         }
         Event::Turn(turn) => render_turn(out, turn)?,
+    }
+    Ok(())
+}
+
+fn render_debug_options(
+    out: &mut impl Write,
+    options: Option<&StoredOptions>,
+    json: bool,
+) -> Result<()> {
+    if json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&options)?)?;
+        return Ok(());
+    }
+    let Some(stored) = options else {
+        writeln!(out, "当前边界暂无已生成的建议选项")?;
+        return Ok(());
+    };
+    writeln!(out, "=== 当前边界建议选项 ===")?;
+    writeln!(
+        out,
+        "角色: {} · 尝试: {} · 玩家提示: {}",
+        stored.player_character,
+        short_id(&stored.attempt_id),
+        stored.player_hint.as_deref().unwrap_or("（无）")
+    )?;
+    for (idx, opt) in stored.options.iter().enumerate() {
+        writeln!(out, "  {}. {}", idx + 1, opt.input)?;
+        if let Some(note) = &opt.note {
+            writeln!(out, "     注：{note}")?;
+        }
     }
     Ok(())
 }
@@ -544,8 +602,9 @@ fn render_attempt_row(
     );
     writeln!(
         out,
-        "attempt={} status={} request={} parent={} turn={} started={} elapsed={} stages={} tokens=in:{} cached:{} cache_write:{} out:{} visible:{} reasoning:{} total:{}{}",
+        "attempt={} kind={} status={} request={} parent={} turn={} started={} elapsed={} stages={} tokens=in:{} cached:{} cache_write:{} out:{} visible:{} reasoning:{} total:{}{}",
         short_id(&attempt.id),
+        attempt.kind,
         attempt.status,
         short_id(&attempt.request_id),
         attempt.parent_turn_id.as_deref().map_or("-", short_id),
@@ -609,12 +668,6 @@ fn print_stage_detail(
                 "elapsed_minutes: {}\n{}",
                 draft.elapsed_minutes, draft.narrative
             )?;
-            if !draft.options.is_empty() {
-                writeln!(out, "options:")?;
-                for option in draft.options {
-                    writeln!(out, "  - {} => {}", option.label, option.input)?;
-                }
-            }
             return Ok(());
         }
     } else if stage.stage.starts_with("audit_") || stage.stage.starts_with("revision_continuity_") {
@@ -647,6 +700,17 @@ fn print_stage_detail(
             },
             verification.review
         )?;
+        return Ok(());
+    } else if (stage.stage == "options_generation" || stage.stage.starts_with("options_repair_"))
+        && let Ok(option_set) = serde_json::from_str::<OptionSet>(&stage.output)
+    {
+        writeln!(out, "options:")?;
+        for (idx, opt) in option_set.options.iter().enumerate() {
+            writeln!(out, "  {}. {}", idx + 1, opt.input)?;
+            if let Some(note) = &opt.note {
+                writeln!(out, "     注：{note}")?;
+            }
+        }
         return Ok(());
     }
     if stage.stage == "drama_draw" {
@@ -864,6 +928,35 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             ce.enabled, ce.soft_beats, ce.hard_max_beats
         )?;
     }
+    let history_window = match config.options.history_window {
+        nekos::components::context::HistorySelection::Full => "full".to_owned(),
+        nekos::components::context::HistorySelection::Recent { turns } => turns.to_string(),
+    };
+    if let Some((backend, model)) = &config.options.binding {
+        writeln!(
+            out,
+            "建议选项: 启用={}, 数量={}, 历史窗口={}, 近期事件={}, thinking={}, 纠错预算={}, 绑定={}:{}",
+            config.options.enabled,
+            config.options.option_count,
+            history_window,
+            config.options.recent_events,
+            config.options.thinking_enabled,
+            config.options.protocol_repair_attempts,
+            backend,
+            model
+        )?;
+    } else {
+        writeln!(
+            out,
+            "建议选项: 启用={}, 数量={}, 历史窗口={}, 近期事件={}, thinking={}, 纠错预算={}",
+            config.options.enabled,
+            config.options.option_count,
+            history_window,
+            config.options.recent_events,
+            config.options.thinking_enabled,
+            config.options.protocol_repair_attempts
+        )?;
+    }
     Ok(())
 }
 
@@ -1007,8 +1100,9 @@ fn render_attempt(
     );
     writeln!(
         out,
-        "attempt={} status={} request={} parent={} turn={} started={} elapsed={}",
+        "attempt={} kind={} status={} request={} parent={} turn={} started={} elapsed={}",
         short_id(&attempt.id),
+        attempt.kind,
         attempt.status,
         short_id(&attempt.request_id),
         attempt.parent_turn_id.as_deref().map_or("-", short_id),
@@ -1064,12 +1158,6 @@ fn render_history(
 
 fn render_turn(out: &mut impl Write, turn: &nekos::components::turns::CompletedTurn) -> Result<()> {
     writeln!(out, "\n{}", turn.narrative)?;
-    if !turn.options.is_empty() {
-        writeln!(out, "\n建议选项:")?;
-        for (index, option) in turn.options.iter().enumerate() {
-            writeln!(out, "  {}. [{}] {}", index + 1, option.label, option.input)?;
-        }
-    }
     writeln!(
         out,
         "\n[第 {} 轮 · 时间 {}]",

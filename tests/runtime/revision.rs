@@ -496,6 +496,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             }));
         let continuity = FakeReviewClient::passing(1);
         let mut p = prompts();
+        p.options.enabled = false;
         p.revision_writer.instructions = "revision instructions only".into();
         p.revision_writer.retain_attempt_thought_signatures = preserve_signatures;
         let clients = nekos::orchestrator::Clients {
@@ -512,6 +513,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             expression_tasks: std::collections::BTreeMap::new(),
 
             repetition: None,
+            options: None,
             planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
         };
         let runtime = nekos::orchestrator::Orchestrator::new(
@@ -522,6 +524,7 @@ async fn function_clients_keep_revision_prompts_signatures_and_final_model_separ
             p.writer.check().unwrap(),
             p.revision_writer.check().unwrap(),
             p.review.check().unwrap(),
+            p.options.check().unwrap(),
         )
         .unwrap();
         let turn = runtime

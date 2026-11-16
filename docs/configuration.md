@@ -1,6 +1,6 @@
 # 显式配置与装配
 
-配置按所有者组织：[runtime.toml](../runtime.toml) 声明启动、基础设施、各功能模型绑定及 `[workflow]` 调度策略；[planning.toml](../planning.toml) 声明规划和 Drama 的指令来源与策略；[writing.toml](../writing.toml) 分别声明初稿和返修的指令来源与写作策略；[review.toml](../review.toml) 声明审校、终验、重复修正、ExpressionTasks 的指令来源与策略。所有文件提供完整取值，运行时不继承其他功能，也不补齐缺失配置。
+配置按所有者组织：[runtime.toml](../runtime.toml) 声明启动、基础设施、各功能模型绑定及 `[workflow]` 调度策略；[planning.toml](../planning.toml) 声明规划和 Drama 的指令来源与策略；[writing.toml](../writing.toml) 分别声明初稿和返修的指令来源与写作策略；[review.toml](../review.toml) 声明审校、终验、重复修正、ExpressionTasks 的指令来源与策略；[options.toml](../options.toml) 声明按需建议选项的指令来源与生成策略。所有文件提供完整取值，运行时不继承其他功能，也不补齐缺失配置。
 
 ## 启动与来源
 
@@ -14,7 +14,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 启动配置不再提供 `character_canon`；该旧字段作为未知字段明确拒绝。场景上下文由 scene 提供，空白 `:new` 不携带额外设定。
 
-`runtime.toml` 为 v9，planning 为 v7，writing 为 v2，review 为 v4（表达规则集 JSON 为 v2，场景文件为 v2）；世界存档为 v24（v16–v23 在读取边界迁移）。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
+`runtime.toml` 为 v10，planning 为 v7，writing 为 v3，review 为 v4（表达规则集 JSON 为 v2，场景文件为 v2）；世界存档为 v24（v16–v23 在读取边界迁移），options 为 v1。配置版本与世界版本独立演进。数据库和 `planning_config`、`writing_config`、`review_config`、`options_config` 路径相对于 runtime 文件；每个业务配置的指令、问题、提醒和目录路径相对于声明它的业务配置文件。`workflow.max_revision_rounds` 只在 runtime 声明，不由任何 prompt 文件加载。
 
 [RuntimeConfigFile](../src/config/load.rs) 将文件解析与凭据解析分开。凭据通过各 HTTP 后端的 `api_key_env` 明确引用环境变量，真实值不写入 Git，也不进入 Debug 或错误诊断。未启用功能不要求其 HTTP 凭据。配置来源只用于错误诊断：加载失败的错误链携带已知配置文件路径、字段或功能绑定；凭据缺失时报告 `api_key_env` 实际指定的变量名；直接解析内存字符串只报告字段/位置，不虚构文件路径。底层 I/O、TOML 和 inference 错误保留在错误链中。配置不进行隐式覆盖或继承。
 
@@ -30,7 +30,7 @@ CLI 只选择配置文件，不再提供旧的 Writer、Corrector、Planner 等�
 
 `ClientConfig` 只表示未检查的客户端设置，直接私有持有模型名与 `BackendSettings`，提供只读 getter、显式构造、消费式拆解及修改入口；读取设置不代表后端已通过校验。`PreparedClient` 表示已经校验并完成 transport 构造的客户端，只提供只读设置和通用客户端装配入口；需要编辑时消费为 `into_config()`，修改后重新准备。各后端变体拥有适用的选项：CLI 变体携带独立的 `CliSettings`，thinking 仅可为 `Backend` 或 `Enabled`，不携带输出上限；Gemini 变体携带 `HttpSettings` 而没有 reasoning effort；OpenAI、OpenRouter 和 DeepSeek 各自携带 effort 与 HTTP 选项，只有 OpenRouter 携带 provider。相同的设置类型用于复用实现，各功能仍保存各自的完整值。非空 `model`、适用后端的 `reasoning_effort` 与 OpenRouter `provider` 在启动校验与准备或独立客户端工厂边界检查。
 
-文件态模型配置（`runtime v9`）按所选 `backend` 标签分派严格结构体解码（均启用 `deny_unknown_fields`），每项功能只声明并校验该后端实际适用的全部字段，不把单一后端专有参数（如 OpenRouter 的 `provider`）耦合进其余后端，也不用 `0` 混同“不支持输出上限”与“不设输出上限”：
+文件态模型配置（`runtime v10`）按所选 `backend` 标签分派严格结构体解码（均启用 `deny_unknown_fields`），每项功能只声明并校验该后端实际适用的全部字段，不把单一后端专有参数（如 OpenRouter 的 `provider`）耦合进其余后端，也不用 `0` 混同“不支持输出上限”与“不设输出上限”：
 
 | `backend` 标签值 | 必须显式写出的适用字段 | 明确拒绝的不适用字段 |
 | --- | --- | --- |
@@ -68,6 +68,11 @@ runtime v7 → v8、planning v6 → v7：[runtime.toml](../runtime.toml) 新增�
 - [planning.toml](../planning.toml)（`version = 5`）：`[planner.input_windows]` 紧随 `[planner]` 声明；`catalog_file` 改为 `facet_catalog_file`，位置数组 `cast_weights` 改为具名表 `cast_size_weights = { single = …, pair = …, trio = … }`，`verbal_facets` 改为 `strong_coupling_allowed_facets`；`[drama_designer.event_designer.{review,revision}]` 改为与 runtime 对齐的 `opening_review`、`opening_revision`，并使用独立的无 `candidate_count` 配置结构；拒绝空白 `sampling_seed`；活动耦合与开场审校/返修指令统一迁入 `prompts/planning/`。
 - [review.toml](../review.toml)（`version = 4`）与规则集（`version = 2`）：`[revision_continuity]` 仅声明 `instructions_files`、`question_file`、`history_window`，拒绝无效的 `id` 与冗余 `task`（同时禁止 `[[audits]].id` 复用保留来源名 `revision_continuity` 或 `verification`）；`[repetition]` 的 `episode_window` 改为 `replay_window`；`[expression_tasks.context]` 的 `candidate` 改为 `include_target_narrative`；规则集 JSON 将 `speakers` 及规则 `actors` 统一为规范人物主名（如 `"水无月时雨"`，短称 `"时雨"` 由 `aliases` 映射），历史范围统一采用与 Review 一致的 `"full"` 或 `1..=1000` 正整数，并将 `window`、`allowance`、`step` 分别改为 `speaking_turn_window`、`allowed_hits`、`probability_step`。
 - 场景文件 `scenes/*.toml`（`version = 2`）：静态起始时刻字段由 `current_time` 改为 `initial_time`，若 `context` 首行带有 `### 时间：…` 标题则必须与 `initial_time` 严格一致。
+
+`runtime v9 → v10`、`writing v2 → v3`、新增 `options v1`：
+- [writing.toml](../writing.toml) 升至 `version = 3`，移除 `[draft]` 与 `[revision]` 中的内联选项开关 `suggested_options_enabled`（旧开关及 `v2` 配置明确拒绝）。
+- [options.toml](../options.toml)（`version = 1`）独立声明按需建议选项配置：`enabled: bool`、`option_count: usize`（`1..=8`）、`history_window`（`HistorySelection`，`"full"` 或 `1..=1000`）、`recent_events: usize`、`thinking_enabled: bool`、`protocol_repair_attempts: usize`（`0..=3`）与 `instructions_files`。
+- [runtime.toml](../runtime.toml) 升至 `version = 10`，新增必填 `options_config` 与独立 `[options]` 客户端绑定。即使 `options.enabled = false`，启动仍加载并校验 `options.toml` 与指令文件，但不检查或准备 `[options]` 客户端；`enabled = true` 时在 `StartupConfig::check` 与 `Orchestrator::new` 校验并准备 `[options]` 客户端。
 
 ## Prompt 与上下文
 
@@ -115,7 +120,7 @@ Draft 与 revision 可使用不同模型。跨模型时，仅以可见文本传�
 
 规划执行入口接收不可变的 `CheckedPlanningConfig`，它一起保存规划设置及可选的 `DramaConfig<ConfigChecked>`。`PlanningConfigFile::resolve_checked` 在文件加载边界检查名册、独立输入窗口、Drama 配对和所有启用任务的指令存在性；`WorldPlanningSession::new` 不再每轮检查这些静态条件，也不接受另一份可任意替换的指令表。角色占位符仍按当前会话在请求准备时渲染。需要独立编辑规划输入的工具使用原始配置加载接口，编辑后通过 `CheckedPlanningConfig::new` 重新检查。`DramaConfig` 直接拥有私有配置数据，`ConfigChecked` 独立拥有验证所绑定的人物名单，通过 getter 提供不可变借用；`CheckedPlanningConfig` 长期持有已检查配置，每轮 `WorldPlanningSession` 借用其中的 Drama 配置。需要独立副本时显式深克隆；编辑先消费为 `Unchecked`，重新 `check()` 才能取得人物名册证明，编辑副本不影响原配置。通用状态转换与不可变性约束见 [运行时架构](runtime-architecture.md#已验证状态的传递)。
 
-运行态 Rust 名称与外部配置文件字段在当前版本（runtime v9、planning v7、writing v2、review v4）保持明确对应：如 `BackendSettings::OpenRouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`，`max_output_tokens = "unlimited"` 解析为 `None` 并在所有 HTTP provider 请求中省略输出上限字段；完整示例继续是所有值的权威来源。
+运行态 Rust 名称与外部配置文件字段在当前版本（runtime v10、planning v7、writing v3、review v4）及 options v1 保持明确对应：如 `BackendSettings::OpenRouter { provider, … }` 对应文件中的 `backend = "openrouter"` 与 `provider`，`max_output_tokens = "unlimited"` 解析为 `None` 并在所有 HTTP provider 请求中省略输出上限字段；完整示例继续是所有值的权威来源。
 
 
 Writing、Review 与 workflow 的原始配置分别经 `check()` 转为 `CheckedWritingConfig`、`CheckedReviewConfig` 与 `CheckedWorkflowConfig`；文件加载器直接返回相应的已检查形式。它们私有保存配置，只允许只读访问，不实现 `Deserialize` 或可变解引用；需要修改时消费为 `into_unchecked()`，改动后重新检查。启动聚合与执行管线继续使用这些已检查值，不重复验证写作指令、审校问题与窗口、表达任务参数或返修预算。Review 在配置边界依据显式 `AuditTask::Continuity` 绑定唯一审校位置，完整且有序的审校结果按该绑定取时间，不每轮重新扫描或检查数量；经过时间的模型值仍按结果契约校验。表达任务配置由 CheckedReviewConfig 的不可变边界持有；识别来源指纹与标签缓存的约束见[表达控制](expression-controls.md)。

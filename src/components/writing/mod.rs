@@ -2,7 +2,7 @@
 mod draft;
 pub mod persistence;
 
-pub use draft::{SuggestedOption, TurnDraft};
+pub use draft::TurnDraft;
 
 pub mod client;
 pub mod config;
@@ -80,7 +80,6 @@ impl<W: StructuredClient> Writing<'_, W> {
             ),
             &writer_logical_context(scope, &session.history, &session.draft_input),
             crate::components::writing::client::WriterOptions {
-                suggested_options_enabled: self.config.suggested_options_enabled,
                 thinking_enabled: self.config.thinking_enabled,
             },
         )
@@ -106,10 +105,9 @@ impl<W: StructuredClient> Writing<'_, W> {
         input: &mut String,
         output: WriterOutput<TurnDraft>,
     ) -> Result<Written> {
-        output.value.validate(
-            self.config.suggested_options_enabled,
-            &scope.context.session.player_character,
-        )?;
+        output
+            .value
+            .validate(&scope.context.session.player_character)?;
         let (output, response) =
             extract_native_response(output, self.config.retain_attempt_thought_signatures)?;
         history.push(ModelContent::user_text(std::mem::take(input)));
@@ -152,7 +150,6 @@ impl<W: StructuredClient> Writing<'_, W> {
             ),
             &writer_logical_context(scope, history, &input),
             crate::components::writing::client::WriterOptions {
-                suggested_options_enabled: self.config.suggested_options_enabled,
                 thinking_enabled: self.config.thinking_enabled,
             },
         )

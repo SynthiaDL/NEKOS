@@ -64,6 +64,10 @@ fn clients(config: &StartupFixture) -> Bindings {
             .repetition
             .enabled
             .then(|| Box::new(UncalledClient) as Box<dyn StructuredClient>),
+        options: config
+            .options
+            .enabled
+            .then(|| Box::new(UncalledClient) as Box<dyn StructuredClient>),
         planning: PlanningTask::VARIANTS
             .iter()
             .copied()
@@ -86,6 +90,7 @@ fn assemble(
         config.writer.check()?,
         config.revision_writer.check()?,
         config.review.check()?,
+        config.options.check()?,
     )
 }
 

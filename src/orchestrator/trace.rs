@@ -144,6 +144,7 @@ mod tests {
                 session_id: session.id,
                 request_id: "request".into(),
                 parent_turn_id: None,
+                kind: crate::contracts::persistence::AttemptKind::Turn,
                 status: crate::contracts::persistence::AttemptStatus::Running,
                 linked_turn_id: None,
                 created_at: 0,

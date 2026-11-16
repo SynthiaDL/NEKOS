@@ -110,7 +110,7 @@ Supported `variant-VARIANT` files:
 - `.world.json`: typed world snapshot override; the fixture's background update remains explicit.
 - `.history.json`: native committed-history override.
 - `.append.txt`, `-NAME.append.txt`, `-NAME-RUN.append.txt`: explicit experiment controls.
-- `.options`, `.no-reminder`, `.per-run`: enable options, omit the reminder, or require per-run controls.
+- `.no-reminder`, `.per-run`: omit the reminder or require per-run controls.
 - `.revise.json`: `{draft_variant,repair}`. Revisions require the earlier run's native
   `context`, saved by the current tool. No plain-text approximation of native replies.
 

@@ -7,7 +7,11 @@ pub(super) enum Command {
     Quit,
     Continue,
     Retry,
-    Choose(usize),
+    Options(Option<String>),
+    Choose {
+        index: usize,
+        edit: bool,
+    },
     SessionList,
     SessionNew(Option<String>),
     SessionLoad(String),
@@ -27,6 +31,9 @@ pub(super) enum Command {
     DebugContext,
     DebugConfig,
     DebugLanes,
+    DebugOptions {
+        json: bool,
+    },
     DebugPlanning(Option<PlanningAction>),
     DebugDrama(Option<DramaAction>),
     DebugHistory {
@@ -37,11 +44,13 @@ pub(super) enum Command {
     DebugAttempts {
         all: bool,
         limit: Option<usize>,
+        kind: Option<String>,
         status: Option<String>,
     },
     DebugAttempt {
         selector: Option<String>,
         turn: Option<String>,
+        kind: Option<String>,
         stage: Option<String>,
         input: bool,
     },
@@ -77,10 +86,19 @@ enum InputCommand {
     Quit,
     /// 继续推进剧情（不输入玩家台词）
     Continue,
-    /// 重试上一次失败或被取消的回合
+    /// 重试上一次失败或被取消的回合或建议选项请求
     Retry,
+    /// 按需生成当前会话边界的建议选项
+    Options {
+        /// 可选方向提示（支持不加引号多词输入）
+        #[arg(trailing_var_arg = true)]
+        hint: Vec<String>,
+    },
     /// 选择当前建议的选项
     Choose {
+        /// 预填至下一轮输入行供编辑后再发送（仅限交互式终端）
+        #[arg(short, long)]
+        edit: bool,
         /// 选项编号（从 1 开始）
         option: usize,
     },
@@ -154,6 +172,11 @@ enum DebugCommand {
     Config,
     /// 查看当前会话物理后端会话状态
     Lanes,
+    /// 查看当前边界的建议选项
+    Options {
+        #[command(subcommand)]
+        action: Option<DebugOptionsCommand>,
+    },
     /// 查看规划状态摘要或子视图
     Planning {
         #[command(subcommand)]
@@ -184,17 +207,23 @@ enum DebugCommand {
         /// 限制查看条数
         #[arg(long)]
         limit: Option<usize>,
+        /// 按类型过滤 (turn, options)
+        #[arg(long)]
+        kind: Option<String>,
         /// 按状态过滤 (running, completed, failed, cancelled)
         #[arg(long)]
         status: Option<String>,
     },
     /// 查看单次生成尝试详情
     Attempt {
-        /// 尝试 ID（默认最近一条）
+        /// 尝试 ID（默认最近一条正文尝试）
         selector: Option<String>,
         /// 按回合反查生成该轮的尝试
         #[arg(long)]
         turn: Option<String>,
+        /// 按类型过滤 (turn, options)
+        #[arg(long)]
+        kind: Option<String>,
         /// 按阶段名称过滤
         #[arg(long)]
         stage: Option<String>,
@@ -202,6 +231,12 @@ enum DebugCommand {
         #[arg(long)]
         input: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum DebugOptionsCommand {
+    /// 原始存储 JSON
+    Json,
 }
 
 #[derive(Subcommand)]
@@ -241,7 +276,15 @@ impl Command {
             InputCommand::Quit => Self::Quit,
             InputCommand::Continue => Self::Continue,
             InputCommand::Retry => Self::Retry,
-            InputCommand::Choose { option } => Self::Choose(option),
+            InputCommand::Options { hint } => {
+                let joined = hint.join(" ");
+                let trimmed = joined.trim();
+                Self::Options((!trimmed.is_empty()).then(|| trimmed.to_owned()))
+            }
+            InputCommand::Choose { edit, option } => Self::Choose {
+                index: option,
+                edit,
+            },
             InputCommand::Session(SessionCommand::List) => Self::SessionList,
             InputCommand::Session(SessionCommand::New { scene }) => Self::SessionNew(scene),
             InputCommand::Session(SessionCommand::Load { session }) => Self::SessionLoad(session),
@@ -258,6 +301,9 @@ impl Command {
                 DebugCommand::Context => Self::DebugContext,
                 DebugCommand::Config => Self::DebugConfig,
                 DebugCommand::Lanes => Self::DebugLanes,
+                DebugCommand::Options { action } => Self::DebugOptions {
+                    json: matches!(action, Some(DebugOptionsCommand::Json)),
+                },
                 DebugCommand::Planning { action } => Self::DebugPlanning(action.map(|a| match a {
                     DebugPlanningCommand::Background => PlanningAction::Background,
                     DebugPlanningCommand::Relationships => PlanningAction::Relationships,
@@ -272,17 +318,27 @@ impl Command {
                 DebugCommand::History { all, limit, turn } => {
                     Self::DebugHistory { all, limit, turn }
                 }
-                DebugCommand::Attempts { all, limit, status } => {
-                    Self::DebugAttempts { all, limit, status }
-                }
+                DebugCommand::Attempts {
+                    all,
+                    limit,
+                    kind,
+                    status,
+                } => Self::DebugAttempts {
+                    all,
+                    limit,
+                    kind,
+                    status,
+                },
                 DebugCommand::Attempt {
                     selector,
                     turn,
+                    kind,
                     stage,
                     input,
                 } => Self::DebugAttempt {
                     selector,
                     turn,
+                    kind,
                     stage,
                     input,
                 },

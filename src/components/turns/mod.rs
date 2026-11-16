@@ -1,5 +1,4 @@
 //! Business context and tentative/completed turn records.
-use crate::components::writing::SuggestedOption;
 use crate::contracts::{Usage, persistence::Boundary};
 use crate::inference::types::ModelContent;
 #[derive(Debug, Clone)]
@@ -22,7 +21,6 @@ pub struct CompletedTurn {
     pub turn_id: String,
     pub request_id: String,
     pub narrative: String,
-    pub options: Vec<SuggestedOption>,
     pub end_time: String,
 }
 

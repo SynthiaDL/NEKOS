@@ -22,7 +22,6 @@ pub struct WritingConfigFile {
 #[serde(deny_unknown_fields)]
 struct RawStageWritingConfig {
     instructions_files: Vec<PathBuf>,
-    suggested_options_enabled: bool,
     thinking_enabled: bool,
     retain_attempt_thought_signatures: bool,
     turn_reminder_file: String,
@@ -42,7 +41,6 @@ impl RawStageWritingConfig {
         };
         Ok(WritingConfig {
             instructions: instructions(base, &self.instructions_files)?,
-            suggested_options_enabled: self.suggested_options_enabled,
             thinking_enabled: self.thinking_enabled,
             retain_attempt_thought_signatures: self.retain_attempt_thought_signatures,
             turn_reminder,
@@ -53,9 +51,9 @@ impl RawStageWritingConfig {
 impl WritingConfigFile {
     pub fn parse(source: &str) -> Result<Self> {
         let file: Self = files::parse(source)?;
-        if file.version != 2 {
+        if file.version != 3 {
             return Err(Error::InvalidConfiguration(format!(
-                "unsupported writing config version {}; only v2 is supported",
+                "unsupported writing config version {}; only v3 is supported",
                 file.version
             )));
         }

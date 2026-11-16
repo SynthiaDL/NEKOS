@@ -65,6 +65,9 @@ tls = { mode = "builtin" }
     if config.review().repetition.enabled {
         bindings.push((StartupClient::Repetition, config.repetition()));
     }
+    if config.options().enabled {
+        bindings.push((StartupClient::Options, config.options_client()));
+    }
 
     for (selected, raw) in bindings {
         let selected = config.prepare_selected_client(selected).unwrap();
@@ -112,16 +115,19 @@ fn disabled_bindings_cannot_be_prepared_even_when_unchecked_settings_are_present
             task.enabled = false;
         }
         fixture.review.repetition.enabled = false;
+        fixture.options.enabled = false;
         for client in fixture.expression_tasks.values_mut() {
             client.model_mut().clear();
         }
         fixture.repetition.model_mut().clear();
+        fixture.options_client.model_mut().clear();
         if disable_planner {
             fixture.planner = None;
         }
         let mut disabled = vec![
             StartupClient::ExpressionTask("argon_expression".into()),
             StartupClient::Repetition,
+            StartupClient::Options,
         ];
         for (task, client) in &mut fixture.planning {
             if disable_planner || *task != PlanningTask::Background {

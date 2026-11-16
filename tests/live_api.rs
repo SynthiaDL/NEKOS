@@ -61,6 +61,7 @@ async fn live_corrector_writer_turn() {
     // This existing eval is the director-free baseline.
     prompts.planner = None;
     prompts.review.repetition.enabled = false;
+    prompts.options.enabled = false;
     let writer_model = required("NEKOS_WRITER_MODEL");
     let directory = tempfile::tempdir().unwrap();
     let storage = Storage::open(directory.path().join("live-eval.sqlite3"))
@@ -83,6 +84,7 @@ async fn live_corrector_writer_turn() {
         revision_continuity: live_corrector(&prompts),
 
         repetition: None,
+        options: None,
         expression_tasks: std::collections::BTreeMap::new(),
         planning: std::collections::BTreeMap::<_, crate::common::TestPlanningClient>::new(),
     };
@@ -94,6 +96,7 @@ async fn live_corrector_writer_turn() {
         prompts.writer.check().unwrap(),
         prompts.revision_writer.check().unwrap(),
         prompts.review.check().unwrap(),
+        prompts.options.check().unwrap(),
     )
     .unwrap();
     let input = env::var("NEKOS_EVAL_INPUT").unwrap_or_else(|_| {

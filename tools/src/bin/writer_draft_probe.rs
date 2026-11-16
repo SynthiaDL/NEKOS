@@ -3,7 +3,7 @@
 //! Variant files: .instructions.txt overrides the full prompt, .world.json overrides typed world
 //! state, .history.json overrides native committed history, .append.txt appends explicit controls.
 //! `.revise.json {draft_variant, repair}` requires the earlier artifact's native context.
-//! .options and .no-reminder control the Writer options; .per-run requires per-run append files.
+//! .no-reminder disables the Writer turn reminder; .per-run requires per-run append files.
 //! No gameplay database is opened; calls use the experiment's own backend-session database.
 use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
@@ -98,8 +98,6 @@ async fn main() -> nekos::Result<()> {
     } else {
         writer_prompt.turn_reminder.clone()
     };
-    let options = writer_prompt.suggested_options_enabled
-        || dir.join(format!("variant-{variant}.options")).exists();
     let thinking = writer_prompt.thinking_enabled;
     let mut fixture_settings = Vec::new();
     let mut pending_inputs = Vec::new();
@@ -137,7 +135,6 @@ async fn main() -> nekos::Result<()> {
             world.push_str(extra.trim_end());
         }
         let mut writer_prompt = writer_prompt.clone().into_unchecked();
-        writer_prompt.suggested_options_enabled = options;
         writer_prompt.turn_reminder.clone_from(&turn_reminder);
         let writer_prompt = writer_prompt.check()?;
         let input = nekos::components::writing::requests::writer_draft_input(
@@ -237,7 +234,7 @@ async fn main() -> nekos::Result<()> {
                     serde_json::to_string_pretty(
                         &serde_json::json!({"instructions":instructions,"fixed":logical.fixed,
                         "history":logical.history,"input":logical.input.text(),"authority":logical.authority,
-                        "suggested_options_enabled":options,"thinking_enabled":thinking}),
+                        "thinking_enabled":thinking}),
                     )?,
                 )?;
                 continue;
@@ -257,12 +254,12 @@ async fn main() -> nekos::Result<()> {
                     std::time::Duration::from_secs(300),
                     nekos::components::writing::client::write_context(writer, instructions,
 &logical,
-nekos::components::writing::client::WriterOptions { suggested_options_enabled: options, thinking_enabled: thinking }),
+nekos::components::writing::client::WriterOptions { thinking_enabled: thinking }),
                 )
                 .await;
                 let record = match result {
                     Ok(Ok(o)) => {
-                        let validation = o.value.validate(options, player);
+                        let validation = o.value.validate(player);
                         serde_json::json!({"ok":validation.is_ok(),"error":validation.err().map(|e|e.to_string()),
                             "value":o.value,"usage":o.usage,"duration_ms":o.metrics.duration_ms,
                             "context":o.context,"model":writer.model_name(),"backend":writer.backend_name()})

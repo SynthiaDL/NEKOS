@@ -108,7 +108,6 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
         "writer instructions",
         &common::history_context(&history, &input),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: true,
         },
     )
@@ -149,7 +148,6 @@ async fn long_writer_history_preserves_current_repair_without_truncation() {
             &format!("EVIDENCE={}\nsecond repair", capture.display()),
         ),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: true,
         },
     )
@@ -169,7 +167,6 @@ async fn oversized_current_writer_request_fails_before_cli_truncation() {
         "instructions",
         &common::history_context(&[], &"字".repeat(50_000)),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: true,
         },
     )
@@ -193,7 +190,6 @@ async fn finish_metadata_is_removed_but_unknown_fields_still_fail() {
             "instructions",
             &common::history_context(&[], input),
             nekos::components::writing::client::WriterOptions {
-                suggested_options_enabled: false,
                 thinking_enabled: true,
             },
         )
@@ -215,7 +211,6 @@ async fn turn_without_finish_rejects_stale_structured_output() {
         "instructions",
         &common::history_context(&[], "PROBE_NO_FINISH"),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: true,
         },
     )
@@ -225,7 +220,7 @@ async fn turn_without_finish_rejects_stale_structured_output() {
 }
 
 #[tokio::test]
-async fn writer_inline_options_history_and_per_step_usage() {
+async fn writer_history_and_per_step_usage() {
     let (dir, storage, _) = fixture().await;
     let c = client(&storage, "writer");
     let history = [
@@ -241,7 +236,6 @@ async fn writer_inline_options_history_and_per_step_usage() {
         "writer instructions: 不得调用工具。",
         &common::history_context(&history, &input),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: true,
             thinking_enabled: true,
         },
     )
@@ -252,15 +246,13 @@ async fn writer_inline_options_history_and_per_step_usage() {
         "writer instructions",
         &common::history_context(&history, &input),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: true,
         },
     )
     .await
     .unwrap();
-    assert_eq!(a.value.options.len(), 1);
-    assert!(b.value.options.is_empty());
     assert_eq!(a.value.narrative, "fixture narrative");
+    assert_eq!(b.value.narrative, "fixture narrative");
     assert!(a.context.is_some());
     assert_eq!(a.usage.input_tokens, 150);
     assert_eq!(a.usage.output_tokens, 20);

@@ -582,7 +582,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
     assert!(RuntimeConfigFile::parse(&toml::to_string(&old).unwrap()).is_err());
 
     assert!(
-        RuntimeConfigFile::parse(&source.replacen("version = 9", "version = 7", 1))
+        RuntimeConfigFile::parse(&source.replacen("version = 10", "version = 9", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -962,18 +962,29 @@ fn writing_resources_resolve_from_the_writing_file_and_workflow_stays_in_runtime
     use nekos::components::writing::config::file::WritingConfigFile;
     let writing_source = include_str!("../writing.toml");
     assert!(
-        WritingConfigFile::parse(&writing_source.replacen("version = 2", "version = 1", 1))
+        WritingConfigFile::parse(&writing_source.replacen("version = 3", "version = 2", 1))
+            .is_err()
+    );
+    assert!(
+        WritingConfigFile::parse(&writing_source.replacen("version = 3", "version = 1", 1))
             .is_err()
     );
     for (current, legacy) in [
         ("[draft]", "[writer]"),
-        ("suggested_options_enabled =", "options_enabled ="),
         (
             "retain_attempt_thought_signatures =",
             "revision_thought_signatures =",
         ),
     ] {
         assert!(WritingConfigFile::parse(&writing_source.replacen(current, legacy, 1)).is_err());
+    }
+    for section in ["[draft]", "[revision]"] {
+        let with_legacy_options = writing_source.replacen(
+            section,
+            &format!("{section}\nsuggested_options_enabled = false"),
+            1,
+        );
+        assert!(WritingConfigFile::parse(&with_legacy_options).is_err());
     }
     for blank in ["", " \t "] {
         let mut bad_reminder: toml::Value = toml::from_str(writing_source).unwrap();
@@ -1608,7 +1619,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 9", "version = 7", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 10", "version = 9", 1);
     assert!(
         nekos::config::RuntimeConfigFile::parse(&obsolete_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))

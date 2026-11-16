@@ -30,9 +30,9 @@ cargo run -p nekos-storage-migrate -- apply --database /path/to/nekos.db
 
 `apply` 只打开已有文件，不创建数据库。当前布局通过检查后直接跳过，不生成备份；受支持旧布局先使用 SQLite backup API 保存完整一致备份，文件位于原库旁，命名为 `<原文件名>.pre-migration-<unix_nanos>-<counter>.sqlite3`。备份包含 WAL 中已提交的数据，路径会写到标准错误流。空库、未知布局和不支持的布局明确拒绝。
 
-未标版本的旧库先按历史顺序执行布局及数据转换；显式版本 1 的旧库跳过这些历史导入阶段。版本低于 2 时，随后在最终事务中删除 `scenes.character_canon` 列和会话 `character_canon` 表，包括其中的文本；其他场景字段、会话关联与文档保持不变。旧准备结果、backend 会话和前缀缓存随上下文变化清空，避免复用旧设定；不删除远端资源。删除的数据只保留在迁移前的完整备份中。历史具名 marker、已有迁移备份及其他历史业务表继续保留。转换完成并通过当前布局、外键检查后，在最终事务中设置 SQLite `user_version = 5`。规划状态 v16–v20 旧形状的规范化仍发生在业务组件加载时；迁移 SQLite 不会使 v15 或更早世界、已移除 Director 存档变得受支持。
+未标版本的旧库先按历史顺序执行布局及数据转换；显式版本 1 的旧库跳过这些历史导入阶段。版本低于 2 时，随后在最终事务中删除 `scenes.character_canon` 列和会话 `character_canon` 表，包括其中的文本；其他场景字段、会话关联与文档保持不变。旧准备结果、backend 会话和前缀缓存随上下文变化清空，避免复用旧设定；不删除远端资源。删除的数据只保留在迁移前的完整备份中。历史具名 marker、已有迁移备份及其他历史业务表继续保留。转换完成并通过当前布局、外键检查后，在最终事务中设置 SQLite `user_version = 6`。规划状态 v16–v20 旧形状的规范化仍发生在业务组件加载时；迁移 SQLite 不会使 v15 或更早世界、已移除 Director 存档变得受支持。
 
-版本低于 3 时将初始文档及所有提交文档的 `nekos.world` 改为 `nekos.planning`，保留 payload、版本、分支关系和 tombstone；新旧标识在同一边界冲突时明确失败并回滚，不覆盖已有文档。版本低于 4 时将 `activity_planner_steps` 收敛为单键 `prepared_results(run_key, request_json, output_json)`（对 v2/v3 旧库保留 `step_index = 0` 的准备结果），并将 `scenes.in_world_time` 重命名为 `scenes.initial_time`、`generation_stages.provider` 重命名为 `generation_stages.backend`。版本低于 5 时为 `generation_stages` 增加可空列 `input TEXT`。运行时不兼容读取旧标识或旧列名，旧库需先运行上述 `apply`。
+版本低于 3 时将初始文档及所有提交文档的 `nekos.world` 改为 `nekos.planning`，保留 payload、版本、分支关系和 tombstone；新旧标识在同一边界冲突时明确失败并回滚，不覆盖已有文档。版本低于 4 时将 `activity_planner_steps` 收敛为单键 `prepared_results(run_key, request_json, output_json)`（对 v2/v3 旧库保留 `step_index = 0` 的准备结果），并将 `scenes.in_world_time` 重命名为 `scenes.initial_time`、`generation_stages.provider` 重命名为 `generation_stages.backend`。版本低于 5 时为 `generation_stages` 增加可空列 `input TEXT`。版本低于 6 时为 `generation_attempts` 增加非空列 `kind TEXT` 并将既有历史行回填为 `'turn'`。运行时不兼容读取旧标识或旧列名，旧库需先运行上述 `apply`。
 
 迁移沿用各阶段的事务边界，整个命令不是单个事务。失败可能发生在前序阶段已提交之后，错误会给出完整备份路径。保留该备份和错误信息；排查后可再次 `check` 确认状态，或在所有连接停止后从备份恢复原库。恢复时应保存故障现场并正确处理原库的 `-wal`、`-shm` 文件，避免旧 sidecar 与恢复的主库混用。不要用迁移后的主文件覆盖这份升级前备份。
 

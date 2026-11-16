@@ -78,11 +78,7 @@ fn main() {
         }
         let properties = &schema["properties"];
         let mut result = if properties.get("narrative").is_some() {
-            let mut v = json!({"narrative":"fixture narrative"});
-            if properties.get("options").is_some() {
-                v["options"] = json!([{"label":"Next", "input":"continue"}]);
-            }
-            v
+            json!({"narrative":"fixture narrative"})
         } else if properties.get("rules").is_some() {
             json!({"rules":[]})
         } else if properties.get("passed").is_some() {

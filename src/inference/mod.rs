@@ -310,6 +310,13 @@ struct PreparedSession<'a> {
     guard: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttemptCompletion<'a> {
+    TurnCommitted(&'a str),
+    ReadOnlyCompleted,
+    Aborted,
+}
+
 #[derive(Clone)]
 pub struct Runtime {
     owner_id: String,
@@ -359,7 +366,11 @@ impl Runtime {
             &json!({"protocol":"inference-runtime-v1","backend":self.backend.identity(),"policy":self.policy}),
         )
     }
-    pub async fn finish_attempt(&self, attempt: &str, committed: Option<&str>) -> Result<()> {
+    pub async fn finish_attempt(
+        &self,
+        attempt: &str,
+        completion: AttemptCompletion<'_>,
+    ) -> Result<()> {
         let records = if let Some(s) = &self.store {
             s.backend_conversations_for_attempt(attempt).await?
         } else {
@@ -384,14 +395,21 @@ impl Runtime {
             if r.owner_id != self.owner_id || r.backend_identity != self.identity() {
                 continue;
             }
-            if let Some(turn) = committed {
-                r.state = ConversationState::Clean;
-                r.authority.parent_turn_id = Some(turn.into());
-                r.authority.attempt_id = None;
-            } else {
-                r.state = ConversationState::Stale;
-                if let Some(h) = &r.handle {
-                    let _ = self.backend.close(h).await;
+            match completion {
+                AttemptCompletion::TurnCommitted(turn) => {
+                    r.state = ConversationState::Clean;
+                    r.authority.parent_turn_id = Some(turn.into());
+                    r.authority.attempt_id = None;
+                }
+                AttemptCompletion::ReadOnlyCompleted => {
+                    r.state = ConversationState::Clean;
+                    r.authority.attempt_id = None;
+                }
+                AttemptCompletion::Aborted => {
+                    r.state = ConversationState::Stale;
+                    if let Some(h) = &r.handle {
+                        let _ = self.backend.close(h).await;
+                    }
                 }
             }
             self.save(r).await?;
@@ -848,9 +866,9 @@ impl SessionReuseCleanupGuard {
     /// Finish backend lifecycle notifications before disabling cancellation cleanup.
     /// Notification failures are logged; pending context rebuilds on the next call.
     /// Cancellation while awaiting notifications keeps the drop fallback armed.
-    pub async fn finish(mut self, committed: Option<&str>) {
+    pub async fn finish(mut self, completion: AttemptCompletion<'_>) {
         for runtime in &self.runtimes {
-            if let Err(error) = runtime.finish_attempt(&self.attempt, committed).await {
+            if let Err(error) = runtime.finish_attempt(&self.attempt, completion).await {
                 tracing::warn!(error = %format_args!("{error:#}"), attempt = %self.attempt,
                     "backend lifecycle notification failed; next call rebuilds pending context");
             }
@@ -868,7 +886,7 @@ impl Drop for SessionReuseCleanupGuard {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move {
                 for r in runtimes {
-                    if let Err(e) = r.finish_attempt(&attempt, None).await {
+                    if let Err(e) = r.finish_attempt(&attempt, AttemptCompletion::Aborted).await {
                         tracing::warn!(
                             %e,
                             %attempt,

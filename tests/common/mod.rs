@@ -23,8 +23,9 @@ pub fn fixture_runtime<
     storage: nekos::storage::Storage,
     writer: W,
     corrector: C,
-    prompts: StartupFixture,
+    mut prompts: StartupFixture,
 ) -> nekos::Result<nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>> {
+    prompts.options.enabled = false;
     let clients = nekos::orchestrator::Clients {
         draft: writer.clone(),
         revision: writer,
@@ -38,6 +39,7 @@ pub fn fixture_runtime<
         revision_continuity: corrector,
 
         repetition: None,
+        options: None,
         expression_tasks: std::collections::BTreeMap::new(),
         planning: unused_planning_clients(),
     };
@@ -49,6 +51,7 @@ pub fn fixture_runtime<
         prompts.writer.check()?,
         prompts.revision_writer.check()?,
         prompts.review.check()?,
+        prompts.options.check()?,
     )
 }
 #[allow(dead_code)]
@@ -177,6 +180,7 @@ pub struct StartupFixture {
     pub writer: nekos::components::writing::config::WritingConfig,
     pub revision_writer: nekos::components::writing::config::WritingConfig,
     pub review: nekos::components::review::config::ReviewConfig,
+    pub options: nekos::components::options::OptionsConfig,
     pub player_character: String,
     pub logging: nekos::config::LoggingConfig,
     pub llm_backends: nekos::config::LlmBackendsConfig,
@@ -188,6 +192,7 @@ pub struct StartupFixture {
     pub revision_continuity: nekos::config::ClientConfig,
     pub expression_tasks: std::collections::BTreeMap<String, nekos::config::ClientConfig>,
     pub repetition: nekos::config::ClientConfig,
+    pub options_client: nekos::config::ClientConfig,
     pub planning: std::collections::BTreeMap<PlanningTask, nekos::config::ClientConfig>,
 }
 #[allow(dead_code)]
@@ -210,6 +215,7 @@ impl StartupFixture {
             self.writer.check()?,
             self.revision_writer.check()?,
             self.review.check()?,
+            self.options.check()?,
             self.player_character,
             self.logging,
             self.llm_backends,
@@ -220,6 +226,7 @@ impl StartupFixture {
             self.revision_continuity,
             self.expression_tasks,
             self.repetition,
+            self.options_client,
             self.planning,
         ))
     }
@@ -241,6 +248,7 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
             writer: config.writer().clone().into_unchecked(),
             revision_writer: config.revision_writer().clone().into_unchecked(),
             review: config.review().clone().into_unchecked(),
+            options: config.options().clone().into_unchecked(),
             player_character: config.player_character().clone(),
             logging: config.logging().clone(),
             llm_backends: config.llm_backends().clone(),
@@ -251,6 +259,7 @@ impl From<nekos::config::StartupConfig> for StartupFixture {
             revision_continuity: config.revision_continuity().clone(),
             expression_tasks: config.expression_tasks().clone(),
             repetition: config.repetition().clone(),
+            options_client: config.options_client().clone(),
             planning: config.planning().clone(),
         }
     }

@@ -48,6 +48,7 @@ pub struct StartupConfig<State = StartupChecked> {
     writer: crate::components::writing::config::CheckedWritingConfig,
     revision_writer: crate::components::writing::config::CheckedWritingConfig,
     review: crate::components::review::config::CheckedReviewConfig,
+    options: crate::components::options::CheckedOptionsConfig,
     player_character: String,
     logging: LoggingConfig,
     llm_backends: LlmBackendsConfig,
@@ -58,6 +59,7 @@ pub struct StartupConfig<State = StartupChecked> {
     revision_continuity: ClientConfig,
     expression_tasks: BTreeMap<String, ClientConfig>,
     repetition: ClientConfig,
+    options_client: ClientConfig,
     planning: BTreeMap<PlanningTask, ClientConfig>,
     #[access(skip)]
     state: State,
@@ -121,6 +123,7 @@ pub enum StartupClient {
     RevisionContinuity,
     ExpressionTask(String),
     Repetition,
+    Options,
     Planning(PlanningTask),
 }
 
@@ -138,6 +141,7 @@ pub struct ClientBindings {
     pub revision_continuity: PreparedBinding,
     pub expression_tasks: BTreeMap<String, PreparedBinding>,
     pub repetition: Option<PreparedBinding>,
+    pub options: Option<PreparedBinding>,
     pub planning: BTreeMap<PlanningTask, PreparedBinding>,
 }
 impl StartupConfig<Unchecked> {
@@ -149,6 +153,7 @@ impl StartupConfig<Unchecked> {
         writer: crate::components::writing::config::CheckedWritingConfig,
         revision_writer: crate::components::writing::config::CheckedWritingConfig,
         review: crate::components::review::config::CheckedReviewConfig,
+        options: crate::components::options::CheckedOptionsConfig,
         player_character: String,
         logging: LoggingConfig,
         llm_backends: LlmBackendsConfig,
@@ -159,6 +164,7 @@ impl StartupConfig<Unchecked> {
         revision_continuity: ClientConfig,
         expression_tasks: BTreeMap<String, ClientConfig>,
         repetition: ClientConfig,
+        options_client: ClientConfig,
         planning: BTreeMap<PlanningTask, ClientConfig>,
     ) -> Self {
         Self {
@@ -168,6 +174,7 @@ impl StartupConfig<Unchecked> {
             writer,
             revision_writer,
             review,
+            options,
             player_character,
             logging,
             llm_backends,
@@ -178,6 +185,7 @@ impl StartupConfig<Unchecked> {
             revision_continuity,
             expression_tasks,
             repetition,
+            options_client,
             planning,
             state: Unchecked,
         }
@@ -242,6 +250,9 @@ impl StartupConfig<Unchecked> {
         if self.review.repetition.enabled {
             check("repetition".into(), &self.repetition)?;
         }
+        if self.options.enabled {
+            check("options".into(), &self.options_client)?;
+        }
         Ok(StartupConfig {
             database: self.database,
             workflow: self.workflow,
@@ -249,6 +260,7 @@ impl StartupConfig<Unchecked> {
             writer: self.writer,
             revision_writer: self.revision_writer,
             review: self.review,
+            options: self.options,
             player_character: self.player_character,
             logging: self.logging,
             llm_backends: self.llm_backends,
@@ -259,6 +271,7 @@ impl StartupConfig<Unchecked> {
             revision_continuity: self.revision_continuity,
             expression_tasks: self.expression_tasks,
             repetition: self.repetition,
+            options_client: self.options_client,
             planning: self.planning,
 
             state: StartupChecked { _private: () },
@@ -296,6 +309,9 @@ impl StartupConfig<StartupChecked> {
             }
             StartupClient::Repetition if self.review.repetition.enabled => {
                 ("repetition".into(), &self.repetition)
+            }
+            StartupClient::Options if self.options.enabled => {
+                ("options".into(), &self.options_client)
             }
             StartupClient::Audit(id) => {
                 let field = format!("audits.{id}");
@@ -383,6 +399,12 @@ impl StartupConfig<StartupChecked> {
         } else {
             (self.repetition, None)
         };
+        let (options_client, options_binding) = if self.options.enabled {
+            let (config, binding) = prepare("options".into(), self.options_client)?;
+            (config, Some(binding))
+        } else {
+            (self.options_client, None)
+        };
         let clients = ClientBindings {
             draft: draft_binding,
             revision: revision_binding,
@@ -392,6 +414,7 @@ impl StartupConfig<StartupChecked> {
             planning: planning_bindings,
             expression_tasks: expression_bindings,
             repetition: repetition_binding,
+            options: options_binding,
         };
         Ok(StartupConfig {
             database: self.database,
@@ -400,6 +423,7 @@ impl StartupConfig<StartupChecked> {
             writer: self.writer,
             revision_writer: self.revision_writer,
             review: self.review,
+            options: self.options,
             player_character: self.player_character,
             logging: self.logging,
             llm_backends: self.llm_backends,
@@ -410,6 +434,7 @@ impl StartupConfig<StartupChecked> {
             revision_continuity,
             expression_tasks,
             repetition,
+            options_client,
             planning,
 
             state: StartupReady { clients },
@@ -423,6 +448,7 @@ pub(crate) struct PreparedStartupParts {
     pub(crate) writer: crate::components::writing::config::CheckedWritingConfig,
     pub(crate) revision_writer: crate::components::writing::config::CheckedWritingConfig,
     pub(crate) review: crate::components::review::config::CheckedReviewConfig,
+    pub(crate) options: crate::components::options::CheckedOptionsConfig,
     pub(crate) bindings: ClientBindings,
 }
 impl StartupConfig<StartupReady> {
@@ -436,6 +462,7 @@ impl StartupConfig<StartupReady> {
             writer: self.writer,
             revision_writer: self.revision_writer,
             review: self.review,
+            options: self.options,
             bindings: self.state.clients,
         }
     }

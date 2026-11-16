@@ -57,11 +57,12 @@ impl StructuredClient for Audits {
 
 fn assemble(
     storage: Storage,
-    config: StartupFixture,
+    mut config: StartupFixture,
     writer: FakeWriter,
     audits: Audits,
     repetition: Option<RepetitionClient>,
 ) -> nekos::Result<Orchestrator<FakeWriter, Audits, TestPlanningClient>> {
+    config.options.enabled = false;
     let clients = Clients {
         draft: writer.clone(),
         revision: writer,
@@ -76,6 +77,7 @@ fn assemble(
 
         expression_tasks: std::collections::BTreeMap::new(),
         repetition: repetition.map(|client| Box::new(client) as Box<dyn StructuredClient>),
+        options: None,
         planning: BTreeMap::new(),
     };
     Orchestrator::new(
@@ -86,6 +88,7 @@ fn assemble(
         config.writer.check()?,
         config.revision_writer.check()?,
         config.review.check()?,
+        config.options.check()?,
     )
 }
 

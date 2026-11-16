@@ -18,6 +18,7 @@ pub struct RuntimeConfigFile {
     planning_config: PathBuf,
     writing_config: PathBuf,
     review_config: PathBuf,
+    options_config: PathBuf,
     workflow: crate::orchestrator::config::WorkflowConfig,
     player_character: String,
     logging: LoggingConfigFile,
@@ -30,6 +31,7 @@ pub struct RuntimeConfigFile {
     revision_continuity: ClientFile,
     expression_tasks: BTreeMap<String, ClientFile>,
     repetition: ClientFile,
+    options: ClientFile,
     // Keep validation and client assembly iteration deterministic by task order.
     planning: BTreeMap<PlanningTask, ClientFile>,
 }
@@ -53,7 +55,7 @@ impl RuntimeConfigFile {
     pub fn load_backends(path: &Path) -> Result<super::LlmBackendsConfig> {
         let file =
             Self::parse(&super::files::read_path(path)?).map_err(|error| error.at_file(path))?;
-        if file.version != 9 {
+        if file.version != 10 {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 file.version
@@ -82,7 +84,7 @@ impl RuntimeConfigFile {
         path: &Path,
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
-        if self.version != 9 {
+        if self.version != 10 {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 self.version
@@ -98,10 +100,12 @@ impl RuntimeConfigFile {
         let planning_path = base.join(&self.planning_config);
         let writing_path = base.join(&self.writing_config);
         let review_path = base.join(&self.review_config);
+        let options_path = base.join(&self.options_config);
         let planning_error =
             |error: Error| error.at_file(&planning_path).at_field("planning_config");
         let writing_error = |error: Error| error.at_file(&writing_path).at_field("writing_config");
         let review_error = |error: Error| error.at_file(&review_path).at_field("review_config");
+        let options_error = |error: Error| error.at_file(&options_path).at_field("options_config");
         let planning =
             crate::components::planning::config::file::PlanningConfigFile::load(&planning_path)
                 .map_err(planning_error)?;
@@ -110,12 +114,17 @@ impl RuntimeConfigFile {
                 .map_err(writing_error)?;
         let review = crate::components::review::config::file::ReviewConfigFile::load(&review_path)
             .map_err(review_error)?;
+        let options =
+            crate::components::options::config::file::OptionsConfigFile::load(&options_path)
+                .map_err(options_error)?;
         let planning_base = planning_path.parent().unwrap_or_else(|| Path::new("."));
         let writing_base = writing_path.parent().unwrap_or_else(|| Path::new("."));
         let review_base = review_path.parent().unwrap_or_else(|| Path::new("."));
+        let options_base = options_path.parent().unwrap_or_else(|| Path::new("."));
         let planner = planning
             .resolve_checked(planning_base)
             .map_err(planning_error)?;
+        let options = options.resolve(options_base).map_err(options_error)?;
         let config = StartupConfig::new(
             base.join(self.database),
             self.workflow
@@ -125,6 +134,7 @@ impl RuntimeConfigFile {
             writing.draft(writing_base).map_err(writing_error)?,
             writing.revision(writing_base).map_err(writing_error)?,
             review.resolve(review_base).map_err(review_error)?,
+            options,
             self.player_character,
             LoggingConfig { filter },
             llm_backends,
@@ -141,6 +151,7 @@ impl RuntimeConfigFile {
                 .map(|(id, client)| (id, client.into_config()))
                 .collect(),
             self.repetition.into_config(),
+            self.options.into_config(),
             self.planning
                 .into_iter()
                 .map(|(task, client)| (task, client.into_config()))

@@ -276,3 +276,47 @@ fn v19_metrics_removal_preserves_gameplay_and_resets_only_legacy_pressure() {
     corrupt["drama"]["unknown_gameplay_field"] = json!(true);
     assert!(PlanningState::decode(&corrupt.to_string()).is_err());
 }
+
+#[tokio::test]
+async fn narrative_v1_with_options_migrates_on_load_while_v2_rejects_unknown_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("narrative-v1.db");
+    let db = legacy_database(&path);
+    let world = serde_json::to_string(&PlanningState::default()).unwrap();
+    let native = json!({"role":"model","parts":[{"text":"native"}]}).to_string();
+    seed_legacy(&db, "session", &world, &world, &native);
+    db.execute(
+        "UPDATE narrative_outputs SET options_json = ?1 WHERE turn_id = 'old'",
+        [json!([{"label":"回应","input":"嘉祥：早安。"}]).to_string()],
+    )
+    .unwrap();
+    drop(db);
+
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    let context = load_context(&storage, "session").await.unwrap();
+    assert_eq!(context.transcript.len(), 1);
+    assert_eq!(context.transcript[0].narrative, "正文");
+    drop(storage);
+
+    let db = Connection::open(&path).unwrap();
+    let (version, payload): (u32, String) = db
+        .query_row(
+            "SELECT version, payload_json FROM commit_documents WHERE turn_id='old' AND kind='nekos.narrative'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(version, 1);
+    assert!(serde_json::from_str::<serde_json::Value>(&payload).unwrap().get("options").is_some());
+
+    db.execute(
+        "INSERT OR REPLACE INTO commit_documents(turn_id, kind, version, payload_json) VALUES ('old', 'nekos.narrative', 2, ?1)",
+        [json!({"narrative":"正文","options":[{"label":"回应","input":"嘉祥：早安。"}]}).to_string()],
+    )
+    .unwrap();
+    drop(db);
+
+    let storage = Storage::open(&path).await.unwrap();
+    assert!(load_context(&storage, "session").await.is_err());
+}

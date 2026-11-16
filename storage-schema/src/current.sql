@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS generation_attempts (
     session_id TEXT NOT NULL REFERENCES sessions(id),
     request_id TEXT NOT NULL,
     parent_turn_id TEXT REFERENCES turns(id),
+    kind TEXT NOT NULL,
     status TEXT NOT NULL,
     error TEXT,
     linked_turn_id TEXT REFERENCES turns(id),

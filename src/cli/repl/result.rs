@@ -2,11 +2,11 @@
 use super::command::{DramaAction, PlanningAction};
 use nekos::components::context::StoryContext;
 use nekos::components::context::TranscriptTurn;
+use nekos::components::options::StoredOptions;
 use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::scenes::SceneFile;
 use nekos::components::turns::CompletedTurn;
-use nekos::components::writing::SuggestedOption;
 use nekos::contracts::backend::BackendConversation;
 use nekos::contracts::persistence::{
     ForkOrigin, GenerationAttempt, GenerationStage, Scene, Session,
@@ -35,6 +35,7 @@ pub(super) struct SessionEcho {
     pub fork_origin: Option<ForkOrigin>,
     pub scene_title: Option<String>,
     pub latest_turn: Option<Box<LatestTurnEcho>>,
+    pub options: Option<StoredOptions>,
 }
 
 #[derive(Debug, Clone)]
@@ -43,7 +44,6 @@ pub(super) struct LatestTurnEcho {
     pub user_input: String,
     pub narrative: String,
     pub end_time: String,
-    pub options: Vec<SuggestedOption>,
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +91,10 @@ pub(super) enum Event {
     State(Box<StoryContext>),
     Config(Box<DebugConfigInfo>),
     Lanes(Vec<BackendConversation>),
+    DebugOptions {
+        options: Option<StoredOptions>,
+        json: bool,
+    },
     Planning {
         state: Box<PlanningState>,
         action: Option<PlanningAction>,
@@ -116,9 +120,13 @@ pub(super) enum Event {
         stages: Vec<GenerationStage>,
         show_input: bool,
     },
+    Options(StoredOptions),
     OptionChosen {
         index: usize,
-        label: String,
+        input: String,
+    },
+    OptionPrefill {
+        index: usize,
         input: String,
     },
     TurnCancelled,

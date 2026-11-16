@@ -134,7 +134,6 @@ async fn writer_pins_io_net_and_converts_history() {
             "new input",
         ),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: true,
         },
     )
@@ -207,7 +206,6 @@ async fn anthropic_writer_enables_automatic_prompt_caching() {
         "instructions",
         &common::history_context(&[], "input"),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: false,
         },
     )
@@ -239,7 +237,6 @@ async fn writer_can_disable_reasoning() {
         "instructions",
         &common::history_context(&[], "input"),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: false,
         },
     )
@@ -276,7 +273,6 @@ async fn live_deepseek_writer_and_structured_call_conform_to_schemas() {
         "只写一句简短的中文角色对白。输出必须符合给定 schema。",
         &common::history_context(&[], "角色巧克力向客人问好。"),
         nekos::components::writing::client::WriterOptions {
-            suggested_options_enabled: false,
             thinking_enabled: true,
         },
     )

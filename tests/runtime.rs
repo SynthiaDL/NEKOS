@@ -16,6 +16,8 @@ mod expression_tasks;
 mod history;
 #[path = "runtime/migration.rs"]
 mod migration;
+#[path = "runtime/options.rs"]
+mod options;
 #[path = "runtime/planning.rs"]
 mod planning;
 #[path = "runtime/proposal_feedback.rs"]

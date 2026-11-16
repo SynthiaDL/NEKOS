@@ -4,7 +4,6 @@ use crate::config::{Error, Result};
 #[derive(Debug, Clone)]
 pub struct WritingConfig {
     pub instructions: String,
-    pub suggested_options_enabled: bool,
     pub thinking_enabled: bool,
     pub retain_attempt_thought_signatures: bool,
     pub turn_reminder: Option<String>,

@@ -1,8 +1,9 @@
-version = 9
+version = 10
 database = ".nekos/nekos_v3.sqlite3"
 planning_config = "planning.toml"
 writing_config = "writing.toml"
 review_config = "review.toml"
+options_config = "options.toml"
 player_character = "嘉祥"
 
 [workflow]
@@ -223,4 +224,10 @@ thinking = "backend"
 backend = "codex-app-server"
 model = "gpt-6.1-sol"
 reasoning_effort = "medium"
+thinking = "backend"
+
+[options]
+backend = "antigravity"
+model = "gemini-4-argon-low"
+reasoning_effort = "low"
 thinking = "backend"

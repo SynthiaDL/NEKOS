@@ -1,4 +1,5 @@
 //! Session initialization and branch validation using component-owned planning-state codecs.
+use crate::components::options::persistence::copy_options_for_fork;
 use crate::components::persistence::Result;
 use crate::components::planning::persistence::{planning_document, planning_state};
 use crate::components::planning::state::PlanningState;
@@ -47,10 +48,9 @@ pub async fn fork_at_validating_planning(
         context_revision: session.context_revision,
     };
     planning_state(storage, &boundary).await?;
-    storage
-        .fork_at(session_id, head_turn_id)
-        .await
-        .map_err(Into::into)
+    let child = storage.fork_at(session_id, head_turn_id).await?;
+    copy_options_for_fork(storage, session_id, head_turn_id, &child).await?;
+    Ok(child)
 }
 
 pub async fn fork_before_validating_planning(

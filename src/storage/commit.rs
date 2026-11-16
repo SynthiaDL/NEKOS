@@ -24,7 +24,7 @@ impl Storage {
                         "UPDATE generation_attempts
                          SET status = 'duplicate', error = NULL, linked_turn_id = ?2,
                              finished_at = unixepoch()
-                         WHERE id = ?1",
+                         WHERE id = ?1 AND kind = 'turn'",
                         rusqlite::params![batch.attempt_id, turn.id],
                     )?;
                     tx.commit()?;
@@ -84,7 +84,7 @@ impl Storage {
                     "UPDATE generation_attempts
                      SET status = 'completed', error = NULL, linked_turn_id = ?2,
                          finished_at = unixepoch()
-                     WHERE id = ?1",
+                     WHERE id = ?1 AND kind = 'turn'",
                     rusqlite::params![batch.attempt_id, turn.id],
                 )?;
                 tx.commit()?;

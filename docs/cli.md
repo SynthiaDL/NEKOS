@@ -6,7 +6,7 @@
 cargo run -- --config runtime.toml
 ```
 
-模型调用及基础设施设置在 [runtime.toml](../runtime.toml)，prompt 与领域策略在 [planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)。各功能独立配置，没有旧角色组、默认补齐或 Persona 继承。程序不自动读取 `.env`。字段语义、禁用条件及来源见 [配置设计](configuration.md)。
+模型调用及基础设施设置在 [runtime.toml](../runtime.toml)，prompt 与领域策略在 [planning.toml](../planning.toml)、[writing.toml](../writing.toml)、[review.toml](../review.toml)、[options.toml](../options.toml)。各功能独立配置，没有旧角色组、默认补齐或 Persona 继承。程序不自动读取 `.env`。字段语义、禁用条件及来源见 [配置设计](configuration.md)。
 
 ## 数据库升级
 
@@ -39,8 +39,9 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 | `:session new [scene-id]` | 新建空白会话或从指定场景新建会话 |
 | `:session load <session-id>` | 加载指定会话（支持 UUIDv7 末 8 位短 ID） |
 | `:scene list`、`:scene load <path>` | 列出或加载场景（场景相对 `--config` 目录的 `scenes/` 发现） |
-| `:choose <N>` | 选择当前建议的选项（从 1 开始），回显展开后的台词并推进回合 |
-| `:retry` | 在当前会话边界复用原请求重试上一次失败或被取消的回合 |
+| `:options [hint...]` | 按需为当前会话边界独立生成建议选项（支持多词方向提示与第 0 轮调用；覆盖同轮旧选项，支持 `Ctrl+C` 取消） |
+| `:choose [--edit\|-e] <N>` | 选择当前边界的建议选项（从 1 开始）；默认直接回显并推进回合，加 `--edit` 在交互式终端预填至下一输入行供微调 |
+| `:retry` | 在当前会话边界未变时，重试上一次失败或被取消的正文回合或 `:options` 请求 |
 | `:player`、`:player <name>` | 查看或设置主控角色 |
 | `:fork [turn]` | 在当前 `HEAD` 或指定回合（含）建立分支会话（`0` 表示空分支） |
 | `:fork --before <turn>` | 在指定回合之前建立分支（排除该回合） |
@@ -50,11 +51,12 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 | `:debug context` | 查看场景前情全文 |
 | `:debug config` | 查看脱敏生效配置与模型绑定（不含凭据） |
 | `:debug lanes` | 查看当前会话物理后端会话状态与 Token 统计 |
+| `:debug options [json]` | 查看固定在当前边界的建议选项摘要（含 attempt 短 ID、玩家提示及简注）或原始 JSON |
 | `:debug planning [background\|relationships\|json]` | 查看规划摘要或指定子视图 |
 | `:debug drama [draw\|history\|json\|show <id>]` | 查看戏剧演进状态或单项详情 |
 | `:debug history [--limit <N>\|--all\|--turn <turn>]` | 查看回合历史（头部含关联 attempt 短 ID） |
-| `:debug attempts [--limit <N>\|--all] [--status <status>]` | 查看生成尝试记录（含 `cache_write` 汇总） |
-| `:debug attempt [id] [--turn <turn>] [--stage <filter>] [--input]` | 查看单次尝试详情（支持反查与动态输入展开） |
+| `:debug attempts [--limit <N>\|--all] [--kind <turn\|options>] [--status <status>]` | 查看生成尝试记录（展示 `kind` 与 `cache_write` 汇总） |
+| `:debug attempt [id] [--turn <turn>] [--kind <turn\|options>] [--stage <filter>] [--input]` | 查看单次尝试详情（无参默认取最近一条 `turn` 尝试） |
 | `:help`、`:help <command>`、`:<command> --help` | 查看自动生成的命令帮助 |
 | `:quit` | 退出 |
 
@@ -67,7 +69,7 @@ REPL 的 [入口循环](../src/cli/repl/mod.rs) 只连接以下职责：
 - **标准流分离**：`tracing` 日志与模型传输进度（`TurnProgress`）写入 `stderr`；非交互式（`stdin` 为非 TTY 管道/脚本输入）时，静默启动 Banner 与 `session> ` 行提示符，使 `stdout` 仅承载纯净的命令与正文输出。
 - **`Ctrl+C` 中断与子进程隔离**：Unix 下 CLI 后端子进程（`codex app-server`、`agy`、`claude`）运行于独立进程组（`process_group(0)`），防止终端中断信号击穿整个进程树。生成正文期间首次按 `Ctrl+C` 取消当前回合，向存储记录 `AttemptStatus::Cancelled` 并失效物理复用会话后返回提示符；清理等待期间收到第二次 `Ctrl+C` 立即退出。非 TTY 下收到中断在完成取消落库后退出进程。一旦进入本地 `commit_turn` 事务，提交将原子跑完而不半途撕裂。
 - **短 ID 与回合选择器**：UUIDv7 采用末 8 位随机十六进制字符作为短 ID，避免同一分钟内前缀碰撞。Session、Turn 与 Attempt 统一通过“精确匹配 → 唯一前缀/后缀匹配 → 多重匹配报错”规则解析。回合支持 1 进位数字（`1..=N`）、`#N` 或短 ID。
-- **会话恢复回显**：启动加载、`:session load` 及 `:fork` 成功后回显会话状态头与最近 1 轮正文及选项（0 轮会话显示场景标题）。
+- **会话恢复回显**：启动加载、`:session load` 及 `:fork` 成功后回显会话状态头、最近 1 轮正文（0 轮会话显示场景标题）及当前边界匹配的建议选项。
 
 独立关系角色化的累计、证据水位和本轮选择可在 `:debug planning` 的 `relationships` 中查看；attempt 的 `relationship_characterizations` 是模型识别，`relationship_draw` 是本地抽签诊断，包含合法组、累计变化、概率与骰点。它们与普通选角的 `drama_draw` 分开，不能只从后者判断本轮有没有关系取向安排。`:debug config` 脱敏展示 `facet_comedy` 开关与概率、具备喜剧资格的侧面统计（`comedy_eligible` 计数）、`comedy.candidate_count`、`comedy_review_enabled` 以及 `reactive_gate`、`reactive_comedy`（启用、冷却轮数、概率、候选数）和 `comedy_escalation`（启用、`soft_beats`、`hard_max_beats`）的绑定与参数摘要；`:debug drama`（含 `draw`、`show`、`json`）以中文标签展示待展开的 `ComedyOpening`（触发由头、喜剧机制、接招/帮腔、参考台词）、`FacetComedyDraw.eligible`（具备喜剧资格）、反应式吐槽冷却剩余轮数、当轮待展开的独立 `selected_comedy_beat`（区分反应式吐槽与连续回加码/收束拍）、当前活跃/待核验 `RunningGag`（起源、前提、参与人物、已演拍数、软硬上限、历拍摘要）及近期已结束 `RunningGag`（已收束 / 已放弃及原因）；`:debug attempt` 亦展示 `reactive_gate`、`reactive_comedy`、`comedy_escalation` 的模型调用阶段与门控/抽签/拍数边界诊断。
 

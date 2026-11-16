@@ -3,6 +3,7 @@
 pub mod context;
 pub mod error;
 pub mod expression_tasks;
+pub mod options;
 pub mod persistence;
 pub mod planning;
 pub mod prompt;

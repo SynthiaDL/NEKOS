@@ -28,7 +28,7 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 
 Planning 的持久聚合状态命名为 `PlanningState`，定义在 [planning/state](../src/components/planning/state/mod.rs)。它保存后台人物事实、识别进度、Drama 提案及调度状态；其中的创作方向不等于已经发生的事实，也不构成完整世界数据库。正文和场景上下文分别由所属组件维护。存档标识为 `nekos.planning`；迁移边界见 [持久化](persistence.md#版本与迁移)。
 
-已采用按能力归属的组件组织。此前横向拆分模型与执行代码，使 workflow 及消费者需要进入世界/Drama 状态应用反馈；因此每个组件完整拥有其业务模型、状态转换、校验、配置和执行实现；内部模块按实际复杂度组织。事件生命周期、选角、方向与创作状态归 Planning，正文与表达风格归 Writing，表达分类和频率规则归 ExpressionTasks，场景导入归 Scenes，回合完成和时间合法性归 Turns。
+已采用按能力归属的组件组织。此前横向拆分模型与执行代码，使 workflow 及消费者需要进入世界/Drama 状态应用反馈；因此每个组件完整拥有其业务模型、状态转换、校验、配置和执行实现；内部模块按实际复杂度组织。事件生命周期、选角、方向与创作状态归 Planning，正文与表达风格归 Writing，按需建议选项归 Options，表达分类和频率规则归 ExpressionTasks，场景导入归 Scenes，回合完成和时间合法性归 Turns。
 
 Workflow 只依据组件的公开契约组合能力，负责依赖、并发、业务返修预算及最终原子提交。它可以读取明确公开的业务决定，但不访问组件内部状态布局，不直接执行提案否决、生命周期变化或时间合法性规则。Planning 提供私有快照的计划产物、反馈应用操作和消费者所需的类型化只读视图；Review 输出反馈，Planning 决定其对计划的影响；Writing 与 Review 分别渲染自己的模型输入。回合组件校验完成时间并准备提交产物，workflow 决定何时调用 Turns 的持久化函数提交。
 
@@ -37,6 +37,10 @@ Workflow 只依据组件的公开契约组合能力，负责依赖、并发、�
 考虑过只移动目录、继续公开可变快照，或保留顶层 domain 并增加重导出；这些方案不能消除 workflow 和其他消费者对内部状态的了解，故本次同时迁移调用契约，不保留旧路径兼容层。组件边界不要求统一 trait、运行引擎或不可解释的动态结果，也不隐藏 workflow 需要独立调度的创作与审校步骤。
 
 迁移保持模型请求与 schema、配置取值、抽样身份、协议纠错及业务返修预算、存档来源与失败原子性。验证包含调用方及工具编译、跨目录/快照反馈拒绝、反馈视图与事实保留、时间越界拒绝、分支与提交冲突及完整离线回归；依赖检查确保 workflow 不重新进入组件内部模型。
+
+## 独立建议选项（Options）
+
+[Options](../src/components/options/) 是独立的按需辅助组件，从 `Writing` 正文管线完全解耦。`Orchestrator::run_options` / `run_options_cancellable` 在当前 `Boundary`（包含第 0 轮）记录 `AttemptKind::Options` 尝试，读取已提交上下文与（若启用 Planning）只读认知投影 `OptionsWorldView`（仅含当前 `foreground` 与近期已发生/暂停事件，严格排除离屏位置、未落实 `directions`、`opening`、`selected_comedy_beat`、`running_gag`、`hooks` 与 `payoff`），以 `ContextKind::Snapshot`（lane `"options"`）独立采样。`Options` 在 `protocol_repair_attempts` 预算内执行局部协议纠错，校验 `SuggestedOption { input, note }` 的数量、非空、单行、互异性与主控发言边界（禁止代写 NPC 台词），并将所有生成与纠错阶段记录到 `AttemptTrace`。成功完成后保存 `nekos.options` 并以 `AttemptCompletion::ReadOnlyCompleted` 完成物理会话清理（保持 `Snapshot` 会话为 `Clean` 且保留 `parent_turn_id`，支持同轮连续重刷复用热会话）；失败或 `Ctrl+C` 取消则以 `AttemptCompletion::Aborted` 置 `Stale` 并落盘状态。
 
 ## 控制流归属
 

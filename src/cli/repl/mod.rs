@@ -20,8 +20,10 @@ pub async fn run<
     player_character: &str,
     scenes_dir: std::path::PathBuf,
 ) -> Result<std::process::ExitCode> {
-    let mut executor = execute::Executor::new(runtime, player_character, scenes_dir).await?;
     let mut terminal = terminal::Terminal::new()?;
+    let mut executor = execute::Executor::new(runtime, player_character, scenes_dir)
+        .await?
+        .with_interactive(terminal.is_interactive());
     let initial_echo = executor.initial_echo().await;
     terminal::Terminal::banner(initial_echo.as_ref())?;
     loop {
@@ -49,7 +51,8 @@ pub async fn run<
             command::Command::Turn(_)
                 | command::Command::Continue
                 | command::Command::Retry
-                | command::Command::Choose(_)
+                | command::Command::Options(_)
+                | command::Command::Choose { edit: false, .. }
         );
         let execution = if is_turn_generating {
             let show_progress = std::io::stderr().is_terminal();
@@ -77,6 +80,11 @@ pub async fn run<
             executor.execute(command).await
         };
         terminal::Terminal::render(&execution)?;
+        for event in &execution.events {
+            if let result::Event::OptionPrefill { input, .. } = event {
+                terminal.set_prefill(input.clone());
+            }
+        }
         if !terminal.is_interactive()
             && execution
                 .events

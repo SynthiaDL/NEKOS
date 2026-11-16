@@ -160,7 +160,6 @@ mod tests {
         let draft = TurnDraft {
             elapsed_minutes: 77,
             narrative: "candidate".into(),
-            options: vec![],
         };
         let config = AuditConfig {
             id: AuditId::new("arbitrary-name").unwrap(),
@@ -202,7 +201,6 @@ mod tests {
         let draft = TurnDraft {
             elapsed_minutes: 77,
             narrative: "candidate".into(),
-            options: vec![],
         };
         let config = SingleReviewConfig {
             instructions: "check".into(),

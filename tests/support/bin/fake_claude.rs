@@ -107,11 +107,7 @@ fn main() {
         }
         let props = &schema["properties"];
         let mut result = if props.get("narrative").is_some() {
-            let mut value = json!({"narrative":"fixture narrative"});
-            if props.get("options").is_some() {
-                value["options"] = json!([{"label":"Next","input":"continue"}]);
-            }
-            value
+            json!({"narrative":"fixture narrative"})
         } else if props.get("rules").is_some() {
             json!({"rules":[]})
         } else if props.get("passed").is_some() {

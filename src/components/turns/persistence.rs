@@ -55,7 +55,6 @@ async fn completed_turn(storage: &Storage, turn: ArchivedTurn) -> Result<Complet
         turn_id: turn.id,
         request_id: turn.request_id,
         narrative: draft.narrative,
-        options: draft.options,
         end_time: turn.end_time,
     })
 }
