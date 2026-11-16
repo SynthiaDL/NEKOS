@@ -47,7 +47,7 @@ impl NetworkSettings {
         }
         let identity = crate::inference::types::configuration_fingerprint(&serde_json::json!({
             "policy":"explicit-network-v1", "proxy":proxy, "ca":pem,
-            "roots": webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().map(|der| der.as_ref()).collect::<Vec<_>>(),
+            "roots": webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().map(std::convert::AsRef::as_ref).collect::<Vec<_>>(),
         }));
         Ok(Self {
             proxy: proxy.map(str::to_owned),

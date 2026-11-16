@@ -32,7 +32,6 @@ const OUTPUT_PROTOCOL: &str = "## Antigravity output protocol\n\
     Follow the finish tool's declared parameter schema; do not invent a wrapper around the requested fields.";
 const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
-const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 // DeparturePermission headroom below the CLI's observed ~192 KB user-text truncation.
 const MAX_INLINE_HISTORY_BYTES: usize = 128_000;
 const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation protocol\n\
@@ -64,8 +63,7 @@ struct Worker {
     lines: Lines<BufReader<ChildStdout>>,
     conversation_id: String,
     signature: String,
-    diagnostics: tokio::task::JoinHandle<()>,
-    diagnostic_tail: std::sync::Arc<std::sync::Mutex<String>>,
+    diagnostics: crate::inference::backends::cli::StderrDiagnostics,
     reference_history: Option<Vec<ModelContent>>,
     _directory: std::sync::Arc<crate::inference::backends::cli::WorkingDirectory>,
 }
@@ -74,16 +72,6 @@ impl crate::inference::backends::cli::ConversationWorker for Worker {
     fn conversation_id(&self) -> &str {
         &self.conversation_id
     }
-}
-fn history_sync_input(
-    history: &[&ModelContent],
-    previous: &[ModelContent],
-    input: &str,
-) -> Result<String> {
-    crate::inference::backends::cli::history_sync_input(history, previous, input, "Antigravity")
-}
-fn validate_schema(value: &Value, schema: &Value) -> Result<()> {
-    crate::inference::backends::cli::validate_schema(value, schema, "Antigravity")
 }
 
 fn structured_payload(mut value: Value, schema: &Value) -> Value {
@@ -97,12 +85,6 @@ fn structured_payload(mut value: Value, schema: &Value) -> Value {
         }
     }
     value
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.diagnostics.abort();
-    }
 }
 
 fn parse_usage(v: &Value) -> Usage {
@@ -176,7 +158,6 @@ impl AntigravityTransport {
         )?;
         Ok(())
     }
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn generate<T: DeserializeOwned>(
         &self,
         request: GenerationRequest<'_>,
@@ -206,18 +187,24 @@ impl AntigravityTransport {
         }
         let mut agent_instructions = std::borrow::Cow::Borrowed(instructions);
         let sent_input = if let Some(history) = reference_history {
-            let mut sent_input = history_sync_input(
+            let mut sent_input = crate::inference::backends::cli::history_sync_input(
                 history,
                 cached
                     .as_ref()
                     .and_then(|w| w.reference_history.as_deref())
                     .unwrap_or_default(),
                 input,
+                "Antigravity",
             )?;
             if sent_input.len() > MAX_INLINE_HISTORY_BYTES && cached.is_some() {
                 // A large replacement must cold-seed safely instead of being truncated.
                 cached = None;
-                sent_input = history_sync_input(history, &[], input)?;
+                sent_input = crate::inference::backends::cli::history_sync_input(
+                    history,
+                    &[],
+                    input,
+                    "Antigravity",
+                )?;
             }
             if sent_input.len() > MAX_INLINE_HISTORY_BYTES {
                 let _ = write!(
@@ -284,9 +271,10 @@ impl AntigravityTransport {
                 ))
             });
         let diagnostic_tail = if outcome.is_err() {
-            let _ = tokio::time::timeout(CLEANUP_TIMEOUT, worker.child.kill()).await;
-            let _ = tokio::time::timeout(CLEANUP_TIMEOUT, &mut worker.diagnostics).await;
-            worker.diagnostic_tail.lock().unwrap().clone()
+            worker
+                .diagnostics
+                .cleanup_and_collect(&mut worker.child)
+                .await
         } else {
             String::new()
         };
@@ -542,28 +530,8 @@ impl AntigravityTransport {
             .stderr
             .take()
             .ok_or_else(|| Error::Antigravity("stderr unavailable".into()))?;
-        // Drain diagnostics independently so a full stderr pipe cannot stall inference.
-        let diagnostic_tail = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        let tail_for_task = diagnostic_tail.clone();
-        let diagnostics = tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                tracing::debug!(backend = BACKEND, %line, "agy diagnostic");
-                let mut tail = tail_for_task.lock().unwrap();
-                tail.push_str(&line);
-                tail.push('\n');
-                if tail.len() > 8192 {
-                    *tail = tail
-                        .chars()
-                        .rev()
-                        .take(4096)
-                        .collect::<String>()
-                        .chars()
-                        .rev()
-                        .collect();
-                }
-            }
-        });
+        let diagnostics =
+            crate::inference::backends::cli::StderrDiagnostics::spawn(stderr, BACKEND);
         Ok(Worker {
             _directory: directory,
             child,
@@ -572,7 +540,6 @@ impl AntigravityTransport {
             conversation_id: String::new(),
             signature,
             diagnostics,
-            diagnostic_tail,
             reference_history: None,
         })
     }
@@ -596,10 +563,6 @@ struct EventCollection<'a> {
     retain_reference_response: bool,
 }
 impl AntigravityTransport {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "keep the provider-specific NDJSON state machine and its terminal acceptance checks together"
-    )]
     async fn collect_events<T: DeserializeOwned>(
         &self,
         collection: EventCollection<'_>,
@@ -753,7 +716,11 @@ impl AntigravityTransport {
                             )
                         })?;
                     let value = structured_payload(value.clone(), schema);
-                    validate_schema(&value, schema)?;
+                    crate::inference::backends::cli::validate_schema(
+                        &value,
+                        schema,
+                        "Antigravity",
+                    )?;
                     if retain_reference_response {
                         state.reference_response =
                             Some(ModelContent::model_text(serde_json::to_string(&value)?));
@@ -793,7 +760,8 @@ impl AntigravityTransport {
 
 #[cfg(test)]
 mod structured_payload_tests {
-    use super::{structured_payload, validate_schema};
+    use super::structured_payload;
+    use crate::inference::backends::cli::validate_schema;
     use serde_json::json;
 
     #[test]
@@ -814,12 +782,19 @@ mod structured_payload_tests {
             json!({"toolAction":true,
             "nested":{"toolAction":"Business data", "toolSummary":"Keep"}})
         );
-        validate_schema(&value, &schema).unwrap();
+        validate_schema(&value, &schema, "Antigravity").unwrap();
         for invalid in [
             json!({"toolAction":"wrong type"}),
             json!({"toolSummary":"missing business field"}),
         ] {
-            assert!(validate_schema(&structured_payload(invalid, &schema), &schema).is_err());
+            assert!(
+                validate_schema(
+                    &structured_payload(invalid, &schema),
+                    &schema,
+                    "Antigravity"
+                )
+                .is_err()
+            );
         }
     }
 }

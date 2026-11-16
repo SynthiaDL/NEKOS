@@ -782,7 +782,6 @@ impl TryFrom<CreativeStateWire> for CreativeState {
 }
 
 impl CreativeState {
-    #[allow(clippy::too_many_lines)]
     pub fn reconcile(
         &mut self,
         review: &FactReview,
@@ -1341,7 +1340,15 @@ mod wire_tests {
         assert!(!state.pending_reactive_review);
 
         state
-            .reconcile_with(&FactReview::default(), &[], &chars, "2026-01-01T00:01:00Z", 2, 2, 5)
+            .reconcile_with(
+                &FactReview::default(),
+                &[],
+                &chars,
+                "2026-01-01T00:01:00Z",
+                2,
+                2,
+                5,
+            )
             .unwrap();
         assert_eq!(state.reactive_cooldown_remaining, 1);
 
@@ -1448,7 +1455,10 @@ mod wire_tests {
             .unwrap();
         assert!(state.running_gag.is_none());
         assert_eq!(state.ended_running_gags.len(), 1);
-        assert_eq!(state.ended_running_gags[0].status, RunningGagStatus::Resolved);
+        assert_eq!(
+            state.ended_running_gags[0].status,
+            RunningGagStatus::Resolved
+        );
         assert_eq!(state.reactive_cooldown_remaining, 2);
     }
 

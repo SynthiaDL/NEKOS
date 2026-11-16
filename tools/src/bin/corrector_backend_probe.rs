@@ -2,14 +2,11 @@
 //! Usage: `NEKOS_REVIEW_CONFIG=path corrector_backend_probe <dir> <deepseek|codex|claude> <model> <effort> <label> <parallel_sessions>`
 //! Sessions run concurrently; attempts within a session run in order, lanes in parallel.
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::context::StoryContext;
-use nekos::components::context::TranscriptTurn;
 use nekos::components::review::client::audit_task;
 use nekos::components::review::config::ReviewConfig;
 use nekos::components::review::requests::AuditRequest;
 use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
 use nekos::inference::types::StructuredClient;
 use serde::Deserialize;
@@ -54,11 +51,6 @@ impl ReplayClient {
 }
 
 #[derive(Deserialize)]
-struct Turn {
-    turn: ArchivedTurn,
-    narrative: String,
-}
-#[derive(Deserialize)]
 struct Attempt {
     id: String,
     linked_turn_id: Option<String>,
@@ -67,7 +59,7 @@ struct Attempt {
 struct Fixture {
     attempt: Attempt,
     session: Session,
-    transcript: Vec<Turn>,
+    transcript: Vec<nekos_tools::ReplayTurn>,
     current_time: String,
     scene_context: String,
     current_input: String,
@@ -83,19 +75,12 @@ async fn run_attempt(
     fixture: Fixture,
     out: &Path,
 ) -> nekos::Result<()> {
-    let context = StoryContext {
-        session: fixture.session,
-        transcript: fixture
-            .transcript
-            .into_iter()
-            .map(|t| TranscriptTurn {
-                turn: t.turn,
-                narrative: t.narrative,
-            })
-            .collect(),
-        current_time: fixture.current_time,
-        scene_context: fixture.scene_context,
-    };
+    let context = nekos_tools::story_context(
+        fixture.session,
+        fixture.transcript,
+        fixture.current_time,
+        fixture.scene_context,
+    );
     let state: nekos::components::planning::state::PlanningState =
         nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
     let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;

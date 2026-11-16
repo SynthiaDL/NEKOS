@@ -52,7 +52,10 @@ pub fn resolve_identifier<'a, T>(
         1 => Ok(matches[0]),
         _ => Err(ResolveError::Ambiguous {
             selector: selector.to_owned(),
-            matches: matches.into_iter().map(|item| id_fn(item).to_owned()).collect(),
+            matches: matches
+                .into_iter()
+                .map(|item| id_fn(item).to_owned())
+                .collect(),
         }),
     }
 }
@@ -125,7 +128,10 @@ mod tests {
 
     #[test]
     fn resolve_identifier_matches_unique_prefix_and_suffix() {
-        let candidates = vec!["01932345-aaaa-bbbb-cccc-111122223333", "01932345-xxxx-yyyy-zzzz-444455556666"];
+        let candidates = vec![
+            "01932345-aaaa-bbbb-cccc-111122223333",
+            "01932345-xxxx-yyyy-zzzz-444455556666",
+        ];
         // Prefix match
         let by_prefix = resolve_identifier(&candidates, "01932345-xxxx", |c| c).unwrap();
         assert_eq!(*by_prefix, "01932345-xxxx-yyyy-zzzz-444455556666");
@@ -155,25 +161,46 @@ mod tests {
     fn resolve_turn_supports_sequences_and_ids() {
         let turns = vec!["id-first-1111", "id-second-2222", "id-third-3333"];
         // 0 and #0
-        assert_eq!(resolve_turn(&turns, "0", |t| t).unwrap(), TurnSelection::Empty);
-        assert_eq!(resolve_turn(&turns, "#0", |t| t).unwrap(), TurnSelection::Empty);
+        assert_eq!(
+            resolve_turn(&turns, "0", |t| t).unwrap(),
+            TurnSelection::Empty
+        );
+        assert_eq!(
+            resolve_turn(&turns, "#0", |t| t).unwrap(),
+            TurnSelection::Empty
+        );
 
         // Sequence numbers
-        assert_eq!(resolve_turn(&turns, "1", |t| t).unwrap(), TurnSelection::Turn(&"id-first-1111"));
-        assert_eq!(resolve_turn(&turns, "#2", |t| t).unwrap(), TurnSelection::Turn(&"id-second-2222"));
-        assert_eq!(resolve_turn(&turns, "3", |t| t).unwrap(), TurnSelection::Turn(&"id-third-3333"));
+        assert_eq!(
+            resolve_turn(&turns, "1", |t| t).unwrap(),
+            TurnSelection::Turn(&"id-first-1111")
+        );
+        assert_eq!(
+            resolve_turn(&turns, "#2", |t| t).unwrap(),
+            TurnSelection::Turn(&"id-second-2222")
+        );
+        assert_eq!(
+            resolve_turn(&turns, "3", |t| t).unwrap(),
+            TurnSelection::Turn(&"id-third-3333")
+        );
 
         // Out of range sequence
         assert!(resolve_turn(&turns, "4", |t| t).is_err());
         assert!(resolve_turn(&turns, "#99", |t| t).is_err());
 
         // UUID suffix
-        assert_eq!(resolve_turn(&turns, "2222", |t| t).unwrap(), TurnSelection::Turn(&"id-second-2222"));
+        assert_eq!(
+            resolve_turn(&turns, "2222", |t| t).unwrap(),
+            TurnSelection::Turn(&"id-second-2222")
+        );
 
         // Ambiguous numeric suffix beyond sequence length
         let ambiguous_turns = vec!["turn-1-9999", "turn-2-9999"];
         let amb_err = resolve_turn(&ambiguous_turns, "9999", |t| t).unwrap_err();
-        assert!(matches!(amb_err.downcast_ref::<ResolveError>(), Some(ResolveError::Ambiguous { .. })));
+        assert!(matches!(
+            amb_err.downcast_ref::<ResolveError>(),
+            Some(ResolveError::Ambiguous { .. })
+        ));
 
         // Leading-zero UUID suffix like "00000002" must resolve via ID suffix, not decimal sequence #2
         let turns_with_leading_zeros = vec![

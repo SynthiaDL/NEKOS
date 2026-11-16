@@ -1,18 +1,19 @@
 //! Typed audit evidence and aggregation of independent capability decisions.
 use super::{
     client::{AuditTask, ReviewOutput},
-    config::{AuditConfig, CheckedReviewConfig, SingleReviewConfig},
+    config::{AuditConfig, CheckedReviewConfig, SingleReviewConfig, VerificationConfig},
     feedback::ReviewWorldContext,
-    protocol::{FeedbackChecked, ReviewResult, checked_audit},
+    inputs::{review_context_input, verification_input},
+    protocol::{FeedbackChecked, ReviewResult, checked_audit, checked_verification},
     requests::{AuditInput, audit_request, continuity_request},
-    requirements::{Finding, RepairRequirements, merge_findings},
-    types::AuditResult,
+    requirements::{Finding, RepairRequirements, RevisionState, merge_findings},
+    types::{AuditResult, VerificationResult},
 };
 use crate::Result;
 use crate::components::context::TurnContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::TurnDraft;
-use crate::inference::types::StructuredClient;
+use crate::inference::types::{CallInput, InputPart, StructuredClient};
 
 pub(crate) enum Evidence {
     Continuity { elapsed_minutes: u32 },
@@ -68,14 +69,6 @@ impl Assessment {
     }
 }
 
-pub(crate) struct AuditExecutor<'a, R> {
-    pub(crate) client: &'a R,
-    pub(crate) config: &'a AuditConfig,
-}
-pub(crate) struct RevisionContinuity<'a, R> {
-    pub(crate) client: &'a R,
-    pub(crate) config: &'a SingleReviewConfig,
-}
 pub(crate) struct LocalDecisions {
     repetition_present: bool,
     findings: Vec<Finding>,
@@ -91,62 +84,96 @@ impl ReviewReport {
         draft
     }
 }
-impl<R: StructuredClient> AuditExecutor<'_, R> {
-    pub(crate) async fn audit(
-        &self,
-        turn: &TurnContext<'_>,
-        world_context: &ReviewWorldContext,
-        draft: &TurnDraft,
-    ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
-        let request = audit_request(
-            self.config,
-            AuditInput::from_turn(turn, draft, &world_context.review_world_input),
-        );
-        checked_audit(self.client, world_context.proposals(), request).await
-    }
+pub(crate) async fn audit<R: StructuredClient>(
+    client: &R,
+    config: &AuditConfig,
+    turn: &TurnContext<'_>,
+    world_context: &ReviewWorldContext,
+    draft: &TurnDraft,
+) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
+    let request = audit_request(
+        config,
+        AuditInput::from_turn(turn, draft, &world_context.review_world_input),
+    );
+    checked_audit(client, world_context.proposals(), request).await
 }
-impl<R: StructuredClient> RevisionContinuity<'_, R> {
-    pub(crate) async fn check(
-        &self,
-        turn: &TurnContext<'_>,
-        world_context: &ReviewWorldContext,
-        draft: &TurnDraft,
-    ) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
-        let request = continuity_request(
-            self.config,
-            AuditInput::from_turn(turn, draft, &world_context.review_world_input),
-        );
-        checked_audit(self.client, world_context.proposals(), request).await
-    }
+pub(crate) async fn check_revision_continuity<R: StructuredClient>(
+    client: &R,
+    config: &SingleReviewConfig,
+    turn: &TurnContext<'_>,
+    world_context: &ReviewWorldContext,
+    draft: &TurnDraft,
+) -> Result<ReviewOutput<ReviewResult<AuditResult, FeedbackChecked>>> {
+    let request = continuity_request(
+        config,
+        AuditInput::from_turn(turn, draft, &world_context.review_world_input),
+    );
+    checked_audit(client, world_context.proposals(), request).await
+}
+pub(crate) async fn verify<R: StructuredClient>(
+    client: &R,
+    config: &VerificationConfig,
+    turn: &TurnContext<'_>,
+    world_context: &ReviewWorldContext,
+    original: &TurnDraft,
+    revised: &TurnDraft,
+    state: &RevisionState,
+) -> Result<ReviewOutput<ReviewResult<VerificationResult, FeedbackChecked>>> {
+    let shared = review_context_input(turn.context, turn.context.transcript.len(), turn.input)
+        + &world_context.review_world_input;
+    let context = turn.snapshot(
+        "verification",
+        config.history,
+        CallInput::Parts(vec![
+            InputPart::cached(shared),
+            InputPart::text(verification_input(
+                &state.verification(),
+                original,
+                state.candidate(original),
+                revised,
+            )),
+        ]),
+    );
+    checked_verification(
+        client,
+        world_context.proposals(),
+        &crate::components::prompt::render_player_character(
+            &config.instructions,
+            &turn.context.session.player_character,
+        ),
+        &crate::components::prompt::render_player_character(
+            &config.question,
+            &turn.context.session.player_character,
+        ),
+        context,
+    )
+    .await
 }
 /// Review combines capability decisions without owning their detection or frequency rules.
-pub(crate) struct CapabilityDecisions;
-impl CapabilityDecisions {
-    pub(crate) fn decide(
-        expression_tasks: Vec<crate::components::expression_tasks::policy::Decision>,
-        repetition: Option<super::repetition::RepetitionAssessment>,
-    ) -> LocalDecisions {
-        let mut findings = Vec::new();
-        let mut notes = Vec::new();
-        for decision in expression_tasks {
-            findings.push(Finding::adjustment(
-                &format!("expression_task:{}", decision.task_id),
-                decision.requires_revision(),
-                decision.repair,
-            ));
-            if !decision.preservation.is_empty() {
-                notes.push(decision.preservation);
-            }
+pub(crate) fn decide_capabilities(
+    expression_tasks: Vec<crate::components::expression_tasks::policy::Decision>,
+    repetition: Option<super::repetition::RepetitionAssessment>,
+) -> LocalDecisions {
+    let mut findings = Vec::new();
+    let mut notes = Vec::new();
+    for decision in expression_tasks {
+        findings.push(Finding::adjustment(
+            &format!("expression_task:{}", decision.task_id),
+            decision.requires_revision(),
+            decision.repair,
+        ));
+        if !decision.preservation.is_empty() {
+            notes.push(decision.preservation);
         }
-        let repetition_present = repetition.is_some();
-        if let Some(repetition) = repetition {
-            findings.push(repetition.finding());
-        }
-        LocalDecisions {
-            repetition_present,
-            findings,
-            notes,
-        }
+    }
+    let repetition_present = repetition.is_some();
+    if let Some(repetition) = repetition {
+        findings.push(repetition.finding());
+    }
+    LocalDecisions {
+        repetition_present,
+        findings,
+        notes,
     }
 }
 impl ReviewReport {

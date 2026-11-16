@@ -158,7 +158,7 @@ History 与 Snapshot 表达逻辑上下文需求；物理会话是否复用由 b
 
 `PlanningCallExecutor` 的两阶段接口支持先并发调用、后依赖背景完成语义校验。识别和创作复用相同的 schema/语义校验、局部协议纠错和竞争结果保存路径；`PreparedOutput` 独立携带来源，重放以 `local/prepared_cache` 记录且不新增用量。整个创作能力调用的 deadline 由 workflow 包围，组件不隐藏截止时间策略。
 
-模型审校由 `AuditExecutor` 执行，单项请求只接收 `AuditConfig` 与具名 `AuditInput`；`Verification` 与 `RevisionContinuity` 各自只持有所需 `SingleReviewConfig`（`VerificationConfig`）。ExpressionTasks 拥有按规则/人物/回合的识别、来源绑定缓存及个人/组统计决定；Review 将结构化决定转换为 Finding，不执行其专属统计或拼写修复文案。
+模型审校由 `auditing::audit` 执行，单项请求只接收 `AuditConfig` 与具名 `AuditInput`；`auditing::verify` 与 `auditing::check_revision_continuity` 各自只接收所需的 `VerificationConfig` 或 `SingleReviewConfig`。ExpressionTasks 拥有按规则/人物/回合的识别、来源绑定缓存及个人/组统计决定；Review 将结构化决定转换为 Finding，不执行其专属统计或拼写修复文案。
 
 Review 内的 [重复修正](repetition.md) 拥有独立的 `RepetitionConfig`、请求、逐人物结果与语义接受边界，使用独立客户端直接调用通用 inference。Planning 的 [`RepetitionView`](../src/components/planning/output.rs) 只投影当前写作方向、关系取向、事实和本轮提案引用，不含抽签计数或诊断；Review 不访问 Planning 内部状态。已检查反馈保留来源与 `EditableScope`，以 `AuthorizedAdjustment` Finding 合并；无需扫描反馈文字或 lane 恢复权限。workflow 只安排初稿后的这一次调用并记录诊断，返修和最终提交仍由原有预算及边界负责。
 

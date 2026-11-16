@@ -181,10 +181,7 @@ fn sister_counterparts_get_half_of_interactions_in_both_directions() {
             *counts.entry(target).or_insert(0) += 1;
         }
         assert_eq!(counts.len(), 5);
-        assert!(
-            (850..1150).contains(&counts[sister]),
-            "{actor}: {counts:?}"
-        );
+        assert!((850..1150).contains(&counts[sister]), "{actor}: {counts:?}");
         for (name, count) in &counts {
             if name != sister {
                 assert!((620..880).contains(count), "{actor}: {counts:?}");
@@ -315,7 +312,10 @@ fn core_counterpart_weights_give_sister_and_player_25_percent_each_when_five_plu
     assert!((1100..1400).contains(&opt_counts["香草"]), "{opt_counts:?}");
     assert!((1100..1400).contains(&opt_counts["嘉祥"]), "{opt_counts:?}");
     for other in ["红豆", "椰子", "枫"] {
-        assert!((700..970).contains(&opt_counts[other]), "{other}: {opt_counts:?}");
+        assert!(
+            (700..970).contains(&opt_counts[other]),
+            "{other}: {opt_counts:?}"
+        );
     }
 
     // Single core partner (草莓 has no paired sister, SceneParticipant adds player): 25% + 75%.
@@ -332,7 +332,10 @@ fn core_counterpart_weights_give_sister_and_player_25_percent_each_when_five_plu
             .or_default() += 1;
     }
     assert_eq!(single_counts.len(), 5);
-    assert!((1800..2200).contains(&single_counts["嘉祥"]), "{single_counts:?}");
+    assert!(
+        (1800..2200).contains(&single_counts["嘉祥"]),
+        "{single_counts:?}"
+    );
     for other in ["巧克力", "香草", "红豆", "椰子"] {
         assert!(
             (1320..1680).contains(&single_counts[other]),
@@ -353,7 +356,10 @@ fn core_counterpart_weights_give_sister_and_player_25_percent_each_when_five_plu
             .or_default() += 1;
     }
     assert_eq!(four_counts.len(), 4);
-    assert!(four_counts.values().all(|n| (850..1150).contains(n)), "{four_counts:?}");
+    assert!(
+        four_counts.values().all(|n| (850..1150).contains(n)),
+        "{four_counts:?}"
+    );
 
     let pool_three: Vec<_> = ["巧克力", "香草", "红豆"]
         .into_iter()
@@ -367,5 +373,8 @@ fn core_counterpart_weights_give_sister_and_player_25_percent_each_when_five_plu
             .or_default() += 1;
     }
     assert_eq!(three_counts.len(), 3);
-    assert!(three_counts.values().all(|n| (850..1150).contains(n)), "{three_counts:?}");
+    assert!(
+        three_counts.values().all(|n| (850..1150).contains(n)),
+        "{three_counts:?}"
+    );
 }

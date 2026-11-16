@@ -323,7 +323,7 @@ pub fn cli_environment(
         hash.finish()
     ));
     let executable = if std::path::Path::new(&binary).is_file() {
-        binary.clone()
+        binary
     } else {
         "/bin/true".into()
     };

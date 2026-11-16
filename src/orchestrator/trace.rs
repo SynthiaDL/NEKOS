@@ -62,8 +62,16 @@ impl<'a> AttemptTrace<'a> {
         output: impl Into<String>,
         metrics: ModelMetrics,
     ) -> Result<()> {
-        self.persist_stage(stage, backend, model, None, output.into(), Usage::ZERO, metrics)
-            .await
+        self.persist_stage(
+            stage,
+            backend,
+            model,
+            None,
+            output.into(),
+            Usage::ZERO,
+            metrics,
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]

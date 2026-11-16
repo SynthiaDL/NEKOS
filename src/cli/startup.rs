@@ -38,7 +38,9 @@ mod tests {
             .unwrap()
             .resolve(std::path::Path::new("runtime.toml"), |_| None)
             .unwrap();
-        let error = super::run(config, std::path::Path::new("runtime.toml")).await.unwrap_err();
+        let error = super::run(config, std::path::Path::new("runtime.toml"))
+            .await
+            .unwrap_err();
         assert!(format!("{error:#}").contains("cache read ratio"));
         assert!(!database.parent().unwrap().exists());
     }

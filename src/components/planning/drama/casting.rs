@@ -121,7 +121,7 @@ pub(super) struct CastSlot {
     pub(super) facet: Facet,
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sample_cast(
     config: &DramaConfig<ConfigChecked>,
     mut pool: BTreeMap<String, Vec<Facet>>,
@@ -224,8 +224,51 @@ impl DramaState {
                 self.allocation_budget(config).remaining(),
             ) {
                 trace.casting = Some(casting);
-                let (prepared_slots, kept_in_scene) =
-                    self.prepare_ordinary_slots(ctx, &eligibility, leave, slots);
+                let mut prepared_slots = Vec::new();
+                let mut kept_in_scene = Vec::new();
+                for s in slots {
+                    // Not ready to walk away from her scene: only others in it.
+                    let scene = self
+                        .activities
+                        .scene_of(&s.actor)
+                        .filter(|_| !leave.get(&s.actor).is_some_and(|l| l.leave_scene));
+                    let mut local = Cow::Borrowed(eligibility.as_slice());
+                    if let Some(scene) = scene {
+                        for (index, e) in eligibility.iter().enumerate() {
+                            if !scene.participants.contains(&e.facts().actor)
+                                && e.facts().actor != s.actor
+                                && (e.can_initiate() || e.present())
+                            {
+                                let e = &mut local.to_mut()[index];
+                                e.exclude();
+                            }
+                        }
+                    }
+                    let scene_participants = scene.map(|sc| sc.participants.as_slice());
+                    let busy = self.partner_weights(config, &local, at, &s.actor, player);
+                    let Some(realization) =
+                        crate::components::planning::drama::realization::prepare_slot(
+                            &s.facet,
+                            &s.actor,
+                            &local,
+                            player,
+                            seed,
+                            &busy,
+                            scene_participants,
+                        )
+                    else {
+                        kept_in_scene.push(s.actor);
+                        continue;
+                    };
+                    let comedy_eligible = s.facet.comedy_eligible;
+                    prepared_slots.push(super::PendingOrdinarySlot {
+                        actor: s.actor,
+                        facet: s.facet.into(),
+                        comedy_eligible,
+                        realization,
+                        stays_in: scene.map(|sc| sc.matter.clone()),
+                    });
+                }
                 trace.kept_in_scene = Some(kept_in_scene);
                 if prepared_slots.is_empty() {
                     trace.skip = Some("no cast actor has a legal counterpart in her scene".into());
@@ -257,14 +300,58 @@ impl DramaState {
                         eligibility: eligibility.iter().map(Candidate::projection).collect(),
                     });
                 } else {
-                    return self.install_fast_ordinary_draw(
-                        ctx,
-                        prepared_slots,
-                        &eligibility,
-                        trace,
-                        characterizations.enabled,
-                        allow_comedy,
-                    );
+                    let comedy = allow_comedy
+                        .then(|| prepare_slot_comedy_draws(config, seed, &prepared_slots));
+                    let selections: Vec<Selection> = prepared_slots
+                        .into_iter()
+                        .map(|slot| {
+                            let realization = if comedy_unlocks_slot(
+                                comedy.as_ref(),
+                                &slot.actor,
+                                &slot.facet.id,
+                                &slot.realization.target,
+                                false,
+                            ) {
+                                super::realization::Realization {
+                                    scale: slot.realization.scale,
+                                    relationship: super::realization::Relationship::Solo,
+                                }
+                            } else {
+                                let (index, _) = pick(
+                                    seed,
+                                    &format!("counterpart-{}", slot.actor),
+                                    &slot.realization.weights,
+                                );
+                                slot.realization.into_realization(index)
+                            };
+                            Selection {
+                                characterization: None,
+                                actor: slot.actor,
+                                facet: slot.facet,
+                                realization,
+                                stays_in: slot.stays_in,
+                            }
+                        })
+                        .collect();
+                    trace.realizations = Some(selections.clone());
+                    if characterizations.enabled {
+                        trace.characterizations = Some(Vec::new());
+                    }
+                    let direction = Direction {
+                        core: DirectionCore {
+                            id: format!("drama-{:x}", Sha256::digest(seed)),
+                            selections,
+                            created_turn: turn,
+                            created_at: at.into(),
+                            status: Status::Pending,
+                            evidence: vec![],
+                            reason: String::new(),
+                        },
+                        opening: None,
+                    };
+                    self.prepare_allocation(direction, &eligibility, config, turn)?
+                        .install();
+                    return Ok(comedy);
                 }
             }
         }
@@ -304,134 +391,6 @@ fn comedy_unlocks_slot(
 }
 
 impl DramaState {
-    fn install_fast_ordinary_draw(
-        &mut self,
-        ctx: &DramaAdvanceContext<'_>,
-        prepared_slots: Vec<super::PendingOrdinarySlot>,
-        eligibility: &[Candidate],
-        trace: &mut DramaTrace,
-        characterizations_enabled: bool,
-        allow_comedy: bool,
-    ) -> Result<Option<crate::components::planning::creative::FacetComedyDraws>> {
-        let DramaAdvanceContext {
-            config,
-            seed,
-            turn,
-            at,
-            ..
-        } = *ctx;
-        let comedy = allow_comedy.then(|| prepare_slot_comedy_draws(config, seed, &prepared_slots));
-        let selections: Vec<Selection> = prepared_slots
-            .into_iter()
-            .map(|slot| {
-                let realization = if comedy_unlocks_slot(
-                    comedy.as_ref(),
-                    &slot.actor,
-                    &slot.facet.id,
-                    &slot.realization.target,
-                    false,
-                ) {
-                    super::realization::Realization {
-                        scale: slot.realization.scale,
-                        relationship: super::realization::Relationship::Solo,
-                    }
-                } else {
-                    let (index, _) = pick(
-                        seed,
-                        &format!("counterpart-{}", slot.actor),
-                        &slot.realization.weights,
-                    );
-                    slot.realization.into_realization(index)
-                };
-                Selection {
-                    characterization: None,
-                    actor: slot.actor,
-                    facet: slot.facet,
-                    realization,
-                    stays_in: slot.stays_in,
-                }
-            })
-            .collect();
-        trace.realizations = Some(selections.clone());
-        if characterizations_enabled {
-            trace.characterizations = Some(Vec::new());
-        }
-        let direction = Direction {
-            core: DirectionCore {
-                id: format!("drama-{:x}", Sha256::digest(seed)),
-                selections,
-                created_turn: turn,
-                created_at: at.into(),
-                status: Status::Pending,
-                evidence: vec![],
-                reason: String::new(),
-            },
-            opening: None,
-        };
-        self.prepare_allocation(direction, eligibility, config, turn)?
-            .install();
-        Ok(comedy)
-    }
-    fn prepare_ordinary_slots(
-        &self,
-        ctx: &DramaAdvanceContext<'_>,
-        eligibility: &[Candidate],
-        leave: &BTreeMap<String, DeparturePermission>,
-        slots: Vec<CastSlot>,
-    ) -> (Vec<super::PendingOrdinarySlot>, Vec<String>) {
-        let DramaAdvanceContext {
-            config,
-            player,
-            seed,
-            at,
-            ..
-        } = *ctx;
-        let mut prepared = Vec::new();
-        let mut kept_in_scene = Vec::new();
-        for s in slots {
-            // Not ready to walk away from her scene: only others in it.
-            let scene = self
-                .activities
-                .scene_of(&s.actor)
-                .filter(|_| !leave.get(&s.actor).is_some_and(|l| l.leave_scene));
-            let mut local = Cow::Borrowed(eligibility);
-            if let Some(scene) = scene {
-                for (index, e) in eligibility.iter().enumerate() {
-                    if !scene.participants.contains(&e.facts().actor)
-                        && e.facts().actor != s.actor
-                        && (e.can_initiate() || e.present())
-                    {
-                        let e = &mut local.to_mut()[index];
-                        e.exclude();
-                    }
-                }
-            }
-            let scene_participants = scene.map(|sc| sc.participants.as_slice());
-            let busy = self.partner_weights(config, &local, at, &s.actor, player);
-            let Some(realization) = crate::components::planning::drama::realization::prepare_slot(
-                &s.facet,
-                &s.actor,
-                &local,
-                player,
-                seed,
-                &busy,
-                scene_participants,
-            ) else {
-                kept_in_scene.push(s.actor);
-                continue;
-            };
-            let comedy_eligible = s.facet.comedy_eligible;
-            prepared.push(super::PendingOrdinarySlot {
-                actor: s.actor,
-                facet: s.facet.into(),
-                comedy_eligible,
-                realization,
-                stays_in: scene.map(|sc| sc.matter.clone()),
-            });
-        }
-        (prepared, kept_in_scene)
-    }
-
     pub(crate) fn resolve_pending_ordinary_draw(
         &mut self,
         config: &DramaConfig<super::ConfigChecked>,

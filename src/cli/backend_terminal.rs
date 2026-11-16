@@ -27,10 +27,10 @@ impl Foreground {
         set_group(group)?;
         let guard = Self(previous);
         // A fast child may have attempted a read before foreground handoff.
-        if let Err(error) = killpg(group, Signal::SIGCONT) {
-            if error != nix::errno::Errno::ESRCH {
-                return Err(error.into());
-            }
+        if let Err(error) = killpg(group, Signal::SIGCONT)
+            && error != nix::errno::Errno::ESRCH
+        {
+            return Err(error.into());
         }
         Ok(guard)
     }

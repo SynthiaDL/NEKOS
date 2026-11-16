@@ -5,7 +5,6 @@ fn emit(value: &Value) {
     println!("{value}");
     io::stdout().flush().unwrap();
 }
-#[allow(clippy::too_many_lines)]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| {

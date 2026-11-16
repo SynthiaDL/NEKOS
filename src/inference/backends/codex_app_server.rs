@@ -292,17 +292,16 @@ fn app_server_command(binary: &PreparedEnvironment) -> Result<Command> {
 }
 
 async fn write_json(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()> {
-    bounded("stdio write", RPC_TIMEOUT, write_json_inner(stdin, value)).await
-}
-
-async fn write_json_inner(stdin: &Mutex<ChildStdin>, value: &Value) -> Result<()> {
-    let mut stdin = stdin.lock().await;
-    stdin
-        .write_all(serde_json::to_string(value)?.as_bytes())
-        .await?;
-    stdin.write_all(b"\n").await?;
-    stdin.flush().await?;
-    Ok(())
+    bounded("stdio write", RPC_TIMEOUT, async {
+        let mut stdin = stdin.lock().await;
+        stdin
+            .write_all(serde_json::to_string(value)?.as_bytes())
+            .await?;
+        stdin.write_all(b"\n").await?;
+        stdin.flush().await?;
+        Ok(())
+    })
+    .await
 }
 
 struct TurnInterruptGuard {

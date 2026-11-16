@@ -234,12 +234,8 @@ impl Command {
         let Some(command) = input.strip_prefix(':') else {
             return Ok(Self::Turn(input.to_owned()));
         };
-        let arguments = shlex::split(command).ok_or_else(|| {
-            clap::Error::raw(
-                ErrorKind::InvalidValue,
-                "引号未闭合或行尾转义无效",
-            )
-        })?;
+        let arguments = shlex::split(command)
+            .ok_or_else(|| clap::Error::raw(ErrorKind::InvalidValue, "引号未闭合或行尾转义无效"))?;
         let parsed = CommandLine::try_parse_from(arguments)?;
         Ok(match parsed.command {
             InputCommand::Quit => Self::Quit,

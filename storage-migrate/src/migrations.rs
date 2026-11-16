@@ -2,7 +2,6 @@
 use nekos_storage_schema::rusqlite;
 use std::collections::BTreeMap;
 
-#[allow(clippy::too_many_lines)]
 pub(crate) fn migrate(db: &mut rusqlite::Connection) -> rusqlite::Result<()> {
     let legacy_history = table_exists(db, "narrative_outputs")?;
     db.execute_batch(

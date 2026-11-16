@@ -1,9 +1,9 @@
 //! Actor-local interpretation candidates; evidence and joint research stay offline.
 use crate::components::error::Error;
 use crate::components::error::Result;
-use crate::components::planning::drama::realization::Counterpart;
 use crate::components::planning::drama::Facet;
 use crate::components::planning::drama::Selection;
+use crate::components::planning::drama::realization::Counterpart;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -160,12 +160,8 @@ impl Config {
         applicable.sort_by(|a, b| a.id.cmp(&b.id));
 
         let chosen_index = if applicable.is_empty() {
-            crate::components::planning::drama::pick(
-                seed,
-                &format!("counterpart-{actor}"),
-                weights,
-            )
-            .0
+            crate::components::planning::drama::pick(seed, &format!("counterpart-{actor}"), weights)
+                .0
         } else {
             let prefer_roll = crate::components::planning::drama::roll_f64(
                 seed,

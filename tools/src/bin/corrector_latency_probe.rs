@@ -1,13 +1,10 @@
 //! Replay frozen real drafts through six concurrent Claude audits; no gameplay writes.
 use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::context::StoryContext;
-use nekos::components::context::TranscriptTurn;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::review::client::audit_task;
 use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
 use nekos::inference::types::StructuredClient;
 use serde::Deserialize;
@@ -17,14 +14,9 @@ struct Args {
     directory: PathBuf,
 }
 #[derive(Deserialize)]
-struct Turn {
-    turn: ArchivedTurn,
-    narrative: String,
-}
-#[derive(Deserialize)]
 struct Fixture {
     session: Session,
-    transcript: Vec<Turn>,
+    transcript: Vec<nekos_tools::ReplayTurn>,
     current_time: String,
     scene_context: String,
     current_input: String,
@@ -32,10 +24,6 @@ struct Fixture {
     draft: TurnDraft,
 }
 #[tokio::main]
-#[expect(
-    clippy::too_many_lines,
-    reason = "keep experiment setup, measurement, and artifact export as one explicit sequence"
-)]
 async fn main() -> nekos::Result<()> {
     let dir = Args::parse().directory;
     let runtime = nekos_tools::runtime_configuration()?;
@@ -61,19 +49,12 @@ async fn main() -> nekos::Result<()> {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{round}.json")),
         )?)?;
-        let context = StoryContext {
-            session: fixture.session,
-            transcript: fixture
-                .transcript
-                .into_iter()
-                .map(|t| TranscriptTurn {
-                    turn: t.turn,
-                    narrative: t.narrative,
-                })
-                .collect(),
-            current_time: fixture.current_time,
-            scene_context: fixture.scene_context,
-        };
+        let context = nekos_tools::story_context(
+            fixture.session,
+            fixture.transcript,
+            fixture.current_time,
+            fixture.scene_context,
+        );
         let (_, world) = nekos_tools::world_inputs(&context, &fixture.state, None)?;
         let mut requests = Vec::new();
         for audit in &prompts.audits {

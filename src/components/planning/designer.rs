@@ -282,7 +282,11 @@ mod tests {
             Vec::<usize>::new()
         );
         let two_of_three = ComedyOpenings {
-            candidates: vec![sample_opening("a"), sample_opening(" a "), sample_opening("b")],
+            candidates: vec![
+                sample_opening("a"),
+                sample_opening(" a "),
+                sample_opening("b"),
+            ],
         };
         assert_eq!(
             valid_comedy_opening_indices(&two_of_three, &constraints, 3, true).unwrap(),

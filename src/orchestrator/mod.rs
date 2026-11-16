@@ -218,149 +218,143 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         progress: &(dyn Fn(TurnProgress) + Send + Sync),
         cancel: Option<tokio::sync::oneshot::Receiver<()>>,
     ) -> Result<CompletedTurn> {
-        Box::pin(self.run_turn_cancellable_inner(session_id, input, request_id, progress, cancel))
-            .await
-    }
-
-    #[allow(clippy::too_many_lines)]
-    async fn run_turn_cancellable_inner(
-        &self,
-        session_id: &str,
-        input: &str,
-        request_id: &str,
-        progress: &(dyn Fn(TurnProgress) + Send + Sync),
-        cancel: Option<tokio::sync::oneshot::Receiver<()>>,
-    ) -> Result<CompletedTurn> {
-        if let Some(existing) =
-            turn_storage::completed_by_request(&self.storage, session_id, request_id).await?
-        {
-            return Ok(existing);
-        }
-        let initial_context = context_storage::load_context(&self.storage, session_id).await?;
-        if self.planner_enabled() {
-            planning_storage::planning_state(&self.storage, &initial_context.session.boundary())
-                .await?;
-        }
-        let backend_session_reuse_lease =
-            crate::inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
-        let backend_session_reuse_lock = if let Some(guard) = backend_session_reuse_lease {
+        Box::pin(async move {
             if let Some(existing) =
                 turn_storage::completed_by_request(&self.storage, session_id, request_id).await?
             {
                 return Ok(existing);
             }
-            if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
-                return Err(StorageError::ConcurrentTurnConflict.into());
-            }
-            Some(guard)
-        } else {
-            None
-        };
-        let context = initial_context;
-        context.require_player()?;
-        let attempt_id = Uuid::now_v7().to_string();
-        let started_at = Instant::now();
-        self.storage
-            .start_attempt(GenerationAttempt {
-                id: attempt_id.clone(),
-                session_id: session_id.to_owned(),
-                request_id: request_id.to_owned(),
-                parent_turn_id: context.session.last_turn_id.clone(),
-                status: crate::contracts::persistence::AttemptStatus::Running,
-                linked_turn_id: None,
-                created_at: 0,
-                finished_at: None,
-            })
-            .await?;
-        tracing::info!(
-            attempt_id = %attempt_id,
-            session_id = %session_id,
-            turn_sequence = context.next_turn_number(),
-            "turn started"
-        );
-        let backend_session_cleanup = crate::inference::SessionReuseCleanupGuard::new(
-            self.inference_runtimes().into_iter().cloned().collect(),
-            attempt_id.clone(),
-        );
-
-        let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
-        let root_session_id = self.storage.root_session_id(&context.session.id).await?;
-
-        let model_future = Box::pin(self.generate_turn_models(
-            &context,
-            input,
-            request_id,
-            &root_session_id,
-            &attempt_id,
-            progress,
-            &mut trace,
-        ));
-
-        let model_result = if let Some(mut cancel_rx) = cancel {
-            tokio::select! {
-                biased;
-                _ = &mut cancel_rx => {
-                    Err(crate::Error::from(TurnCancelled))
-                }
-                res = model_future => res,
-            }
-        } else {
-            model_future.await
-        };
-
-        let result = match model_result {
-            Ok(artifacts) => {
-                progress(TurnProgress::Committing);
-                self.commit_turn_artifacts(
-                    context,
-                    input,
-                    request_id,
-                    &attempt_id,
-                    trace,
-                    artifacts,
+            let initial_context = context_storage::load_context(&self.storage, session_id).await?;
+            if self.planner_enabled() {
+                planning_storage::planning_state(
+                    &self.storage,
+                    &initial_context.session.boundary(),
                 )
-                .await
+                .await?;
             }
-            Err(err) if err.downcast_ref::<TurnCancelled>().is_some() => {
-                backend_session_cleanup.finish(None).await;
-                if let Err(record_error) = self.storage.cancel_attempt(&attempt_id).await {
-                    tracing::error!(%attempt_id, error = %record_error, "failed to persist cancelled attempt");
-                }
-                drop(backend_session_reuse_lock);
-                return Err(err);
-            }
-            Err(err) => Err(err),
-        };
-
-        match &result {
-            Ok((turn, committed)) => {
-                backend_session_cleanup.finish(committed.as_deref()).await;
-                tracing::info!(
-                    attempt_id = %attempt_id,
-                    turn_id = %turn.turn_id,
-                    elapsed_ms = started_at.elapsed().as_millis(),
-                    "turn committed"
-                );
-            }
-            Err(error) => {
-                tracing::warn!(
-                    attempt_id = %attempt_id,
-                    elapsed_ms = started_at.elapsed().as_millis(),
-                    error = %format_args!("{error:#}"),
-                    "turn failed; gameplay state was not advanced"
-                );
-                backend_session_cleanup.finish(None).await;
-                if let Err(record_error) = self
-                    .storage
-                    .fail_attempt(&attempt_id, &format!("{error:#}"))
-                    .await
+            let backend_session_reuse_lease =
+                crate::inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
+            let backend_session_reuse_lock = if let Some(guard) = backend_session_reuse_lease {
+                if let Some(existing) =
+                    turn_storage::completed_by_request(&self.storage, session_id, request_id)
+                        .await?
                 {
-                    tracing::error!(%attempt_id, error = %record_error, "failed to persist generation failure");
+                    return Ok(existing);
+                }
+                if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
+                    return Err(StorageError::ConcurrentTurnConflict.into());
+                }
+                Some(guard)
+            } else {
+                None
+            };
+            let context = initial_context;
+            context.require_player()?;
+            let attempt_id = Uuid::now_v7().to_string();
+            let started_at = Instant::now();
+            self.storage
+                .start_attempt(GenerationAttempt {
+                    id: attempt_id.clone(),
+                    session_id: session_id.to_owned(),
+                    request_id: request_id.to_owned(),
+                    parent_turn_id: context.session.last_turn_id.clone(),
+                    status: crate::contracts::persistence::AttemptStatus::Running,
+                    linked_turn_id: None,
+                    created_at: 0,
+                    finished_at: None,
+                })
+                .await?;
+            tracing::info!(
+                attempt_id = %attempt_id,
+                session_id = %session_id,
+                turn_sequence = context.next_turn_number(),
+                "turn started"
+            );
+            let backend_session_cleanup = crate::inference::SessionReuseCleanupGuard::new(
+                self.inference_runtimes().into_iter().cloned().collect(),
+                attempt_id.clone(),
+            );
+
+            let mut trace = AttemptTrace::new(&self.storage, &attempt_id, request_id);
+            let root_session_id = self.storage.root_session_id(&context.session.id).await?;
+
+            let model_future = Box::pin(self.generate_turn_models(
+                &context,
+                input,
+                request_id,
+                &root_session_id,
+                &attempt_id,
+                progress,
+                &mut trace,
+            ));
+
+            let model_result = if let Some(mut cancel_rx) = cancel {
+                tokio::select! {
+                    biased;
+                    _ = &mut cancel_rx => {
+                        Err(crate::Error::from(TurnCancelled))
+                    }
+                    res = model_future => res,
+                }
+            } else {
+                model_future.await
+            };
+
+            let result = match model_result {
+                Ok(artifacts) => {
+                    progress(TurnProgress::Committing);
+                    self.commit_turn_artifacts(
+                        context,
+                        input,
+                        request_id,
+                        &attempt_id,
+                        trace,
+                        artifacts,
+                    )
+                    .await
+                }
+                Err(err) if err.downcast_ref::<TurnCancelled>().is_some() => {
+                    backend_session_cleanup.finish(None).await;
+                    if let Err(record_error) = self.storage.cancel_attempt(&attempt_id).await {
+                        tracing::error!(%attempt_id, error = %record_error, "failed to persist cancelled attempt");
+                    }
+                    drop(backend_session_reuse_lock);
+                    return Err(err);
+                }
+                Err(err) => Err(err),
+            };
+
+            match &result {
+                Ok((turn, committed)) => {
+                    backend_session_cleanup.finish(committed.as_deref()).await;
+                    tracing::info!(
+                        attempt_id = %attempt_id,
+                        turn_id = %turn.turn_id,
+                        elapsed_ms = started_at.elapsed().as_millis(),
+                        "turn committed"
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        attempt_id = %attempt_id,
+                        elapsed_ms = started_at.elapsed().as_millis(),
+                        error = %format_args!("{error:#}"),
+                        "turn failed; gameplay state was not advanced"
+                    );
+                    backend_session_cleanup.finish(None).await;
+                    if let Err(record_error) = self
+                        .storage
+                        .fail_attempt(&attempt_id, &format!("{error:#}"))
+                        .await
+                    {
+                        tracing::error!(%attempt_id, error = %record_error, "failed to persist generation failure");
+                    }
                 }
             }
-        }
-        drop(backend_session_reuse_lock);
-        result.map(|(turn, _)| turn)
+            drop(backend_session_reuse_lock);
+            result.map(|(turn, _)| turn)
+        })
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]

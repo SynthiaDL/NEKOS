@@ -23,7 +23,6 @@ const BACKEND: &str = "claude-code";
 const OUTPUT_PROTOCOL: &str = "Return the schema fields through StructuredOutput. Instructions to avoid tools exclude this required structured return channel. Never use workspace or external tools.";
 const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(180);
-const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation protocol\n\
     This is an in-context reference-data protocol, not a workspace task. \
     Do not create files, run commands, or call tools to maintain this history. \
@@ -54,8 +53,7 @@ struct Worker {
     lines: Lines<BufReader<ChildStdout>>,
     conversation_id: String,
     signature: String,
-    diagnostics: tokio::task::JoinHandle<()>,
-    diagnostic_tail: std::sync::Arc<std::sync::Mutex<String>>,
+    diagnostics: crate::inference::backends::cli::StderrDiagnostics,
     reference_history: Option<Vec<ModelContent>>,
     last_input_tokens: u64,
     resolved_model: Option<String>,
@@ -68,23 +66,9 @@ impl crate::inference::backends::cli::ConversationWorker for Worker {
         &self.conversation_id
     }
 }
-fn history_sync_input(
-    history: &[&ModelContent],
-    previous: &[ModelContent],
-    input: &str,
-) -> Result<String> {
-    crate::inference::backends::cli::history_sync_input(history, previous, input, "Claude Code")
-}
-fn validate_effort(effort: &str) -> Result<()> {
-    crate::inference::backends::cli::validate_effort(effort, "Claude Code")
-}
-fn validate_schema(value: &Value, schema: &Value) -> Result<()> {
-    crate::inference::backends::cli::validate_schema(value, schema, "Claude Code")
-}
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.diagnostics.abort();
         crate::inference::backends::cli::remove_file(
             std::mem::take(&mut self.system_file),
             self.directory.clone(),
@@ -136,7 +120,7 @@ impl ClaudeTransport {
                     .into(),
             ));
         }
-        validate_effort(&effort)?;
+        crate::inference::backends::cli::validate_effort(&effort, "Claude Code")?;
         if rotation_input_limit == 0 {
             return Err(Error::InvalidConfiguration(
                 "Claude rotation input limit must be positive".into(),
@@ -173,7 +157,6 @@ impl ClaudeTransport {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn generate<T: DeserializeOwned>(
         &self,
         request: GenerationRequest<'_>,
@@ -216,13 +199,14 @@ impl ClaudeTransport {
             cached = None;
         }
         let sent_input = if let Some(history) = reference_history {
-            history_sync_input(
+            crate::inference::backends::cli::history_sync_input(
                 history,
                 cached
                     .as_ref()
                     .and_then(|w| w.reference_history.as_deref())
                     .unwrap_or_default(),
                 input,
+                "Claude Code",
             )?
         } else {
             input.to_owned()
@@ -243,10 +227,10 @@ impl ClaudeTransport {
             .await?
         };
         let id = worker.conversation_id.clone();
-        let mut state = CollectionState { initialized: false };
+        let mut initialized = false;
         let read = self.collect_events::<T>(EventCollection {
             worker: &mut worker,
-            state: &mut state,
+            initialized: &mut initialized,
             sent_input: &sent_input,
             schema: &schema,
             conversation,
@@ -260,12 +244,11 @@ impl ClaudeTransport {
                 ))
             });
         if outcome.is_err() {
-            let _ = tokio::time::timeout(CLEANUP_TIMEOUT, worker.child.kill()).await;
-            let _ = tokio::time::timeout(CLEANUP_TIMEOUT, &mut worker.diagnostics).await;
-            let detail = worker.diagnostic_tail.lock().unwrap().clone();
-            if !state.initialized
-                && conversation.is_some_and(|id| missing_conversation(&detail, id))
-            {
+            let detail = worker
+                .diagnostics
+                .cleanup_and_collect(&mut worker.child)
+                .await;
+            if !initialized && conversation.is_some_and(|id| missing_conversation(&detail, id)) {
                 return Err(Error::ClaudeConversationMissing(detail));
             }
             if let Err(error) = &outcome {
@@ -464,10 +447,6 @@ struct WorkerPreparation<'a> {
     directory: std::sync::Arc<crate::inference::backends::cli::WorkingDirectory>,
 }
 impl ClaudeTransport {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one worker owns process pipes, diagnostics and temporary system-file cleanup"
-    )]
     async fn spawn_worker(&self, preparation: WorkerPreparation<'_>) -> Result<Worker> {
         let WorkerPreparation {
             cwd,
@@ -549,23 +528,8 @@ impl ClaudeTransport {
             .stderr
             .take()
             .ok_or_else(|| Error::ClaudeCode("stderr unavailable".into()))?;
-        let diagnostic_tail = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        let tail = diagnostic_tail.clone();
-        let diagnostics = tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let mut tail = tail.lock().unwrap();
-                tail.push_str(&line);
-                tail.push('\n');
-                if tail.len() > 8192 {
-                    let mut start = tail.len() - 8192;
-                    while !tail.is_char_boundary(start) {
-                        start += 1;
-                    }
-                    tail.drain(..start);
-                }
-            }
-        });
+        let diagnostics =
+            crate::inference::backends::cli::StderrDiagnostics::spawn(stderr, BACKEND);
         Ok(Worker {
             directory,
             child,
@@ -574,7 +538,6 @@ impl ClaudeTransport {
             conversation_id: id,
             signature,
             diagnostics,
-            diagnostic_tail,
             reference_history: None,
             last_input_tokens: 0,
             resolved_model: None,
@@ -583,29 +546,22 @@ impl ClaudeTransport {
     }
 }
 
-struct CollectionState {
-    initialized: bool,
-}
 struct EventCollection<'a> {
     worker: &'a mut Worker,
-    state: &'a mut CollectionState,
+    initialized: &'a mut bool,
     sent_input: &'a str,
     schema: &'a Value,
     conversation: Option<&'a str>,
     hooks: Option<&'a dyn crate::inference::SessionEvents>,
 }
 impl ClaudeTransport {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "keep the provider-specific NDJSON state machine and its terminal acceptance checks together"
-    )]
     async fn collect_events<T: DeserializeOwned>(
         &self,
         collection: EventCollection<'_>,
     ) -> Result<(T, Usage, Value, Usage)> {
         let EventCollection {
             worker,
-            state,
+            initialized,
             sent_input,
             schema,
             conversation,
@@ -630,7 +586,7 @@ impl ClaudeTransport {
             }
             match event["type"].as_str() {
                 Some("system") if event["subtype"] == "init" => {
-                    if state.initialized || event["session_id"] != id {
+                    if *initialized || event["session_id"] != id {
                         return Err(Error::ClaudeCode("invalid or duplicate init".into()));
                     }
                     let tools = event["tools"]
@@ -653,7 +609,7 @@ impl ClaudeTransport {
                         return Err(Error::ClaudeCode("CLI changed the requested model".into()));
                     }
                     worker.resolved_model = Some(actual.into());
-                    state.initialized = true;
+                    *initialized = true;
                 }
                 Some("assistant") => {
                     if let Some(blocks) =
@@ -669,7 +625,7 @@ impl ClaudeTransport {
                 Some("result") => {
                     if event["subtype"] != "success" || event["is_error"] != false {
                         let detail = event.get("errors").unwrap_or(&event["result"]).to_string();
-                        if !state.initialized
+                        if !*initialized
                             && conversation.is_some_and(|id| missing_conversation(&detail, id))
                         {
                             return Err(Error::ClaudeConversationMissing(detail));
@@ -679,7 +635,7 @@ impl ClaudeTransport {
                             event["subtype"]
                         )));
                     }
-                    if !state.initialized || event["session_id"] != id {
+                    if !*initialized || event["session_id"] != id {
                         return Err(Error::ClaudeCode("result without matching init".into()));
                     }
                     let value = event
@@ -690,7 +646,7 @@ impl ClaudeTransport {
                                 "Claude Code returned no structured_output".into(),
                             )
                         })?;
-                    validate_schema(value, schema)?;
+                    crate::inference::backends::cli::validate_schema(value, schema, "Claude Code")?;
                     let usage = event.get("usage").map_or_else(
                         || {
                             tracing::warn!("Claude result omitted per-request usage");

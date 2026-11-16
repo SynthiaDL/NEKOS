@@ -161,7 +161,6 @@ async fn creative_timeout_does_not_commit_world_or_consume_draws() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
 async fn actual_event_close_setup_establishment_and_priority_payoff_use_final_text() {
     use nekos::components::planning::drama::events::*;
     let (_dir, storage) = database().await;
@@ -527,7 +526,10 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
         config.clone(),
     );
     // Turn T: proposes a RunningGag via facet_comedy.
-    runtime.run_turn(&session.id, "看看桌上的小物", "gag-t0").await.unwrap();
+    runtime
+        .run_turn(&session.id, "看看桌上的小物", "gag-t0")
+        .await
+        .unwrap();
     let state_t0 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -539,7 +541,10 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
     let gag_id = proposed.id.clone();
 
     // Turn T+1: loads Turn T from SQLite, confirms Beat 1 (Active), runs ComedyEscalation (Resolve).
-    runtime.run_turn(&session.id, "继续看小物", "gag-t1").await.unwrap();
+    runtime
+        .run_turn(&session.id, "继续看小物", "gag-t1")
+        .await
+        .unwrap();
     let state_t1 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -553,13 +558,18 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
     let escalation_beat = state_t1.creative.selected_comedy_beat.as_ref().unwrap();
     assert_eq!(
         escalation_beat.kind,
-        StandaloneComedyKind::Escalation { gag_id: gag_id.clone() }
+        StandaloneComedyKind::Escalation {
+            gag_id: gag_id.clone()
+        }
     );
     assert!(escalation_beat.closing_beat);
 
     // Turn T+2: loads Turn T+1 (with Escalation beat) from SQLite, confirms Beat 2, archives Resolved.
     let runtime_t2 = escalation_runtime(storage.clone(), planner, None, 1, config);
-    runtime_t2.run_turn(&session.id, "把小物收起来", "gag-t2").await.unwrap();
+    runtime_t2
+        .run_turn(&session.id, "把小物收起来", "gag-t2")
+        .await
+        .unwrap();
     let state_t2 = planning_state(&storage, &storage.boundary(&session.id).await.unwrap())
         .await
         .unwrap()
@@ -569,7 +579,10 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
     assert!(state_t2.creative.running_gag.is_none());
     assert_eq!(state_t2.creative.ended_running_gags.len(), 1);
     assert_eq!(state_t2.creative.ended_running_gags[0].id, gag_id);
-    assert_eq!(state_t2.creative.ended_running_gags[0].status, RunningGagStatus::Resolved);
+    assert_eq!(
+        state_t2.creative.ended_running_gags[0].status,
+        RunningGagStatus::Resolved
+    );
     assert_eq!(state_t2.creative.ended_running_gags[0].current_beat, 2);
 }
 
@@ -579,7 +592,11 @@ fn escalation_runtime(
     gag_premise: Option<&'static str>,
     turns: usize,
     config: crate::common::StartupFixture,
-) -> nekos::orchestrator::Orchestrator<FakeWriter, FakeReviewClient, crate::common::TestPlanningClient> {
+) -> nekos::orchestrator::Orchestrator<
+    FakeWriter,
+    FakeReviewClient,
+    crate::common::TestPlanningClient,
+> {
     use nekos::components::planning::PlanningTask;
     use nekos::components::planning::designer::EscalationDecision;
 

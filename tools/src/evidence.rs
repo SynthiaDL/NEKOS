@@ -1,11 +1,11 @@
 //! Characterization evidence store and hygiene validation utilities.
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
-use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CandidateEvidence {
@@ -37,7 +37,10 @@ pub struct FacetInterpretation {
 impl FacetInterpretation {
     #[must_use]
     pub fn entry_id(&self) -> &str {
-        self.id.as_deref().or(self.facet_id.as_deref()).unwrap_or("")
+        self.id
+            .as_deref()
+            .or(self.facet_id.as_deref())
+            .unwrap_or("")
     }
 }
 
@@ -88,16 +91,14 @@ impl CharacterizationEvidenceFile {
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-        serde_json::from_str(&raw)
-            .map_err(|e| format!("failed to parse {}: {e}", path.display()))
+        serde_json::from_str(&raw).map_err(|e| format!("failed to parse {}: {e}", path.display()))
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
         let mut serialized = serde_json::to_string_pretty(self)
             .map_err(|e| format!("failed to serialize evidence: {e}"))?;
         serialized.push('\n');
-        fs::write(path, serialized)
-            .map_err(|e| format!("failed to write {}: {e}", path.display()))
+        fs::write(path, serialized).map_err(|e| format!("failed to write {}: {e}", path.display()))
     }
 }
 
@@ -220,7 +221,9 @@ pub fn list_entries(
     let mut results = Vec::new();
 
     let matches_filter = |id: &str, extra: &str| -> bool {
-        if character_filter.is_some_and(|cf| !character_alias_matches(cf, id) && !character_alias_matches(cf, extra)) {
+        if character_filter.is_some_and(|cf| {
+            !character_alias_matches(cf, id) && !character_alias_matches(cf, extra)
+        }) {
             return false;
         }
         if query_filter.is_some_and(|qf| {
@@ -342,7 +345,11 @@ pub fn show_entries(
             out.push('\n');
         }
 
-        if let Some(facet) = evidence.facet_interpretations.iter().find(|f| f.entry_id() == *id) {
+        if let Some(facet) = evidence
+            .facet_interpretations
+            .iter()
+            .find(|f| f.entry_id() == *id)
+        {
             found = true;
             let _ = writeln!(out, "=== Facet Interpretation: {} ===", facet.entry_id());
             if let Some(c) = &facet.candidate {
@@ -417,7 +424,11 @@ pub fn show_entries(
 fn format_source_excerpt(src: &SourceExcerpt) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "--- Source: {} ---", src.id);
-    let _ = writeln!(out, "File: {} (Lines {}-{})", src.file, src.start_line, src.end_line);
+    let _ = writeln!(
+        out,
+        "File: {} (Lines {}-{})",
+        src.file, src.start_line, src.end_line
+    );
     if let Some(topic) = &src.topic {
         let _ = writeln!(out, "Topic: {topic}");
     }
@@ -487,7 +498,10 @@ pub fn parse_lines_spec(spec: &str) -> Result<Vec<usize>, String> {
 
 /// Extract speaker and dialogue columns from TSV line headers.
 fn detect_tsv_columns(header_line: &str) -> Result<(usize, usize), String> {
-    let cols: Vec<&str> = header_line.trim_end_matches(['\r', '\n']).split('\t').collect();
+    let cols: Vec<&str> = header_line
+        .trim_end_matches(['\r', '\n'])
+        .split('\t')
+        .collect();
     let speaker_col = cols
         .iter()
         .position(|&c| c.eq_ignore_ascii_case("name"))
@@ -525,7 +539,9 @@ pub fn extract_tsv_excerpt(
     let mut excerpt = Vec::new();
     for &line_no in line_numbers {
         if line_no < 2 {
-            return Err(format!("line {line_no} is header or invalid (data starts at line 2)"));
+            return Err(format!(
+                "line {line_no} is header or invalid (data starts at line 2)"
+            ));
         }
         if line_no > all_lines.len() {
             return Err(format!(
@@ -574,7 +590,11 @@ pub fn upsert_source(
         file: clean_file,
         start_line,
         end_line,
-        topic: if topic.is_empty() { None } else { Some(topic.to_string()) },
+        topic: if topic.is_empty() {
+            None
+        } else {
+            Some(topic.to_string())
+        },
         excerpt,
         transcript_sha256: sha256,
     };
@@ -802,16 +822,25 @@ pub fn extract_markdown_evidence_citations(markdown: &str) -> BTreeSet<String> {
 
                 let before = &line[..abs_open];
                 let between = &line[last_end..abs_open];
-                let preceding_chars: String = before.chars().rev().take(35).collect::<Vec<_>>().into_iter().rev().collect();
+                let preceding_chars: String = before
+                    .chars()
+                    .rev()
+                    .take(35)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
 
-                let is_parenthesized = (before.trim_end().ends_with('（') || before.trim_end().ends_with('('))
-                    && (line[abs_close + 1..].trim_start().starts_with('）') || line[abs_close + 1..].trim_start().starts_with(')'))
+                let is_parenthesized = (before.trim_end().ends_with('（')
+                    || before.trim_end().ends_with('('))
+                    && (line[abs_close + 1..].trim_start().starts_with('）')
+                        || line[abs_close + 1..].trim_start().starts_with(')'))
                     && token.contains(':');
 
                 let has_trigger = triggers.iter().any(|&t| preceding_chars.contains(t));
                 let between_trimmed = between.trim();
-                let is_chained = last_was_citation
-                    && matches!(between_trimmed, "与" | "和" | "、" | "," | "及");
+                let is_chained =
+                    last_was_citation && matches!(between_trimmed, "与" | "和" | "、" | "," | "及");
 
                 if (is_parenthesized || has_trigger || is_chained)
                     && !token.starts_with("raw_transcripts/")
@@ -879,7 +908,9 @@ fn check_unique_ids(
     let mut candidate_ids = BTreeSet::new();
     for c in &evidence.candidates {
         if !candidate_ids.insert(c.id.clone()) {
-            report.errors.push(format!("duplicate candidate id '{}'", c.id));
+            report
+                .errors
+                .push(format!("duplicate candidate id '{}'", c.id));
         }
         all_evidence_ids.insert(c.id.clone());
     }
@@ -889,9 +920,13 @@ fn check_unique_ids(
     for f in &evidence.facet_interpretations {
         let fid = f.entry_id();
         if fid.is_empty() {
-            report.errors.push("facet interpretation missing both 'id' and 'facet_id'".into());
+            report
+                .errors
+                .push("facet interpretation missing both 'id' and 'facet_id'".into());
         } else if !facet_ids.insert(fid.to_string()) {
-            report.errors.push(format!("duplicate facet interpretation id '{fid}'"));
+            report
+                .errors
+                .push(format!("duplicate facet interpretation id '{fid}'"));
         }
         all_evidence_ids.insert(fid.to_string());
     }
@@ -900,7 +935,9 @@ fn check_unique_ids(
     let mut guide_ids = BTreeSet::new();
     for g in &evidence.guide_interpretations {
         if !guide_ids.insert(g.id.clone()) {
-            report.errors.push(format!("duplicate guide interpretation id '{}'", g.id));
+            report
+                .errors
+                .push(format!("duplicate guide interpretation id '{}'", g.id));
         }
         all_evidence_ids.insert(g.id.clone());
     }
@@ -909,10 +946,15 @@ fn check_unique_ids(
     let mut source_ids = BTreeSet::new();
     for (k, s) in &evidence.sources {
         if k != &s.id {
-            report.errors.push(format!("sources key '{k}' does not match source id '{}'", s.id));
+            report.errors.push(format!(
+                "sources key '{k}' does not match source id '{}'",
+                s.id
+            ));
         }
         if !source_ids.insert(s.id.clone()) {
-            report.errors.push(format!("duplicate source id '{}'", s.id));
+            report
+                .errors
+                .push(format!("duplicate source id '{}'", s.id));
         }
         all_evidence_ids.insert(s.id.clone());
     }
@@ -928,7 +970,10 @@ fn check_source_references(
     for c in &evidence.candidates {
         for r in &c.source_refs {
             if !source_ids.contains(r) {
-                report.errors.push(format!("candidate '{}' references unknown source '{r}'", c.id));
+                report.errors.push(format!(
+                    "candidate '{}' references unknown source '{r}'",
+                    c.id
+                ));
             }
         }
     }
@@ -936,14 +981,19 @@ fn check_source_references(
         let fid = f.entry_id();
         for r in &f.source_refs {
             if !source_ids.contains(r) {
-                report.errors.push(format!("facet interpretation '{fid}' references unknown source '{r}'"));
+                report.errors.push(format!(
+                    "facet interpretation '{fid}' references unknown source '{r}'"
+                ));
             }
         }
     }
     for g in &evidence.guide_interpretations {
         for r in &g.source_refs {
             if !source_ids.contains(r) {
-                report.errors.push(format!("guide interpretation '{}' references unknown source '{r}'", g.id));
+                report.errors.push(format!(
+                    "guide interpretation '{}' references unknown source '{r}'",
+                    g.id
+                ));
             }
         }
     }
@@ -1013,19 +1063,25 @@ fn check_transcripts(
             let content = match fs::read_to_string(&resolved_path) {
                 Ok(c) => c,
                 Err(e) => {
-                    report.errors.push(format!("failed to read {}: {e}", resolved_path.display()));
+                    report
+                        .errors
+                        .push(format!("failed to read {}: {e}", resolved_path.display()));
                     continue;
                 }
             };
             let lines: Vec<String> = content.lines().map(String::from).collect();
             if lines.is_empty() {
-                report.errors.push(format!("TSV {} is empty", resolved_path.display()));
+                report
+                    .errors
+                    .push(format!("TSV {} is empty", resolved_path.display()));
                 continue;
             }
             let (spk_col, txt_col) = match detect_tsv_columns(&lines[0]) {
                 Ok(cols) => cols,
                 Err(e) => {
-                    report.errors.push(format!("{}: {e}", resolved_path.display()));
+                    report
+                        .errors
+                        .push(format!("{}: {e}", resolved_path.display()));
                     continue;
                 }
             };
@@ -1237,9 +1293,15 @@ mod tests {
     #[test]
     fn test_parse_lines_spec_valid_and_invalid() {
         assert_eq!(parse_lines_spec("150").unwrap(), vec![150]);
-        assert_eq!(parse_lines_spec("150-153").unwrap(), vec![150, 151, 152, 153]);
+        assert_eq!(
+            parse_lines_spec("150-153").unwrap(),
+            vec![150, 151, 152, 153]
+        );
         assert_eq!(parse_lines_spec("150..152").unwrap(), vec![150, 151, 152]);
-        assert_eq!(parse_lines_spec("150, 152, 155").unwrap(), vec![150, 152, 155]);
+        assert_eq!(
+            parse_lines_spec("150, 152, 155").unwrap(),
+            vec![150, 152, 155]
+        );
         assert_eq!(
             parse_lines_spec("10-12, 15..16, 20").unwrap(),
             vec![10, 11, 12, 15, 16, 20]
@@ -1361,8 +1423,18 @@ mod tests {
         bad_catalog.save_to_path(&evidence_path).unwrap();
 
         let report = check_evidence(&evidence_path, None, None).unwrap();
-        assert!(report.errors.iter().any(|e| e.contains("duplicate candidate id 'test:dup'")));
-        assert!(report.errors.iter().any(|e| e.contains("references unknown source 'missing:source'")));
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("duplicate candidate id 'test:dup'"))
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.contains("references unknown source 'missing:source'"))
+        );
     }
 
     #[test]
@@ -1381,7 +1453,10 @@ mod tests {
         let mut sources = BTreeMap::new();
         sources.insert("s:shared".into(), make_src("s:shared"));
         sources.insert("s:exclusive".into(), make_src("s:exclusive"));
-        sources.insert("s:historical_unreferenced".into(), make_src("s:historical_unreferenced"));
+        sources.insert(
+            "s:historical_unreferenced".into(),
+            make_src("s:historical_unreferenced"),
+        );
 
         let catalog = CharacterizationEvidenceFile {
             schema_version: 1,
@@ -1424,7 +1499,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(updated.portability.as_deref(), Some("updated portability"));
-        assert_eq!(updated.source_assessment_scope.as_deref(), Some("initial scope"));
+        assert_eq!(
+            updated.source_assessment_scope.as_deref(),
+            Some("initial scope")
+        );
         assert_eq!(updated.source_refs, vec!["s:shared", "s:exclusive"]);
 
         let facet = upsert_facet_interpretation(
@@ -1438,12 +1516,8 @@ mod tests {
         .unwrap();
         assert_eq!(facet.entry_id(), "chocola_3");
 
-        let removed = remove_candidates(
-            &evidence_path,
-            &["chocola_kashou:test_one".into()],
-            true,
-        )
-        .unwrap();
+        let removed =
+            remove_candidates(&evidence_path, &["chocola_kashou:test_one".into()], true).unwrap();
         assert_eq!(removed.removed_candidates, vec!["chocola_kashou:test_one"]);
         // Only s:exclusive becomes orphaned from this removal; s:shared is still used by chocola_3,
         // and s:historical_unreferenced was not owned by the removed candidate.

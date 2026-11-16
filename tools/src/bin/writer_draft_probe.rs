@@ -7,15 +7,12 @@
 //! No gameplay database is opened; calls use the experiment's own backend-session database.
 use clap::Parser;
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::context::StoryContext;
-use nekos::components::context::TranscriptTurn;
 use nekos::components::context::context_cache_prefix;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::prompt::render_player_character;
 use nekos::components::writing::requests::writer_revision_turn_input;
-use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
 use nekos::inference::Authority;
 use nekos::inference::ContextKind;
@@ -36,14 +33,9 @@ struct Args {
     export_only: bool,
 }
 #[derive(Deserialize)]
-struct Turn {
-    turn: ArchivedTurn,
-    narrative: String,
-}
-#[derive(Deserialize)]
 struct Fixture {
     session: Session,
-    transcript: Vec<Turn>,
+    transcript: Vec<nekos_tools::ReplayTurn>,
     current_time: String,
     scene_context: String,
     current_input: String,
@@ -51,10 +43,6 @@ struct Fixture {
     background: BackgroundUpdate,
 }
 #[tokio::main]
-#[expect(
-    clippy::too_many_lines,
-    reason = "keep experiment setup, measurement, and artifact export as one explicit sequence"
-)]
 async fn main() -> nekos::Result<()> {
     let args = Args::parse();
     let dir = args.directory;
@@ -125,19 +113,12 @@ async fn main() -> nekos::Result<()> {
         } else {
             PlanningState::decode(&fixture.world.to_string())?
         };
-        let context = StoryContext {
-            session: fixture.session,
-            transcript: fixture
-                .transcript
-                .into_iter()
-                .map(|t| TranscriptTurn {
-                    turn: t.turn,
-                    narrative: t.narrative,
-                })
-                .collect(),
-            current_time: fixture.current_time,
-            scene_context: fixture.scene_context,
-        };
+        let context = nekos_tools::story_context(
+            fixture.session,
+            fixture.transcript,
+            fixture.current_time,
+            fixture.scene_context,
+        );
         let instructions =
             render_player_character(&base_instructions, &context.session.player_character);
         let history = nekos::components::writing::requests::committed_writer_history(

@@ -37,7 +37,11 @@ struct Cli {
     )]
     characterizations_path: PathBuf,
 
-    #[arg(long, global = true, default_value = "prompts/relationship-groups.json")]
+    #[arg(
+        long,
+        global = true,
+        default_value = "prompts/relationship-groups.json"
+    )]
     groups_path: PathBuf,
 
     #[command(subcommand)]
@@ -181,12 +185,24 @@ fn run_check(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         },
     )?;
 
-    println!("Evidence Catalog Check Summary ({}):", cli.evidence_path.display());
+    println!(
+        "Evidence Catalog Check Summary ({}):",
+        cli.evidence_path.display()
+    );
     println!("  - Candidates: {}", report.candidate_count);
-    println!("  - Facet Interpretations: {}", report.facet_interpretation_count);
-    println!("  - Guide Interpretations: {}", report.guide_interpretation_count);
+    println!(
+        "  - Facet Interpretations: {}",
+        report.facet_interpretation_count
+    );
+    println!(
+        "  - Guide Interpretations: {}",
+        report.guide_interpretation_count
+    );
     println!("  - Sources: {}", report.source_count);
-    println!("  - Markdown Citations Checked: {}", report.markdown_citation_count);
+    println!(
+        "  - Markdown Citations Checked: {}",
+        report.markdown_citation_count
+    );
     if report.catalog_checked {
         println!(
             "  - Production Catalog Alignment: Verified ({}, {}, {})",
@@ -207,7 +223,10 @@ fn run_check(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     if report.errors.is_empty() {
         println!("\nHygiene check PASSED with 0 errors.");
     } else {
-        eprintln!("\nHygiene check FAILED with {} errors:", report.errors.len());
+        eprintln!(
+            "\nHygiene check FAILED with {} errors:",
+            report.errors.len()
+        );
         for err in &report.errors {
             eprintln!("  - {err}");
         }

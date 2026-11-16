@@ -264,7 +264,8 @@ pub(crate) struct CreativeClient {
     pub(crate) empty: bool,
     pub(crate) slow: bool,
     pub(crate) gag_premise: Option<&'static str>,
-    pub(crate) escalation_decision: Option<nekos::components::planning::designer::EscalationDecision>,
+    pub(crate) escalation_decision:
+        Option<nekos::components::planning::designer::EscalationDecision>,
 }
 
 impl nekos::inference::types::StructuredClient for CreativeClient {

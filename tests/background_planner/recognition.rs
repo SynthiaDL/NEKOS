@@ -5,7 +5,7 @@ use nekos::components::planning::{Background, Recognition};
 use strum::VariantArray;
 
 #[test]
-#[allow(clippy::too_many_lines)] // Shared fixture verifies each task scope and observation boundary.
+// Shared fixture verifies each task scope and observation boundary.
 fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns() {
     use nekos::components::context::TranscriptTurn;
     use nekos::contracts::persistence::ArchivedTurn;
@@ -493,7 +493,7 @@ fn prepared_world_cannot_be_applied_to_another_or_advanced_boundary() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One split-path fixture checks migration input, rejection and atomic application.
+// One split-path fixture checks migration input, rejection and atomic application.
 fn migration_recheck_is_explicit_atomic_and_feeds_new_activity_continuations() {
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::RecognitionResult;

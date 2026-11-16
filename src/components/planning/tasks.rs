@@ -109,12 +109,12 @@ impl EventsResult {
             schema["$defs"]["FactReview"]["properties"]["running_gag"] =
                 serde_json::json!({"type": "null"});
         }
-        schema["$defs"]["FactReview"]["properties"]["reactive_performed"] =
-            if pending_reactive_beat {
-                serde_json::json!({"type": "boolean"})
-            } else {
-                serde_json::json!({"type": "null"})
-            };
+        schema["$defs"]["FactReview"]["properties"]["reactive_performed"] = if pending_reactive_beat
+        {
+            serde_json::json!({"type": "boolean"})
+        } else {
+            serde_json::json!({"type": "null"})
+        };
         for field in ["running_gag", "reactive_performed"] {
             ensure_required(&mut schema["$defs"]["FactReview"], field);
         }

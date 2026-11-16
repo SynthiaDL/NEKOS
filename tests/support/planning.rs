@@ -156,6 +156,49 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
     )?)
 }
 
+#[derive(Clone, Copy)]
+pub struct StoryFixture<'a> {
+    pub session_id: &'a str,
+    pub player: &'a str,
+    pub current_time: &'a str,
+    pub scene_context: &'a str,
+    pub turns: u64,
+    pub set_last_turn_id: bool,
+    pub request_prefix: &'a str,
+    pub user_input: &'a str,
+    pub narrative: fn(u64) -> String,
+}
+
+pub fn story_context(fixture: StoryFixture<'_>) -> StoryContext {
+    StoryContext {
+        session: Session {
+            id: fixture.session_id.into(),
+            player_character: fixture.player.into(),
+            last_turn_id: (fixture.set_last_turn_id && fixture.turns > 0)
+                .then(|| format!("turn-{}", fixture.turns)),
+            context_revision: 0,
+            scene_id: None,
+            fork_origin: None,
+        },
+        current_time: fixture.current_time.into(),
+        scene_context: fixture.scene_context.into(),
+        transcript: (1..=fixture.turns)
+            .map(|turn| TranscriptTurn {
+                turn: ArchivedTurn {
+                    id: format!("turn-{turn}"),
+                    session_id: fixture.session_id.into(),
+                    parent_turn_id: None,
+                    request_id: format!("{}-{turn}", fixture.request_prefix),
+                    turn_sequence: turn,
+                    user_input: fixture.user_input.into(),
+                    end_time: fixture.current_time.into(),
+                },
+                narrative: (fixture.narrative)(turn),
+            })
+            .collect(),
+    }
+}
+
 pub fn session<'cfg>(
     state: &DramaState,
     ctx: Boundary<'_>,
@@ -171,36 +214,17 @@ pub fn session<'cfg>(
             ..Default::default()
         },
         settings,
-        StoryContext {
-            session: Session {
-                id: "fixture".into(),
-                player_character: ctx.player.into(),
-                last_turn_id: ctx
-                    .turn
-                    .checked_sub(1)
-                    .filter(|n| *n > 0)
-                    .map(|n| format!("turn-{n}")),
-                context_revision: 0,
-                scene_id: None,
-                fork_origin: None,
-            },
-            current_time: previous.clone(),
-            scene_context: String::new(),
-            transcript: (1..ctx.turn)
-                .map(|turn| TranscriptTurn {
-                    turn: ArchivedTurn {
-                        id: format!("turn-{turn}"),
-                        session_id: "fixture".into(),
-                        parent_turn_id: None,
-                        request_id: format!("request-{turn}"),
-                        turn_sequence: u64::try_from(turn).unwrap(),
-                        user_input: String::new(),
-                        end_time: previous.clone(),
-                    },
-                    narrative: "committed fixture".into(),
-                })
-                .collect(),
-        },
+        story_context(StoryFixture {
+            session_id: "fixture",
+            player: ctx.player,
+            current_time: &previous,
+            scene_context: "",
+            turns: u64::try_from(ctx.turn.saturating_sub(1)).unwrap(),
+            set_last_turn_id: true,
+            request_prefix: "request",
+            user_input: "",
+            narrative: |_| "committed fixture".into(),
+        }),
         String::new(),
         ctx.seed_material.into(),
     )

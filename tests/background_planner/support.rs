@@ -1,7 +1,7 @@
-use nekos::components::context::StoryContext;
+use nekos::components::context::{StoryContext, TranscriptTurn};
 use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::state::PlanningState;
-use nekos::contracts::persistence::Session;
+use nekos::contracts::persistence::{ArchivedTurn, Session};
 
 fn settings(enabled: bool) -> &'static nekos::components::planning::config::CheckedPlanningConfig {
     static ENABLED: std::sync::OnceLock<
@@ -33,15 +33,15 @@ pub(super) fn planner_with_drama(enabled: bool) -> WorldPlanningSession<'static>
     planner_with_history(enabled, vec![])
 }
 
-pub(super) fn planner_with_history(
-    enabled: bool,
-    transcript: Vec<nekos::components::context::TranscriptTurn>,
-) -> WorldPlanningSession<'static> {
-    let context = StoryContext {
+pub(super) fn story_context(
+    last_turn_id: Option<String>,
+    transcript: Vec<TranscriptTurn>,
+) -> StoryContext {
+    StoryContext {
         session: Session {
             id: "session".into(),
             player_character: "嘉祥".into(),
-            last_turn_id: None,
+            last_turn_id,
             context_revision: 0,
             scene_id: None,
             fork_origin: None,
@@ -49,11 +49,35 @@ pub(super) fn planner_with_history(
         current_time: "2026-01-01T00:00:00Z".into(),
         scene_context: String::new(),
         transcript,
-    };
+    }
+}
+
+pub(super) fn context_with_turns(turns: usize) -> StoryContext {
+    let transcript = (1..=turns)
+        .map(|n| TranscriptTurn {
+            turn: ArchivedTurn {
+                id: format!("t{n}"),
+                session_id: "session".into(),
+                parent_turn_id: None,
+                request_id: format!("r{n}"),
+                turn_sequence: u64::try_from(n).unwrap(),
+                user_input: String::new(),
+                end_time: "2026-01-01T00:00:00Z".into(),
+            },
+            narrative: "committed fact".into(),
+        })
+        .collect();
+    story_context((turns > 0).then(|| format!("t{turns}")), transcript)
+}
+
+pub(super) fn planner_with_history(
+    enabled: bool,
+    transcript: Vec<TranscriptTurn>,
+) -> WorldPlanningSession<'static> {
     WorldPlanningSession::new(
         PlanningState::default(),
         settings(enabled),
-        context,
+        story_context(None, transcript),
         String::new(),
         "seed".into(),
     )

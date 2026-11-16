@@ -7,7 +7,6 @@ use nekos::components::planning::drama::events::FactReview;
 use strum::VariantArray;
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn paused_activity_preserves_requests_resumes_with_evidence_and_closes_normally() {
     let committed = vec![
         (1, "playing"),

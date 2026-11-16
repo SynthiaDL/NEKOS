@@ -153,18 +153,6 @@ impl DramaState {
         }
     }
 
-    fn apply_allocation(
-        &mut self,
-        direction: Direction,
-        eligibility: &[Eligibility],
-        config: &DramaConfig<ConfigChecked>,
-        turn: usize,
-    ) {
-        self.assign(direction, eligibility, turn);
-        self.pressure = 0.0;
-        self.cooldown_remaining = config.intervention().cooldown_turns;
-    }
-
     pub fn accept_comedy_opening(
         &mut self,
         direction_id: &str,
@@ -429,7 +417,9 @@ impl PreparedAllocation<'_> {
             config,
             turn,
         } = self;
-        state.apply_allocation(direction, &eligibility, config, turn);
+        state.assign(direction, &eligibility, turn);
+        state.pressure = 0.0;
+        state.cooldown_remaining = config.intervention().cooldown_turns;
     }
 }
 impl DramaState {
@@ -453,7 +443,10 @@ impl DramaState {
     ) -> Result<PreparedAllocation<'a>> {
         self.prepare_allocation_from_eligibility(
             direction,
-            candidates.iter().map(super::Candidate::projection).collect(),
+            candidates
+                .iter()
+                .map(super::Candidate::projection)
+                .collect(),
             config,
             turn,
         )

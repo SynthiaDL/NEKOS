@@ -1157,8 +1157,8 @@ mod tests {
         }
     }
 
-    fn fixture_creative_config() -> crate::components::planning::drama::events::CreativePlanningConfig
-    {
+    fn fixture_creative_config()
+    -> crate::components::planning::drama::events::CreativePlanningConfig {
         use crate::components::planning::drama::events::{
             ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
             FacetComedyConfig, ReactiveComedyConfig,
@@ -1553,7 +1553,10 @@ mod tests {
         assert_eq!(facets.iter().filter(|f| !f.comedy_eligible).count(), 18);
 
         let mut missing: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        missing[0].as_object_mut().unwrap().remove("comedy_eligible");
+        missing[0]
+            .as_object_mut()
+            .unwrap()
+            .remove("comedy_eligible");
         assert!(serde_json::from_value::<Vec<Facet>>(missing).is_err());
     }
 
@@ -1732,7 +1735,9 @@ mod tests {
 
     #[test]
     fn reactive_comedy_triggers_with_gate() {
-        use crate::components::planning::drama::events::{ReactiveGateVerdict, ReactiveToneCategory};
+        use crate::components::planning::drama::events::{
+            ReactiveGateVerdict, ReactiveToneCategory,
+        };
 
         let (mut cfg, mut assessment, actors) = fixture();
         cfg.event_designer_mut().reactive_comedy.enabled = true;

@@ -8,7 +8,9 @@ use nekos::components::scenes::SceneFile;
 use nekos::components::turns::CompletedTurn;
 use nekos::components::writing::SuggestedOption;
 use nekos::contracts::backend::BackendConversation;
-use nekos::contracts::persistence::{ForkOrigin, GenerationAttempt, GenerationStage, Scene, Session};
+use nekos::contracts::persistence::{
+    ForkOrigin, GenerationAttempt, GenerationStage, Scene, Session,
+};
 use nekos::orchestrator::DebugConfigInfo;
 use std::path::PathBuf;
 

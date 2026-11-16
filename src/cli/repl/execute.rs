@@ -154,9 +154,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             execution.quit = true;
             return execution;
         }
-        if let Err(error) =
-            Box::pin(self.apply(command, progress, cancel, &mut execution)).await
-        {
+        if let Err(error) = Box::pin(self.apply(command, progress, cancel, &mut execution)).await {
             execution.failure = Some(Failure::Command(error));
         }
         execution
@@ -166,7 +164,6 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         self.execute_with(command, &|_| {}, None).await
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn apply(
         &mut self,
         command: Command,
@@ -206,10 +203,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                     anyhow::bail!("当前回合没有可供选择的建议选项");
                 }
                 if index == 0 || index > options.len() {
-                    anyhow::bail!(
-                        "选项编号无效: {index}（有效范围: 1..={}）",
-                        options.len()
-                    );
+                    anyhow::bail!("选项编号无效: {index}（有效范围: 1..={}）", options.len());
                 }
                 let option = &options[index - 1];
                 events.push(Event::OptionChosen {
@@ -252,13 +246,9 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 events.push(event);
             }
             Command::Export { force, path } => {
-                let turns = files::export_session(
-                    self.runtime.storage(),
-                    self.session_id()?,
-                    &path,
-                    force,
-                )
-                .await?;
+                let turns =
+                    files::export_session(self.runtime.storage(), self.session_id()?, &path, force)
+                        .await?;
                 events.push(Event::Exported { path, turns });
             }
             Command::PlayerShow => {
@@ -303,11 +293,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 events.push(Event::Lanes(lanes));
             }
             Command::DebugPlanning(action) => {
-                let boundary = self
-                    .runtime
-                    .storage()
-                    .boundary(self.session_id()?)
-                    .await?;
+                let boundary = self.runtime.storage().boundary(self.session_id()?).await?;
                 let state =
                     planning_storage::planning_state(self.runtime.storage(), &boundary).await?;
                 events.push(Event::Planning {
@@ -378,13 +364,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
 
         let result = self
             .runtime
-            .run_turn_cancellable(
-                &session_id,
-                input,
-                &request_id,
-                progress,
-                cancel,
-            )
+            .run_turn_cancellable(&session_id, input, &request_id, progress, cancel)
             .await;
 
         match result {
@@ -392,7 +372,11 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 self.last_retryable = None;
                 execution.events.push(Event::Turn(turn));
             }
-            Err(err) if err.downcast_ref::<nekos::orchestrator::TurnCancelled>().is_some() => {
+            Err(err)
+                if err
+                    .downcast_ref::<nekos::orchestrator::TurnCancelled>()
+                    .is_some() =>
+            {
                 self.last_retryable = Some((boundary, input.to_owned(), request_id));
                 execution.events.push(Event::TurnCancelled);
             }
@@ -416,12 +400,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             let time = context_storage::load_context(self.runtime.storage(), &session.id)
                 .await?
                 .current_time;
-            let turn_count = self
-                .runtime
-                .storage()
-                .history(&session.id)
-                .await?
-                .len();
+            let turn_count = self.runtime.storage().history(&session.id).await?.len();
             rows.push(SessionRow {
                 session,
                 time,
@@ -542,8 +521,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         turn: Option<String>,
     ) -> Result<Event> {
         let session_id = self.session_id()?;
-        let transcript =
-            context_storage::transcript(self.runtime.storage(), session_id).await?;
+        let transcript = context_storage::transcript(self.runtime.storage(), session_id).await?;
         let entries = if let Some(turn_sel) = turn {
             match selector::resolve_turn(&transcript, &turn_sel, |t| &t.turn.id)? {
                 selector::TurnSelection::Empty => vec![],
@@ -577,13 +555,8 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         limit: Option<usize>,
         status: Option<String>,
     ) -> Result<Event> {
-        const VALID_STATUSES: &[&str] = &[
-            "running",
-            "completed",
-            "duplicate",
-            "cancelled",
-            "failed",
-        ];
+        const VALID_STATUSES: &[&str] =
+            &["running", "completed", "duplicate", "cancelled", "failed"];
         if let Some(s) = &status
             && !VALID_STATUSES.contains(&s.as_str())
         {
@@ -593,11 +566,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
             );
         }
         let session_id = self.session_id()?;
-        let limit_val = if all {
-            None
-        } else {
-            Some(limit.unwrap_or(10))
-        };
+        let limit_val = if all { None } else { Some(limit.unwrap_or(10)) };
         let attempts = self
             .runtime
             .storage()
@@ -638,10 +607,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
                 .completed_attempt_for_turn(&target.turn.id)
                 .await?
                 .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "未找到生成回合 #{} 的已完成尝试",
-                        target.turn.turn_sequence
-                    )
+                    anyhow::anyhow!("未找到生成回合 #{} 的已完成尝试", target.turn.turn_sequence)
                 })?
         } else if let Some(sel) = selector_str {
             let attempts = self.runtime.storage().attempts(session_id).await?;
@@ -664,11 +630,7 @@ impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::S
         })
     }
 
-    async fn create_session(
-        &mut self,
-        scene: Option<&str>,
-        events: &mut Vec<Event>,
-    ) -> Result<()> {
+    async fn create_session(&mut self, scene: Option<&str>, events: &mut Vec<Event>) -> Result<()> {
         if self.player_character.trim().is_empty() {
             events.push(Event::PlayerRequired);
             return Ok(());

@@ -458,10 +458,6 @@ impl StructuredClient for FunctionWriter {
     }
 }
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "keep setup, execution, and assertions for this complete revision scenario together"
-)]
 async fn function_clients_keep_revision_prompts_signatures_and_final_model_separate() {
     for (draft_model, revision_model, preserve_signatures) in [
         ("draft-model", "revision-model", true),

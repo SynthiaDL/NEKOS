@@ -1,78 +1,22 @@
 //! Compare explicit prompt variants on frozen drafts using the production audit request builder.
 //! Full/sliding history and request rendering follow the selected audit configuration.
 use futures::{StreamExt, stream::FuturesUnordered};
-use nekos::components::context::StoryContext;
-use nekos::components::context::TranscriptTurn;
 use nekos::components::review::AuditId;
 use nekos::components::review::client::audit_task;
 use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
 use serde::Deserialize;
 use std::path::PathBuf;
 #[derive(Deserialize)]
-struct Turn {
-    turn: ArchivedTurn,
-    narrative: String,
-}
-#[derive(Deserialize)]
 struct Fixture {
     session: Session,
-    transcript: Vec<Turn>,
+    transcript: Vec<nekos_tools::ReplayTurn>,
     current_time: String,
     scene_context: String,
     current_input: String,
     state: serde_json::Value,
     draft: TurnDraft,
-}
-
-fn frozen_inputs(fixture: Fixture) -> nekos::Result<(StoryContext, String, String, TurnDraft)> {
-    let context = StoryContext {
-        session: fixture.session,
-        transcript: fixture
-            .transcript
-            .into_iter()
-            .map(|t| TranscriptTurn {
-                turn: t.turn,
-                narrative: t.narrative,
-            })
-            .collect(),
-        current_time: fixture.current_time,
-        scene_context: fixture.scene_context,
-    };
-    let state: nekos::components::planning::state::PlanningState =
-        nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
-    let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
-    Ok((context, world, fixture.current_input, fixture.draft))
-}
-
-fn export_request(
-    request: &nekos::components::review::requests::AuditRequest,
-    path: &std::path::Path,
-) -> nekos::Result<()> {
-    let artifact = serde_json::json!({
-        "instructions": request.instructions,
-        "question": request.question,
-        "context": {
-            "fixed": request.context.fixed,
-            "history": request.context.history,
-            "input": request.context.input.text(),
-            "authority": request.context.authority,
-        },
-        "schema": nekos::components::review::client::audit_schema(request.task)?,
-    });
-    std::fs::write(path, serde_json::to_string_pretty(&artifact)?)?;
-    Ok(())
-}
-
-fn selected_audit_id() -> nekos::Result<AuditId> {
-    std::env::var("PROBE_AUDIT")
-        .map_err(|error| {
-            nekos::Error::new(error).context("PROBE_AUDIT must select the audited function")
-        })?
-        .parse::<AuditId>()
-        .map_err(|error| nekos::Error::new(error).context("PROBE_AUDIT"))
 }
 
 #[derive(clap::Parser)]
@@ -96,7 +40,12 @@ async fn main() -> nekos::Result<()> {
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.review();
     // Select an audit explicitly; instruction and question variants are independent controls.
-    let audit_id = selected_audit_id()?;
+    let audit_id = std::env::var("PROBE_AUDIT")
+        .map_err(|error| {
+            nekos::Error::new(error).context("PROBE_AUDIT must select the audited function")
+        })?
+        .parse::<AuditId>()
+        .map_err(|error| nekos::Error::new(error).context("PROBE_AUDIT"))?;
     let audit = prompts
         .audits
         .iter()
@@ -122,13 +71,37 @@ async fn main() -> nekos::Result<()> {
     };
     // Variant B: PROBE_APPEND names a file appended to the production question.
     let variant = std::env::var("PROBE_VARIANT").expect("PROBE_VARIANT must label the experiment");
-    let variant_audit = variant_audit(audit)?;
+    let mut variant_audit = audit.clone();
+    if let Ok(path) = std::env::var("PROBE_INSTRUCTIONS") {
+        variant_audit.instructions = std::fs::read_to_string(path)?;
+    }
+    if let Ok(path) = std::env::var("PROBE_REPAIR_RULE") {
+        variant_audit.instructions.push_str("\n\n");
+        variant_audit
+            .instructions
+            .push_str(&std::fs::read_to_string(path)?);
+    }
+    if let Ok(path) = std::env::var("PROBE_APPEND") {
+        variant_audit
+            .question
+            .push_str(&std::fs::read_to_string(path)?);
+    }
     let mut pending = FuturesUnordered::new();
     for name in &names {
         let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(
             dir.join(format!("fixture-{name}.json")),
         )?)?;
-        let (context, world, current_input, draft) = frozen_inputs(fixture)?;
+        let context = nekos_tools::story_context(
+            fixture.session,
+            fixture.transcript,
+            fixture.current_time,
+            fixture.scene_context,
+        );
+        let state =
+            nekos::components::planning::state::PlanningState::decode(&fixture.state.to_string())?;
+        let (_, world) = nekos_tools::world_inputs(&context, &state, None)?;
+        let current_input = fixture.current_input;
+        let draft = fixture.draft;
 
         for run in 1..=repeat {
             let out = dir.join(format!("run-{variant}-{name}-{run}.json"));
@@ -148,9 +121,20 @@ async fn main() -> nekos::Result<()> {
                 },
             );
             if export_only {
-                export_request(
-                    &request,
-                    &dir.join(format!("request-{variant}-{name}-{run}.json")),
+                let artifact = serde_json::json!({
+                    "instructions": request.instructions,
+                    "question": request.question,
+                    "context": {
+                        "fixed": request.context.fixed,
+                        "history": request.context.history,
+                        "input": request.context.input.text(),
+                        "authority": request.context.authority,
+                    },
+                    "schema": nekos::components::review::client::audit_schema(request.task)?,
+                });
+                std::fs::write(
+                    dir.join(format!("request-{variant}-{name}-{run}.json")),
+                    serde_json::to_string_pretty(&artifact)?,
                 )?;
                 continue;
             }
@@ -181,21 +165,4 @@ async fn main() -> nekos::Result<()> {
         std::fs::write(&out, serde_json::to_string_pretty(&record)?)?;
     }
     Ok(())
-}
-
-fn variant_audit(
-    base: &nekos::components::review::config::AuditConfig,
-) -> nekos::Result<nekos::components::review::config::AuditConfig> {
-    let mut audit = base.clone();
-    if let Ok(path) = std::env::var("PROBE_INSTRUCTIONS") {
-        audit.instructions = std::fs::read_to_string(path)?;
-    }
-    if let Ok(path) = std::env::var("PROBE_REPAIR_RULE") {
-        audit.instructions.push_str("\n\n");
-        audit.instructions.push_str(&std::fs::read_to_string(path)?);
-    }
-    if let Ok(path) = std::env::var("PROBE_APPEND") {
-        audit.question.push_str(&std::fs::read_to_string(path)?);
-    }
-    Ok(audit)
 }

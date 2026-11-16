@@ -7,8 +7,14 @@ use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, Weak},
+    time::Duration,
 };
-use tokio::{io::AsyncWriteExt, process::ChildStdin, sync::Mutex};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStderr, ChildStdin},
+    sync::Mutex,
+    task::JoinHandle,
+};
 
 // The shared backend owns the pool; calls independently retain individual slots.
 pub(crate) type Workers<W> = Mutex<HashMap<PathBuf, Arc<Mutex<Option<W>>>>>;
@@ -213,6 +219,52 @@ pub(crate) async fn send_input(stdin: &mut ChildStdin, message: Value) -> Result
     stdin.write_all(b"\n").await?;
     stdin.flush().await?;
     Ok(())
+}
+
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_DIAGNOSTIC_TAIL_BYTES: usize = 8192;
+
+pub(crate) struct StderrDiagnostics {
+    task: JoinHandle<()>,
+    tail: Arc<std::sync::Mutex<String>>,
+}
+
+impl StderrDiagnostics {
+    /// Drain child stderr independently so a full pipe cannot stall inference,
+    /// retaining at most the trailing `MAX_DIAGNOSTIC_TAIL_BYTES` bytes.
+    pub(crate) fn spawn(stderr: ChildStderr, backend: &'static str) -> Self {
+        let tail = Arc::new(std::sync::Mutex::new(String::new()));
+        let tail_for_task = tail.clone();
+        let task = tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                tracing::debug!(backend, %line, "CLI diagnostic");
+                let mut tail = tail_for_task.lock().unwrap();
+                tail.push_str(&line);
+                tail.push('\n');
+                if tail.len() > MAX_DIAGNOSTIC_TAIL_BYTES {
+                    let mut start = tail.len() - MAX_DIAGNOSTIC_TAIL_BYTES;
+                    while !tail.is_char_boundary(start) {
+                        start += 1;
+                    }
+                    tail.drain(..start);
+                }
+            }
+        });
+        Self { task, tail }
+    }
+
+    pub(crate) async fn cleanup_and_collect(&mut self, child: &mut Child) -> String {
+        let _ = tokio::time::timeout(CLEANUP_TIMEOUT, child.kill()).await;
+        let _ = tokio::time::timeout(CLEANUP_TIMEOUT, &mut self.task).await;
+        self.tail.lock().unwrap().clone()
+    }
+}
+
+impl Drop for StderrDiagnostics {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 pub(crate) enum FixedReference {

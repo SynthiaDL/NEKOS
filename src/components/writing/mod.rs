@@ -8,20 +8,19 @@ pub mod client;
 pub mod config;
 pub mod inputs;
 mod native_history;
-mod native_response;
 pub mod requests;
 pub mod types;
-use self::{
-    native_history::NativeHistoryLoader,
-    native_response::{extract_native_response, writer_logical_context},
-};
 use crate::Result;
-use crate::components::context::TurnContext;
+use crate::components::context::{
+    HistorySelection, TurnContext, context_cache_prefix, logical_authority,
+};
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::client::WriterOutput;
 use crate::components::writing::config::CheckedWritingConfig;
-use crate::inference::types::ModelContent;
-use crate::inference::types::StructuredClient;
+use crate::inference::{
+    ContextKind, LogicalContext,
+    types::{ModelContent, StructuredClient},
+};
 use crate::storage::Storage;
 /// Inputs owned by Writing, independent of review state and scheduling.
 #[derive(Clone, Copy)]
@@ -52,12 +51,9 @@ pub(crate) struct Written {
 impl<W: StructuredClient> Writing<'_, W> {
     pub(crate) async fn prepare(&self, input: &WritingInput<'_>) -> Result<WritingSession> {
         let scope = &input.turn;
-        let history = NativeHistoryLoader {
-            storage: self.storage,
-            writer: self.client,
-        }
-        .load_committed_history(scope.context)
-        .await?;
+        let history =
+            native_history::load_committed_history(self.storage, self.client, scope.context)
+                .await?;
         let text = self::requests::writer_draft_input(
             scope.context,
             scope.input,
@@ -181,9 +177,47 @@ fn transfer_history(history: &mut [ModelContent]) -> Result<()> {
     Ok(())
 }
 
+fn extract_native_response<T: serde::Serialize>(
+    mut output: WriterOutput<T>,
+    preserve_revision_thought_signature: bool,
+) -> Result<(WriterOutput<T>, ModelContent)> {
+    let response = match output.context.take() {
+        Some(response) => response,
+        None => ModelContent::model_text(serde_json::to_string(&output.value)?),
+    };
+    let response = if preserve_revision_thought_signature {
+        response
+    } else {
+        response.without_thought_signatures()
+    };
+    Ok((output, response))
+}
+
+fn writer_logical_context(
+    scope: &TurnContext<'_>,
+    history: &[ModelContent],
+    input: &str,
+) -> LogicalContext {
+    LogicalContext {
+        input_binding: crate::inference::InputBinding::Whole,
+        authority: Some(logical_authority(
+            scope.context,
+            scope.attempt_id,
+            scope.request_id,
+            "writer",
+            HistorySelection::Full,
+        )),
+        kind: ContextKind::History,
+        fixed: vec![ModelContent::user_text(context_cache_prefix(scope.context))],
+        history: history.to_vec(),
+        input: input.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{contracts::Usage, inference::types::ModelMetrics};
     #[test]
     fn model_handoff_keeps_visible_text_only_and_rejects_opaque_history() {
         let mut history = vec![ModelContent {
@@ -201,5 +235,29 @@ mod tests {
             parts: vec![serde_json::json!({"thought":true,"text":"private"})],
         }];
         assert!(transfer_history(&mut opaque).is_err());
+    }
+    #[test]
+    fn same_attempt_native_parts_follow_explicit_signature_policy() {
+        let mut native = ModelContent::model_text("visible");
+        native.parts.insert(
+            0,
+            serde_json::json!({"thought": true, "text": "reason", "thoughtSignature": "signed"}),
+        );
+        let output = WriterOutput {
+            value: serde_json::json!({"narrative":"visible"}),
+            usage: Usage::ZERO,
+            metrics: ModelMetrics::default(),
+            input: None,
+            context: Some(native.clone()),
+        };
+        let (consumed, preserved) = extract_native_response(output, true).unwrap();
+        assert_eq!(preserved, native);
+        assert!(consumed.context.is_none());
+        let replay = WriterOutput {
+            context: Some(native.clone()),
+            ..consumed
+        };
+        let (_, stripped) = extract_native_response(replay, false).unwrap();
+        assert_eq!(stripped, native.without_thought_signatures());
     }
 }

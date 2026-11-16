@@ -1,7 +1,6 @@
 mod common;
 #[path = "support/planning.rs"]
 mod planning_test_support;
-use nekos::components::context::StoryContext;
 use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::characterization::Chosen;
 use nekos::components::planning::drama::Direction;
@@ -12,7 +11,6 @@ use nekos::components::planning::drama::Status;
 use nekos::components::planning::drama::realization::Realization;
 use nekos::components::planning::drama::realization::Scale;
 use nekos::components::planning::state::PlanningState;
-use nekos::contracts::persistence::Session;
 use serde_json::{Value, json};
 fn config() -> nekos::components::planning::drama::DramaConfig {
     crate::common::load_config(std::path::Path::new("runtime.toml"))
@@ -80,32 +78,17 @@ fn planner_with_turns(enabled: bool, turns: u64) -> WorldPlanningSession<'static
     WorldPlanningSession::new(
         state,
         settings(enabled),
-        StoryContext {
-            session: Session {
-                id: "test".into(),
-                player_character: "嘉祥".into(),
-                last_turn_id: None,
-                context_revision: 0,
-                scene_id: None,
-                fork_origin: None,
-            },
-            current_time: "2026-01-01T00:00:00Z".into(),
-            scene_context: "两人在客厅，桌上有点心。".into(),
-            transcript: (1..=turns)
-                .map(|n| nekos::components::context::TranscriptTurn {
-                    turn: nekos::contracts::persistence::ArchivedTurn {
-                        id: format!("turn-{n}"),
-                        session_id: "test".into(),
-                        parent_turn_id: None,
-                        request_id: format!("request-{n}"),
-                        turn_sequence: n,
-                        user_input: "旁观".into(),
-                        end_time: "2026-01-01T00:00:00Z".into(),
-                    },
-                    narrative: format!("第{n}轮：红豆和椰子闲聊。"),
-                })
-                .collect(),
-        },
+        crate::planning_test_support::story_context(crate::planning_test_support::StoryFixture {
+            session_id: "test",
+            player: "嘉祥",
+            current_time: "2026-01-01T00:00:00Z",
+            scene_context: "两人在客厅，桌上有点心。",
+            turns,
+            set_last_turn_id: false,
+            request_prefix: "request",
+            user_input: "旁观",
+            narrative: |n| format!("第{n}轮：红豆和椰子闲聊。"),
+        }),
         "椰子突然夸红豆".into(),
         "seed".into(),
     )
@@ -345,7 +328,6 @@ fn configured_catalog_validates_even_when_disabled_and_rejects_unknown_facet_or_
     assert!(c.clone().check(&chars).is_err());
 }
 #[test]
-#[allow(clippy::too_many_lines)]
 fn ordinary_allocations_wait_for_post_draw_characterizations() {
     let mut cfg = config();
     cfg.intervention_mut().activity_coupling.enabled = false;
@@ -521,32 +503,17 @@ fn two_phase_session<'cfg>(
     WorldPlanningSession::new(
         state,
         settings,
-        StoryContext {
-            session: Session {
-                id: "two-phase-fixture".into(),
-                player_character: "嘉祥".into(),
-                last_turn_id: (committed_turns > 0).then(|| format!("turn-{committed_turns}")),
-                context_revision: 0,
-                scene_id: None,
-                fork_origin: None,
-            },
-            current_time: previous.clone(),
-            scene_context: "大家在客厅。".into(),
-            transcript: (1..=committed_turns)
-                .map(|n| nekos::components::context::TranscriptTurn {
-                    turn: nekos::contracts::persistence::ArchivedTurn {
-                        id: format!("turn-{n}"),
-                        session_id: "two-phase-fixture".into(),
-                        parent_turn_id: None,
-                        request_id: format!("req-{n}"),
-                        turn_sequence: n,
-                        user_input: "继续".into(),
-                        end_time: previous.clone(),
-                    },
-                    narrative: "大家在客厅相处。".into(),
-                })
-                .collect(),
-        },
+        crate::planning_test_support::story_context(crate::planning_test_support::StoryFixture {
+            session_id: "two-phase-fixture",
+            player: "嘉祥",
+            current_time: &previous,
+            scene_context: "大家在客厅。",
+            turns: committed_turns,
+            set_last_turn_id: true,
+            request_prefix: "req",
+            user_input: "继续",
+            narrative: |_| "大家在客厅相处。".into(),
+        }),
         String::new(),
         seed_material.into(),
     )
@@ -643,10 +610,7 @@ fn run_two_phase_round_with_committed(
         assert!(!planner.has_pending_ordinary_draw());
         None
     };
-    (
-        offered_ids,
-        planner.state().drama.as_ref().unwrap().clone(),
-    )
+    (offered_ids, planner.state().drama.as_ref().unwrap().clone())
 }
 
 fn run_two_phase_round(
@@ -687,17 +651,11 @@ fn two_phase_settings(
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_empty_pools() {
     use nekos::components::planning::characterization::Candidate;
     use nekos::components::planning::drama::realization::{Profile, Relation, Target};
 
-    let chars = vec![
-        "巧克力".into(),
-        "香草".into(),
-        "红豆".into(),
-        "椰子".into(),
-    ];
+    let chars = vec!["巧克力".into(), "香草".into(), "红豆".into(), "椰子".into()];
     let mut drama = config();
     drama.intervention_mut().activity_coupling.enabled = false;
     drama.facets_mut().retain(|f| f.id == "chocola_1");
@@ -811,7 +769,10 @@ fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_
 
     // Fast path: enabled = true but zero candidates match any slot in T -> 0 LLM calls, no pending state.
     let mut no_match = drama.clone();
-    no_match.characterizations_mut().candidates.retain(|c| c.actor == "香草");
+    no_match
+        .characterizations_mut()
+        .candidates
+        .retain(|c| c.actor == "香草");
     let settings_fast = two_phase_settings(no_match, &chars);
     let (offered_fast, fast_state) = run_two_phase_round(
         &settings_fast,
@@ -845,7 +806,11 @@ fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_
         0,
         vec![],
         "arriving",
-        |_| unreachable!("newly arriving counterpart must not enter Characterizations before commit"),
+        |_| {
+            unreachable!(
+                "newly arriving counterpart must not enter Characterizations before commit"
+            )
+        },
     );
     assert!(offered_arriving.is_none());
     assert!(!arriving_state.has_pending_ordinary_draw());
@@ -857,7 +822,6 @@ fn two_phase_narrowing_offers_all_legal_counterparts_filters_stays_in_and_skips_
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn characterization_preference_probability_routes_at_zero_default_and_one() {
     use nekos::components::planning::characterization::Candidate;
     use nekos::components::planning::drama::realization::{Profile, Relation, Target};
@@ -911,8 +875,14 @@ fn characterization_preference_probability_routes_at_zero_default_and_one() {
             |_| vec!["choc:azuki".into()],
         );
         let sel = &state.directions[0].core.selections[0];
-        assert_eq!(sel.realization.counterpart().map(String::as_str), Some("红豆"));
-        assert_eq!(sel.characterization.as_ref().map(|c| c.id.as_str()), Some("choc:azuki"));
+        assert_eq!(
+            sel.realization.counterpart().map(String::as_str),
+            Some("红豆")
+        );
+        assert_eq!(
+            sel.characterization.as_ref().map(|c| c.id.as_str()),
+            Some("choc:azuki")
+        );
     }
 
     // p = 0.0 never boosts T_app (can pick other counterparts), but still attaches characterization when roll lands on "红豆".
@@ -933,13 +903,19 @@ fn characterization_preference_probability_routes_at_zero_default_and_one() {
         let sel = &state.directions[0].core.selections[0];
         if sel.realization.counterpart().map(String::as_str) == Some("红豆") {
             zero_azuki += 1;
-            assert_eq!(sel.characterization.as_ref().map(|c| c.id.as_str()), Some("choc:azuki"));
+            assert_eq!(
+                sel.characterization.as_ref().map(|c| c.id.as_str()),
+                Some("choc:azuki")
+            );
         } else {
             zero_other += 1;
             assert!(sel.characterization.is_none());
         }
     }
-    assert!(zero_azuki > 0 && zero_other > 0, "z_a={zero_azuki} z_o={zero_other}");
+    assert!(
+        zero_azuki > 0 && zero_other > 0,
+        "z_a={zero_azuki} z_o={zero_other}"
+    );
 
     // p = 0.65 boosts T_app above p = 0.0 while still leaving non-T_app outcomes reachable.
     *drama.characterization_preference_probability_mut() = 0.65;
@@ -959,17 +935,22 @@ fn characterization_preference_probability_routes_at_zero_default_and_one() {
         let sel = &state.directions[0].core.selections[0];
         if sel.realization.counterpart().map(String::as_str) == Some("红豆") {
             mid_azuki += 1;
-            assert_eq!(sel.characterization.as_ref().map(|c| c.id.as_str()), Some("choc:azuki"));
+            assert_eq!(
+                sel.characterization.as_ref().map(|c| c.id.as_str()),
+                Some("choc:azuki")
+            );
         } else {
             mid_other += 1;
             assert!(sel.characterization.is_none());
         }
     }
-    assert!(mid_azuki > zero_azuki && mid_other > 0, "mid_a={mid_azuki} zero_a={zero_azuki} mid_o={mid_other}");
+    assert!(
+        mid_azuki > zero_azuki && mid_other > 0,
+        "mid_a={mid_azuki} zero_a={zero_azuki} mid_o={mid_other}"
+    );
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn deferred_install_never_prematurely_releases_live_required_counterpart() {
     use nekos::components::planning::background::{BackgroundAction, BackgroundUpdate};
     use nekos::components::planning::characterization::Candidate;
@@ -1050,7 +1031,12 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
     let live_direction = Direction {
         core: DirectionCore {
             id: "live-azuki".into(),
-            selections: vec![selection("红豆", "chocola_1", Some("椰子"), Scale::MultiBeat)],
+            selections: vec![selection(
+                "红豆",
+                "chocola_1",
+                Some("椰子"),
+                Scale::MultiBeat,
+            )],
             created_turn: 1,
             created_at: "2025-12-31T23:50:00Z".into(),
             status: Status::Pending,
@@ -1189,7 +1175,9 @@ fn deferred_install_never_prematurely_releases_live_required_counterpart() {
     assert!(resolved.ended.is_empty());
     assert!(resolved.replaced.is_empty());
     assert_eq!(
-        resolved.directions[1].core.selections[0].realization.relationship,
+        resolved.directions[1].core.selections[0]
+            .realization
+            .relationship,
         Relationship::Required {
             relation: Relation::Interaction,
             counterpart: Counterpart::Npc("香草".into()),

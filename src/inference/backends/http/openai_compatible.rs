@@ -1,7 +1,7 @@
 //! `OpenAI` Responses and `OpenAI`-compatible Chat Completions HTTP transports.
 use super::{
-    ApiError, DEFAULT_REQUEST_TIMEOUT, NetworkSettings, decode_api_response, duration_ms,
-    elapsed_ms, normalize_strict_schema_for_provider, retryable_model_error,
+    ApiError, DEFAULT_REQUEST_TIMEOUT, NetworkSettings, decode_api_response, elapsed_ms,
+    normalize_strict_schema_for_provider, retry_with_backoff,
 };
 use crate::{
     contracts::Usage,
@@ -345,7 +345,6 @@ impl OpenAiClient {
         Ok(body)
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn complete_native(
         &self,
         request: &crate::inference::types::Invocation<crate::inference::types::OptionsChecked>,
@@ -357,53 +356,31 @@ impl OpenAiClient {
         let (body, url) = self.encode_request(request, history, strict_schema, input, cache_key)?;
         let name = &request.request().name;
         let started_at = Instant::now();
-        let mut delay = Duration::from_millis(400);
-        let mut retry_wait_ms = 0_u64;
-        for attempt in 1..=self.max_attempts {
-            let response = self
-                .http
-                .post(&url)
-                .bearer_auth(self.api_key.expose_secret())
-                .json(&body)
-                .send()
-                .await;
-            let result = match response {
-                Ok(response) => match self.provider_mode.protocol() {
+        let (mut value, stats) =
+            retry_with_backoff(self.max_attempts, name, self.backend_name(), || async {
+                let response = self
+                    .http
+                    .post(&url)
+                    .bearer_auth(self.api_key.expose_secret())
+                    .json(&body)
+                    .send()
+                    .await?;
+                match self.provider_mode.protocol() {
                     OpenAiProtocol::Responses => decode_openai_response::<Value>(response)
                         .await
                         .map(|o| o.with_context(None)),
                     OpenAiProtocol::ChatCompletions => {
                         decode_chat_completion_response::<Value>(response).await
                     }
-                },
-                Err(error) => Err(Error::Http(error)),
-            };
-            match result {
-                Ok(mut value) => {
-                    value.metrics = ModelMetrics {
-                        duration_ms: elapsed_ms(started_at),
-                        request_attempts: attempt,
-                        retry_wait_ms,
-                    };
-                    return Ok(value);
                 }
-                Err(error)
-                    if attempt < self.max_attempts && retryable_model_error(&error, false) =>
-                {
-                    let wait = error
-                        .retry_after()
-                        .unwrap_or(delay)
-                        .min(Duration::from_secs(20));
-                    let backend = self.backend_name();
-                    tracing::warn!(stage = name, backend, attempt, wait_ms = wait.as_millis(), error = %error, "retrying model request");
-                    retry_wait_ms = retry_wait_ms.saturating_add(duration_ms(wait));
-                    tokio::time::sleep(wait).await;
-                    delay = delay.saturating_mul(2);
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        unreachable!("bounded retry loop returns")
+            })
+            .await?;
+        value.metrics = ModelMetrics {
+            duration_ms: elapsed_ms(started_at),
+            request_attempts: stats.request_attempts,
+            retry_wait_ms: stats.retry_wait_ms,
+        };
+        Ok(value)
     }
 }
 
@@ -804,9 +781,10 @@ mod tests {
     use super::{
         ChatCompletionChoice, ChatCompletionEnvelope, ChatCompletionMessage, ChatCompletionUsage,
         HttpProviderMode, OpenAiClient, OpenAiProtocol, OpenAiResponseContent, OpenAiUsage,
-        StructuredRequest, chat_completion_text, request_content, retryable_model_error,
+        StructuredRequest, chat_completion_text, request_content,
     };
     use crate::contracts::Usage;
+    use crate::inference::backends::http::retryable_model_error;
     use serde_json::json;
 
     #[test]

@@ -3,10 +3,6 @@ use std::io::{self, BufRead, Write};
 
 use serde_json::{Value, json};
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the test peer dispatches the complete RPC protocol in one loop"
-)]
 fn main() {
     let invoked = std::path::PathBuf::from(std::env::args_os().next().unwrap());
     let control_path = invoked.with_extension("json");

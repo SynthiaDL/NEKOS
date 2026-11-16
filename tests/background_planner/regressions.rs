@@ -1,4 +1,4 @@
-use nekos::components::context::{StoryContext, TranscriptTurn};
+use super::support::context_with_turns as context;
 use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::config::{CheckedPlanningConfig, file::PlanningConfigFile};
 use nekos::components::planning::drama::events::*;
@@ -8,7 +8,6 @@ use nekos::components::planning::state::PlanningState;
 use nekos::components::planning::{
     Background, Recognition, RecognitionResult, WorldPlanningSession,
 };
-use nekos::contracts::persistence::{ArchivedTurn, Session};
 use std::path::Path;
 
 const NOW: &str = "2026-01-01T00:00:00Z";
@@ -21,34 +20,6 @@ fn settings() -> CheckedPlanningConfig {
     planning.relationships.enabled = false;
     CheckedPlanningConfig::new(planning, d).unwrap()
 }
-fn context(turns: usize) -> StoryContext {
-    StoryContext {
-        session: Session {
-            id: "session".into(),
-            player_character: "嘉祥".into(),
-            last_turn_id: (turns > 0).then(|| format!("t{turns}")),
-            context_revision: 0,
-            scene_id: None,
-            fork_origin: None,
-        },
-        current_time: NOW.into(),
-        scene_context: String::new(),
-        transcript: (1..=turns)
-            .map(|n| TranscriptTurn {
-                turn: ArchivedTurn {
-                    id: format!("t{n}"),
-                    session_id: "session".into(),
-                    parent_turn_id: None,
-                    request_id: format!("r{n}"),
-                    turn_sequence: u64::try_from(n).unwrap(),
-                    user_input: String::new(),
-                    end_time: NOW.into(),
-                },
-                narrative: "committed fact".into(),
-            })
-            .collect(),
-    }
-}
 fn background(actors: &[String]) -> Background {
     Background::new(BackgroundUpdate {
         target_time: NOW.into(),
@@ -59,10 +30,6 @@ fn background(actors: &[String]) -> Background {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "keep rejection, persistence and subsequent event recognition in one end-to-end regression"
-)]
 fn future_rejection_keeps_event_source_resolvable() {
     use nekos::components::planning::proposals::*;
     let settings = settings();
@@ -180,10 +147,6 @@ fn future_rejection_keeps_event_source_resolvable() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise empty and partially occupied production boundaries with explicit independent results"
-)]
 fn capacity_limits_new_batch() {
     let (planning, drama) = settings().into_unchecked();
     let mut drama = drama.unwrap().into_unchecked();

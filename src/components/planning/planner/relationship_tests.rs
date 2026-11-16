@@ -392,7 +392,9 @@ fn install_drawn_selection(
     planner: &mut WorldPlanningSession,
     config: &CheckedPlanningConfig,
 ) -> String {
-    use crate::components::planning::drama::realization::{Counterpart, PreparedSlot, Relation, Scale};
+    use crate::components::planning::drama::realization::{
+        Counterpart, PreparedSlot, Relation, Scale,
+    };
     use crate::components::planning::drama::{PendingOrdinaryDraw, PendingOrdinarySlot};
     let candidate = config
         .relationships

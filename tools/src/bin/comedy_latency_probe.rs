@@ -25,23 +25,6 @@ struct Case<State = nekos_tools::designer::DesignerTask> {
     input: nekos_tools::designer::DesignerInput<State>,
 }
 
-fn load_cases(
-    path: &std::path::Path,
-) -> nekos::Result<Vec<Case<nekos_tools::designer::PhaseChecked>>> {
-    let cases: Vec<Case> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-    cases
-        .into_iter()
-        .map(|case| {
-            Ok(Case {
-                key: case.key,
-                input: case
-                    .input
-                    .check(nekos_tools::designer::DesignerPhase::Comedy)?,
-            })
-        })
-        .collect()
-}
-
 #[tokio::main]
 async fn main() -> nekos::Result<()> {
     let args = Args::parse();
@@ -53,7 +36,19 @@ async fn main() -> nekos::Result<()> {
             ConfigError::InvalidConfiguration("concurrency must be positive".into()).into(),
         );
     }
-    let cases = load_cases(&dir.join("latency-cases.json"))?;
+    let cases: Vec<Case> =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("latency-cases.json"))?)?;
+    let cases = cases
+        .into_iter()
+        .map(|case| {
+            Ok(Case {
+                key: case.key,
+                input: case
+                    .input
+                    .check(nekos_tools::designer::DesignerPhase::Comedy)?,
+            })
+        })
+        .collect::<nekos::Result<Vec<_>>>()?;
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = &runtime;
@@ -67,7 +62,19 @@ async fn main() -> nekos::Result<()> {
         &config.comedy.instructions,
     )?;
     if args.export_only {
-        export_requests(&cases, config, &dir)?;
+        for case in &cases {
+            for count in [1, 5] {
+                let mut run_config = config.clone();
+                run_config.comedy.candidate_count = count;
+                let request = nekos_tools::designer::designer_request(&run_config, &case.input)?;
+                std::fs::write(
+                    dir.join(format!("request-{}-n{count}.json", case.key)),
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"name":request.name,"instructions":request.instructions,"input":serde_json::from_str::<serde_json::Value>(&request.input.text())?,"schema":request.schema,"options":request.options}),
+                    )?,
+                )?;
+            }
+        }
         return Ok(());
     }
     let task = nekos::components::planning::PlanningTask::Comedy;
@@ -142,27 +149,6 @@ async fn main() -> nekos::Result<()> {
     }).buffer_unordered(concurrency).collect::<Vec<_>>().await;
     for result in results {
         result?;
-    }
-    Ok(())
-}
-
-fn export_requests(
-    cases: &[Case<nekos_tools::designer::PhaseChecked>],
-    config: &nekos::components::planning::drama::events::CreativePlanningConfig,
-    dir: &std::path::Path,
-) -> nekos::Result<()> {
-    for case in cases {
-        for count in [1, 5] {
-            let mut run_config = config.clone();
-            run_config.comedy.candidate_count = count;
-            let request = nekos_tools::designer::designer_request(&run_config, &case.input)?;
-            std::fs::write(
-                dir.join(format!("request-{}-n{count}.json", case.key)),
-                serde_json::to_string_pretty(
-                    &serde_json::json!({"name":request.name,"instructions":request.instructions,"input":serde_json::from_str::<serde_json::Value>(&request.input.text())?,"schema":request.schema,"options":request.options}),
-                )?,
-            )?;
-        }
     }
     Ok(())
 }

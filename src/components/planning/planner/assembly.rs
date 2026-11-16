@@ -195,9 +195,6 @@ pub(in crate::components::planning) struct PreparedAdvance<'a> {
     foreground: &'a [String],
     context: DramaAdvanceContext<'a>,
     snapshot: DramaState,
-    checks: AdvanceChecks,
-}
-struct AdvanceChecks {
     reviews: Vec<
         crate::components::planning::drama::DirectionReview<
             crate::components::planning::drama::ReviewChecked,
@@ -225,15 +222,16 @@ impl<'a> PreparedAdvance<'a> {
             foreground,
             context,
             snapshot,
-            checks,
+            reviews,
+            reactive_gate,
         } = self;
         (
             assessment,
             foreground,
             context,
             snapshot,
-            checks.reviews,
-            checks.reactive_gate,
+            reviews,
+            reactive_gate,
         )
     }
 }
@@ -467,23 +465,6 @@ impl WorldPlanningSession<'_> {
                 candidate_ids: opportunity.candidates,
             });
         }
-        let (observations, through) = self.prepare_relationship_realizations(value.realizations)?;
-        Ok(CheckedRecognition::Relationships {
-            input: RelationshipInputReady {
-                opportunities,
-                block_new_reason: value.block_new_reason,
-            },
-            observations,
-            through,
-        })
-    }
-    fn prepare_relationship_realizations(
-        &self,
-        realizations: Vec<crate::components::planning::tasks::RelationshipRealization>,
-    ) -> Result<(
-        Vec<crate::components::planning::relationship::Observation>,
-        usize,
-    )> {
         let expected: BTreeSet<_> = self
             .context
             .transcript
@@ -496,7 +477,7 @@ impl WorldPlanningSession<'_> {
             .collect();
         let mut realized_turns = BTreeSet::new();
         let mut by_group = std::collections::BTreeMap::<String, Vec<usize>>::new();
-        for realized in realizations {
+        for realized in value.realizations {
             if !expected.contains(&realized.turn) || !realized_turns.insert(realized.turn) {
                 return Err(invalid(
                     "relationship realizations must uniquely cover new committed turns",
@@ -528,13 +509,18 @@ impl WorldPlanningSession<'_> {
                 },
             )
             .collect();
-        Ok((
+        let through = expected
+            .last()
+            .copied()
+            .unwrap_or(self.state.relationships.through);
+        Ok(CheckedRecognition::Relationships {
+            input: RelationshipInputReady {
+                opportunities,
+                block_new_reason: value.block_new_reason,
+            },
             observations,
-            expected
-                .last()
-                .copied()
-                .unwrap_or(self.state.relationships.through),
-        ))
+            through,
+        })
     }
     fn prepare_events(
         &self,
@@ -604,7 +590,22 @@ impl WorldPlanningSession<'_> {
                     .check(&direction.core, turn)?,
             );
         }
-        validate_event_sources(state, &creative, &value.facts)?;
+        for event in creative.events.iter().filter(|e| {
+            value.facts.events.iter().any(|n| n.id == e.id)
+                || value.facts.event_updates.iter().any(|n| n.id == e.id)
+        }) {
+            if let Some(id) = &event.source_direction {
+                let source = state
+                    .directions()
+                    .map(|d| &d.core)
+                    .chain(state.ended.iter().map(|d| &d.direction.core))
+                    .find(|e| &e.id == id)
+                    .ok_or_else(|| invalid("event cites an unknown creative direction"))?;
+                if event.evidence.iter().any(|e| e.turn < source.created_turn) {
+                    return Err(invalid("event predates its claimed creative direction"));
+                }
+            }
+        }
         Ok(CheckedRecognition::Events {
             value,
             creative: Box::new(creative),
@@ -628,8 +629,14 @@ impl WorldPlanningSession<'_> {
         let mut next = self.state.clone();
         let mut reviews = Vec::new();
         for result in values {
-            let prepared = self.take_checked_recognition(result, background.state.identity)?;
-            let duplicate = match prepared {
+            if result.state.origin != self.boundary
+                || result.state.background != background.state.identity
+            {
+                return Err(invalid(
+                    "recognition belongs to a different planning boundary or background",
+                ));
+            }
+            let duplicate = match result.state.prepared {
                 CheckedRecognition::Relationships {
                     input,
                     observations,
@@ -694,15 +701,74 @@ impl WorldPlanningSession<'_> {
                 .ok_or_else(|| invalid("missing drama state"))?
                 .activity_coupling = Some(coupling);
         }
-        let decision = self.apply_prepared(
-            &mut next,
-            &mut output,
-            background.state.next,
-            AdvanceChecks {
+        let mut decision = super::super::drama::RoundDecision::default();
+        if let Some(c) = self.config {
+            let v = c.intervention();
+            let a = output
+                .drama
+                .as_mut()
+                .ok_or_else(|| invalid("missing independent drama assessment"))?;
+            // Recognition ran concurrently against committed facts. Final endpoint
+            // membership is enforced locally, never inferred from the other call.
+            let seed = crate::components::planning::drama::projection::sampling_seed(
+                v.sampling_seed.as_deref().unwrap_or(&self.seed_material),
+                self.context.session.last_turn_id.as_deref(),
+                &self.input,
+            )?;
+
+            let mut state = next
+                .drama
+                .take()
+                .ok_or_else(|| invalid("missing drama state; use :new"))?;
+            // A turn begins when the previous one ended; the first turn's start is unknown.
+            let transcript = &self.context.transcript;
+            state.activities.stamp(
+                &|turn| {
+                    transcript
+                        .iter()
+                        .find(|t| t.turn.turn_sequence.checked_add(1) == u64::try_from(turn).ok())
+                        .map(|t| t.turn.end_time.clone())
+                },
+                &|turn| {
+                    transcript
+                        .iter()
+                        .find(|t| u64::try_from(turn).ok() == Some(t.turn.turn_sequence))
+                        .map(|t| t.turn.end_time.clone())
+                },
+            );
+            let minutes = (timestamp(&output.background.target_time)?
+                - timestamp(&self.drama_start_time)?)
+            .as_seconds_f64()
+                / 60.0;
+            let (advanced, round_decision) = PreparedAdvance {
+                assessment: a,
+                foreground: &output.background.foreground,
+                context: crate::components::planning::drama::DramaAdvanceContext {
+                    config: c,
+                    committed_foreground: &next.background.foreground,
+                    player: &self.context.session.player_character,
+                    seed: &seed,
+                    turn: self.context.next_turn_number(),
+                    at: &output.background.target_time,
+                    minutes,
+                },
+                snapshot: state,
                 reviews,
                 reactive_gate,
-            },
-        )?;
+            }
+            .advance()?;
+            next.drama = Some(advanced);
+            decision = round_decision;
+        } else {
+            if output.drama.is_some() || !output.appearances.is_empty() {
+                return Err(invalid("disabled drama must not return assessments"));
+            }
+            next.drama = None;
+        }
+        next.background = background.state.next;
+        next.through_time = Some(output.background.target_time.clone());
+        next.observed_through_turn_id
+            .clone_from(&self.context.session.last_turn_id);
         Ok(WorldUpdate {
             state: UpdateReady {
                 origin: self.boundary,
@@ -712,18 +778,6 @@ impl WorldPlanningSession<'_> {
                 decision,
             },
         })
-    }
-    fn take_checked_recognition(
-        &self,
-        result: Recognition<RecognitionChecked>,
-        background: BackgroundAcceptanceId,
-    ) -> Result<CheckedRecognition> {
-        if result.state.origin != self.boundary || result.state.background != background {
-            return Err(invalid(
-                "recognition belongs to a different planning boundary or background",
-            ));
-        }
-        Ok(result.state.prepared)
     }
     /// Check an external aggregate through the same single-component acceptance path.
     fn prepare_update(&self, value: WorldPlanningUpdate) -> Result<WorldUpdate<UpdateReady>> {
@@ -786,105 +840,4 @@ impl WorldPlanningSession<'_> {
             .with_timing(&self.context.current_time, start);
         Ok((self.context, PlannedWorld::new(self.state, inputs)))
     }
-    fn apply_prepared(
-        &self,
-        world: &mut PlanningState,
-        value: &mut WorldPlanningUpdate,
-        next: crate::components::planning::background::BackgroundState,
-        checks: AdvanceChecks,
-    ) -> Result<super::super::drama::RoundDecision> {
-        let mut decision = super::super::drama::RoundDecision::default();
-        if let Some(c) = self.config {
-            let v = c.intervention();
-            let a = value
-                .drama
-                .as_mut()
-                .ok_or_else(|| invalid("missing independent drama assessment"))?;
-            // Recognition ran concurrently against committed facts. Final endpoint
-            // membership is enforced locally, never inferred from the other call.
-            let seed = crate::components::planning::drama::projection::sampling_seed(
-                v.sampling_seed.as_deref().unwrap_or(&self.seed_material),
-                self.context.session.last_turn_id.as_deref(),
-                &self.input,
-            )?;
-
-            let mut state = world
-                .drama
-                .take()
-                .ok_or_else(|| invalid("missing drama state; use :new"))?;
-            // A turn begins when the previous one ended; the first turn's start is unknown.
-            let transcript = &self.context.transcript;
-            state.activities.stamp(
-                &|turn| {
-                    transcript
-                        .iter()
-                        .find(|t| t.turn.turn_sequence.checked_add(1) == u64::try_from(turn).ok())
-                        .map(|t| t.turn.end_time.clone())
-                },
-                &|turn| {
-                    transcript
-                        .iter()
-                        .find(|t| u64::try_from(turn).ok() == Some(t.turn.turn_sequence))
-                        .map(|t| t.turn.end_time.clone())
-                },
-            );
-            let minutes = (timestamp(&value.background.target_time)?
-                - timestamp(&self.drama_start_time)?)
-            .as_seconds_f64()
-                / 60.0;
-            let (advanced, round_decision) = PreparedAdvance {
-                assessment: a,
-                foreground: &value.background.foreground,
-                context: crate::components::planning::drama::DramaAdvanceContext {
-                    config: c,
-                    committed_foreground: &world.background.foreground,
-                    player: &self.context.session.player_character,
-                    seed: &seed,
-                    turn: self.context.next_turn_number(),
-                    at: &value.background.target_time,
-                    minutes,
-                },
-                snapshot: state,
-                checks,
-            }
-            .advance()?;
-            world.drama = Some(advanced);
-            decision = round_decision;
-        } else {
-            if value.drama.is_some() || !value.appearances.is_empty() {
-                return Err(invalid("disabled drama must not return assessments"));
-            }
-            world.drama = None;
-        }
-        world.background = next;
-        world.through_time = Some(value.background.target_time.clone());
-        world
-            .observed_through_turn_id
-            .clone_from(&self.context.session.last_turn_id);
-        Ok(decision)
-    }
-}
-
-fn validate_event_sources(
-    state: &crate::components::planning::drama::DramaState,
-    creative: &crate::components::planning::drama::events::CreativeState,
-    facts: &crate::components::planning::drama::events::FactReview,
-) -> Result<()> {
-    for event in creative.events.iter().filter(|e| {
-        facts.events.iter().any(|n| n.id == e.id)
-            || facts.event_updates.iter().any(|n| n.id == e.id)
-    }) {
-        if let Some(id) = &event.source_direction {
-            let source = state
-                .directions()
-                .map(|d| &d.core)
-                .chain(state.ended.iter().map(|d| &d.direction.core))
-                .find(|e| &e.id == id)
-                .ok_or_else(|| invalid("event cites an unknown creative direction"))?;
-            if event.evidence.iter().any(|e| e.turn < source.created_turn) {
-                return Err(invalid("event predates its claimed creative direction"));
-            }
-        }
-    }
-    Ok(())
 }

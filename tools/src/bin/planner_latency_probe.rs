@@ -7,7 +7,6 @@ use nekos::components::planning::RecognitionResult;
 use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::state::PlanningState;
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::ArchivedTurn;
 use nekos::contracts::persistence::Session;
 use nekos::inference::types::StructuredClient;
 use serde::Deserialize;
@@ -60,15 +59,10 @@ struct Args {
     continuous: bool,
 }
 #[derive(Deserialize)]
-struct Turn {
-    turn: ArchivedTurn,
-    narrative: String,
-}
-#[derive(Deserialize)]
 struct Fixture {
     session: Session,
     state: PlanningState,
-    transcript: Vec<Turn>,
+    transcript: Vec<nekos_tools::ReplayTurn>,
     current_time: String,
     scene_context: String,
     current_input: String,
@@ -77,10 +71,6 @@ struct Fixture {
     background: nekos::components::planning::background::BackgroundUpdate,
 }
 #[tokio::main]
-#[expect(
-    clippy::too_many_lines,
-    reason = "keep experiment setup, measurement, and artifact export as one explicit sequence"
-)]
 async fn main() -> nekos::Result<()> {
     let args = Args::parse();
     let fixture: Fixture = serde_json::from_str(&std::fs::read_to_string(&args.fixture)?)?;
@@ -95,19 +85,12 @@ async fn main() -> nekos::Result<()> {
         .into());
     }
     let state = fixture.state;
-    let mut context = StoryContext {
-        session: fixture.session,
-        current_time: fixture.current_time,
-        scene_context: fixture.scene_context,
-        transcript: fixture
-            .transcript
-            .into_iter()
-            .map(|t| TranscriptTurn {
-                turn: t.turn,
-                narrative: t.narrative,
-            })
-            .collect(),
-    };
+    let mut context = nekos_tools::story_context(
+        fixture.session,
+        fixture.transcript,
+        fixture.current_time,
+        fixture.scene_context,
+    );
     let build_planner = |context: StoryContext| {
         WorldPlanningSession::new(
             state.clone(),

@@ -438,7 +438,12 @@ fn write_comedy_summary(out: &mut String, s: &DramaState) {
                 }
             }
         };
-        field(out, "本轮待展开包袱", &format!("{} ({kind_label})", beat.id), 1);
+        field(
+            out,
+            "本轮待展开包袱",
+            &format!("{} ({kind_label})", beat.id),
+            1,
+        );
         field(out, "触发由头", &beat.opening.setup, 2);
     } else {
         field(out, "本轮待展开包袱", "无", 1);

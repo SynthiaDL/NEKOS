@@ -1,7 +1,7 @@
 //! Gemini HTTP transport and explicit context cache adapter.
 use super::{
-    NetworkSettings, decode_api_response, duration_ms, elapsed_ms, normalize_schema_for_provider,
-    retryable_model_error,
+    NetworkSettings, decode_api_response, elapsed_ms, normalize_schema_for_provider,
+    retry_with_backoff,
 };
 use crate::{
     contracts::Usage,
@@ -16,12 +16,7 @@ use crate::{
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{
-    future::Future,
-    net::IpAddr,
-    pin::Pin,
-    time::{Duration, Instant},
-};
+use std::{future::Future, net::IpAddr, pin::Pin, time::Instant};
 
 #[derive(Clone)]
 pub struct GeminiClient {
@@ -195,38 +190,18 @@ impl GeminiClient {
         url: &str,
         body: &Value,
     ) -> Result<(T, u32, u64)> {
-        let mut delay = Duration::from_millis(400);
-        let mut retry_wait_ms = 0_u64;
-        for attempt in 1..=self.max_attempts {
+        let (value, stats) = retry_with_backoff(self.max_attempts, stage, "gemini", || async {
             let response = self
                 .http
                 .request(method.clone(), url)
                 .header("x-goog-api-key", self.api_key.expose_secret())
                 .json(body)
                 .send()
-                .await;
-            let result = match response {
-                Ok(response) => decode_api_response(response).await,
-                Err(error) => Err(Error::Http(error)),
-            };
-            match result {
-                Ok(value) => return Ok((value, attempt, retry_wait_ms)),
-                Err(error)
-                    if attempt < self.max_attempts && retryable_model_error(&error, false) =>
-                {
-                    let wait = error
-                        .retry_after()
-                        .unwrap_or(delay)
-                        .min(Duration::from_secs(20));
-                    tracing::warn!(stage, attempt, wait_ms = wait.as_millis(), error = %error, "retrying Gemini request");
-                    retry_wait_ms = retry_wait_ms.saturating_add(duration_ms(wait));
-                    tokio::time::sleep(wait).await;
-                    delay = delay.saturating_mul(2);
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        unreachable!("bounded retry loop returns")
+                .await?;
+            decode_api_response(response).await
+        })
+        .await?;
+        Ok((value, stats.request_attempts, stats.retry_wait_ms))
     }
 
     pub(crate) async fn create_cache(

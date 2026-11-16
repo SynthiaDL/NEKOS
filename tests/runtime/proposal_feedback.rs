@@ -346,12 +346,12 @@ async fn rejected_proposals_do_not_commit_on_revision_or_protocol_failure() {
             Err(ComponentError::InvalidModelOutput("revision failed".into()).into()),
         ]);
         let mut prompts = event_prompts();
-    crate::typestate::edit_drama(&mut prompts, |drama| {
-        for f in drama.facets_mut() {
-            f.comedy_eligible = true;
-        }
-    });
-    let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), prompts.clone())
+        crate::typestate::edit_drama(&mut prompts, |drama| {
+            for f in drama.facets_mut() {
+                f.comedy_eligible = true;
+            }
+        });
+        let runtime = fixture_runtime(storage.clone(), writer, corrector.clone(), prompts.clone())
             .unwrap()
             .with_fixture_recognition(Arc::new(EndpointClient::default()))
             .with_fixture_creative(Arc::new(creator.clone()));

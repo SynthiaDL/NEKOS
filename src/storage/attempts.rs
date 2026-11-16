@@ -146,14 +146,16 @@ impl Storage {
         Ok(self
             .connection
             .call(move |db| {
-                let (sql, params): (String, Vec<Box<dyn rusqlite::ToSql>>) = match (&status, limit) {
+                let (sql, params): (String, Vec<Box<dyn rusqlite::ToSql>>) = match (&status, limit)
+                {
                     (Some(st), Some(lim)) => (
                         "SELECT id, session_id, request_id, parent_turn_id, status, error,
                                 linked_turn_id, created_at, finished_at
                          FROM generation_attempts
                          WHERE session_id = ?1 AND status = ?2
                          ORDER BY created_at DESC, id DESC
-                         LIMIT ?3".to_owned(),
+                         LIMIT ?3"
+                            .to_owned(),
                         vec![
                             Box::new(session_id),
                             Box::new(st.clone()),
@@ -165,7 +167,8 @@ impl Storage {
                                 linked_turn_id, created_at, finished_at
                          FROM generation_attempts
                          WHERE session_id = ?1 AND status = ?2
-                         ORDER BY created_at DESC, id DESC".to_owned(),
+                         ORDER BY created_at DESC, id DESC"
+                            .to_owned(),
                         vec![Box::new(session_id), Box::new(st.clone())],
                     ),
                     (None, Some(lim)) => (
@@ -174,7 +177,8 @@ impl Storage {
                          FROM generation_attempts
                          WHERE session_id = ?1
                          ORDER BY created_at DESC, id DESC
-                         LIMIT ?2".to_owned(),
+                         LIMIT ?2"
+                            .to_owned(),
                         vec![
                             Box::new(session_id),
                             Box::new(i64::try_from(lim).unwrap_or(i64::MAX)),
@@ -185,7 +189,8 @@ impl Storage {
                                 linked_turn_id, created_at, finished_at
                          FROM generation_attempts
                          WHERE session_id = ?1
-                         ORDER BY created_at DESC, id DESC".to_owned(),
+                         ORDER BY created_at DESC, id DESC"
+                            .to_owned(),
                         vec![Box::new(session_id)],
                     ),
                 };
@@ -199,7 +204,10 @@ impl Storage {
             .await?)
     }
 
-    pub async fn completed_attempt_for_turn(&self, turn_id: &str) -> Result<Option<GenerationAttempt>> {
+    pub async fn completed_attempt_for_turn(
+        &self,
+        turn_id: &str,
+    ) -> Result<Option<GenerationAttempt>> {
         let turn_id = turn_id.to_owned();
         Ok(self
             .connection
@@ -298,7 +306,6 @@ fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GenerationAttem
 mod tests {
     use super::*;
 
-    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn stored_attempt_rejects_inconsistent_status_error_and_records_linked_turns() {
         let storage = Storage::open(":memory:").await.unwrap();
@@ -371,10 +378,7 @@ mod tests {
         assert_eq!(after_fail[0].linked_turn_id.as_deref(), Some("turn-1"));
 
         // Cancelling after commit must also never overwrite an already-linked attempt.
-        storage
-            .cancel_attempt("attempt")
-            .await
-            .unwrap();
+        storage.cancel_attempt("attempt").await.unwrap();
         let after_cancel = storage.attempts(&session.id).await.unwrap();
         assert_eq!(after_cancel[0].status, AttemptStatus::Completed);
 

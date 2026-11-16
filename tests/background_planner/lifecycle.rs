@@ -4,7 +4,6 @@ use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::output::WorldPlanningUpdate;
 
 #[test]
-#[allow(clippy::too_many_lines)]
 fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::drama::Direction;

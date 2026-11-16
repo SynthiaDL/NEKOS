@@ -2,7 +2,8 @@ use nekos::inference::{
     Backend, BackendFuture, BackendResponse, Delivery, Error, InferenceClient, LogicalContext,
     SessionEvents,
     types::{
-        CallOptions, Invocation, ModelOutput, OptionsChecked, StructuredClient, StructuredRequest,
+        CallOptions, Invocation, ModelMetrics, ModelOutput, OptionsChecked, StructuredClient,
+        StructuredRequest,
     },
 };
 use std::sync::{
@@ -19,7 +20,7 @@ impl Backend for ChangingBackend {
     fn name(&self) -> &'static str {
         "epoch-fixture"
     }
-    fn model(&self) -> &str {
+    fn model(&self) -> &'static str {
         "fixture"
     }
     fn identity(&self) -> String {
@@ -59,7 +60,7 @@ impl Backend for ChangingBackend {
                 output: ModelOutput {
                     value: serde_json::json!({"ok":true}),
                     usage: nekos::contracts::Usage::ZERO,
-                    metrics: Default::default(),
+                    metrics: ModelMetrics::default(),
                     input: Some("test".into()),
                     context: (),
                 },

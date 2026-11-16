@@ -121,9 +121,51 @@ pub(super) fn migrate_v18_to_v19(
     Ok(world)
 }
 
-pub(super) fn normalize(mut world: Value) -> Value {
+fn items(value: Option<&mut Value>) -> impl Iterator<Item = &mut Value> {
+    value.and_then(Value::as_array_mut).into_iter().flatten()
+}
+fn remove(value: &mut Value, key: &str) {
+    if let Some(row) = value.as_object_mut() {
+        row.remove(key);
+    }
+}
+fn normalize_direction(direction: &mut Value) {
+    if let Some(row) = direction.as_object_mut() {
+        row.remove("topology_allocation");
+    }
+    if let Some(episode) = direction.get_mut("episode") {
+        remove(episode, "established_interaction");
+        for evidence in items(episode.get_mut("evidence")) {
+            remove(evidence, "observation");
+        }
+    }
+}
+fn normalize_since(record: &mut Value) {
+    if let Some(estimate) = record
+        .get_mut("since")
+        .and_then(|v| v.get_mut("estimate"))
+        .filter(|v| v.is_string())
+    {
+        let (shortest, longest) = range(estimate);
+        *estimate = json!({"shortest":shortest,"longest":longest});
+    }
+}
+fn range(duration: &Value) -> (Value, Value) {
+    if duration == "until_condition" {
+        (json!("quarter_hour"), json!("hour"))
+    } else {
+        (duration.clone(), duration.clone())
+    }
+}
+
+/// Upgrade historical v16 payload to v17 without mutating its stored document.
+pub(super) fn migrate_v16_to_v17(
+    mut world: Value,
+    committed_turn: Option<usize>,
+) -> crate::components::error::Result<Value> {
+    world["version"] = json!(17);
     let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) else {
-        return world;
+        return Ok(world);
     };
     let old = [drama.remove("main"), drama.remove("parallel")]
         .into_iter()
@@ -177,7 +219,38 @@ pub(super) fn normalize(mut world: Value) -> Value {
                 row.entry("scenes").or_insert_with(|| json!([]));
             }
             for structure in items(turn.get_mut("structures")) {
-                normalize_structure(structure);
+                if let Some(row) = structure.as_object_mut() {
+                    // Solo/bystander structures never used activity timing. Historical DTOs
+                    // could nevertheless store it; discard only these inapplicable fields.
+                    if matches!(
+                        row.get("kind").and_then(Value::as_str),
+                        Some("independent_environment" | "observer_comment" | "co_observe")
+                    ) {
+                        for field in ["shortest", "longest", "duration_basis"] {
+                            row.insert(field.into(), Value::Null);
+                        }
+                        row.remove("duration");
+                        row.remove("since");
+                    }
+                    if let Some(quote) = row.remove("quote") {
+                        row.entry("matter").or_insert(quote);
+                    }
+                    if row
+                        .get("duration")
+                        .is_some_and(|v| v.is_string() || v.is_null())
+                    {
+                        let duration = row.remove("duration").unwrap();
+                        if duration.is_string()
+                            && (row.get("shortest").is_none_or(Value::is_null)
+                                || row.get("longest").is_none_or(Value::is_null))
+                        {
+                            let (short, long) = range(&duration);
+                            row.insert("shortest".into(), short);
+                            row.insert("longest".into(), long);
+                        }
+                    }
+                }
+                normalize_since(structure);
             }
             for scene in items(turn.get_mut("scenes")) {
                 normalize_since(scene);
@@ -217,90 +290,6 @@ pub(super) fn normalize(mut world: Value) -> Value {
             }
         }
     }
-    world
-}
-
-fn items(value: Option<&mut Value>) -> impl Iterator<Item = &mut Value> {
-    value.and_then(Value::as_array_mut).into_iter().flatten()
-}
-fn remove(value: &mut Value, key: &str) {
-    if let Some(row) = value.as_object_mut() {
-        row.remove(key);
-    }
-}
-fn normalize_direction(direction: &mut Value) {
-    if let Some(row) = direction.as_object_mut() {
-        row.remove("topology_allocation");
-    }
-    if let Some(episode) = direction.get_mut("episode") {
-        remove(episode, "established_interaction");
-        for evidence in items(episode.get_mut("evidence")) {
-            remove(evidence, "observation");
-        }
-    }
-}
-fn normalize_structure(structure: &mut Value) {
-    if let Some(row) = structure.as_object_mut() {
-        // Solo/bystander structures never used activity timing. Historical DTOs
-        // could nevertheless store it; discard only these inapplicable fields.
-        if matches!(
-            row.get("kind").and_then(Value::as_str),
-            Some("independent_environment" | "observer_comment" | "co_observe")
-        ) {
-            for field in ["shortest", "longest", "duration_basis"] {
-                row.insert(field.into(), Value::Null);
-            }
-            row.remove("duration");
-            row.remove("since");
-        }
-        if let Some(quote) = row.remove("quote") {
-            row.entry("matter").or_insert(quote);
-        }
-        if row
-            .get("duration")
-            .is_some_and(|v| v.is_string() || v.is_null())
-        {
-            let duration = row.remove("duration").unwrap();
-            if duration.is_string()
-                && (row.get("shortest").is_none_or(Value::is_null)
-                    || row.get("longest").is_none_or(Value::is_null))
-            {
-                let (short, long) = range(&duration);
-                row.insert("shortest".into(), short);
-                row.insert("longest".into(), long);
-            }
-        }
-    }
-    normalize_since(structure);
-}
-fn normalize_since(record: &mut Value) {
-    if let Some(estimate) = record
-        .get_mut("since")
-        .and_then(|v| v.get_mut("estimate"))
-        .filter(|v| v.is_string())
-    {
-        let (shortest, longest) = range(estimate);
-        *estimate = json!({"shortest":shortest,"longest":longest});
-    }
-}
-fn range(duration: &Value) -> (Value, Value) {
-    if duration == "until_condition" {
-        (json!("quarter_hour"), json!("hour"))
-    } else {
-        (duration.clone(), duration.clone())
-    }
-}
-
-/// Upgrade historical v16 payload to v17 without mutating its stored document.
-pub(super) fn migrate_v16_to_v17(
-    world: Value,
-    committed_turn: Option<usize>,
-) -> crate::components::error::Result<Value> {
-    let mut world = normalize(world);
-    world["version"] = json!(17);
-    let Some(drama) = world.get_mut("drama").and_then(Value::as_object_mut) else {
-        return Ok(world);
-    };
     let boundary = resolve_committed_turn(Some(&*drama), committed_turn)?;
     // The runtime has the exact commit boundary; standalone decode can also be used for
     // historical fixtures whose latest evidence boundary is recorded in gameplay state.
@@ -1256,7 +1245,8 @@ mod tests {
         assert!(PlanningState::decode(&malformed.to_string()).is_err());
 
         let mut bad_rejection = old;
-        bad_rejection["drama"]["creative"]["proposal_rejections"] = json!([{"original": {"kind": "unknown"}}]);
+        bad_rejection["drama"]["creative"]["proposal_rejections"] =
+            json!([{"original": {"kind": "unknown"}}]);
         assert!(PlanningState::decode(&bad_rejection.to_string()).is_err());
     }
 

@@ -93,10 +93,7 @@ impl CharacterizationTemplate {
     ) -> Self {
         Self { offered, snapshot }
     }
-    pub fn narrow(
-        self,
-        planner: &WorldPlanningSession,
-    ) -> Result<Option<DrawCharacterizations>> {
+    pub fn narrow(self, planner: &WorldPlanningSession) -> Result<Option<DrawCharacterizations>> {
         let pending = planner.pending_ordinary_slots();
         let selected: Vec<_> = self
             .offered

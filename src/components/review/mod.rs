@@ -8,7 +8,6 @@ pub mod config;
 pub(crate) mod feedback;
 pub(crate) mod protocol;
 pub(crate) mod requirements;
-pub(crate) mod verification;
 
 pub mod client;
 pub mod inputs;

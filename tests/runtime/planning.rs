@@ -322,7 +322,6 @@ async fn preparations_are_not_persisted_without_client_identity() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
 async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results() {
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")

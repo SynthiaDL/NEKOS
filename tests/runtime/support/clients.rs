@@ -214,6 +214,10 @@ pub(crate) fn review_wire(
 }
 
 pub(crate) fn prompts() -> StartupFixture {
+    prompts_with_audit_count(4)
+}
+
+pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
     StartupFixture {
         workflow: nekos::orchestrator::config::WorkflowConfig {
             max_revision_rounds: 3,
@@ -245,7 +249,7 @@ pub(crate) fn prompts() -> StartupFixture {
                 replay_window: 16,
             },
             expression_tasks: vec![],
-            audits: (0..4)
+            audits: (0..count)
                 .map(|index| AuditConfig {
                     instructions: "critic".into(),
                     id: nekos::components::review::AuditId::new(format!("audit_{index}")).unwrap(),
@@ -275,28 +279,6 @@ pub(crate) fn prompts() -> StartupFixture {
         },
         ..crate::common::load_config(std::path::Path::new("runtime.toml")).unwrap()
     }
-}
-
-pub(crate) fn prompts_with_audit_count(count: usize) -> StartupFixture {
-    let mut prompts = prompts();
-    prompts.review.audits = (0..count)
-        .map(|index| AuditConfig {
-            instructions: "critic".into(),
-            id: nekos::components::review::AuditId::new(format!("audit_{index}")).unwrap(),
-            task: if index == 0 {
-                nekos::components::review::client::AuditTask::Continuity
-            } else {
-                nekos::components::review::client::AuditTask::General
-            },
-            question: format!("question {index}"),
-            history: if index == 0 {
-                nekos::components::context::HistorySelection::Full
-            } else {
-                nekos::components::context::HistorySelection::Recent { turns: 5 }
-            },
-        })
-        .collect();
-    prompts
 }
 
 pub(crate) fn draft(narrative: &str) -> TurnDraft {

@@ -3,7 +3,7 @@ pub mod claim_ledger;
 pub mod designer;
 pub mod evidence;
 use nekos::Result;
-use nekos::components::context::StoryContext;
+use nekos::components::context::{StoryContext, TranscriptTurn};
 use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::output::WorldInputs;
 use nekos::components::planning::proposals::catalog;
@@ -12,6 +12,34 @@ use nekos::components::review::inputs::proposal_feedback_input;
 use nekos::components::review::inputs::render_world_input as review_world_input;
 use nekos::components::writing::inputs::{TurnTiming, render_world_input as writer_world_input};
 use nekos::config::Error as ConfigError;
+use nekos::contracts::persistence::{ArchivedTurn, Session};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+pub struct ReplayTurn {
+    pub turn: ArchivedTurn,
+    pub narrative: String,
+}
+
+pub fn story_context(
+    session: Session,
+    transcript: Vec<ReplayTurn>,
+    current_time: String,
+    scene_context: String,
+) -> StoryContext {
+    StoryContext {
+        session,
+        transcript: transcript
+            .into_iter()
+            .map(|t| TranscriptTurn {
+                turn: t.turn,
+                narrative: t.narrative,
+            })
+            .collect(),
+        current_time,
+        scene_context,
+    }
+}
 
 /// Use the production projections and rejection filtering at this frozen boundary.
 pub fn world_inputs(

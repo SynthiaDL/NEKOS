@@ -9,7 +9,8 @@ pub use gemini::GeminiClient;
 pub use openai_compatible::OpenAiClient;
 pub(crate) use schema::{normalize_schema_for_provider, normalize_strict_schema_for_provider};
 
-pub(super) use super::{duration_ms, elapsed_ms};
+use super::duration_ms;
+pub(super) use super::elapsed_ms;
 use crate::inference::{Error, Result};
 use reqwest::header::RETRY_AFTER;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -58,6 +59,50 @@ pub(super) async fn decode_api_response<T: DeserializeOwned>(
         });
     }
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub(super) struct RetryAttemptStats {
+    pub(super) request_attempts: u32,
+    pub(super) retry_wait_ms: u64,
+}
+
+pub(super) async fn retry_with_backoff<T, F, Fut>(
+    max_attempts: u32,
+    stage: &str,
+    backend: &str,
+    mut operation: F,
+) -> Result<(T, RetryAttemptStats)>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T>>,
+{
+    let mut delay = Duration::from_millis(400);
+    let mut retry_wait_ms = 0_u64;
+    for attempt in 1..=max_attempts {
+        match operation().await {
+            Ok(value) => {
+                return Ok((
+                    value,
+                    RetryAttemptStats {
+                        request_attempts: attempt,
+                        retry_wait_ms,
+                    },
+                ));
+            }
+            Err(error) if attempt < max_attempts && retryable_model_error(&error, false) => {
+                let wait = error
+                    .retry_after()
+                    .unwrap_or(delay)
+                    .min(Duration::from_secs(20));
+                tracing::warn!(stage, backend, attempt, wait_ms = wait.as_millis(), error = %error, "retrying model request");
+                retry_wait_ms = retry_wait_ms.saturating_add(duration_ms(wait));
+                tokio::time::sleep(wait).await;
+                delay = delay.saturating_mul(2);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("bounded retry loop returns")
 }
 
 pub(super) fn retryable_model_error(error: &Error, retry_timeouts: bool) -> bool {

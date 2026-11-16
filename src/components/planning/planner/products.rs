@@ -123,14 +123,16 @@ impl PlanReview {
             .and_then(|p| p.snapshot.drama.as_ref())
             .and_then(|d| d.creative.running_gag.as_ref())
             .filter(|g| g.pending_beat_review)
-            .map(|g| crate::components::planning::output::RunningGagRepetitionView {
-                id: &g.id,
-                premise: &g.premise,
-                actors: &g.actors,
-                next_beat: g.current_beat + 1,
-                closing_beat: g.pending_resolution,
-                prior_beats: &g.prior_beats,
-            });
+            .map(
+                |g| crate::components::planning::output::RunningGagRepetitionView {
+                    id: &g.id,
+                    premise: &g.premise,
+                    actors: &g.actors,
+                    next_beat: g.current_beat + 1,
+                    closing_beat: g.pending_resolution,
+                    prior_beats: &g.prior_beats,
+                },
+            );
         self.writing_view()
             .map(|writing| crate::components::planning::RepetitionView {
                 writing,

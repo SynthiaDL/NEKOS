@@ -176,10 +176,6 @@ async fn comedy_review_passes_or_skips_empty_pool_without_revision() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise no-hit, combined mixed-scale hits and partial-hit fork through the production workflow"
-)]
 async fn mixed_scales_share_one_generation_and_review_or_skip_together() {
     use nekos::components::planning::drama::realization::{Profile, Relation, Scale, Target};
     use nekos::components::planning::drama::{CastSizeWeights, Impact};

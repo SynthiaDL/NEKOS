@@ -511,11 +511,11 @@ impl Runtime {
                     out
                 });
         }
-        if result.is_ok() {
-            if let Err(error) = self.backend.check_configuration() {
-                self.backend.invalidate_configuration().await?;
-                result = Err(error);
-            }
+        if result.is_ok()
+            && let Err(error) = self.backend.check_configuration()
+        {
+            self.backend.invalidate_configuration().await?;
+            result = Err(error);
         }
         match result {
             Ok(out) => {

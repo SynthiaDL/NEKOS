@@ -18,6 +18,8 @@ enabled = true
 api_key_env = "SELECTED_CLIENT_TEST_KEY"
 api_base = "https://unused.example/v1"
 max_attempts = 1
+proxy = "none"
+tls = { mode = "builtin" }
 "#,
     )
     .unwrap();

@@ -239,7 +239,7 @@ impl nekos::inference::types::StructuredClient for CouplingClient {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // One end-to-end strong/weak coupling transition.
+// One end-to-end strong/weak coupling transition.
 async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_turn() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let (_dir, storage) = database().await;
@@ -381,7 +381,6 @@ async fn coupling_runs_parallel_before_casting_skips_designer_and_releases_next_
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
 async fn characterization_checks_only_drawn_candidates_and_replays_after_writer_failure() {
     let (_dir, storage) = database().await;
     let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")

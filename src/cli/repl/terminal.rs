@@ -390,7 +390,6 @@ pub(super) fn render(
     Ok(())
 }
 
-#[allow(clippy::too_many_lines)]
 fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Result<()> {
     match event {
         Event::SessionCreated {
@@ -435,7 +434,7 @@ fn render_event(event: &Event, out: &mut impl Write, err: &mut impl Write) -> Re
             warning.error
         )?,
         Event::PlayerRequired => {
-            writeln!(err, "无法创建会话：请在运行时配置中指定 player_character")?
+            writeln!(err, "无法创建会话：请在运行时配置中指定 player_character")?;
         }
         Event::SceneLoaded(scene) => {
             writeln!(out, "已加载场景 {}（{}）", scene.id, scene.title)?;
