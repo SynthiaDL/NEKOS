@@ -91,7 +91,9 @@ pub(crate) struct ComedyTask {
 }
 #[derive(Clone, Serialize)]
 pub(crate) struct ReactiveComedyTask {
-    hook_summary: String,
+    pub hook_summary: String,
+    pub required_actors: Vec<crate::components::planning::drama::activity::RequiredActor>,
+    pub pending_requests: Vec<crate::components::planning::drama::activity::PendingRequest>,
 }
 #[derive(Clone, Serialize)]
 pub(crate) struct ComedyEscalationTask {
@@ -394,12 +396,18 @@ fn prepare_opening_plan(
                 },
             }))
         }
-        Some(super::drama::CreativeTarget::ReactiveComedy { hook_summary }) => {
+        Some(super::drama::CreativeTarget::ReactiveComedy {
+            hook_summary,
+            required_actors,
+            pending_requests,
+        }) => {
             state.creative.opening_trace =
                 Some(json!({"phase":"reactive_comedy","hook_summary":hook_summary}));
             Ok(Some(OpeningPlan::ReactiveComedy {
                 task: ReactiveComedyTask {
                     hook_summary: hook_summary.clone(),
+                    required_actors: required_actors.clone(),
+                    pending_requests: pending_requests.clone(),
                 },
                 foreground,
             }))
@@ -1038,10 +1046,6 @@ impl<'a> CreativePlanning<'a> {
                         }
                         (OpeningPlan::ReactiveComedy { .. }, OpeningCandidate::Comedy(opening)) => {
                             let beat_id = format!("reactive-turn-{}", self.turn);
-                            let has_premise = opening
-                                .gag_premise
-                                .as_deref()
-                                .is_some_and(|p| !p.trim().is_empty());
                             if let Some(premise) = opening
                                 .gag_premise
                                 .as_deref()
@@ -1060,7 +1064,6 @@ impl<'a> CreativePlanning<'a> {
                                 crate::components::planning::drama::events::SelectedComedyBeat {
                                     id: beat_id,
                                     kind: crate::components::planning::drama::events::StandaloneComedyKind::Reactive,
-                                    closing_beat: !has_premise,
                                     opening,
                                 },
                             );
@@ -1091,7 +1094,6 @@ impl<'a> CreativePlanning<'a> {
                                     kind: crate::components::planning::drama::events::StandaloneComedyKind::Escalation {
                                         gag_id: task.gag_id,
                                     },
-                                    closing_beat,
                                     opening,
                                 },
                             );
@@ -1250,19 +1252,31 @@ impl SelectedOpening {
             a.iter().collect::<BTreeSet<_>>() == b.iter().collect::<BTreeSet<_>>()
         };
         let valid_structure = match &self.plan {
-            OpeningPlan::Comedy { .. } => {
+            OpeningPlan::Comedy {
+                allow_gag_premise, ..
+            } => {
                 candidate.validate(&plan.foreground, &plan.required)
+                    && super::designer::valid_comedy_initiation_mode(&candidate, *allow_gag_premise)
+                    && super::designer::valid_key_line(&candidate.key_line, &plan.foreground, player)
                     && plan
                         .counterparts
                         .iter()
                         .all(|a| candidate.actors.contains(a))
             }
-            OpeningPlan::ReactiveComedy { .. } | OpeningPlan::ComedyEscalation { .. } => {
+            OpeningPlan::ReactiveComedy { .. } => {
                 candidate.validate_standalone(&plan.foreground, player)
+                    && super::designer::valid_comedy_initiation_mode(&candidate, true)
+                    && super::designer::valid_key_line(&candidate.key_line, &plan.foreground, player)
+            }
+            OpeningPlan::ComedyEscalation { .. } => {
+                candidate.validate_standalone(&plan.foreground, player)
+                    && candidate.gag_premise.is_none()
+                    && super::designer::valid_key_line(&candidate.key_line, &plan.foreground, player)
             }
             OpeningPlan::Payoff { .. } | OpeningPlan::EnvironmentDesign { .. } => false,
         };
         if !valid_structure
+            || candidate.mode != original.mode
             || !same_members(&candidate.actors, &original.actors)
             || !same_members(&candidate.selection_actors, &original.selection_actors)
             || candidate.gag_premise != original.gag_premise
@@ -1524,10 +1538,11 @@ mod tests {
     #[test]
     fn selected_opening_rejects_casting_changes_and_accepts_a_prepared_revision() {
         let original = ComedyOpening {
+            mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
             setup: "first".into(),
             comic_mechanism: "mechanism".into(),
-            foil_or_ally: "foil".into(),
-            sample_line: "line".into(),
+            foil_or_ally: Some("foil".into()),
+            key_line: "line".into(),
             new_details: vec![],
             actors: vec!["a".into(), "b".into()],
             selection_actors: vec!["a".into()],
@@ -1868,7 +1883,7 @@ mod tests {
             ComedyEscalationOutput, EscalationDecision, OpeningConstraints,
             allowed_escalation_decisions, valid_comedy_opening_indices, validate_escalation_output,
         };
-        use super::super::drama::events::{ComedyOpening, ComedyOpenings};
+        use super::super::drama::events::{ComedyBeatMode, ComedyOpening, ComedyOpenings};
 
         let constraints = OpeningConstraints {
             foreground: vec!["a".into(), "b".into()],
@@ -1877,10 +1892,11 @@ mod tests {
         };
         let with_premise = ComedyOpenings {
             candidates: vec![ComedyOpening {
+                mode: ComedyBeatMode::Volley,
                 setup: "setup".into(),
                 comic_mechanism: "mech".into(),
-                foil_or_ally: "foil".into(),
-                sample_line: "line".into(),
+                foil_or_ally: Some("foil".into()),
+                key_line: "line".into(),
                 new_details: vec![],
                 actors: vec!["a".into(), "b".into()],
                 selection_actors: vec!["a".into()],
@@ -1942,10 +1958,11 @@ mod tests {
             decision: EscalationDecision::Escalate,
             drop_reason: None,
             opening: Some(ComedyOpening {
+                mode: ComedyBeatMode::Volley,
                 setup: "s".into(),
                 comic_mechanism: "m".into(),
-                foil_or_ally: "f".into(),
-                sample_line: "l".into(),
+                foil_or_ally: Some("f".into()),
+                key_line: "l".into(),
                 new_details: vec![],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],

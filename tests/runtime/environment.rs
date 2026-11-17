@@ -279,7 +279,10 @@ async fn environment_entry_triggers_reconciles_and_projects_views_across_sqlite_
     });
     let rep_view = RepetitionView {
         writing: world_inputs.writing_view(Some(&state_t0), selected.source_turn),
-        proposals: &proposals,
+        proposals: proposals
+            .iter()
+            .map(proposals::Proposal::reference_view)
+            .collect(),
         active_running_gag: None,
     };
     let expected_ref = format!("environment:{}:turn-{}", selected.id, selected.source_turn);

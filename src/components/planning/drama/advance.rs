@@ -15,6 +15,8 @@ pub(crate) enum CreativeTarget {
     Payoff(String),
     ReactiveComedy {
         hook_summary: String,
+        required_actors: Vec<super::activity::RequiredActor>,
+        pending_requests: Vec<super::activity::PendingRequest>,
     },
     ComedyEscalation {
         gag_id: String,
@@ -222,8 +224,6 @@ impl DramaState {
                         Some("new_direction_installed")
                     } else if a.block_new_reason.is_some() {
                         Some("explicit_player_block")
-                    } else if self.creative.reactive_cooldown_remaining > 0 {
-                        Some("reactive_cooldown")
                     } else if !foreground.iter().any(|actor| actor != ctx.player) {
                         Some("no_non_player_npc")
                     } else {
@@ -260,6 +260,8 @@ impl DramaState {
                     });
                     triggered.then(|| CreativeTarget::ReactiveComedy {
                         hook_summary: gate.hook_summary.clone().expect("checked"),
+                        required_actors: a.required_actors.clone(),
+                        pending_requests: a.pending_requests.clone(),
                     })
                 })
         } else {

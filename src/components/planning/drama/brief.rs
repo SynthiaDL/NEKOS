@@ -62,10 +62,10 @@ impl Direction {
 
 #[derive(Serialize)]
 pub struct ComedyOpeningBrief<'a> {
+    mode: crate::components::planning::drama::events::ComedyBeatMode,
     setup: &'a str,
-    comic_mechanism: &'a str,
-    foil_or_ally: &'a str,
-    sample_line: &'a str,
+    foil_or_ally: Option<&'a str>,
+    key_line: &'a str,
     new_details: &'a [String],
     actors: &'a [String],
     selection_actors: &'a [String],
@@ -74,10 +74,10 @@ pub struct ComedyOpeningBrief<'a> {
 impl<'a> From<&'a ComedyOpening> for ComedyOpeningBrief<'a> {
     fn from(o: &'a ComedyOpening) -> Self {
         Self {
+            mode: o.mode,
             setup: &o.setup,
-            comic_mechanism: &o.comic_mechanism,
-            foil_or_ally: &o.foil_or_ally,
-            sample_line: &o.sample_line,
+            foil_or_ally: o.foil_or_ally.as_deref(),
+            key_line: &o.key_line,
             new_details: &o.new_details,
             actors: &o.actors,
             selection_actors: &o.selection_actors,
@@ -88,11 +88,10 @@ impl<'a> From<&'a ComedyOpening> for ComedyOpeningBrief<'a> {
 #[derive(Serialize)]
 pub struct ComedyBeatBrief<'a> {
     kind: &'static str,
-    closing_beat: bool,
+    mode: crate::components::planning::drama::events::ComedyBeatMode,
     setup: &'a str,
-    comic_mechanism: &'a str,
-    foil_or_ally: &'a str,
-    sample_line: &'a str,
+    foil_or_ally: Option<&'a str>,
+    key_line: &'a str,
     new_details: &'a [String],
     actors: &'a [String],
     unresolved: &'a str,
@@ -164,11 +163,10 @@ impl DramaState {
                     crate::components::planning::drama::events::StandaloneComedyKind::Reactive => "reactive",
                     crate::components::planning::drama::events::StandaloneComedyKind::Escalation { .. } => "escalation",
                 },
-                closing_beat: b.closing_beat,
+                mode: b.opening.mode,
                 setup: &b.opening.setup,
-                comic_mechanism: &b.opening.comic_mechanism,
-                foil_or_ally: &b.opening.foil_or_ally,
-                sample_line: &b.opening.sample_line,
+                foil_or_ally: b.opening.foil_or_ally.as_deref(),
+                key_line: &b.opening.key_line,
                 new_details: &b.opening.new_details,
                 actors: &b.opening.actors,
                 unresolved: &b.opening.unresolved,
@@ -185,8 +183,8 @@ const CONTRACT: &str = "内部字段、标签、抽签与约束理由仅用于�
 mod tests {
     use super::*;
     use crate::components::planning::drama::events::{
-        ComedyOpening, RunningGag, RunningGagOrigin, RunningGagStatus, SelectedComedyBeat,
-        StandaloneComedyKind,
+        ComedyBeatMode, ComedyOpening, RunningGag, RunningGagOrigin, RunningGagStatus,
+        SelectedComedyBeat, StandaloneComedyKind,
     };
 
     #[test]
@@ -197,12 +195,12 @@ mod tests {
             kind: StandaloneComedyKind::Escalation {
                 gag_id: "gag-1".into(),
             },
-            closing_beat: true,
             opening: ComedyOpening {
+                mode: ComedyBeatMode::Closing,
                 setup: "escalate setup".into(),
                 comic_mechanism: "callback".into(),
-                foil_or_ally: "b".into(),
-                sample_line: "line".into(),
+                foil_or_ally: None,
+                key_line: "line".into(),
                 new_details: vec![],
                 actors: vec!["a".into(), "b".into()],
                 selection_actors: vec!["a".into(), "b".into()],
@@ -226,7 +224,12 @@ mod tests {
         let value = serde_json::to_value(state.writer_projection(3)).unwrap();
         assert!(value["comedy_beat"].is_object());
         assert_eq!(value["comedy_beat"]["kind"], "escalation");
-        assert_eq!(value["comedy_beat"]["closing_beat"], true);
+        assert_eq!(value["comedy_beat"]["mode"], "closing");
+        assert_eq!(value["comedy_beat"]["key_line"], "line");
+        assert_eq!(value["comedy_beat"]["foil_or_ally"], serde_json::Value::Null);
+        assert!(value["comedy_beat"].get("closing_beat").is_none());
+        assert!(value["comedy_beat"].get("comic_mechanism").is_none());
+        assert!(value["comedy_beat"].get("sample_line").is_none());
         assert!(value["comedy_beat"].get("gag_premise").is_none());
         assert!(value["comedy_beat"].get("gag_id").is_none());
         assert!(value.get("running_gag").is_none());

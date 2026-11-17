@@ -4,7 +4,7 @@ ExpressionTasks 将台词分类和程序统计分开：模型按配置识别，�
 
 ## 配置与扩展
 
-[review.toml](../review.toml) 的 `[[expression_tasks]]` 声明稳定唯一 ID、enabled、writer_model、instructions_files、question_file、ruleset_file 和 context；[runtime.toml](../runtime.toml) 的 `expression_tasks.<id>` 为每个实例提供独立的识别模型及完整客户端参数。两个文件的实例集合须一致；禁用任务不准备客户端，但仍校验完整规则及 Writer 模型匹配。自定义 Orchestrator 装配只接受启用任务的精确客户端集合。
+[review.toml](../review.toml) 的 `[[expression_tasks]]` 声明稳定唯一 ID、enabled、writer_model、instructions_files、ruleset_file 和 context；[runtime.toml](../runtime.toml) 的 `expression_tasks.<id>` 为每个实例提供独立的识别模型及完整客户端参数。两个文件的实例集合须一致；禁用任务不准备客户端，但仍校验完整规则及 Writer 模型匹配。自定义 Orchestrator 装配只接受启用任务的精确客户端集合。
 
 Writer 模型身份和识别模型身份分别指定。切换 Writer 时显式选择针对该模型的完整规则集，禁止按模型家族猜测、默认继承或自动回退。每个任务独立声明 prompt 和上下文；同一任务批量识别其启用规则，不按规则名称分流。新增类别、人物范围、统计组、既有算法参数或另一个识别任务仅需配置；新输入数据类型或新决策算法仍需代码变更。
 

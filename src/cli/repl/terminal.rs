@@ -915,9 +915,8 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     if let Some(rc) = &config.reactive_comedy {
         writeln!(
             out,
-            "反应式吐槽: 启用={}, 冷却轮数={}, 概率={}, 候选数={}, 门控窗口={}",
+            "反应式吐槽: 启用={}, 概率={}, 候选数={}, 门控窗口={}",
             rc.enabled,
-            rc.cooldown_turns,
             rc.probability,
             rc.candidate_count,
             config

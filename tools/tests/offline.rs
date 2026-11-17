@@ -131,14 +131,16 @@ fn designer_semantics_reject_wrong_counts_and_filter_offscreen_actors() {
     )
     .unwrap();
     let mut candidate = json!({
+        "mode":"closing",
         "setup":"巧克力邀请香草一起挖沙。",
         "comic_mechanism":"一本正经把挖沙当成筑城防线",
         "foil_or_ally":"香草配合递上小桶但冷面吐槽工程进度",
-        "sample_line":"这是战略级防御沙堡。",
+        "key_line":"这是战略级防御沙堡。",
         "new_details":[],
         "actors":["巧克力","香草"],
         "selection_actors":["巧克力"],
-        "unresolved":"香草是否一起挖沙"
+        "unresolved":"香草是否一起挖沙",
+        "gag_premise":null
     });
     assert_eq!(
         validate_designer_output(
@@ -399,4 +401,30 @@ fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
         !call_attempt.status.success(),
         "offline runtime must block real provider binary execution"
     );
+}
+
+#[test]
+fn world_inputs_excludes_proposal_feedback_from_writer_while_preserving_review() {
+    let context = nekos::components::context::StoryContext {
+        session: nekos::contracts::persistence::Session {
+            id: "test".into(),
+            player_character: "嘉祥".into(),
+            scene_id: None,
+            fork_origin: None,
+            last_turn_id: None,
+            context_revision: 0,
+        },
+        transcript: vec![],
+        current_time: "2026-10-20T12:00:00Z".into(),
+        scene_context: String::new(),
+    };
+    let state = nekos::components::planning::state::PlanningState {
+        through_time: Some("2026-10-20T12:00:00Z".into()),
+        ..Default::default()
+    };
+    let (writer, review) = nekos_tools::world_inputs(&context, &state, None).unwrap();
+    assert!(!writer.contains("## 创作提案审查引用与否决反馈"));
+    assert!(!writer.contains("proposal_catalog"));
+    assert!(review.contains("## 创作提案审查引用与否决反馈"));
+    assert!(review.contains("proposal_catalog"));
 }

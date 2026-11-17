@@ -323,13 +323,25 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
                     }
                     nekos::components::planning::designer::EscalationDecision::Escalate
                     | nekos::components::planning::designer::EscalationDecision::Resolve => {
+                        let mode = match decision {
+                            nekos::components::planning::designer::EscalationDecision::Escalate => {
+                                "volley"
+                            }
+                            nekos::components::planning::designer::EscalationDecision::Resolve => {
+                                "closing"
+                            }
+                            nekos::components::planning::designer::EscalationDecision::Drop => {
+                                unreachable!()
+                            }
+                        };
                         serde_json::json!({
                             "decision": decision,
                             "opening": {
+                                "mode": mode,
                                 "setup": "升级开端：巧克力继续把小物当成重要线索",
                                 "comic_mechanism": "把误会进一步放大",
                                 "foil_or_ally": "香草无奈扶额",
-                                "sample_line": "“这次绝对不会看错！”",
+                                "key_line": "“这次绝对不会看错！”",
                                 "new_details": ["升级细节"],
                                 "actors": input["foreground"],
                                 "selection_actors": [],
@@ -356,11 +368,17 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
                     (0..count).map(|n| serde_json::json!({"beginning":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),"new_details":[format!("相容细节{n}")],
                         "actors":input["foreground"],"selection_actors":selected,"unresolved":"尚待展开的行动"})).collect::<Vec<_>>()
                 } else {
+                    let mode = if self.gag_premise.is_some() {
+                        "volley"
+                    } else {
+                        "closing"
+                    };
                     (0..count).map(|n| serde_json::json!({
+                        "mode": mode,
                         "setup":format!("开端{n}：巧克力开始寻找一件喜欢的小物"),
                         "comic_mechanism":format!("一本正经地把小物当成重要线索{n}"),
                         "foil_or_ally":"香草冷静吐槽她根本没收好东西",
-                        "sample_line":"“这可是今天最重要的发现！”",
+                        "key_line":"“这可是今天最重要的发现！”",
                         "new_details":[format!("相容细节{n}")],
                         "actors":input["foreground"],
                         "selection_actors":selected,

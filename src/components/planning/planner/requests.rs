@@ -428,7 +428,7 @@ impl WorldPlanningSession<'_> {
             .as_ref()
             .ok_or_else(|| invalid("missing drama state"))?
             .creative;
-        if creative.reactive_cooldown_remaining > 0 || creative.running_gag.is_some() {
+        if creative.running_gag.is_some() {
             return Ok(None);
         }
         let request = Self::request_for::<

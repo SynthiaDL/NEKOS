@@ -98,6 +98,19 @@ pub enum ProposalContent {
         proposal: crate::components::planning::drama::events::SelectedEnvironmentProposal,
     },
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ProposalReferenceView<'a> {
+    pub reference: &'a str,
+    pub kind: ProposalKind,
+    pub owner_id: &'a str,
+}
+
+impl<'a> From<&'a Proposal> for ProposalReferenceView<'a> {
+    fn from(proposal: &'a Proposal) -> Self {
+        proposal.reference_view()
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "ProposalWire")]
 pub struct Proposal {
@@ -105,6 +118,13 @@ pub struct Proposal {
     pub content: ProposalContent,
 }
 impl Proposal {
+    pub fn reference_view(&self) -> ProposalReferenceView<'_> {
+        ProposalReferenceView {
+            reference: &self.reference,
+            kind: self.kind(),
+            owner_id: self.owner_id(),
+        }
+    }
     pub fn kind(&self) -> ProposalKind {
         match self.content {
             ProposalContent::Opening { .. } => ProposalKind::Opening,
@@ -576,7 +596,7 @@ mod wire_tests {
 
     #[test]
     fn proposal_wire_dispatches_content_by_kind() {
-        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"setup":"begin","comic_mechanism":"mechanism","foil_or_ally":"foil","sample_line":"line","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
+        let mut wire = json!({"reference":"p","kind":"opening","owner_id":"d","content":{"mode":"closing","setup":"begin","comic_mechanism":"mechanism","foil_or_ally":"foil","key_line":"line","new_details":[],"actors":["a"],"selection_actors":["a"],"unresolved":"next","gag_premise":null}});
         let opening: Proposal = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(opening.owner_id(), "d");
         assert_eq!(serde_json::to_value(opening).unwrap(), wire);

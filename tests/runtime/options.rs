@@ -2,7 +2,8 @@ use crate::common::{StartupFixture, checked_planning, load_config};
 use nekos::components::planning::PlanningTask;
 use nekos::components::planning::background::BackgroundAction;
 use nekos::components::planning::drama::events::{
-    ActualEvent, ComedyOpening, EventStatus, Hook, HookCandidate, HookStatus, RunningGag,
+    ActualEvent, ComedyBeatMode, ComedyOpening, EventStatus, Hook, HookCandidate, HookStatus,
+    RunningGag,
     RunningGagOrigin, RunningGagStatus, SelectedComedyBeat, StandaloneComedyKind,
 };
 use nekos::components::planning::drama::{Direction, DirectionCore, Status as DirectionStatus};
@@ -334,12 +335,12 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
     drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
         id: "beat-secret".into(),
         kind: StandaloneComedyKind::Reactive,
-        closing_beat: false,
         opening: ComedyOpening {
+            mode: ComedyBeatMode::Volley,
             setup: "SECRET_REACTIVE_PREMISE".into(),
             comic_mechanism: "SECRET_MECHANISM".into(),
-            foil_or_ally: "香草".into(),
-            sample_line: "SECRET_SAMPLE_LINE".into(),
+            foil_or_ally: Some("香草".into()),
+            key_line: "SECRET_SAMPLE_LINE".into(),
             new_details: vec![],
             actors: vec!["香草".into()],
             selection_actors: vec![],

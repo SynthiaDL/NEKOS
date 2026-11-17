@@ -1,6 +1,6 @@
 # 正文后的重复修正
 
-重复修正在 Writer 初稿之后，用一次独立调用同时检查逐人物的近期互动作用集中度和具体完整桥段复刻。它为返修提供局部 SOFT 调整授权，不是事实审校、规划重抽或强制满足的审美裁决。配置和推荐值以 [review.toml](../review.toml) 的 `[repetition]` 及 [runtime.toml](../runtime.toml) 的独立模型绑定为准；任务说明分别维护在 [指令](../prompts/review/repetition-instructions.md) 和 [问题](../prompts/review/repetition-question.md)，不由其他审校 prompt 拼出。
+重复修正在 Writer 初稿之后，用一次独立调用同时检查逐人物的近期互动作用集中度和具体完整桥段复刻。它为返修提供局部 SOFT 调整授权，不是事实审校、规划重抽或强制满足的审美裁决。配置和推荐值以 [review.toml](../review.toml) 的 `[repetition]` 及 [runtime.toml](../runtime.toml) 的独立模型绑定为准；任务说明维护在 [重复修正 prompt](../prompts/review/repetition.md)，不由其他审校 prompt 拼出。
 
 ## 判断对象与证据
 
@@ -16,7 +16,7 @@ replay 使用独立的桥段窗口，要求动作、台词作用、往返和收�
 
 ## 保留方向，调整具体演法
 
-Planning 向本功能提供明确的只读业务投影，区分当前选中方向、角色化、独立关系取向、尚未发生的 opening 和已提交的事件与请求；这些语义不从 prompt、诊断标签或人物名推断。规划本身的生命周期和优先级仍由 [Drama](drama-designer.md) 维护。
+Planning 向本功能提供明确的只读业务投影，区分当前选中方向、角色化、独立关系取向、尚未发生的 opening 和已提交的事件与请求；这些语义不从 prompt、诊断标签或人物名推断。`RepetitionView.proposals` 收窄为只读引用视图 `ProposalReferenceView { reference, kind, owner_id }`（不含完整提案 `content`），在保留 `references()`、`pending_opening_references()` 与 `proposals[].reference` 的同时消除提案正文重复及隐藏字段（`gag_premise`、`gag_id`、`departure_tier` 等）泄漏。规划本身的生命周期和优先级仍由 [Drama](drama-designer.md) 维护。
 
 有效的选中 facet、角色化及独立关系动机不因频率而取消。保护的是这次方向及实现约束，不是整个人物，也不是某套固定往返。当存在活跃或待收束的 `RunningGag` 时，`RepetitionView.active_running_gag`（含 `id`、`premise`、`actors`、`next_beat`、`closing_beat`、`prior_beats`）提供显式阶梯保护：围绕同一前提顺接 `current_input` 进行阶梯加码或完成顶格收束（`closing_beat = true`）的内容受保护，不得仅因延续同一搞笑主题或参与角色相同而判为 `recent` 作用集中或 `continue_committed_event_only`；仅当草稿无视 `current_input` 原地复刻 `prior_beats` 时才可触发局部修正。`pending_opening_references()` 同时覆盖 `reactive_comedy:*`、`comedy_escalation:*` 与 `environment:*` 提案引用，允许 `revise_uncommitted_opening` 局部修剪未提交包袱或环境提案的重复措辞。Writer 自行添加的旁观点评、揭短或其他重复作用仍在范围内；即使正在兑现玩耍或姐妹说笑，也可以改变具体的“动作、被逗、否认、继续做”演法。若消除重复必须取消有效方向，则保留方向。事实、人设和玩家边界上的真实冲突继续由已有专项处理，不由重复判断代替。
 
@@ -32,7 +32,7 @@ Planning 向本功能提供明确的只读业务投影，区分当前选中方�
 
 Review 将反馈作为显式的 `AuthorizedAdjustment` 合并进同一返修流程。是否需要返修由本轮全部 Finding 合并决定；没有其他修复且重复反馈为空时保留初稿。原有 Writer 业务返修预算不因本功能增加。返修后不再调用重复修正器；原有 verification 与 continuity 仍按原预算运行，两者均通过才接受修订稿。
 
-[终验](../prompts/review/verification-question.md) 接收软调整授权，但不检查去重是否完全落实，也不因重复残留或原笑点被删而判失败。它继续检查必须修复项、保留边界和返修新引入的实质错误。软调整不能用来撤销已提交事实、代写玩家、取消有效选中方向，或删除被保护的必要承接与首次反应。终验不会变成第二次重复审校。
+[终验](../prompts/review/verification.md) 接收软调整授权，但不检查去重是否完全落实，也不因重复残留或原笑点被删而判失败。它继续检查必须修复项、保留边界和返修新引入的实质错误。软调整不能用来撤销已提交事实、代写玩家、取消有效选中方向，或删除被保护的必要承接与首次反应。终验不会变成第二次重复审校。
 
 ## 归属、限制与验证
 

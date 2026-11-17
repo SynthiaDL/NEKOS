@@ -60,7 +60,7 @@ impl ReviewWorldContext {
                 }),
             )?,
             None => String::new(),
-        } + &metadata;
+        };
         let review_view = self.plan.review_view();
         self.expression_world_input = review_view
             .as_ref()
@@ -98,5 +98,20 @@ mod tests {
         first.merge("audit", &checked).unwrap();
         assert!(second.merge("audit", &checked).is_err());
         assert!(second.rejections().is_empty());
+    }
+
+    #[test]
+    fn writer_world_input_excludes_proposal_feedback_metadata_while_review_keeps_it() {
+        let ctx = ReviewWorldContext::new(None, 1).unwrap();
+        assert!(
+            !ctx.writer_world_input
+                .contains("## 创作提案审查引用与否决反馈")
+        );
+        assert!(!ctx.writer_world_input.contains("proposal_catalog"));
+        assert!(
+            ctx.review_world_input
+                .contains("## 创作提案审查引用与否决反馈")
+        );
+        assert!(ctx.review_world_input.contains("proposal_catalog"));
     }
 }

@@ -78,7 +78,7 @@ pub fn world_inputs(
     let writer = writer_world_input(inputs.writing_view(Some(state), turn), timing)?;
     let review = review_world_input(Some(&inputs), Some(&state.review_view(turn)))?;
     let feedback = proposal_feedback_input(&proposals, records);
-    Ok((writer + &feedback, review + &feedback))
+    Ok((writer, review + &feedback))
 }
 
 /// Production function settings are selected explicitly; experiment controls stay in the tool.

@@ -5,19 +5,21 @@
 ## 判定原则
 
 1. **必须存在明确的即时喜剧支点**（满足其一即可）：
-   - `current_input` 中包含荒诞决定、双关/谐音梗、故意或意外打错的词、反差感十足的冷面发言，或容易被猫娘／同伴歪解或当真的生活限制。
+   - `current_input` 中包含荒诞决定、双关/谐音梗、故意或意外打错的词、强词夺理的找补、反差感十足的冷面发言，或容易被猫娘／同伴歪解或当真的生活限制。
    - 刚提交的 `committed_turns` 末尾或当前现场中出现了鲜明反差、搞笑误会或可供眼前角色顺势接梗的即时画面。
 2. **严格禁止在以下基调下硬凑喜剧（必须 `should_trigger = false`）**：
    - `romantic_intimacy`：纯温存、亲吻、撒娇贴贴、安静依偎等亲密时刻。
    - `quiet_comfort`：安静喝茶休息、犯困小憩、温和的日常抚慰。
    - `serious_coordination`：认真核对订单、专注教学或备料、严肃安排工作或处理正事。
    - `routine_neutral`：平淡的动作过渡，没有任何好笑或可吐槽的抓手。
-3. **不强行制造笑料**：宁可漏掉一个勉强的梗，也绝不破坏温存、专注或平静的氛围。
+3. **只客观指出眼前支点，不替下游点菜或拽场外设定**：
+   - `hook_summary` 只客观概括 `current_input` 与刚发生的上一拍对话中可接招的现场言行矛盾，**不得越界联想本场对话未提及的远期背景设定、过往作品细节或替下游指定哪几个角色怎么演**。
+   - 宁可漏掉一个勉强的梗，也绝不破坏温存、专注或平静的氛围。
 
 ## 输出字段要求
 
 严格只返回符合请求 JSON Schema 的对象，不使用工具，不输出额外解释：
 - `should_trigger`：`true` 仅当 `tone_category == "riffable"` 且存在清晰支点；否则为 `false`。
 - `tone_category`：`"riffable"` | `"romantic_intimacy"` | `"quiet_comfort"` | `"serious_coordination"` | `"routine_neutral"` 之一。
-- `hook_summary`：当 `should_trigger == true` 时必填非空白的一句话，简述最值得接招的具体现场或发言支点；当 `should_trigger == false` 时必须为 `null`。
+- `hook_summary`：当 `should_trigger == true` 时必填非空白的一句话（不超过 60 字），客观简述眼前发言或现场动作中的可接招支点；当 `should_trigger == false` 时必须为 `null`。
 - `prohibition_reason`：当 `should_trigger == false` 时必填非空白的一句话，简述拦截原因（例如 `"纯温存亲密互动，不宜插科打诨"`）；当 `should_trigger == true` 时必须为 `null`。

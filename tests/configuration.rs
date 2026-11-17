@@ -1660,7 +1660,7 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .unwrap();
     let designer = planning.drama_designer.as_ref().unwrap().event_designer();
     assert!(designer.reactive_comedy.enabled);
-    assert_eq!(designer.reactive_comedy.cooldown_turns, 2);
+    assert_eq!(designer.reactive_comedy.candidate_count, 1);
     assert!((designer.reactive_comedy.probability - 1.0).abs() < f64::EPSILON);
     assert!(designer.comedy_escalation.enabled);
     assert_eq!(designer.comedy_escalation.soft_beats, 3);

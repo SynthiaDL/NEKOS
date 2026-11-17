@@ -563,7 +563,6 @@ impl WorldPlanningSession<'_> {
             &characters,
             &background.target_time,
             turn,
-            event_designer.reactive_comedy.cooldown_turns,
             event_designer.comedy_escalation.hard_max_beats,
             event_designer.environment.cooldown_turns,
             event_designer.environment.dedup_window,

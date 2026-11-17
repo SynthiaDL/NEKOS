@@ -345,7 +345,7 @@ async fn v24_to_v25_migration_initializes_environment_fields_and_rejects_malform
     let storage = Storage::open(&path).await.unwrap();
     let session = storage.get_session("session").await.unwrap();
     let migrated = planning_state(&storage, &session.boundary()).await.unwrap();
-    assert_eq!(migrated.version, 25);
+    assert_eq!(migrated.version, PlanningState::VERSION);
     let migrated_creative = &migrated.drama.as_ref().unwrap().creative;
     assert!(migrated_creative.environment_pressure.abs() < f64::EPSILON);
     assert_eq!(migrated_creative.environment_cooldown_remaining, 0);

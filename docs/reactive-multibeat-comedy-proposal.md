@@ -1,6 +1,6 @@
 # 反应式吐槽入口与多拍连续回加码机制提案
 
-状态：**已批准并实施**。本文档中的拟议架构、配置契约、状态迁移与验证要求已落地；当前已实施的生产契约详见 [Drama 规划](drama-designer.md#facet-喜剧机会)、[配置设计与迁移](configuration.md)、[持久化](persistence.md#v24-反应式吐槽与多拍连续回状态)、[正文重复修正](repetition.md) 与 [命令行](cli.md)。
+状态：**已批准并实施**。本文档中的拟议架构、配置契约、状态迁移与验证要求已落地；其中部分契约（`ComedyOpening` 的 `mode` / `key_line` / 可选 `foil_or_ally`、`WriterBrief` 剥离 `comic_mechanism` 与 `closing_beat`、`reactive_comedy.candidate_count = 1` 以及移除 `reactive_comedy` 机械冷却 `cooldown_turns` / `reactive_cooldown_remaining`）已由 [双模态喜剧节拍与跨阶段输入投影去重提案](comedy-climax-and-projection-proposal.md)（`v26`）进一步更新。当前已实施的生产契约详见 [Drama 规划](drama-designer.md#facet-喜剧机会)、[配置设计与迁移](configuration.md)、[持久化](persistence.md#v26-双模态喜剧节拍与反应式冷却移除)、[正文重复修正](repetition.md) 与 [命令行](cli.md)。
 
 ---
 
@@ -114,7 +114,7 @@
      - 若被打回的是 `ComedyEscalation` 且 `scope` 为 `RejectionScope::FuturePlan`，同步将该 `RunningGag` 置为 `Dropped` 归档。
 3. **`RepetitionView` 连续回阶梯保护**：
    - [src/components/planning/output.rs](../src/components/planning/output.rs) 的 `RepetitionView` 新增只读字段 `#[serde(skip_serializing_if = "Option::is_none")] pub active_running_gag: Option<RunningGagRepetitionView<'a>>`（暴露 `id`、`premise`、`actors`、`next_beat`、`closing_beat` 与 `prior_beats`），并将 `ReactiveComedy` 与 `ComedyEscalation` 纳入 `pending_opening_references()`，允许 `editable_scope = revise_uncommitted_opening` 在必要时局部修剪未提交包袱的重复措辞。
-   - 同步更新 [prompts/review/repetition-instructions.md](../prompts/review/repetition-instructions.md)：明确当 `active_running_gag` 存在时，**围绕同一核心前提顺接 `current_input` 做出的阶梯加码（新增荒唐条件、提高赌注、同伴进一步当真配合）或收束顶格受保护**，不得仅因延续同一搞笑主题判为 `recent` 作用集中或 `continue_committed_event_only`；但若正文未顺接玩家新输入、仅原地复述 `prior_beats` 已用过的同一句式与笑点而无实质推进，仍可正常发出局部软调整。
+   - 同步更新 [prompts/review/repetition.md](../prompts/review/repetition.md)：明确当 `active_running_gag` 存在时，**围绕同一核心前提顺接 `current_input` 做出的阶梯加码（新增荒唐条件、提高赌注、同伴进一步当真配合）或收束顶格受保护**，不得仅因延续同一搞笑主题判为 `recent` 作用集中或 `continue_committed_event_only`；但若正文未顺接玩家新输入、仅原地复述 `prior_beats` 已用过的同一句式与笑点而无实质推进，仍可正常发出局部软调整。
 
 ### 3.4 全显式独立配置契约（`runtime v7 -> v8`、`planning v6 -> v7`）
 

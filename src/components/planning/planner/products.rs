@@ -136,7 +136,11 @@ impl PlanReview {
         self.writing_view()
             .map(|writing| crate::components::planning::RepetitionView {
                 writing,
-                proposals: &self.proposals,
+                proposals: self
+                    .proposals
+                    .iter()
+                    .map(crate::components::planning::proposals::Proposal::reference_view)
+                    .collect(),
                 active_running_gag,
             })
     }

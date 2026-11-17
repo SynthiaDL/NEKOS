@@ -56,10 +56,11 @@ fn future_rejection_keeps_event_source_resolvable() {
             reason: String::new(),
         },
         opening: Some(nekos::components::planning::drama::events::ComedyOpening {
+            mode: nekos::components::planning::drama::events::ComedyBeatMode::Closing,
             setup: "start".into(),
             comic_mechanism: "mechanism".into(),
-            foil_or_ally: "foil".into(),
-            sample_line: "line".into(),
+            foil_or_ally: Some("foil".into()),
+            key_line: "line".into(),
             new_details: vec![],
             actors: vec![actor.clone()],
             selection_actors: vec![actor.clone()],

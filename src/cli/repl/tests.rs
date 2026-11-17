@@ -1127,7 +1127,6 @@ fn debug_state_and_config_and_planning_render_details() {
         }),
         reactive_comedy: Some(nekos::orchestrator::DebugReactiveComedyConfig {
             enabled: true,
-            cooldown_turns: 2,
             probability: 1.0,
             candidate_count: 3,
         }),
@@ -1217,10 +1216,11 @@ fn debug_drama_renders_comedy_opening_summary() {
                 reason: String::new(),
             },
             opening: Some(nekos::components::planning::drama::events::ComedyOpening {
+                mode: nekos::components::planning::drama::events::ComedyBeatMode::Closing,
                 setup: "把点心盒当成机密档案".into(),
                 comic_mechanism: "一本正经的歪理升级".into(),
-                foil_or_ally: "香草冷面拆穿".into(),
-                sample_line: "“这是绝密文件。”".into(),
+                foil_or_ally: Some("香草冷面拆穿".into()),
+                key_line: "“这是绝密文件。”".into(),
                 new_details: vec![],
                 actors: vec!["巧克力".into(), "香草".into()],
                 selection_actors: vec!["巧克力".into()],
@@ -1240,11 +1240,19 @@ fn debug_drama_renders_comedy_opening_summary() {
     let drama_summary = super::drama_debug::format(Some(&drama), 1, None).unwrap();
     assert!(drama_summary.contains("喜剧包袱核："), "{drama_summary}");
     assert!(
+        drama_summary.contains("模式：收束包袱 (closing)"),
+        "{drama_summary}"
+    );
+    assert!(
         drama_summary.contains("触发由头：把点心盒当成机密档案"),
         "{drama_summary}"
     );
     assert!(
         drama_summary.contains("喜剧机制：一本正经的歪理升级"),
+        "{drama_summary}"
+    );
+    assert!(
+        drama_summary.contains("收尾包袱句：“这是绝密文件。”"),
         "{drama_summary}"
     );
     let drama_draw =
@@ -1254,13 +1262,12 @@ fn debug_drama_renders_comedy_opening_summary() {
 }
 
 #[test]
-fn debug_drama_renders_running_gag_and_reactive_cooldown() {
+fn debug_drama_renders_running_gag() {
     use nekos::components::planning::drama::events::{
         RunningGag, RunningGagOrigin, RunningGagStatus,
     };
 
     let mut drama = nekos::components::planning::drama::DramaState::default();
-    drama.creative.reactive_cooldown_remaining = 2;
     drama.creative.running_gag = Some(RunningGag {
         id: "gag-debug-1".into(),
         origin: RunningGagOrigin::ReactiveComedy,
@@ -1275,7 +1282,7 @@ fn debug_drama_renders_running_gag_and_reactive_cooldown() {
         source_turn: 1,
     });
     let summary = super::drama_debug::format(Some(&drama), 2, None).unwrap();
-    assert!(summary.contains("反应式冷却剩余：2 轮"), "{summary}");
+    assert!(!summary.contains("反应式冷却剩余"), "{summary}");
     assert!(summary.contains("gag-debug-1"), "{summary}");
     assert!(summary.contains("把菜单当暗号"), "{summary}");
 }

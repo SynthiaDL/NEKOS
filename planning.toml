@@ -112,9 +112,8 @@ instructions_files = ["prompts/nekopara-shared-sequence-guide.md", "prompts/plan
 
 [drama_designer.event_designer.reactive_comedy]
 enabled = true
-cooldown_turns = 2
 probability = 1.0
-candidate_count = 3
+candidate_count = 1
 recent_events = 8
 history_window = 8
 timeout_seconds = 180

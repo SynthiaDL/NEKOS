@@ -774,6 +774,140 @@ pub(super) fn migrate_v24_to_v25(mut world: Value) -> crate::components::error::
     Ok(world)
 }
 
+fn migrate_v25_comedy_opening(
+    opening: &mut Value,
+    forced_mode: Option<&str>,
+) -> crate::components::error::Result<()> {
+    use crate::components::error::Error;
+    let obj = opening
+        .as_object_mut()
+        .ok_or(Error::IncompatiblePlanningState)?;
+    let sample_line = obj
+        .remove("sample_line")
+        .ok_or(Error::IncompatiblePlanningState)?;
+    if !sample_line.is_string() {
+        return Err(Error::IncompatiblePlanningState);
+    }
+    obj.insert("key_line".into(), sample_line);
+    let mode = match forced_mode {
+        Some(mode) => mode,
+        None => match obj.get("gag_premise") {
+            Some(Value::String(_)) => "volley",
+            Some(Value::Null) | None => "closing",
+            _ => return Err(Error::IncompatiblePlanningState),
+        },
+    };
+    obj.insert("mode".into(), json!(mode));
+    Ok(())
+}
+
+pub(super) fn migrate_v25_to_v26(mut world: Value) -> crate::components::error::Result<Value> {
+    use crate::components::error::Error;
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let drama = drama
+            .as_object_mut()
+            .ok_or(Error::IncompatiblePlanningState)?;
+        if let Some(directions) = drama.get_mut("directions") {
+            let directions = directions
+                .as_array_mut()
+                .ok_or(Error::IncompatiblePlanningState)?;
+            for direction in directions {
+                let row = direction
+                    .as_object_mut()
+                    .ok_or(Error::IncompatiblePlanningState)?;
+                if let Some(opening) = row.get_mut("opening")
+                    && !opening.is_null()
+                {
+                    migrate_v25_comedy_opening(opening, None)?;
+                }
+            }
+        }
+        if let Some(ended) = drama.get_mut("ended") {
+            let ended = ended
+                .as_array_mut()
+                .ok_or(Error::IncompatiblePlanningState)?;
+            for retired in ended {
+                let row = retired
+                    .as_object_mut()
+                    .ok_or(Error::IncompatiblePlanningState)?;
+                if let Some(direction) = row.get_mut("direction")
+                    && !direction.is_null()
+                {
+                    let dir = direction
+                        .as_object_mut()
+                        .ok_or(Error::IncompatiblePlanningState)?;
+                    if let Some(opening) = dir.get_mut("opening")
+                        && !opening.is_null()
+                    {
+                        migrate_v25_comedy_opening(opening, None)?;
+                    }
+                }
+            }
+        }
+        if let Some(creative) = drama.get_mut("creative")
+            && !creative.is_null()
+        {
+            let creative = creative
+                .as_object_mut()
+                .ok_or(Error::IncompatiblePlanningState)?;
+            if let Some(cooldown) = creative.remove("reactive_cooldown_remaining")
+                && cooldown.as_u64().is_none()
+            {
+                return Err(Error::IncompatiblePlanningState);
+            }
+            if let Some(beat) = creative.get_mut("selected_comedy_beat")
+                && !beat.is_null()
+            {
+                let beat = beat
+                    .as_object_mut()
+                    .ok_or(Error::IncompatiblePlanningState)?;
+                let closing_beat = beat
+                    .remove("closing_beat")
+                    .and_then(|v| v.as_bool())
+                    .ok_or(Error::IncompatiblePlanningState)?;
+                let opening = beat
+                    .get_mut("opening")
+                    .ok_or(Error::IncompatiblePlanningState)?;
+                migrate_v25_comedy_opening(
+                    opening,
+                    Some(if closing_beat { "closing" } else { "volley" }),
+                )?;
+            }
+            if let Some(rejections) = creative.get_mut("proposal_rejections") {
+                let rejections = rejections
+                    .as_array_mut()
+                    .ok_or(Error::IncompatiblePlanningState)?;
+                for record in rejections {
+                    let row = record
+                        .as_object_mut()
+                        .ok_or(Error::IncompatiblePlanningState)?;
+                    if let Some(original) = row.get_mut("original")
+                        && !original.is_null()
+                    {
+                        let orig = original
+                            .as_object_mut()
+                            .ok_or(Error::IncompatiblePlanningState)?;
+                        let is_comedy = matches!(
+                            orig.get("kind").and_then(Value::as_str),
+                            Some("opening" | "reactive_comedy" | "comedy_escalation")
+                        );
+                        if is_comedy {
+                            let content = orig
+                                .get_mut("content")
+                                .ok_or(Error::IncompatiblePlanningState)?;
+                            migrate_v25_comedy_opening(content, None)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    world["version"] = json!(26);
+    Ok(world)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1292,7 +1426,6 @@ mod tests {
         let decoded = PlanningState::decode(&v23.to_string()).unwrap();
         assert_eq!(decoded.version, PlanningState::VERSION);
         let drama = decoded.drama.as_ref().unwrap();
-        assert_eq!(drama.creative.reactive_cooldown_remaining, 0);
         assert!(drama.creative.selected_comedy_beat.is_none());
         assert!(!drama.creative.pending_reactive_review);
         assert!(drama.creative.running_gag.is_none());
@@ -1330,7 +1463,7 @@ mod tests {
         assert_eq!(v24["version"], 24);
 
         let decoded = PlanningState::decode(&v24.to_string()).unwrap();
-        assert_eq!(decoded.version, 25);
+        assert_eq!(decoded.version, PlanningState::VERSION);
         let drama = decoded.drama.as_ref().unwrap();
         assert!((drama.creative.environment_pressure - 0.0).abs() < f64::EPSILON);
         assert_eq!(drama.creative.environment_cooldown_remaining, 0);
@@ -1341,5 +1474,131 @@ mod tests {
         let mut invalid_v25 = serde_json::to_value(&decoded).unwrap();
         invalid_v25["drama"]["creative"]["environment_pressure"] = json!(-1.0);
         assert!(PlanningState::decode(&invalid_v25.to_string()).is_err());
+    }
+
+    #[test]
+    fn v25_to_v26_migrates_dual_mode_comedy_openings_beats_and_rejections() {
+        use crate::components::planning::drama::events::ComedyBeatMode;
+        use crate::components::planning::proposals::ProposalContent;
+
+        let mut v25 = serde_json::to_value(PlanningState::default()).unwrap();
+        v25["version"] = json!(25);
+        let legacy_opening = |line: &str, premise: Value| {
+            json!({
+                "setup": "起手",
+                "comic_mechanism": "一本正经",
+                "foil_or_ally": "香草吐槽",
+                "sample_line": line,
+                "new_details": [],
+                "actors": ["巧克力", "香草"],
+                "selection_actors": ["巧克力"],
+                "unresolved": "香草接招",
+                "gag_premise": premise
+            })
+        };
+        let mut legacy_beat_opening = legacy_opening("香草：历史前缀台词", Value::Null);
+        legacy_beat_opening["selection_actors"] = json!([]);
+        let drama = v25["drama"].as_object_mut().unwrap();
+        drama.insert(
+            "directions".into(),
+            json!([{
+                "direction": {
+                    "id": "d1",
+                    "selections": [],
+                    "created_turn": 1,
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "status": "pending",
+                    "evidence": [],
+                    "reason": "r"
+                },
+                "opening": legacy_opening("单发收束句", Value::Null)
+            }]),
+        );
+        drama.insert(
+            "ended".into(),
+            json!([{
+                "direction": {
+                    "direction": {
+                        "id": "d0",
+                        "selections": [],
+                        "created_turn": 0,
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "status": "completed",
+                        "evidence": [],
+                        "reason": "r"
+                    },
+                    "opening": legacy_opening("连续梗起手", json!("传球前提"))
+                },
+                "exit": "completed",
+                "turn": 1,
+                "reason": "done"
+            }]),
+        );
+        let creative = drama["creative"].as_object_mut().unwrap();
+        creative.insert("reactive_cooldown_remaining".into(), json!(2));
+        creative.insert(
+            "selected_comedy_beat".into(),
+            json!({
+                "id": "reactive-turn-5",
+                "kind": "reactive",
+                "closing_beat": false,
+                "opening": legacy_beat_opening
+            }),
+        );
+        let mut esc_rejection_opening = legacy_opening("加码台词", Value::Null);
+        esc_rejection_opening["selection_actors"] = json!([]);
+        creative.insert(
+            "proposal_rejections".into(),
+            json!([{
+                "turn": 4,
+                "sources": ["audit"],
+                "rejection": {
+                    "proposal_ref": "escalation:g1:turn-4",
+                    "scope": "current_proposal",
+                    "faulty_premise": "bad",
+                    "basis": "obs",
+                    "future_impact": null
+                },
+                "original": {
+                    "reference": "escalation:g1:turn-4",
+                    "kind": "comedy_escalation",
+                    "owner_id": "g1",
+                    "content": esc_rejection_opening
+                }
+            }]),
+        );
+
+        let decoded = PlanningState::decode(&v25.to_string()).unwrap();
+        assert_eq!(decoded.version, PlanningState::VERSION);
+        let drama = decoded.drama.as_ref().unwrap();
+        let dir_opening = drama.directions[0].opening.as_ref().unwrap();
+        assert_eq!(dir_opening.mode, ComedyBeatMode::Closing);
+        assert_eq!(dir_opening.key_line, "单发收束句");
+        let ended_opening = drama.ended[0].direction.opening.as_ref().unwrap();
+        assert_eq!(ended_opening.mode, ComedyBeatMode::Volley);
+        let beat = drama.creative.selected_comedy_beat.as_ref().unwrap();
+        assert_eq!(beat.opening.mode, ComedyBeatMode::Volley);
+        assert!(!beat.is_closing());
+        assert_eq!(beat.opening.key_line, "香草：历史前缀台词");
+        match &drama.creative.proposal_rejections[0].original.content {
+            ProposalContent::ComedyEscalation { opening, .. } => {
+                assert_eq!(opening.mode, ComedyBeatMode::Closing);
+                assert_eq!(opening.key_line, "加码台词");
+            }
+            other => panic!("unexpected rejection content: {other:?}"),
+        }
+
+        // Fake v26 carrying legacy fields must be rejected.
+        let mut fake_v26 = serde_json::to_value(&decoded).unwrap();
+        fake_v26["drama"]["creative"]["reactive_cooldown_remaining"] = json!(1);
+        assert!(PlanningState::decode(&fake_v26.to_string()).is_err());
+
+        // Malformed v25 missing closing_beat must be rejected.
+        let mut malformed_v25 = v25;
+        malformed_v25["drama"]["creative"]["selected_comedy_beat"]
+            .as_object_mut()
+            .unwrap()
+            .remove("closing_beat");
+        assert!(PlanningState::decode(&malformed_v25.to_string()).is_err());
     }
 }

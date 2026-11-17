@@ -43,7 +43,6 @@ impl<'a> CreativeView<'a> {
 /// Review needs event facts and proposals, not setup-generation bookkeeping.
 #[derive(Serialize)]
 struct ReviewCreativeView<'a> {
-    proposal_rejections: Vec<FeedbackView<'a>>,
     events: Vec<&'a events::ActualEvent>,
     hooks: Vec<HookView<'a>>,
     selected_payoff: Option<&'a String>,
@@ -86,7 +85,6 @@ impl DramaState {
             activity_coupling: &self.activity_coupling,
             activities: &self.activities,
             creative: ReviewCreativeView {
-                proposal_rejections: creative.proposal_rejections,
                 events: creative.events,
                 hooks: creative.hooks,
                 selected_payoff: creative.selected_payoff_hook_id,
@@ -221,6 +219,7 @@ mod tests {
             assert!(review.get(field).is_none(), "{field}");
         }
         assert!(review["creative"].get("setup_attempted").is_none());
+        assert!(review["creative"].get("proposal_rejections").is_none());
         assert_eq!(serde_json::to_value(&state).unwrap(), archived);
         let planner = serde_json::to_value(CreativeView::new(&state, true)).unwrap();
         assert_eq!(planner["setup_attempted"], serde_json::json!(["event"]));

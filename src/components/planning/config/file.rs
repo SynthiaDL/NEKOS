@@ -250,7 +250,6 @@ struct RawComedyStep {
 #[serde(deny_unknown_fields)]
 struct RawReactiveComedy {
     enabled: bool,
-    cooldown_turns: usize,
     probability: f64,
     candidate_count: usize,
     recent_events: usize,
@@ -334,7 +333,6 @@ fn reactive_comedy(
 ) -> Result<crate::components::planning::drama::events::ReactiveComedyConfig> {
     let config = crate::components::planning::drama::events::ReactiveComedyConfig {
         enabled: r.enabled,
-        cooldown_turns: r.cooldown_turns,
         probability: r.probability,
         candidate_count: r.candidate_count,
         recent_events: r.recent_events,

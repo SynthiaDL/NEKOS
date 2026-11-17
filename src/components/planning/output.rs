@@ -105,23 +105,20 @@ pub struct RunningGagRepetitionView<'a> {
 #[derive(Serialize)]
 pub struct RepetitionView<'a> {
     pub writing: WritingView<'a>,
-    pub proposals: &'a [super::proposals::Proposal],
+    pub proposals: Vec<super::proposals::ProposalReferenceView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_running_gag: Option<RunningGagRepetitionView<'a>>,
 }
 impl RepetitionView<'_> {
     pub fn references(&self) -> Vec<&str> {
-        self.proposals
-            .iter()
-            .map(|p| p.reference.as_str())
-            .collect()
+        self.proposals.iter().map(|p| p.reference).collect()
     }
     pub fn pending_opening_references(&self) -> Vec<&str> {
         self.proposals
             .iter()
             .filter(|p| {
                 matches!(
-                    p.kind(),
+                    p.kind,
                     super::proposals::ProposalKind::Opening
                         | super::proposals::ProposalKind::Payoff
                         | super::proposals::ProposalKind::ReactiveComedy
@@ -129,7 +126,7 @@ impl RepetitionView<'_> {
                         | super::proposals::ProposalKind::Environment
                 )
             })
-            .map(|p| p.reference.as_str())
+            .map(|p| p.reference)
             .collect()
     }
 }
@@ -346,16 +343,17 @@ mod repetition_tests {
             selection_actors: vec!["香草".into()],
             unresolved: "眼前互动".into(),
         };
-        let proposals = vec![
+        let proposals = [
             Proposal {
                 reference: "opening:d1:turn-4".into(),
                 content: ProposalContent::Opening {
                     direction_id: "d1".into(),
                     opening: crate::components::planning::drama::events::ComedyOpening {
+                        mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
                         setup: "起手".into(),
                         comic_mechanism: "机制".into(),
-                        foil_or_ally: "接招".into(),
-                        sample_line: "台词".into(),
+                        foil_or_ally: Some("接招".into()),
+                        key_line: "台词".into(),
                         new_details: vec![],
                         actors: vec!["香草".into()],
                         selection_actors: vec!["香草".into()],
@@ -394,7 +392,7 @@ mod repetition_tests {
         });
         let view = RepetitionView {
             writing: inputs.writing_view(None, 4),
-            proposals: &proposals,
+            proposals: proposals.iter().map(Proposal::reference_view).collect(),
             active_running_gag: None,
         };
         assert_eq!(
@@ -407,6 +405,7 @@ mod repetition_tests {
         );
         let payload = serde_json::to_value(&view).unwrap();
         assert_eq!(payload["proposals"][0]["reference"], "opening:d1:turn-4");
+        assert!(payload["proposals"][0].get("content").is_none());
         assert!(payload["writing"].get("appearances").is_none());
     }
 }
@@ -418,9 +417,9 @@ mod options_world_view_tests {
         drama::{
             Appearance, AppearanceBatch, Direction, DirectionCore, Facet, Selection, Status,
             events::{
-                ActualEvent, Citation, ComedyOpening, EventStatus, Hook, HookCandidate, HookStatus,
-                Opening, RunningGag, RunningGagOrigin, RunningGagStatus, SelectedComedyBeat,
-                SelectedPayoff, StandaloneComedyKind,
+                ActualEvent, Citation, ComedyBeatMode, ComedyOpening, EventStatus, Hook,
+                HookCandidate, HookStatus, Opening, RunningGag, RunningGagOrigin, RunningGagStatus,
+                SelectedComedyBeat, SelectedPayoff, StandaloneComedyKind,
             },
             realization::{Realization, Relationship, Scale},
         },
@@ -484,10 +483,11 @@ mod options_world_view_tests {
                 reason: "SECRET_DIRECTION_REASON".into(),
             },
             opening: Some(ComedyOpening {
+                mode: ComedyBeatMode::Volley,
                 setup: "SECRET_OPENING_SETUP".into(),
                 comic_mechanism: "SECRET_COMIC_MECHANISM".into(),
-                foil_or_ally: "香草".into(),
-                sample_line: "SECRET_SAMPLE_LINE".into(),
+                foil_or_ally: Some("香草".into()),
+                key_line: "SECRET_KEY_LINE".into(),
                 new_details: vec!["SECRET_NEW_DETAIL".into()],
                 actors: vec!["巧克力".into()],
                 selection_actors: vec!["巧克力".into()],
@@ -528,12 +528,12 @@ mod options_world_view_tests {
         drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
             id: "SECRET_BEAT_ID".into(),
             kind: StandaloneComedyKind::Reactive,
-            closing_beat: false,
             opening: ComedyOpening {
+                mode: ComedyBeatMode::Closing,
                 setup: "SECRET_BEAT_SETUP".into(),
                 comic_mechanism: "SECRET_BEAT_MECH".into(),
-                foil_or_ally: "巧克力".into(),
-                sample_line: "SECRET_BEAT_LINE".into(),
+                foil_or_ally: Some("巧克力".into()),
+                key_line: "SECRET_BEAT_LINE".into(),
                 new_details: vec![],
                 actors: vec!["香草".into()],
                 selection_actors: vec![],

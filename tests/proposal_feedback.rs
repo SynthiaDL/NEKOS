@@ -28,7 +28,7 @@ fn render_inputs(
         inputs,
         snapshot.map(|state| state.review_view(turn)).as_ref(),
     )?;
-    Ok((writer + &metadata, authority + &metadata))
+    Ok((writer, authority + &metadata))
 }
 
 fn fixture() -> DramaState {
@@ -233,10 +233,11 @@ fn opening_rejection_removes_only_creative_plan_and_preserves_actual_event() {
         let mut s = fixture();
         s.directions.push(Direction {
             opening: Some(nekos::components::planning::drama::events::ComedyOpening {
+                mode: ComedyBeatMode::Closing,
                 setup: "setup".into(),
                 comic_mechanism: "mechanism".into(),
-                foil_or_ally: "foil".into(),
-                sample_line: "line".into(),
+                foil_or_ally: Some("foil".into()),
+                key_line: "line".into(),
                 new_details: vec![],
                 actors: vec!["a".into()],
                 selection_actors: vec!["a".into()],
@@ -299,7 +300,15 @@ fn later_payoff_has_a_fresh_reference_and_carries_rejection_to_designer() {
         drama: Some(s),
         ..Default::default()
     };
-    let (writer, _) = render_inputs(None, Some(&world), &next, &records, 4).unwrap();
+    let inputs = nekos::components::planning::output::WorldInputs::from_background(
+        nekos::components::planning::background::BackgroundUpdate {
+            target_time: "clock".into(),
+            foreground: vec![],
+            updates: vec![],
+            visible: vec![],
+        },
+    );
+    let (writer, _) = render_inputs(Some(&inputs), Some(&world), &next, &records, 4).unwrap();
     assert!(writer.contains("现在想怎么改配方"));
     assert!(writer.contains("批准记录与她的抱怨并不矛盾"));
     assert!(!writer.contains("\"rejected\":true"));
@@ -407,4 +416,132 @@ fn merge_rejections(
 ) -> nekos::components::error::Result<()> {
     check_rejections(rejections, proposals, true)?.merge_into(records, source, turn);
     Ok(())
+}
+
+#[test]
+fn projection_dedup_and_internal_field_isolation_across_writer_review_and_repetition() {
+    use nekos::components::planning::{
+        RepetitionView,
+        background::BackgroundUpdate,
+        drama::{Direction, DirectionCore, Status},
+        output::WorldInputs,
+    };
+
+    let mut s = fixture();
+    s.directions.push(Direction {
+        core: DirectionCore {
+            id: "dir-1".into(),
+            selections: vec![],
+            created_turn: 3,
+            created_at: "2026-09-03T12:00:00+09:00".into(),
+            status: Status::Pending,
+            evidence: vec![],
+            reason: String::new(),
+        },
+        opening: Some(ComedyOpening {
+            mode: ComedyBeatMode::Volley,
+            setup: "把点心盒当成机密".into(),
+            comic_mechanism: "SECRET_COMIC_MECHANISM".into(),
+            foil_or_ally: Some("香草冷面拆穿".into()),
+            key_line: "这是机密点心！".into(),
+            new_details: vec![],
+            actors: vec!["红豆".into()],
+            selection_actors: vec!["红豆".into()],
+            unresolved: "香草是否接招".into(),
+            gag_premise: Some("SECRET_GAG_PREMISE".into()),
+        }),
+    });
+    s.creative.selected_comedy_beat = Some(SelectedComedyBeat {
+        id: "beat-1".into(),
+        kind: StandaloneComedyKind::Escalation {
+            gag_id: "SECRET_GAG_ID".into(),
+        },
+        opening: ComedyOpening {
+            mode: ComedyBeatMode::Closing,
+            setup: "加码收尾".into(),
+            comic_mechanism: "SECRET_BEAT_MECHANISM".into(),
+            foil_or_ally: None,
+            key_line: "直接封箱！".into(),
+            new_details: vec![],
+            actors: vec!["红豆".into()],
+            selection_actors: vec![],
+            unresolved: "收束".into(),
+            gag_premise: None,
+        },
+    });
+    s.creative.selected_environment = Some(SelectedEnvironmentProposal {
+        id: "env-1".into(),
+        trigger_kind: EnvironmentTriggerKind::Entry,
+        departure_tier: EnvironmentTier::Offbeat,
+        condition: "海风吹进窗台".into(),
+        sensory_details: vec!["窗帘轻轻鼓起".into()],
+        source_turn: 3,
+    });
+    let proposals = catalog(&s, 3);
+    let mut records = vec![];
+    merge_rejections(
+        &mut records,
+        &proposals,
+        &[rejection(RejectionScope::CurrentProposal)],
+        "audit",
+        3,
+    )
+    .unwrap();
+    apply(&mut s, &records);
+
+    let world = PlanningState {
+        drama: Some(s),
+        ..Default::default()
+    };
+    let inputs = WorldInputs::from_background(BackgroundUpdate {
+        target_time: "2026-09-03T12:05:00+09:00".into(),
+        foreground: vec!["红豆".into()],
+        updates: vec![],
+        visible: vec![],
+    })
+    .with_timing("2026-09-03T12:00:00+09:00", "2026-09-03T12:05:00+09:00");
+
+    let next_proposals = catalog(world.drama.as_ref().unwrap(), 3);
+    let (writer, review) = render_inputs(
+        Some(&inputs),
+        Some(&world),
+        &next_proposals,
+        &world.drama.as_ref().unwrap().creative.proposal_rejections,
+        3,
+    )
+    .unwrap();
+
+    // 1. writer_world_input must NOT contain proposal_catalog, hidden internal fields, or duplicate proposal_rejections.
+    assert!(!writer.contains("## 创作提案审查引用与否决反馈"));
+    assert!(!writer.contains("proposal_catalog"));
+    assert!(!writer.contains("SECRET_COMIC_MECHANISM"));
+    assert!(!writer.contains("SECRET_BEAT_MECHANISM"));
+    assert!(!writer.contains("SECRET_GAG_PREMISE"));
+    assert!(!writer.contains("SECRET_GAG_ID"));
+    assert!(!writer.contains("departure_tier"));
+    assert_eq!(writer.matches("\"proposal_rejections\"").count(), 1);
+
+    // 2. review_world_input contains proposal_rejections only once (under metadata, not duplicated in creative).
+    assert!(review.contains("## 创作提案审查引用与否决反馈"));
+    assert_eq!(review.matches("\"proposal_rejections\"").count(), 1);
+
+    // 3. RepetitionView JSON contains proposals[].reference without duplicating proposal content.
+    let rep_view = RepetitionView {
+        writing: inputs.writing_view(Some(&world), 3),
+        proposals: next_proposals
+            .iter()
+            .map(Proposal::reference_view)
+            .collect(),
+        active_running_gag: None,
+    };
+    let rep_json: serde_json::Value = serde_json::to_value(&rep_view).unwrap();
+    let rep_text = rep_json.to_string();
+    assert!(!rep_text.contains("SECRET_COMIC_MECHANISM"));
+    assert!(!rep_text.contains("SECRET_GAG_PREMISE"));
+    let rep_proposals = rep_json["proposals"].as_array().unwrap();
+    assert!(!rep_proposals.is_empty());
+    for item in rep_proposals {
+        assert!(item["reference"].is_string());
+        assert!(item.get("content").is_none());
+    }
 }

@@ -450,7 +450,6 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         drama.event_designer_mut().facet_comedy.enabled = false;
         drama.event_designer_mut().reactive_comedy.enabled = true;
         drama.event_designer_mut().reactive_comedy.probability = 1.0;
-        drama.event_designer_mut().reactive_comedy.cooldown_turns = 2;
     });
     let planner = Arc::new(EndpointClient::default());
     let creator = Arc::new(CreativeClient::default());
@@ -458,13 +457,13 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         storage.clone(),
         FakeWriter::successful(2),
         FakeReviewClient::passing(2),
-        config,
+        config.clone(),
     )
     .unwrap()
     .with_fixture_recognition(planner.clone())
     .fixture_client([PlanningTask::ReactiveGate], planner)
     .with_fixture_creative(creator.clone())
-    .fixture_client([PlanningTask::ReactiveComedy], creator);
+    .fixture_client([PlanningTask::ReactiveComedy], creator.clone());
 
     // Turn T: triggers ReactiveGate + single-beat ReactiveComedy, commits SelectedComedyBeat::Reactive.
     runtime
@@ -482,12 +481,27 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         .as_ref()
         .expect("Turn T must commit selected_comedy_beat");
     assert_eq!(beat.kind, StandaloneComedyKind::Reactive);
-    assert!(beat.closing_beat);
+    assert!(beat.is_closing());
     assert!(state_t0.creative.pending_reactive_review);
-    assert_eq!(state_t0.creative.reactive_cooldown_remaining, 0);
 
-    // Turn T+1: loads Turn T from SQLite, reconciles reactive_performed=Some(true), sets cooldown, clears beat.
-    runtime
+    // Turn T+1: loads Turn T from SQLite, reconciles reactive_performed=Some(true), clears beat.
+    let mut config_t1 = config.clone();
+    crate::typestate::edit_drama(&mut config_t1, |drama| {
+        drama.event_designer_mut().reactive_comedy.probability = 0.0;
+    });
+    let planner_t1 = Arc::new(EndpointClient::default());
+    let runtime_t1 = fixture_runtime(
+        storage.clone(),
+        FakeWriter::successful(2),
+        FakeReviewClient::passing(2),
+        config_t1,
+    )
+    .unwrap()
+    .with_fixture_recognition(planner_t1.clone())
+    .fixture_client([PlanningTask::ReactiveGate], planner_t1)
+    .with_fixture_creative(creator.clone())
+    .fixture_client([PlanningTask::ReactiveComedy], creator);
+    runtime_t1
         .run_turn(&session.id, "", "reactive-t1")
         .await
         .unwrap();
@@ -498,7 +512,6 @@ async fn reactive_comedy_persists_and_reconciles_across_sqlite_turns() {
         .unwrap();
     assert!(state_t1.creative.selected_comedy_beat.is_none());
     assert!(!state_t1.creative.pending_reactive_review);
-    assert_eq!(state_t1.creative.reactive_cooldown_remaining, 2);
 }
 
 #[tokio::test]
@@ -562,7 +575,7 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
             gag_id: gag_id.clone()
         }
     );
-    assert!(escalation_beat.closing_beat);
+    assert!(escalation_beat.is_closing());
 
     // Turn T+2: loads Turn T+1 (with Escalation beat) from SQLite, confirms Beat 2, archives Resolved.
     let runtime_t2 = escalation_runtime(storage.clone(), planner, None, 1, config);

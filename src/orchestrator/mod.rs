@@ -777,7 +777,6 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 let rc = &d.event_designer().reactive_comedy;
                 DebugReactiveComedyConfig {
                     enabled: rc.enabled,
-                    cooldown_turns: rc.cooldown_turns,
                     probability: rc.probability,
                     candidate_count: rc.candidate_count,
                 }
@@ -856,7 +855,6 @@ pub struct DebugFacetComedyConfig {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugReactiveComedyConfig {
     pub enabled: bool,
-    pub cooldown_turns: usize,
     pub probability: f64,
     pub candidate_count: usize,
 }

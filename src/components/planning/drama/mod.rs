@@ -777,10 +777,11 @@ mod tests {
         let (config, _, _) = intervention_fixture();
         let mut direction = test_direction(&config, "a", "game");
         direction.opening = Some(crate::components::planning::drama::events::ComedyOpening {
+            mode: crate::components::planning::drama::events::ComedyBeatMode::Closing,
             setup: "pick up rope".into(),
             comic_mechanism: "takes rope way too seriously".into(),
-            foil_or_ally: "b points out the obvious".into(),
-            sample_line: "this is a tactical rope".into(),
+            foil_or_ally: Some("b points out the obvious".into()),
+            key_line: "this is a tactical rope".into(),
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
@@ -943,10 +944,11 @@ mod tests {
         let (c, a, actors) = intervention_fixture();
         let checked = c.clone().check(&actors).unwrap();
         let opening = |actor: &str| super::events::ComedyOpening {
+            mode: super::events::ComedyBeatMode::Closing,
             setup: "start".into(),
             comic_mechanism: "mechanism".into(),
-            foil_or_ally: "foil".into(),
-            sample_line: "line".into(),
+            foil_or_ally: Some("foil".into()),
+            key_line: "line".into(),
             new_details: vec![],
             actors: vec![actor.into()],
             selection_actors: vec![actor.into()],
@@ -1189,7 +1191,6 @@ mod tests {
             comedy_revision: step,
             reactive_comedy: ReactiveComedyConfig {
                 enabled: false,
-                cooldown_turns: 2,
                 probability: 1.0,
                 candidate_count: 3,
                 recent_events: 8,
@@ -1495,10 +1496,11 @@ mod tests {
         let (config, _, _) = intervention_fixture();
         let mut direction = test_direction(&config, "a", "predicates");
         direction.opening = Some(events::ComedyOpening {
+            mode: events::ComedyBeatMode::Closing,
             setup: "begin".into(),
             comic_mechanism: "mechanism".into(),
-            foil_or_ally: "foil".into(),
-            sample_line: "line".into(),
+            foil_or_ally: Some("foil".into()),
+            key_line: "line".into(),
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
@@ -1912,18 +1914,19 @@ mod tests {
     #[test]
     fn reject_proposals_handles_reactive_comedy_and_comedy_escalation() {
         use crate::components::planning::drama::events::{
-            ComedyOpening, RunningGag, RunningGagOrigin, RunningGagStatus, SelectedComedyBeat,
-            StandaloneComedyKind,
+            ComedyBeatMode, ComedyOpening, RunningGag, RunningGagOrigin, RunningGagStatus,
+            SelectedComedyBeat, StandaloneComedyKind,
         };
         use crate::components::planning::proposals::{
             Proposal, ProposalContent, ProposalRejection, RejectionRecord, RejectionScope,
         };
 
         let opening = ComedyOpening {
+            mode: ComedyBeatMode::Volley,
             setup: "s".into(),
             comic_mechanism: "m".into(),
-            foil_or_ally: "f".into(),
-            sample_line: "l".into(),
+            foil_or_ally: Some("f".into()),
+            key_line: "l".into(),
             new_details: vec![],
             actors: vec!["a".into()],
             selection_actors: vec!["a".into()],
@@ -1934,7 +1937,6 @@ mod tests {
         rej_state.creative.selected_comedy_beat = Some(SelectedComedyBeat {
             id: "beat-r".into(),
             kind: StandaloneComedyKind::Reactive,
-            closing_beat: false,
             opening: opening.clone(),
         });
         rej_state.creative.pending_reactive_review = true;
@@ -1957,7 +1959,6 @@ mod tests {
         }]);
         assert!(rej_state.creative.selected_comedy_beat.is_none());
         assert!(!rej_state.creative.pending_reactive_review);
-        assert_eq!(rej_state.creative.reactive_cooldown_remaining, 0);
 
         let mut esc_rej_state = DramaState::default();
         esc_rej_state.creative.running_gag = Some(RunningGag {

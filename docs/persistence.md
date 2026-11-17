@@ -8,7 +8,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v25 加载、v16/v17/v18/v19/v20/v21/v22/v23/v24 迁移 |
+| [Planning persistence](../src/components/planning/persistence.rs) | 规划状态文档标识、编码与 v26 加载、v16/v17/v18/v19/v20/v21/v22/v23/v24/v25 迁移 |
 | [Writing persistence](../src/components/writing/persistence.rs) | 正文（v2 写入与 v1→v2 迁移）与 Writer 原生响应编解码、历史响应读取 |
 | [Options persistence](../src/components/options/persistence.rs) | 建议选项 `nekos.options`（v1）按边界存取与分叉继承复制 |
 | [ExpressionTasks persistence](../src/components/expression_tasks/persistence.rs) | 标签缓存命名空间与编解码 |
@@ -49,11 +49,11 @@ Fork 继承该边界已有的方向、事件、hooks 和拒绝反馈，不继承
 布局 v5 为 `generation_stages` 表增加可空列 `input TEXT`，记录模型调用阶段的动态 `request.input` 文本（不含静态 `instructions`、`schema` 与 `logical_context` 历史消息），本地诊断/抽签阶段以及从 v4 迁移的历史阶段保持为 `NULL`。
 布局 v4 将准备结果表 `activity_planner_steps(run_key, step_index, request_json, output_json)` 收敛为单键 `prepared_results(run_key, request_json, output_json)`（对 v2/v3 旧库保留 `step_index = 0` 的准备结果），并将 `scenes.in_world_time` 重命名为 `scenes.initial_time`、`generation_stages.provider` 重命名为 `generation_stages.backend`。布局 v3 将 `initial_documents` 和 `commit_documents` 中的 `nekos.world` 标识统一改为 `nekos.planning`，涵盖所有分支、初始状态及 tombstone；payload、文档版本和提交关系保持不变。转换由离线迁移工具在最终事务中执行，runtime 只读写当前标识与列名，不做双名称回退。若同一边界同时存在新旧文档标识，唯一键冲突使事务回滚，不覆盖任一记录。迁移前自动备份，失败不发布新版标记；重复执行当前版本不再转换。
 
-规划状态当前写入 v25，读取 v16–v24 时在组件边界迁移；v15 及更早世界明确拒绝。历史形状规范化与版本升级集中在 [state/migrate.rs](../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
+规划状态当前写入 v26，读取 v16–v25 时在组件边界迁移；v15 及更早世界明确拒绝。历史形状规范化与版本升级集中在 [state/migrate.rs](../src/components/planning/state/migrate.rs)，领域类型只保留当前字段。模型输出走当前契约校验，不经过存档规范化。
 
 SQLite 布局迁移由独立 workspace 包 [storage-migrate](../storage-migrate/README.md) 的 `nekos-storage-migrate` 执行。运行时打开空库时直接建立当前布局；打开已有数据库时先检查布局，旧布局、未知布局和较新版本均明确拒绝，不在启动时迁移。旧库需停止所有访问它的 runtime，再显式运行工具。普通读写只使用当前布局，不向旧业务表镜像写入。
 
-[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 6，与规划状态文档 v25 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
+[storage-schema/](../storage-schema/) 统一维护当前 SQL 布局和布局版本；runtime 与迁移工具共同依赖它，工具不依赖业务 runtime。当前 SQLite `user_version` 为 6，与规划状态文档 v26 各自演进。新库不建立已退出日常使用的历史业务表；迁移后的旧库保留转换所需的历史业务表、具名 marker 和已有备份，不能用“是否存在历史表”代替版本检查。
 
 `nekos.narrative` 文档当前写入 v2（仅含 `{ elapsed_minutes, narrative }`，启用 `deny_unknown_fields`）；读取 v1 历史存档时在 `Writing persistence` 边界通过 `migrate_v1_to_v2` 丢弃已退役的 `options` 字段，不原地改写旧库。建议选项单独编码为 `nekos.options`（v1，包含 `player_character`、`player_hint`、`attempt_id` 与 `options`），存放于 `derived_documents` 的 `"nekos.options"` 命名空间，按当前 `Boundary` 与 `player_character` 隔离读写；`:fork` / `:fork --before` 在分叉点存在同角色选项时通过 `copy_options_for_fork` 复制到新分支起始边界，后续父子分支各自重刷互不干扰。
 
@@ -148,3 +148,12 @@ v24 → v25 将规划状态文档升级至 **v25**（v16–v24 在 Planning 加�
 
 1. 为 `drama.creative` 显式初始化外生环境多样性状态：`environment_pressure = 0.0`、`environment_cooldown_remaining = 0`、`selected_environment = null`、`pending_environment_review = null`、`recent_realized_environments = []`，完整保留既有方向、实际事件、伏笔、`RunningGag`、角色化、关系计数与提案拒绝记录。
 2. 当前 `v25` 反序列化通过 `TryFrom` 严格校验有限非负 `environment_pressure`、`selected_environment` 非空白字段及 `1..=2` 条 `sensory_details`，拒绝残缺或矛盾快照；不原地批量改写历史提交行，随下一次正常回合原子提交逐步写入 v25。
+
+## v26 双模态喜剧节拍与反应式冷却移除
+
+v25 → v26 将规划状态文档升级至 **v26**（v16–v25 在 Planning 加载边界通过 `migrate_v25_to_v26` 链式迁入，v15 及更早继续明确拒绝；SQLite 表结构不变，无需运行 `nekos-storage-migrate`）：
+
+1. 移除 `drama.creative.reactive_cooldown_remaining`（同步从 `CreativeState` 移除反应式冷却字段）。
+2. 对 `drama.creative.selected_comedy_beat`：读取并移除外层布尔 `"closing_beat"`，将其内嵌 `opening` 的 `"mode"` 设为 `"closing"`（当 `closing_beat == true`）或 `"volley"`（当 `closing_beat == false`），并将 `"sample_line"` 重命名为 `"key_line"`。
+3. 对 `drama.directions[].opening`、`drama.ended[].direction.opening` 以及 `drama.creative.proposal_rejections[].original.content`（当 `kind` 为 `"opening"` | `"reactive_comedy"` | `"comedy_escalation"` 时）：将 `"sample_line"` 重命名为 `"key_line"`，并按 `gag_premise` 是否为非 `null` 字符串确定性写入 `"mode": "volley"` 或 `"closing"`（原非空字符串 `"foil_or_ally"` 保留为字符串）；缺失必需字段或类型非法时返回 `IncompatiblePlanningState`。
+4. 当前 `v26` 反序列化启用严格 `#[serde(deny_unknown_fields)]`（不使用 `#[serde(alias)]`），并在 `TryFrom` 中校验 `mode` 与 `gag_premise` 及非空白字段的域不变量（存量历史含前缀台词经无损迁移后允许保留）；不原地批量改写历史提交行，随下一次正常回合原子提交逐步写入 v26。

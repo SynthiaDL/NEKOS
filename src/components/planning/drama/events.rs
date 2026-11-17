@@ -47,7 +47,6 @@ impl FacetComedyConfig {
 #[serde(deny_unknown_fields)]
 pub struct ReactiveComedyConfig {
     pub enabled: bool,
-    pub cooldown_turns: usize,
     pub probability: f64,
     pub candidate_count: usize,
     pub recent_events: usize,
@@ -333,13 +332,22 @@ pub struct Openings {
     pub candidates: Vec<Opening>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ComedyBeatMode {
+    Closing,
+    Volley,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "ComedyOpeningWire")]
+#[schemars(with = "ComedyOpeningWire")]
 pub struct ComedyOpening {
+    pub mode: ComedyBeatMode,
     pub setup: String,
     pub comic_mechanism: String,
-    pub foil_or_ally: String,
-    pub sample_line: String,
+    pub foil_or_ally: Option<String>,
+    pub key_line: String,
     pub new_details: Vec<String>,
     pub actors: Vec<String>,
     pub selection_actors: Vec<String>,
@@ -347,12 +355,59 @@ pub struct ComedyOpening {
     pub gag_premise: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "ComedyOpening")]
+struct ComedyOpeningWire {
+    mode: ComedyBeatMode,
+    setup: String,
+    comic_mechanism: String,
+    foil_or_ally: Option<String>,
+    key_line: String,
+    new_details: Vec<String>,
+    actors: Vec<String>,
+    selection_actors: Vec<String>,
+    unresolved: String,
+    gag_premise: Option<String>,
+}
+
+impl TryFrom<ComedyOpeningWire> for ComedyOpening {
+    type Error = String;
+    fn try_from(w: ComedyOpeningWire) -> std::result::Result<Self, String> {
+        if w.setup.trim().is_empty()
+            || w.comic_mechanism.trim().is_empty()
+            || w.foil_or_ally.as_ref().is_some_and(|s| s.trim().is_empty())
+            || w.key_line.trim().is_empty()
+            || w.new_details.iter().any(|d| d.trim().is_empty())
+            || w.unresolved.trim().is_empty()
+            || w.gag_premise.as_ref().is_some_and(|p| p.trim().is_empty())
+        {
+            return Err("comedy opening fields must not be blank".into());
+        }
+        Ok(Self {
+            mode: w.mode,
+            setup: w.setup,
+            comic_mechanism: w.comic_mechanism,
+            foil_or_ally: w.foil_or_ally,
+            key_line: w.key_line,
+            new_details: w.new_details,
+            actors: w.actors,
+            selection_actors: w.selection_actors,
+            unresolved: w.unresolved,
+            gag_premise: w.gag_premise,
+        })
+    }
+}
+
 impl ComedyOpening {
     fn validate_core(&self, foreground: &[String]) -> bool {
         !self.setup.trim().is_empty()
             && !self.comic_mechanism.trim().is_empty()
-            && !self.foil_or_ally.trim().is_empty()
-            && !self.sample_line.trim().is_empty()
+            && self
+                .foil_or_ally
+                .as_ref()
+                .is_none_or(|s| !s.trim().is_empty())
+            && !self.key_line.trim().is_empty()
             && self.new_details.iter().all(|d| !d.trim().is_empty())
             && !self.unresolved.trim().is_empty()
             && self
@@ -736,8 +791,13 @@ pub enum StandaloneComedyKind {
 pub struct SelectedComedyBeat {
     pub id: String,
     pub kind: StandaloneComedyKind,
-    pub closing_beat: bool,
     pub opening: ComedyOpening,
+}
+
+impl SelectedComedyBeat {
+    pub fn is_closing(&self) -> bool {
+        self.opening.mode == ComedyBeatMode::Closing
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -745,13 +805,11 @@ pub struct SelectedComedyBeat {
 enum SelectedComedyBeatWire {
     Reactive {
         id: String,
-        closing_beat: bool,
         opening: ComedyOpening,
     },
     Escalation {
         id: String,
         gag_id: String,
-        closing_beat: bool,
         opening: ComedyOpening,
     },
 }
@@ -764,13 +822,11 @@ impl Serialize for SelectedComedyBeat {
         let wire = match &self.kind {
             StandaloneComedyKind::Reactive => SelectedComedyBeatWire::Reactive {
                 id: self.id.clone(),
-                closing_beat: self.closing_beat,
                 opening: self.opening.clone(),
             },
             StandaloneComedyKind::Escalation { gag_id } => SelectedComedyBeatWire::Escalation {
                 id: self.id.clone(),
                 gag_id: gag_id.clone(),
-                closing_beat: self.closing_beat,
                 opening: self.opening.clone(),
             },
         };
@@ -781,38 +837,25 @@ impl Serialize for SelectedComedyBeat {
 impl TryFrom<SelectedComedyBeatWire> for SelectedComedyBeat {
     type Error = String;
     fn try_from(w: SelectedComedyBeatWire) -> std::result::Result<Self, String> {
-        let (id, kind, closing_beat, opening) = match w {
-            SelectedComedyBeatWire::Reactive {
-                id,
-                closing_beat,
-                opening,
-            } => (id, StandaloneComedyKind::Reactive, closing_beat, opening),
+        let (id, kind, opening) = match w {
+            SelectedComedyBeatWire::Reactive { id, opening } => {
+                (id, StandaloneComedyKind::Reactive, opening)
+            }
             SelectedComedyBeatWire::Escalation {
                 id,
                 gag_id,
-                closing_beat,
                 opening,
             } => {
                 if gag_id.trim().is_empty() {
                     return Err("selected_comedy_beat escalation requires non-empty gag_id".into());
                 }
-                (
-                    id,
-                    StandaloneComedyKind::Escalation { gag_id },
-                    closing_beat,
-                    opening,
-                )
+                (id, StandaloneComedyKind::Escalation { gag_id }, opening)
             }
         };
         if id.trim().is_empty() || !opening.selection_actors.is_empty() {
             return Err("invalid selected_comedy_beat".into());
         }
-        Ok(Self {
-            id,
-            kind,
-            closing_beat,
-            opening,
-        })
+        Ok(Self { id, kind, opening })
     }
 }
 
@@ -928,7 +971,6 @@ pub struct CreativeState {
     pub setup_attempted_event_ids: Vec<String>,
     pub selected_payoff: Option<SelectedPayoff>,
     pub opening_trace: Option<serde_json::Value>,
-    pub reactive_cooldown_remaining: usize,
     pub selected_comedy_beat: Option<SelectedComedyBeat>,
     pub pending_reactive_review: bool,
     pub running_gag: Option<RunningGag>,
@@ -950,7 +992,6 @@ struct CreativeStateWire {
     selected_payoff: Option<String>,
     payoff_opening: Option<Opening>,
     opening_trace: Option<serde_json::Value>,
-    reactive_cooldown_remaining: usize,
     selected_comedy_beat: Option<SelectedComedyBeat>,
     pending_reactive_review: bool,
     running_gag: Option<RunningGag>,
@@ -1027,7 +1068,6 @@ impl TryFrom<CreativeStateWire> for CreativeState {
             setup_attempted_event_ids: w.setup_attempted_event_ids,
             selected_payoff,
             opening_trace: w.opening_trace,
-            reactive_cooldown_remaining: w.reactive_cooldown_remaining,
             selected_comedy_beat: w.selected_comedy_beat,
             pending_reactive_review: w.pending_reactive_review,
             running_gag: w.running_gag,
@@ -1050,7 +1090,7 @@ impl CreativeState {
         at: &str,
         turn: usize,
     ) -> Result<()> {
-        self.reconcile_with(review, committed, characters, at, turn, 2, 5, 2, 8)
+        self.reconcile_with(review, committed, characters, at, turn, 5, 2, 8)
     }
     #[allow(clippy::too_many_arguments)]
     pub fn reconcile_with(
@@ -1060,7 +1100,6 @@ impl CreativeState {
         characters: &[String],
         at: &str,
         turn: usize,
-        reactive_cooldown_turns: usize,
         hard_max_beats: usize,
         environment_cooldown_turns: usize,
         environment_dedup_window: usize,
@@ -1071,7 +1110,6 @@ impl CreativeState {
             characters,
             at,
             turn,
-            reactive_cooldown_turns,
             hard_max_beats,
             environment_cooldown_turns,
             environment_dedup_window,
@@ -1086,14 +1124,13 @@ impl CreativeState {
         characters: &[String],
         at: &str,
         turn: usize,
-        reactive_cooldown_turns: usize,
         hard_max_beats: usize,
         environment_cooldown_turns: usize,
         environment_dedup_window: usize,
     ) -> Result<Self> {
         self.update_event_ledger(review, committed, characters)?;
         self.update_hooks(review, committed, at, turn)?;
-        self.update_comedy_state(review, committed, reactive_cooldown_turns, hard_max_beats)?;
+        self.update_comedy_state(review, committed, hard_max_beats)?;
         self.update_environment_state(
             review,
             environment_cooldown_turns,
@@ -1277,17 +1314,10 @@ impl CreativeState {
         &mut self,
         review: &FactReview,
         committed: &[(usize, &str)],
-        reactive_cooldown_turns: usize,
         hard_max_beats: usize,
     ) -> Result<()> {
-        self.reactive_cooldown_remaining = self.reactive_cooldown_remaining.saturating_sub(1);
         match (self.pending_reactive_review, review.reactive_performed) {
-            (true, Some(performed)) => {
-                if performed {
-                    self.reactive_cooldown_remaining = reactive_cooldown_turns;
-                }
-            }
-            (false, None) => {}
+            (true, Some(_)) | (false, None) => {}
             _ => {
                 return Err(invalid(
                     "reactive_performed must be present iff a reactive comedy beat is pending review",
@@ -1331,9 +1361,6 @@ impl CreativeState {
                         gag.pending_resolution = false;
                         gag.status = RunningGagStatus::Resolved;
                         gag.end_reason = Some(r.reason.clone());
-                        if gag.origin == RunningGagOrigin::ReactiveComedy {
-                            self.reactive_cooldown_remaining = reactive_cooldown_turns;
-                        }
                         self.ended_running_gags.push(gag);
                     } else {
                         gag.status = RunningGagStatus::Active;
@@ -1543,7 +1570,7 @@ impl Serialize for CreativeState {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("CreativeStateWire", 17)?;
+        let mut state = serializer.serialize_struct("CreativeStateWire", 16)?;
         state.serialize_field("proposal_rejections", &self.proposal_rejections)?;
         state.serialize_field("events", &self.events)?;
         state.serialize_field("hooks", &self.hooks)?;
@@ -1557,10 +1584,6 @@ impl Serialize for CreativeState {
             &self.selected_payoff.as_ref().map(|p| &p.opening),
         )?;
         state.serialize_field("opening_trace", &self.opening_trace)?;
-        state.serialize_field(
-            "reactive_cooldown_remaining",
-            &self.reactive_cooldown_remaining,
-        )?;
         state.serialize_field("selected_comedy_beat", &self.selected_comedy_beat)?;
         state.serialize_field("pending_reactive_review", &self.pending_reactive_review)?;
         state.serialize_field("running_gag", &self.running_gag)?;
@@ -1654,10 +1677,9 @@ mod wire_tests {
     }
 
     #[test]
-    fn reconcile_with_tracks_reactive_cooldown_and_discards_unperformed_proposed_gag() {
+    fn reconcile_with_clears_reactive_review_and_discards_unperformed_proposed_gag() {
         let chars = vec!["a".to_owned(), "b".to_owned()];
         let mut state = CreativeState {
-            reactive_cooldown_remaining: 0,
             pending_reactive_review: true,
             ..Default::default()
         };
@@ -1666,9 +1688,8 @@ mod wire_tests {
             ..Default::default()
         };
         state
-            .reconcile_with(&review, &[], &chars, "2026-01-01T00:00:00Z", 1, 2, 5, 2, 8)
+            .reconcile_with(&review, &[], &chars, "2026-01-01T00:00:00Z", 1, 5, 2, 8)
             .unwrap();
-        assert_eq!(state.reactive_cooldown_remaining, 2);
         assert!(!state.pending_reactive_review);
 
         state
@@ -1678,13 +1699,11 @@ mod wire_tests {
                 &chars,
                 "2026-01-01T00:01:00Z",
                 2,
-                2,
                 5,
                 2,
                 8,
             )
             .unwrap();
-        assert_eq!(state.reactive_cooldown_remaining, 1);
 
         state.running_gag = Some(RunningGag {
             id: "gag-1".into(),
@@ -1717,7 +1736,6 @@ mod wire_tests {
                 &chars,
                 "2026-01-01T00:02:00Z",
                 3,
-                2,
                 5,
                 2,
                 8,
@@ -1764,7 +1782,6 @@ mod wire_tests {
                 &chars,
                 "2026-01-01T00:03:00Z",
                 4,
-                2,
                 5,
                 2,
                 8,
@@ -1774,7 +1791,6 @@ mod wire_tests {
         assert_eq!(active.status, RunningGagStatus::Active);
         assert_eq!(active.current_beat, 1);
         assert!(!active.pending_beat_review);
-        assert_eq!(state.reactive_cooldown_remaining, 0);
 
         state.running_gag.as_mut().unwrap().pending_beat_review = true;
         let beat2_close = FactReview {
@@ -1795,7 +1811,6 @@ mod wire_tests {
                 &chars,
                 "2026-01-01T00:04:00Z",
                 5,
-                2,
                 5,
                 2,
                 8,
@@ -1807,15 +1822,15 @@ mod wire_tests {
             state.ended_running_gags[0].status,
             RunningGagStatus::Resolved
         );
-        assert_eq!(state.reactive_cooldown_remaining, 2);
     }
 
     fn sample_wire_comedy_opening() -> ComedyOpening {
         ComedyOpening {
+            mode: ComedyBeatMode::Closing,
             setup: "巧克力把菜单看反了".into(),
             comic_mechanism: "一本正经地照着反面点单".into(),
-            foil_or_ally: "香草默默指正".into(),
-            sample_line: "“我要一份热冰沙！”".into(),
+            foil_or_ally: Some("香草默默指正".into()),
+            key_line: "“我要一份热冰沙！”".into(),
             new_details: vec!["菜单拿倒了".into()],
             actors: vec!["巧克力".into(), "香草".into()],
             selection_actors: vec![],
@@ -1829,26 +1844,29 @@ mod wire_tests {
         use crate::components::planning::state::PlanningState;
 
         let opening = sample_wire_comedy_opening();
-        // Exact Turn-73 wire shape from live SQLite session 01a1d37e-bf0a-7490-b247-ce943ab08680.
-        let turn_73_wire = json!({
-            "closing_beat": true,
+        let beat_wire = json!({
             "id": "reactive-turn-73",
             "kind": "reactive",
             "opening": opening,
         });
-        let parsed_beat: SelectedComedyBeat = serde_json::from_value(turn_73_wire.clone()).unwrap();
+        let parsed_beat: SelectedComedyBeat = serde_json::from_value(beat_wire.clone()).unwrap();
         assert_eq!(parsed_beat.id, "reactive-turn-73");
         assert_eq!(parsed_beat.kind, StandaloneComedyKind::Reactive);
-        assert!(parsed_beat.closing_beat);
-        assert_eq!(serde_json::to_value(&parsed_beat).unwrap(), turn_73_wire);
+        assert!(parsed_beat.is_closing());
+        assert_eq!(serde_json::to_value(&parsed_beat).unwrap(), beat_wire);
 
         // Unknown fields inside selected_comedy_beat must fail deserialization.
-        let mut with_unknown = turn_73_wire.clone();
+        let mut with_unknown = beat_wire.clone();
         with_unknown["unexpected"] = json!(123);
         assert!(serde_json::from_value::<SelectedComedyBeat>(with_unknown).is_err());
 
+        // Legacy closing_beat field on current SelectedComedyBeat must fail deserialization.
+        let mut with_legacy_closing = beat_wire.clone();
+        with_legacy_closing["closing_beat"] = json!(true);
+        assert!(serde_json::from_value::<SelectedComedyBeat>(with_legacy_closing).is_err());
+
         // Invalid reactive beat with gag_id must fail.
-        let mut reactive_with_gag_id = turn_73_wire;
+        let mut reactive_with_gag_id = beat_wire;
         reactive_with_gag_id["gag_id"] = json!("gag-1");
         assert!(serde_json::from_value::<SelectedComedyBeat>(reactive_with_gag_id).is_err());
 
@@ -1880,7 +1898,8 @@ mod wire_tests {
         };
         use crate::components::planning::state::PlanningState;
 
-        let opening = sample_wire_comedy_opening();
+        let mut opening = sample_wire_comedy_opening();
+        opening.mode = ComedyBeatMode::Volley;
         let mut ps = PlanningState::default();
         let drama = ps.drama.as_mut().unwrap();
         drama.creative.selected_comedy_beat = Some(SelectedComedyBeat {
@@ -1888,9 +1907,9 @@ mod wire_tests {
             kind: StandaloneComedyKind::Escalation {
                 gag_id: "gag-1".into(),
             },
-            closing_beat: false,
             opening: opening.clone(),
         });
+        assert!(!drama.creative.selected_comedy_beat.as_ref().unwrap().is_closing());
         drama.creative.running_gag = Some(RunningGag {
             id: "gag-1".into(),
             origin: RunningGagOrigin::FacetComedy,
