@@ -320,3 +320,63 @@ async fn narrative_v1_with_options_migrates_on_load_while_v2_rejects_unknown_fie
     let storage = Storage::open(&path).await.unwrap();
     assert!(load_context(&storage, "session").await.is_err());
 }
+
+#[tokio::test]
+async fn v24_to_v25_migration_initializes_environment_fields_and_rejects_malformed_v25() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("planning-v24.db");
+    let db = legacy_database(&path);
+    let mut v24 = serde_json::to_value(PlanningState::default()).unwrap();
+    v24["version"] = json!(24);
+    let creative = v24["drama"]["creative"].as_object_mut().unwrap();
+    for field in [
+        "environment_pressure",
+        "environment_cooldown_remaining",
+        "selected_environment",
+        "pending_environment_review",
+        "recent_realized_environments",
+    ] {
+        creative.remove(field);
+    }
+    let source = v24.to_string();
+    let native = json!({"role":"model","parts":[{"text":"native"}]}).to_string();
+    seed_legacy(&db, "session", &source, &source, &native);
+    nekos_storage_migrate::apply(&path).unwrap();
+    let storage = Storage::open(&path).await.unwrap();
+    let session = storage.get_session("session").await.unwrap();
+    let migrated = planning_state(&storage, &session.boundary()).await.unwrap();
+    assert_eq!(migrated.version, 25);
+    let migrated_creative = &migrated.drama.as_ref().unwrap().creative;
+    assert!(migrated_creative.environment_pressure.abs() < f64::EPSILON);
+    assert_eq!(migrated_creative.environment_cooldown_remaining, 0);
+    assert!(migrated_creative.selected_environment.is_none());
+    assert!(migrated_creative.pending_environment_review.is_none());
+    assert!(migrated_creative.recent_realized_environments.is_empty());
+
+    // Malformed v25 snapshots (negative pressure, blank condition, 0 or 3 sensory_details) are rejected.
+    let mut bad_pressure = serde_json::to_value(&migrated).unwrap();
+    bad_pressure["drama"]["creative"]["environment_pressure"] = json!(-1.0);
+    assert!(serde_json::from_value::<PlanningState>(bad_pressure).is_err());
+
+    let mut bad_sensory_empty = serde_json::to_value(&migrated).unwrap();
+    bad_sensory_empty["drama"]["creative"]["selected_environment"] = json!({
+        "id": "env-1",
+        "trigger_kind": "entry",
+        "departure_tier": "everyday",
+        "condition": "清晨海风略凉。",
+        "sensory_details": [],
+        "source_turn": 1
+    });
+    assert!(serde_json::from_value::<PlanningState>(bad_sensory_empty).is_err());
+
+    let mut bad_sensory_three = serde_json::to_value(&migrated).unwrap();
+    bad_sensory_three["drama"]["creative"]["selected_environment"] = json!({
+        "id": "env-1",
+        "trigger_kind": "entry",
+        "departure_tier": "everyday",
+        "condition": "清晨海风略凉。",
+        "sensory_details": ["一", "二", "三"],
+        "source_turn": 1
+    });
+    assert!(serde_json::from_value::<PlanningState>(bad_sensory_three).is_err());
+}

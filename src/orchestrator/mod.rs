@@ -795,6 +795,26 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     .get(&crate::components::planning::PlanningTask::ReactiveGate)
                     .copied()
             }),
+            environment: self.planner.as_ref().and_then(|p| p.drama()).map(|d| {
+                let env = &d.event_designer().environment;
+                DebugEnvironmentConfig {
+                    enabled: env.enabled,
+                    entry_probability: env.entry_probability,
+                    offbeat_probability: env.offbeat_probability,
+                    turn_pressure: env.turn_pressure,
+                    minute_cap: env.minute_cap,
+                    minutes_per_pressure: env.minutes_per_pressure,
+                    probability_divisor: env.probability_divisor,
+                    cooldown_turns: env.cooldown_turns,
+                    dedup_window: env.dedup_window,
+                    candidate_count: env.candidate_count,
+                }
+            }),
+            environment_gate_window: self.planner.as_ref().and_then(|p| {
+                p.input_windows
+                    .get(&crate::components::planning::PlanningTask::EnvironmentGate)
+                    .copied()
+            }),
             options: DebugOptionsConfig {
                 enabled: self.options.enabled,
                 option_count: self.options.option_count,
@@ -849,6 +869,20 @@ pub struct DebugComedyEscalationConfig {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugEnvironmentConfig {
+    pub enabled: bool,
+    pub entry_probability: f64,
+    pub offbeat_probability: f64,
+    pub turn_pressure: f64,
+    pub minute_cap: f64,
+    pub minutes_per_pressure: f64,
+    pub probability_divisor: f64,
+    pub cooldown_turns: usize,
+    pub dedup_window: usize,
+    pub candidate_count: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct DebugConfigInfo {
     pub backend_environments: Vec<String>,
     pub database_path: std::path::PathBuf,
@@ -868,6 +902,8 @@ pub struct DebugConfigInfo {
     pub reactive_comedy: Option<DebugReactiveComedyConfig>,
     pub comedy_escalation: Option<DebugComedyEscalationConfig>,
     pub reactive_gate_window: Option<usize>,
+    pub environment: Option<DebugEnvironmentConfig>,
+    pub environment_gate_window: Option<usize>,
     pub options: DebugOptionsConfig,
 }
 

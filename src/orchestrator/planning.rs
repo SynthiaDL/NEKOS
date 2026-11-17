@@ -136,6 +136,9 @@ impl<P: StructuredClient> PlanningPipeline<'_, P> {
         if let Some(task) = planner.reactive_gate_task()? {
             tasks.push(task);
         }
+        if let Some(task) = planner.environment_gate_task()? {
+            tasks.push(task);
+        }
         for task in &mut tasks {
             task.bind(context, &attempt_id, &request_id)?;
         }

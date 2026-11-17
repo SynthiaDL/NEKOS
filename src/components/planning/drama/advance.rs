@@ -19,6 +19,11 @@ pub(crate) enum CreativeTarget {
     ComedyEscalation {
         gag_id: String,
     },
+    Environment {
+        trigger_kind: super::events::EnvironmentTriggerKind,
+        departure_tier: super::events::EnvironmentTier,
+        stage_context: String,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -35,8 +40,15 @@ pub struct DramaAdvanceContext<'a> {
 impl crate::components::planning::planner::PreparedAdvance<'_> {
     /// Consume the checked snapshot; no caller can substitute a different state or context.
     pub(in crate::components::planning) fn advance(self) -> Result<(DramaState, RoundDecision)> {
-        let (assessment, foreground, ctx, mut snapshot, reviews, reactive_gate) =
-            self.into_advance_parts();
+        let (
+            assessment,
+            foreground,
+            ctx,
+            mut snapshot,
+            reviews,
+            reactive_gate,
+            environment_gate,
+        ) = self.into_advance_parts();
         crate::components::turns::time::timestamp(ctx.at)?;
         if ctx.turn == 0 {
             return Err(invalid("turn numbers start at one"));
@@ -53,11 +65,21 @@ impl crate::components::planning::planner::PreparedAdvance<'_> {
             foreground,
             &candidates,
             reviews,
-            reactive_gate.as_ref(),
+            AdvanceGates {
+                reactive: reactive_gate.as_ref(),
+                environment: environment_gate.as_ref(),
+            },
         )?;
         Ok((snapshot, decision))
     }
 }
+
+#[derive(Clone, Copy)]
+pub(super) struct AdvanceGates<'a> {
+    pub reactive: Option<&'a super::events::ReactiveGateVerdict>,
+    pub environment: Option<&'a super::events::EnvironmentGateVerdict>,
+}
+
 impl DramaState {
     pub(super) fn advance_inner(
         &mut self,
@@ -66,8 +88,10 @@ impl DramaState {
         foreground: &[String],
         candidates: &[super::Candidate],
         reviews: Vec<super::DirectionReview<super::ReviewChecked>>,
-        reactive_gate: Option<&super::events::ReactiveGateVerdict>,
+        gates: AdvanceGates<'_>,
     ) -> Result<RoundDecision> {
+        let reactive_gate = gates.reactive;
+        let environment_gate = gates.environment;
         let DramaAdvanceContext {
             config,
             turn,
@@ -130,9 +154,20 @@ impl DramaState {
                 .map(|g| g.id.clone())
         })
         .flatten();
+        let mut environment_target = None;
+        if allow_event_design
+            && payoff.is_none()
+            && escalation.is_none()
+            && a.block_new_reason.is_none()
+            && config.event_designer().environment.enabled
+        {
+            environment_target = self.draw_environment(ctx, environment_gate, &mut trace);
+        }
         let mut fast_comedy = None;
         if payoff.is_some() {
             trace.skip = Some("ready payoff takes priority".into());
+        } else if environment_target.is_some() {
+            trace.skip = Some("environment intervention takes priority".into());
         } else if self.cooldown_remaining > 0 {
             self.cooldown_remaining -= 1;
             trace.skip = Some("cooldown".into());
@@ -156,6 +191,7 @@ impl DramaState {
             payoff
                 .map(CreativeTarget::Payoff)
                 .or_else(|| escalation.map(|gag_id| CreativeTarget::ComedyEscalation { gag_id }))
+                .or(environment_target)
                 .or_else(|| {
                     fast_comedy.and_then(|facet_comedy| {
                         self.directions
@@ -236,6 +272,137 @@ impl DramaState {
         Ok(RoundDecision {
             allow_event_design,
             target,
+        })
+    }
+
+    fn draw_environment(
+        &mut self,
+        ctx: &DramaAdvanceContext<'_>,
+        environment_gate: Option<&super::events::EnvironmentGateVerdict>,
+        trace: &mut DramaTrace,
+    ) -> Option<CreativeTarget> {
+        use rand::{Rng, SeedableRng, rngs::StdRng};
+        use sha2::{Digest, Sha256};
+
+        let env_cfg = &ctx.config.event_designer().environment;
+        let pressure_before = self.creative.environment_pressure;
+        let cooldown_before = self.creative.environment_cooldown_remaining;
+
+        let Some(gate) = environment_gate else {
+            trace.environment = Some(super::trace::EnvironmentDrawTrace {
+                gate: None,
+                pressure_before,
+                cooldown_before,
+                increment: 0.0,
+                probability: 0.0,
+                roll: None,
+                triggered: false,
+                tier_probability: None,
+                tier_roll: None,
+                departure_tier: None,
+                skip: Some("gate_not_run".into()),
+                pressure_after: pressure_before,
+            });
+            return None;
+        };
+
+        let (increment, probability, label) = match gate.trigger_kind {
+            super::events::EnvironmentTriggerKind::None => {
+                trace.environment = Some(super::trace::EnvironmentDrawTrace {
+                    gate: Some(gate.clone()),
+                    pressure_before,
+                    cooldown_before,
+                    increment: 0.0,
+                    probability: 0.0,
+                    roll: None,
+                    triggered: false,
+                    tier_probability: None,
+                    tier_roll: None,
+                    departure_tier: None,
+                    skip: Some("gate_rejected".into()),
+                    pressure_after: pressure_before,
+                });
+                return None;
+            }
+            super::events::EnvironmentTriggerKind::Entry => {
+                (0.0, env_cfg.entry_probability, "environment-entry-v1")
+            }
+            super::events::EnvironmentTriggerKind::MidScene => {
+                if cooldown_before > 0 {
+                    trace.environment = Some(super::trace::EnvironmentDrawTrace {
+                        gate: Some(gate.clone()),
+                        pressure_before,
+                        cooldown_before,
+                        increment: 0.0,
+                        probability: 0.0,
+                        roll: None,
+                        triggered: false,
+                        tier_probability: None,
+                        tier_roll: None,
+                        departure_tier: None,
+                        skip: Some("environment_cooldown".into()),
+                        pressure_after: pressure_before,
+                    });
+                    return None;
+                }
+                let inc = env_cfg.turn_pressure
+                    + ctx.minutes.min(env_cfg.minute_cap) / env_cfg.minutes_per_pressure;
+                self.creative.environment_pressure += inc;
+                let prob = (self.creative.environment_pressure / env_cfg.probability_divisor)
+                    .min(1.0);
+                (inc, prob, "environment-mid-v1")
+            }
+        };
+
+        let mut rng =
+            StdRng::from_seed(Sha256::digest(format!("{}\n{label}", ctx.seed)).into());
+        let roll: f64 = rng.random();
+        let triggered = roll < probability;
+        if !triggered {
+            trace.environment = Some(super::trace::EnvironmentDrawTrace {
+                gate: Some(gate.clone()),
+                pressure_before,
+                cooldown_before,
+                increment,
+                probability,
+                roll: Some(roll),
+                triggered: false,
+                tier_probability: None,
+                tier_roll: None,
+                departure_tier: None,
+                skip: Some("probability_roll".into()),
+                pressure_after: self.creative.environment_pressure,
+            });
+            return None;
+        }
+
+        let mut tier_rng = StdRng::from_seed(
+            Sha256::digest(format!("{}\nenvironment-tier-v1", ctx.seed)).into(),
+        );
+        let tier_roll: f64 = tier_rng.random();
+        let departure_tier = if tier_roll < env_cfg.offbeat_probability {
+            super::events::EnvironmentTier::Offbeat
+        } else {
+            super::events::EnvironmentTier::Everyday
+        };
+        trace.environment = Some(super::trace::EnvironmentDrawTrace {
+            gate: Some(gate.clone()),
+            pressure_before,
+            cooldown_before,
+            increment,
+            probability,
+            roll: Some(roll),
+            triggered: true,
+            tier_probability: Some(env_cfg.offbeat_probability),
+            tier_roll: Some(tier_roll),
+            departure_tier: Some(departure_tier),
+            skip: None,
+            pressure_after: self.creative.environment_pressure,
+        });
+        Some(CreativeTarget::Environment {
+            trigger_kind: gate.trigger_kind,
+            departure_tier,
+            stage_context: gate.stage_context.clone().expect("checked"),
         })
     }
 }

@@ -65,6 +65,28 @@ pub struct WritingView<'a> {
     pub drama_directions: Option<super::drama::brief::WriterBrief<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relationship_characterization: Option<RelationshipView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment_proposal: Option<EnvironmentView<'a>>,
+}
+
+/// One turn's exogenous environment proposal for Writing, without internal tier/id metadata.
+#[derive(Serialize)]
+pub struct EnvironmentView<'a> {
+    pub trigger_kind: super::drama::events::EnvironmentTriggerKind,
+    pub condition: &'a str,
+    pub sensory_details: &'a [String],
+    pub contract: &'static str,
+}
+
+impl<'a> From<&'a super::drama::events::SelectedEnvironmentProposal> for EnvironmentView<'a> {
+    fn from(proposal: &'a super::drama::events::SelectedEnvironmentProposal) -> Self {
+        Self {
+            trigger_kind: proposal.trigger_kind,
+            condition: &proposal.condition,
+            sensory_details: &proposal.sensory_details,
+            contract: "本轮环境提案是外部客观现场实况与可感细节，不是角色反应或既定剧情。结合 condition 并按需择取 sensory_details 中的一两处自然带出现场；由直接受触动或形成行动意愿者发起动作或主张，后续出声者须直接承接前人言行形成互动链，严禁拆给不同角色做平行观景点评，也不代主控角色拍板去留或新路线。",
+        }
+    }
 }
 
 /// Read-only running gag progression context for repetition review.
@@ -104,6 +126,7 @@ impl RepetitionView<'_> {
                         | super::proposals::ProposalKind::Payoff
                         | super::proposals::ProposalKind::ReactiveComedy
                         | super::proposals::ProposalKind::ComedyEscalation
+                        | super::proposals::ProposalKind::Environment
                 )
             })
             .map(|p| p.reference.as_str())
@@ -173,6 +196,8 @@ pub struct ReviewView<'a> {
     drama: Option<super::drama::projection::StateView<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     relationship_characterization: Option<RelationshipView<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    environment_proposal: Option<EnvironmentView<'a>>,
 }
 
 impl WorldInputs {
@@ -191,6 +216,10 @@ impl WorldInputs {
             relationship_characterization: snapshot
                 .and_then(|s| s.relationships.selection_for_turn(turn))
                 .map(RelationshipView::from),
+            environment_proposal: snapshot
+                .and_then(|s| s.drama.as_ref())
+                .and_then(|d| d.creative.selected_environment.as_ref())
+                .map(EnvironmentView::from),
         }
     }
 }
@@ -206,6 +235,11 @@ impl super::state::PlanningState {
                 .relationships
                 .selection_for_turn(turn)
                 .map(RelationshipView::from),
+            environment_proposal: self
+                .drama
+                .as_ref()
+                .and_then(|d| d.creative.selected_environment.as_ref())
+                .map(EnvironmentView::from),
         }
     }
 

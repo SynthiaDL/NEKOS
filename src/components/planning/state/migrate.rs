@@ -752,6 +752,28 @@ pub(super) fn migrate_v23_to_v24(mut world: Value) -> crate::components::error::
     Ok(world)
 }
 
+pub(super) fn migrate_v24_to_v25(mut world: Value) -> crate::components::error::Result<Value> {
+    use crate::components::error::Error;
+    if let Some(drama) = world.get_mut("drama")
+        && !drama.is_null()
+    {
+        let drama = drama
+            .as_object_mut()
+            .ok_or(Error::IncompatiblePlanningState)?;
+        let creative = drama
+            .get_mut("creative")
+            .and_then(Value::as_object_mut)
+            .ok_or(Error::IncompatiblePlanningState)?;
+        creative.insert("environment_pressure".into(), json!(0.0));
+        creative.insert("environment_cooldown_remaining".into(), json!(0));
+        creative.insert("selected_environment".into(), Value::Null);
+        creative.insert("pending_environment_review".into(), Value::Null);
+        creative.insert("recent_realized_environments".into(), json!([]));
+    }
+    world["version"] = json!(25);
+    Ok(world)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1227,7 +1249,7 @@ mod tests {
     fn v22_to_v23_clears_legacy_openings_and_opening_rejections_only() {
         let old = v22_legacy_opening_fixture();
         let decoded = PlanningState::decode(&old.to_string()).unwrap();
-        assert_eq!(decoded.version, 24);
+        assert_eq!(decoded.version, PlanningState::VERSION);
         let drama = decoded.drama.as_ref().unwrap();
         assert!(drama.directions[0].opening.is_none());
         assert_eq!(drama.directions[0].core.id, "live-1");
@@ -1268,7 +1290,7 @@ mod tests {
         v23["drama"]["creative"]["proposal_rejections"] = json!([]);
 
         let decoded = PlanningState::decode(&v23.to_string()).unwrap();
-        assert_eq!(decoded.version, 24);
+        assert_eq!(decoded.version, PlanningState::VERSION);
         let drama = decoded.drama.as_ref().unwrap();
         assert_eq!(drama.creative.reactive_cooldown_remaining, 0);
         assert!(drama.creative.selected_comedy_beat.is_none());
@@ -1295,5 +1317,29 @@ mod tests {
             "source_turn": 1
         });
         assert!(PlanningState::decode(&invalid_v24.to_string()).is_err());
+    }
+
+    #[test]
+    fn v24_to_v25_migrates_environment_state_and_rejects_invalid_v25() {
+        let mut v23 = v22_legacy_opening_fixture();
+        v23["version"] = json!(23);
+        v23["drama"]["directions"][0]["opening"] = Value::Null;
+        v23["drama"]["ended"] = json!([]);
+        v23["drama"]["creative"]["proposal_rejections"] = json!([]);
+        let v24 = migrate_v23_to_v24(v23).unwrap();
+        assert_eq!(v24["version"], 24);
+
+        let decoded = PlanningState::decode(&v24.to_string()).unwrap();
+        assert_eq!(decoded.version, 25);
+        let drama = decoded.drama.as_ref().unwrap();
+        assert!((drama.creative.environment_pressure - 0.0).abs() < f64::EPSILON);
+        assert_eq!(drama.creative.environment_cooldown_remaining, 0);
+        assert!(drama.creative.selected_environment.is_none());
+        assert!(drama.creative.pending_environment_review.is_none());
+        assert!(drama.creative.recent_realized_environments.is_empty());
+
+        let mut invalid_v25 = serde_json::to_value(&decoded).unwrap();
+        invalid_v25["drama"]["creative"]["environment_pressure"] = json!(-1.0);
+        assert!(PlanningState::decode(&invalid_v25.to_string()).is_err());
     }
 }

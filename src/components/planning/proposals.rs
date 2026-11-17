@@ -69,6 +69,7 @@ pub enum ProposalKind {
     Payoff,
     ReactiveComedy,
     ComedyEscalation,
+    Environment,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProposalContent {
@@ -92,6 +93,10 @@ pub enum ProposalContent {
         gag_id: String,
         opening: crate::components::planning::drama::events::ComedyOpening,
     },
+    Environment {
+        id: String,
+        proposal: crate::components::planning::drama::events::SelectedEnvironmentProposal,
+    },
 }
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "ProposalWire")]
@@ -107,6 +112,7 @@ impl Proposal {
             ProposalContent::Payoff { .. } => ProposalKind::Payoff,
             ProposalContent::ReactiveComedy { .. } => ProposalKind::ReactiveComedy,
             ProposalContent::ComedyEscalation { .. } => ProposalKind::ComedyEscalation,
+            ProposalContent::Environment { .. } => ProposalKind::Environment,
         }
     }
     pub fn owner_id(&self) -> &str {
@@ -117,6 +123,7 @@ impl Proposal {
             }
             ProposalContent::ReactiveComedy { beat_id, .. } => beat_id,
             ProposalContent::ComedyEscalation { gag_id, .. } => gag_id,
+            ProposalContent::Environment { id, .. } => id,
         }
     }
 }
@@ -133,6 +140,7 @@ enum ProposalContentWire {
     ComedyOpening(crate::components::planning::drama::events::ComedyOpening),
     Opening(crate::components::planning::drama::events::Opening),
     Setup(crate::components::planning::drama::events::HookCandidate),
+    Environment(crate::components::planning::drama::events::SelectedEnvironmentProposal),
 }
 impl TryFrom<ProposalWire> for Proposal {
     type Error = String;
@@ -166,6 +174,12 @@ impl TryFrom<ProposalWire> for Proposal {
                 ProposalContent::ComedyEscalation {
                     gag_id: w.owner_id,
                     opening,
+                }
+            }
+            (ProposalKind::Environment, ProposalContentWire::Environment(proposal)) => {
+                ProposalContent::Environment {
+                    id: w.owner_id,
+                    proposal,
                 }
             }
             _ => return Err("proposal kind does not match content".into()),
@@ -255,6 +269,15 @@ pub fn catalog(state: &DramaState, turn: usize) -> Vec<Proposal> {
                 });
             }
         }
+    }
+    if let Some(env) = &state.creative.selected_environment {
+        out.push(Proposal {
+            reference: format!("environment:{}:turn-{turn}", env.id),
+            content: ProposalContent::Environment {
+                id: env.id.clone(),
+                proposal: env.clone(),
+            },
+        });
     }
     out
 }
@@ -526,6 +549,7 @@ impl Serialize for ProposalContent {
             | Self::ComedyEscalation { opening, .. } => opening.serialize(serializer),
             Self::Payoff { opening, .. } => opening.serialize(serializer),
             Self::Setup { candidate, .. } => candidate.serialize(serializer),
+            Self::Environment { proposal, .. } => proposal.serialize(serializer),
         }
     }
 }

@@ -10,6 +10,8 @@ mod common;
 mod creative;
 #[path = "runtime/drama.rs"]
 mod drama;
+#[path = "runtime/environment.rs"]
+mod environment;
 #[path = "runtime/expression_tasks.rs"]
 mod expression_tasks;
 #[path = "runtime/history.rs"]

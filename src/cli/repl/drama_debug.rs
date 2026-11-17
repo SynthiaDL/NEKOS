@@ -2,9 +2,9 @@
 use nekos::Result;
 use nekos::components::planning::drama::Direction;
 use nekos::components::planning::drama::DramaState;
-use nekos::components::planning::drama::events::EventStatus;
-use nekos::components::planning::drama::events::Hook;
-use nekos::components::planning::drama::events::HookStatus;
+use nekos::components::planning::drama::events::{
+    EnvironmentTier, EnvironmentTriggerKind, EventStatus, Hook, HookStatus,
+};
 use serde_json::{Value, json};
 use strum::VariantArray;
 
@@ -170,6 +170,21 @@ fn label(key: &str) -> &str {
         "ready_since" => "可回收起始轮",
         "event_id" => "事件 ID",
         "persona_facets" => "侧面重复度",
+        "environment" => "外生环境抽选",
+        "trigger_kind" => "触发时机",
+        "departure_tier" => "偏离度档位",
+        "stage_context" => "场景背景",
+        "condition" => "现场实况",
+        "sensory_details" => "感官锚点",
+        "tier_probability" => "罕见档概率",
+        "tier_roll" => "档位骰点",
+        "environment_pressure" => "环境压力",
+        "environment_cooldown_remaining" => "环境冷却剩余",
+        "selected_environment" => "本轮待展开环境",
+        "pending_environment_review" => "待核验环境",
+        "recent_realized_environments" => "近期已落地环境",
+        "environment_performed" => "环境是否落地",
+        "source_turn" => "来源轮次",
         _ => key,
     }
 }
@@ -200,6 +215,13 @@ fn translated(value: &str) -> &str {
         "direction capacity full" => "方向容量已满",
         "no cast actor has a legal counterpart in her scene" => "所选人物在所在场景均无合法对象",
         "already in an effective direction" => "已在有效方向中",
+        "entry" => "入场定调",
+        "mid_scene" => "中途推进",
+        "none" => "无",
+        "everyday" => "日常分化",
+        "offbeat" => "罕见反常",
+        "gate_rejected" => "门控静默",
+        "environment intervention takes priority" => "环境变数优先",
         _ => value,
     }
 }
@@ -210,7 +232,15 @@ fn scalar<'a>(value: &'a Value, key: &str) -> std::borrow::Cow<'a, str> {
         Value::String(s)
             if matches!(
                 key,
-                "status" | "exit" | "skip" | "reason" | "scale" | "relation" | "persona_facets"
+                "status"
+                    | "exit"
+                    | "skip"
+                    | "reason"
+                    | "scale"
+                    | "relation"
+                    | "persona_facets"
+                    | "trigger_kind"
+                    | "departure_tier"
             ) =>
         {
             translated(s).into()
@@ -428,6 +458,7 @@ fn summary(s: &DramaState, turn: usize) -> Result<String> {
         hook_line(&mut out, h)?;
     }
     write_comedy_summary(&mut out, s);
+    write_environment_summary(&mut out, s);
     out.push('\n');
     out.push_str(&draw(s, turn, false));
     Ok(out)
@@ -500,6 +531,89 @@ fn write_comedy_summary(out: &mut String, s: &DramaState) {
             ),
             1,
         );
+    }
+}
+
+fn environment_trigger_label(kind: EnvironmentTriggerKind) -> &'static str {
+    match kind {
+        EnvironmentTriggerKind::Entry => "入场定调",
+        EnvironmentTriggerKind::MidScene => "中途推进",
+        EnvironmentTriggerKind::None => "无",
+    }
+}
+
+fn environment_tier_label(tier: EnvironmentTier) -> &'static str {
+    match tier {
+        EnvironmentTier::Everyday => "日常分化",
+        EnvironmentTier::Offbeat => "罕见反常",
+    }
+}
+
+fn write_environment_summary(out: &mut String, s: &DramaState) {
+    out.push_str("\n外生环境多样性\n");
+    field(
+        out,
+        "环境压力",
+        &format!("{:.2}", s.creative.environment_pressure),
+        1,
+    );
+    field(
+        out,
+        "环境冷却剩余",
+        &format!("{} 轮", s.creative.environment_cooldown_remaining),
+        1,
+    );
+    if let Some(env) = &s.creative.selected_environment {
+        field(
+            out,
+            "本轮待展开环境",
+            &format!(
+                "{} ({} · {})",
+                env.id,
+                environment_trigger_label(env.trigger_kind),
+                environment_tier_label(env.departure_tier)
+            ),
+            1,
+        );
+        field(out, "现场实况", &env.condition, 2);
+        field(out, "感官锚点", &env.sensory_details.join("；"), 2);
+    } else {
+        field(out, "本轮待展开环境", "无", 1);
+    }
+    if let Some(pending) = &s.creative.pending_environment_review {
+        field(
+            out,
+            "待核验环境",
+            &format!(
+                "{} (第 {} 轮 · {} · {})",
+                pending.id,
+                pending.turn,
+                environment_trigger_label(pending.trigger_kind),
+                environment_tier_label(pending.departure_tier)
+            ),
+            1,
+        );
+        field(out, "现场实况", &pending.condition, 2);
+    } else {
+        field(out, "待核验环境", "无", 1);
+    }
+    if s.creative.recent_realized_environments.is_empty() {
+        field(out, "近期已落地环境", "无", 1);
+    } else {
+        for item in s.creative.recent_realized_environments.iter().rev() {
+            field(
+                out,
+                "近期已落地环境",
+                &format!(
+                    "第 {} 轮 · {} · {} · {}",
+                    item.turn,
+                    environment_trigger_label(item.trigger_kind),
+                    environment_tier_label(item.departure_tier),
+                    item.condition
+                ),
+                1,
+            );
+        }
     }
 }
 
@@ -605,6 +719,20 @@ fn detail(s: &DramaState, id: &str) -> Result<String> {
         Some(serde_json::to_value(g)?)
     } else if let Some(g) = s.creative.ended_running_gags.iter().find(|g| g.id == id) {
         Some(serde_json::to_value(g)?)
+    } else if let Some(e) = s
+        .creative
+        .selected_environment
+        .as_ref()
+        .filter(|e| e.id == id)
+    {
+        Some(serde_json::to_value(e)?)
+    } else if let Some(p) = s
+        .creative
+        .pending_environment_review
+        .as_ref()
+        .filter(|p| p.id == id)
+    {
+        Some(serde_json::to_value(p)?)
     } else {
         None
     };

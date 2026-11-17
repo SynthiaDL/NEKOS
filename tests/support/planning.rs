@@ -135,6 +135,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 PlanningTask::Events,
                 PlanningTask::Characterizations,
                 PlanningTask::ReactiveGate,
+                PlanningTask::EnvironmentGate,
             ]
             .into_iter()
             .map(|task| (task, "fixture instructions".into()))
@@ -148,6 +149,7 @@ fn settings(ctx: Boundary<'_>) -> nekos::Result<CheckedPlanningConfig> {
                 (PlanningTask::Relationships, 8),
                 (PlanningTask::Coupling, 8),
                 (PlanningTask::ReactiveGate, 4),
+                (PlanningTask::EnvironmentGate, 8),
             ]
             .into_iter()
             .collect(),

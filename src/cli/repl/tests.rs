@@ -1137,6 +1137,19 @@ fn debug_state_and_config_and_planning_render_details() {
             hard_max_beats: 5,
         }),
         reactive_gate_window: Some(4),
+        environment: Some(nekos::orchestrator::DebugEnvironmentConfig {
+            enabled: true,
+            entry_probability: 0.5,
+            offbeat_probability: 0.2,
+            turn_pressure: 1.0,
+            minute_cap: 30.0,
+            minutes_per_pressure: 10.0,
+            probability_divisor: 16.0,
+            cooldown_turns: 2,
+            dedup_window: 8,
+            candidate_count: 4,
+        }),
+        environment_gate_window: Some(8),
         options: nekos::orchestrator::DebugOptionsConfig {
             enabled: true,
             option_count: 3,
@@ -1161,6 +1174,12 @@ fn debug_state_and_config_and_planning_render_details() {
     assert!(
         config_str.contains(
             "侧面喜剧: 启用=true, 概率=0.25, 具备喜剧资格侧面=23/41, 候选数=3, 前置审校=false"
+        ),
+        "{config_str}"
+    );
+    assert!(
+        config_str.contains(
+            "环境多样性: 启用=true, 入场概率=0.5, 罕见概率=0.2, 轮次压力=1, 分钟上限=30, 分钟步长=10, 概率除数=16, 冷却轮数=2, 去重窗口=8, 候选数=4, 门控窗口=8"
         ),
         "{config_str}"
     );
@@ -1259,6 +1278,133 @@ fn debug_drama_renders_running_gag_and_reactive_cooldown() {
     assert!(summary.contains("反应式冷却剩余：2 轮"), "{summary}");
     assert!(summary.contains("gag-debug-1"), "{summary}");
     assert!(summary.contains("把菜单当暗号"), "{summary}");
+}
+
+#[test]
+fn debug_drama_and_attempt_render_environment_diversity_summaries() {
+    use nekos::components::planning::drama::events::{
+        EnvironmentTier, EnvironmentTriggerKind, PendingEnvironmentReview, RealizedEnvironment,
+        SelectedEnvironmentProposal,
+    };
+
+    let mut drama = nekos::components::planning::drama::DramaState::default();
+    drama.creative.environment_pressure = 3.5;
+    drama.creative.environment_cooldown_remaining = 2;
+    drama.creative.selected_environment = Some(SelectedEnvironmentProposal {
+        id: "env-debug-1".into(),
+        trigger_kind: EnvironmentTriggerKind::Entry,
+        departure_tier: EnvironmentTier::Offbeat,
+        condition: "港湾晨雾漫进街口，雾笛隔几十秒响一次。".into(),
+        sensory_details: vec![
+            "玻璃门外沿凝着一层细水汽。".into(),
+            "远处货船汽笛声低沉发闷。".into(),
+        ],
+        source_turn: 3,
+    });
+    drama.creative.pending_environment_review = Some(PendingEnvironmentReview {
+        id: "env-debug-0".into(),
+        trigger_kind: EnvironmentTriggerKind::MidScene,
+        departure_tier: EnvironmentTier::Everyday,
+        condition: "午后日光正盛，街对面店门前排起短队。".into(),
+        turn: 2,
+    });
+    drama.creative.recent_realized_environments.push(RealizedEnvironment {
+        turn: 1,
+        trigger_kind: EnvironmentTriggerKind::Entry,
+        departure_tier: EnvironmentTier::Everyday,
+        condition: "清晨微风干爽，路边槐花落了一地。".into(),
+    });
+    drama.last_trace = Some(serde_json::json!({
+        "turn": 3,
+        "skip": "environment intervention takes priority",
+        "environment": {
+            "gate": {
+                "trigger_kind": "entry",
+                "stage_context": "清晨开店迎客",
+                "prohibition_reason": null
+            },
+            "triggered": true,
+            "departure_tier": "offbeat"
+        }
+    }));
+
+    let summary = super::drama_debug::format(Some(&drama), 3, None).unwrap();
+    for expected in [
+        "外生环境多样性",
+        "环境压力：3.50",
+        "环境冷却剩余：2 轮",
+        "env-debug-1 (入场定调 · 罕见反常)",
+        "港湾晨雾漫进街口，雾笛隔几十秒响一次。",
+        "玻璃门外沿凝着一层细水汽。",
+        "env-debug-0 (第 2 轮 · 中途推进 · 日常分化)",
+        "第 1 轮 · 入场定调 · 日常分化 · 清晨微风干爽，路边槐花落了一地。",
+    ] {
+        assert!(summary.contains(expected), "missing {expected}: {summary}");
+    }
+
+    let draw_text =
+        super::drama_debug::format(Some(&drama), 3, Some(&super::command::DramaAction::Draw))
+            .unwrap();
+    assert!(
+        draw_text.contains("跳过常规抽选（环境变数优先）"),
+        "{draw_text}"
+    );
+    assert!(draw_text.contains("外生环境抽选"), "{draw_text}");
+    assert!(draw_text.contains("触发时机：入场定调"), "{draw_text}");
+    assert!(draw_text.contains("偏离度档位：罕见反常"), "{draw_text}");
+
+    let shown = super::drama_debug::format(
+        Some(&drama),
+        3,
+        Some(&super::command::DramaAction::Show("env-debug-1".into())),
+    )
+    .unwrap();
+    assert!(shown.contains("触发时机：入场定调"), "{shown}");
+
+    let attempt = nekos::contracts::persistence::GenerationAttempt {
+        id: "att-env-1".into(),
+        session_id: "sess-1".into(),
+        request_id: "req-1".into(),
+        parent_turn_id: None,
+        kind: nekos::contracts::persistence::AttemptKind::Turn,
+        status: nekos::contracts::persistence::AttemptStatus::Completed,
+        linked_turn_id: Some("turn-3".into()),
+        created_at: 1000,
+        finished_at: Some(1005),
+    };
+    let stages = vec![
+        nekos::contracts::persistence::GenerationStage {
+            attempt_id: "att-env-1".into(),
+            stage_index: 0,
+            stage: "drama_environment_gate".into(),
+            backend: "antigravity".into(),
+            model: "gemini-4-argon-low".into(),
+            input: Some("{}".into()),
+            output: r#"{"trigger_kind":"entry","stage_context":"清晨开店","prohibition_reason":null}"#.into(),
+            usage: Usage::ZERO,
+            duration_ms: 10,
+            request_attempts: 1,
+            retry_wait_ms: 0,
+        },
+        nekos::contracts::persistence::GenerationStage {
+            attempt_id: "att-env-1".into(),
+            stage_index: 1,
+            stage: "drama_environment_design".into(),
+            backend: "antigravity".into(),
+            model: "gemini-4-argon-low".into(),
+            input: Some("{}".into()),
+            output: r#"{"candidates":[{"condition":"港湾晨雾漫进街口。","sensory_details":["门边凝水汽。"]}]}"#.into(),
+            usage: Usage::ZERO,
+            duration_ms: 20,
+            request_attempts: 1,
+            retry_wait_ms: 0,
+        },
+    ];
+    let mut attempt_out = Vec::new();
+    super::terminal::render_attempt(&mut attempt_out, &attempt, &stages, false).unwrap();
+    let attempt_str = String::from_utf8(attempt_out).unwrap();
+    assert!(attempt_str.contains("[外生环境门控]"), "{attempt_str}");
+    assert!(attempt_str.contains("[外生环境候选构思]"), "{attempt_str}");
 }
 
 #[test]

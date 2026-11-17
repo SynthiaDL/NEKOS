@@ -6,6 +6,8 @@
 
 ## 当前文档
 
+已批准并实施：[外生环境多样性（Environment Diversity）设计提案](environment-diversity-proposal.md)；当前契约见 [Drama 规划](drama-designer.md#外生环境多样性environment-diversity)、[配置设计与迁移](configuration.md)、[运行时架构](runtime-architecture.md)、[持久化](persistence.md#v25-外生环境多样性状态)、[正文重复修正](repetition.md) 与 [命令行](cli.md)。
+
 已批准并实施：[建议选项（Options）独立重设计提案](options-redesign-proposal.md)；当前契约见 [配置设计与迁移](configuration.md)、[持久化](persistence.md)、[运行时架构](runtime-architecture.md) 与 [命令行](cli.md)。
 
 已批准、实施中：[LLM 后端配置与状态隔离提案](backend-isolation-proposal.md)。

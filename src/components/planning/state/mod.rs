@@ -1,6 +1,6 @@
 //! Persistent Planning component state: background facts, recognition progress, and
 //! dramatic proposals/control state. This is not a complete world-fact database.
-//! v24 is current; v16 through v23 migrate only at this stored-document boundary.
+//! v25 is current; v16 through v24 migrate only at this stored-document boundary.
 use crate::components::error::Error;
 use crate::components::error::Result;
 mod migrate;
@@ -29,7 +29,7 @@ impl Default for PlanningState {
     }
 }
 impl PlanningState {
-    pub const VERSION: u32 = 24;
+    pub const VERSION: u32 = 25;
     pub const MIN_COMPATIBLE_VERSION: u32 = 16;
 
     pub fn decode(raw: &str) -> Result<Self> {
@@ -83,6 +83,11 @@ impl PlanningState {
         };
         let value = if value["version"] == 23 {
             migrate::migrate_v23_to_v24(value)?
+        } else {
+            value
+        };
+        let value = if value["version"] == 24 {
+            migrate::migrate_v24_to_v25(value)?
         } else {
             value
         };

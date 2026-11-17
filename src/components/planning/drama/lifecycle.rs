@@ -384,6 +384,24 @@ impl DramaState {
                         self.creative.ended_running_gags.push(gag);
                     }
                 }
+                ProposalKind::Environment => {
+                    if self
+                        .creative
+                        .selected_environment
+                        .as_ref()
+                        .is_some_and(|e| e.id == r.original.owner_id())
+                    {
+                        self.creative.selected_environment = None;
+                    }
+                    if self
+                        .creative
+                        .pending_environment_review
+                        .as_ref()
+                        .is_some_and(|p| p.id == r.original.owner_id())
+                    {
+                        self.creative.pending_environment_review = None;
+                    }
+                }
             }
         }
     }

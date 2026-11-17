@@ -41,6 +41,9 @@ pub fn planning_enabled(
             d.event_designer().reactive_comedy.enabled
         }
         PlanningTask::ComedyEscalation => d.event_designer().comedy_escalation.enabled,
+        PlanningTask::EnvironmentGate | PlanningTask::EnvironmentDesign => {
+            d.event_designer().environment.enabled
+        }
         PlanningTask::ComedyReview | PlanningTask::ComedyRevision => {
             d.event_designer().comedy_review_enabled
                 && (d.event_designer().facet_comedy.enabled

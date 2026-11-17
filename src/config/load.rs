@@ -55,7 +55,7 @@ impl RuntimeConfigFile {
     pub fn load_backends(path: &Path) -> Result<super::LlmBackendsConfig> {
         let file =
             Self::parse(&super::files::read_path(path)?).map_err(|error| error.at_file(path))?;
-        if file.version != 10 {
+        if file.version != 11 {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 file.version
@@ -84,7 +84,7 @@ impl RuntimeConfigFile {
         path: &Path,
         mut environment: impl FnMut(&str) -> Option<String>,
     ) -> Result<StartupConfig> {
-        if self.version != 10 {
+        if self.version != 11 {
             return Err(Error::InvalidConfiguration(format!(
                 "unsupported runtime config version {}",
                 self.version

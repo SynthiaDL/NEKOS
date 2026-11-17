@@ -37,6 +37,12 @@ impl EndpointClient {
         {
             facts.reactive_performed = Some(true);
         }
+        if facts.environment_performed.is_none()
+            && r.schema["$defs"]["FactReview"]["properties"]["environment_performed"]["type"]
+                == "boolean"
+        {
+            facts.environment_performed = Some(true);
+        }
         if facts.running_gag.is_none()
             && let Some(gag) = state["creative"]
                 .get("pending_running_gag")
@@ -205,6 +211,7 @@ pub(crate) fn endpoint_prompts() -> StartupFixture {
         drama.event_designer_mut().facet_comedy.enabled = false;
         drama.event_designer_mut().reactive_comedy.enabled = false;
         drama.event_designer_mut().comedy_escalation.enabled = false;
+        drama.event_designer_mut().environment.enabled = false;
         *drama.turn_pressure_mut() = 12.0;
         // Most endpoint fixtures do not exercise characterization applicability.
         drama.characterizations_mut().enabled = false;

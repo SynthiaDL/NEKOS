@@ -32,8 +32,32 @@ pub(super) struct DramaTrace {
     pub realizations: Option<Vec<Selection>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reactive_comedy: Option<ReactiveComedyTrace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentDrawTrace>,
     pub pressure_after: f64,
     pub cooldown_after: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct EnvironmentDrawTrace {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<super::events::EnvironmentGateVerdict>,
+    pub pressure_before: f64,
+    pub cooldown_before: usize,
+    pub increment: f64,
+    pub probability: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roll: Option<f64>,
+    pub triggered: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier_probability: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier_roll: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub departure_tier: Option<super::events::EnvironmentTier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip: Option<String>,
+    pub pressure_after: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,6 +113,7 @@ impl DramaTrace {
             characterizations: None,
             realizations: None,
             reactive_comedy: None,
+            environment: None,
             pressure_after: state.pressure,
             cooldown_after: state.cooldown_remaining,
         }

@@ -725,6 +725,10 @@ fn print_stage_detail(
         writeln!(out, "[反应式吐槽生成]")?;
     } else if stage.stage == "drama_comedy_escalation" {
         writeln!(out, "[连续回加码规划]")?;
+    } else if stage.stage == "drama_environment_gate" {
+        writeln!(out, "[外生环境门控]")?;
+    } else if stage.stage == "drama_environment_design" {
+        writeln!(out, "[外生环境候选构思]")?;
     } else if stage.stage.starts_with("expression_task:") && stage.stage.ends_with(":decision") {
         writeln!(out, "[表达任务决策诊断]")?;
     }
@@ -928,6 +932,25 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             ce.enabled, ce.soft_beats, ce.hard_max_beats
         )?;
     }
+    if let Some(env) = &config.environment {
+        writeln!(
+            out,
+            "环境多样性: 启用={}, 入场概率={}, 罕见概率={}, 轮次压力={}, 分钟上限={}, 分钟步长={}, 概率除数={}, 冷却轮数={}, 去重窗口={}, 候选数={}, 门控窗口={}",
+            env.enabled,
+            env.entry_probability,
+            env.offbeat_probability,
+            env.turn_pressure,
+            env.minute_cap,
+            env.minutes_per_pressure,
+            env.probability_divisor,
+            env.cooldown_turns,
+            env.dedup_window,
+            env.candidate_count,
+            config
+                .environment_gate_window
+                .map_or_else(|| "-".into(), |w| w.to_string())
+        )?;
+    }
     let history_window = match config.options.history_window {
         nekos::components::context::HistorySelection::Full => "full".to_owned(),
         nekos::components::context::HistorySelection::Recent { turns } => turns.to_string(),
@@ -1080,7 +1103,7 @@ pub(super) fn render_planning(
     Ok(())
 }
 
-fn render_attempt(
+pub(super) fn render_attempt(
     out: &mut impl Write,
     attempt: &GenerationAttempt,
     stages: &[GenerationStage],

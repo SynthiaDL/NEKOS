@@ -94,6 +94,9 @@ struct EventCreative<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pending_running_gag: Option<PendingRunningGagView<'a>>,
     pending_reactive_beat: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending_environment_beat:
+        Option<&'a crate::components::planning::drama::events::PendingEnvironmentReview>,
 }
 #[derive(Serialize)]
 struct InteractionState<'a> {
@@ -218,6 +221,16 @@ struct ReactiveGateInput<'a> {
     player_character: &'a str,
     current_input: &'a str,
     committed_turns: Vec<CommittedTurn<'a>>,
+}
+#[derive(Serialize)]
+struct EnvironmentGateInput<'a> {
+    turn_number: usize,
+    current_time: &'a str,
+    player_character: &'a str,
+    foreground: &'a [String],
+    scene: &'a str,
+    committed_turns: Vec<CommittedTurn<'a>>,
+    current_input: &'a str,
 }
 /// The committed evidence and world projections needed after the draw, captured by value.
 pub(crate) struct CharacterizationSnapshot {
@@ -433,6 +446,42 @@ impl WorldPlanningSession<'_> {
                 current_input: self.input(),
                 committed_turns: self
                     .recent_committed_turns(self.input_window(PlanningTask::ReactiveGate)),
+            },
+        )?;
+        Ok(Some(request))
+    }
+    pub fn environment_gate_request(&self) -> Result<Option<StructuredRequest>> {
+        if !self.drama_enabled() {
+            return Ok(None);
+        }
+        let config = self.drama_config()?;
+        if !config.event_designer().environment.enabled {
+            return Ok(None);
+        }
+        let creative = &self
+            .state()
+            .drama
+            .as_ref()
+            .ok_or_else(|| invalid("missing drama state"))?
+            .creative;
+        if creative.running_gag.is_some() {
+            return Ok(None);
+        }
+        let request = Self::request_for::<
+            _,
+            crate::components::planning::drama::events::EnvironmentGateVerdict,
+        >(
+            PlanningTask::EnvironmentGate,
+            &self.instructions[&PlanningTask::EnvironmentGate],
+            &EnvironmentGateInput {
+                turn_number: self.context().next_turn_number(),
+                current_time: &self.context().current_time,
+                player_character: &self.context().session.player_character,
+                foreground: &self.state().background.foreground,
+                scene: &self.context().scene_context,
+                committed_turns: self
+                    .recent_committed_turns(self.input_window(PlanningTask::EnvironmentGate)),
+                current_input: self.input(),
             },
         )?;
         Ok(Some(request))
@@ -668,6 +717,7 @@ impl WorldPlanningSession<'_> {
         let schema = EventsResult::schema(
             pending_gag.map(|g| g.id.as_str()),
             state.creative.pending_reactive_review,
+            state.creative.pending_environment_review.is_some(),
         )?;
         self.recognition_request_with_schema(
             PlanningTask::Events,
@@ -691,6 +741,10 @@ impl WorldPlanningSession<'_> {
                             source_turn: g.source_turn,
                         }),
                         pending_reactive_beat: state.creative.pending_reactive_review,
+                        pending_environment_beat: state
+                            .creative
+                            .pending_environment_review
+                            .as_ref(),
                     },
                 },
             },

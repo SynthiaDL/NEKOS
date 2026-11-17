@@ -100,6 +100,71 @@ impl ComedyEscalationConfig {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct EnvironmentConfig {
+    pub enabled: bool,
+    pub entry_probability: f64,
+    pub offbeat_probability: f64,
+    pub turn_pressure: f64,
+    pub minute_cap: f64,
+    pub minutes_per_pressure: f64,
+    pub probability_divisor: f64,
+    pub cooldown_turns: usize,
+    pub dedup_window: usize,
+    pub candidate_count: usize,
+    pub recent_events: usize,
+    pub history_window: usize,
+    pub timeout_seconds: u64,
+    pub instructions: String,
+}
+impl EnvironmentConfig {
+    pub fn validate(&self) -> Result<()> {
+        if !self.entry_probability.is_finite() || !(0.0..=1.0).contains(&self.entry_probability) {
+            return Err(invalid(
+                "environment.entry_probability must be finite and in [0, 1]",
+            ));
+        }
+        if !self.offbeat_probability.is_finite()
+            || !(0.0..=1.0).contains(&self.offbeat_probability)
+        {
+            return Err(invalid(
+                "environment.offbeat_probability must be finite and in [0, 1]",
+            ));
+        }
+        if !self.turn_pressure.is_finite() || self.turn_pressure < 0.0 {
+            return Err(invalid(
+                "environment.turn_pressure must be finite and >= 0.0",
+            ));
+        }
+        if !self.minute_cap.is_finite() || self.minute_cap < 0.0 {
+            return Err(invalid("environment.minute_cap must be finite and >= 0.0"));
+        }
+        if !self.minutes_per_pressure.is_finite() || self.minutes_per_pressure <= 0.0 {
+            return Err(invalid(
+                "environment.minutes_per_pressure must be finite and > 0.0",
+            ));
+        }
+        if !self.probability_divisor.is_finite() || self.probability_divisor <= 0.0 {
+            return Err(invalid(
+                "environment.probability_divisor must be finite and > 0.0",
+            ));
+        }
+        if self.dedup_window == 0 {
+            return Err(invalid("environment.dedup_window must be >= 1"));
+        }
+        if self.candidate_count == 0 {
+            return Err(invalid("environment.candidate_count must be >= 1"));
+        }
+        if self.timeout_seconds == 0 {
+            return Err(invalid("environment.timeout_seconds must be >= 1"));
+        }
+        if self.instructions.trim().is_empty() {
+            return Err(invalid("environment.instructions must not be empty"));
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct CreativePlanningConfig {
     pub comedy_review_enabled: bool,
     pub facet_comedy: FacetComedyConfig,
@@ -110,6 +175,7 @@ pub struct CreativePlanningConfig {
     pub comedy_revision: ComedyStepConfig,
     pub reactive_comedy: ReactiveComedyConfig,
     pub comedy_escalation: ComedyEscalationConfig,
+    pub environment: EnvironmentConfig,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -227,6 +293,7 @@ pub struct FactReview {
     pub hooks: Vec<HookReview>,
     pub running_gag: Option<RunningGagReview>,
     pub reactive_performed: Option<bool>,
+    pub environment_performed: Option<bool>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -395,6 +462,151 @@ impl Serialize for ReactiveGateVerdict {
         }
         .serialize(serializer)
     }
+}
+
+#[derive(
+    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentTriggerKind {
+    Entry,
+    MidScene,
+    None,
+}
+
+#[derive(
+    strum::VariantArray, Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentTier {
+    Everyday,
+    Offbeat,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(try_from = "EnvironmentGateWire")]
+#[schemars(with = "EnvironmentGateWire")]
+pub struct EnvironmentGateVerdict {
+    pub trigger_kind: EnvironmentTriggerKind,
+    pub stage_context: Option<String>,
+    pub prohibition_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "EnvironmentGateVerdict")]
+struct EnvironmentGateWire {
+    trigger_kind: EnvironmentTriggerKind,
+    stage_context: Option<String>,
+    prohibition_reason: Option<String>,
+}
+
+impl TryFrom<EnvironmentGateWire> for EnvironmentGateVerdict {
+    type Error = String;
+    fn try_from(w: EnvironmentGateWire) -> std::result::Result<Self, String> {
+        match w.trigger_kind {
+            EnvironmentTriggerKind::None => {
+                if w.stage_context.is_some()
+                    || w.prohibition_reason
+                        .as_ref()
+                        .is_none_or(|s| s.trim().is_empty())
+                {
+                    return Err(
+                        "environment_gate none requires null stage_context and non-empty prohibition_reason"
+                            .into(),
+                    );
+                }
+            }
+            EnvironmentTriggerKind::Entry | EnvironmentTriggerKind::MidScene => {
+                if w.stage_context
+                    .as_ref()
+                    .is_none_or(|s| s.trim().is_empty())
+                    || w.prohibition_reason.is_some()
+                {
+                    return Err(
+                        "environment_gate trigger requires non-empty stage_context and null prohibition_reason"
+                            .into(),
+                    );
+                }
+            }
+        }
+        Ok(Self {
+            trigger_kind: w.trigger_kind,
+            stage_context: w.stage_context,
+            prohibition_reason: w.prohibition_reason,
+        })
+    }
+}
+
+impl Serialize for EnvironmentGateVerdict {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        EnvironmentGateWire {
+            trigger_kind: self.trigger_kind,
+            stage_context: self.stage_context.clone(),
+            prohibition_reason: self.prohibition_reason.clone(),
+        }
+        .serialize(serializer)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentCandidate {
+    pub condition: String,
+    pub sensory_details: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EnvironmentCandidates {
+    pub candidates: Vec<EnvironmentCandidate>,
+}
+
+impl EnvironmentCandidates {
+    pub fn schema(candidate_count: usize) -> Result<serde_json::Value> {
+        let mut schema = serde_json::to_value(schemars::schema_for!(Self))?;
+        schema["properties"]["candidates"]["maxItems"] = candidate_count.into();
+        if let Some(details) = schema["$defs"]["EnvironmentCandidate"]["properties"]
+            .get_mut("sensory_details")
+        {
+            details["minItems"] = 1.into();
+            details["maxItems"] = 2.into();
+        }
+        Ok(schema)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SelectedEnvironmentProposal {
+    pub id: String,
+    pub trigger_kind: EnvironmentTriggerKind,
+    pub departure_tier: EnvironmentTier,
+    pub condition: String,
+    pub sensory_details: Vec<String>,
+    pub source_turn: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PendingEnvironmentReview {
+    pub id: String,
+    pub trigger_kind: EnvironmentTriggerKind,
+    pub departure_tier: EnvironmentTier,
+    pub condition: String,
+    pub turn: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RealizedEnvironment {
+    pub turn: usize,
+    pub trigger_kind: EnvironmentTriggerKind,
+    pub departure_tier: EnvironmentTier,
+    pub condition: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -707,7 +919,7 @@ impl TryFrom<RunningGagWire> for RunningGag {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
 #[serde(try_from = "CreativeStateWire")]
 pub struct CreativeState {
     pub proposal_rejections: Vec<crate::components::planning::proposals::RejectionRecord>,
@@ -721,6 +933,11 @@ pub struct CreativeState {
     pub pending_reactive_review: bool,
     pub running_gag: Option<RunningGag>,
     pub ended_running_gags: Vec<RunningGag>,
+    pub environment_pressure: f64,
+    pub environment_cooldown_remaining: usize,
+    pub selected_environment: Option<SelectedEnvironmentProposal>,
+    pub pending_environment_review: Option<PendingEnvironmentReview>,
+    pub recent_realized_environments: Vec<RealizedEnvironment>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -738,6 +955,11 @@ struct CreativeStateWire {
     pending_reactive_review: bool,
     running_gag: Option<RunningGag>,
     ended_running_gags: Vec<RunningGag>,
+    environment_pressure: f64,
+    environment_cooldown_remaining: usize,
+    selected_environment: Option<SelectedEnvironmentProposal>,
+    pending_environment_review: Option<PendingEnvironmentReview>,
+    recent_realized_environments: Vec<RealizedEnvironment>,
 }
 impl TryFrom<CreativeStateWire> for CreativeState {
     type Error = String;
@@ -770,6 +992,34 @@ impl TryFrom<CreativeStateWire> for CreativeState {
         }) {
             return Err("ended_running_gags must have resolved or dropped status".into());
         }
+        if !w.environment_pressure.is_finite() || w.environment_pressure < 0.0 {
+            return Err("environment_pressure must be finite and non-negative".into());
+        }
+        if let Some(env) = &w.selected_environment
+            && (env.id.trim().is_empty()
+                || env.trigger_kind == EnvironmentTriggerKind::None
+                || env.condition.trim().is_empty()
+                || !(1..=2).contains(&env.sensory_details.len())
+                || env.sensory_details.iter().any(|d| d.trim().is_empty())
+                || env.source_turn == 0)
+        {
+            return Err("invalid selected_environment".into());
+        }
+        if let Some(pending) = &w.pending_environment_review
+            && (pending.id.trim().is_empty()
+                || pending.trigger_kind == EnvironmentTriggerKind::None
+                || pending.condition.trim().is_empty()
+                || pending.turn == 0)
+        {
+            return Err("invalid pending_environment_review".into());
+        }
+        if w.recent_realized_environments.iter().any(|e| {
+            e.turn == 0
+                || e.trigger_kind == EnvironmentTriggerKind::None
+                || e.condition.trim().is_empty()
+        }) {
+            return Err("invalid recent_realized_environments entry".into());
+        }
         Ok(Self {
             proposal_rejections: w.proposal_rejections,
             events: w.events,
@@ -782,6 +1032,11 @@ impl TryFrom<CreativeStateWire> for CreativeState {
             pending_reactive_review: w.pending_reactive_review,
             running_gag: w.running_gag,
             ended_running_gags: w.ended_running_gags,
+            environment_pressure: w.environment_pressure,
+            environment_cooldown_remaining: w.environment_cooldown_remaining,
+            selected_environment: w.selected_environment,
+            pending_environment_review: w.pending_environment_review,
+            recent_realized_environments: w.recent_realized_environments,
         })
     }
 }
@@ -795,7 +1050,7 @@ impl CreativeState {
         at: &str,
         turn: usize,
     ) -> Result<()> {
-        self.reconcile_with(review, committed, characters, at, turn, 2, 5)
+        self.reconcile_with(review, committed, characters, at, turn, 2, 5, 2, 8)
     }
     #[allow(clippy::too_many_arguments)]
     pub fn reconcile_with(
@@ -807,6 +1062,8 @@ impl CreativeState {
         turn: usize,
         reactive_cooldown_turns: usize,
         hard_max_beats: usize,
+        environment_cooldown_turns: usize,
+        environment_dedup_window: usize,
     ) -> Result<()> {
         *self = self.clone().reconciled(
             review,
@@ -816,6 +1073,8 @@ impl CreativeState {
             turn,
             reactive_cooldown_turns,
             hard_max_beats,
+            environment_cooldown_turns,
+            environment_dedup_window,
         )?;
         Ok(())
     }
@@ -829,10 +1088,17 @@ impl CreativeState {
         turn: usize,
         reactive_cooldown_turns: usize,
         hard_max_beats: usize,
+        environment_cooldown_turns: usize,
+        environment_dedup_window: usize,
     ) -> Result<Self> {
         self.update_event_ledger(review, committed, characters)?;
         self.update_hooks(review, committed, at, turn)?;
         self.update_comedy_state(review, committed, reactive_cooldown_turns, hard_max_beats)?;
+        self.update_environment_state(
+            review,
+            environment_cooldown_turns,
+            environment_dedup_window,
+        )?;
         self.clear_turn_selection();
         Ok(self)
     }
@@ -1097,10 +1363,48 @@ impl CreativeState {
         }
         Ok(())
     }
+    fn update_environment_state(
+        &mut self,
+        review: &FactReview,
+        environment_cooldown_turns: usize,
+        environment_dedup_window: usize,
+    ) -> Result<()> {
+        self.environment_cooldown_remaining =
+            self.environment_cooldown_remaining.saturating_sub(1);
+        match (
+            self.pending_environment_review.take(),
+            review.environment_performed,
+        ) {
+            (Some(pending), Some(performed)) => {
+                if performed {
+                    self.recent_realized_environments.push(RealizedEnvironment {
+                        turn: pending.turn,
+                        trigger_kind: pending.trigger_kind,
+                        departure_tier: pending.departure_tier,
+                        condition: pending.condition,
+                    });
+                    if self.recent_realized_environments.len() > environment_dedup_window {
+                        let excess =
+                            self.recent_realized_environments.len() - environment_dedup_window;
+                        self.recent_realized_environments.drain(..excess);
+                    }
+                    self.environment_cooldown_remaining = environment_cooldown_turns;
+                }
+            }
+            (None, None) => {}
+            _ => {
+                return Err(invalid(
+                    "environment_performed must be present iff an environment proposal is pending review",
+                ));
+            }
+        }
+        Ok(())
+    }
     fn clear_turn_selection(&mut self) {
         self.selected_payoff = None;
         self.selected_comedy_beat = None;
         self.pending_reactive_review = false;
+        self.selected_environment = None;
     }
     pub fn proposed_setups_at(&self, turn: usize) -> impl Iterator<Item = &Hook> {
         self.hooks.iter().filter(move |h| {
@@ -1239,7 +1543,7 @@ impl Serialize for CreativeState {
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("CreativeStateWire", 12)?;
+        let mut state = serializer.serialize_struct("CreativeStateWire", 17)?;
         state.serialize_field("proposal_rejections", &self.proposal_rejections)?;
         state.serialize_field("events", &self.events)?;
         state.serialize_field("hooks", &self.hooks)?;
@@ -1261,6 +1565,20 @@ impl Serialize for CreativeState {
         state.serialize_field("pending_reactive_review", &self.pending_reactive_review)?;
         state.serialize_field("running_gag", &self.running_gag)?;
         state.serialize_field("ended_running_gags", &self.ended_running_gags)?;
+        state.serialize_field("environment_pressure", &self.environment_pressure)?;
+        state.serialize_field(
+            "environment_cooldown_remaining",
+            &self.environment_cooldown_remaining,
+        )?;
+        state.serialize_field("selected_environment", &self.selected_environment)?;
+        state.serialize_field(
+            "pending_environment_review",
+            &self.pending_environment_review,
+        )?;
+        state.serialize_field(
+            "recent_realized_environments",
+            &self.recent_realized_environments,
+        )?;
         state.end()
     }
 }
@@ -1348,7 +1666,7 @@ mod wire_tests {
             ..Default::default()
         };
         state
-            .reconcile_with(&review, &[], &chars, "2026-01-01T00:00:00Z", 1, 2, 5)
+            .reconcile_with(&review, &[], &chars, "2026-01-01T00:00:00Z", 1, 2, 5, 2, 8)
             .unwrap();
         assert_eq!(state.reactive_cooldown_remaining, 2);
         assert!(!state.pending_reactive_review);
@@ -1362,6 +1680,8 @@ mod wire_tests {
                 2,
                 2,
                 5,
+                2,
+                8,
             )
             .unwrap();
         assert_eq!(state.reactive_cooldown_remaining, 1);
@@ -1391,7 +1711,17 @@ mod wire_tests {
             ..Default::default()
         };
         state
-            .reconcile_with(&review_fail, &[], &chars, "2026-01-01T00:02:00Z", 3, 2, 5)
+            .reconcile_with(
+                &review_fail,
+                &[],
+                &chars,
+                "2026-01-01T00:02:00Z",
+                3,
+                2,
+                5,
+                2,
+                8,
+            )
             .unwrap();
         assert!(state.running_gag.is_none());
         assert!(state.ended_running_gags.is_empty());
@@ -1436,6 +1766,8 @@ mod wire_tests {
                 4,
                 2,
                 5,
+                2,
+                8,
             )
             .unwrap();
         let active = state.running_gag.as_ref().unwrap();
@@ -1465,6 +1797,8 @@ mod wire_tests {
                 5,
                 2,
                 5,
+                2,
+                8,
             )
             .unwrap();
         assert!(state.running_gag.is_none());

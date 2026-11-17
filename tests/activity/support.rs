@@ -43,6 +43,7 @@ pub(super) fn fixture(
     config.event_designer_mut().facet_comedy.enabled = false;
     config.event_designer_mut().reactive_comedy.enabled = false;
     config.event_designer_mut().comedy_escalation.enabled = false;
+    config.event_designer_mut().environment.enabled = false;
     config.intervention_mut().activity_coupling.enabled = false;
     config
         .intervention_mut()

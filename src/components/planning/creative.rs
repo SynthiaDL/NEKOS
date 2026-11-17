@@ -105,6 +105,14 @@ pub(crate) struct ComedyEscalationTask {
     past_soft_horizon: bool,
     allowed_decisions: Vec<super::designer::EscalationDecision>,
 }
+#[derive(Clone, Serialize)]
+pub(crate) struct EnvironmentDesignTask {
+    trigger_kind: crate::components::planning::drama::events::EnvironmentTriggerKind,
+    departure_tier: crate::components::planning::drama::events::EnvironmentTier,
+    stage_context: String,
+    recent_realized_environments:
+        Vec<crate::components::planning::drama::events::RealizedEnvironment>,
+}
 
 fn same_origin<T: PartialEq>(actual: &T, expected: &T) -> Result<()> {
     if actual != expected {
@@ -136,14 +144,19 @@ pub(crate) enum OpeningPlan {
         task: ComedyEscalationTask,
         foreground: Vec<String>,
     },
+    EnvironmentDesign {
+        task: EnvironmentDesignTask,
+        foreground: Vec<String>,
+    },
 }
 impl OpeningPlan {
     fn comedy(&self) -> Option<&FacetComedyDraws> {
         match self {
             Self::Comedy { comedy, .. } => Some(comedy),
-            Self::Payoff { .. } | Self::ReactiveComedy { .. } | Self::ComedyEscalation { .. } => {
-                None
-            }
+            Self::Payoff { .. }
+            | Self::ReactiveComedy { .. }
+            | Self::ComedyEscalation { .. }
+            | Self::EnvironmentDesign { .. } => None,
         }
     }
     fn mode(&self) -> OpeningMode {
@@ -152,6 +165,7 @@ impl OpeningPlan {
             Self::Payoff { .. } => OpeningMode::Payoff,
             Self::ReactiveComedy { .. } => OpeningMode::ReactiveComedy,
             Self::ComedyEscalation { .. } => OpeningMode::ComedyEscalation,
+            Self::EnvironmentDesign { .. } => OpeningMode::EnvironmentDesign,
         }
     }
     fn constraints(&self) -> super::designer::OpeningConstraints {
@@ -159,7 +173,8 @@ impl OpeningPlan {
             Self::Comedy { constraints, .. } => constraints.clone(),
             Self::Payoff { foreground, .. }
             | Self::ReactiveComedy { foreground, .. }
-            | Self::ComedyEscalation { foreground, .. } => super::designer::OpeningConstraints {
+            | Self::ComedyEscalation { foreground, .. }
+            | Self::EnvironmentDesign { foreground, .. } => super::designer::OpeningConstraints {
                 foreground: foreground.clone(),
                 required: vec![],
                 counterparts: vec![],
@@ -171,7 +186,8 @@ impl OpeningPlan {
             Self::Comedy { constraints, .. } => &constraints.foreground,
             Self::Payoff { foreground, .. }
             | Self::ReactiveComedy { foreground, .. }
-            | Self::ComedyEscalation { foreground, .. } => foreground,
+            | Self::ComedyEscalation { foreground, .. }
+            | Self::EnvironmentDesign { foreground, .. } => foreground,
         }
     }
 }
@@ -185,6 +201,7 @@ impl Serialize for OpeningPlan {
             Self::Payoff { hook, .. } => hook.serialize(serializer),
             Self::ReactiveComedy { task, .. } => task.serialize(serializer),
             Self::ComedyEscalation { task, .. } => task.serialize(serializer),
+            Self::EnvironmentDesign { task, .. } => task.serialize(serializer),
         }
     }
 }
@@ -259,6 +276,7 @@ enum OpeningCandidate {
         opening: ComedyOpening,
         closing_beat: bool,
     },
+    Environment(crate::components::planning::drama::events::EnvironmentCandidate),
 }
 
 pub(crate) struct SelectedOpening {
@@ -273,7 +291,7 @@ impl SelectedOpening {
             OpeningCandidate::Comedy(opening) | OpeningCandidate::Escalation { opening, .. } => {
                 Some(opening)
             }
-            OpeningCandidate::Payoff(_) => None,
+            OpeningCandidate::Payoff(_) | OpeningCandidate::Environment(_) => None,
         }
     }
 }
@@ -426,6 +444,30 @@ fn prepare_opening_plan(
                 foreground,
             }))
         }
+        Some(super::drama::CreativeTarget::Environment {
+            trigger_kind,
+            departure_tier,
+            stage_context,
+        }) => {
+            state.creative.opening_trace = Some(json!({
+                "phase": "environment_design",
+                "trigger_kind": trigger_kind,
+                "departure_tier": departure_tier,
+                "stage_context": stage_context,
+            }));
+            Ok(Some(OpeningPlan::EnvironmentDesign {
+                task: EnvironmentDesignTask {
+                    trigger_kind: *trigger_kind,
+                    departure_tier: *departure_tier,
+                    stage_context: stage_context.clone(),
+                    recent_realized_environments: state
+                        .creative
+                        .recent_realized_environments
+                        .clone(),
+                },
+                foreground,
+            }))
+        }
         None => Ok(None),
     }
 }
@@ -539,6 +581,13 @@ impl<'a> CreativePlanning<'a> {
                 ed.comedy_escalation.timeout_seconds,
                 &ed.comedy_escalation.instructions,
             ),
+            PlanningTask::EnvironmentDesign => (
+                Some(ed.environment.candidate_count),
+                ed.environment.recent_events,
+                ed.environment.history_window,
+                ed.environment.timeout_seconds,
+                &ed.environment.instructions,
+            ),
             _ => unreachable!("creative task"),
         }
     }
@@ -592,6 +641,11 @@ impl<'a> CreativePlanning<'a> {
                 super::designer::ComedyEscalationOutput::schema(allowed)?
             }
             PlanningTask::ComedyRevision => ComedyOpenings::schema(1)?,
+            PlanningTask::EnvironmentDesign => {
+                crate::components::planning::drama::events::EnvironmentCandidates::schema(
+                    self.config.event_designer().environment.candidate_count,
+                )?
+            }
             _ => serde_json::to_value(schemars::schema_for!(Openings))?,
         })
     }
@@ -654,6 +708,7 @@ impl<'a> CreativePlanning<'a> {
                 PlanningTask::ComedyRevision => "revision",
                 PlanningTask::ReactiveComedy => "reactive_comedy",
                 PlanningTask::ComedyEscalation => "comedy_escalation",
+                PlanningTask::EnvironmentDesign => "environment_design",
                 _ => "comedy",
             },
             task: &task_payload,
@@ -824,6 +879,57 @@ impl<'a> CreativePlanning<'a> {
                     }
                 }
             }
+            OpeningPlan::EnvironmentDesign { task, .. } => {
+                let result: crate::components::planning::drama::events::EnvironmentCandidates =
+                    raw.decode()?;
+                let mut deduped = super::designer::dedup_environment_candidates(
+                    &result,
+                    self.config.event_designer().environment.candidate_count,
+                )?;
+                if deduped.is_empty() {
+                    (
+                        json!({
+                            "phase": phase,
+                            "trigger_kind": task.trigger_kind,
+                            "departure_tier": task.departure_tier,
+                            "raw_count": result.candidates.len(),
+                            "deduped_count": 0,
+                            "selected_index": null,
+                            "reason": "no eligible candidate",
+                        }),
+                        OpeningOutcome::Empty {
+                            mode,
+                            owner_id: format!("env-turn-{}", self.turn),
+                        },
+                    )
+                } else {
+                    let deduped_count = deduped.len();
+                    let (index, point) = crate::components::planning::drama::pick(
+                        &self.seed,
+                        "environment-select-v1",
+                        &vec![1; deduped_count],
+                    );
+                    let chosen = deduped.swap_remove(index);
+                    (
+                        json!({
+                            "phase": phase,
+                            "trigger_kind": task.trigger_kind,
+                            "departure_tier": task.departure_tier,
+                            "raw_count": result.candidates.len(),
+                            "deduped_count": deduped_count,
+                            "point": point,
+                            "selected_index": index,
+                            "condition": &chosen.condition,
+                        }),
+                        OpeningOutcome::Selected(Box::new(SelectedOpening {
+                            origin: self.preparation,
+                            revision: OpeningRevisionId::new(),
+                            plan: plan.clone(),
+                            opening: OpeningCandidate::Environment(chosen),
+                        })),
+                    )
+                }
+            }
         };
         if let Some(comedy) = plan.comedy() {
             trace["facet_comedy"] = serde_json::to_value(comedy)?;
@@ -991,6 +1097,36 @@ impl<'a> CreativePlanning<'a> {
                                 },
                             );
                         }
+                        (
+                            OpeningPlan::EnvironmentDesign { task, .. },
+                            OpeningCandidate::Environment(candidate),
+                        ) => {
+                            let id = format!("env-turn-{}", self.turn);
+                            if task.trigger_kind
+                                == crate::components::planning::drama::events::EnvironmentTriggerKind::MidScene
+                            {
+                                self.state.creative.environment_pressure = 0.0;
+                            }
+                            self.state.creative.selected_environment = Some(
+                                crate::components::planning::drama::events::SelectedEnvironmentProposal {
+                                    id: id.clone(),
+                                    trigger_kind: task.trigger_kind,
+                                    departure_tier: task.departure_tier,
+                                    condition: candidate.condition.clone(),
+                                    sensory_details: candidate.sensory_details,
+                                    source_turn: self.turn,
+                                },
+                            );
+                            self.state.creative.pending_environment_review = Some(
+                                crate::components::planning::drama::events::PendingEnvironmentReview {
+                                    id,
+                                    trigger_kind: task.trigger_kind,
+                                    departure_tier: task.departure_tier,
+                                    condition: candidate.condition,
+                                    turn: self.turn,
+                                },
+                            );
+                        }
                         _ => {
                             return Err(ComponentError::InvalidModelOutput(
                                 "opening candidate does not match plan".into(),
@@ -1006,7 +1142,9 @@ impl<'a> CreativePlanning<'a> {
                     self.state.accept_comedy_opening(&owner_id, None)?;
                 }
                 OpeningOutcome::Empty {
-                    mode: OpeningMode::Payoff | OpeningMode::ReactiveComedy,
+                    mode: OpeningMode::Payoff
+                    | OpeningMode::ReactiveComedy
+                    | OpeningMode::EnvironmentDesign,
                     ..
                 } => {}
                 OpeningOutcome::EscalationDrop { gag_id, reason } => {
@@ -1122,7 +1260,7 @@ impl SelectedOpening {
             OpeningPlan::ReactiveComedy { .. } | OpeningPlan::ComedyEscalation { .. } => {
                 candidate.validate_standalone(&plan.foreground, player)
             }
-            OpeningPlan::Payoff { .. } => false,
+            OpeningPlan::Payoff { .. } | OpeningPlan::EnvironmentDesign { .. } => false,
         };
         if !valid_structure
             || !same_members(&candidate.actors, &original.actors)
@@ -1149,7 +1287,7 @@ impl SelectedOpening {
             OpeningCandidate::Escalation { opening, .. } => {
                 *opening = value.opening;
             }
-            OpeningCandidate::Payoff(_) => {
+            OpeningCandidate::Payoff(_) | OpeningCandidate::Environment(_) => {
                 return Err(ComponentError::InvalidModelOutput(
                     "only comedy openings can be revised".into(),
                 )

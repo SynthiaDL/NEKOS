@@ -640,6 +640,7 @@ mod tests {
                         visible_changes: &[],
                         drama_directions: None,
                         relationship_characterization: None,
+                        environment_proposal: None,
                     },
                     proposals: &proposals,
                     active_running_gag: None,

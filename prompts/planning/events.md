@@ -28,7 +28,7 @@ facts={events,event_updates,hooks}，三个数组只包含新增或变化的事�
 - 例如，伏笔依赖一次抚摸后的惬意赖坐，但人物随后已平静起身、换装出门，则原机会可以已经过去，不必等她警觉跳起或激烈活动才失效。相反，约好回程分享食物时，当前还在逛店、尚未回程，只是机会未到；暂时不相容可从 ready 退回 established。没有新台词、经过多轮、方向被取代或当前人物离屏，都不能单独作为失效依据；未兑现的承诺和仍成立的愿望按正文保留。不为回收旧伏笔重新制造已经结束的前提，也不要求所有伏笔最终回收。
 - facts 中的 evidence={turn} 指向当前分支已提交 narrative 的相关轮次，不输出证据文本，只输出新增依据，程序保留累计历史，不追溯改写前情、不添加当前未提交输入为证据。不要创造事件方案、伏笔回收步骤、固定台词或他人反应链。
 
-### 待核验喜剧包袱核与连续回（`facts.running_gag` 与 `facts.reactive_performed`）
+### 待核验喜剧包袱核、连续回与环境实况（`facts.running_gag`、`facts.reactive_performed` 与 `facts.environment_performed`）
 
 - `facts.running_gag`：仅当 `state.creative.pending_running_gag` 非空时必须输出非空核验对象 `{id, performed, beat_summary, closed_in_narrative, evidence, reason}`；当 `pending_running_gag` 为 `null` 时必须输出 `null`。
   - 严格依据 `event_turns` 中已提交的终稿正文核验：不要把未演出的提案或尚未提交的 `current_input` 当作已演出证据。
@@ -38,6 +38,7 @@ facts={events,event_updates,hooks}，三个数组只包含新增或变化的事�
   - `closed_in_narrative`：`performed == true` 且终稿内人物与玩家已明确妥协、收尾、转移阵地或自然结束该段子时为 `true`，否则 `false`（`performed == false` 时必须为 `false`）。
   - `evidence`：`performed == true` 时引用支持判断的 `event_turns` 轮次（`{turn}`），否则为 `[]`；`reason` 简述判断依据（非空）。
 - `facts.reactive_performed`：仅当 `state.creative.pending_reactive_beat` 非空时必须输出布尔值（`true` 表示 `event_turns` 终稿实际演出了该单发反应式吐槽，否则 `false`）；当 `pending_reactive_beat` 为 `null` 时必须输出 `null`。不得将未演出提案或未提交 `current_input` 当作证据。
+- `facts.environment_performed`：仅当 `state.creative.pending_environment_beat` 非空时必须输出布尔值（`true` 表示 `event_turns` 终稿实际写出了该外部环境状况，`false` 表示 Writer 因冲突等原因放弃）；当 `pending_environment_beat` 为 `null` 时必须输出 `null`。不得将未演出提案或未提交 `current_input` 当作证据。
 
 
 ## 创作提议否决反馈

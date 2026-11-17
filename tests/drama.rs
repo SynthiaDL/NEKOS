@@ -4,6 +4,8 @@ mod casting;
 mod common;
 #[path = "drama/contracts.rs"]
 mod contracts;
+#[path = "drama/environment.rs"]
+mod environment;
 #[path = "drama/events.rs"]
 mod events;
 #[path = "drama/hooks.rs"]

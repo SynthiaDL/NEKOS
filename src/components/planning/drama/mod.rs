@@ -1161,7 +1161,7 @@ mod tests {
     -> crate::components::planning::drama::events::CreativePlanningConfig {
         use crate::components::planning::drama::events::{
             ComedyEscalationConfig, ComedyStepConfig, CreativePlanningConfig, CreativeTaskConfig,
-            FacetComedyConfig, ReactiveComedyConfig,
+            EnvironmentConfig, FacetComedyConfig, ReactiveComedyConfig,
         };
         let step = ComedyStepConfig {
             recent_events: 8,
@@ -1205,6 +1205,22 @@ mod tests {
                 history_window: 8,
                 timeout_seconds: 180,
                 instructions: "escalation fixture".into(),
+            },
+            environment: EnvironmentConfig {
+                enabled: false,
+                entry_probability: 0.5,
+                offbeat_probability: 0.2,
+                turn_pressure: 1.0,
+                minute_cap: 30.0,
+                minutes_per_pressure: 10.0,
+                probability_divisor: 16.0,
+                cooldown_turns: 2,
+                dedup_window: 8,
+                candidate_count: 4,
+                recent_events: 8,
+                history_window: 8,
+                timeout_seconds: 180,
+                instructions: "environment fixture".into(),
             },
         }
     }
@@ -1776,7 +1792,10 @@ mod tests {
                 &foreground,
                 &[],
                 vec![],
-                Some(&gate_yes),
+                advance::AdvanceGates {
+                    reactive: Some(&gate_yes),
+                    environment: None,
+                },
             )
             .unwrap();
         assert!(matches!(
@@ -1847,7 +1866,10 @@ mod tests {
                 &foreground,
                 &[],
                 vec![],
-                Some(&gate_yes),
+                advance::AdvanceGates {
+                    reactive: Some(&gate_yes),
+                    environment: None,
+                },
             )
             .unwrap();
         assert!(matches!(
@@ -1872,7 +1894,10 @@ mod tests {
                 &no_a_foreground,
                 &[],
                 vec![],
-                None,
+                advance::AdvanceGates {
+                    reactive: None,
+                    environment: None,
+                },
             )
             .unwrap();
         assert!(dropped_state.creative.running_gag.is_none());

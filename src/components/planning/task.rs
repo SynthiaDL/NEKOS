@@ -20,6 +20,8 @@ pub enum PlanningTask {
     ReactiveGate,
     ReactiveComedy,
     ComedyEscalation,
+    EnvironmentGate,
+    EnvironmentDesign,
 }
 
 impl PlanningTask {
@@ -32,7 +34,8 @@ impl PlanningTask {
             | Self::Events
             | Self::Characterizations
             | Self::Relationships
-            | Self::ReactiveGate => true,
+            | Self::ReactiveGate
+            | Self::EnvironmentGate => true,
             Self::Coupling
             | Self::Setups
             | Self::Comedy
@@ -40,7 +43,8 @@ impl PlanningTask {
             | Self::ComedyReview
             | Self::ComedyRevision
             | Self::ReactiveComedy
-            | Self::ComedyEscalation => false,
+            | Self::ComedyEscalation
+            | Self::EnvironmentDesign => false,
         }
     }
 
@@ -54,14 +58,16 @@ impl PlanningTask {
             | Self::Characterizations
             | Self::Relationships
             | Self::Coupling
-            | Self::ReactiveGate => true,
+            | Self::ReactiveGate
+            | Self::EnvironmentGate => true,
             Self::Setups
             | Self::Comedy
             | Self::Payoff
             | Self::ComedyReview
             | Self::ComedyRevision
             | Self::ReactiveComedy
-            | Self::ComedyEscalation => false,
+            | Self::ComedyEscalation
+            | Self::EnvironmentDesign => false,
         }
     }
 
@@ -83,6 +89,8 @@ impl PlanningTask {
             Self::ReactiveGate => "drama_reactive_gate",
             Self::ReactiveComedy => "drama_reactive_comedy",
             Self::ComedyEscalation => "drama_comedy_escalation",
+            Self::EnvironmentGate => "drama_environment_gate",
+            Self::EnvironmentDesign => "drama_environment_design",
         }
     }
 
@@ -104,6 +112,8 @@ impl PlanningTask {
             Self::ReactiveGate => "reactive_gate",
             Self::ReactiveComedy => "reactive_comedy",
             Self::ComedyEscalation => "comedy_escalation",
+            Self::EnvironmentGate => "environment_gate",
+            Self::EnvironmentDesign => "environment_design",
         }
     }
 }

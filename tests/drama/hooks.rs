@@ -176,6 +176,7 @@ fn payoff_requires_established_evidence_time_and_new_final_unfolding() {
         }],
         running_gag: None,
         reactive_performed: None,
+        environment_performed: None,
     };
     assert!(
         s.reconcile(&ready, &committed, &["a".into()], "2026-10-04T10:00:00Z", 3)

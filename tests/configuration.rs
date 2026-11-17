@@ -582,7 +582,7 @@ fn logging_and_llm_backends_are_explicit_separate_configuration_sections() {
     assert!(RuntimeConfigFile::parse(&toml::to_string(&old).unwrap()).is_err());
 
     assert!(
-        RuntimeConfigFile::parse(&source.replacen("version = 10", "version = 9", 1))
+        RuntimeConfigFile::parse(&source.replacen("version = 11", "version = 10", 1))
             .unwrap()
             .resolve(Path::new("runtime.toml"), |_| None)
             .is_err()
@@ -691,7 +691,7 @@ fn prompt_config_rejects_old_shape_and_missing_explicit_fields() {
     assert!(
         crate::common::config_with_source(
             "planning_config",
-            &source.replacen("version = 7", "version = 6", 1),
+            &source.replacen("version = 8", "version = 7", 1),
             Path::new(".")
         )
         .is_err()
@@ -1619,13 +1619,13 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
             .contains_key(&nekos::components::planning::PlanningTask::ComedyEscalation)
     );
 
-    let obsolete_runtime = runtime_source.replacen("version = 10", "version = 9", 1);
+    let obsolete_runtime = runtime_source.replacen("version = 11", "version = 10", 1);
     assert!(
         nekos::config::RuntimeConfigFile::parse(&obsolete_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
     );
-    let obsolete_planning = planning_source.replacen("version = 7", "version = 6", 1);
+    let obsolete_planning = planning_source.replacen("version = 8", "version = 7", 1);
     assert!(
         crate::common::config_with_source("planning_config", &obsolete_planning, Path::new("."))
             .is_err()
@@ -1694,6 +1694,88 @@ fn reactive_comedy_and_comedy_escalation_configs_are_explicit_validated_and_vers
         nekos::config::RuntimeConfigFile::parse(&disabled_reactive_runtime)
             .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
             .is_err()
+    );
+}
+
+#[test]
+fn environment_configs_are_explicit_validated_and_version_gated() {
+    let runtime_source = include_str!("../runtime.toml");
+    let planning_source = include_str!("../planning.toml");
+
+    let runtime = nekos::config::RuntimeConfigFile::parse(runtime_source)
+        .unwrap()
+        .resolve(Path::new("runtime.toml"), |_| None)
+        .unwrap();
+    assert!(
+        runtime
+            .planning()
+            .contains_key(&PlanningTask::EnvironmentGate)
+    );
+    assert!(
+        runtime
+            .planning()
+            .contains_key(&PlanningTask::EnvironmentDesign)
+    );
+
+    let obsolete_runtime = runtime_source.replacen("version = 11", "version = 10", 1);
+    assert!(
+        nekos::config::RuntimeConfigFile::parse(&obsolete_runtime)
+            .and_then(|file| file.resolve(Path::new("runtime.toml"), |_| None))
+            .is_err()
+    );
+    let obsolete_planning = planning_source.replacen("version = 8", "version = 7", 1);
+    assert!(
+        crate::common::config_with_source("planning_config", &obsolete_planning, Path::new("."))
+            .is_err()
+    );
+
+    let planning =
+        crate::common::config_with_source("planning_config", planning_source, Path::new("."))
+            .unwrap();
+    let env = &planning.drama_designer.as_ref().unwrap().event_designer().environment;
+    assert!(env.enabled);
+    assert!((env.entry_probability - 0.50).abs() < f64::EPSILON);
+    assert!((env.offbeat_probability - 0.20).abs() < f64::EPSILON);
+    assert_eq!(env.cooldown_turns, 2);
+    assert_eq!(env.dedup_window, 8);
+    assert_eq!(env.candidate_count, 4);
+
+    for bad in [
+        planning_source.replace("entry_probability = 0.50", "entry_probability = -0.1"),
+        planning_source.replace("entry_probability = 0.50", "entry_probability = 1.1"),
+        planning_source.replace("offbeat_probability = 0.20", "offbeat_probability = -0.1"),
+        planning_source.replace("offbeat_probability = 0.20", "offbeat_probability = 1.1"),
+        planning_source.replace("minutes_per_pressure = 10.0", "minutes_per_pressure = 0.0"),
+        planning_source.replace("probability_divisor = 16.0", "probability_divisor = 0.0"),
+        planning_source.replace("candidate_count = 4", "candidate_count = 0"),
+        planning_source.replace("dedup_window = 8", "dedup_window = 0"),
+        planning_source.replace(
+            "[drama_designer.event_designer.environment]\n",
+            "[drama_designer.event_designer.environment]\nextra_key = true\n",
+        ),
+    ] {
+        assert!(
+            crate::common::config_with_source("planning_config", &bad, Path::new(".")).is_err()
+        );
+    }
+
+    // Disabling environment skips requiring planner.instructions_files.environment_gate.
+    let disabled_env_planning = planning_source
+        .replace(
+            "[drama_designer.event_designer.environment]\nenabled = true",
+            "[drama_designer.event_designer.environment]\nenabled = false",
+        )
+        .replace(
+            "environment_gate = [\n  \"prompts/nekopara-shared-sequence-guide.md\",\n  \"prompts/planning/environment-gate.md\",\n]",
+            "",
+        );
+    assert!(
+        crate::common::config_with_source(
+            "planning_config",
+            &disabled_env_planning,
+            Path::new("."),
+        )
+        .is_ok()
     );
 }
 

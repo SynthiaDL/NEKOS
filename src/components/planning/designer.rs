@@ -18,6 +18,7 @@ pub enum OpeningMode {
     Payoff,
     ReactiveComedy,
     ComedyEscalation,
+    EnvironmentDesign,
 }
 impl OpeningMode {
     pub fn phase(self) -> &'static str {
@@ -26,6 +27,7 @@ impl OpeningMode {
             Self::Payoff => "payoff",
             Self::ReactiveComedy => "reactive_comedy",
             Self::ComedyEscalation => "comedy_escalation",
+            Self::EnvironmentDesign => "environment_design",
         }
     }
     pub fn task(self) -> super::task::PlanningTask {
@@ -34,6 +36,7 @@ impl OpeningMode {
             Self::Payoff => super::task::PlanningTask::Payoff,
             Self::ReactiveComedy => super::task::PlanningTask::ReactiveComedy,
             Self::ComedyEscalation => super::task::PlanningTask::ComedyEscalation,
+            Self::EnvironmentDesign => super::task::PlanningTask::EnvironmentDesign,
         }
     }
 }
@@ -220,6 +223,39 @@ pub fn valid_reactive_comedy_indices(
         .filter(|(_, p)| setups.insert(p.setup.trim()) && p.validate_standalone(foreground, player))
         .map(|(i, _)| i)
         .collect())
+}
+
+pub fn dedup_environment_candidates(
+    result: &crate::components::planning::drama::events::EnvironmentCandidates,
+    candidate_count: usize,
+) -> Result<Vec<crate::components::planning::drama::events::EnvironmentCandidate>> {
+    if result.candidates.len() > candidate_count {
+        return Err(ComponentError::InvalidModelOutput(
+            "environment_design exceeded candidate_count".into(),
+        )
+        .into());
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(result.candidates.len());
+    for candidate in &result.candidates {
+        let condition_trimmed = candidate.condition.trim();
+        if condition_trimmed.is_empty()
+            || !(1..=2).contains(&candidate.sensory_details.len())
+            || candidate
+                .sensory_details
+                .iter()
+                .any(|d| d.trim().is_empty())
+        {
+            return Err(ComponentError::InvalidModelOutput(
+                "invalid environment candidate fields".into(),
+            )
+            .into());
+        }
+        if seen.insert(condition_trimmed.to_owned()) {
+            out.push(candidate.clone());
+        }
+    }
+    Ok(out)
 }
 
 pub fn valid_payoff_opening_indices(
