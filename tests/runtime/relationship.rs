@@ -4,7 +4,7 @@ use super::support::{
 use crate::common::{PlanningFixture, StartupFixture, fixture_runtime};
 use nekos::components::planning::{PlanningTask, persistence::planning_state, relationship::Group};
 use nekos::components::sessions::{create_session, fork_before_validating_planning};
-use nekos::inference::types::{ModelOutput, StructuredClient, StructuredRequest};
+use nekos_inference::types::{ModelOutput, StructuredClient, StructuredRequest};
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex,
@@ -42,7 +42,7 @@ impl StructuredClient for RelationshipClient {
     fn complete(
         &self,
         request: StructuredRequest,
-    ) -> nekos::inference::BackendFuture<'_, ModelOutput<Value>> {
+    ) -> nekos_inference::BackendFuture<'_, ModelOutput<Value>> {
         Box::pin(async move {
             assert_eq!(request.name, "relationship_characterizations");
             let input: Value = serde_json::from_str(&request.input.text())?;
@@ -120,7 +120,7 @@ fn relationship_prompts(
     config
 }
 
-async fn seed(storage: &nekos::storage::Storage) -> nekos::contracts::persistence::Session {
+async fn seed(storage: &nekos_storage::Storage) -> nekos_contracts::persistence::Session {
     let runtime_fixture = crate::common::RuntimeFixture::new();
     let session = create_session(storage, "2026-09-03T12:00:00+09:00", "嘉祥")
         .await
@@ -326,8 +326,8 @@ async fn competing_commits_do_not_accumulate_the_same_opportunity_twice() {
     assert!(matches!(
         error
             .chain()
-            .find_map(|cause| cause.downcast_ref::<nekos::storage::Error>()),
-        Some(nekos::storage::Error::ConcurrentTurnConflict)
+            .find_map(|cause| cause.downcast_ref::<nekos_storage::Error>()),
+        Some(nekos_storage::Error::ConcurrentTurnConflict)
     ));
     let current = storage.get_session(&session.id).await.unwrap();
     let committed = planning_state(&storage, &current.boundary()).await.unwrap();

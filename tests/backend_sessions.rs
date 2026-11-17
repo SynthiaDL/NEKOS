@@ -3,14 +3,13 @@ mod common;
 #[path = "support/process.rs"]
 mod process;
 use nekos::components::context::persistence::load_context;
-use nekos::inference::Error as InferenceError;
-use nekos::{
-    inference::{
-        Authority, Backend, LogicalContext, Runtime,
-        types::{CallOptions, ModelContent, StructuredRequest},
-    },
-    storage::Storage,
+use nekos_inference::Error as InferenceError;
+
+use nekos_inference::{
+    Authority, Backend, LogicalContext, Runtime,
+    types::{CallOptions, ModelContent, StructuredRequest},
 };
+use nekos_storage::Storage;
 use serde_json::json;
 use std::sync::Arc;
 fn backend(kind: &str) -> (Arc<dyn Backend>, common::CliEnvironmentFixture) {
@@ -30,7 +29,7 @@ fn backend_in_environment(
 ) -> Arc<dyn Backend> {
     match kind {
         "codex" => Arc::new(
-            nekos::inference::backends::codex_app_server::CodexTransport::new(
+            nekos_inference::backends::codex_app_server::CodexTransport::new(
                 environment.prepared(),
                 "fixture".into(),
                 "low".into(),
@@ -38,7 +37,7 @@ fn backend_in_environment(
             .unwrap(),
         ),
         "claude" => Arc::new(
-            nekos::inference::backends::claude_code::ClaudeTransport::new(
+            nekos_inference::backends::claude_code::ClaudeTransport::new(
                 environment.prepared(),
                 "fixture".into(),
                 "low".into(),
@@ -47,7 +46,7 @@ fn backend_in_environment(
             .unwrap(),
         ),
         "agy" => Arc::new(
-            nekos::inference::backends::antigravity::AntigravityTransport::new(
+            nekos_inference::backends::antigravity::AntigravityTransport::new(
                 environment.prepared(),
                 "fixture".into(),
                 "low".into(),
@@ -128,7 +127,7 @@ async fn native_failures_discard_handle_and_next_request_rebuilds() {
             .unwrap();
         assert!(
             rows.iter()
-                .all(|r| r.state == nekos::inference::ConversationState::Pending)
+                .all(|r| r.state == nekos_inference::ConversationState::Pending)
         );
     }
 }
@@ -142,7 +141,7 @@ async fn process_writer_reuses_revision_and_rebuilds_after_rollback() {
             Some(Storage::open(dir.path().join("db")).await.unwrap()),
         );
         let mut c = context("writer");
-        c.kind = nekos::inference::ContextKind::History;
+        c.kind = nekos_inference::ContextKind::History;
         c.fixed = vec![ModelContent::user_text("CANON")];
         c.history = vec![
             ModelContent::user_text("AUTHORITATIVE"),
@@ -221,7 +220,7 @@ async fn cli_cancellation_rebuilds_and_does_not_commit_story() {
         assert_eq!(rows.len(), if kind == "claude" { 0 } else { 1 }, "{kind}");
         assert!(
             rows.iter()
-                .all(|r| r.state == nekos::inference::ConversationState::Pending)
+                .all(|r| r.state == nekos_inference::ConversationState::Pending)
         );
         assert_eq!(
             storage.boundary(&session.id).await.unwrap(),
@@ -272,7 +271,7 @@ async fn claude_physical_input_is_separate_from_billing_and_used_for_rotation() 
     let (backend, _environment) = backend("claude");
     let rt = Runtime::new(backend, Some(s.clone()));
     let mut c = context("writer");
-    c.kind = nekos::inference::ContextKind::History;
+    c.kind = nekos_inference::ContextKind::History;
     c.input = "PROBE_MULTI_STEP".into();
     let out = rt.execute(request(), &c).await.unwrap();
     assert_eq!(out.output.usage.input_tokens, 300);
@@ -344,7 +343,7 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
         let make = || -> Arc<dyn Backend> {
             if kind == "claude" {
                 Arc::new(
-                    nekos::inference::backends::claude_code::ClaudeTransport::new(
+                    nekos_inference::backends::claude_code::ClaudeTransport::new(
                         environment.prepared(),
                         "restore-missing".into(),
                         "low".into(),
@@ -354,7 +353,7 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
                 )
             } else {
                 Arc::new(
-                    nekos::inference::backends::antigravity::AntigravityTransport::new(
+                    nekos_inference::backends::antigravity::AntigravityTransport::new(
                         environment.prepared(),
                         "restore-missing".into(),
                         "low".into(),
@@ -364,7 +363,7 @@ async fn missing_native_session_rebuilds_once_and_does_not_replay_accepted_input
             }
         };
         let mut c = context("writer");
-        c.kind = nekos::inference::ContextKind::History;
+        c.kind = nekos_inference::ContextKind::History;
         let rt = Runtime::new(make(), Some(s.clone()));
         let first = rt.execute(request(), &c).await.unwrap();
         let handle = first.handle.clone();
@@ -395,7 +394,7 @@ async fn codex_scoped_snapshot_survives_manager_restart() {
     let handle = rt.execute(request(), &c).await.unwrap().handle;
     rt.finish_attempt(
         "a",
-        nekos::inference::AttemptCompletion::TurnCommitted("turn-one"),
+        nekos_inference::AttemptCompletion::TurnCommitted("turn-one"),
     )
     .await
     .unwrap();
@@ -409,8 +408,8 @@ async fn codex_scoped_snapshot_survives_manager_restart() {
 
 #[tokio::test]
 async fn moving_client_into_configuration_preserves_its_lifecycle_owner() {
-    use nekos::contracts::backend::ConversationState;
-    use nekos::inference::{
+    use nekos_contracts::backend::ConversationState;
+    use nekos_inference::{
         InferenceClient,
         types::{ConfiguredClient, StructuredClient},
     };
@@ -441,7 +440,7 @@ async fn moving_client_into_configuration_preserves_its_lifecycle_owner() {
         .unwrap()
         .finish_attempt(
             "a",
-            nekos::inference::AttemptCompletion::TurnCommitted("turn-one"),
+            nekos_inference::AttemptCompletion::TurnCommitted("turn-one"),
         )
         .await
         .unwrap();

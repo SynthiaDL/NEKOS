@@ -1,8 +1,8 @@
 //! Scene imports translate checked scene files into neutral storage records.
 use crate::components::persistence::Result;
 use crate::components::scenes::SceneFile;
-use crate::contracts::persistence::{Scene, SceneRecord};
-use crate::storage::Storage;
+use nekos_contracts::persistence::{Scene, SceneRecord};
+use nekos_storage::Storage;
 
 pub async fn import_scene(storage: &Storage, scene: SceneFile) -> Result<Scene> {
     let super::SceneParts {

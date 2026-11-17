@@ -112,7 +112,7 @@ async fn main() -> nekos::Result<()> {
                 let started = Instant::now();
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(180),
-                    nekos::inference::types::execute_typed::<ComedyOpenings>(client, request),
+                    nekos_inference::types::execute_typed::<ComedyOpenings>(client, request),
                 )
                 .await;
                 let wall_ms = started.elapsed().as_millis();

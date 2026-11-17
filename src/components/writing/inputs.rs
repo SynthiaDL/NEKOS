@@ -65,8 +65,8 @@ pub fn render_world_input(
 mod tests {
     use super::*;
     use crate::components::context::TranscriptTurn;
-    use crate::contracts::persistence::ArchivedTurn;
-    use crate::contracts::persistence::Session;
+    use nekos_contracts::persistence::ArchivedTurn;
+    use nekos_contracts::persistence::Session;
     fn context() -> StoryContext {
         StoryContext {
             session: Session {

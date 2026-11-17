@@ -7,6 +7,7 @@ mod startup;
 use anyhow::Context as _;
 use clap::Parser;
 use nekos::{Result, config::RuntimeConfigFile};
+
 pub(crate) async fn run() -> Result<std::process::ExitCode> {
     let args = args::Args::parse();
     if let Some(command) = args.command {

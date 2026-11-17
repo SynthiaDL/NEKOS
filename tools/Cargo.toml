@@ -7,6 +7,10 @@ publish = false
 description = "Explicit experiment and replay tools for NEKOS"
 
 [dependencies]
+nekos-contracts = { path = "../contracts" }
+nekos-storage = { path = "../storage" }
+nekos-inference = { path = "../inference" }
+
 accessory = "2.1.1"
 nekos = { path = ".." }
 clap = { version = "4.5", features = ["derive", "env"] }

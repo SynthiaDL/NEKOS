@@ -24,7 +24,7 @@ fn committed_pause_retires_direction_and_resumed_event_needs_no_new_facet() {
     use nekos::components::planning::drama::realization::Realization;
     use nekos::components::planning::drama::realization::Relation;
     use nekos::components::planning::drama::realization::Scale;
-    use nekos::contracts::persistence::ArchivedTurn;
+    use nekos_contracts::persistence::ArchivedTurn;
     let transcript = vec![
         "巧克力请香草拿流苏逗自己。",
         "香草交回流苏，离开沙发去吃葡萄。",

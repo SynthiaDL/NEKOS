@@ -27,8 +27,17 @@ struct DramaConfigData {
 /// use nekos::components::planning::drama::{DramaConfig, ConfigChecked};
 /// fn edit(mut checked: DramaConfig<ConfigChecked>) { checked.intervention_mut(); }
 /// ```
+/// Checked transitions are available only through the owning contract.
+/// ```compile_fail
+/// use nekos::components::planning::drama::{DramaConfig, ConfigChecked};
+/// fn change(mut config: DramaConfig<ConfigChecked>) { config.enabled = false; }
+/// ```
+/// ```compile_fail
+/// use nekos::components::planning::drama::{DramaConfig, ConfigChecked};
+/// fn recheck(config: DramaConfig<ConfigChecked>) { config.check(&[]); }
+/// ```
 #[derive(Debug, Clone)]
-pub struct DramaConfig<State = crate::contracts::state::Unchecked> {
+pub struct DramaConfig<State = nekos_contracts::state::Unchecked> {
     config: DramaConfigData,
     state: State,
 }
@@ -55,7 +64,7 @@ impl From<DramaConfigData> for DramaConfig {
     fn from(config: DramaConfigData) -> Self {
         Self {
             config,
-            state: crate::contracts::state::Unchecked,
+            state: nekos_contracts::state::Unchecked,
         }
     }
 }
@@ -103,7 +112,7 @@ impl DramaConfig<ConfigChecked> {
     pub fn into_unchecked(self) -> DramaConfig {
         DramaConfig {
             config: self.config,
-            state: crate::contracts::state::Unchecked,
+            state: nekos_contracts::state::Unchecked,
         }
     }
 

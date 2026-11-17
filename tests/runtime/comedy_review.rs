@@ -5,8 +5,8 @@ use super::support::{
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::sessions::{create_session, fork_before_validating_planning};
-use nekos::inference::Error as InferenceError;
-use nekos::inference::types::ModelOutput;
+use nekos_inference::Error as InferenceError;
+use nekos_inference::types::ModelOutput;
 use std::{
     future::Future,
     sync::{Arc, Mutex},
@@ -21,7 +21,7 @@ struct ComedyReviewer {
     invalid_semantics: bool,
 }
 
-impl nekos::inference::types::StructuredClient for ComedyReviewer {
+impl nekos_inference::types::StructuredClient for ComedyReviewer {
     fn model_name(&self) -> &'static str {
         "comedy-review-fixture"
     }
@@ -36,10 +36,10 @@ impl nekos::inference::types::StructuredClient for ComedyReviewer {
     }
     fn complete(
         &self,
-        r: nekos::inference::types::StructuredRequest,
+        r: nekos_inference::types::StructuredRequest,
     ) -> std::pin::Pin<
         Box<
-            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+            dyn Future<Output = nekos_inference::Result<ModelOutput<serde_json::Value>>>
                 + Send
                 + '_,
         >,
@@ -87,7 +87,7 @@ struct ComedyReviser {
     invalid_cast: bool,
 }
 
-impl nekos::inference::types::StructuredClient for ComedyReviser {
+impl nekos_inference::types::StructuredClient for ComedyReviser {
     fn model_name(&self) -> &'static str {
         "comedy-revision-fixture"
     }
@@ -99,10 +99,10 @@ impl nekos::inference::types::StructuredClient for ComedyReviser {
     }
     fn complete(
         &self,
-        r: nekos::inference::types::StructuredRequest,
+        r: nekos_inference::types::StructuredRequest,
     ) -> std::pin::Pin<
         Box<
-            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+            dyn Future<Output = nekos_inference::Result<ModelOutput<serde_json::Value>>>
                 + Send
                 + '_,
         >,

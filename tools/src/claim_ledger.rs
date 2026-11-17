@@ -6,8 +6,8 @@ use nekos::{
         requests::AuditRequest,
         types::AuditResult,
     },
-    inference::types::{CallOptions, StructuredClient, StructuredRequest},
 };
+use nekos_inference::types::{CallOptions, StructuredClient, StructuredRequest};
 use serde_json::Value;
 
 /// Per-turn structure: the audit must commit to literal readings of explicit claims before
@@ -45,7 +45,7 @@ pub async fn audit(
         schema,
         options: CallOptions::default(),
     };
-    let output = nekos::inference::types::execute_typed::<Value>(client, request)
+    let output = nekos_inference::types::execute_typed::<Value>(client, request)
         .await?
         .into_completion();
     tracing::info!(lane, claims = %output.value["claims"], "audit claim ledger");

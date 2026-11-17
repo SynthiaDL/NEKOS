@@ -2,8 +2,8 @@
 use clap::{Parser, ValueEnum};
 use nekos::Result;
 use nekos::config::Error as ConfigError;
-use nekos::inference::Error as InferenceError;
-use nekos::inference::types::StructuredClient;
+use nekos_inference::Error as InferenceError;
+use nekos_inference::types::StructuredClient;
 use std::path::PathBuf;
 #[derive(Clone, Copy, ValueEnum)]
 enum Backend {
@@ -96,7 +96,7 @@ async fn main() -> Result<()> {
         )
         .await
         .map_err(|_| InferenceError::RequestTimeout("isolated drama probe".into()))??;
-        let checked = nekos::inference::types::SchemaValue::new(result.value.clone())
+        let checked = nekos_inference::types::SchemaValue::new(result.value.clone())
             .check(&schema, &request_name)?;
         artifact["validation"] = match nekos_tools::designer::validate_designer_output(
             &input,

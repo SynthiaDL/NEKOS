@@ -323,7 +323,7 @@ impl std::ops::Deref for ProposalCatalog {
     }
 }
 #[derive(Debug, Clone)]
-pub struct Rejections<State = crate::contracts::state::Unchecked> {
+pub struct Rejections<State = nekos_contracts::state::Unchecked> {
     values: Vec<ProposalRejection>,
     state: State,
 }
@@ -336,7 +336,7 @@ impl Rejections {
     pub fn new(values: Vec<ProposalRejection>) -> Self {
         Self {
             values,
-            state: crate::contracts::state::Unchecked,
+            state: nekos_contracts::state::Unchecked,
         }
     }
     pub fn check(

@@ -3,6 +3,7 @@ use crate::{
     components::context::HistorySelection,
     config::{Error, Result},
 };
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,

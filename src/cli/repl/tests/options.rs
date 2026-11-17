@@ -4,11 +4,10 @@ use super::super::{
     result::{Event, Execution, Failure},
     terminal,
 };
-use nekos::{
-    contracts::{Usage, persistence::AttemptStatus},
-    inference::types::{
-        CacheFuture, ModelMetrics, ModelOutput, NativeOutput, StructuredClient, StructuredRequest,
-    },
+
+use nekos_contracts::{Usage, persistence::AttemptStatus};
+use nekos_inference::types::{
+    CacheFuture, ModelMetrics, ModelOutput, NativeOutput, StructuredClient, StructuredRequest,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -48,7 +47,7 @@ impl StructuredClient for ScriptedOptionsClient {
             let value = match step {
                 OptionsStep::Reply(Ok(value)) => value,
                 OptionsStep::Reply(Err(message)) => {
-                    return Err(nekos::inference::Error::InvalidCallOptions(message));
+                    return Err(nekos_inference::Error::InvalidCallOptions(message));
                 }
                 OptionsStep::Block(ready) => {
                     ready
@@ -152,7 +151,7 @@ struct Harness {
 impl Harness {
     async fn new(steps: Vec<OptionsStep>) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let storage = nekos::storage::Storage::open(dir.path().join("repl-options.db"))
+        let storage = nekos_storage::Storage::open(dir.path().join("repl-options.db"))
             .await
             .unwrap();
         let prompts = super::repl_component_config();

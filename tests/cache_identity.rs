@@ -1,12 +1,11 @@
 mod common;
-use nekos::{
-    contracts::Usage,
-    inference::{
-        backends::http::{GeminiClient, OpenAiClient},
-        types::{
-            CallOptions, ConfiguredClient, ModelMetrics, ModelOutput, StructuredClient,
-            StructuredRequest,
-        },
+
+use nekos_contracts::Usage;
+use nekos_inference::{
+    backends::http::{GeminiClient, OpenAiClient},
+    types::{
+        CallOptions, ConfiguredClient, ModelMetrics, ModelOutput, StructuredClient,
+        StructuredRequest,
     },
 };
 use serde_json::{Value, json};
@@ -27,7 +26,7 @@ impl StructuredClient for Echo {
     fn complete(
         &self,
         request: StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>>
+    ) -> Pin<Box<dyn Future<Output = nekos_inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         Box::pin(async move {
             Ok(ModelOutput {
@@ -137,7 +136,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             "model".into(),
             1,
             effort.into(),
-            nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+            nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
         )
         .unwrap()
     };
@@ -161,7 +160,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             "model".into(),
             1,
             "medium".into(),
-            nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+            nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
         )
         .unwrap()
         .with_openrouter_provider(provider.into())
@@ -177,7 +176,7 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
             "http://localhost",
             "model",
             1,
-            nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+            nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
             None,
         )
         .unwrap()
@@ -191,8 +190,8 @@ fn http_identities_cover_inference_settings_but_exclude_credentials() {
 
 #[test]
 fn process_identity_is_stable_across_instances_and_tracks_configuration() {
-    use nekos::inference::Backend;
-    use nekos::inference::backends::{
+    use nekos_inference::Backend;
+    use nekos_inference::backends::{
         antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };
     let codex_environment =
@@ -240,7 +239,7 @@ fn process_identity_is_stable_across_instances_and_tracks_configuration() {
 #[test]
 fn preparation_replays_across_attempts_but_not_changed_logical_messages() {
     let mut r = request();
-    let authority = nekos::inference::Authority {
+    let authority = nekos_inference::Authority {
         session_id: "one".into(),
         lane: "persona".into(),
         context_revision: 0,
@@ -249,7 +248,7 @@ fn preparation_replays_across_attempts_but_not_changed_logical_messages() {
         request_id: "first-request".into(),
         committed_turn_ids: vec![],
     };
-    r.logical_context = Some(nekos::inference::LogicalContext::snapshot(
+    r.logical_context = Some(nekos_inference::LogicalContext::snapshot(
         r.input.clone(),
         Some(authority),
     ));
@@ -266,7 +265,7 @@ fn preparation_replays_across_attempts_but_not_changed_logical_messages() {
     a.session_id = "fork".into();
     assert_eq!(key, r.preparation_key(&Echo(Some("client"))).unwrap());
     r.logical_context.as_mut().unwrap().history.push(
-        nekos::inference::types::ModelContent::user_text("changed history"),
+        nekos_inference::types::ModelContent::user_text("changed history"),
     );
     assert_ne!(key, r.preparation_key(&Echo(Some("client"))).unwrap());
 }

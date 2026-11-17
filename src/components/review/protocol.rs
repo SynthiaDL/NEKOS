@@ -1,8 +1,8 @@
 use crate::components::planning::proposals::ProposalCatalog;
 use crate::components::planning::proposals::Rejections;
 use crate::components::planning::proposals::RejectionsChecked;
-use crate::contracts::state::Unchecked;
-use crate::inference::types::StructuredClient;
+use nekos_contracts::state::Unchecked;
+use nekos_inference::types::StructuredClient;
 #[derive(Debug, Clone)]
 pub(crate) struct ReviewResult<T, State = Unchecked> {
     value: T,
@@ -26,18 +26,16 @@ impl<T> ReviewResult<T, FeedbackChecked> {
         (self.value, self.state.rejections)
     }
 }
-use crate::{
-    components::{
-        planning::proposals::ProposalRejection,
-        review::{
-            client::{AuditTask, ReviewOutput, audit_task, verify_context},
-            types::{AuditResult, VerificationResult},
-        },
+use crate::components::{
+    planning::proposals::ProposalRejection,
+    review::{
+        client::{AuditTask, ReviewOutput, audit_task, verify_context},
+        types::{AuditResult, VerificationResult},
     },
-    inference::{
-        LogicalContext,
-        types::{CallInput, InputPart, ModelMetrics, ModelOutput},
-    },
+};
+use nekos_inference::{
+    LogicalContext,
+    types::{CallInput, InputPart, ModelMetrics, ModelOutput},
 };
 
 pub(crate) trait ProposalFeedbackPayload: serde::Serialize + Sized {
@@ -126,7 +124,7 @@ async fn execute_with_feedback_check<T: ProposalFeedbackPayload, C: ReviewCall<T
 ) -> crate::Result<ReviewOutput<ReviewResult<T, FeedbackChecked>>> {
     let mut repair = context;
     let mut original_input = None;
-    let mut usage = crate::contracts::Usage::ZERO;
+    let mut usage = nekos_contracts::Usage::ZERO;
     let mut duration_ms = 0;
     let mut request_attempts = 0;
     let mut retry_wait_ms = 0;

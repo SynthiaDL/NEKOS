@@ -17,11 +17,11 @@ use crate::components::context::{
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::client::WriterOutput;
 use crate::components::writing::config::CheckedWritingConfig;
-use crate::inference::{
+use nekos_inference::{
     ContextKind, LogicalContext,
     types::{ModelContent, StructuredClient},
 };
-use crate::storage::Storage;
+use nekos_storage::Storage;
 /// Inputs owned by Writing, independent of review state and scheduling.
 #[derive(Clone, Copy)]
 pub(crate) struct WritingInput<'a> {
@@ -196,7 +196,7 @@ fn writer_logical_context(
     input: &str,
 ) -> LogicalContext {
     LogicalContext {
-        input_binding: crate::inference::InputBinding::Whole,
+        input_binding: nekos_inference::InputBinding::Whole,
         authority: Some(logical_authority(
             scope.context,
             scope.attempt_id,
@@ -214,7 +214,9 @@ fn writer_logical_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{contracts::Usage, inference::types::ModelMetrics};
+
+    use nekos_contracts::Usage;
+    use nekos_inference::types::ModelMetrics;
     #[test]
     fn model_handoff_keeps_visible_text_only_and_rejects_opaque_history() {
         let mut history = vec![ModelContent {

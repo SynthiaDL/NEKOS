@@ -2,15 +2,13 @@
 use super::tasks::PlanningRequest;
 #[cfg(test)]
 use crate::components::error::Error as ComponentError;
-use crate::{
-    Error, Result,
-    contracts::Usage,
-    inference::types::{
-        ModelMetrics, ModelOutput, SchemaChecked, SchemaValue, StructuredClient, StructuredRequest,
-    },
-    storage::Storage,
-};
+use crate::{Error, Result};
 use anyhow::Context as _;
+use nekos_contracts::Usage;
+use nekos_inference::types::{
+    ModelMetrics, ModelOutput, SchemaChecked, SchemaValue, StructuredClient, StructuredRequest,
+};
+use nekos_storage::Storage;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -204,7 +202,8 @@ impl<C: StructuredClient + ?Sized> PlanningCallExecutor<'_, C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{components::planning::PlanningTask, inference::types::CallOptions};
+    use crate::components::planning::PlanningTask;
+    use nekos_inference::types::CallOptions;
     use serde::Deserialize;
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct Client {
@@ -225,7 +224,7 @@ mod tests {
             _: StructuredRequest,
         ) -> std::pin::Pin<
             Box<
-                dyn std::future::Future<Output = crate::inference::Result<ModelOutput<Value>>>
+                dyn std::future::Future<Output = nekos_inference::Result<ModelOutput<Value>>>
                     + Send
                     + '_,
             >,
@@ -443,7 +442,7 @@ mod tests {
                 _: StructuredRequest,
             ) -> std::pin::Pin<
                 Box<
-                    dyn std::future::Future<Output = crate::inference::Result<ModelOutput<Value>>>
+                    dyn std::future::Future<Output = nekos_inference::Result<ModelOutput<Value>>>
                         + Send
                         + '_,
                 >,

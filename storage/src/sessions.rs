@@ -1,0 +1,327 @@
+//! Scene imports, session configuration and atomic branch creation.
+use super::{
+    Storage,
+    documents::{DocumentOwner, validate_documents, write_documents},
+};
+use crate::{Error, Result};
+use nekos_contracts::persistence::{Document, ForkOrigin, Scene, SceneRecord, Session};
+use tokio_rusqlite::{rusqlite, rusqlite::OptionalExtension};
+use uuid::Uuid;
+
+impl Storage {
+    pub async fn create_session_with_documents(
+        &self,
+        initial_time: &str,
+        player_character: &str,
+        initial_documents: Vec<Document>,
+    ) -> Result<Session> {
+        validate_player_character(player_character)?;
+        validate_documents(&initial_documents)?;
+        let id = Uuid::now_v7().to_string();
+        let values = (
+            id,
+            player_character.trim().to_owned(),
+            initial_time.to_owned(),
+        );
+        let id = self
+            .connection
+            .call(move |db| {
+                let tx = db.transaction()?;
+                tx.execute(
+                    "INSERT INTO sessions(id, player_character, initial_time) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![values.0, values.1, values.2],
+                )?;
+                tx.execute(
+                    "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, NULL)",
+                    [&values.0],
+                )?;
+                write_documents(
+                    &tx,
+                    DocumentOwner::SessionInitial(&values.0),
+                    &initial_documents,
+                )?;
+                tx.commit()?;
+                Ok(values.0)
+            })
+            .await?;
+        self.get_session(&id).await
+    }
+
+    pub async fn import_scene_record(&self, scene: SceneRecord) -> Result<Scene> {
+        Ok(self
+            .connection
+            .call(move |db| {
+                db.execute(
+                    "INSERT INTO scenes(id, title, initial_time, context) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![scene.id, scene.title, scene.initial_time, scene.context],
+                )?;
+                Ok(Scene {
+                    id: scene.id,
+                    title: scene.title,
+                })
+            })
+            .await?)
+    }
+
+    pub async fn list_scenes(&self) -> Result<Vec<Scene>> {
+        Ok(self
+            .connection
+            .call(|db| {
+                let mut statement =
+                    db.prepare("SELECT id, title FROM scenes ORDER BY created_at DESC, id")?;
+                statement
+                    .query_map([], |row| {
+                        Ok(Scene {
+                            id: row.get(0)?,
+                            title: row.get(1)?,
+                        })
+                    })?
+                    .collect()
+            })
+            .await?)
+    }
+
+    pub async fn create_session_from_scene_with_documents(
+        &self,
+        scene_id: &str,
+        player_character: &str,
+        initial_documents: Vec<Document>,
+    ) -> Result<Session> {
+        validate_player_character(player_character)?;
+        validate_documents(&initial_documents)?;
+        let id = Uuid::now_v7().to_string();
+        let values = (id, scene_id.to_owned(), player_character.trim().to_owned());
+        let id = self
+            .connection
+            .call(move |db| {
+                let tx = db.transaction()?;
+                let scene = tx
+                    .query_row(
+                        "SELECT initial_time FROM scenes WHERE id = ?1",
+                        [&values.1],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?;
+                let Some(initial_time) = scene else {
+                    return Ok(None);
+                };
+                tx.execute(
+                    "INSERT INTO sessions(id, player_character, initial_time, scene_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![values.0, values.2, initial_time, values.1],
+                )?;
+                tx.execute(
+                    "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, NULL)",
+                    [&values.0],
+                )?;
+                write_documents(
+                    &tx,
+                    DocumentOwner::SessionInitial(&values.0),
+                    &initial_documents,
+                )?;
+                tx.commit()?;
+                Ok(Some(values.0))
+            })
+            .await?;
+        let id = id.ok_or_else(|| Error::SceneNotFound(scene_id.to_owned()))?;
+        self.get_session(&id).await
+    }
+
+    pub async fn get_session(&self, id: &str) -> Result<Session> {
+        let id_for_query = id.to_owned();
+        self.connection
+            .call(move |db| {
+                db.query_row(
+                    "SELECT s.id, s.player_character, s.scene_id, s.parent_session_id,
+                            s.parent_session_last_turn_id, h.last_turn_id, s.context_revision
+                     FROM sessions s JOIN session_last_turns h ON h.session_id = s.id
+                     WHERE s.id = ?1",
+                    [id_for_query],
+                    session_from_row,
+                )
+                .optional()
+            })
+            .await?
+            .ok_or_else(|| Error::SessionNotFound(id.to_owned()))
+    }
+
+    pub async fn root_session_id(&self, session_id: &str) -> Result<String> {
+        let query_session_id = session_id.to_owned();
+        self.connection
+            .call(move |db| {
+                db.query_row(
+                    "WITH RECURSIVE ancestry(id, parent_session_id) AS (
+                         SELECT id, parent_session_id FROM sessions WHERE id = ?1
+                         UNION
+                         SELECT s.id, s.parent_session_id
+                         FROM sessions s JOIN ancestry a ON a.parent_session_id = s.id
+                     )
+                     SELECT id FROM ancestry WHERE parent_session_id IS NULL LIMIT 1",
+                    [query_session_id],
+                    |row| row.get(0),
+                )
+                .optional()
+            })
+            .await?
+            .ok_or_else(|| Error::SessionNotFound(session_id.to_owned()))
+    }
+
+    pub async fn list_sessions(&self) -> Result<Vec<Session>> {
+        Ok(self
+            .connection
+            .call(|db| {
+                let mut statement = db.prepare(
+                    "SELECT s.id, s.player_character, s.scene_id, s.parent_session_id,
+                            s.parent_session_last_turn_id, h.last_turn_id, s.context_revision
+                     FROM sessions s JOIN session_last_turns h ON h.session_id = s.id
+                     ORDER BY s.created_at DESC, s.id DESC",
+                )?;
+                statement.query_map([], session_from_row)?.collect()
+            })
+            .await?)
+    }
+
+    pub async fn fork_at(&self, session_id: &str, head_turn_id: Option<&str>) -> Result<Session> {
+        let source = self.get_session(session_id).await?;
+        let (initial_time, head) = match head_turn_id {
+            Some(head_id) => {
+                let chain = self.history(session_id).await?;
+                let turn = chain
+                    .into_iter()
+                    .find(|turn| turn.id == head_id)
+                    .ok_or_else(|| Error::TurnNotFound(head_id.to_owned()))?;
+                (turn.end_time, Some(turn.id))
+            }
+            None => (self.session_initial_time(session_id).await?, None),
+        };
+        let origin = ForkOrigin {
+            session_id: session_id.to_owned(),
+            head,
+        };
+        let id = Uuid::now_v7().to_string();
+        let values = (
+            id,
+            source.player_character,
+            initial_time,
+            source.scene_id,
+            origin,
+        );
+        let id = self
+            .connection
+            .call(move |db| {
+                let (parent_session_id, parent_head) = ForkOrigin::encode(Some(&values.4));
+                let tx = db.transaction()?;
+                tx.execute(
+                    "INSERT INTO sessions
+                     (id, player_character, initial_time, scene_id, parent_session_id, parent_session_last_turn_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    rusqlite::params![
+                        values.0,
+                        values.1,
+                        values.2,
+                        values.3,
+                        parent_session_id,
+                        parent_head
+                    ],
+                )?;
+                tx.execute(
+                    "INSERT INTO session_last_turns(session_id, last_turn_id) VALUES (?1, ?2)",
+                    rusqlite::params![values.0, parent_head],
+                )?;
+                // For an empty fork inherit the source's initial state, never its future.
+                tx.execute(
+                    "INSERT INTO initial_documents(session_id,kind,version,payload_json)
+                     SELECT ?1,kind,version,payload_json FROM initial_documents WHERE session_id=?2",
+                    rusqlite::params![values.0, parent_session_id],
+                )?;
+                tx.commit()?;
+                Ok(values.0)
+            })
+            .await?;
+        self.get_session(&id).await
+    }
+
+    pub async fn fork_before(&self, session_id: &str, target_turn_id: &str) -> Result<Session> {
+        let chain = self.history(session_id).await?;
+        let target_index = chain
+            .iter()
+            .position(|turn| turn.id == target_turn_id)
+            .ok_or_else(|| Error::TurnNotFound(target_turn_id.to_owned()))?;
+        let head = target_index
+            .checked_sub(1)
+            .and_then(|index| chain.get(index).map(|t| t.id.as_str()));
+        self.fork_at(session_id, head).await
+    }
+
+    pub async fn set_player_character(
+        &self,
+        session_id: &str,
+        player_character: &str,
+    ) -> Result<()> {
+        self.get_session(session_id).await?;
+        validate_player_character(player_character)?;
+        let values = (session_id.to_owned(), player_character.trim().to_owned());
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "UPDATE sessions
+                     SET context_revision = context_revision + (player_character <> ?2),
+                         player_character = ?2
+                     WHERE id = ?1",
+                    rusqlite::params![values.0, values.1],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn scene_context(&self, scene_id: &str) -> Result<String> {
+        let scene_id = scene_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                db.query_row(
+                    "SELECT context FROM scenes WHERE id = ?1",
+                    [scene_id],
+                    |row| row.get(0),
+                )
+            })
+            .await?)
+    }
+
+    pub async fn session_initial_time(&self, session_id: &str) -> Result<String> {
+        let session_id = session_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                db.query_row(
+                    "SELECT initial_time FROM sessions WHERE id = ?1",
+                    [session_id],
+                    |row| row.get(0),
+                )
+            })
+            .await?)
+    }
+}
+
+fn validate_player_character(player_character: &str) -> Result<()> {
+    if player_character.trim().is_empty() {
+        Err(Error::InvalidPlayerCharacter)
+    } else {
+        Ok(())
+    }
+}
+
+fn session_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: row.get(0)?,
+        player_character: row.get(1)?,
+        scene_id: row.get(2)?,
+        fork_origin: ForkOrigin::decode(row.get(3)?, row.get(4)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        last_turn_id: row.get(5)?,
+        context_revision: row.get::<_, u64>(6)?,
+    })
+}

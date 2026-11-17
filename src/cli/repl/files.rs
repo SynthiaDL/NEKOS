@@ -10,7 +10,7 @@ use std::{
 };
 
 pub(super) async fn export_session(
-    storage: &nekos::storage::Storage,
+    storage: &nekos_storage::Storage,
     session_id: &str,
     path: &Path,
     force: bool,

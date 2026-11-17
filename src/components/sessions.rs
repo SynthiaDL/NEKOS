@@ -3,8 +3,8 @@ use crate::components::options::persistence::copy_options_for_fork;
 use crate::components::persistence::Result;
 use crate::components::planning::persistence::{planning_document, planning_state};
 use crate::components::planning::state::PlanningState;
-use crate::contracts::persistence::{Boundary, Session};
-use crate::storage::Storage;
+use nekos_contracts::persistence::{Boundary, Session};
+use nekos_storage::Storage;
 
 pub async fn create_session(
     storage: &Storage,
@@ -62,6 +62,6 @@ pub async fn fork_before_validating_planning(
     let target = history
         .iter()
         .find(|t| t.id == target_turn_id)
-        .ok_or_else(|| crate::storage::Error::TurnNotFound(target_turn_id.into()))?;
+        .ok_or_else(|| nekos_storage::Error::TurnNotFound(target_turn_id.into()))?;
     fork_at_validating_planning(storage, session_id, target.parent_turn_id.as_deref()).await
 }

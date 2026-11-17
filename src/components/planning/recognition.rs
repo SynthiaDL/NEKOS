@@ -11,7 +11,7 @@ pub(crate) struct Recognizing<'a> {
     pub(crate) planner: &'a WorldPlanningSession<'a>,
 }
 impl Recognizing<'_> {
-    pub(crate) async fn background<C: crate::inference::types::StructuredClient + ?Sized>(
+    pub(crate) async fn background<C: nekos_inference::types::StructuredClient + ?Sized>(
         &self,
         call: &PlanningCallExecutor<'_, C>,
         task: &PlanningRequest,
@@ -24,7 +24,7 @@ impl Recognizing<'_> {
         })
         .await
     }
-    pub(crate) async fn recognize<C: crate::inference::types::StructuredClient + ?Sized>(
+    pub(crate) async fn recognize<C: nekos_inference::types::StructuredClient + ?Sized>(
         &self,
         call: &PlanningCallExecutor<'_, C>,
         task: &PlanningRequest,
@@ -49,7 +49,7 @@ pub struct DrawCharacterizations {
     ids: Vec<String>,
     origin: PlanningBoundaryId,
 }
-pub struct DrawVerdicts<State = crate::contracts::state::Unchecked> {
+pub struct DrawVerdicts<State = nekos_contracts::state::Unchecked> {
     value: CharacterizationsResult,
     state: State,
 }
@@ -133,11 +133,11 @@ impl DrawCharacterizations {
     ) -> Result<DrawVerdicts<DrawChecked>> {
         DrawVerdicts {
             value,
-            state: crate::contracts::state::Unchecked,
+            state: nekos_contracts::state::Unchecked,
         }
         .check(self)
     }
-    pub(crate) async fn recognize<C: crate::inference::types::StructuredClient + ?Sized>(
+    pub(crate) async fn recognize<C: nekos_inference::types::StructuredClient + ?Sized>(
         &self,
         call: &PlanningCallExecutor<'_, C>,
         raw: PreparedOutput,

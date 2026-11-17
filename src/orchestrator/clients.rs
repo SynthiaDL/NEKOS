@@ -1,7 +1,7 @@
 //! Explicit per-function clients. Similar defaults never imply a runtime fallback.
 use crate::components::planning::PlanningTask;
 use crate::components::review::AuditId;
-use crate::inference::types::StructuredClient;
+use nekos_inference::types::StructuredClient;
 use std::collections::BTreeMap;
 
 pub struct Clients<W, R, P> {
@@ -16,7 +16,7 @@ pub struct Clients<W, R, P> {
     pub planning: BTreeMap<PlanningTask, P>,
 }
 impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Clients<W, R, P> {
-    pub(crate) fn runtimes(&self) -> Vec<&crate::inference::Runtime> {
+    pub(crate) fn runtimes(&self) -> Vec<&nekos_inference::Runtime> {
         let mut runtimes = Vec::new();
         for c in [&self.draft, &self.revision] {
             if let Some(r) = c.runtime() {

@@ -1,7 +1,7 @@
 use nekos::components::context::{StoryContext, TranscriptTurn};
 use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::state::PlanningState;
-use nekos::contracts::persistence::{ArchivedTurn, Session};
+use nekos_contracts::persistence::{ArchivedTurn, Session};
 
 /// Ordinary recognition baseline: relationship recognition is independently disabled.
 fn isolated_ordinary_settings(

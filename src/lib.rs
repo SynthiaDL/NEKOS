@@ -1,11 +1,8 @@
-//! Narrative workflows, business capabilities and infrastructure.
+//! Narrative workflows, business capabilities and configuration.
 pub mod components;
 pub mod config;
-pub mod contracts;
 pub mod error;
-pub mod inference;
 pub mod orchestrator;
-pub mod storage;
 
 pub use error::{Error, Result};
 

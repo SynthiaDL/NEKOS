@@ -2,9 +2,10 @@ use anyhow::Context as _;
 use nekos::components::context::persistence::load_context;
 use nekos::components::persistence::Error as PersistenceError;
 use nekos::config::Error as ConfigError;
-use nekos::inference::Error as InferenceError;
-use nekos::storage::Error as StorageError;
-use nekos::{config::RuntimeConfigFile, inference::types::CallOptions};
+use nekos::config::RuntimeConfigFile;
+use nekos_inference::Error as InferenceError;
+use nekos_inference::types::CallOptions;
+use nekos_storage::Error as StorageError;
 
 #[test]
 fn configuration_read_failure_preserves_path_and_io_cause_in_diagnostics() {
@@ -70,7 +71,7 @@ fn invalid_call_options_are_typed_before_diagnostic_aggregation() {
 #[tokio::test]
 async fn persistence_preserves_storage_classification_and_diagnostic_cause() {
     let directory = tempfile::tempdir().unwrap();
-    let store = nekos::storage::Storage::open(directory.path().join("state.sqlite3"))
+    let store = nekos_storage::Storage::open(directory.path().join("state.sqlite3"))
         .await
         .unwrap();
     let result = load_context(&store, "missing-session").await;

@@ -9,13 +9,13 @@ use crate::{
         context::{StoryContext, TurnContext},
         error::Error,
     },
-    inference::{
-        ContextKind, InputBinding, LogicalContext,
-        types::{CallInput, ModelContent, configuration_fingerprint},
-    },
-    storage::Storage,
 };
 use config::{TaskConfig, WorldMode};
+use nekos_inference::{
+    ContextKind, InputBinding, LogicalContext,
+    types::{CallInput, ModelContent, configuration_fingerprint},
+};
+use nekos_storage::Storage;
 use persistence::CacheEntry;
 use policy::{Label, Recognition};
 use serde_json::json;
@@ -200,7 +200,7 @@ fn applicable(
 }
 fn task_namespace(
     task: &TaskConfig,
-    client: &dyn crate::inference::types::StructuredClient,
+    client: &dyn nekos_inference::types::StructuredClient,
 ) -> String {
     let definitions: Vec<_> = task
         .ruleset
@@ -294,7 +294,7 @@ impl Prepared {
     }
     pub async fn new(
         task: &TaskConfig,
-        client: &dyn crate::inference::types::StructuredClient,
+        client: &dyn nekos_inference::types::StructuredClient,
         storage: &Storage,
         scope: &TurnContext<'_>,
         narrative: &str,

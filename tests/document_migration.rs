@@ -5,8 +5,8 @@ use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::sessions::fork_before_validating_planning;
 use nekos::components::writing::persistence::writer_response;
-use nekos::contracts::persistence::Document;
-use nekos::storage::Storage;
+use nekos_contracts::persistence::Document;
+use nekos_storage::Storage;
 use serde_json::json;
 use tokio_rusqlite::rusqlite::{Connection, params};
 

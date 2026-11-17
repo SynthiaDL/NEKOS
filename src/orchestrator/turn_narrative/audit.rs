@@ -10,8 +10,8 @@ use crate::components::{
     },
     review::auditing::{ReviewReport, decide_capabilities},
 };
-use crate::inference::types::{ModelOutput, StructuredClient};
 use futures::{StreamExt, stream::FuturesUnordered};
+use nekos_inference::types::{ModelOutput, StructuredClient};
 pub(super) struct Audited {
     pub(super) report: ReviewReport,
     pub(super) candidate_labels: Vec<CandidateCache>,

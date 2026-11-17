@@ -1,12 +1,12 @@
 //! Shared story context and invocation identity; capabilities choose their own inputs.
 pub mod persistence;
 
-use crate::contracts::persistence::{ArchivedTurn, Session};
-use crate::inference::Authority;
-use crate::inference::ContextKind;
-use crate::inference::LogicalContext;
-use crate::inference::types::CallInput;
-use crate::inference::types::ModelContent;
+use nekos_contracts::persistence::{ArchivedTurn, Session};
+use nekos_inference::Authority;
+use nekos_inference::ContextKind;
+use nekos_inference::LogicalContext;
+use nekos_inference::types::CallInput;
+use nekos_inference::types::ModelContent;
 use serde::Deserialize;
 use std::fmt::Write as _;
 #[derive(Clone, Copy)]
@@ -37,7 +37,7 @@ impl<'a> TurnContext<'a> {
         input: CallInput,
     ) -> LogicalContext {
         LogicalContext {
-            input_binding: crate::inference::InputBinding::Whole,
+            input_binding: nekos_inference::InputBinding::Whole,
             authority: Some(logical_authority(
                 self.context,
                 self.attempt_id,
@@ -285,7 +285,7 @@ impl StoryContext {
 
     pub fn committed_evidence(
         &self,
-    ) -> std::result::Result<Vec<(usize, &str)>, crate::contracts::persistence::DocumentError> {
+    ) -> std::result::Result<Vec<(usize, &str)>, nekos_contracts::persistence::DocumentError> {
         self.transcript
             .iter()
             .map(|t| Ok((t.turn.turn_number()?, t.narrative.as_str())))
@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn recent_slice_and_story_context_turn_helpers_cover_boundaries() {
         use super::{StoryContext, TranscriptTurn, recent_slice};
-        use crate::contracts::persistence::{ArchivedTurn, Session};
+        use nekos_contracts::persistence::{ArchivedTurn, Session};
 
         assert_eq!(recent_slice::<i32>(&[], 0), &[] as &[i32]);
         assert_eq!(recent_slice::<i32>(&[], 5), &[] as &[i32]);

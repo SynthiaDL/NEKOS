@@ -7,8 +7,8 @@ use nekos::components::planning::RecognitionResult;
 use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::state::PlanningState;
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::Session;
-use nekos::inference::types::StructuredClient;
+use nekos_contracts::persistence::Session;
+use nekos_inference::types::StructuredClient;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -162,7 +162,7 @@ async fn main() -> nekos::Result<()> {
     };
     let client_config =
         nekos_tools::reconfigure_client(client_config, backend, &args.model, Some(&args.effort))?;
-    let probe_store = nekos::storage::Storage::open(args.output_dir.join("probe.sqlite3")).await?;
+    let probe_store = nekos_storage::Storage::open(args.output_dir.join("probe.sqlite3")).await?;
     let client = nekos::config::prepare_client(client_config, runtime.llm_backends())?
         .build_structured(Some(&probe_store))?;
     for index in 1..=args.repeats {
@@ -259,7 +259,7 @@ async fn main() -> nekos::Result<()> {
             runtime
                 .finish_attempt(
                     &attempt,
-                    nekos::inference::AttemptCompletion::TurnCommitted(
+                    nekos_inference::AttemptCompletion::TurnCommitted(
                         context
                             .session
                             .last_turn_id

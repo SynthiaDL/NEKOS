@@ -1,10 +1,8 @@
 //! Attempt-local stage persistence and model usage accounting.
-use crate::{
-    Result,
-    contracts::{Usage, persistence::GenerationStage},
-    inference::types::{ModelMetrics, ModelOutput},
-    storage::Storage,
-};
+use crate::Result;
+use nekos_contracts::{Usage, persistence::GenerationStage};
+use nekos_inference::types::{ModelMetrics, ModelOutput};
+use nekos_storage::Storage;
 
 pub(super) struct AttemptTrace<'a> {
     storage: &'a Storage,
@@ -128,11 +126,10 @@ impl<'a> AttemptTrace<'a> {
 mod tests {
     use super::AttemptTrace;
     use crate::components::sessions;
-    use crate::{
-        contracts::{Usage, persistence::GenerationAttempt},
-        inference::types::{ModelMetrics, ModelOutput},
-        storage::Storage,
-    };
+
+    use nekos_contracts::{Usage, persistence::GenerationAttempt};
+    use nekos_inference::types::{ModelMetrics, ModelOutput};
+    use nekos_storage::Storage;
 
     async fn start_attempt(storage: &Storage, id: &str) {
         let session = sessions::create_session(storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -144,8 +141,8 @@ mod tests {
                 session_id: session.id,
                 request_id: "request".into(),
                 parent_turn_id: None,
-                kind: crate::contracts::persistence::AttemptKind::Turn,
-                status: crate::contracts::persistence::AttemptStatus::Running,
+                kind: nekos_contracts::persistence::AttemptKind::Turn,
+                status: nekos_contracts::persistence::AttemptStatus::Running,
                 linked_turn_id: None,
                 created_at: 0,
                 finished_at: None,

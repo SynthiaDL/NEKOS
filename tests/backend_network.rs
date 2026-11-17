@@ -1,5 +1,5 @@
-use nekos::inference::backends::http::{NetworkSettings, OpenAiClient};
-use nekos::inference::types::{CallOptions, StructuredClient, StructuredRequest};
+use nekos_inference::backends::http::{NetworkSettings, OpenAiClient};
+use nekos_inference::types::{CallOptions, StructuredClient, StructuredRequest};
 use std::{
     io::{Read, Write},
     sync::Arc,

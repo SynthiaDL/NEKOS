@@ -1,6 +1,6 @@
 # 持久化与分支边界
 
-[contracts/persistence.rs](../../src/contracts/persistence.rs) 定义 `Boundary`、`Document`、`CommitBatch`、`CommitReceipt` 和 `CommitStore`。存储实现见 [storage/](../../src/storage)，业务文档由所属组件编码，归属见下节。
+[contracts/persistence.rs](../../contracts/src/persistence.rs) 定义 `Boundary`、`Document`、`CommitBatch`、`CommitReceipt` 和 `CommitStore`。存储实现见 [storage/](../../storage/src)，业务文档由所属组件编码，归属见下节。
 
 ## 业务读写归属
 

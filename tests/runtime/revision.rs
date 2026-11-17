@@ -2,16 +2,14 @@ use super::support::{
     FakeReviewClient, FakeWriter, database, draft, isolated_turn_prompts, output,
 };
 use crate::common::fixture_runtime;
+use nekos::components::review::{
+    client::{AuditTask, ReviewOutput},
+    types::{AuditResult, VerificationResult},
+};
 use nekos::components::sessions::create_session;
 use nekos::components::writing::persistence::writer_response;
-use nekos::inference::types::{CacheFuture, StructuredClient, StructuredRequest};
-use nekos::{
-    components::review::{
-        client::{AuditTask, ReviewOutput},
-        types::{AuditResult, VerificationResult},
-    },
-    inference::LogicalContext,
-};
+use nekos_inference::LogicalContext;
+use nekos_inference::types::{CacheFuture, StructuredClient, StructuredRequest};
 use std::{
     collections::VecDeque,
     future::Future,
@@ -218,14 +216,14 @@ impl ParallelRevisionCorrector {
         &self,
         task: AuditTask,
         context: &LogicalContext,
-    ) -> nekos::inference::Result<ReviewOutput<AuditResult>> {
+    ) -> nekos_inference::Result<ReviewOutput<AuditResult>> {
         let scope = context.authority.as_ref().unwrap();
 
         let revision = scope.lane == "revision_continuity";
         if revision {
             self.barrier.wait().await;
             if self.continuity_errors {
-                return Err(nekos::inference::Error::RequestTimeout(
+                return Err(nekos_inference::Error::RequestTimeout(
                     "continuity transport failed".into(),
                 ));
             }
@@ -244,7 +242,7 @@ impl ParallelRevisionCorrector {
     async fn verify_context(
         &self,
         _: &LogicalContext,
-    ) -> nekos::inference::Result<ReviewOutput<VerificationResult>> {
+    ) -> nekos_inference::Result<ReviewOutput<VerificationResult>> {
         self.barrier.wait().await;
         Ok(output(VerificationResult {
             proposal_rejections: Vec::new(),
@@ -263,7 +261,7 @@ impl StructuredClient for ParallelRevisionCorrector {
     fn complete(
         &self,
         request: StructuredRequest,
-    ) -> CacheFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>> {
+    ) -> CacheFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>> {
         Box::pin(async move {
             let context = request.logical_context.as_ref().unwrap();
             let value = if request.schema["properties"].get("passed").is_some() {
@@ -346,8 +344,8 @@ impl TypedAuditCorrector {
     fn audit_task(
         &self,
         task: nekos::components::review::client::AuditTask,
-        context: &nekos::inference::LogicalContext,
-    ) -> impl Future<Output = nekos::inference::Result<ReviewOutput<AuditResult>>> + Send {
+        context: &nekos_inference::LogicalContext,
+    ) -> impl Future<Output = nekos_inference::Result<ReviewOutput<AuditResult>>> + Send {
         let lane = context.authority.as_ref().unwrap().lane.clone();
         self.tasks.lock().unwrap().push((task, lane.clone()));
         let revision = lane == "revision_continuity";
@@ -363,7 +361,7 @@ impl TypedAuditCorrector {
 
     fn verify_context(
         _: &LogicalContext,
-    ) -> impl Future<Output = nekos::inference::Result<ReviewOutput<VerificationResult>>> + Send
+    ) -> impl Future<Output = nekos_inference::Result<ReviewOutput<VerificationResult>>> + Send
     {
         std::future::ready(Ok(output(VerificationResult {
             proposal_rejections: vec![],
@@ -382,7 +380,7 @@ impl StructuredClient for TypedAuditCorrector {
     fn complete(
         &self,
         request: StructuredRequest,
-    ) -> CacheFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>> {
+    ) -> CacheFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>> {
         Box::pin(async move {
             let context = request.logical_context.as_ref().unwrap();
             let value = if request.schema["properties"].get("passed").is_some() {
@@ -455,13 +453,13 @@ impl StructuredClient for FunctionWriter {
     fn complete(
         &self,
         request: StructuredRequest,
-    ) -> CacheFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>> {
+    ) -> CacheFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>> {
         Box::pin(async move { Ok(self.complete_native(request).await?.into_completion()) })
     }
     fn complete_native(
         &self,
         request: StructuredRequest,
-    ) -> CacheFuture<'_, nekos::inference::types::NativeOutput<serde_json::Value>> {
+    ) -> CacheFuture<'_, nekos_inference::types::NativeOutput<serde_json::Value>> {
         self.instructions
             .lock()
             .unwrap()

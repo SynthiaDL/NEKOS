@@ -1,10 +1,10 @@
 use super::backends::require_backend;
 use crate::config::{LlmBackendsConfig, Result};
-use crate::inference::Backend;
-use crate::inference::InferenceClient;
-use crate::inference::types::CallOptions;
-use crate::inference::types::ConfiguredClient;
-use crate::storage::Storage;
+use nekos_inference::Backend;
+use nekos_inference::InferenceClient;
+use nekos_inference::types::CallOptions;
+use nekos_inference::types::ConfiguredClient;
+use nekos_storage::Storage;
 use std::sync::Arc;
 
 #[derive(strum::VariantArray, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -254,7 +254,7 @@ impl ClientConfig {
         })
     }
     fn build_backend(&self, backends: &LlmBackendsConfig) -> Result<Arc<dyn Backend>> {
-        use crate::inference::backends::{
+        use nekos_inference::backends::{
             antigravity::AntigravityTransport,
             claude_code::ClaudeTransport,
             codex_app_server::CodexTransport,

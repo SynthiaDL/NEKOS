@@ -1,10 +1,8 @@
 //! Local HTTP fixtures exercise experimental schemas without API calls.
-use nekos::{
-    components::review::{client::AuditTask, requests::AuditRequest},
-    inference::{
-        InferenceClient, LogicalContext,
-        types::{CallOptions, ConfiguredClient},
-    },
+use nekos::components::review::{client::AuditTask, requests::AuditRequest};
+use nekos_inference::{
+    InferenceClient, LogicalContext,
+    types::{CallOptions, ConfiguredClient},
 };
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -92,13 +90,13 @@ async fn experimental_schema_keeps_task_contract_and_configured_options() {
                 json!([{"quote":"claim", "basis":"evidence", "literal":"invalid"}])
             };
             let (url, captured) = mock_http(response(&value.to_string()));
-            let transport = nekos::inference::backends::http::OpenAiClient::new(
+            let transport = nekos_inference::backends::http::OpenAiClient::new(
                 "key".into(),
                 &url,
                 "model".into(),
                 1,
                 "none".into(),
-                nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
             )
             .unwrap();
             let transport = if openrouter {

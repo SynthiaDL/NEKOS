@@ -5,7 +5,7 @@ use super::{
 use nekos::components::context::persistence as context_storage;
 use nekos::components::scenes::SceneFile;
 use nekos::components::sessions;
-use nekos::contracts::Usage;
+use nekos_contracts::Usage;
 use std::{collections::HashSet, path::Path, path::PathBuf};
 
 #[test]
@@ -264,7 +264,7 @@ fn help_is_generated_from_commands_and_written_to_stdout() {
 
 #[tokio::test]
 async fn export_includes_branch_ancestors_and_supports_force() {
-    use nekos::storage::Storage;
+    use nekos_storage::Storage;
     use tokio_rusqlite::rusqlite::{Connection, params};
 
     let directory = tempfile::tempdir().unwrap();
@@ -359,7 +359,7 @@ async fn export_includes_branch_ancestors_and_supports_force() {
 
 #[tokio::test]
 async fn export_handles_empty_session_and_missing_session() {
-    use nekos::storage::Storage;
+    use nekos_storage::Storage;
 
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("game.sqlite3");
@@ -441,7 +441,7 @@ fn usage_summaries_include_cached_and_write_tokens() {
 
 // These tests execute commands without a terminal. Unexpected model calls fail locally.
 struct OfflineClient;
-impl nekos::inference::types::StructuredClient for OfflineClient {
+impl nekos_inference::types::StructuredClient for OfflineClient {
     fn model_name(&self) -> &'static str {
         "offline"
     }
@@ -450,13 +450,13 @@ impl nekos::inference::types::StructuredClient for OfflineClient {
     }
     fn complete(
         &self,
-        _: nekos::inference::types::StructuredRequest,
-    ) -> nekos::inference::types::CacheFuture<
+        _: nekos_inference::types::StructuredRequest,
+    ) -> nekos_inference::types::CacheFuture<
         '_,
-        nekos::inference::types::ModelOutput<serde_json::Value>,
+        nekos_inference::types::ModelOutput<serde_json::Value>,
     > {
         Box::pin(std::future::ready(Err(
-            nekos::inference::Error::InvalidModelOutput("offline writer failure".into()),
+            nekos_inference::Error::InvalidModelOutput("offline writer failure".into()),
         )))
     }
 }
@@ -502,13 +502,10 @@ fn repl_component_config() -> ReplComponentConfig {
 
 async fn offline_runtime(
     path: &Path,
-) -> nekos::orchestrator::Orchestrator<
-    OfflineClient,
-    OfflineClient,
-    nekos::inference::InferenceClient,
-> {
+) -> nekos::orchestrator::Orchestrator<OfflineClient, OfflineClient, nekos_inference::InferenceClient>
+{
     use std::collections::BTreeMap;
-    let storage = nekos::storage::Storage::open(path).await.unwrap();
+    let storage = nekos_storage::Storage::open(path).await.unwrap();
     let prompts = repl_component_config();
     let mut review = prompts.review.clone().into_unchecked();
     for task in &mut review.expression_tasks {
@@ -803,9 +800,9 @@ fn tab_completion_completes_commands_scenes_and_sessions() {
 }
 
 async fn populate_two_turn_session<
-    W: nekos::inference::types::StructuredClient,
-    C: nekos::inference::types::StructuredClient,
-    P: nekos::inference::types::StructuredClient,
+    W: nekos_inference::types::StructuredClient,
+    C: nekos_inference::types::StructuredClient,
+    P: nekos_inference::types::StructuredClient,
 >(
     runtime: &nekos::orchestrator::Orchestrator<W, C, P>,
     db_path: &Path,
@@ -983,7 +980,7 @@ async fn fork_command_execution_covers_before_and_error_cases() {
 #[tokio::test]
 async fn turn_cancellation_persists_attempt_and_supports_retry() {
     use super::{execute::Executor, result::Event};
-    use nekos::contracts::persistence::AttemptStatus;
+    use nekos_contracts::persistence::AttemptStatus;
 
     let directory = tempfile::tempdir().unwrap();
     let runtime = offline_runtime(&directory.path().join("game.db")).await;
@@ -1123,8 +1120,8 @@ fn debug_state_and_config_and_planning_render_details() {
     use super::terminal::{render_config, render_planning, render_state};
     use nekos::components::context::StoryContext;
     use nekos::components::planning::state::PlanningState;
-    use nekos::contracts::persistence::Session;
     use nekos::orchestrator::DebugConfigInfo;
+    use nekos_contracts::persistence::Session;
 
     // 1. render_state includes revision={}
     let mut state_out = Vec::new();
@@ -1416,19 +1413,19 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
     .unwrap();
     assert!(shown.contains("触发时机：入场定调"), "{shown}");
 
-    let attempt = nekos::contracts::persistence::GenerationAttempt {
+    let attempt = nekos_contracts::persistence::GenerationAttempt {
         id: "att-env-1".into(),
         session_id: "sess-1".into(),
         request_id: "req-1".into(),
         parent_turn_id: None,
-        kind: nekos::contracts::persistence::AttemptKind::Turn,
-        status: nekos::contracts::persistence::AttemptStatus::Completed,
+        kind: nekos_contracts::persistence::AttemptKind::Turn,
+        status: nekos_contracts::persistence::AttemptStatus::Completed,
         linked_turn_id: Some("turn-3".into()),
         created_at: 1000,
         finished_at: Some(1005),
     };
     let stages = vec![
-        nekos::contracts::persistence::GenerationStage {
+        nekos_contracts::persistence::GenerationStage {
             attempt_id: "att-env-1".into(),
             stage_index: 0,
             stage: "drama_environment_gate".into(),
@@ -1441,7 +1438,7 @@ fn debug_drama_and_attempt_render_environment_diversity_summaries() {
             request_attempts: 1,
             retry_wait_ms: 0,
         },
-        nekos::contracts::persistence::GenerationStage {
+        nekos_contracts::persistence::GenerationStage {
             attempt_id: "att-env-1".into(),
             stage_index: 1,
             stage: "drama_environment_design".into(),

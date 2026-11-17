@@ -2,7 +2,9 @@ use super::clients::{FakeReviewClient, FakeWriter, isolated_turn_prompts, output
 use crate::common::StartupFixture;
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::planning::persistence::planning_state;
-use nekos::{inference::types::ModelOutput, storage::Storage};
+
+use nekos_inference::types::ModelOutput;
+use nekos_storage::Storage;
 use std::{
     future::Future,
     sync::{Arc, Mutex},
@@ -26,7 +28,7 @@ pub(crate) struct EndpointClient {
 impl EndpointClient {
     fn dynamic_facts(
         &self,
-        r: &nekos::inference::types::StructuredRequest,
+        r: &nekos_inference::types::StructuredRequest,
         state: &serde_json::Value,
         input: &serde_json::Value,
     ) -> nekos::components::planning::drama::events::FactReview {
@@ -78,7 +80,7 @@ impl EndpointClient {
     }
 }
 
-impl nekos::inference::types::StructuredClient for EndpointClient {
+impl nekos_inference::types::StructuredClient for EndpointClient {
     fn cache_identity(&self) -> Option<String> {
         Some(format!("endpoint-fixture:{}", self.model_name()))
     }
@@ -90,10 +92,10 @@ impl nekos::inference::types::StructuredClient for EndpointClient {
     }
     fn complete(
         &self,
-        r: nekos::inference::types::StructuredRequest,
+        r: nekos_inference::types::StructuredRequest,
     ) -> std::pin::Pin<
         Box<
-            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+            dyn Future<Output = nekos_inference::Result<ModelOutput<serde_json::Value>>>
                 + Send
                 + '_,
         >,
@@ -234,8 +236,8 @@ pub(crate) fn endpoint_prompts(runtime_fixture: &crate::common::RuntimeFixture) 
 pub(crate) async fn warmup_drama(
     runtime_fixture: &crate::common::RuntimeFixture,
     storage: &Storage,
-    session: &nekos::contracts::persistence::Session,
-) -> nekos::contracts::persistence::Session {
+    session: &nekos_contracts::persistence::Session,
+) -> nekos_contracts::persistence::Session {
     let mut warmup = endpoint_prompts(runtime_fixture);
     crate::typestate::edit_drama(&mut warmup, |config| {
         *config.turn_pressure_mut() = 0.0;
@@ -279,7 +281,7 @@ pub(crate) struct CreativeClient {
         Option<nekos::components::planning::designer::EscalationDecision>,
 }
 
-impl nekos::inference::types::StructuredClient for CreativeClient {
+impl nekos_inference::types::StructuredClient for CreativeClient {
     fn cache_identity(&self) -> Option<String> {
         Some("creative-fixture-v1".into())
     }
@@ -291,10 +293,10 @@ impl nekos::inference::types::StructuredClient for CreativeClient {
     }
     fn complete(
         &self,
-        r: nekos::inference::types::StructuredRequest,
+        r: nekos_inference::types::StructuredRequest,
     ) -> std::pin::Pin<
         Box<
-            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+            dyn Future<Output = nekos_inference::Result<ModelOutput<serde_json::Value>>>
                 + Send
                 + '_,
         >,

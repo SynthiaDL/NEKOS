@@ -1,6 +1,6 @@
 use nekos::components::context::persistence::load_context;
 use nekos::components::writing::persistence::writer_response;
-use nekos::storage::Storage;
+use nekos_storage::Storage;
 use std::path::Path;
 use tokio_rusqlite::rusqlite::{Connection, params};
 

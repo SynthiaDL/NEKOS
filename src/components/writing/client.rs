@@ -2,12 +2,12 @@
 use super::types::WriterResult;
 use crate::Result;
 use crate::components::writing::TurnDraft;
-use crate::inference::LogicalContext;
-use crate::inference::types::CallOptions;
-use crate::inference::types::ModelContent;
-use crate::inference::types::ModelOutput;
-use crate::inference::types::StructuredClient;
-use crate::inference::types::StructuredRequest;
+use nekos_inference::LogicalContext;
+use nekos_inference::types::CallOptions;
+use nekos_inference::types::ModelContent;
+use nekos_inference::types::ModelOutput;
+use nekos_inference::types::StructuredClient;
+use nekos_inference::types::StructuredRequest;
 use schemars::schema_for;
 pub type WriterOutput<T> = ModelOutput<T, Option<ModelContent>>;
 /// Explicit independent choices for a Writer call.
@@ -37,7 +37,7 @@ pub async fn write_context(
             ..Default::default()
         },
     };
-    let decoded = crate::inference::types::execute_typed::<WriterResult>(client, task).await?;
+    let decoded = nekos_inference::types::execute_typed::<WriterResult>(client, task).await?;
     let response = decoded.context;
     let draft: TurnDraft = decoded.value.into();
     // Preserve actual usage and native message parts (including same-attempt signatures).
@@ -54,8 +54,8 @@ pub async fn write_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::Usage;
-    use crate::inference::types::{CacheFuture, ConfiguredClient, ModelMetrics, NativeOutput};
+    use nekos_contracts::Usage;
+    use nekos_inference::types::{CacheFuture, ConfiguredClient, ModelMetrics, NativeOutput};
     use serde_json::Value;
 
     struct Probe;

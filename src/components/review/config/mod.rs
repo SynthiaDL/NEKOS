@@ -6,6 +6,7 @@ use crate::{
     components::{context::HistorySelection, expression_tasks::config::TaskConfig},
     config::{Error, Result},
 };
+
 use serde::Deserialize;
 #[derive(Debug, Clone)]
 pub struct ReviewConfig {

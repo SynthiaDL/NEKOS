@@ -10,11 +10,11 @@ use nekos::components::options::{OptionSet, StoredOptions, SuggestedOption};
 use nekos::components::review::types::AuditResult;
 use nekos::components::review::types::VerificationResult;
 use nekos::components::writing::TurnDraft;
-use nekos::contracts::Usage;
-use nekos::contracts::backend::BackendConversation;
-use nekos::contracts::persistence::GenerationAttempt;
-use nekos::contracts::persistence::GenerationStage;
 use nekos::orchestrator::DebugConfigInfo;
+use nekos_contracts::Usage;
+use nekos_contracts::backend::BackendConversation;
+use nekos_contracts::persistence::GenerationAttempt;
+use nekos_contracts::persistence::GenerationStage;
 use rustyline::{
     Editor, Helper,
     completion::{Completer, FilenameCompleter, Pair},
@@ -744,7 +744,7 @@ fn print_stage_detail(
 
 fn render_scenes(
     out: &mut impl Write,
-    imported: &[nekos::contracts::persistence::Scene],
+    imported: &[nekos_contracts::persistence::Scene],
     files: &[(std::path::PathBuf, nekos::components::scenes::SceneFile)],
 ) -> Result<()> {
     let ids: HashSet<_> = imported.iter().map(|s| s.id.as_str()).collect();

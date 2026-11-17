@@ -5,11 +5,12 @@ use crate::components::{planning::PlanningTask, review::AuditId};
 use std::{collections::BTreeMap, path::PathBuf};
 use strum::VariantArray;
 
-use crate::contracts::state::Unchecked;
+use nekos_contracts::state::Unchecked;
 /// Startup settings become readable only after complete validation.
 ///
 /// ```compile_fail
-/// use nekos::{config::StartupConfig, contracts::state::Unchecked};
+/// use nekos::config::StartupConfig;
+/// use nekos_contracts::state::Unchecked;
 /// fn read_unchecked(config: &StartupConfig<Unchecked>) {
 ///     let _ = config.workflow();
 /// }

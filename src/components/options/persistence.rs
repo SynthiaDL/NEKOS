@@ -1,10 +1,8 @@
 //! Boundary-pinned persistence and fork inheritance for advisory options.
 use super::types::{OptionSet, SuggestedOption};
-use crate::{
-    components::persistence::{Error, Result},
-    contracts::persistence::{Boundary, Document, Session},
-    storage::Storage,
-};
+use crate::components::persistence::{Error, Result};
+use nekos_contracts::persistence::{Boundary, Document, Session};
+use nekos_storage::Storage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -145,10 +143,10 @@ pub async fn copy_options_for_fork(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        components::{planning::persistence::planning_document, planning::state::PlanningState},
-        contracts::{Usage, persistence::CommitBatch},
+    use crate::components::{
+        planning::persistence::planning_document, planning::state::PlanningState,
     };
+    use nekos_contracts::{Usage, persistence::CommitBatch};
 
     fn sample_stored(player: &str, hint: Option<&str>, attempt: &str, line: &str) -> StoredOptions {
         StoredOptions {

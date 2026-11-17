@@ -7,8 +7,8 @@ use nekos::components::review::config::ReviewConfig;
 use nekos::components::review::requests::AuditRequest;
 use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::Session;
-use nekos::inference::types::StructuredClient;
+use nekos_contracts::persistence::Session;
+use nekos_inference::types::StructuredClient;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -17,8 +17,8 @@ use std::{
 };
 
 enum ReplayClient {
-    Production(nekos::inference::types::ConfiguredClient<nekos::inference::InferenceClient>),
-    ClaimLedger(nekos::inference::types::ConfiguredClient<nekos::inference::InferenceClient>),
+    Production(nekos_inference::types::ConfiguredClient<nekos_inference::InferenceClient>),
+    ClaimLedger(nekos_inference::types::ConfiguredClient<nekos_inference::InferenceClient>),
 }
 impl ReplayClient {
     async fn audit(
@@ -42,7 +42,7 @@ impl ReplayClient {
             Self::ClaimLedger(client) => nekos_tools::claim_ledger::audit(client, request).await,
         }
     }
-    fn runtime(&self) -> Option<&nekos::inference::Runtime> {
+    fn runtime(&self) -> Option<&nekos_inference::Runtime> {
         match self {
             Self::Production(client) | Self::ClaimLedger(client) => client.runtime(),
         }
@@ -134,8 +134,8 @@ async fn run_attempt(
     )?;
     if let Some(runtime) = client.runtime() {
         let completion = fixture.attempt.linked_turn_id.as_deref().map_or(
-            nekos::inference::AttemptCompletion::Aborted,
-            nekos::inference::AttemptCompletion::TurnCommitted,
+            nekos_inference::AttemptCompletion::Aborted,
+            nekos_inference::AttemptCompletion::TurnCommitted,
         );
         runtime.finish_attempt(&attempt_id, completion).await?;
     }
@@ -242,7 +242,7 @@ async fn main() -> nekos::Result<()> {
             "thinking": "backend",
         }))?
     };
-    let store = nekos::storage::Storage::open(out.join("probe.sqlite3")).await?;
+    let store = nekos_storage::Storage::open(out.join("probe.sqlite3")).await?;
     let config = nekos::config::prepare_client(config, runtime.llm_backends())?;
     let client = if backend == "deepseek" && std::env::var_os("NEKOS_CLAIM_LEDGER").is_some() {
         ReplayClient::ClaimLedger(config.build_structured(Some(&store))?)

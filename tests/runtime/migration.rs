@@ -4,8 +4,8 @@ use nekos::components::error::Error as ComponentError;
 use nekos::components::persistence::Error as PersistenceError;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::sessions::create_session;
-use nekos::storage::Error as StorageError;
-use nekos::storage::Storage;
+use nekos_storage::Error as StorageError;
+use nekos_storage::Storage;
 
 #[tokio::test]
 async fn legacy_global_request_id_constraint_is_migrated() {

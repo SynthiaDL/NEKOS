@@ -1,8 +1,8 @@
 //! Planning owns the encoding and validation of committed planning-state documents.
 use crate::components::persistence::Result;
 use crate::components::planning::state::PlanningState;
-use crate::contracts::persistence::{Boundary, Document};
-use crate::storage::Storage;
+use nekos_contracts::persistence::{Boundary, Document};
+use nekos_storage::Storage;
 
 pub const PLANNING: &str = "nekos.planning";
 

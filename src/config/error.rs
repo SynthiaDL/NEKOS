@@ -35,7 +35,7 @@ pub enum Error {
     #[error("component configuration validation failed: {0}")]
     Component(#[from] crate::components::error::Error),
     #[error("model client configuration failed: {0}")]
-    Inference(#[from] crate::inference::Error),
+    Inference(#[from] nekos_inference::Error),
 }
 
 impl Error {

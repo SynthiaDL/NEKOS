@@ -4,8 +4,8 @@ use crate::components::persistence::{Error, Result};
 use crate::components::writing::persistence::{
     narrative_document, narratives, writer_response_document,
 };
-use crate::contracts::persistence::{ArchivedTurn, CommitBatch, Document};
-use crate::storage::Storage;
+use nekos_contracts::persistence::{ArchivedTurn, CommitBatch, Document};
+use nekos_storage::Storage;
 
 pub async fn commit_turn(storage: &Storage, pending: PendingTurn) -> Result<CompletedTurn> {
     commit_turn_with_documents(storage, pending, vec![]).await

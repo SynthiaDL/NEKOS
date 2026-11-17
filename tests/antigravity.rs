@@ -3,33 +3,33 @@ mod common;
 use nekos::components::review::client::AuditTask;
 use nekos::components::review::client::audit_task;
 use nekos::components::writing::client::write_context;
-use nekos::inference::types::ModelContent;
-use nekos::storage::Storage;
+use nekos_inference::types::ModelContent;
+use nekos_storage::Storage;
 use serde_json::Value;
 fn client(
     storage: &Storage,
     model: &str,
 ) -> (
-    nekos::inference::InferenceClient,
+    nekos_inference::InferenceClient,
     crate::common::CliEnvironmentFixture,
 ) {
     let cli_environment_0 = crate::common::CliEnvironmentFixture::new(
         env!("CARGO_BIN_EXE_fake_agy").into(),
         "antigravity",
     );
-    let client = nekos::inference::backends::antigravity::AntigravityTransport::new(
+    let client = nekos_inference::backends::antigravity::AntigravityTransport::new(
         cli_environment_0.prepared(),
         model.into(),
         "low".into(),
     )
     .map(|backend| {
-        nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage.clone()))
+        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage.clone()))
     })
     .unwrap();
     (client, cli_environment_0)
 }
-fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
-    use nekos::inference::{
+fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::LogicalContext {
+    use nekos_inference::{
         Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent,
     };
     LogicalContext {
@@ -81,9 +81,9 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     );
     for index in 0..2 {
         let capture = dir.path().join(format!("evidence-{index}"));
-        logical.input = nekos::inference::types::CallInput::Parts(vec![
-            nekos::inference::types::InputPart::cached(&shared),
-            nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
+        logical.input = nekos_inference::types::CallInput::Parts(vec![
+            nekos_inference::types::InputPart::cached(&shared),
+            nekos_inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
         audit_task(
             &c,
@@ -302,24 +302,24 @@ async fn configuration_is_explicit() {
     );
     let (_, storage, _) = fixture().await;
     assert!(
-        nekos::inference::backends::antigravity::AntigravityTransport::new(
+        nekos_inference::backends::antigravity::AntigravityTransport::new(
             cli_environment_1.prepared(),
             String::new(),
             "low".into()
         )
-        .map(|backend| nekos::inference::InferenceClient::new(
+        .map(|backend| nekos_inference::InferenceClient::new(
             std::sync::Arc::new(backend),
             Some(storage.clone())
         ))
         .is_err()
     );
     assert!(
-        nekos::inference::backends::antigravity::AntigravityTransport::new(
+        nekos_inference::backends::antigravity::AntigravityTransport::new(
             cli_environment_2.prepared(),
             "model".into(),
             "none".into()
         )
-        .map(|backend| nekos::inference::InferenceClient::new(
+        .map(|backend| nekos_inference::InferenceClient::new(
             std::sync::Arc::new(backend),
             Some(storage)
         ))
@@ -329,7 +329,7 @@ async fn configuration_is_explicit() {
 
 #[tokio::test]
 async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_truncation() {
-    use nekos::inference::types::{StructuredClient, StructuredRequest};
+    use nekos_inference::types::{StructuredClient, StructuredRequest};
     let (dir, storage, session) = fixture().await;
     let (c, _cli_environment) = client(&storage, "options");
     let mut logical = context(&session, "options-1", "options");
@@ -364,7 +364,7 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
     logical.input = tail_1.clone().into();
     c.complete(StructuredRequest {
         logical_context: Some(logical.clone()),
-        options: nekos::inference::types::CallOptions::default(),
+        options: nekos_inference::types::CallOptions::default(),
         name: "options".into(),
         instructions: "options instructions".into(),
         input: tail_1.into(),
@@ -398,7 +398,7 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
     logical.input = tail_2.clone().into();
     c.complete(StructuredRequest {
         logical_context: Some(logical.clone()),
-        options: nekos::inference::types::CallOptions::default(),
+        options: nekos_inference::types::CallOptions::default(),
         name: "options".into(),
         instructions: "options instructions".into(),
         input: tail_2.into(),
@@ -431,7 +431,7 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
     logical.input = tail_3.clone().into();
     c.complete(StructuredRequest {
         logical_context: Some(logical),
-        options: nekos::inference::types::CallOptions::default(),
+        options: nekos_inference::types::CallOptions::default(),
         name: "options".into(),
         instructions: "options instructions".into(),
         input: tail_3.into(),
@@ -452,7 +452,7 @@ async fn long_snapshot_spills_history_to_agent_and_preserves_tail_input_without_
 
 #[tokio::test]
 async fn oversized_snapshot_current_input_fails_before_cli_truncation() {
-    use nekos::inference::types::{StructuredClient, StructuredRequest};
+    use nekos_inference::types::{StructuredClient, StructuredRequest};
     let (_, storage, session) = fixture().await;
     let (c, _cli_environment) = client(&storage, "options");
     let mut logical = context(&session, "options-oversized", "options");
@@ -463,7 +463,7 @@ async fn oversized_snapshot_current_input_fails_before_cli_truncation() {
     let error = c
         .complete(StructuredRequest {
             logical_context: Some(logical),
-            options: nekos::inference::types::CallOptions::default(),
+            options: nekos_inference::types::CallOptions::default(),
             name: "options".into(),
             instructions: "options instructions".into(),
             input: oversized_input.into(),

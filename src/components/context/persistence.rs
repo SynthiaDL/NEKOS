@@ -2,8 +2,8 @@
 use super::{StoryContext, TranscriptTurn};
 use crate::components::persistence::{Error, Result};
 use crate::components::writing::persistence::narratives;
-use crate::contracts::persistence::{ArchivedTurn, Session};
-use crate::storage::Storage;
+use nekos_contracts::persistence::{ArchivedTurn, Session};
+use nekos_storage::Storage;
 
 pub async fn transcript(storage: &Storage, session_id: &str) -> Result<Vec<TranscriptTurn>> {
     let turns = storage.history(session_id).await?;

@@ -13,7 +13,7 @@ use crate::Result;
 use crate::components::context::TurnContext;
 use crate::components::error::Error as ComponentError;
 use crate::components::writing::TurnDraft;
-use crate::inference::types::{CallInput, InputPart, StructuredClient};
+use nekos_inference::types::{CallInput, InputPart, StructuredClient};
 
 pub(crate) enum Evidence {
     Continuity { elapsed_minutes: u32 },

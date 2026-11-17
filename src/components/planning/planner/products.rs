@@ -165,9 +165,9 @@ impl PlanningCommit {
 
     pub(crate) fn into_document(
         self,
-    ) -> Result<crate::contracts::persistence::Document, crate::contracts::persistence::DocumentError>
+    ) -> Result<nekos_contracts::persistence::Document, nekos_contracts::persistence::DocumentError>
     {
-        crate::contracts::persistence::Document::encode(
+        nekos_contracts::persistence::Document::encode(
             crate::components::planning::persistence::PLANNING,
             self.snapshot.version,
             &self.snapshot,
@@ -183,7 +183,7 @@ mod tests {
     use crate::components::planning::{background::BackgroundUpdate, drama::events::*};
     use crate::components::turns::{PreparedTurn, PreparedTurnParts};
     use crate::components::writing::TurnDraft;
-    use crate::contracts::persistence::Session;
+    use nekos_contracts::persistence::Session;
 
     const NOW: &str = "2026-10-20T12:00:00Z";
 

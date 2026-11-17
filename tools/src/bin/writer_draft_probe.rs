@@ -13,13 +13,13 @@ use nekos::components::planning::background::BackgroundUpdate;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::prompt::render_player_character;
 use nekos::components::writing::requests::writer_revision_turn_input;
-use nekos::contracts::persistence::Session;
-use nekos::inference::Authority;
-use nekos::inference::ContextKind;
-use nekos::inference::InputBinding;
-use nekos::inference::LogicalContext;
-use nekos::inference::types::ModelContent;
-use nekos::inference::types::StructuredClient;
+use nekos_contracts::persistence::Session;
+use nekos_inference::Authority;
+use nekos_inference::ContextKind;
+use nekos_inference::InputBinding;
+use nekos_inference::LogicalContext;
+use nekos_inference::types::ModelContent;
+use nekos_inference::types::StructuredClient;
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Parser)]
@@ -69,7 +69,7 @@ async fn main() -> nekos::Result<()> {
     let writer = if args.export_only {
         None
     } else {
-        let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
+        let store = nekos_storage::Storage::open(dir.join("probe.sqlite3")).await?;
         Some(
             runtime
                 .prepare_selected_client(if is_revision {

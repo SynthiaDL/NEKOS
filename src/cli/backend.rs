@@ -1,5 +1,6 @@
 use super::args::{AuthAction, BackendAction, BackendCommand};
 use nekos::{Result, config::RuntimeConfigFile};
+
 use std::{io::IsTerminal, path::Path, process::ExitCode};
 
 pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode> {
@@ -77,7 +78,7 @@ pub(super) async fn run(path: &Path, command: BackendCommand) -> Result<ExitCode
     if matches!(action, AuthAction::Logout)
         && environment
             .allowed_exceptions
-            .contains(&nekos::inference::backends::environment::IsolationException::SharedKeyring)
+            .contains(&nekos_inference::backends::environment::IsolationException::SharedKeyring)
     {
         anyhow::bail!("共享 keyring 时无法保证独立注销，拒绝操作");
     }

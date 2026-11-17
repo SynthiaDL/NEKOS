@@ -10,8 +10,8 @@ use crate::components::review::requirements::{RevisionDecision, RevisionState};
 use crate::components::writing::client::WriterOutput;
 use crate::components::writing::config::CheckedWritingConfig;
 use crate::components::writing::{RevisionInput, TurnDraft, Writing, WritingInput, WritingSession};
-use crate::inference::types::{ModelContent, ModelMetrics, StructuredClient};
-use crate::storage::Storage;
+use nekos_inference::types::{ModelContent, ModelMetrics, StructuredClient};
+use nekos_storage::Storage;
 
 /// Workflow identity and deterministic boundary for this turn narrative attempt.
 struct NarrativeTurn<'a> {

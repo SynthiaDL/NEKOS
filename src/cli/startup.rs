@@ -1,5 +1,6 @@
 //! Validate startup settings, open storage, build clients, and enter the REPL.
-use nekos::{Result, config::StartupConfig, orchestrator::Orchestrator, storage::Storage};
+use nekos::{Result, config::StartupConfig, orchestrator::Orchestrator};
+use nekos_storage::Storage;
 use std::path::Path;
 pub(super) fn run(
     config: StartupConfig,

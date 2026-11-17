@@ -7,9 +7,9 @@ use nekos::{
         context::HistorySelection, expression_tasks::config::*, review::types::VerificationResult,
         sessions::create_session,
     },
-    inference::types::{CacheFuture, ModelOutput, StructuredClient, StructuredRequest},
     orchestrator::{Clients, Orchestrator},
 };
+use nekos_inference::types::{CacheFuture, ModelOutput, StructuredClient, StructuredRequest};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -73,7 +73,7 @@ fn task(id: &str) -> TaskConfig {
 }
 fn runtime(
     runtime_fixture: &crate::common::RuntimeFixture,
-    storage: nekos::storage::Storage,
+    storage: nekos_storage::Storage,
     writer: FakeWriter,
     audits: FakeReviewClient,
     classifier: &Classifier,

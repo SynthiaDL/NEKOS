@@ -1,0 +1,549 @@
+//! Generation attempts and durable stage diagnostics.
+use super::Storage;
+use crate::Result;
+use nekos_contracts::persistence::{
+    AttemptKind, AttemptStatus, GenerationAttempt, GenerationStage,
+};
+use std::fmt::Write as _;
+use tokio_rusqlite::rusqlite;
+
+impl Storage {
+    pub async fn start_attempt(&self, attempt: GenerationAttempt) -> Result<()> {
+        attempt
+            .kind
+            .validate(&attempt.status, attempt.linked_turn_id.as_deref())?;
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "INSERT INTO generation_attempts
+                     (id, session_id, request_id, parent_turn_id, kind, status, error, linked_turn_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    rusqlite::params![
+                        attempt.id,
+                        attempt.session_id,
+                        attempt.request_id,
+                        attempt.parent_turn_id,
+                        attempt.kind.as_str(),
+                        attempt.status.as_str(),
+                        attempt.status.error(),
+                        attempt.linked_turn_id
+                    ],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn record_stage(&self, stage: GenerationStage) -> Result<()> {
+        let usage = serde_json::to_string(&stage.usage)?;
+        self.connection
+            .call(move |db| {
+                db.execute(
+                    "INSERT INTO generation_stages
+                     (attempt_id, stage_index, stage, backend, model, input, output, usage_json,
+                      duration_ms, request_attempts, retry_wait_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    rusqlite::params![
+                        stage.attempt_id,
+                        i64::from(stage.stage_index),
+                        stage.stage,
+                        stage.backend,
+                        stage.model,
+                        stage.input,
+                        stage.output,
+                        usage,
+                        i64::try_from(stage.duration_ms).unwrap_or(i64::MAX),
+                        i64::from(stage.request_attempts),
+                        i64::try_from(stage.retry_wait_ms).unwrap_or(i64::MAX)
+                    ],
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn cancel_attempt(&self, attempt_id: &str) -> Result<()> {
+        let attempt_id = attempt_id.to_owned();
+        self.connection
+            .call(move |db| {
+                let tx = db.transaction()?;
+                tx.execute(
+                    "UPDATE generation_attempts
+                     SET status = 'cancelled', error = NULL, finished_at = unixepoch()
+                     WHERE id = ?1 AND linked_turn_id IS NULL",
+                    rusqlite::params![attempt_id],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn fail_attempt(&self, attempt_id: &str, error: &str) -> Result<()> {
+        let values = (attempt_id.to_owned(), error.to_owned());
+        self.connection
+            .call(move |db| {
+                let tx = db.transaction()?;
+                tx.execute(
+                    "UPDATE generation_attempts
+                     SET status = 'failed', error = ?2, finished_at = unixepoch()
+                     WHERE id = ?1 AND linked_turn_id IS NULL",
+                    rusqlite::params![values.0, values.1],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn complete_options_attempt(&self, attempt_id: &str) -> Result<()> {
+        let attempt_id = attempt_id.to_owned();
+        self.connection
+            .call(move |db| {
+                let tx = db.transaction()?;
+                tx.execute(
+                    "UPDATE generation_attempts
+                     SET status = 'completed', error = NULL, finished_at = unixepoch()
+                     WHERE id = ?1 AND kind = 'options' AND linked_turn_id IS NULL",
+                    rusqlite::params![attempt_id],
+                )?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn attempts(&self, session_id: &str) -> Result<Vec<GenerationAttempt>> {
+        let session_id = session_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT id, session_id, request_id, parent_turn_id, kind, status, error,
+                            linked_turn_id, created_at, finished_at
+                     FROM generation_attempts
+                     WHERE session_id = ?1
+                     ORDER BY created_at, id",
+                )?;
+                statement
+                    .query_map([session_id], attempt_from_row)?
+                    .collect()
+            })
+            .await?)
+    }
+
+    pub async fn get_attempt(&self, attempt_id: &str) -> Result<Option<GenerationAttempt>> {
+        let attempt_id = attempt_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT id, session_id, request_id, parent_turn_id, kind, status, error,
+                            linked_turn_id, created_at, finished_at
+                     FROM generation_attempts
+                     WHERE id = ?1",
+                )?;
+                let mut rows = statement.query_map([attempt_id], attempt_from_row)?;
+                match rows.next() {
+                    Some(row) => Ok(Some(row?)),
+                    None => Ok(None),
+                }
+            })
+            .await?)
+    }
+
+    pub async fn attempts_filtered(
+        &self,
+        session_id: &str,
+        kind: Option<AttemptKind>,
+        status: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<Vec<GenerationAttempt>> {
+        let session_id = session_id.to_owned();
+        let status = status.map(str::to_owned);
+        Ok(self
+            .connection
+            .call(move |db| {
+                let mut sql = String::from(
+                    "SELECT id, session_id, request_id, parent_turn_id, kind, status, error,
+                            linked_turn_id, created_at, finished_at
+                     FROM generation_attempts
+                     WHERE session_id = ?1",
+                );
+                let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(session_id)];
+                if let Some(kind) = kind {
+                    params.push(Box::new(kind.as_str().to_owned()));
+                    let _ = write!(sql, " AND kind = ?{}", params.len());
+                }
+                if let Some(st) = status {
+                    params.push(Box::new(st));
+                    let _ = write!(sql, " AND status = ?{}", params.len());
+                }
+                sql.push_str(" ORDER BY created_at DESC, id DESC");
+                if let Some(lim) = limit {
+                    params.push(Box::new(i64::try_from(lim).unwrap_or(i64::MAX)));
+                    let _ = write!(sql, " LIMIT ?{}", params.len());
+                }
+                let mut statement = db.prepare(&sql)?;
+                let params_ref: Vec<&dyn rusqlite::ToSql> =
+                    params.iter().map(AsRef::as_ref).collect();
+                statement
+                    .query_map(params_ref.as_slice(), attempt_from_row)?
+                    .collect()
+            })
+            .await?)
+    }
+
+    pub async fn completed_attempt_for_turn(
+        &self,
+        turn_id: &str,
+    ) -> Result<Option<GenerationAttempt>> {
+        let turn_id = turn_id.to_owned();
+        Ok(self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT id, session_id, request_id, parent_turn_id, kind, status, error,
+                            linked_turn_id, created_at, finished_at
+                     FROM generation_attempts
+                     WHERE linked_turn_id = ?1 AND kind = 'turn' AND status = 'completed'
+                     ORDER BY created_at DESC
+                     LIMIT 1",
+                )?;
+                let mut rows = statement.query_map([turn_id], attempt_from_row)?;
+                match rows.next() {
+                    Some(row) => Ok(Some(row?)),
+                    None => Ok(None),
+                }
+            })
+            .await?)
+    }
+
+    pub async fn stages(&self, attempt_id: &str) -> Result<Vec<GenerationStage>> {
+        let attempt_id = attempt_id.to_owned();
+        let rows = self
+            .connection
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT attempt_id, stage_index, stage, backend, model, input, output, usage_json,
+                            duration_ms, request_attempts, retry_wait_ms
+                     FROM generation_stages
+                     WHERE attempt_id = ?1
+                     ORDER BY stage_index",
+                )?;
+                statement
+                    .query_map([attempt_id], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, u32>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, String>(4)?,
+                            row.get::<_, Option<String>>(5)?,
+                            row.get::<_, String>(6)?,
+                            row.get::<_, String>(7)?,
+                            row.get::<_, u64>(8)?,
+                            row.get::<_, u32>(9)?,
+                            row.get::<_, u64>(10)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(GenerationStage {
+                    attempt_id: row.0,
+                    stage_index: row.1,
+                    stage: row.2,
+                    backend: row.3,
+                    model: row.4,
+                    input: row.5,
+                    output: row.6,
+                    usage: serde_json::from_str(&row.7)?,
+                    duration_ms: row.8,
+                    request_attempts: row.9,
+                    retry_wait_ms: row.10,
+                })
+            })
+            .collect()
+    }
+}
+
+fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<GenerationAttempt> {
+    let kind = AttemptKind::decode(&row.get::<_, String>(4)?).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let status = AttemptStatus::decode(&row.get::<_, String>(5)?, row.get(6)?).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    let linked_turn_id: Option<String> = row.get(7)?;
+    kind.validate(&status, linked_turn_id.as_deref())
+        .map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e))
+        })?;
+    Ok(GenerationAttempt {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        request_id: row.get(2)?,
+        parent_turn_id: row.get(3)?,
+        kind,
+        status,
+        linked_turn_id,
+        created_at: row.get(8)?,
+        finished_at: row.get(9)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stored_attempt_rejects_inconsistent_status_error_and_records_linked_turns() {
+        let storage = Storage::open(":memory:").await.unwrap();
+        let session = storage
+            .create_session_with_documents("time", "player", vec![])
+            .await
+            .unwrap();
+        storage
+            .start_attempt(GenerationAttempt {
+                id: "attempt".into(),
+                session_id: session.id.clone(),
+                request_id: "request".into(),
+                parent_turn_id: None,
+                kind: AttemptKind::Turn,
+                status: AttemptStatus::Running,
+                linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            storage.attempts(&session.id).await.unwrap()[0].linked_turn_id,
+            None
+        );
+        storage
+            .connection
+            .call(|db| {
+                db.execute("UPDATE generation_attempts SET error='unexpected'", [])?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+        assert!(storage.attempts(&session.id).await.is_err());
+
+        storage
+            .connection
+            .call(|db| {
+                db.execute("UPDATE generation_attempts SET error=NULL", [])?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+        storage
+            .commit_batch(nekos_contracts::persistence::CommitBatch {
+                expected: session.boundary(),
+                turn_id: "turn-1".into(),
+                request_id: "request".into(),
+                turn_sequence: 1,
+                user_input: "hello".into(),
+                end_time: "time".into(),
+                usage: vec![],
+                attempt_id: "attempt".into(),
+                documents: vec![],
+            })
+            .await
+            .unwrap();
+        let attempts = storage.attempts(&session.id).await.unwrap();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(attempts[0].kind, AttemptKind::Turn);
+        assert_eq!(attempts[0].status, AttemptStatus::Completed);
+        assert_eq!(attempts[0].linked_turn_id.as_deref(), Some("turn-1"));
+
+        // Failing after commit must never overwrite an already-linked attempt into an invalid
+        // (status = 'failed', linked_turn_id = Some) row.
+        storage
+            .fail_attempt("attempt", "post-commit readback error")
+            .await
+            .unwrap();
+        let after_fail = storage.attempts(&session.id).await.unwrap();
+        assert_eq!(after_fail[0].status, AttemptStatus::Completed);
+        assert_eq!(after_fail[0].linked_turn_id.as_deref(), Some("turn-1"));
+
+        // Cancelling after commit must also never overwrite an already-linked attempt.
+        storage.cancel_attempt("attempt").await.unwrap();
+        let after_cancel = storage.attempts(&session.id).await.unwrap();
+        assert_eq!(after_cancel[0].status, AttemptStatus::Completed);
+
+        assert!(
+            storage
+                .start_attempt(GenerationAttempt {
+                    id: "unlinked-completed".into(),
+                    session_id: session.id.clone(),
+                    request_id: "request-2".into(),
+                    parent_turn_id: None,
+                    kind: AttemptKind::Turn,
+                    status: AttemptStatus::Completed,
+                    linked_turn_id: None,
+                    created_at: 0,
+                    finished_at: None,
+                })
+                .await
+                .is_err()
+        );
+
+        storage
+            .connection
+            .call(|db| {
+                db.execute("UPDATE generation_attempts SET linked_turn_id=NULL", [])?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+        assert!(storage.attempts(&session.id).await.is_err());
+
+        storage
+            .connection
+            .call(|db| {
+                db.execute(
+                    "UPDATE generation_attempts SET status='running', linked_turn_id='turn-1'",
+                    [],
+                )?;
+                Ok::<(), rusqlite::Error>(())
+            })
+            .await
+            .unwrap();
+        assert!(storage.attempts(&session.id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn options_attempts_complete_without_turn_and_filter_orthogonally() {
+        let storage = Storage::open(":memory:").await.unwrap();
+        let session = storage
+            .create_session_with_documents("time", "player", vec![])
+            .await
+            .unwrap();
+        storage
+            .start_attempt(GenerationAttempt {
+                id: "turn-attempt".into(),
+                session_id: session.id.clone(),
+                request_id: "req-turn".into(),
+                parent_turn_id: None,
+                kind: AttemptKind::Turn,
+                status: AttemptStatus::Running,
+                linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
+            })
+            .await
+            .unwrap();
+        storage
+            .commit_batch(nekos_contracts::persistence::CommitBatch {
+                expected: session.boundary(),
+                turn_id: "turn-1".into(),
+                request_id: "req-turn".into(),
+                turn_sequence: 1,
+                user_input: "hello".into(),
+                end_time: "time".into(),
+                usage: vec![],
+                attempt_id: "turn-attempt".into(),
+                documents: vec![],
+            })
+            .await
+            .unwrap();
+
+        storage
+            .start_attempt(GenerationAttempt {
+                id: "opt-1".into(),
+                session_id: session.id.clone(),
+                request_id: "req-opt-1".into(),
+                parent_turn_id: Some("turn-1".into()),
+                kind: AttemptKind::Options,
+                status: AttemptStatus::Running,
+                linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
+            })
+            .await
+            .unwrap();
+        storage.complete_options_attempt("opt-1").await.unwrap();
+        let opt = storage.get_attempt("opt-1").await.unwrap().unwrap();
+        assert_eq!(opt.kind, AttemptKind::Options);
+        assert_eq!(opt.status, AttemptStatus::Completed);
+        assert_eq!(opt.linked_turn_id, None);
+        assert!(opt.finished_at.is_some());
+
+        // complete_options_attempt must not affect turn attempts.
+        storage
+            .start_attempt(GenerationAttempt {
+                id: "turn-running".into(),
+                session_id: session.id.clone(),
+                request_id: "req-turn-2".into(),
+                parent_turn_id: Some("turn-1".into()),
+                kind: AttemptKind::Turn,
+                status: AttemptStatus::Running,
+                linked_turn_id: None,
+                created_at: 0,
+                finished_at: None,
+            })
+            .await
+            .unwrap();
+        storage
+            .complete_options_attempt("turn-running")
+            .await
+            .unwrap();
+        assert_eq!(
+            storage
+                .get_attempt("turn-running")
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            AttemptStatus::Running
+        );
+
+        let all = storage
+            .attempts_filtered(&session.id, None, None, None)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 3);
+        let options_completed = storage
+            .attempts_filtered(
+                &session.id,
+                Some(AttemptKind::Options),
+                Some("completed"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(options_completed.len(), 1);
+        assert_eq!(options_completed[0].id, "opt-1");
+        let turn_completed = storage
+            .attempts_filtered(
+                &session.id,
+                Some(AttemptKind::Turn),
+                Some("completed"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(turn_completed.len(), 1);
+        assert_eq!(turn_completed[0].id, "turn-attempt");
+        assert_eq!(
+            storage
+                .completed_attempt_for_turn("turn-1")
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            "turn-attempt"
+        );
+    }
+}

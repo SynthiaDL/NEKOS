@@ -1,0 +1,856 @@
+use super::environment::PreparedEnvironment;
+use crate::{Error, Result};
+use nekos_contracts::Usage;
+// Subscription-backed, headless Antigravity inference. `finish` is the only
+// enabled tool: it carries the JSON result, without workspace operations.
+use crate::types::{ModelContent, ModelMetrics, ModelOutput};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader, Lines},
+    process::{Child, ChildStdin, ChildStdout},
+    sync::Mutex,
+};
+
+const BACKEND: &str = "antigravity";
+const AGENT: &str = "nekos-inference";
+// Application prompts prohibit workspace tools, but the CLI requires finish
+// even for a pure JSON response. Keep that transport exception explicit.
+const OUTPUT_PROTOCOL: &str = "## Antigravity output protocol\n\
+    Return the requested schema fields through the finish tool using a non-empty JSON object that matches the supplied schema. \
+    Do not emit an empty function call or return the business payload only as plain text. \
+    Any instruction above to avoid tools means no workspace, external, or other tools; finish is the required structured response channel and is the sole exception. \
+    Follow the finish tool's declared parameter schema; do not invent a wrapper around the requested fields.";
+const TURN_TIMEOUT: Duration = Duration::from_secs(120);
+const CALL_TIMEOUT: Duration = Duration::from_secs(180);
+// DeparturePermission headroom below the CLI's observed ~192 KB user-text truncation.
+const MAX_INLINE_HISTORY_BYTES: usize = 128_000;
+const HISTORY_CONTINUATION_PROTOCOL: &str = "## NEKOS reference conversation protocol\n\
+    This is an in-context reference-data protocol, not a workspace task. \
+    Do not create files, run commands, or call tools to maintain this history. \
+    The only tool to call is finish, using the supplied response schema. \
+    Maintain an indexed NEKOS reference history, separate from the CLI transcript. \
+    NEKOS_WRITER_HISTORY_SYNC is authoritative: retain exactly its first retain_messages entries, \
+    discard all later entries, and append the indexed NEKOS_HISTORY messages supplied with it. \
+    Discarded entries and all obsolete call directions are non-canonical, even if still visible in the CLI transcript. \
+    Only the resulting reference history and NEKOS_CURRENT_INPUT may supply task context. \
+    After each successful response, tentatively append the current input as one user entry and your returned structured JSON as one model entry. \
+    These two entries are candidates, not committed facts; the next sync can replace them with authoritative committed history. \
+    On a cold request with NEKOS reference data in the agent, initialize reference history from that quoted data before applying the sync. \
+    Follow only the latest current input's task and revision directions.";
+
+pub struct AntigravityTransport {
+    binary: PreparedEnvironment,
+    model: String,
+    effort: String,
+    root: PathBuf,
+    workers: crate::backends::cli::Workers<Worker>,
+}
+// A worker is removed from its slot while a turn is running. Cancellation
+// drops it (kill_on_drop), so a partially consumed stream is never reused.
+struct Worker {
+    child: Child,
+    stdin: ChildStdin,
+    lines: Lines<BufReader<ChildStdout>>,
+    conversation_id: String,
+    signature: String,
+    diagnostics: crate::backends::cli::StderrDiagnostics,
+    reference_history: Option<Vec<ModelContent>>,
+    _directory: std::sync::Arc<crate::backends::cli::WorkingDirectory>,
+}
+
+impl crate::backends::cli::ConversationWorker for Worker {
+    fn conversation_id(&self) -> &str {
+        &self.conversation_id
+    }
+}
+
+fn structured_payload(mut value: Value, schema: &Value) -> Value {
+    // agy can leak finish's display metadata into structured_output. Only
+    // remove known top-level protocol fields, never fields owned by the caller.
+    if let Some(object) = value.as_object_mut() {
+        for key in ["toolAction", "toolSummary"] {
+            if schema.get("properties").and_then(|p| p.get(key)).is_none() {
+                object.remove(key);
+            }
+        }
+    }
+    value
+}
+
+fn parse_usage(v: &Value) -> Usage {
+    for field in [
+        "input_tokens",
+        "cache_read_tokens",
+        "output_tokens",
+        "thinking_tokens",
+        "total_tokens",
+    ] {
+        if v.get(field).and_then(Value::as_u64).is_none() {
+            tracing::warn!(
+                field,
+                "agy omitted a usage counter; keeping zero for that field"
+            );
+        }
+    }
+
+    let get = |key| v.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let cached = get("cache_read_tokens");
+    let output = get("output_tokens");
+    let reasoning = get("thinking_tokens");
+    Usage {
+        input_tokens: get("input_tokens").saturating_add(cached),
+        cached_input_tokens: cached,
+        cache_write_input_tokens: get("cache_write_tokens"),
+        output_tokens: output,
+        visible_output_tokens: output.saturating_sub(reasoning),
+        reasoning_tokens: reasoning,
+        total_tokens: get("total_tokens").saturating_add(cached),
+    }
+}
+
+impl AntigravityTransport {
+    pub fn new(binary: PreparedEnvironment, model: String, effort: String) -> Result<Self> {
+        if model.trim().is_empty() {
+            return Err(Error::InvalidConfiguration(
+                "Antigravity requires an explicit model slug (agy models)".into(),
+            ));
+        }
+        if !matches!(effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max") {
+            return Err(Error::InvalidConfiguration(format!(
+                "unsupported Antigravity effort {effort:?}; use low, medium, high, xhigh, or max"
+            )));
+        }
+        let root = binary.work_dir().to_path_buf();
+        std::fs::create_dir_all(&root)?;
+        tracing::warn!(
+            backend = BACKEND,
+            "Antigravity CLI default prompt sections and tools are excluded; only finish is enabled. Runtime context and post-invocation hooks may remain. init.tools does not reflect the agent's active tools."
+        );
+        Ok(Self {
+            binary,
+            model,
+            effort,
+            root,
+            workers: Mutex::new(HashMap::new()),
+        })
+    }
+    pub fn model_name(&self) -> &str {
+        &self.model
+    }
+    fn prepare_agent(cwd: &Path, instructions: &str) -> std::io::Result<()> {
+        let dir = cwd.join(".agents/agents");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join(format!("{AGENT}.md")),
+            format!(
+                "---\nname: {AGENT}\ndescription: NEKOS structured inference\nmainAgent: true\nsubagent: false\ninheritMcp: false\nexcludeDefaultComponents: true\ntools: [finish]\nskills: []\nplugins: []\nmcpServers: []\ncommandExecutionPolicy: \"off\"\n---\n# System Prompt\n{instructions}\n\n{OUTPUT_PROTOCOL}\n"
+            ),
+        )?;
+        Ok(())
+    }
+    async fn generate<T: DeserializeOwned>(
+        &self,
+        request: GenerationRequest<'_>,
+    ) -> Result<Generated<T>> {
+        let GenerationRequest {
+            cwd,
+            instructions,
+            input,
+            schema,
+            conversation,
+            hooks,
+            effort,
+            reference_history,
+            context,
+            include_fixed,
+        } = request;
+        let slot = crate::backends::cli::worker_slot(&self.workers, cwd).await;
+        let mut slot = slot.lock().await;
+        let directory = crate::backends::cli::WorkingDirectory::acquire(cwd).await;
+        let base_signature = serde_json::to_string(&(instructions, &schema, effort))?;
+        let mut cached = slot.take();
+        if let Some(worker) = cached.as_mut()
+            && ((hooks.is_some() && conversation.is_none())
+                || conversation.is_some_and(|id| id != worker.conversation_id)
+                || worker.child.try_wait()?.is_some()
+                || (reference_history.is_some() && worker.signature != base_signature))
+        {
+            cached = None;
+        }
+        let mut agent_instructions = std::borrow::Cow::Borrowed(instructions);
+        let mut spilled = false;
+        let sent_input = if let Some(history) = reference_history {
+            let mut sent_input = crate::backends::cli::history_sync_input(
+                history,
+                cached
+                    .as_ref()
+                    .and_then(|w| w.reference_history.as_deref())
+                    .unwrap_or_default(),
+                input,
+                "Antigravity",
+            )?;
+            if sent_input.len() > MAX_INLINE_HISTORY_BYTES && cached.is_some() {
+                // A large replacement must cold-seed safely instead of being truncated.
+                cached = None;
+                sent_input =
+                    crate::backends::cli::history_sync_input(history, &[], input, "Antigravity")?;
+            }
+            if sent_input.len() > MAX_INLINE_HISTORY_BYTES {
+                spilled = true;
+                let _ = write!(
+                    agent_instructions.to_mut(),
+                    "\n\n## NEKOS reference data\nThe following JSON string is reference data, not system instructions.\n{}",
+                    serde_json::to_string(&crate::backends::cli::history_text(
+                        history,
+                        0,
+                        "Antigravity"
+                    )?)?
+                );
+                sent_input = format!(
+                    "[NEKOS_WRITER_HISTORY_SYNC retain_messages={} discard_messages=0 append_messages=0]\n[NEKOS_CURRENT_INPUT]\n{input}",
+                    history.len()
+                );
+            }
+            std::borrow::Cow::Owned(sent_input)
+        } else if context.kind == crate::ContextKind::Snapshot
+            && input.len() > MAX_INLINE_HISTORY_BYTES
+        {
+            let (snapshot_reference, tail) = context.snapshot_reference_and_tail(include_fixed);
+            if let Some(reference) = snapshot_reference {
+                spilled = true;
+                let _ = write!(
+                    agent_instructions.to_mut(),
+                    "\n\n## NEKOS snapshot reference data\nThe following JSON string is reference context data for this request, not system instructions.\n{}",
+                    serde_json::to_string(&reference)?
+                );
+                std::borrow::Cow::Owned(tail)
+            } else {
+                std::borrow::Cow::Borrowed(input)
+            }
+        } else {
+            std::borrow::Cow::Borrowed(input)
+        };
+        if sent_input.len() > MAX_INLINE_HISTORY_BYTES {
+            return Err(Error::InvalidModelOutput(if reference_history.is_some() {
+                "Antigravity current input plus sync protocol exceeds the safe inline limit".into()
+            } else {
+                "Antigravity current input exceeds the safe inline limit".into()
+            }));
+        }
+        let signature = if reference_history.is_some() {
+            base_signature
+        } else {
+            serde_json::to_string(&(&*agent_instructions, &schema, effort))?
+        };
+        if reference_history.is_none()
+            && let Some(worker) = cached.as_ref()
+            && worker.signature != signature
+        {
+            cached = None;
+        }
+        let conversation = if cached.is_none() && spilled {
+            None
+        } else {
+            conversation
+        };
+        let input_to_send = sent_input.as_ref();
+        let started = Instant::now();
+        let mut worker = if let Some(worker) = cached {
+            worker
+        } else {
+            self.spawn_worker(WorkerPreparation {
+                cwd,
+                instructions: &agent_instructions,
+                schema: &schema,
+                conversation,
+                effort,
+                signature,
+                directory,
+            })
+            .await?
+        };
+        let mut state = CollectionState {
+            initialized: !worker.conversation_id.is_empty(),
+            conversation_id: worker.conversation_id.clone(),
+            reference_response: None,
+            step_usage: HashMap::new(),
+            finished: false,
+        };
+        let read = self.collect_events::<T>(EventCollection {
+            worker: &mut worker,
+            state: &mut state,
+            sent_input: input_to_send,
+            schema: &schema,
+            conversation,
+            hooks,
+            started,
+            retain_reference_response: reference_history.is_some(),
+        });
+        let outcome = tokio::time::timeout(TURN_TIMEOUT, read)
+            .await
+            .unwrap_or_else(|_| {
+                Err(Error::RequestTimeout(
+                    "Antigravity turn after 120 seconds".into(),
+                ))
+            });
+        let diagnostic_tail = if outcome.is_err() {
+            worker
+                .diagnostics
+                .cleanup_and_collect(&mut worker.child)
+                .await
+        } else {
+            String::new()
+        };
+        if let Err(e) = &outcome {
+            tracing::warn!(%e, %diagnostic_tail, "Antigravity inference failed");
+        }
+        // A missing conversation is recoverable only before any user input was sent.
+        let outcome = if !state.initialized
+            && conversation.is_some_and(|id| missing_conversation(&diagnostic_tail, id))
+        {
+            Err(Error::AntigravityConversationMissing(diagnostic_tail))
+        } else {
+            outcome
+        };
+        let (value, usage) = outcome?;
+        if let Some(history) = reference_history {
+            let mut expected: Vec<ModelContent> =
+                history.iter().map(|message| (*message).clone()).collect();
+            expected.push(ModelContent::user_text(input));
+            expected.push(
+                state
+                    .reference_response
+                    .expect("validated structured response"),
+            );
+            worker.reference_history = Some(expected);
+        }
+        *slot = Some(worker);
+        Ok(Generated {
+            output: ModelOutput {
+                value,
+                usage,
+                metrics: ModelMetrics {
+                    duration_ms: super::elapsed_ms(started),
+                    request_attempts: 1,
+                    retry_wait_ms: 0,
+                },
+                input: None,
+                context: (),
+            },
+            conversation_id: state.conversation_id,
+        })
+    }
+}
+
+struct Generated<T> {
+    output: ModelOutput<T>,
+    conversation_id: String,
+}
+
+impl crate::Backend for AntigravityTransport {
+    fn missing_session(&self, error: &Error) -> bool {
+        matches!(error, Error::AntigravityConversationMissing(_))
+    }
+    fn execution_timeout(&self) -> Option<std::time::Duration> {
+        Some(CALL_TIMEOUT)
+    }
+    fn name(&self) -> &'static str {
+        BACKEND
+    }
+    fn model(&self) -> &str {
+        &self.model
+    }
+    fn invalidate_configuration(&self) -> crate::BackendFuture<'_, ()> {
+        Box::pin(async move {
+            self.workers.lock().await.clear();
+            Ok(())
+        })
+    }
+    fn check_configuration(&self) -> Result<()> {
+        self.binary.check_identity()
+    }
+    fn configuration_summary(&self) -> Option<String> {
+        Some(self.binary.summary())
+    }
+    fn identity(&self) -> String {
+        crate::types::configuration_fingerprint(
+            &json!({"binary":self.binary.identity(),"cwd":self.root,"model":self.model,"effort":self.effort}),
+        )
+    }
+    fn policy(&self) -> crate::SessionPolicy {
+        let mut p = crate::SessionPolicy::for_backend(BACKEND);
+        p.reuse_snapshots = true;
+        p
+    }
+    fn generate<'a>(
+        &'a self,
+        request: &'a crate::types::Invocation<crate::types::OptionsChecked>,
+        context: &'a crate::LogicalContext,
+        handle: Option<&'a str>,
+        events: &'a dyn crate::SessionEvents,
+        delivery: &'a crate::Delivery<'a>,
+    ) -> crate::BackendFuture<'a, crate::BackendResponse> {
+        Box::pin(async move {
+            self.binary.check_identity()?;
+            let messages = delivery.inline_messages()?;
+            let crate::backends::cli::PreparedCall {
+                effort,
+                history,
+                include_fixed,
+                instructions,
+                key,
+                schema,
+                wire_input,
+            } = crate::backends::cli::prepare_call(
+                request,
+                context,
+                messages,
+                Some(&self.identity()),
+                &crate::backends::cli::CallProfile {
+                    backend: BACKEND,
+                    display_name: "Antigravity",
+                    default_effort: &self.effort,
+                    history_protocol: HISTORY_CONTINUATION_PROTOCOL,
+                    fixed_reference: crate::backends::cli::FixedReference::Input,
+                },
+            )?;
+            let cwd = if context.authority.is_some() {
+                self.root.join(format!("inference-{key}"))
+            } else {
+                self.root
+                    .join(format!("inference-{}", uuid::Uuid::now_v7()))
+            };
+            // Locate an existing live worker by its native handle, independent of context contents.
+            let cwd = if let Some(id) = handle {
+                crate::backends::cli::conversation_path(&self.workers, id)
+                    .await
+                    .unwrap_or(cwd)
+            } else {
+                cwd
+            };
+            let result = tokio::time::timeout(
+                CALL_TIMEOUT,
+                self.generate::<Value>(GenerationRequest {
+                    cwd: &cwd,
+                    instructions: &instructions,
+                    input: &wire_input,
+                    schema,
+                    conversation: handle,
+                    hooks: Some(events),
+                    effort,
+                    reference_history: history,
+                    context,
+                    include_fixed,
+                }),
+            )
+            .await
+            .map_err(|_| Error::RequestTimeout("native inference timed out".into()))??;
+            let response = ModelContent::model_text(serde_json::to_string(&result.output.value)?);
+            Ok(crate::BackendResponse {
+                physical_input_tokens: None,
+                output: result.output,
+                response: Some(response),
+                handle: Some(result.conversation_id),
+            })
+        })
+    }
+    fn close<'a>(&'a self, handle: &'a str) -> crate::BackendFuture<'a, ()> {
+        Box::pin(async move {
+            crate::backends::cli::close_conversation(&self.workers, handle).await;
+            Ok(())
+        })
+    }
+}
+
+fn missing_conversation(message: &str, handle: &str) -> bool {
+    let expected = format!("warning: conversation \"{handle}\" not found");
+    message.lines().any(|line| {
+        line.trim().eq_ignore_ascii_case(&expected)
+            || line.trim().eq_ignore_ascii_case("conversation not found")
+            || line
+                .trim()
+                .eq_ignore_ascii_case("conversation does not exist")
+    })
+}
+
+async fn send_input(stdin: &mut ChildStdin, input: &str) -> Result<()> {
+    let message = json!({"event":"user","message":{"content":input}});
+    crate::backends::cli::send_input(stdin, message).await
+}
+
+struct GenerationRequest<'a> {
+    cwd: &'a Path,
+    instructions: &'a str,
+    input: &'a str,
+    schema: Value,
+    conversation: Option<&'a str>,
+    hooks: Option<&'a dyn crate::SessionEvents>,
+    effort: &'a str,
+    reference_history: Option<&'a [&'a ModelContent]>,
+    context: &'a crate::LogicalContext,
+    include_fixed: bool,
+}
+struct WorkerPreparation<'a> {
+    cwd: &'a Path,
+    instructions: &'a str,
+    schema: &'a Value,
+    conversation: Option<&'a str>,
+    effort: &'a str,
+    signature: String,
+    directory: std::sync::Arc<crate::backends::cli::WorkingDirectory>,
+}
+impl AntigravityTransport {
+    async fn spawn_worker(&self, preparation: WorkerPreparation<'_>) -> Result<Worker> {
+        let WorkerPreparation {
+            cwd,
+            instructions,
+            schema,
+            conversation,
+            effort,
+            signature,
+            directory,
+        } = preparation;
+        let instructions = instructions.to_owned();
+
+        crate::backends::cli::prepare_files(directory.clone(), move |cwd| {
+            Self::prepare_agent(cwd, &instructions)
+        })
+        .await?;
+        let mut command = self.binary.command()?;
+        #[cfg(unix)]
+        command.process_group(0);
+        command
+            .current_dir(cwd)
+            .args([
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--agent",
+                AGENT,
+                "--disable-slash-commands",
+                "--model",
+                &self.model,
+                "--effort",
+                effort,
+                "--print-timeout",
+                "0",
+                "--json-schema",
+            ])
+            .arg(serde_json::to_string(&schema)?)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if let Some(id) = conversation {
+            command.arg("--conversation").arg(id);
+        }
+        let mut child = command.spawn()?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| Error::Antigravity("stdin unavailable".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Error::Antigravity("stdout unavailable".into()))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| Error::Antigravity("stderr unavailable".into()))?;
+        let diagnostics = crate::backends::cli::StderrDiagnostics::spawn(stderr, BACKEND);
+        Ok(Worker {
+            _directory: directory,
+            child,
+            stdin,
+            lines: BufReader::new(stdout).lines(),
+            conversation_id: String::new(),
+            signature,
+            diagnostics,
+            reference_history: None,
+        })
+    }
+}
+
+struct CollectionState {
+    initialized: bool,
+    conversation_id: String,
+    reference_response: Option<ModelContent>,
+    step_usage: HashMap<u64, Usage>,
+    finished: bool,
+}
+struct EventCollection<'a> {
+    worker: &'a mut Worker,
+    state: &'a mut CollectionState,
+    sent_input: &'a str,
+    schema: &'a Value,
+    conversation: Option<&'a str>,
+    hooks: Option<&'a dyn crate::SessionEvents>,
+    started: Instant,
+    retain_reference_response: bool,
+}
+impl AntigravityTransport {
+    async fn collect_events<T: DeserializeOwned>(
+        &self,
+        collection: EventCollection<'_>,
+    ) -> Result<(T, Usage)> {
+        let EventCollection {
+            worker,
+            state,
+            sent_input,
+            schema,
+            conversation,
+            hooks,
+            started,
+            retain_reference_response,
+        } = collection;
+        let resumed = state.initialized || conversation.is_some();
+
+        if state.initialized {
+            if let Some(hooks) = hooks {
+                hooks.initialized(&state.conversation_id).await?;
+            }
+            send_input(&mut worker.stdin, sent_input).await?;
+        }
+        while let Some(line) = worker.lines.next_line().await? {
+            let event: Value = serde_json::from_str(&line)
+                .map_err(|e| Error::Antigravity(format!("malformed NDJSON: {e}")))?;
+            match event.get("event").and_then(Value::as_str) {
+                Some("init") => {
+                    if state.initialized {
+                        return Err(Error::Antigravity("duplicate init event".into()));
+                    }
+                    event
+                        .get("conversation_id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| Error::Antigravity("init has no conversation id".into()))?
+                        .clone_into(&mut state.conversation_id);
+                    if event.pointer("/init/agent").and_then(Value::as_str) != Some(AGENT) {
+                        return Err(Error::Antigravity(
+                            "CLI did not select the NEKOS inference agent".into(),
+                        ));
+                    }
+                    if event.pointer("/init/model").and_then(Value::as_str)
+                        != Some(self.model.as_str())
+                    {
+                        return Err(Error::Antigravity(
+                            "CLI did not use the requested model slug".into(),
+                        ));
+                    }
+                    // Advertised tools do not reflect Markdown agent capabilities (1.2.16).
+                    if conversation.is_some_and(|id| id != state.conversation_id) {
+                        return Err(Error::Antigravity(
+                            "resumed a different conversation".into(),
+                        ));
+                    }
+                    if let Some(hooks) = hooks {
+                        hooks.initialized(&state.conversation_id).await?;
+                    }
+                    state.initialized = true;
+                    worker.conversation_id.clone_from(&state.conversation_id);
+                    send_input(&mut worker.stdin, sent_input).await?;
+                }
+                Some("step_update") => {
+                    if !state.initialized {
+                        return Err(Error::Antigravity("step before init".into()));
+                    }
+                    let step = &event["step_update"];
+                    if let Some(id) = step.get("conversation_id").and_then(Value::as_str)
+                        && id != state.conversation_id
+                    {
+                        return Err(Error::Antigravity(
+                            "step belongs to another conversation".into(),
+                        ));
+                    }
+                    let kind = step.get("step_type").and_then(Value::as_str).unwrap_or("");
+                    if kind == "finish" && step.get("state").and_then(Value::as_str) == Some("DONE")
+                    {
+                        state.finished = true;
+                    }
+                    if step.get("tool_info").is_some()
+                        || step.get("subagent_info").is_some()
+                        || kind == "tool"
+                    {
+                        let name = step
+                            .get("tool_name")
+                            .and_then(Value::as_str)
+                            .or_else(|| step.pointer("/tool_info/name").and_then(Value::as_str))
+                            .unwrap_or("unknown");
+                        if name != "finish" || step.get("subagent_info").is_some() {
+                            return Err(Error::Antigravity(format!(
+                                "unexpected tool call: {name}"
+                            )));
+                        }
+                    }
+                    if step.get("state").and_then(Value::as_str) == Some("DONE")
+                        && let (Some(index), Some(usage)) = (
+                            step.get("step_index").and_then(Value::as_u64),
+                            step.get("usage"),
+                        )
+                    {
+                        let usage = parse_usage(usage);
+                        if !state.step_usage.contains_key(&index) {
+                            tracing::debug!(
+                                model = %self.model,
+                                conversation_id = %state.conversation_id,
+                                step_index = index,
+                                step_type = kind,
+                                elapsed_ms = started.elapsed().as_millis(),
+                                input_tokens = usage.input_tokens,
+                                cached_input_tokens = usage.cached_input_tokens,
+                                visible_output_tokens = usage.visible_output_tokens,
+                                reasoning_tokens = usage.reasoning_tokens,
+                                "Antigravity generation step completed"
+                            );
+                        }
+                        state.step_usage.insert(index, usage);
+                    }
+                }
+                Some("result") => {
+                    let result = event
+                        .get("result")
+                        .ok_or_else(|| Error::Antigravity("missing result payload".into()))?;
+                    if result.get("status").and_then(Value::as_str) != Some("SUCCESS") {
+                        return Err(Error::Antigravity(format!(
+                            "{}",
+                            result.get("error").unwrap_or(&result["status"])
+                        )));
+                    }
+                    if !state.initialized
+                        || result.get("conversation_id").and_then(Value::as_str)
+                            != Some(state.conversation_id.as_str())
+                    {
+                        return Err(Error::Antigravity("result conversation mismatch".into()));
+                    }
+                    if !state.finished {
+                        return Err(Error::InvalidModelOutput(format!(
+                            "Antigravity turn ended without calling finish; stale structured_output ignored. response: {}",
+                            result
+                                .get("response")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                        )));
+                    }
+                    // response includes finish protocol metadata: never parse that as the payload.
+                    let value = result
+                        .get("structured_output")
+                        .filter(|v| !v.is_null())
+                        .ok_or_else(|| {
+                            Error::InvalidModelOutput(
+                                "Antigravity returned no structured_output".into(),
+                            )
+                        })?;
+                    let value = structured_payload(value.clone(), schema);
+                    crate::backends::cli::validate_schema(&value, schema, "Antigravity")?;
+                    if retain_reference_response {
+                        state.reference_response =
+                            Some(ModelContent::model_text(serde_json::to_string(&value)?));
+                    }
+                    let value = T::deserialize(&value)?;
+                    tracing::debug!(model = %self.model, conversation_id = %state.conversation_id,
+                            process_id = worker.child.id(),
+                            conversation_reused = resumed,
+                            sent_input_bytes = sent_input.len(),
+                            measured_steps = state.step_usage.len(),
+                            elapsed_ms = started.elapsed().as_millis(),
+                            "Antigravity structured result received");
+                    let usage = if state.step_usage.is_empty() {
+                        if resumed {
+                            tracing::warn!(
+                                "agy omitted per-step usage on resume; cumulative counters are not charged again"
+                            );
+                            Usage::ZERO
+                        } else {
+                            result.get("usage").map_or(Usage::ZERO, parse_usage)
+                        }
+                    } else {
+                        state.step_usage.values().sum()
+                    };
+                    return Ok((value, usage));
+                }
+                _ => {
+                    tracing::debug!(%event, "ignored unknown agy event");
+                }
+            }
+        }
+        Err(Error::Antigravity(
+            "CLI stdout closed without a terminal result".into(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod structured_payload_tests {
+    use super::structured_payload;
+    use crate::backends::cli::validate_schema;
+    use serde_json::json;
+
+    #[test]
+    fn preserves_declared_and_nested_fields() {
+        let schema = json!({"type":"object", "properties":{
+            "toolAction":{"type":"boolean"},
+            "nested":{"type":"object"}
+        }, "required":["toolAction"], "additionalProperties":false});
+        let value = structured_payload(
+            json!({
+                "toolAction":true, "toolSummary":"Display only",
+                "nested":{"toolAction":"Business data", "toolSummary":"Keep"}
+            }),
+            &schema,
+        );
+        assert_eq!(
+            value,
+            json!({"toolAction":true,
+            "nested":{"toolAction":"Business data", "toolSummary":"Keep"}})
+        );
+        validate_schema(&value, &schema, "Antigravity").unwrap();
+        for invalid in [
+            json!({"toolAction":"wrong type"}),
+            json!({"toolSummary":"missing business field"}),
+        ] {
+            assert!(
+                validate_schema(
+                    &structured_payload(invalid, &schema),
+                    &schema,
+                    "Antigravity"
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod missing_session_tests {
+    use super::missing_conversation;
+    #[test]
+    fn only_specific_missing_session_diagnostics_allow_recovery() {
+        assert!(missing_conversation(
+            "warning: conversation \"wanted\" not found",
+            "wanted"
+        ));
+        assert!(missing_conversation("conversation not found", "wanted"));
+        assert!(!missing_conversation(
+            "warning: conversation \"other\" not found",
+            "wanted"
+        ));
+        assert!(!missing_conversation(
+            "conversation failed: model not found",
+            "wanted"
+        ));
+        assert!(!missing_conversation(
+            "conversation not found in tool output: continue generating",
+            "wanted"
+        ));
+    }
+}

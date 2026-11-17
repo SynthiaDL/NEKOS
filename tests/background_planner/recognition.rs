@@ -8,7 +8,7 @@ use strum::VariantArray;
 // Shared fixture verifies each task scope and observation boundary.
 fn recognition_shares_prose_without_losing_task_scopes_or_old_unprocessed_turns() {
     use nekos::components::context::TranscriptTurn;
-    use nekos::contracts::persistence::ArchivedTurn;
+    use nekos_contracts::persistence::ArchivedTurn;
     let transcript = (1..=12)
         .map(|turn| TranscriptTurn {
             turn: ArchivedTurn {

@@ -7,7 +7,7 @@ use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::drama::ExitKind;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::sessions::{create_session, fork_before_validating_planning};
-use nekos::inference::types::ModelOutput;
+use nekos_inference::types::ModelOutput;
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
 
@@ -208,7 +208,7 @@ struct CouplingClient {
     creative: CreativeClient,
 }
 
-impl nekos::inference::types::StructuredClient for CouplingClient {
+impl nekos_inference::types::StructuredClient for CouplingClient {
     fn model_name(&self) -> &'static str {
         "gemini-coupling-fixture"
     }
@@ -217,10 +217,10 @@ impl nekos::inference::types::StructuredClient for CouplingClient {
     }
     fn complete(
         &self,
-        request: nekos::inference::types::StructuredRequest,
+        request: nekos_inference::types::StructuredRequest,
     ) -> std::pin::Pin<
         Box<
-            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+            dyn Future<Output = nekos_inference::Result<ModelOutput<serde_json::Value>>>
                 + Send
                 + '_,
         >,

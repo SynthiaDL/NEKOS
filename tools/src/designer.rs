@@ -12,8 +12,8 @@ use nekos::components::planning::drama::events::HookProposals;
 use nekos::components::planning::drama::events::Openings;
 use nekos::components::planning::drama::realization::Realization;
 use nekos::components::prompt::render_player_character;
-use nekos::inference::types::CallOptions;
-use nekos::inference::types::StructuredRequest;
+use nekos_inference::types::CallOptions;
+use nekos_inference::types::StructuredRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -313,7 +313,7 @@ impl DesignerInput<PhaseChecked> {
 pub fn validate_designer_output(
     input: &DesignerInput<PhaseChecked>,
     candidate_count: usize,
-    raw: nekos::inference::types::SchemaValue<nekos::inference::types::SchemaChecked>,
+    raw: nekos_inference::types::SchemaValue<nekos_inference::types::SchemaChecked>,
 ) -> Result<Value> {
     match &input.state {
         PhaseChecked::Comedy { constraints, .. } => {

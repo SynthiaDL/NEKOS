@@ -5,7 +5,7 @@ mod planning_client;
 pub use planning_client::TestPlanningClient;
 
 use nekos::components::planning::PlanningTask;
-use nekos::inference::{ContextKind, LogicalContext, types::ModelContent};
+use nekos_inference::{ContextKind, LogicalContext, types::ModelContent};
 use strum::VariantArray;
 
 #[allow(dead_code)]
@@ -20,10 +20,10 @@ pub fn history_context(history: &[ModelContent], input: &str) -> LogicalContext 
 /// Test-only clones share response queues and observations across the exercised functions.
 #[allow(dead_code)]
 pub fn fixture_runtime<
-    W: nekos::inference::types::StructuredClient + Clone,
-    C: nekos::inference::types::StructuredClient + Clone,
+    W: nekos_inference::types::StructuredClient + Clone,
+    C: nekos_inference::types::StructuredClient + Clone,
 >(
-    storage: nekos::storage::Storage,
+    storage: nekos_storage::Storage,
     writer: W,
     corrector: C,
     prompts: StartupFixture,
@@ -61,11 +61,11 @@ pub trait PlanningFixture: Sized {
     fn fixture_client(
         self,
         tasks: impl IntoIterator<Item = PlanningTask>,
-        client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
+        client: std::sync::Arc<dyn nekos_inference::types::StructuredClient>,
     ) -> Self;
     fn with_fixture_recognition(
         self,
-        client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
+        client: std::sync::Arc<dyn nekos_inference::types::StructuredClient>,
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
@@ -86,13 +86,13 @@ pub trait PlanningFixture: Sized {
     }
     fn with_fixture_background(
         self,
-        client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
+        client: std::sync::Arc<dyn nekos_inference::types::StructuredClient>,
     ) -> Self {
         self.fixture_client(std::iter::once(PlanningTask::Background), client)
     }
     fn with_fixture_assessment(
         self,
-        client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
+        client: std::sync::Arc<dyn nekos_inference::types::StructuredClient>,
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
@@ -107,7 +107,7 @@ pub trait PlanningFixture: Sized {
     }
     fn with_fixture_persona(
         self,
-        client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
+        client: std::sync::Arc<dyn nekos_inference::types::StructuredClient>,
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
@@ -120,7 +120,7 @@ pub trait PlanningFixture: Sized {
     }
     fn with_fixture_creative(
         self,
-        client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
+        client: std::sync::Arc<dyn nekos_inference::types::StructuredClient>,
     ) -> Self {
         use nekos::components::planning::PlanningTask::*;
         self.fixture_client(
@@ -131,13 +131,13 @@ pub trait PlanningFixture: Sized {
         )
     }
 }
-impl<W: nekos::inference::types::StructuredClient, C: nekos::inference::types::StructuredClient>
+impl<W: nekos_inference::types::StructuredClient, C: nekos_inference::types::StructuredClient>
     PlanningFixture for nekos::orchestrator::Orchestrator<W, C, TestPlanningClient>
 {
     fn fixture_client(
         mut self,
         tasks: impl IntoIterator<Item = PlanningTask>,
-        client: std::sync::Arc<dyn nekos::inference::types::StructuredClient>,
+        client: std::sync::Arc<dyn nekos_inference::types::StructuredClient>,
     ) -> Self {
         for task in tasks {
             self = self.with_planning_client(task, TestPlanningClient(client.clone()));
@@ -213,7 +213,7 @@ impl StartupFixture {
     }
     pub fn into_unchecked(
         self,
-    ) -> nekos::config::Result<nekos::config::StartupConfig<nekos::contracts::state::Unchecked>>
+    ) -> nekos::config::Result<nekos::config::StartupConfig<nekos_contracts::state::Unchecked>>
     {
         Ok(nekos::config::StartupConfig::new(
             self.database,
@@ -285,7 +285,7 @@ pub fn checked_planning(
 }
 
 struct UnusedPlanningClient;
-impl nekos::inference::types::StructuredClient for UnusedPlanningClient {
+impl nekos_inference::types::StructuredClient for UnusedPlanningClient {
     fn model_name(&self) -> &'static str {
         "unused-test-planning"
     }
@@ -294,8 +294,8 @@ impl nekos::inference::types::StructuredClient for UnusedPlanningClient {
     }
     fn complete(
         &self,
-        request: nekos::inference::types::StructuredRequest,
-    ) -> nekos::inference::BackendFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>>
+        request: nekos_inference::types::StructuredRequest,
+    ) -> nekos_inference::BackendFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>>
     {
         Box::pin(async move {
             panic!(
@@ -324,12 +324,12 @@ fn unused_planning_clients() -> std::collections::BTreeMap<PlanningTask, TestPla
 #[allow(dead_code)]
 pub struct CliEnvironmentFixture {
     _root: tempfile::TempDir,
-    prepared: nekos::inference::backends::environment::PreparedEnvironment,
+    prepared: nekos_inference::backends::environment::PreparedEnvironment,
 }
 #[allow(dead_code)]
 impl CliEnvironmentFixture {
     pub fn new(binary: String, backend: &str) -> Self {
-        use nekos::inference::backends::environment::CliEnvironment;
+        use nekos_inference::backends::environment::CliEnvironment;
         let root = tempfile::tempdir().unwrap();
         let prepared = CliEnvironment {
             profile_dir: root.path().join("profile"),
@@ -345,7 +345,7 @@ impl CliEnvironmentFixture {
         }
     }
 
-    pub fn prepared(&self) -> nekos::inference::backends::environment::PreparedEnvironment {
+    pub fn prepared(&self) -> nekos_inference::backends::environment::PreparedEnvironment {
         self.prepared.clone()
     }
 }

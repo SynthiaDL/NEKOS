@@ -283,16 +283,16 @@ fn writer_export_keeps_fork_authority_and_strips_committed_thought_signatures() 
     use nekos::components::context::StoryContext;
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::background::BackgroundUpdate;
-    use nekos::contracts::persistence::ArchivedTurn;
-    use nekos::contracts::persistence::Session;
-    use nekos::inference::types::ModelContent;
+    use nekos_contracts::persistence::ArchivedTurn;
+    use nekos_contracts::persistence::Session;
+    use nekos_inference::types::ModelContent;
     let dir = tempfile::tempdir().unwrap();
     let context = StoryContext {
         session: Session {
             id: "fork".into(),
             player_character: "嘉祥".into(),
             scene_id: None,
-            fork_origin: Some(nekos::contracts::persistence::ForkOrigin {
+            fork_origin: Some(nekos_contracts::persistence::ForkOrigin {
                 session_id: "root".into(),
                 head: Some("turn-1".into()),
             }),
@@ -453,7 +453,7 @@ fn review_probes_support_offline_help_and_enforce_missing_backend_binaries() {
 #[test]
 fn world_inputs_excludes_proposal_feedback_from_writer_while_preserving_review() {
     let context = nekos::components::context::StoryContext {
-        session: nekos::contracts::persistence::Session {
+        session: nekos_contracts::persistence::Session {
             id: "test".into(),
             player_character: "嘉祥".into(),
             scene_id: None,

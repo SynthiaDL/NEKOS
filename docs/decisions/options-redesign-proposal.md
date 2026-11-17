@@ -28,7 +28,7 @@ NEKOS 早期在 `Writing` 组件中预留了内联建议选项（`writing.toml` 
 
 ### 2.1 正交引入 `AttemptKind::{Turn, Options}` 与只读尝试会话完成契约（SQLite `v5 -> v6`）
 
-- **原规则**：[持久化](../architecture/persistence.md#内部命名与准备结果) 规定 `GenerationAttempt` 仅含 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }, Cancelled}` 与 `linked_turn_id: Option<String>`，且所有 `Completed` / `Duplicate` 尝试必须携带非空 `linked_turn_id`；[src/inference/mod.rs](../../src/inference/mod.rs) 的 `Runtime::finish_attempt(attempt, committed)` 将 `committed == None` 一律视为失败/取消，置物理会话为 `Stale` 并关闭。
+- **原规则**：[持久化](../architecture/persistence.md#内部命名与准备结果) 规定 `GenerationAttempt` 仅含 `AttemptStatus::{Running, Completed, Duplicate, Failed { error }, Cancelled}` 与 `linked_turn_id: Option<String>`，且所有 `Completed` / `Duplicate` 尝试必须携带非空 `linked_turn_id`；[inference/src/lib.rs](../../inference/src/lib.rs) 的 `Runtime::finish_attempt(attempt, committed)` 将 `committed == None` 一律视为失败/取消，置物理会话为 `Stale` 并关闭。
 - **原方案不足的具体原因**：`:options [hint]` 是在同一回合边界内可按需调用、失败重试或多次重刷的非推进型生成（包括第 0 轮 `head == None`），绝不创建 `turns` 行；但按 [可观察性规则](../development.md#可观察性与交互同步演进)，其每次调用仍须记录在 `GenerationAttempt` / `GenerationStage` 中，且同一边界多次调用 `:options` 不应误杀可复用的 `Snapshot` 物理会话，也不应顶掉无参 `:debug attempt` 对上一轮正文尝试的默认指向。
 - **考虑过但未采用的替代方案**：
   1. *向 `AttemptStatus` 塞入 `Standalone` 状态*：混淆了“任务种类”与“执行状态”——失败或取消时仍为 `failed`/`cancelled`，无法区分是正文回合还是选项尝试；单轮多次重刷时还会污染默认 `:debug attempt` 指向。

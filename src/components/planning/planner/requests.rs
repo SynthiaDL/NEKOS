@@ -10,7 +10,7 @@ use crate::components::planning::drama::events::ActualEvent;
 use crate::components::planning::drama::events::EventStatus;
 use crate::components::planning::drama::projection::CreativeView;
 use crate::components::planning::drama::{Facet, Impact};
-use crate::inference::types::CallOptions;
+use nekos_inference::types::CallOptions;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -807,7 +807,7 @@ mod snapshot_tests {
     use super::*;
     use crate::components::context::StoryContext;
     use crate::components::planning::state::PlanningState;
-    use crate::contracts::persistence::{ArchivedTurn, Session};
+    use nekos_contracts::persistence::{ArchivedTurn, Session};
 
     #[test]
     fn characterization_snapshot_renders_the_original_committed_inputs() {

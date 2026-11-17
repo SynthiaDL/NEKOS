@@ -1,15 +1,15 @@
 //! Schedule creative generation and review; domain components own eligibility and selection.
 use super::{AttemptTrace, PlanningPipeline, Result, WorldPlanningSession};
 use crate::components::planning::creative::{CreativePlanning, decode_comedy_review};
-use crate::inference::Error as InferenceError;
-impl<P: crate::inference::types::StructuredClient> PlanningPipeline<'_, P> {
+use nekos_inference::Error as InferenceError;
+impl<P: nekos_inference::types::StructuredClient> PlanningPipeline<'_, P> {
     async fn execute_creative<T>(
         &self,
         task: &crate::components::planning::PlanningRequest,
         timeout_seconds: u64,
         events: &mut Vec<crate::components::planning::prepared::CallEvent>,
         decode: impl Fn(
-            crate::inference::types::SchemaValue<crate::inference::types::SchemaChecked>,
+            nekos_inference::types::SchemaValue<nekos_inference::types::SchemaChecked>,
         ) -> Result<T>,
     ) -> Result<T> {
         let call = self.call(task);

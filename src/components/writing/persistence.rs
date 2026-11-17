@@ -1,9 +1,9 @@
 //! Writing owns committed narratives and model-specific native response receipts.
 use crate::components::persistence::{Error, Result};
 use crate::components::writing::TurnDraft;
-use crate::contracts::persistence::Document;
-use crate::inference::types::ModelContent;
-use crate::storage::Storage;
+use nekos_contracts::persistence::Document;
+use nekos_inference::types::ModelContent;
+use nekos_storage::Storage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -86,7 +86,7 @@ pub(crate) async fn writer_responses(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contracts::state::Unchecked;
+    use nekos_contracts::state::Unchecked;
     use serde_json::json;
 
     #[test]

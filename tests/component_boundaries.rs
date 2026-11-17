@@ -1,21 +1,19 @@
 //! A new business result uses unchanged inference and storage implementations.
 mod common;
-use nekos::storage::Error as StorageError;
-use nekos::{
-    Result,
-    contracts::{
-        Usage,
-        persistence::{Boundary, CommitBatch, CommitReceipt, CommitStore, Document},
-    },
-    inference::{
-        Backend, BackendFuture, BackendResponse, InferenceClient, LogicalContext, SessionEvents,
-        types::{
-            CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredClient,
-            StructuredRequest, execute_typed,
-        },
-    },
-    storage::Storage,
+use nekos::Result;
+use nekos_contracts::{
+    Usage,
+    persistence::{Boundary, CommitBatch, CommitReceipt, CommitStore, Document},
 };
+use nekos_inference::{
+    Backend, BackendFuture, BackendResponse, InferenceClient, LogicalContext, SessionEvents,
+    types::{
+        CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredClient, StructuredRequest,
+        execute_typed,
+    },
+};
+use nekos_storage::Error as StorageError;
+use nekos_storage::Storage;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -43,11 +41,11 @@ impl Backend for ProbeBackend {
     }
     fn generate<'a>(
         &'a self,
-        _request: &'a nekos::inference::types::Invocation<nekos::inference::types::OptionsChecked>,
+        _request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         _context: &'a LogicalContext,
         _handle: Option<&'a str>,
         _events: &'a dyn SessionEvents,
-        _delivery: &'a nekos::inference::Delivery<'a>,
+        _delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async {
             Ok(BackendResponse {
@@ -148,7 +146,7 @@ async fn arbitrary_component_schema_and_receipt_use_the_same_inference_and_commi
         .await
         .unwrap();
     let boundary = store.boundary(&session.id).await.unwrap();
-    let inference = nekos::inference::types::ConfiguredClient::new(
+    let inference = nekos_inference::types::ConfiguredClient::new(
         InferenceClient::new(Arc::new(ProbeBackend), Some(store.clone())),
         CallOptions {
             reasoning_effort: Some("high".into()),
@@ -201,7 +199,7 @@ async fn documents_follow_pinned_history_and_forks_including_sparse_updates_and_
     let fork = store.fork_before(&session.id, "two").await.unwrap();
     assert_eq!(
         fork.fork_origin,
-        Some(nekos::contracts::persistence::ForkOrigin {
+        Some(nekos_contracts::persistence::ForkOrigin {
             session_id: session.id.clone(),
             head: Some("one".into())
         })
@@ -260,7 +258,7 @@ async fn documents_follow_pinned_history_and_forks_including_sparse_updates_and_
     let empty_fork = store.fork_before(&session.id, "one").await.unwrap();
     assert_eq!(
         empty_fork.fork_origin,
-        Some(nekos::contracts::persistence::ForkOrigin {
+        Some(nekos_contracts::persistence::ForkOrigin {
             session_id: session.id.clone(),
             head: None
         })
@@ -342,7 +340,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
     }
     let backends: Vec<Arc<dyn Backend>> = vec![
         Arc::new(
-            nekos::inference::backends::claude_code::ClaudeTransport::new(
+            nekos_inference::backends::claude_code::ClaudeTransport::new(
                 cli_environment_0.prepared(),
                 "model".into(),
                 "low".into(),
@@ -351,7 +349,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
             .unwrap(),
         ),
         Arc::new(
-            nekos::inference::backends::antigravity::AntigravityTransport::new(
+            nekos_inference::backends::antigravity::AntigravityTransport::new(
                 cli_environment_1.prepared(),
                 "model".into(),
                 "low".into(),
@@ -365,7 +363,7 @@ async fn non_writer_components_get_native_receipts_and_history_from_each_cli_bac
         request.name = "greeting_component".into();
         request.schema = serde_json::to_value(schemars::schema_for!(Greeting)).unwrap();
         let mut context = LogicalContext::snapshot(request.input.clone(), None);
-        context.kind = nekos::inference::ContextKind::History;
+        context.kind = nekos_inference::ContextKind::History;
         context.history = vec![
             ModelContent::user_text("previous question"),
             ModelContent::model_text("previous answer"),

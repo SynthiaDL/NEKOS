@@ -7,19 +7,19 @@ use std::{env, net::IpAddr, path::Path};
 use nekos::{
     components::review::client::audit_task,
     orchestrator::{Clients, Orchestrator},
-    storage::Storage,
 };
+use nekos_storage::Storage;
 
-fn live_corrector(_prompts: &StartupFixture) -> nekos::inference::InferenceClient {
-    nekos::inference::backends::http::OpenAiClient::new(
+fn live_corrector(_prompts: &StartupFixture) -> nekos_inference::InferenceClient {
+    nekos_inference::backends::http::OpenAiClient::new(
         required("OPENAI_API_KEY"),
         &env::var("NEKOS_OPENAI_API_BASE").unwrap_or_else(|_| "https://api.openai.com/v1".into()),
         required("NEKOS_CORRECTOR_MODEL"),
         3,
         env::var("NEKOS_CORRECTOR_REASONING_EFFORT").unwrap_or_else(|_| "medium".into()),
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     )
-    .map(|backend| nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None))
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))
     .unwrap()
 }
 
@@ -27,26 +27,26 @@ fn required(name: &str) -> String {
     env::var(name).unwrap_or_else(|_| panic!("{name} must be set for the live eval"))
 }
 
-fn live_writer(model: &str) -> nekos::inference::InferenceClient {
+fn live_writer(model: &str) -> nekos_inference::InferenceClient {
     let bind_address = env::var("NEKOS_GEMINI_BIND_ADDRESS")
         .ok()
         .map(|value| value.parse::<IpAddr>())
         .transpose()
         .unwrap();
-    nekos::inference::backends::http::GeminiClient::new_with_network(
+    nekos_inference::backends::http::GeminiClient::new_with_network(
         required("GEMINI_API_KEY"),
         &env::var("NEKOS_GEMINI_API_BASE")
             .unwrap_or_else(|_| "https://generativelanguage.googleapis.com/v1beta".into()),
         model,
         3,
-        nekos::inference::backends::http::NetworkSettings::new(
+        nekos_inference::backends::http::NetworkSettings::new(
             env::var("NEKOS_GEMINI_PROXY").ok().as_deref(),
             None,
         )
         .unwrap(),
         bind_address,
     )
-    .map(|backend| nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None))
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))
     .unwrap()
 }
 
@@ -164,20 +164,16 @@ async fn live_corrector_reuses_cache_for_repeated_audit_prefix() {
     let instructions = "Return requires_revision=false, review=ok, and proposal_rejections=[].";
     let mut usages = Vec::new();
     for request_id in ["first", "second"] {
-        let context = nekos::inference::LogicalContext {
-            fixed: vec![nekos::inference::types::ModelContent::user_text(
+        let context = nekos_inference::LogicalContext {
+            fixed: vec![nekos_inference::types::ModelContent::user_text(
                 prefix.clone(),
             )],
-            ..nekos::inference::LogicalContext::snapshot(
-                nekos::inference::types::CallInput::Parts(vec![
-                    nekos::inference::types::InputPart::cached(
-                        "The characters continue breakfast.",
-                    ),
-                    nekos::inference::types::InputPart::text(format!(
-                        "Audit request {request_id}."
-                    )),
+            ..nekos_inference::LogicalContext::snapshot(
+                nekos_inference::types::CallInput::Parts(vec![
+                    nekos_inference::types::InputPart::cached("The characters continue breakfast."),
+                    nekos_inference::types::InputPart::text(format!("Audit request {request_id}.")),
                 ]),
-                Some(nekos::inference::Authority {
+                Some(nekos_inference::Authority {
                     session_id: "live-cache-audit".into(),
                     attempt_id: Some("live-cache-audit".into()),
                     request_id: request_id.into(),

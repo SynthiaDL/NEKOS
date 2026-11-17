@@ -1,7 +1,8 @@
 //! Opt-in experiment runner: explicit input artifacts, storage-free transports, no gameplay commit.
 use clap::{Parser, ValueEnum};
+use nekos::Result;
 use nekos::config::ClientConfig;
-use nekos::{Result, inference::types::StructuredRequest};
+use nekos_inference::types::StructuredRequest;
 use std::path::PathBuf;
 #[derive(Clone, ValueEnum)]
 enum Backend {
@@ -43,7 +44,7 @@ async fn main() -> Result<()> {
     nekos_tools::init_logging(&runtime)?;
     let request = StructuredRequest {
         logical_context: None,
-        options: nekos::inference::types::CallOptions::default(),
+        options: nekos_inference::types::CallOptions::default(),
         name: "experiment".into(),
         instructions: std::fs::read_to_string(args.instructions)?,
         input: std::fs::read_to_string(args.input)?.into(),
@@ -77,7 +78,7 @@ async fn main() -> Result<()> {
     let client =
         nekos::config::prepare_client(config, runtime.llm_backends())?.build_structured(None)?;
     let result =
-        nekos::inference::types::execute_typed::<serde_json::Value>(&client, request).await?;
+        nekos_inference::types::execute_typed::<serde_json::Value>(&client, request).await?;
     let artifact = serde_json::json!({"value":result.value,"usage":result.usage,"metrics":{"duration_ms":result.metrics.duration_ms,"request_attempts":result.metrics.request_attempts,"retry_wait_ms":result.metrics.retry_wait_ms}});
     std::fs::write(args.output, serde_json::to_string_pretty(&artifact)?)?;
     Ok(())

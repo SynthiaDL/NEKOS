@@ -10,14 +10,12 @@ pub use persistence::{
 };
 pub use types::{OptionSet, SuggestedOption};
 
-use crate::{
-    components::{
-        context::TurnContext, error::Error as ComponentError, planning::OptionsWorldView,
-        prompt::render_player_character,
-    },
-    inference::types::{
-        CallInput, CallOptions, ModelOutput, SchemaValue, StructuredClient, StructuredRequest,
-    },
+use crate::components::{
+    context::TurnContext, error::Error as ComponentError, planning::OptionsWorldView,
+    prompt::render_player_character,
+};
+use nekos_inference::types::{
+    CallInput, CallOptions, ModelOutput, SchemaValue, StructuredClient, StructuredRequest,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -207,19 +205,17 @@ pub async fn generate_options(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        components::{
-            context::{HistorySelection, StoryContext, TranscriptTurn},
-            planning::state::PlanningState,
-        },
-        contracts::{
-            Usage,
-            persistence::{ArchivedTurn, Session},
-        },
-        inference::{
-            ContextKind,
-            types::{CacheFuture, ConfiguredClient, ModelMetrics, NativeOutput},
-        },
+    use crate::components::{
+        context::{HistorySelection, StoryContext, TranscriptTurn},
+        planning::state::PlanningState,
+    };
+    use nekos_contracts::{
+        Usage,
+        persistence::{ArchivedTurn, Session},
+    };
+    use nekos_inference::{
+        ContextKind,
+        types::{CacheFuture, ConfiguredClient, ModelMetrics, NativeOutput},
     };
     use std::sync::{
         Arc, Mutex,

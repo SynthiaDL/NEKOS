@@ -12,7 +12,7 @@ use nekos::components::review::inputs::proposal_feedback_input;
 use nekos::components::review::inputs::render_world_input as review_world_input;
 use nekos::components::writing::inputs::{TurnTiming, render_world_input as writer_world_input};
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::{ArchivedTurn, Session};
+use nekos_contracts::persistence::{ArchivedTurn, Session};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

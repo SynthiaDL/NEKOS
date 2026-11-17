@@ -12,7 +12,7 @@ use crate::components::planning::output::WorldInputs;
 use crate::components::planning::recognition::CharacterizationTemplate;
 use crate::components::planning::state::PlanningState;
 use crate::components::turns::time::timestamp;
-use crate::contracts::state::Unchecked;
+use nekos_contracts::state::Unchecked;
 use std::collections::BTreeSet;
 
 pub struct Recognition<State = RecognitionPending> {
@@ -83,6 +83,11 @@ impl<State> Background<State> {
         &self.value
     }
 }
+/// Checked transitions are available only through the owning contract.
+/// ```compile_fail
+/// use nekos::components::planning::{WorldUpdate, WorldPlanningSession};
+/// fn apply(raw: WorldUpdate, planner: &mut WorldPlanningSession) { raw.apply(planner); }
+/// ```
 pub struct WorldUpdate<State = UpdatePending> {
     state: State,
 }

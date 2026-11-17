@@ -9,9 +9,9 @@ use crate::components::context::StoryContext;
 use crate::components::context::TurnContext;
 use crate::components::prompt::render_player_character;
 use crate::components::writing::TurnDraft;
-use crate::inference::LogicalContext;
-use crate::inference::types::CallInput;
-use crate::inference::types::InputPart;
+use nekos_inference::LogicalContext;
+use nekos_inference::types::CallInput;
+use nekos_inference::types::InputPart;
 #[derive(Clone, Copy)]
 pub struct AuditInput<'a> {
     pub context: &'a StoryContext,
@@ -119,8 +119,8 @@ mod tests {
     use super::*;
     use crate::components::context::TranscriptTurn;
     use crate::components::review::AuditId;
-    use crate::contracts::persistence::ArchivedTurn;
-    use crate::contracts::persistence::Session;
+    use nekos_contracts::persistence::ArchivedTurn;
+    use nekos_contracts::persistence::Session;
     fn context() -> StoryContext {
         StoryContext {
             session: Session {

@@ -8,13 +8,13 @@ use nekos::components::planning::drama::events::{
 use nekos::components::planning::drama::{Direction, DirectionCore, Status as DirectionStatus};
 use nekos::components::planning::persistence::{planning_document, planning_state};
 use nekos::components::sessions::create_session;
-use nekos::contracts::Usage;
-use nekos::contracts::persistence::{AttemptKind, AttemptStatus};
-use nekos::inference::types::{
+use nekos::orchestrator::{Clients, Orchestrator, TurnProgress};
+use nekos_contracts::Usage;
+use nekos_contracts::persistence::{AttemptKind, AttemptStatus};
+use nekos_inference::types::{
     CacheFuture, ModelMetrics, ModelOutput, NativeOutput, StructuredClient, StructuredRequest,
 };
-use nekos::orchestrator::{Clients, Orchestrator, TurnProgress};
-use nekos::storage::Storage;
+use nekos_storage::Storage;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
@@ -369,7 +369,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
     // Let's commit 1 turn or test via a 1-turn commit, or save via storage.commit_batch!
     let doc = planning_document(&state).unwrap();
     storage
-        .commit_batch(nekos::contracts::persistence::CommitBatch {
+        .commit_batch(nekos_contracts::persistence::CommitBatch {
             expected: session.boundary(),
             turn_id: "turn-seed".into(),
             request_id: "req-seed".into(),
@@ -380,7 +380,7 @@ async fn run_options_projects_epistemic_world_view_without_spoilers() {
             attempt_id: "att-seed".into(),
             documents: vec![
                 doc,
-                nekos::contracts::persistence::Document::encode(
+                nekos_contracts::persistence::Document::encode(
                     "nekos.narrative",
                     2,
                     &json!({"elapsed_minutes": 1, "narrative": "香草：早安。"}),

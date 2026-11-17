@@ -6,7 +6,7 @@ use crate::common::fixture_runtime;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::review::types::AuditResult;
 use nekos::components::sessions::create_session;
-use nekos::inference::Error as InferenceError;
+use nekos_inference::Error as InferenceError;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -211,7 +211,7 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         calls: Arc<std::sync::atomic::AtomicUsize>,
         release: Arc<tokio::sync::Notify>,
     }
-    impl nekos::inference::types::StructuredClient for Gated {
+    impl nekos_inference::types::StructuredClient for Gated {
         fn model_name(&self) -> &'static str {
             "gated"
         }
@@ -220,10 +220,10 @@ async fn audit_diagnostics_are_saved_before_a_slow_sibling_finishes() {
         }
         fn complete(
             &self,
-            request: nekos::inference::types::StructuredRequest,
-        ) -> nekos::inference::types::CacheFuture<
+            request: nekos_inference::types::StructuredRequest,
+        ) -> nekos_inference::types::CacheFuture<
             '_,
-            nekos::inference::types::ModelOutput<serde_json::Value>,
+            nekos_inference::types::ModelOutput<serde_json::Value>,
         > {
             Box::pin(async move {
                 if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {

@@ -7,13 +7,13 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::contracts::state::Unchecked;
+use nekos_contracts::state::Unchecked;
 
 /// A scene can only be read or consumed after its wire data has been checked.
 ///
 /// ```compile_fail
 /// use nekos::components::scenes::SceneFile;
-/// use nekos::contracts::state::Unchecked;
+/// use nekos_contracts::state::Unchecked;
 /// let scene: SceneFile<Unchecked> = toml::from_str("").unwrap();
 /// scene.context();
 /// ```
@@ -166,7 +166,7 @@ impl SceneFile<SceneChecked> {
 #[cfg(test)]
 mod tests {
     use super::SceneFile;
-    use crate::contracts::state::Unchecked;
+    use nekos_contracts::state::Unchecked;
 
     #[test]
     fn invariant_scene_has_valid_initial_time_and_nonempty_context() {

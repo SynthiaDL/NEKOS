@@ -13,8 +13,8 @@ use nekos::components::planning::persistence::planning_state;
 use nekos::components::planning::proposals::{self, ProposalRejection, RejectionScope};
 use nekos::components::review::types::{AuditResult, VerificationResult};
 use nekos::components::sessions::create_session;
-use nekos::contracts::persistence::AttemptStatus;
-use nekos::inference::types::{ModelOutput, StructuredClient, StructuredRequest};
+use nekos_contracts::persistence::AttemptStatus;
+use nekos_inference::types::{ModelOutput, StructuredClient, StructuredRequest};
 use serde_json::{Value, json};
 use std::future::Future;
 use std::pin::Pin;
@@ -58,7 +58,7 @@ impl StructuredClient for EnvGateClient {
     fn complete(
         &self,
         _request: StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>>
+    ) -> Pin<Box<dyn Future<Output = nekos_inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         Box::pin(async move {
             let mut count = self.calls.lock().unwrap();
@@ -116,7 +116,7 @@ impl StructuredClient for EnvDesignClient {
     fn complete(
         &self,
         _request: StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>>
+    ) -> Pin<Box<dyn Future<Output = nekos_inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         Box::pin(async move {
             *self.calls.lock().unwrap() += 1;
@@ -143,7 +143,7 @@ impl StructuredClient for EnvRejectReviewClient {
     fn complete(
         &self,
         request: StructuredRequest,
-    ) -> Pin<Box<dyn Future<Output = nekos::inference::Result<ModelOutput<Value>>> + Send + '_>>
+    ) -> Pin<Box<dyn Future<Output = nekos_inference::Result<ModelOutput<Value>>> + Send + '_>>
     {
         Box::pin(async move {
             if request.schema["properties"].get("passed").is_some() {

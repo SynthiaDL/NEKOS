@@ -1,4 +1,4 @@
-use nekos::inference::types::StructuredClient;
+use nekos_inference::types::StructuredClient;
 mod common;
 use common::RuntimeFixture;
 use nekos::config::Error as ConfigError;
@@ -7,6 +7,7 @@ use nekos::{
     components::review::{AuditId, client::AuditTask, config::file::ReviewConfigFile},
     config::{BackendKind, prepare_client},
 };
+
 use std::path::Path;
 use strum::VariantArray;
 
@@ -99,7 +100,7 @@ fn backend_specific_provider_is_decoded_only_for_openrouter() {
         ),
         api_base: "https://openrouter.example/v1".into(),
         max_attempts: 1,
-        network: nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        network: nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     });
     let openrouter_source = |provider: &str| {
         format!(
@@ -148,7 +149,7 @@ fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
         api_key: ApiCredential::from_environment(BackendKind::OpenAi, "EXPLICIT_FACTORY_KEY", None),
         api_base: "http://unused.example/v1".into(),
         max_attempts: 1,
-        network: nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        network: nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     });
     let mut client = ClientConfig::new(
         BackendSettings::OpenAi {
@@ -163,7 +164,7 @@ fn independent_factory_checks_programmatic_settings_and_missing_credentials() {
     assert!(matches!(
         prepare_client(client.clone(), &config.llm_backends),
         Err(ConfigError::Inference(
-            nekos::inference::Error::InvalidCallOptions(_)
+            nekos_inference::Error::InvalidCallOptions(_)
         ))
     ));
     let BackendSettings::OpenAi { options, .. } = client.backend_mut() else {
@@ -927,13 +928,12 @@ fn startup_skips_invalid_settings_for_disabled_functions_during_check_and_prepar
 #[tokio::test]
 async fn assembled_planning_client_keeps_its_explicit_store_and_native_session() {
     let runtime_fixture = RuntimeFixture::new();
-    use nekos::{
-        inference::{
-            Authority, LogicalContext,
-            types::{CallOptions, StructuredRequest},
-        },
-        storage::Storage,
+
+    use nekos_inference::{
+        Authority, LogicalContext,
+        types::{CallOptions, StructuredRequest},
     };
+    use nekos_storage::Storage;
     use serde_json::json;
     let mut config: crate::common::StartupFixture = runtime_fixture
         .load(Path::new("runtime.toml"))

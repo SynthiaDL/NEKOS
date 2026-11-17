@@ -16,9 +16,9 @@ use crate::components::planning::drama::events::HookProposals;
 use crate::components::planning::drama::events::Opening;
 use crate::components::planning::drama::events::Openings;
 use crate::components::prompt::render_player_character;
-use crate::inference::types::CallOptions;
-use crate::inference::types::StructuredRequest;
-use crate::inference::types::{SchemaChecked, SchemaValue};
+use nekos_inference::types::CallOptions;
+use nekos_inference::types::StructuredRequest;
+use nekos_inference::types::{SchemaChecked, SchemaValue};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -1344,7 +1344,7 @@ mod tests {
     use crate::components::planning::drama::events::ActualEvent;
     use crate::components::planning::drama::events::Citation;
     use crate::components::planning::drama::events::EventStatus;
-    use crate::contracts::persistence::Session;
+    use nekos_contracts::persistence::Session;
 
     fn empty_context() -> StoryContext {
         StoryContext {

@@ -8,12 +8,12 @@ use crate::{
         prompt::render_player_character,
         writing::TurnDraft,
     },
-    inference::{
-        ContextKind, InputBinding, LogicalContext,
-        types::{
-            CallInput, CallOptions, ModelContent, ModelOutput, StructuredClient, StructuredRequest,
-            execute_typed,
-        },
+};
+use nekos_inference::{
+    ContextKind, InputBinding, LogicalContext,
+    types::{
+        CallInput, CallOptions, ModelContent, ModelOutput, StructuredClient, StructuredRequest,
+        execute_typed,
     },
 };
 use schemars::{JsonSchema, schema_for};
@@ -374,10 +374,8 @@ impl RepetitionCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        components::context::TranscriptTurn,
-        contracts::persistence::{ArchivedTurn, Session},
-    };
+    use crate::components::context::TranscriptTurn;
+    use nekos_contracts::persistence::{ArchivedTurn, Session};
     fn config() -> RepetitionConfig {
         RepetitionConfig {
             enabled: true,

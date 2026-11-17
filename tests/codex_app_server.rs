@@ -1,11 +1,11 @@
 mod common;
 use nekos::components::expression_tasks::client::recognize;
 use nekos::components::sessions::create_session;
-use nekos::storage::Storage;
+use nekos_storage::Storage;
 
 #[cfg(unix)]
 mod lifecycle {
-    use nekos::inference::{
+    use nekos_inference::{
         InferenceClient,
         backends::codex_app_server::CodexTransport,
         types::{CallOptions, StructuredClient, StructuredRequest},
@@ -133,8 +133,8 @@ mod lifecycle {
     }
 }
 
-fn context(session: &str, attempt: &str, lane: &str) -> nekos::inference::LogicalContext {
-    use nekos::inference::{
+fn context(session: &str, attempt: &str, lane: &str) -> nekos_inference::LogicalContext {
+    use nekos_inference::{
         Authority, ContextKind, InputBinding, LogicalContext, types::ModelContent,
     };
     LogicalContext {
@@ -166,13 +166,13 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     let session = create_session(&storage, "2026-01-01T00:00:00Z", "player")
         .await
         .unwrap();
-    let client = nekos::inference::backends::codex_app_server::CodexTransport::new(
+    let client = nekos_inference::backends::codex_app_server::CodexTransport::new(
         cli_environment_1.prepared(),
         "gpt-6.1-sol".into(),
         "medium".into(),
     )
     .map(|backend| {
-        nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage))
+        nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), Some(storage))
     })
     .unwrap();
     let mut logical = context(&session.id, "expression_style", "audit:stable_character");
@@ -187,9 +187,9 @@ async fn expression_style_window_exception_survives_cold_and_resumed_audits() {
     );
     for index in 0..2 {
         let capture = temp.path().join(format!("evidence-{index}"));
-        logical.input = nekos::inference::types::CallInput::Parts(vec![
-            nekos::inference::types::InputPart::cached(&shared),
-            nekos::inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
+        logical.input = nekos_inference::types::CallInput::Parts(vec![
+            nekos_inference::types::InputPart::cached(&shared),
+            nekos_inference::types::InputPart::text(format!("EVIDENCE={}", capture.display())),
         ]);
         recognize(
             &client,

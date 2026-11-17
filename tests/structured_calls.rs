@@ -1,11 +1,9 @@
-use nekos::inference::Error as InferenceError;
+use nekos_inference::Error as InferenceError;
 mod common;
-use nekos::{
-    Result,
-    inference::{
-        backends::http::{GeminiClient, OpenAiClient},
-        types::{StructuredClient, StructuredRequest},
-    },
+use nekos::Result;
+use nekos_inference::{
+    backends::http::{GeminiClient, OpenAiClient},
+    types::{StructuredClient, StructuredRequest},
 };
 use serde_json::{Value, json};
 fn mock_http_many(responses: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
@@ -62,7 +60,7 @@ fn mock_http(response: Value) -> (String, std::thread::JoinHandle<Value>) {
 fn request() -> StructuredRequest {
     StructuredRequest {
         logical_context: None,
-        options: nekos::inference::types::CallOptions::default(),
+        options: nekos_inference::types::CallOptions::default(),
         name: "new_call".into(),
         instructions: "instructions".into(),
         input: "input".into(),
@@ -82,7 +80,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         "model".into(),
         1,
         "medium".into(),
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     )?;
     let output = r.decode::<Value, _>(client.complete(r.clone()).await?)?;
     assert_eq!(output.value["greeting"], "hello");
@@ -98,7 +96,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         &url,
         "gemini-2.5-flash",
         1,
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
         None,
     )?
     .with_thinking(false);
@@ -120,7 +118,7 @@ async fn independent_call_contract_reaches_each_http_backend() -> Result<()> {
         "model".into(),
         1,
         "none".into(),
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     )?
     .with_openrouter_provider("io-net".into())?;
     assert_eq!(
@@ -148,9 +146,9 @@ async fn independent_call_uses_isolated_process_backend_sessions() -> Result<()>
         env!("CARGO_BIN_EXE_fake_codex").into(),
         "codex-app-server",
     );
-    let codex = nekos::inference::InferenceClient::new(
+    let codex = nekos_inference::InferenceClient::new(
         std::sync::Arc::new(
-            nekos::inference::backends::codex_app_server::CodexTransport::new(
+            nekos_inference::backends::codex_app_server::CodexTransport::new(
                 cli_environment_0.prepared(),
                 "model".into(),
                 "medium".into(),
@@ -158,9 +156,9 @@ async fn independent_call_uses_isolated_process_backend_sessions() -> Result<()>
         ),
         None,
     );
-    let agy = nekos::inference::InferenceClient::new(
+    let agy = nekos_inference::InferenceClient::new(
         std::sync::Arc::new(
-            nekos::inference::backends::antigravity::AntigravityTransport::new(
+            nekos_inference::backends::antigravity::AntigravityTransport::new(
                 cli_environment_1.prepared(),
                 "model".into(),
                 "medium".into(),
@@ -186,7 +184,7 @@ fn openai_response() -> Value {
 }
 #[tokio::test]
 async fn per_call_openai_options_do_not_mutate_client_defaults() -> Result<()> {
-    use nekos::inference::types::{CallInput, CallOptions, InputPart};
+    use nekos_inference::types::{CallInput, CallOptions, InputPart};
     let (url, captured) = mock_http_many(vec![openai_response(), openai_response()]);
     let client = OpenAiClient::new(
         "fake".into(),
@@ -194,7 +192,7 @@ async fn per_call_openai_options_do_not_mutate_client_defaults() -> Result<()> {
         "model".into(),
         1,
         "medium".into(),
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     )?;
     let mut r = request();
     r.instructions = "independent call instruction".into();
@@ -238,7 +236,7 @@ async fn per_call_gemini_options_do_not_mutate_client_defaults() -> Result<()> {
         &url,
         "gemini-2.5-flash",
         1,
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
         None,
     )?
     .with_thinking(false);
@@ -277,13 +275,13 @@ async fn openrouter_call_options_and_arbitrary_output_contract_reach_transport()
     let (url, captured) = mock_http(
         json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"answer\":\"hello\"}"}}]}),
     );
-    let client = nekos::inference::backends::http::OpenAiClient::new(
+    let client = nekos_inference::backends::http::OpenAiClient::new(
         "fake".into(),
         &url,
         "model".into(),
         1,
         "medium".into(),
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))?;
     let mut r = request();
@@ -317,10 +315,10 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         crate::common::CliEnvironmentFixture::new("/bin/true".into(), "antigravity");
     let cli_environment_2 =
         crate::common::CliEnvironmentFixture::new("/bin/true".into(), "codex-app-server");
-    use nekos::inference::backends::{
+    use nekos_inference::backends::{
         antigravity::AntigravityTransport, codex_app_server::CodexTransport,
     };
-    let codex = nekos::inference::InferenceClient::new(
+    let codex = nekos_inference::InferenceClient::new(
         std::sync::Arc::new(CodexTransport::new(
             cli_environment_2.prepared(),
             "model".into(),
@@ -328,7 +326,7 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         )?),
         None,
     );
-    let agy = nekos::inference::InferenceClient::new(
+    let agy = nekos_inference::InferenceClient::new(
         std::sync::Arc::new(AntigravityTransport::new(
             cli_environment_3.prepared(),
             "model".into(),
@@ -341,16 +339,16 @@ async fn unsupported_or_invalid_options_fail_before_network_or_process_io() -> R
         "http://127.0.0.1:1",
         "model",
         1,
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
         None,
     )?;
-    let router = nekos::inference::backends::http::OpenAiClient::new(
+    let router = nekos_inference::backends::http::OpenAiClient::new(
         "fake".into(),
         "http://127.0.0.1:1",
         "model".into(),
         1,
         "medium".into(),
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
     )
     .and_then(|client| client.with_openrouter_provider("io-net".into()))?;
     for client in [
@@ -408,9 +406,9 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
         "codex-app-server",
     );
     let dir = tempfile::tempdir()?;
-    let codex = nekos::inference::InferenceClient::new(
+    let codex = nekos_inference::InferenceClient::new(
         std::sync::Arc::new(
-            nekos::inference::backends::codex_app_server::CodexTransport::new(
+            nekos_inference::backends::codex_app_server::CodexTransport::new(
                 cli_environment_4.prepared(),
                 "model".into(),
                 "medium".into(),
@@ -418,9 +416,9 @@ async fn process_call_effort_and_developer_context_are_per_invocation() -> Resul
         ),
         None,
     );
-    let agy = nekos::inference::InferenceClient::new(
+    let agy = nekos_inference::InferenceClient::new(
         std::sync::Arc::new(
-            nekos::inference::backends::antigravity::AntigravityTransport::new(
+            nekos_inference::backends::antigravity::AntigravityTransport::new(
                 cli_environment_5.prepared(),
                 "model".into(),
                 "medium".into(),
@@ -479,15 +477,15 @@ async fn gemini_writing_preserves_native_history_and_uses_writer_schema() -> Res
         response(r#"{"narrative":"draft"}"#),
         response(r#"{"narrative":"revision"}"#),
     ]);
-    let writer = nekos::inference::backends::http::GeminiClient::new_with_network(
+    let writer = nekos_inference::backends::http::GeminiClient::new_with_network(
         "fake".into(),
         &url,
         "gemini-2.5-flash",
         1,
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
         None,
     )
-    .map(|backend| nekos::inference::InferenceClient::new(std::sync::Arc::new(backend), None))?;
+    .map(|backend| nekos_inference::InferenceClient::new(std::sync::Arc::new(backend), None))?;
     let first = nekos::components::writing::client::write_context(
         &writer,
         "writer instructions",
@@ -537,7 +535,7 @@ async fn gemini_writing_preserves_native_history_and_uses_writer_schema() -> Res
 
 #[tokio::test]
 async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
-    use nekos::inference::types::{CallOptions, ConfiguredClient};
+    use nekos_inference::types::{CallOptions, ConfiguredClient};
     use std::sync::Arc;
     for backend in ["openai", "gemini", "openrouter"] {
         for thinking in [None, Some(false), Some(true)] {
@@ -557,7 +555,7 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                     &url,
                     "gemini-2.5-flash",
                     1,
-                    nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                    nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
                     None,
                 )?),
                 "openrouter" => Arc::new(
@@ -567,7 +565,7 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                         "model".into(),
                         1,
                         "medium".into(),
-                        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
                     )
                     .and_then(|client| client.with_openrouter_provider("provider".into()))?,
                 ),
@@ -577,7 +575,7 @@ async fn configured_thinking_defaults_reach_every_http_backend() -> Result<()> {
                     "model".into(),
                     1,
                     "medium".into(),
-                    nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                    nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
                 )?),
             };
             let client = ConfiguredClient::new(
@@ -629,17 +627,17 @@ async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_com
         &url,
         "fixture",
         1,
-        nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+        nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
         None,
     )?;
     let dir = tempfile::tempdir().unwrap();
-    let client = nekos::inference::InferenceClient::new(
+    let client = nekos_inference::InferenceClient::new(
         Arc::new(backend),
-        Some(nekos::storage::Storage::open(dir.path().join("db")).await?),
+        Some(nekos_storage::Storage::open(dir.path().join("db")).await?),
     );
     let mut r = request();
     r.input=json!({"scene":"FIXED SCENE","committed_turns":[{"turn":3,"narrative":"SELECTED ONLY"}],"question":"CURRENT INPUT"}).to_string().into();
-    r.logical_context = Some(nekos::inference::LogicalContext::json_snapshot(
+    r.logical_context = Some(nekos_inference::LogicalContext::json_snapshot(
         &r.input,
         None,
         &["scene"],
@@ -660,7 +658,7 @@ async fn logical_http_execution_preserves_fields_and_leaves_schema_repair_to_com
 #[tokio::test]
 async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
     use nekos::components::review::client::{AuditTask, audit_task, verify_context};
-    use nekos::inference::InferenceClient;
+    use nekos_inference::InferenceClient;
     use std::sync::Arc;
     for conclusion in [false, true] {
         for task in [
@@ -683,7 +681,7 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
                     "model".into(),
                     1,
                     "none".into(),
-                    nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                    nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
                 )?),
                 None,
             );
@@ -733,7 +731,7 @@ async fn openai_responses_uses_task_owned_review_contracts() -> Result<()> {
                 "model".into(),
                 1,
                 "none".into(),
-                nekos::inference::backends::http::NetworkSettings::new(None, None).unwrap(),
+                nekos_inference::backends::http::NetworkSettings::new(None, None).unwrap(),
             )?),
             None,
         );

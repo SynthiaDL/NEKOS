@@ -2,7 +2,7 @@ use super::support::{FakeReviewClient, FakeWriter, database, isolated_turn_promp
 use crate::common::fixture_runtime;
 use nekos::components::context::persistence::load_context;
 use nekos::components::sessions::create_session;
-use nekos::storage::Error as StorageError;
+use nekos_storage::Error as StorageError;
 use std::sync::Arc;
 use tokio::sync::Barrier;
 

@@ -1,12 +1,12 @@
 use super::support::planner_with_history;
 use nekos::components::context::StoryContext;
 use nekos::components::planning::output::WorldPlanningUpdate;
-use nekos::contracts::persistence::Session;
+use nekos_contracts::persistence::Session;
 
 #[test]
 fn active_facet_citations_must_belong_to_the_committed_branch() {
     use nekos::components::context::TranscriptTurn;
-    use nekos::contracts::persistence::ArchivedTurn;
+    use nekos_contracts::persistence::ArchivedTurn;
     let transcript = (1..=3)
         .map(|turn| TranscriptTurn {
             turn: ArchivedTurn {
@@ -50,9 +50,9 @@ fn planning_history_authority_uses_explicit_selection_and_rejects_other_boundari
     use nekos::components::context::TranscriptTurn;
     use nekos::components::planning::PlanningRequest;
     use nekos::components::planning::PlanningTask;
-    use nekos::contracts::persistence::ArchivedTurn;
-    use nekos::inference::types::CallOptions;
-    use nekos::inference::types::StructuredRequest;
+    use nekos_contracts::persistence::ArchivedTurn;
+    use nekos_inference::types::CallOptions;
+    use nekos_inference::types::StructuredRequest;
     let context = StoryContext {
         session: Session {
             id: "session".into(),

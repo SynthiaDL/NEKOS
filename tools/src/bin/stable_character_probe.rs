@@ -5,7 +5,7 @@ use nekos::components::review::AuditId;
 use nekos::components::review::client::audit_task;
 use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::Session;
+use nekos_contracts::persistence::Session;
 use serde::Deserialize;
 use std::path::PathBuf;
 #[derive(Deserialize)]
@@ -58,7 +58,7 @@ async fn main() -> nekos::Result<()> {
     let store = if export_only {
         None
     } else {
-        Some(nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?)
+        Some(nekos_storage::Storage::open(dir.join("probe.sqlite3")).await?)
     };
     let client = if export_only {
         None

@@ -9,7 +9,7 @@ use crate::components::planning::tasks::PersonaResult;
 use crate::components::planning::tasks::PlanningRequest;
 use crate::components::planning::tasks::PlanningTask;
 use crate::components::planning::tasks::RecognitionResult;
-use crate::inference::types::StructuredRequest;
+use nekos_inference::types::StructuredRequest;
 mod assembly;
 mod products;
 mod session;

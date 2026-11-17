@@ -2,9 +2,9 @@
 use crate::Result;
 use crate::components::context::StoryContext;
 use crate::components::error::Error as ComponentError;
-use crate::inference::Authority;
-use crate::inference::LogicalContext;
-use crate::inference::types::StructuredRequest;
+use nekos_inference::Authority;
+use nekos_inference::LogicalContext;
+use nekos_inference::types::StructuredRequest;
 use serde::{Deserialize, Serialize};
 
 pub use crate::components::planning::task::PlanningTask;

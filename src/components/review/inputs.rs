@@ -107,8 +107,8 @@ mod tests {
         review::types::AuditResult,
         writing::inputs::render_writer_turn_input,
     };
-    use crate::contracts::persistence::ArchivedTurn;
-    use crate::contracts::persistence::Session;
+    use nekos_contracts::persistence::ArchivedTurn;
+    use nekos_contracts::persistence::Session;
 
     fn context() -> StoryContext {
         StoryContext {

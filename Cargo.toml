@@ -8,36 +8,37 @@ description = "A persistent generative role-playing runtime"
 license = "Apache-2.0"
 
 [dependencies]
-nekos-storage-schema = { path = "storage-schema" }
+nekos-contracts = { path = "contracts" }
+nekos-storage = { path = "storage" }
+nekos-inference = { path = "inference" }
+
 accessory = "2.1.1"
 clap = { version = "4.5", features = ["derive", "env"] }
 futures = "0.3"
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "socks"] }
 rand = "0.9"
 rustyline = "17"
 schemars = { version = "1", features = ["derive"] }
-secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 strum = { version = "0.28", features = ["derive"] }
-jsonschema = { version = "0.58", default-features = false }
 sha2 = "0.10"
 shlex = "2"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-rusqlite = { version = "0.7", features = ["bundled"] }
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 anyhow = "1"
-webpki-root-certs = "1"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["term", "process", "signal"] }
 
 [dev-dependencies]
+nekos-storage-schema = { path = "storage-schema" }
+jsonschema = { version = "0.58", default-features = false }
+tokio-rusqlite = { version = "0.7", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 dotenvy = "0.15"
 nekos-storage-migrate = { path = "storage-migrate" }
@@ -65,7 +66,7 @@ struct_field_names = "allow"
 too_many_lines = "allow"
 
 [workspace]
-members = ["tools", "storage-schema", "storage-migrate"]
+members = ["contracts", "storage", "inference", "tools", "storage-schema", "storage-migrate"]
 default-members = ["."]
 resolver = "3"
 

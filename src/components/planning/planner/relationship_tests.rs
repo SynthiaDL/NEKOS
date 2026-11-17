@@ -10,7 +10,7 @@ use crate::components::planning::{
     Background, BackgroundChecked, EventsResult, InteractionResult, PersonaResult, Recognition,
     RecognitionResult,
 };
-use crate::contracts::persistence::{ArchivedTurn, Session};
+use nekos_contracts::persistence::{ArchivedTurn, Session};
 use strum::VariantArray;
 
 const PRIMARY_GROUP: &str = "primary_relationship";

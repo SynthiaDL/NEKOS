@@ -5,15 +5,13 @@ use super::support::{
 use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::persistence::planning_state;
-use nekos::components::sessions::create_session;
-use nekos::inference::types::{CacheFuture, StructuredClient, StructuredRequest};
-use nekos::{
-    components::review::{
-        client::{AuditTask, ReviewOutput},
-        types::{AuditResult, VerificationResult},
-    },
-    inference::{LogicalContext, types::ModelOutput},
+use nekos::components::review::{
+    client::{AuditTask, ReviewOutput},
+    types::{AuditResult, VerificationResult},
 };
+use nekos::components::sessions::create_session;
+use nekos_inference::types::{CacheFuture, StructuredClient, StructuredRequest};
+use nekos_inference::{LogicalContext, types::ModelOutput};
 use std::{
     future::Future,
     sync::{Arc, Mutex},
@@ -65,7 +63,7 @@ impl ProposalCorrector {
         &self,
         _: AuditTask,
         context: &LogicalContext,
-    ) -> impl std::future::Future<Output = nekos::inference::Result<ReviewOutput<AuditResult>>> + Send
+    ) -> impl std::future::Future<Output = nekos_inference::Result<ReviewOutput<AuditResult>>> + Send
     {
         let scope = context.authority.as_ref().unwrap();
         let shared = context.input.text();
@@ -98,9 +96,8 @@ impl ProposalCorrector {
     fn verify_context(
         &self,
         context: &LogicalContext,
-    ) -> impl std::future::Future<
-        Output = nekos::inference::Result<ReviewOutput<VerificationResult>>,
-    > + Send {
+    ) -> impl std::future::Future<Output = nekos_inference::Result<ReviewOutput<VerificationResult>>>
+    + Send {
         let shared = context.input.text();
         let mut calls = self.verification_calls.lock().unwrap();
         *calls += 1;
@@ -131,7 +128,7 @@ impl StructuredClient for ProposalCorrector {
     fn complete(
         &self,
         request: StructuredRequest,
-    ) -> CacheFuture<'_, nekos::inference::types::ModelOutput<serde_json::Value>> {
+    ) -> CacheFuture<'_, nekos_inference::types::ModelOutput<serde_json::Value>> {
         Box::pin(async move {
             let context = request.logical_context.as_ref().unwrap();
             let value = if request.schema["properties"].get("passed").is_some() {
@@ -159,7 +156,7 @@ impl StructuredClient for ProposalCorrector {
 #[derive(Clone, Default)]
 struct SupplyCreator(CreativeClient);
 
-impl nekos::inference::types::StructuredClient for SupplyCreator {
+impl nekos_inference::types::StructuredClient for SupplyCreator {
     fn cache_identity(&self) -> Option<String> {
         Some("supply-creator-v1".into())
     }
@@ -171,10 +168,10 @@ impl nekos::inference::types::StructuredClient for SupplyCreator {
     }
     fn complete(
         &self,
-        r: nekos::inference::types::StructuredRequest,
+        r: nekos_inference::types::StructuredRequest,
     ) -> std::pin::Pin<
         Box<
-            dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+            dyn Future<Output = nekos_inference::Result<ModelOutput<serde_json::Value>>>
                 + Send
                 + '_,
         >,

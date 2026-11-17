@@ -1,6 +1,6 @@
 //! Independent connection settings for each LLM backend.
 use super::{ApiCredential, BackendKind, Error, Result};
-use crate::inference::backends::http::NetworkSettings;
+use nekos_inference::backends::http::NetworkSettings;
 use serde::Deserialize;
 use std::net::IpAddr;
 
@@ -18,7 +18,7 @@ pub struct LlmBackendsConfig {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaudeCodeConfig {
-    pub environment: crate::inference::backends::environment::CliEnvironment,
+    pub environment: nekos_inference::backends::environment::CliEnvironment,
     pub bin: String,
     pub rotation_input_limit: u64,
 }
@@ -26,14 +26,14 @@ pub struct ClaudeCodeConfig {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AntigravityConfig {
-    pub environment: crate::inference::backends::environment::CliEnvironment,
+    pub environment: nekos_inference::backends::environment::CliEnvironment,
     pub bin: String,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CodexAppServerConfig {
-    pub environment: crate::inference::backends::environment::CliEnvironment,
+    pub environment: nekos_inference::backends::environment::CliEnvironment,
     pub bin: String,
     pub cache_read_ratio: f64,
 }

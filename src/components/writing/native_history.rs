@@ -1,9 +1,9 @@
 //! Rebuild the component-selected committed Writer history.
 use crate::Result;
 use crate::components::context::StoryContext;
-use crate::inference::types::ModelContent;
-use crate::inference::types::StructuredClient;
-use crate::storage::Storage;
+use nekos_inference::types::ModelContent;
+use nekos_inference::types::StructuredClient;
+use nekos_storage::Storage;
 pub(crate) async fn load_committed_history<W: StructuredClient>(
     storage: &Storage,
     writer: &W,
@@ -43,7 +43,7 @@ pub fn committed_writer_history(
 mod tests {
     use super::*;
     use crate::components::context::TranscriptTurn;
-    use crate::contracts::persistence::ArchivedTurn;
+    use nekos_contracts::persistence::ArchivedTurn;
     #[test]
     fn committed_replay_strips_attempt_signatures_and_falls_back_to_archived_narrative() {
         let entry = |id: &str| TranscriptTurn {

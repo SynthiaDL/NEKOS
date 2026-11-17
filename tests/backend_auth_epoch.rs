@@ -1,4 +1,4 @@
-use nekos::inference::{
+use nekos_inference::{
     Backend, BackendFuture, BackendResponse, Delivery, Error, InferenceClient, LogicalContext,
     SessionEvents,
     types::{
@@ -29,7 +29,7 @@ impl Backend for ChangingBackend {
     fn supports_sessions(&self) -> bool {
         false
     }
-    fn check_configuration(&self) -> nekos::inference::Result<()> {
+    fn check_configuration(&self) -> nekos_inference::Result<()> {
         if self.valid.load(Ordering::SeqCst) {
             Ok(())
         } else {
@@ -59,7 +59,7 @@ impl Backend for ChangingBackend {
                 response: None,
                 output: ModelOutput {
                     value: serde_json::json!({"ok":true}),
-                    usage: nekos::contracts::Usage::ZERO,
+                    usage: nekos_contracts::Usage::ZERO,
                     metrics: ModelMetrics::default(),
                     input: Some("test".into()),
                     context: (),

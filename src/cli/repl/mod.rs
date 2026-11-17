@@ -1,7 +1,7 @@
 //! Wire input, command execution and presentation together.
 use nekos::Result;
-use nekos::inference::types::StructuredClient;
 use nekos::orchestrator::Orchestrator;
+use nekos_inference::types::StructuredClient;
 use std::io::IsTerminal;
 mod command;
 mod drama_debug;
@@ -14,7 +14,7 @@ mod terminal;
 pub async fn run<
     W: StructuredClient,
     C: StructuredClient,
-    P: nekos::inference::types::StructuredClient,
+    P: nekos_inference::types::StructuredClient,
 >(
     runtime: &Orchestrator<W, C, P>,
     player_character: &str,

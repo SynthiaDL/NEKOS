@@ -7,7 +7,7 @@ use nekos::components::context::persistence::load_context;
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::sessions::create_session;
-use nekos::inference::types::ModelOutput;
+use nekos_inference::types::ModelOutput;
 use std::{future::Future, sync::Arc};
 use tokio::sync::Barrier;
 
@@ -271,7 +271,7 @@ async fn failed_recognition_keeps_sibling_preparations_without_committing_world(
 async fn preparations_are_not_persisted_without_client_identity() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
     struct UncachedEndpoint(EndpointClient);
-    impl nekos::inference::types::StructuredClient for UncachedEndpoint {
+    impl nekos_inference::types::StructuredClient for UncachedEndpoint {
         fn model_name(&self) -> &'static str {
             "uncached-fixture"
         }
@@ -280,10 +280,10 @@ async fn preparations_are_not_persisted_without_client_identity() {
         }
         fn complete(
             &self,
-            request: nekos::inference::types::StructuredRequest,
+            request: nekos_inference::types::StructuredRequest,
         ) -> std::pin::Pin<
             Box<
-                dyn Future<Output = nekos::inference::Result<ModelOutput<serde_json::Value>>>
+                dyn Future<Output = nekos_inference::Result<ModelOutput<serde_json::Value>>>
                     + Send
                     + '_,
             >,
@@ -467,7 +467,7 @@ async fn split_persona_tasks_are_parallel_and_failed_persona_reuse_other_results
     ] {
         let stage = stages.iter().find(|s| s.stage == name).unwrap();
         assert_eq!(stage.model, "prepared_cache");
-        assert_eq!(stage.usage, nekos::contracts::Usage::ZERO);
+        assert_eq!(stage.usage, nekos_contracts::Usage::ZERO);
     }
     assert!(!stages.iter().any(|s| s.stage.starts_with("drama_metrics")));
 }

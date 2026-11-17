@@ -3,13 +3,13 @@ mod common;
 use common::StartupFixture;
 use nekos::{
     components::{planning::PlanningTask, review::AuditId},
-    inference::{
-        BackendFuture,
-        types::{ModelOutput, StructuredClient, StructuredRequest},
-    },
     orchestrator::{Clients, Orchestrator},
-    storage::Storage,
 };
+use nekos_inference::{
+    BackendFuture,
+    types::{ModelOutput, StructuredClient, StructuredRequest},
+};
+use nekos_storage::Storage;
 use serde_json::Value;
 use std::path::Path;
 use strum::VariantArray;

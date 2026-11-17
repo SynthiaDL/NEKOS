@@ -7,11 +7,11 @@ use nekos::components::planning::drama::DramaState;
 use nekos::components::planning::state::PlanningState;
 use nekos::components::scenes::SceneFile;
 use nekos::components::turns::CompletedTurn;
-use nekos::contracts::backend::BackendConversation;
-use nekos::contracts::persistence::{
+use nekos::orchestrator::DebugConfigInfo;
+use nekos_contracts::backend::BackendConversation;
+use nekos_contracts::persistence::{
     ForkOrigin, GenerationAttempt, GenerationStage, Scene, Session,
 };
-use nekos::orchestrator::DebugConfigInfo;
 use std::path::PathBuf;
 
 pub(super) struct Execution {

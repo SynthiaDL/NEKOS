@@ -9,7 +9,7 @@ use nekos::components::planning::state::PlanningState;
 use nekos::components::planning::{
     PlanningTask, Recognition, RecognitionResult, WorldPlanningSession,
 };
-use nekos::contracts::persistence::{ArchivedTurn, Session};
+use nekos_contracts::persistence::{ArchivedTurn, Session};
 
 #[derive(Clone, Copy)]
 pub struct Boundary<'a> {

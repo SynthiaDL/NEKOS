@@ -3,7 +3,7 @@ use common::RuntimeFixture;
 
 use nekos::components::planning::PlanningTask;
 use nekos::config::{Error, StartupClient, prepare_client};
-use nekos::inference::types::{CallOptions, StructuredClient};
+use nekos_inference::types::{CallOptions, StructuredClient};
 use std::path::Path;
 
 #[test]

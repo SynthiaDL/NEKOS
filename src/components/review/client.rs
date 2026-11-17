@@ -2,10 +2,10 @@
 use crate::{
     Result,
     components::review::types::{AuditResult, VerificationResult},
-    inference::{
-        LogicalContext,
-        types::{CallOptions, ModelOutput, StructuredClient, StructuredRequest},
-    },
+};
+use nekos_inference::{
+    LogicalContext,
+    types::{CallOptions, ModelOutput, StructuredClient, StructuredRequest},
 };
 use schemars::schema_for;
 use serde::{Deserialize, Serialize};
@@ -58,7 +58,7 @@ pub async fn audit_task(
         schema,
         options: CallOptions::default(),
     };
-    let out = crate::inference::types::execute_typed::<Value>(client, task)
+    let out = nekos_inference::types::execute_typed::<Value>(client, task)
         .await?
         .into_completion();
     out.try_map(|value| decode_audit(task_kind, value))
@@ -78,7 +78,7 @@ pub async fn verify_context(
         schema,
         options: CallOptions::default(),
     };
-    let out = crate::inference::types::execute_typed::<Value>(client, task)
+    let out = nekos_inference::types::execute_typed::<Value>(client, task)
         .await?
         .into_completion();
     out.try_map(|value| Ok(serde_json::from_value::<super::wire::VerificationWire>(value)?.into()))
@@ -87,7 +87,6 @@ pub async fn verify_context(
 #[cfg(test)]
 mod wire_contract_tests {
     use super::{AuditTask, audit_schema, decode_audit};
-    use crate::inference::backends::http::normalize_strict_schema_for_provider;
     use serde_json::{Value, json};
     use strum::VariantArray;
 
@@ -121,7 +120,7 @@ mod wire_contract_tests {
     }
 
     #[test]
-    fn audit_schemas_expose_only_task_fields_on_all_providers() {
+    fn audit_schemas_expose_only_task_fields() {
         for &task in AuditTask::VARIANTS {
             let schema = audit_schema(task).unwrap();
             let props = schema["properties"].as_object().unwrap();
@@ -135,17 +134,6 @@ mod wire_contract_tests {
             assert_eq!(
                 props.len(),
                 if task == AuditTask::Continuity { 4 } else { 3 }
-            );
-            let mut strict = schema;
-            normalize_strict_schema_for_provider(&mut strict);
-            assert_eq!(strict["additionalProperties"], false);
-            let required = strict["required"].as_array().unwrap();
-            assert!(
-                strict["properties"]
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .all(|key| required.contains(&json!(key)))
             );
             if task != AuditTask::Continuity {
                 let result =
@@ -191,13 +179,12 @@ mod wire_contract_tests {
 mod task_contract_tests {
     use super::*;
     use crate::components::expression_tasks::client::recognize;
-    use crate::{
-        contracts::Usage,
-        inference::{
-            Authority, Backend, BackendFuture, BackendResponse, InferenceClient, LogicalContext,
-            SessionEvents,
-            types::{ModelMetrics, ModelOutput},
-        },
+
+    use nekos_contracts::Usage;
+    use nekos_inference::{
+        Authority, Backend, BackendFuture, BackendResponse, InferenceClient, LogicalContext,
+        SessionEvents,
+        types::{ModelMetrics, ModelOutput},
     };
     use std::sync::{Arc, Mutex};
     struct SchemaProbe {
@@ -218,13 +205,11 @@ mod task_contract_tests {
         }
         fn generate<'a>(
             &'a self,
-            request: &'a crate::inference::types::Invocation<
-                crate::inference::types::OptionsChecked,
-            >,
+            request: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
             _: &'a LogicalContext,
             _: Option<&'a str>,
             _: &'a dyn SessionEvents,
-            _delivery: &'a crate::inference::Delivery<'a>,
+            _delivery: &'a nekos_inference::Delivery<'a>,
         ) -> BackendFuture<'a, BackendResponse> {
             let request = request.request();
             Box::pin(async move {

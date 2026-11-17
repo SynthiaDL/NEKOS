@@ -5,8 +5,8 @@ use nekos::components::planning::state::PlanningState;
 use nekos::components::review::client::audit_task;
 use nekos::components::writing::TurnDraft;
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::Session;
-use nekos::inference::types::StructuredClient;
+use nekos_contracts::persistence::Session;
+use nekos_inference::types::StructuredClient;
 use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 #[derive(Parser)]
@@ -29,7 +29,7 @@ async fn main() -> nekos::Result<()> {
     let runtime = nekos_tools::runtime_configuration()?;
     nekos_tools::init_logging(&runtime)?;
     let prompts = runtime.review();
-    let store = nekos::storage::Storage::open(dir.join("probe.sqlite3")).await?;
+    let store = nekos_storage::Storage::open(dir.join("probe.sqlite3")).await?;
     let clients = runtime
         .audits()
         .iter()
@@ -151,7 +151,7 @@ async fn main() -> nekos::Result<()> {
                 runtime
                     .finish_attempt(
                         &format!("corrector-probe-{round}"),
-                        nekos::inference::AttemptCompletion::TurnCommitted("frozen-reference"),
+                        nekos_inference::AttemptCompletion::TurnCommitted("frozen-reference"),
                     )
                     .await?;
             }

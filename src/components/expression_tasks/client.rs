@@ -1,11 +1,9 @@
 //! One protocol for configured task instances; the model only classifies.
 use super::policy::Recognition;
-use crate::{
-    Result,
-    inference::{
-        LogicalContext,
-        types::{CallOptions, ModelOutput, StructuredClient, StructuredRequest, execute_typed},
-    },
+use crate::Result;
+use nekos_inference::{
+    LogicalContext,
+    types::{CallOptions, ModelOutput, StructuredClient, StructuredRequest, execute_typed},
 };
 pub async fn recognize(
     client: &dyn StructuredClient,

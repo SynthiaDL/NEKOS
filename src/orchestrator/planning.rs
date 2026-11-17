@@ -10,9 +10,9 @@ use crate::components::planning::prepared::CallEvent;
 use crate::components::planning::prepared::OutputOrigin;
 use crate::components::planning::prepared::PlanningCallExecutor;
 use crate::components::planning::recognition::Recognizing;
-use crate::inference::types::ModelMetrics;
-use crate::inference::types::StructuredClient;
-use crate::storage::Storage;
+use nekos_inference::types::ModelMetrics;
+use nekos_inference::types::StructuredClient;
+use nekos_storage::Storage;
 mod creative;
 
 pub(super) struct PlanningPipeline<'a, P> {

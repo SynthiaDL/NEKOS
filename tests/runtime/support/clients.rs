@@ -7,14 +7,14 @@ use nekos::components::review::types::VerificationResult;
 use nekos::components::scenes::SceneFile;
 use nekos::components::writing::TurnDraft;
 use nekos::components::writing::config::WritingConfig;
-use nekos::contracts::Usage;
-use nekos::inference::Error as InferenceError;
-use nekos::inference::types::CacheFuture;
-use nekos::inference::types::ModelContent;
-use nekos::inference::types::ModelMetrics;
-use nekos::inference::types::ModelOutput;
-use nekos::inference::types::{NativeOutput, StructuredClient, StructuredRequest};
-use nekos::storage::Storage;
+use nekos_contracts::Usage;
+use nekos_inference::Error as InferenceError;
+use nekos_inference::types::CacheFuture;
+use nekos_inference::types::ModelContent;
+use nekos_inference::types::ModelMetrics;
+use nekos_inference::types::ModelOutput;
+use nekos_inference::types::{NativeOutput, StructuredClient, StructuredRequest};
+use nekos_storage::Storage;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},

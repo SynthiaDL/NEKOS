@@ -1,12 +1,12 @@
 # 模型后端
 
-后端实现位于 [inference/backends/](../../src/inference/backends)。本页描述 NEKOS 的适配行为；具体模型是否可用、平台约束和上游 CLI 变化需在使用时验证，不以过去一次实验的结果作为兼容保证。
+后端实现位于 [inference/backends/](../../inference/src/backends)。本页描述 NEKOS 的适配行为；具体模型是否可用、平台约束和上游 CLI 变化需在使用时验证，不以过去一次实验的结果作为兼容保证。
 
 ## 统一契约
 
 部件向 `StructuredClient` 提交指令、输入、schema、选项及可选逻辑上下文，解释返回值。后端负责 provider 协议、usage、metrics、可选原生内容和会话能力，不根据 Writer 或审校 ID分派业务 schema。
 
-[通用 inference](../../src/inference/mod.rs) 依 backend 策略管理物理会话与缓存，持久化配置身份及 clean、pending、in-flight、stale 等状态。固定逻辑历史/快照由部件选择，后端不能扩大其事实权限；原生会话物理上保留消息不意味着旧候选仍有效。
+[通用 inference](../../inference/src/lib.rs) 依 backend 策略管理物理会话与缓存，持久化配置身份及 clean、pending、in-flight、stale 等状态。固定逻辑历史/快照由部件选择，后端不能扩大其事实权限；原生会话物理上保留消息不意味着旧候选仍有效。
 
 配置、上下文或原生历史不兼容时重建。失败或取消不能继续复用半截输出。会话状态在运行时使用 `ConversationState` 枚举，在存储边界保留 `clean/pending/in_flight/stale` 编码，未知状态明确拒绝。只有明确确认会话不存在且尚未接受输入时才允许重建一次；模型接受输入后的不明确失败不自动重放。不同 lane 独立隔离，失败清理不能重启其他活跃 lane。
 
@@ -34,11 +34,11 @@ Codex 直接拥有 `Rpc`，Claude 与 Antigravity 直接拥有 worker 池的 `Mu
 
 | 后端 | 实现 | NEKOS 的协议与隔离 |
 | --- | --- | --- |
-| Claude Code | [claude_code.rs](../../src/inference/backends/claude_code.rs) | stream-json、system prompt 文件及 JSON schema；独立进程组隔离；空工具和严格 MCP；仅接受 `StructuredOutput` 结构化返回 |
-| Antigravity | [antigravity.rs](../../src/inference/backends/antigravity.rs) | stream-json、自定义精简 Agent 和 JSON schema；独立进程组隔离；仅保留结构化返回的 `finish`，禁用业务工具、subagent、继承 MCP 及命令执行 |
-| Codex app-server | [codex_app_server.rs](../../src/inference/backends/codex_app_server.rs) | RPC thread/turn 生命周期、独立进程组隔离、drop 时发送异步 `turn/interrupt`、结构化结果和独立 lane，会话恢复与轮换 |
+| Claude Code | [claude_code.rs](../../inference/src/backends/claude_code.rs) | stream-json、system prompt 文件及 JSON schema；独立进程组隔离；空工具和严格 MCP；仅接受 `StructuredOutput` 结构化返回 |
+| Antigravity | [antigravity.rs](../../inference/src/backends/antigravity.rs) | stream-json、自定义精简 Agent 和 JSON schema；独立进程组隔离；仅保留结构化返回的 `finish`，禁用业务工具、subagent、继承 MCP 及命令执行 |
+| Codex app-server | [codex_app_server.rs](../../inference/src/backends/codex_app_server.rs) | RPC thread/turn 生命周期、独立进程组隔离、drop 时发送异步 `turn/interrupt`、结构化结果和独立 lane，会话恢复与轮换 |
 
-Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../../src/inference/backends/cli.rs)。意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 明确失败，不切换模型或 backend。Unix 平台下，所有 CLI 后端子进程均显式配置独立进程组（`process_group(0)`），防止终端用户按下 `Ctrl+C` 产生的前景进程组信号直接杀死共享常驻进程；生成取消时，Codex 通过 `TurnInterruptGuard` 发送 `turn/interrupt` 协议通知上游服务端中断本轮生成。
+Claude 与 Antigravity 的共享进程协议工具位于 [cli.rs](../../inference/src/backends/cli.rs)。意外工具调用、模型不匹配、缺失结构化结果或无效 JSON 明确失败，不切换模型或 backend。Unix 平台下，所有 CLI 后端子进程均显式配置独立进程组（`process_group(0)`），防止终端用户按下 `Ctrl+C` 产生的前景进程组信号直接杀死共享常驻进程；生成取消时，Codex 通过 `TurnInterruptGuard` 发送 `turn/interrupt` 协议通知上游服务端中断本轮生成。
 
 为减少日常交互日志干扰，底层传输与握手细节（逐次 RPC 启停、上下文指纹准备、原生会话初始化与清理等）统一归入 `tracing::debug!` 级别；编排与业务里程碑保持为 `tracing::info!`。日常使用时推荐 `runtime.toml` 设置 `logging.filter = "nekos=warn"`。
 
@@ -72,7 +72,7 @@ CLI 生成 turn 期限 120 秒，完整调用 180 秒，清理最多 5 秒；Cod
 
 Claude 计入当次 `result.usage`，不重复计入跨会话累计 `modelUsage`；物理上下文轮换计数与整次计费量分开。Antigravity 按 step 去重计量，恢复时不把旧累计值再次落库。缓存命中不保证延迟下降；还需看总输入及实际发送量。
 
-Codex/Antigravity 的经济轮换是依据配置的缓存价格比、干净输入估计与增长量计算的输入成本近似，硬输入阈值优先。不是订阅额度或完整费用公式；不包含输出成本及延迟，也不执行自动历史压缩。算法及持久状态见 [inference.rs](../../src/inference/mod.rs) 和 [sessions.rs](../../src/inference/sessions.rs)。
+Codex/Antigravity 的经济轮换是依据配置的缓存价格比、干净输入估计与增长量计算的输入成本近似，硬输入阈值优先。不是订阅额度或完整费用公式；不包含输出成本及延迟，也不执行自动历史压缩。算法及持久状态见 [inference.rs](../../inference/src/lib.rs) 和 [sessions.rs](../../inference/src/sessions.rs)。
 
 极小的合法缓存价格比可能使经济轮换周期超出 `u64` 计数范围；此时不设置经济周期，硬输入阈值仍生效，不通过饱和转换或加法溢出生成错误周期。
 
@@ -80,7 +80,7 @@ Codex/Antigravity 的经济轮换是依据配置的缓存价格比、干净输�
 
 HTTP transport 统一使用显式网络设置，关闭环境代理、系统 CA 和 TLS 密钥日志环境变量继承。四个后端分别声明直连或代理，以及内置根证书或内置根证书加指定 PEM CA；配置契约见 [配置](configuration.md#后端环境与网络配置)。主机名与证书链验证始终启用。配置身份包含有效网络设置及 CA 内容，Gemini 另包含显式绑定地址。
 
-[http/mod.rs](../../src/inference/backends/http/mod.rs) 提供 Gemini、OpenAI、OpenRouter 和 DeepSeek（OpenAI 兼容协议）适配；CLI 允许哪些角色选择它们由参数类型定义。凭据环境变量名、base URL 及重试次数在 `runtime.toml` 各自的 `llm_backends.<backend>` 表中显式声明，OpenRouter provider 在各功能的调用配置中分别给出。OpenRouter 固定所选 provider，不自动回退到另一 provider。
+[http/mod.rs](../../inference/src/backends/http/mod.rs) 提供 Gemini、OpenAI、OpenRouter 和 DeepSeek（OpenAI 兼容协议）适配；CLI 允许哪些角色选择它们由参数类型定义。凭据环境变量名、base URL 及重试次数在 `runtime.toml` 各自的 `llm_backends.<backend>` 表中显式声明，OpenRouter provider 在各功能的调用配置中分别给出。OpenRouter 固定所选 provider，不自动回退到另一 provider。
 
 连接期限 10 秒；Gemini、OpenAI 和 OpenRouter 完整请求 120 秒，DeepSeek 为 300 秒，均包括读取正文。超时不自动重试；其他可重试错误有有限次数和退避上限。每次请求的显式选项覆盖已配置默认；不支持的选项在发送前明确失败。缓存句柄与原生响应属于通用 inference 数据，不泄漏为业务角色专用接口。
 

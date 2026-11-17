@@ -6,7 +6,7 @@ use crate::common::{PlanningFixture, fixture_runtime};
 use nekos::components::error::Error as ComponentError;
 use nekos::components::planning::persistence::planning_state;
 use nekos::components::sessions::{create_session, fork_before_validating_planning};
-use nekos::inference::Error as InferenceError;
+use nekos_inference::Error as InferenceError;
 use std::sync::Arc;
 use tokio::sync::Barrier;
 
@@ -608,7 +608,7 @@ async fn running_gag_and_comedy_escalation_round_trip_across_sqlite_turns() {
 }
 
 fn escalation_runtime(
-    storage: nekos::storage::Storage,
+    storage: nekos_storage::Storage,
     planner: Arc<EndpointClient>,
     gag_premise: Option<&'static str>,
     turns: usize,

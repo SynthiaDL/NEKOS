@@ -9,6 +9,7 @@ use crate::{
     components::prompt::instructions,
     config::{Error, Result, files},
 };
+
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 

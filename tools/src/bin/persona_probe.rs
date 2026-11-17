@@ -10,8 +10,8 @@ use nekos::components::planning::WorldPlanningSession;
 use nekos::components::planning::config::CheckedPlanningConfig;
 use nekos::components::planning::state::PlanningState;
 use nekos::config::Error as ConfigError;
-use nekos::contracts::persistence::ArchivedTurn;
-use nekos::contracts::persistence::Session;
+use nekos_contracts::persistence::ArchivedTurn;
+use nekos_contracts::persistence::Session;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 #[derive(Parser)]

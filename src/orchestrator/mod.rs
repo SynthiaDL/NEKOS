@@ -5,7 +5,7 @@ use crate::components::planning::persistence as planning_storage;
 use crate::components::turns::persistence as turn_storage;
 pub mod config;
 use crate::config::Error as ConfigError;
-use crate::storage::Error as StorageError;
+use nekos_storage::Error as StorageError;
 mod clients;
 mod planning;
 pub use clients::Clients;
@@ -26,10 +26,10 @@ use crate::components::review::config::CheckedReviewConfig;
 use crate::components::turns::CompletedTurn;
 use crate::components::turns::PendingTurn;
 use crate::components::writing::config::CheckedWritingConfig;
-use crate::contracts::persistence::{AttemptKind, GenerationAttempt};
-use crate::inference::AttemptCompletion;
-use crate::inference::types::StructuredClient;
-use crate::storage::Storage;
+use nekos_contracts::persistence::{AttemptKind, GenerationAttempt};
+use nekos_inference::AttemptCompletion;
+use nekos_inference::types::StructuredClient;
+use nekos_storage::Storage;
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -251,7 +251,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .await?;
             }
             let backend_session_reuse_lease =
-                crate::inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
+                nekos_inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
             let backend_session_reuse_lock = if let Some(guard) = backend_session_reuse_lease {
                 if let Some(existing) =
                     turn_storage::completed_by_request(&self.storage, session_id, request_id)
@@ -277,7 +277,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     request_id: request_id.to_owned(),
                     parent_turn_id: context.session.last_turn_id.clone(),
                     kind: AttemptKind::Turn,
-                    status: crate::contracts::persistence::AttemptStatus::Running,
+                    status: nekos_contracts::persistence::AttemptStatus::Running,
                     linked_turn_id: None,
                     created_at: 0,
                     finished_at: None,
@@ -289,7 +289,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 turn_sequence = context.next_turn_number(),
                 "turn started"
             );
-            let backend_session_cleanup = crate::inference::SessionReuseCleanupGuard::new(
+            let backend_session_cleanup = nekos_inference::SessionReuseCleanupGuard::new(
                 self.inference_runtimes().into_iter().cloned().collect(),
                 attempt_id.clone(),
             );
@@ -421,7 +421,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             None
         };
         let backend_session_reuse_lease =
-            crate::inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
+            nekos_inference::lock_session_reuse(&self.inference_runtimes(), session_id).await;
         let backend_session_reuse_lock = if let Some(guard) = backend_session_reuse_lease {
             if self.storage.boundary(session_id).await? != initial_context.session.boundary() {
                 return Err(StorageError::ConcurrentTurnConflict.into());
@@ -443,7 +443,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 request_id: request_id.to_owned(),
                 parent_turn_id: initial_context.session.last_turn_id.clone(),
                 kind: AttemptKind::Options,
-                status: crate::contracts::persistence::AttemptStatus::Running,
+                status: nekos_contracts::persistence::AttemptStatus::Running,
                 linked_turn_id: None,
                 created_at: 0,
                 finished_at: None,
@@ -455,7 +455,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
             turn_sequence = initial_context.next_turn_number(),
             "options generation started"
         );
-        let backend_session_cleanup = crate::inference::SessionReuseCleanupGuard::new(
+        let backend_session_cleanup = nekos_inference::SessionReuseCleanupGuard::new(
             self.inference_runtimes().into_iter().cloned().collect(),
             attempt_id.clone(),
         );
@@ -635,7 +635,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     "local",
                     "proposal_feedback",
                     serde_json::to_string(&proposal_rejections)?,
-                    crate::inference::types::ModelMetrics::default(),
+                    nekos_inference::types::ModelMetrics::default(),
                 )
                 .await?;
         }
@@ -695,7 +695,7 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
         Ok((completed, committed))
     }
 
-    fn inference_runtimes(&self) -> Vec<&crate::inference::Runtime> {
+    fn inference_runtimes(&self) -> Vec<&nekos_inference::Runtime> {
         self.clients.runtimes()
     }
 
@@ -927,15 +927,15 @@ struct GeneratedTurnArtifacts {
     plan: Option<PlannedWorld>,
     writer_model: String,
     draft: crate::components::writing::TurnDraft,
-    response: crate::inference::types::ModelContent,
+    response: nekos_inference::types::ModelContent,
     expression_labels: Vec<crate::components::expression_tasks::CandidateCache>,
 }
 
 impl
     Orchestrator<
-        crate::inference::types::ConfiguredClient<crate::inference::InferenceClient>,
-        crate::inference::types::ConfiguredClient<crate::inference::InferenceClient>,
-        crate::inference::types::ConfiguredClient<crate::inference::InferenceClient>,
+        nekos_inference::types::ConfiguredClient<nekos_inference::InferenceClient>,
+        nekos_inference::types::ConfiguredClient<nekos_inference::InferenceClient>,
+        nekos_inference::types::ConfiguredClient<nekos_inference::InferenceClient>,
     >
 {
     /// Consume a fully prepared startup aggregate without rechecking its static contracts.

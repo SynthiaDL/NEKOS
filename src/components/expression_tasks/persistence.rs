@@ -1,6 +1,8 @@
 //! Recomputable labels, isolated by recognition inputs and exact source text.
 use super::policy::Label;
-use crate::{Result, contracts::persistence::Document, storage::Storage};
+use crate::Result;
+use nekos_contracts::persistence::Document;
+use nekos_storage::Storage;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CacheEntry {

@@ -1,6 +1,6 @@
 //! Business context and tentative/completed turn records.
-use crate::contracts::{Usage, persistence::Boundary};
-use crate::inference::types::ModelContent;
+use nekos_contracts::{Usage, persistence::Boundary};
+use nekos_inference::types::ModelContent;
 #[derive(Debug, Clone)]
 pub struct PendingTurn {
     pub content: PreparedTurn,

@@ -14,10 +14,10 @@ use nekos::components::planning::persistence as planning_storage;
 use nekos::components::scenes::SceneFile;
 use nekos::components::scenes::persistence as scene_storage;
 use nekos::components::sessions;
-use nekos::contracts::persistence::{AttemptKind, Boundary};
-use nekos::inference::types::StructuredClient;
 use nekos::orchestrator::{Orchestrator, TurnProgress};
-use nekos::storage::Error as StorageError;
+use nekos_contracts::persistence::{AttemptKind, Boundary};
+use nekos_inference::types::StructuredClient;
+use nekos_storage::Error as StorageError;
 use std::path::{Path, PathBuf};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -44,7 +44,7 @@ pub(super) struct Executor<'a, W, C, P> {
     last_retryable: Option<RetryableAction>,
 }
 
-impl<'a, W: StructuredClient, C: StructuredClient, P: nekos::inference::types::StructuredClient>
+impl<'a, W: StructuredClient, C: StructuredClient, P: nekos_inference::types::StructuredClient>
     Executor<'a, W, C, P>
 {
     pub async fn new(

@@ -4,9 +4,9 @@ use super::support::{
 use crate::common::{StartupFixture, TestPlanningClient};
 use nekos::components::review::types::VerificationResult;
 use nekos::components::sessions::create_session;
-use nekos::inference::types::{CacheFuture, ModelOutput, StructuredClient, StructuredRequest};
 use nekos::orchestrator::{Clients, Orchestrator};
-use nekos::storage::Storage;
+use nekos_inference::types::{CacheFuture, ModelOutput, StructuredClient, StructuredRequest};
+use nekos_storage::Storage;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};

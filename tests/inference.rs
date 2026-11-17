@@ -1,13 +1,12 @@
-use nekos::inference::Error as InferenceError;
-use nekos::{
-    contracts::Usage,
-    inference::{
-        AttemptCompletion, Authority, Backend, BackendFuture, BackendResponse, ContextKind,
-        LogicalContext, Runtime, SessionEvents, SessionPolicy,
-        types::{CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredRequest},
-    },
-    storage::Storage,
+use nekos_inference::Error as InferenceError;
+
+use nekos_contracts::Usage;
+use nekos_inference::{
+    AttemptCompletion, Authority, Backend, BackendFuture, BackendResponse, ContextKind,
+    LogicalContext, Runtime, SessionEvents, SessionPolicy,
+    types::{CallOptions, ModelContent, ModelMetrics, ModelOutput, StructuredRequest},
 };
+use nekos_storage::Storage;
 use serde_json::{Value, json};
 use std::sync::{
     Arc, Mutex,
@@ -41,11 +40,11 @@ impl Backend for Fake {
     }
     fn generate<'a>(
         &'a self,
-        r: &'a nekos::inference::types::Invocation<nekos::inference::types::OptionsChecked>,
+        r: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         c: &'a LogicalContext,
         h: Option<&'a str>,
         events: &'a dyn SessionEvents,
-        delivery: &'a nekos::inference::Delivery<'a>,
+        delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
             let messages = delivery.inline_messages()?;
@@ -285,7 +284,7 @@ async fn cancelled_call_discards_durable_handle_and_rebuilds() {
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].state, nekos::inference::ConversationState::Pending);
+    assert_eq!(rows[0].state, nekos_inference::ConversationState::Pending);
     assert_eq!(calls.calls.lock().unwrap()[1].1, None);
     assert!(!calls.closed.lock().unwrap().is_empty());
 }
@@ -382,7 +381,7 @@ async fn lifecycle_isolates_different_backends_sharing_storage() {
             .find(|r| r.backend == "claude-code")
             .unwrap()
             .state,
-        nekos::inference::ConversationState::Pending
+        nekos_inference::ConversationState::Pending
     );
 }
 #[test]
@@ -390,12 +389,12 @@ fn http_snapshot_keeps_cache_boundaries_and_selected_window() {
     let mut c = context("one", "audit", "a");
     c.fixed = vec![ModelContent::user_text("canon")];
     c.history = vec![ModelContent::user_text("selected turns only")];
-    c.input = nekos::inference::types::CallInput::Parts(vec![
-        nekos::inference::types::InputPart::cached("candidate"),
-        nekos::inference::types::InputPart::text("question"),
+    c.input = nekos_inference::types::CallInput::Parts(vec![
+        nekos_inference::types::InputPart::cached("candidate"),
+        nekos_inference::types::InputPart::text("question"),
     ]);
     let input = c.http_input();
-    let nekos::inference::types::CallInput::Parts(parts) = input.as_ref() else {
+    let nekos_inference::types::CallInput::Parts(parts) = input.as_ref() else {
         panic!()
     };
     assert_eq!(
@@ -427,14 +426,14 @@ struct CacheBackend {
     created: AtomicUsize,
     fail: bool,
 }
-impl nekos::inference::types::ExplicitCache for CacheBackend {
+impl nekos_inference::types::ExplicitCache for CacheBackend {
     fn create_cache<'a>(
         &'a self,
         _i: &'a str,
         m: &'a [&'a ModelContent],
         _name: &'a str,
         _ttl: u64,
-    ) -> nekos::inference::types::CacheFuture<'a, nekos::inference::types::CacheOutput> {
+    ) -> nekos_inference::types::CacheFuture<'a, nekos_inference::types::CacheOutput> {
         Box::pin(async move {
             if self.fail {
                 return Err(InferenceError::Api {
@@ -449,7 +448,7 @@ impl nekos::inference::types::ExplicitCache for CacheBackend {
                 name.clone(),
                 m.iter().map(|message| (*message).clone()).collect(),
             );
-            Ok(nekos::inference::types::CacheOutput {
+            Ok(nekos_inference::types::CacheOutput {
                 name,
                 expires_at: (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
                     .format(&time::format_description::well_known::Rfc3339)
@@ -462,7 +461,7 @@ impl nekos::inference::types::ExplicitCache for CacheBackend {
         &'a self,
         _n: &'a str,
         _ttl: u64,
-    ) -> nekos::inference::types::CacheFuture<'a, nekos::inference::types::CacheOutput> {
+    ) -> nekos_inference::types::CacheFuture<'a, nekos_inference::types::CacheOutput> {
         Box::pin(async {
             Err(InferenceError::InvalidModelOutput(
                 "unexpected renewal".into(),
@@ -472,7 +471,7 @@ impl nekos::inference::types::ExplicitCache for CacheBackend {
     fn count_tokens<'a>(
         &'a self,
         _m: &'a [&'a ModelContent],
-    ) -> nekos::inference::types::CacheFuture<'a, u64> {
+    ) -> nekos_inference::types::CacheFuture<'a, u64> {
         Box::pin(async { Ok(10) })
     }
 }
@@ -489,23 +488,23 @@ impl Backend for CacheBackend {
     fn identity(&self) -> String {
         "cache-fixture".into()
     }
-    fn explicit_cache(&self) -> Option<&dyn nekos::inference::types::ExplicitCache> {
+    fn explicit_cache(&self) -> Option<&dyn nekos_inference::types::ExplicitCache> {
         Some(self)
     }
     fn generate<'a>(
         &'a self,
-        _r: &'a nekos::inference::types::Invocation<nekos::inference::types::OptionsChecked>,
+        _r: &'a nekos_inference::types::Invocation<nekos_inference::types::OptionsChecked>,
         c: &'a LogicalContext,
         _h: Option<&'a str>,
         _e: &'a dyn SessionEvents,
-        delivery: &'a nekos::inference::Delivery<'a>,
+        delivery: &'a nekos_inference::Delivery<'a>,
     ) -> BackendFuture<'a, BackendResponse> {
         Box::pin(async move {
             let delivered = match delivery {
-                nekos::inference::Delivery::Inline { messages } => {
+                nekos_inference::Delivery::Inline { messages } => {
                     messages.iter().map(|message| (*message).clone()).collect()
                 }
-                nekos::inference::Delivery::Cached { name, tail } => {
+                nekos_inference::Delivery::Cached { name, tail } => {
                     let mut messages = self.prefixes.lock().unwrap()[name].clone();
                     messages.extend(tail.iter().map(|message| (*message).clone()));
                     messages
@@ -598,7 +597,7 @@ fn json_context_projection_preserves_every_field_and_rebinds_only_dynamic_input(
     )
     .unwrap();
     let mut rebuilt: Value = serde_json::from_str(&c.input.text()).unwrap();
-    let nekos::inference::InputBinding::JsonProjection(bindings) = &c.input_binding else {
+    let nekos_inference::InputBinding::JsonProjection(bindings) = &c.input_binding else {
         panic!()
     };
     for (path, value) in bindings {
@@ -646,7 +645,7 @@ async fn attempt_cancellation_discards_completed_sibling_lanes() {
     rt.execute(request(), &context("one", "events", "a"))
         .await
         .unwrap();
-    drop(nekos::inference::SessionReuseCleanupGuard::new(
+    drop(nekos_inference::SessionReuseCleanupGuard::new(
         vec![rt],
         "a".into(),
     ));
@@ -656,7 +655,7 @@ async fn attempt_cancellation_discards_completed_sibling_lanes() {
                 .await
                 .unwrap()
                 .iter()
-                .all(|r| r.state == nekos::inference::ConversationState::Stale)
+                .all(|r| r.state == nekos_inference::ConversationState::Stale)
             {
                 break;
             }
@@ -691,7 +690,7 @@ async fn same_backend_executors_close_only_handles_they_own() {
             .find(|r| r.authority.lane == "audit")
             .unwrap()
             .state,
-        nekos::inference::ConversationState::Pending
+        nekos_inference::ConversationState::Pending
     );
     b.finish_attempt("a", AttemptCompletion::Aborted)
         .await
@@ -702,13 +701,13 @@ async fn same_backend_executors_close_only_handles_they_own() {
             .await
             .unwrap()
             .iter()
-            .all(|r| r.state == nekos::inference::ConversationState::Stale)
+            .all(|r| r.state == nekos_inference::ConversationState::Stale)
     );
 }
 
 #[test]
 fn borrowed_logical_delivery_preserves_message_identity_and_wire_shape() {
-    use nekos::inference::Delivery;
+    use nekos_inference::Delivery;
     let mut c = context("one", "audit", "a");
     c.fixed = vec![ModelContent::user_text("canon")];
     c.history = vec![ModelContent {
@@ -731,8 +730,8 @@ fn borrowed_logical_delivery_preserves_message_identity_and_wire_shape() {
         serde_json::to_value(&owned).unwrap()
     );
     assert_eq!(
-        nekos::inference::types::configuration_fingerprint(&json!(delivered)),
-        nekos::inference::types::configuration_fingerprint(&json!(owned)),
+        nekos_inference::types::configuration_fingerprint(&json!(delivered)),
+        nekos_inference::types::configuration_fingerprint(&json!(owned)),
     );
     let tail = Delivery::Cached {
         name: "cache".into(),
@@ -783,7 +782,7 @@ async fn attempt_finish_commits_or_discards_sessions_before_returning() {
             .execute(request(), &context("one", "persona", "a"))
             .await
             .unwrap();
-        nekos::inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into())
+        nekos_inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into())
             .finish(completion)
             .await;
         let records = storage
@@ -793,12 +792,12 @@ async fn attempt_finish_commits_or_discards_sessions_before_returning() {
         assert_eq!(records.len(), 1);
         let record = &records[0];
         if let AttemptCompletion::TurnCommitted(turn) = completion {
-            assert_eq!(record.state, nekos::inference::ConversationState::Clean);
+            assert_eq!(record.state, nekos_inference::ConversationState::Clean);
             assert_eq!(record.authority.parent_turn_id.as_deref(), Some(turn));
             assert_eq!(record.authority.attempt_id, None);
             assert!(calls.closed.lock().unwrap().is_empty());
         } else {
-            assert_eq!(record.state, nekos::inference::ConversationState::Stale);
+            assert_eq!(record.state, nekos_inference::ConversationState::Stale);
             assert_eq!(calls.closed.lock().unwrap().len(), 1);
             // A disarmed guard must not schedule a second close after returning.
             assert!(
@@ -826,7 +825,7 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
     let mut first_ctx = context("one", "options", "opt-1");
     first_ctx.authority.as_mut().unwrap().parent_turn_id = Some("turn-1".into());
     let first_handle = runtime.execute(request(), &first_ctx).await.unwrap().handle;
-    nekos::inference::SessionReuseCleanupGuard::new(vec![runtime.clone()], "opt-1".into())
+    nekos_inference::SessionReuseCleanupGuard::new(vec![runtime.clone()], "opt-1".into())
         .finish(AttemptCompletion::ReadOnlyCompleted)
         .await;
 
@@ -835,7 +834,7 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
         .await
         .unwrap();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].state, nekos::inference::ConversationState::Clean);
+    assert_eq!(records[0].state, nekos_inference::ConversationState::Clean);
     assert_eq!(
         records[0].authority.parent_turn_id.as_deref(),
         Some("turn-1")
@@ -852,7 +851,7 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
         .handle;
     assert_eq!(first_handle, second_handle);
 
-    nekos::inference::SessionReuseCleanupGuard::new(vec![runtime.clone()], "opt-2".into())
+    nekos_inference::SessionReuseCleanupGuard::new(vec![runtime.clone()], "opt-2".into())
         .finish(AttemptCompletion::Aborted)
         .await;
     let after_abort = storage
@@ -861,7 +860,7 @@ async fn read_only_completed_keeps_snapshot_conversation_clean_and_reusable() {
         .unwrap();
     assert_eq!(
         after_abort[0].state,
-        nekos::inference::ConversationState::Stale
+        nekos_inference::ConversationState::Stale
     );
     assert_eq!(calls.closed.lock().unwrap().len(), 1);
 
@@ -881,7 +880,7 @@ async fn cancelling_attempt_finish_keeps_cleanup_armed() {
         .await
         .unwrap();
     calls.block_next_close.store(true, Ordering::SeqCst);
-    let guard = nekos::inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into());
+    let guard = nekos_inference::SessionReuseCleanupGuard::new(vec![runtime], "a".into());
     let task = tokio::spawn(guard.finish(AttemptCompletion::Aborted));
     tokio::time::timeout(
         std::time::Duration::from_secs(1),
@@ -897,7 +896,7 @@ async fn cancelling_attempt_finish_keeps_cleanup_armed() {
                 .backend_conversations_for_session("one")
                 .await
                 .unwrap();
-            if records[0].state == nekos::inference::ConversationState::Stale {
+            if records[0].state == nekos_inference::ConversationState::Stale {
                 break;
             }
             tokio::task::yield_now().await;

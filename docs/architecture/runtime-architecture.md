@@ -10,8 +10,8 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 | --- | --- | --- |
 | Workflow 编排 | [orchestrator/](../../src/orchestrator) | 阶段依赖、并发、截止时间、业务返修预算、诊断记录和最终提交 |
 | 业务部件 | [components/](../../src/components) | 输入选择、prompt/schema、结果解释、领域不变量和单项能力的执行 |
-| 模型调用 | [inference/](../../src/inference) | 通用结构化请求、provider 协议、原生响应、会话与缓存 |
-| 持久化 | [storage/](../../src/storage) 与 [contracts/persistence.rs](../../src/contracts/persistence.rs) | 提交、分支、版本化不透明文档、诊断、准备结果及后端状态 |
+| 模型调用 | [inference/](../../inference/src) | 通用结构化请求、provider 协议、原生响应、会话与缓存 |
+| 持久化 | [storage/](../../storage/src) 与 [contracts/persistence.rs](../../contracts/src/persistence.rs) | 提交、分支、版本化不透明文档、诊断、准备结果及后端状态 |
 | 命令行 | [cli/](../../src/cli) | 参数入口、客户端装配、REPL 与结果展示；通用配置解析在 `config/` |
 
 组件通过各自的持久化自由函数将领域对象编码为存储文档，函数显式接收 `&Storage`；具体归属见 [持久化](persistence.md#业务读写归属)。这些函数依赖中立存储，不含 SQL 或 provider 协议；`Storage` 不附带业务便捷方法。`contracts/` 保存共享的持久化、usage 和中立后端会话/缓存记录；Storage 不依赖 inference。
@@ -23,6 +23,14 @@ NEKOS 的变化主要发生在 workflow、业务部件和命令行交互。模�
 实验入口及其文件路径、artifact DTO、变体开关和输出报告位于 [`tools/`](../../tools/README.md)。工具依赖生产能力；主项目不保存仅供工具使用的来源或实验状态。可复用的业务请求、schema、领域校验和中立传输继续由所属生产模块维护，工具通过这些入口调用。隔离 Designer 的请求封装在工具侧；生产创作管线自行选择历史和业务输入，两者共用候选接受规则。
 
 运行时装配指把用户配置转换成客户端和角色分配，再构造 `Orchestrator`。它是 CLI 的启动工作；每项功能的配置在 `runtime.toml` 明确声明，workflow 使用按功能建立的客户端绑定。
+
+## Cargo 包边界
+
+`nekos-contracts` 持有中立契约；`nekos-storage` 依赖 contracts 与 storage-schema；`nekos-inference` 依赖 contracts 与 storage，后者用于原生会话和缓存持久化。三个包均不依赖业务主包 `nekos`，Cargo 依赖图约束这个方向。主包保留 components、orchestrator、config，以及 CLI binary；tools 直接依赖使用到的包。
+
+这次拆分把已有基础设施边界交给编译器约束，替代仅靠目录约定的隔离。只移动目录不能阻止反向引用；逐个拆业务组件则会扩大公共接口和装配成本，因此暂不采用。业务组件内部所有权仍由可见性、契约测试和审查维护。调用方全部使用新包路径，不保留旧模块重导出。
+
+拆分保持配置、模型请求、缓存身份、存档格式及提交语义，不需要数据迁移，也不承诺构建速度提升。验证覆盖 workspace 调用方、各包单元与文档测试、跨包持久化/推理/运行时测试及 CLI 进程协议。
 
 ## 组件所有权与公开契约
 
@@ -132,7 +140,7 @@ Options 是独立的按需辅助组件，由 workflow 调度并记录只读生�
 
 ## 模型调用边界
 
-[StructuredRequest](../../src/inference/types.rs) 承载指令、schema、输入、调用选项和可选 `LogicalContext`。业务组件直接通过 `StructuredClient` 调用通用 inference，并解码为自己的结果类型；backend 不理解 Writer、Audit 或新增业务结果。
+[StructuredRequest](../../inference/src/types.rs) 承载指令、schema、输入、调用选项和可选 `LogicalContext`。业务组件直接通过 `StructuredClient` 调用通用 inference，并解码为自己的结果类型；backend 不理解 Writer、Audit 或新增业务结果。
 
 `ModelOutput` 区分值、usage、metrics 和附加上下文。原生模型响应通过可选 `ModelContent` 保留，供需要签名或原生消息历史的部件使用。没有原生内容的后端无需伪造。Writer 选择完整的已提交逻辑历史，`native_history` 处理原生字段与跨 attempt 签名；通用 inference 管理物理会话。
 

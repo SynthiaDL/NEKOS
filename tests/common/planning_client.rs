@@ -1,5 +1,5 @@
 //! Heterogeneous planning doubles share observations only within tests.
-use nekos::inference::{
+use nekos_inference::{
     BackendFuture, Runtime,
     types::{CallOptions, ModelOutput, NativeOutput, StructuredClient, StructuredRequest},
 };
