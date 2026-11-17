@@ -3,17 +3,15 @@
     "id": "vanilla_chocola_closeness",
     "actor": "香草",
     "counterpart": "巧克力",
-    "definition": "香草实际表达对巧克力本人的偏爱、欣赏、亲昵接纳、护短或想与她共同体验、相伴的愿望；逗弄可同时表达喜爱。仅共同在场、普通任务合作、一般纠正或各自喜欢同一物品不够。",
+    "definition": "香草实际表达对巧克力本人的偏爱、欣赏、护短或想与她共同体验、相伴的愿望；逗弄可同时表达喜爱。仅共同在场、普通任务合作、一般纠正或各自喜欢同一物品不够；仅恋爱式示爱、亲吻或回应亲昵归入独立亲昵组，不单独算本组实现。",
     "candidate_ids": [
       "vanilla_chocola:join_interest",
       "vanilla_chocola:shared_unknown",
       "vanilla_chocola:fond_amusement",
       "vanilla_chocola:playful_tease",
       "vanilla_chocola:allied_wants",
-      "vanilla_chocola:return_affection",
       "vanilla_chocola:choose_together",
-      "vanilla_chocola:share_joy",
-      "vanilla_chocola:initiate_affection"
+      "vanilla_chocola:share_joy"
     ]
   },
   {
@@ -128,6 +126,16 @@
     "definition": "巧克力实际表达对香草的喜欢、觉得她可爱或想与她亲昵，主动靠近、亲吻或讨吻；普通分享、合作或仅仅同场不够。",
     "candidate_ids": [
       "chocola_vanilla:affection"
+    ]
+  },
+  {
+    "id": "vanilla_chocola_affection",
+    "actor": "香草",
+    "counterpart": "巧克力",
+    "definition": "香草实际表达对巧克力恋爱式的喜欢、想与她亲热，主动发起亲昵或明确回应巧克力的亲昵；不要求一定亲吻。普通欣赏、打趣、默契、分享或相伴不够，沉默、害羞或未反抗也不算明确回应。",
+    "candidate_ids": [
+      "vanilla_chocola:initiate_affection",
+      "vanilla_chocola:return_affection"
     ]
   }
 ]
