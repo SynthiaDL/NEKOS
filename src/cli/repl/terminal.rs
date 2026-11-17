@@ -853,43 +853,54 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     writeln!(
         out,
         "正文初稿模型: {}:{}",
-        config.writer_binding.0, config.writer_binding.1
+        config.writer_binding.backend, config.writer_binding.model
     )?;
     writeln!(
         out,
         "正文返修模型: {}:{}",
-        config.revision_writer_binding.0, config.revision_writer_binding.1
+        config.revision_writer_binding.backend, config.revision_writer_binding.model
     )?;
     writeln!(
         out,
         "终验模型: {}:{}",
-        config.verification_binding.0, config.verification_binding.1
+        config.verification_binding.backend, config.verification_binding.model
     )?;
     writeln!(
         out,
         "连续性检查模型: {}:{}",
-        config.revision_continuity_binding.0, config.revision_continuity_binding.1
+        config.revision_continuity_binding.backend, config.revision_continuity_binding.model
     )?;
-    if let Some((backend, model)) = &config.repetition_binding {
+    if let Some(binding) = &config.repetition_binding {
         writeln!(
             out,
             "重复检查: 启用={}, 回放窗口={}, 绑定={}:{}",
-            config.repetition.0, config.repetition.1, backend, model
+            config.repetition.enabled,
+            config.repetition.replay_window,
+            binding.backend,
+            binding.model
         )?;
     } else {
         writeln!(
             out,
             "重复检查: 启用={}, 回放窗口={}",
-            config.repetition.0, config.repetition.1
+            config.repetition.enabled, config.repetition.replay_window
         )?;
     }
     writeln!(out, "审校任务绑定:")?;
-    for (id, backend, model) in &config.audit_bindings {
-        writeln!(out, "  - {id}: {backend}:{model}")?;
+    for audit in &config.audit_bindings {
+        writeln!(
+            out,
+            "  - {}: {}:{}",
+            audit.id, audit.binding.backend, audit.binding.model
+        )?;
     }
     writeln!(out, "表现任务绑定:")?;
-    for (name, enabled, backend, model) in &config.expression_tasks {
-        writeln!(out, "  - {name} (启用={enabled}): {backend}:{model}")?;
+    for task in &config.expression_tasks {
+        writeln!(
+            out,
+            "  - {} (启用={}): {}:{}",
+            task.id, task.enabled, task.binding.backend, task.binding.model
+        )?;
     }
     writeln!(
         out,
@@ -898,8 +909,12 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
     )?;
     if config.planner_enabled {
         writeln!(out, "规划任务绑定:")?;
-        for (task, enabled, backend, model) in &config.planning_tasks {
-            writeln!(out, "  - {task} (启用={enabled}): {backend}:{model}")?;
+        for task in &config.planning_tasks {
+            writeln!(
+                out,
+                "  - {} (启用={}): {}:{}",
+                task.id, task.enabled, task.binding.backend, task.binding.model
+            )?;
         }
     }
     if let Some(fc) = &config.facet_comedy {
@@ -956,7 +971,7 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
         nekos::components::context::HistorySelection::Full => "full".to_owned(),
         nekos::components::context::HistorySelection::Recent { turns } => turns.to_string(),
     };
-    if let Some((backend, model)) = &config.options.binding {
+    if let Some(binding) = &config.options.binding {
         writeln!(
             out,
             "建议选项: 启用={}, 数量={}, 历史窗口={}, 近期事件={}, thinking={}, 纠错预算={}, 绑定={}:{}",
@@ -966,8 +981,8 @@ pub(super) fn render_config(out: &mut impl Write, config: &DebugConfigInfo) -> R
             config.options.recent_events,
             config.options.thinking_enabled,
             config.options.protocol_repair_attempts,
-            backend,
-            model
+            binding.backend,
+            binding.model
         )?;
     } else {
         writeln!(

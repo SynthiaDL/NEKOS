@@ -237,41 +237,60 @@ impl Storage {
                      ORDER BY stage_index",
                 )?;
                 statement
-                    .query_map([attempt_id], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, u32>(1)?,
-                            row.get::<_, String>(2)?,
-                            row.get::<_, String>(3)?,
-                            row.get::<_, String>(4)?,
-                            row.get::<_, Option<String>>(5)?,
-                            row.get::<_, String>(6)?,
-                            row.get::<_, String>(7)?,
-                            row.get::<_, u64>(8)?,
-                            row.get::<_, u32>(9)?,
-                            row.get::<_, u64>(10)?,
-                        ))
-                    })?
+                    .query_map([attempt_id], StageRow::from_row)?
                     .collect::<rusqlite::Result<Vec<_>>>()
             })
             .await?;
         rows.into_iter()
             .map(|row| {
                 Ok(GenerationStage {
-                    attempt_id: row.0,
-                    stage_index: row.1,
-                    stage: row.2,
-                    backend: row.3,
-                    model: row.4,
-                    input: row.5,
-                    output: row.6,
-                    usage: serde_json::from_str(&row.7)?,
-                    duration_ms: row.8,
-                    request_attempts: row.9,
-                    retry_wait_ms: row.10,
+                    attempt_id: row.attempt_id,
+                    stage_index: row.stage_index,
+                    stage: row.stage,
+                    backend: row.backend,
+                    model: row.model,
+                    input: row.input,
+                    output: row.output,
+                    usage: serde_json::from_str(&row.usage_json)?,
+                    duration_ms: row.duration_ms,
+                    request_attempts: row.request_attempts,
+                    retry_wait_ms: row.retry_wait_ms,
                 })
             })
             .collect()
+    }
+}
+
+// Keep SQLite decoding separate from JSON decoding so each retains its error boundary.
+struct StageRow {
+    attempt_id: String,
+    stage_index: u32,
+    stage: String,
+    backend: String,
+    model: String,
+    input: Option<String>,
+    output: String,
+    usage_json: String,
+    duration_ms: u64,
+    request_attempts: u32,
+    retry_wait_ms: u64,
+}
+
+impl StageRow {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            attempt_id: row.get(0)?,
+            stage_index: row.get(1)?,
+            stage: row.get(2)?,
+            backend: row.get(3)?,
+            model: row.get(4)?,
+            input: row.get(5)?,
+            output: row.get(6)?,
+            usage_json: row.get(7)?,
+            duration_ms: row.get(8)?,
+            request_attempts: row.get(9)?,
+            retry_wait_ms: row.get(10)?,
+        })
     }
 }
 

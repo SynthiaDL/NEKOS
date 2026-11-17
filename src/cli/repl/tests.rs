@@ -1120,7 +1120,10 @@ fn debug_state_and_config_and_planning_render_details() {
     use super::terminal::{render_config, render_planning, render_state};
     use nekos::components::context::StoryContext;
     use nekos::components::planning::state::PlanningState;
-    use nekos::orchestrator::DebugConfigInfo;
+    use nekos::orchestrator::{
+        DebugAuditBinding, DebugConfigInfo, DebugModelBinding, DebugRepetitionConfig,
+        DebugTaskBinding,
+    };
     use nekos_contracts::persistence::Session;
 
     // 1. render_state includes revision={}
@@ -1148,16 +1151,54 @@ fn debug_state_and_config_and_planning_render_details() {
         backend_environments: vec!["test：直连；内置根证书".into()],
         database_path: std::path::PathBuf::from("game.db"),
         max_revision_rounds: 3,
-        writer_binding: ("backend_w".into(), "model_w".into()),
-        revision_writer_binding: ("backend_rw".into(), "model_rw".into()),
-        verification_binding: ("backend_v".into(), "model_v".into()),
-        revision_continuity_binding: ("backend_c".into(), "model_c".into()),
-        audit_bindings: vec![],
-        repetition: (true, 5),
-        repetition_binding: Some(("rep_backend".into(), "rep_model".into())),
-        expression_tasks: vec![],
-        planner_enabled: false,
-        planning_tasks: vec![],
+        writer_binding: DebugModelBinding {
+            backend: "backend_w".into(),
+            model: "model_w".into(),
+        },
+        revision_writer_binding: DebugModelBinding {
+            backend: "backend_rw".into(),
+            model: "model_rw".into(),
+        },
+        verification_binding: DebugModelBinding {
+            backend: "backend_v".into(),
+            model: "model_v".into(),
+        },
+        revision_continuity_binding: DebugModelBinding {
+            backend: "backend_c".into(),
+            model: "model_c".into(),
+        },
+        audit_bindings: vec![DebugAuditBinding {
+            id: "continuity".into(),
+            binding: DebugModelBinding {
+                backend: "audit_backend".into(),
+                model: "audit_model".into(),
+            },
+        }],
+        repetition: DebugRepetitionConfig {
+            enabled: true,
+            replay_window: 5,
+        },
+        repetition_binding: Some(DebugModelBinding {
+            backend: "rep_backend".into(),
+            model: "rep_model".into(),
+        }),
+        expression_tasks: vec![DebugTaskBinding {
+            id: "expression".into(),
+            enabled: true,
+            binding: DebugModelBinding {
+                backend: "expression_backend".into(),
+                model: "expression_model".into(),
+            },
+        }],
+        planner_enabled: true,
+        planning_tasks: vec![DebugTaskBinding {
+            id: "background".into(),
+            enabled: false,
+            binding: DebugModelBinding {
+                backend: "planning_backend".into(),
+                model: "planning_model".into(),
+            },
+        }],
         drama_enabled: true,
         facet_comedy: Some(nekos::orchestrator::DebugFacetComedyConfig {
             enabled: true,
@@ -1198,11 +1239,29 @@ fn debug_state_and_config_and_planning_render_details() {
             recent_events: 8,
             thinking_enabled: true,
             protocol_repair_attempts: 1,
-            binding: Some(("opt_backend".into(), "opt_model".into())),
+            binding: Some(DebugModelBinding {
+                backend: "opt_backend".into(),
+                model: "opt_model".into(),
+            }),
         },
     };
     render_config(&mut config_out, &config).unwrap();
     let config_str = String::from_utf8(config_out).unwrap();
+    for expected in [
+        "正文初稿模型: backend_w:model_w",
+        "正文返修模型: backend_rw:model_rw",
+        "终验模型: backend_v:model_v",
+        "连续性检查模型: backend_c:model_c",
+        "重复检查: 启用=true, 回放窗口=5, 绑定=rep_backend:rep_model",
+        "  - continuity: audit_backend:audit_model",
+        "  - expression (启用=true): expression_backend:expression_model",
+        "  - background (启用=false): planning_backend:planning_model",
+    ] {
+        assert!(
+            config_str.contains(expected),
+            "missing {expected}: {config_str}"
+        );
+    }
     assert!(config_str.contains("test：直连；内置根证书"));
     assert!(
         config_str.contains("绑定=rep_backend:rep_model"),

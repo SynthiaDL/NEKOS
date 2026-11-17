@@ -203,12 +203,18 @@ async fn failed_verification_gets_another_targeted_revision() {
     );
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckOutcome {
+    Pass,
+    Reject,
+    TransportError,
+}
+
 #[derive(Clone)]
 struct ParallelRevisionCorrector {
     barrier: Arc<Barrier>,
-    verification_passes: bool,
-    continuity_passes: bool,
-    continuity_errors: bool,
+    verification: CheckOutcome,
+    continuity: CheckOutcome,
 }
 
 impl ParallelRevisionCorrector {
@@ -222,7 +228,7 @@ impl ParallelRevisionCorrector {
         let revision = scope.lane == "revision_continuity";
         if revision {
             self.barrier.wait().await;
-            if self.continuity_errors {
+            if self.continuity == CheckOutcome::TransportError {
                 return Err(nekos_inference::Error::RequestTimeout(
                     "continuity transport failed".into(),
                 ));
@@ -231,7 +237,7 @@ impl ParallelRevisionCorrector {
         Ok(output(AuditResult {
             proposal_rejections: Vec::new(),
             requires_revision: if revision {
-                !self.continuity_passes
+                self.continuity == CheckOutcome::Reject
             } else {
                 task == AuditTask::Continuity
             },
@@ -244,9 +250,14 @@ impl ParallelRevisionCorrector {
         _: &LogicalContext,
     ) -> nekos_inference::Result<ReviewOutput<VerificationResult>> {
         self.barrier.wait().await;
+        if self.verification == CheckOutcome::TransportError {
+            return Err(nekos_inference::Error::RequestTimeout(
+                "verification transport failed".into(),
+            ));
+        }
         Ok(output(VerificationResult {
             proposal_rejections: Vec::new(),
-            passed: self.verification_passes,
+            passed: self.verification == CheckOutcome::Pass,
             review: "核查修复结果。".into(),
         }))
     }
@@ -289,11 +300,13 @@ impl StructuredClient for ParallelRevisionCorrector {
 #[tokio::test]
 async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
     let runtime_fixture = crate::common::RuntimeFixture::new();
-    for (verification_passes, continuity_passes, continuity_errors) in [
-        (true, true, false),
-        (false, true, false),
-        (true, false, false),
-        (true, true, true),
+    for (verification, continuity) in [
+        (CheckOutcome::Pass, CheckOutcome::Pass),
+        (CheckOutcome::Reject, CheckOutcome::Pass),
+        (CheckOutcome::Pass, CheckOutcome::Reject),
+        (CheckOutcome::Pass, CheckOutcome::TransportError),
+        (CheckOutcome::TransportError, CheckOutcome::Pass),
+        (CheckOutcome::TransportError, CheckOutcome::TransportError),
     ] {
         let (_directory, storage) = database().await;
         let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
@@ -304,9 +317,8 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
             FakeWriter::successful(4),
             ParallelRevisionCorrector {
                 barrier: Arc::new(Barrier::new(2)),
-                verification_passes,
-                continuity_passes,
-                continuity_errors,
+                verification,
+                continuity,
             },
             isolated_turn_prompts(&runtime_fixture),
         )
@@ -317,18 +329,24 @@ async fn revision_checks_run_concurrently_and_both_must_pass_before_commit() {
         )
         .await
         .expect("both checks must start without waiting for their sibling");
-        if verification_passes && continuity_passes && !continuity_errors {
+        if verification == CheckOutcome::Pass && continuity == CheckOutcome::Pass {
             let turn = result.unwrap();
             assert_eq!(turn.end_time, "2026-09-03T12:07:00+09:00");
             assert_eq!(storage.history(&session.id).await.unwrap().len(), 1);
         } else {
-            assert!(result.is_err());
+            let error = result.unwrap_err();
+            if verification == CheckOutcome::TransportError {
+                assert!(format!("{error:#}").contains("verification transport failed"));
+            }
             assert!(storage.history(&session.id).await.unwrap().is_empty());
         }
         let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
         let stages = storage.stages(&attempt.id).await.unwrap();
-        assert!(stages.iter().any(|s| s.stage == "verification"));
-        if !continuity_errors {
+        assert_eq!(
+            stages.iter().any(|s| s.stage == "verification"),
+            verification != CheckOutcome::TransportError
+        );
+        if continuity != CheckOutcome::TransportError {
             assert!(stages.iter().any(|s| s.stage == "revision_continuity_1"));
         }
     }

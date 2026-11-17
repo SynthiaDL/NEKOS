@@ -6,7 +6,9 @@ use crate::components::error::Error as ComponentError;
 use crate::components::review::auditing::{self, Assessment};
 use crate::components::review::config::CheckedReviewConfig;
 use crate::components::review::feedback::ReviewWorldContext;
+use crate::components::review::protocol::{FeedbackChecked, ReviewResult};
 use crate::components::review::requirements::{RevisionDecision, RevisionState};
+use crate::components::review::types::VerificationResult;
 use crate::components::writing::client::WriterOutput;
 use crate::components::writing::config::CheckedWritingConfig;
 use crate::components::writing::{RevisionInput, TurnDraft, Writing, WritingInput, WritingSession};
@@ -71,6 +73,18 @@ struct Drafted {
     output: WriterOutput<TurnDraft>,
     response: ModelContent,
     session: WritingSession,
+}
+
+struct RevisionCheckInput<'a> {
+    round: usize,
+    original: &'a TurnDraft,
+    candidate: &'a TurnDraft,
+    state: &'a RevisionState,
+}
+
+struct RevisionCheckResults {
+    verification: ReviewResult<VerificationResult, FeedbackChecked>,
+    continuity: Assessment,
 }
 
 impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
@@ -180,57 +194,24 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                     .await?;
                 log_writer_completion("revision", scope.attempt_id, Some(round), &written.output);
 
-                let turn = scope.turn();
-                let (verification, continuity) = futures::join!(
-                    auditing::verify(
-                        self.verification_client,
-                        &self.review.verification,
-                        &turn,
+                let checks = self
+                    .check_revision(
+                        scope,
                         &world_context,
-                        &draft.output.value,
-                        &written.output.value,
-                        &state,
-                    ),
-                    auditing::check_revision_continuity(
-                        self.revision_continuity_client,
-                        &self.review.revision_continuity,
-                        &turn,
-                        &world_context,
-                        &written.output.value,
+                        RevisionCheckInput {
+                            round,
+                            original: &draft.output.value,
+                            candidate: &written.output.value,
+                            state: &state,
+                        },
+                        trace,
                     )
-                );
-                let verification_stage = if round == 1 {
-                    "verification".into()
-                } else {
-                    format!("verification_{round}")
-                };
-                if let Ok(output) = &verification {
-                    trace
-                        .record_model_stage(
-                            &verification_stage,
-                            self.verification_client.backend_name(),
-                            self.verification_client.model_name(),
-                            output,
-                        )
-                        .await?;
-                }
-                if let Ok(output) = &continuity {
-                    trace
-                        .record_model_stage(
-                            &format!("revision_continuity_{round}"),
-                            self.revision_continuity_client.backend_name(),
-                            self.revision_continuity_client.model_name(),
-                            output,
-                        )
-                        .await?;
-                }
-                let verification = verification?;
-                let continuity = Assessment::from_revision_continuity(continuity?.value)?;
+                    .await?;
 
                 match state.assess(
                     written.output.value,
-                    verification.value,
-                    continuity,
+                    checks.verification,
+                    checks.continuity,
                     &mut world_context,
                 )? {
                     RevisionDecision::Accepted(value) => {
@@ -272,6 +253,66 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             expression_labels,
             proposal_rejections,
             plan,
+        })
+    }
+
+    async fn check_revision(
+        &self,
+        scope: &NarrativeTurn<'_>,
+        world_context: &ReviewWorldContext,
+        check: RevisionCheckInput<'_>,
+        trace: &mut AttemptTrace<'_>,
+    ) -> Result<RevisionCheckResults> {
+        let turn = scope.turn();
+        let (verification, continuity) = futures::join!(
+            auditing::verify(
+                self.verification_client,
+                &self.review.verification,
+                &turn,
+                world_context,
+                check.original,
+                check.candidate,
+                check.state,
+            ),
+            auditing::check_revision_continuity(
+                self.revision_continuity_client,
+                &self.review.revision_continuity,
+                &turn,
+                world_context,
+                check.candidate,
+            )
+        );
+        let verification_stage = if check.round == 1 {
+            "verification".into()
+        } else {
+            format!("verification_{}", check.round)
+        };
+        if let Ok(output) = &verification {
+            trace
+                .record_model_stage(
+                    &verification_stage,
+                    self.verification_client.backend_name(),
+                    self.verification_client.model_name(),
+                    output,
+                )
+                .await?;
+        }
+        if let Ok(output) = &continuity {
+            trace
+                .record_model_stage(
+                    &format!("revision_continuity_{}", check.round),
+                    self.revision_continuity_client.backend_name(),
+                    self.revision_continuity_client.model_name(),
+                    output,
+                )
+                .await?;
+        }
+        let verification = verification?;
+        let continuity = Assessment::from_revision_continuity(continuity?.value)?;
+
+        Ok(RevisionCheckResults {
+            verification: verification.value,
+            continuity,
         })
     }
 }

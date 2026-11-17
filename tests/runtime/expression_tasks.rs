@@ -17,6 +17,7 @@ use std::{
 };
 #[derive(Clone, Default)]
 struct Classifier {
+    failure: Option<&'static str>,
     calls: Arc<Mutex<Vec<Value>>>,
 }
 impl StructuredClient for Classifier {
@@ -33,6 +34,9 @@ impl StructuredClient for Classifier {
         Box::pin(async move {
             let input: Value = serde_json::from_str(&request.input.text())?;
             self.calls.lock().unwrap().push(input.clone());
+            if let Some(message) = self.failure {
+                return Err(nekos_inference::Error::RequestTimeout(message.into()));
+            }
             let rules:Vec<_>=input["classify"].as_object().unwrap().iter().map(|(id,actors)| {
                 let results:Vec<_>=actors.as_array().unwrap().iter().map(|actor| {
                     let text=input["data"]["speech"][actor.as_str().unwrap()].as_str().unwrap();
@@ -308,5 +312,59 @@ async fn review_world_mode_passes_pure_review_view_json_and_hits_candidate_cache
         let parsed: Value = serde_json::from_str(world_text)
             .expect("WorldMode::Review must serialize pure ReviewView JSON");
         assert!(parsed.is_object());
+    }
+}
+
+#[tokio::test]
+async fn expression_failures_keep_all_task_diagnostics_and_audit_error_precedence() {
+    let runtime_fixture = crate::common::RuntimeFixture::new();
+    for audit_fails in [false, true] {
+        let (_dir, storage) = database().await;
+        let session = create_session(&storage, "2026-09-03T12:00:00+09:00", "嘉祥")
+            .await
+            .unwrap();
+        let audits = FakeReviewClient::passing(1);
+        if audit_fails {
+            audits.audits.lock().unwrap()[0] =
+                Err(nekos_inference::Error::RequestTimeout("primary audit failure".into()).into());
+        }
+        let classifier = Classifier {
+            failure: Some("expression failure"),
+            ..Classifier::default()
+        };
+        let runtime = runtime(
+            &runtime_fixture,
+            storage.clone(),
+            FakeWriter::new(vec![Ok(draft("红豆：调度。"))]),
+            audits,
+            &classifier,
+            vec![task("z_first"), task("a_second")],
+        );
+        let error = runtime
+            .run_turn(&session.id, "继续", "audit-error-precedence")
+            .await
+            .unwrap_err();
+        let expected = if audit_fails {
+            "primary audit failure"
+        } else {
+            "expression failure"
+        };
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        assert!(storage.history(&session.id).await.unwrap().is_empty());
+        let attempt = storage.attempts(&session.id).await.unwrap().remove(0);
+        let stages = storage.stages(&attempt.id).await.unwrap();
+        let expression_stages: Vec<_> = stages
+            .iter()
+            .filter(|s| s.stage.starts_with("expression_task:"))
+            .map(|s| s.stage.as_str())
+            .collect();
+        assert_eq!(
+            expression_stages,
+            [
+                "expression_task:z_first:error",
+                "expression_task:a_second:error"
+            ]
+        );
+        assert_eq!(classifier.calls.lock().unwrap().len(), 2);
     }
 }

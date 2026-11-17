@@ -587,6 +587,155 @@ struct CollectionState {
     step_usage: HashMap<u64, Usage>,
     finished: bool,
 }
+impl CollectionState {
+    fn validate_init(
+        &mut self,
+        event: &Value,
+        model: &str,
+        conversation: Option<&str>,
+    ) -> Result<()> {
+        if self.initialized {
+            return Err(Error::Antigravity("duplicate init event".into()));
+        }
+        event
+            .get("conversation_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::Antigravity("init has no conversation id".into()))?
+            .clone_into(&mut self.conversation_id);
+        if event.pointer("/init/agent").and_then(Value::as_str) != Some(AGENT) {
+            return Err(Error::Antigravity(
+                "CLI did not select the NEKOS inference agent".into(),
+            ));
+        }
+        if event.pointer("/init/model").and_then(Value::as_str) != Some(model) {
+            return Err(Error::Antigravity(
+                "CLI did not use the requested model slug".into(),
+            ));
+        }
+        // Advertised tools do not reflect Markdown agent capabilities (1.2.16).
+        if conversation.is_some_and(|id| id != self.conversation_id) {
+            return Err(Error::Antigravity(
+                "resumed a different conversation".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn update_step(&mut self, event: &Value, model: &str, started: Instant) -> Result<()> {
+        if !self.initialized {
+            return Err(Error::Antigravity("step before init".into()));
+        }
+        let step = &event["step_update"];
+        if let Some(id) = step.get("conversation_id").and_then(Value::as_str)
+            && id != self.conversation_id
+        {
+            return Err(Error::Antigravity(
+                "step belongs to another conversation".into(),
+            ));
+        }
+        let kind = step.get("step_type").and_then(Value::as_str).unwrap_or("");
+        if kind == "finish" && step.get("state").and_then(Value::as_str) == Some("DONE") {
+            self.finished = true;
+        }
+        if step.get("tool_info").is_some() || step.get("subagent_info").is_some() || kind == "tool"
+        {
+            let name = step
+                .get("tool_name")
+                .and_then(Value::as_str)
+                .or_else(|| step.pointer("/tool_info/name").and_then(Value::as_str))
+                .unwrap_or("unknown");
+            if name != "finish" || step.get("subagent_info").is_some() {
+                return Err(Error::Antigravity(format!("unexpected tool call: {name}")));
+            }
+        }
+        if step.get("state").and_then(Value::as_str) == Some("DONE")
+            && let (Some(index), Some(usage)) = (
+                step.get("step_index").and_then(Value::as_u64),
+                step.get("usage"),
+            )
+        {
+            let usage = parse_usage(usage);
+            if !self.step_usage.contains_key(&index) {
+                tracing::debug!(
+                    model = %model,
+                    conversation_id = %self.conversation_id,
+                    step_index = index,
+                    step_type = kind,
+                    elapsed_ms = started.elapsed().as_millis(),
+                    input_tokens = usage.input_tokens,
+                    cached_input_tokens = usage.cached_input_tokens,
+                    visible_output_tokens = usage.visible_output_tokens,
+                    reasoning_tokens = usage.reasoning_tokens,
+                    "Antigravity generation step completed"
+                );
+            }
+            self.step_usage.insert(index, usage);
+        }
+        Ok(())
+    }
+
+    fn accept_result<T: DeserializeOwned>(
+        &mut self,
+        result: &Value,
+        schema: &Value,
+        retain_reference_response: bool,
+    ) -> Result<T> {
+        if result.get("status").and_then(Value::as_str) != Some("SUCCESS") {
+            return Err(Error::Antigravity(format!(
+                "{}",
+                result.get("error").unwrap_or(&result["status"])
+            )));
+        }
+        if !self.initialized
+            || result.get("conversation_id").and_then(Value::as_str)
+                != Some(self.conversation_id.as_str())
+        {
+            return Err(Error::Antigravity("result conversation mismatch".into()));
+        }
+        if !self.finished {
+            return Err(Error::InvalidModelOutput(format!(
+                "Antigravity turn ended without calling finish; stale structured_output ignored. response: {}",
+                result
+                    .get("response")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+            )));
+        }
+        // response includes finish protocol metadata: never parse that as the payload.
+        let value = result
+            .get("structured_output")
+            .filter(|v| !v.is_null())
+            .ok_or_else(|| {
+                Error::InvalidModelOutput("Antigravity returned no structured_output".into())
+            })?;
+        let value = structured_payload(value.clone(), schema);
+        crate::backends::cli::validate_schema(&value, schema, "Antigravity")?;
+        if retain_reference_response {
+            self.reference_response =
+                Some(ModelContent::model_text(serde_json::to_string(&value)?));
+        }
+        let value = T::deserialize(&value)?;
+        Ok(value)
+    }
+
+    fn result_usage(&self, result: &Value, resumed: bool) -> Usage {
+        if self.step_usage.is_empty() {
+            if resumed {
+                tracing::warn!(
+                    "agy omitted per-step usage on resume; cumulative counters are not charged again"
+                );
+                Usage::ZERO
+            } else {
+                result.get("usage").map_or(Usage::ZERO, parse_usage)
+            }
+        } else {
+            self.step_usage.values().sum()
+        }
+    }
+}
+
 struct EventCollection<'a> {
     worker: &'a mut Worker,
     state: &'a mut CollectionState,
@@ -625,138 +774,23 @@ impl AntigravityTransport {
                 .map_err(|e| Error::Antigravity(format!("malformed NDJSON: {e}")))?;
             match event.get("event").and_then(Value::as_str) {
                 Some("init") => {
-                    if state.initialized {
-                        return Err(Error::Antigravity("duplicate init event".into()));
-                    }
-                    event
-                        .get("conversation_id")
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| Error::Antigravity("init has no conversation id".into()))?
-                        .clone_into(&mut state.conversation_id);
-                    if event.pointer("/init/agent").and_then(Value::as_str) != Some(AGENT) {
-                        return Err(Error::Antigravity(
-                            "CLI did not select the NEKOS inference agent".into(),
-                        ));
-                    }
-                    if event.pointer("/init/model").and_then(Value::as_str)
-                        != Some(self.model.as_str())
-                    {
-                        return Err(Error::Antigravity(
-                            "CLI did not use the requested model slug".into(),
-                        ));
-                    }
-                    // Advertised tools do not reflect Markdown agent capabilities (1.2.16).
-                    if conversation.is_some_and(|id| id != state.conversation_id) {
-                        return Err(Error::Antigravity(
-                            "resumed a different conversation".into(),
-                        ));
-                    }
+                    state.validate_init(&event, &self.model, conversation)?;
                     if let Some(hooks) = hooks {
                         hooks.initialized(&state.conversation_id).await?;
                     }
+                    // Only a completed persistence hook permits sending the input.
                     state.initialized = true;
                     worker.conversation_id.clone_from(&state.conversation_id);
                     send_input(&mut worker.stdin, sent_input).await?;
                 }
                 Some("step_update") => {
-                    if !state.initialized {
-                        return Err(Error::Antigravity("step before init".into()));
-                    }
-                    let step = &event["step_update"];
-                    if let Some(id) = step.get("conversation_id").and_then(Value::as_str)
-                        && id != state.conversation_id
-                    {
-                        return Err(Error::Antigravity(
-                            "step belongs to another conversation".into(),
-                        ));
-                    }
-                    let kind = step.get("step_type").and_then(Value::as_str).unwrap_or("");
-                    if kind == "finish" && step.get("state").and_then(Value::as_str) == Some("DONE")
-                    {
-                        state.finished = true;
-                    }
-                    if step.get("tool_info").is_some()
-                        || step.get("subagent_info").is_some()
-                        || kind == "tool"
-                    {
-                        let name = step
-                            .get("tool_name")
-                            .and_then(Value::as_str)
-                            .or_else(|| step.pointer("/tool_info/name").and_then(Value::as_str))
-                            .unwrap_or("unknown");
-                        if name != "finish" || step.get("subagent_info").is_some() {
-                            return Err(Error::Antigravity(format!(
-                                "unexpected tool call: {name}"
-                            )));
-                        }
-                    }
-                    if step.get("state").and_then(Value::as_str) == Some("DONE")
-                        && let (Some(index), Some(usage)) = (
-                            step.get("step_index").and_then(Value::as_u64),
-                            step.get("usage"),
-                        )
-                    {
-                        let usage = parse_usage(usage);
-                        if !state.step_usage.contains_key(&index) {
-                            tracing::debug!(
-                                model = %self.model,
-                                conversation_id = %state.conversation_id,
-                                step_index = index,
-                                step_type = kind,
-                                elapsed_ms = started.elapsed().as_millis(),
-                                input_tokens = usage.input_tokens,
-                                cached_input_tokens = usage.cached_input_tokens,
-                                visible_output_tokens = usage.visible_output_tokens,
-                                reasoning_tokens = usage.reasoning_tokens,
-                                "Antigravity generation step completed"
-                            );
-                        }
-                        state.step_usage.insert(index, usage);
-                    }
+                    state.update_step(&event, &self.model, started)?;
                 }
                 Some("result") => {
                     let result = event
                         .get("result")
                         .ok_or_else(|| Error::Antigravity("missing result payload".into()))?;
-                    if result.get("status").and_then(Value::as_str) != Some("SUCCESS") {
-                        return Err(Error::Antigravity(format!(
-                            "{}",
-                            result.get("error").unwrap_or(&result["status"])
-                        )));
-                    }
-                    if !state.initialized
-                        || result.get("conversation_id").and_then(Value::as_str)
-                            != Some(state.conversation_id.as_str())
-                    {
-                        return Err(Error::Antigravity("result conversation mismatch".into()));
-                    }
-                    if !state.finished {
-                        return Err(Error::InvalidModelOutput(format!(
-                            "Antigravity turn ended without calling finish; stale structured_output ignored. response: {}",
-                            result
-                                .get("response")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .trim()
-                        )));
-                    }
-                    // response includes finish protocol metadata: never parse that as the payload.
-                    let value = result
-                        .get("structured_output")
-                        .filter(|v| !v.is_null())
-                        .ok_or_else(|| {
-                            Error::InvalidModelOutput(
-                                "Antigravity returned no structured_output".into(),
-                            )
-                        })?;
-                    let value = structured_payload(value.clone(), schema);
-                    crate::backends::cli::validate_schema(&value, schema, "Antigravity")?;
-                    if retain_reference_response {
-                        state.reference_response =
-                            Some(ModelContent::model_text(serde_json::to_string(&value)?));
-                    }
-                    let value = T::deserialize(&value)?;
+                    let value = state.accept_result(result, schema, retain_reference_response)?;
                     tracing::debug!(model = %self.model, conversation_id = %state.conversation_id,
                             process_id = worker.child.id(),
                             conversation_reused = resumed,
@@ -764,18 +798,7 @@ impl AntigravityTransport {
                             measured_steps = state.step_usage.len(),
                             elapsed_ms = started.elapsed().as_millis(),
                             "Antigravity structured result received");
-                    let usage = if state.step_usage.is_empty() {
-                        if resumed {
-                            tracing::warn!(
-                                "agy omitted per-step usage on resume; cumulative counters are not charged again"
-                            );
-                            Usage::ZERO
-                        } else {
-                            result.get("usage").map_or(Usage::ZERO, parse_usage)
-                        }
-                    } else {
-                        state.step_usage.values().sum()
-                    };
+                    let usage = state.result_usage(result, resumed);
                     return Ok((value, usage));
                 }
                 _ => {
@@ -852,5 +875,131 @@ mod missing_session_tests {
             "conversation not found in tool output: continue generating",
             "wanted"
         ));
+    }
+}
+
+#[cfg(test)]
+mod collection_tests {
+    use super::*;
+
+    fn state() -> CollectionState {
+        CollectionState {
+            initialized: false,
+            conversation_id: String::new(),
+            reference_response: None,
+            step_usage: HashMap::new(),
+            finished: false,
+        }
+    }
+
+    #[test]
+    fn init_validation_leaves_input_acceptance_to_the_async_hook() {
+        let event = json!({"conversation_id":"session", "init":{"agent":AGENT,"model":"model"}});
+        let mut state = state();
+        state
+            .validate_init(&event, "model", Some("session"))
+            .unwrap();
+        assert_eq!(state.conversation_id, "session");
+        assert!(!state.initialized);
+        assert!(state.validate_init(&event, "other-model", None).is_err());
+        assert!(
+            state
+                .validate_init(&event, "model", Some("other-session"))
+                .is_err()
+        );
+        state.initialized = true;
+        assert!(
+            state
+                .validate_init(&event, "model", None)
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate init")
+        );
+    }
+
+    #[test]
+    fn steps_check_order_and_identity_and_replace_duplicate_usage() {
+        let mut state = state();
+        let mut event = json!({"step_update": {
+            "conversation_id":"session", "step_type":"agent_response", "state":"DONE",
+            "step_index":7, "usage":{"input_tokens":10,"output_tokens":2,"total_tokens":12}
+        }});
+        assert!(
+            state
+                .update_step(&event, "model", Instant::now())
+                .unwrap_err()
+                .to_string()
+                .contains("before init")
+        );
+        state.initialized = true;
+        state.conversation_id = "other-session".into();
+        assert!(
+            state
+                .update_step(&event, "model", Instant::now())
+                .unwrap_err()
+                .to_string()
+                .contains("another conversation")
+        );
+        state.conversation_id = "session".into();
+        state.update_step(&event, "model", Instant::now()).unwrap();
+        event["step_update"]["usage"]["input_tokens"] = json!(20);
+        state.update_step(&event, "model", Instant::now()).unwrap();
+        assert_eq!(state.step_usage.len(), 1);
+        assert_eq!(
+            state
+                .result_usage(&json!({"usage":{"input_tokens":999}}), true)
+                .input_tokens,
+            20
+        );
+        for step in [
+            json!({"step_type":"tool", "tool_name":"run_command"}),
+            json!({"step_type":"tool", "tool_name":"finish", "subagent_info":{}}),
+        ] {
+            assert!(
+                state
+                    .update_step(&json!({"step_update":step}), "model", Instant::now())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unexpected tool call")
+            );
+        }
+    }
+
+    #[test]
+    fn results_require_finish_and_resume_does_not_charge_cumulative_usage() {
+        let mut state = state();
+        state.initialized = true;
+        state.conversation_id = "session".into();
+        let schema = json!({"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false});
+        let result = json!({"conversation_id":"session","status":"SUCCESS",
+            "structured_output":{"answer":"ok","toolSummary":"display metadata"},
+            "usage":{"input_tokens":99,"output_tokens":1,"total_tokens":100}});
+        assert!(
+            state
+                .accept_result::<Value>(&result, &schema, true)
+                .unwrap_err()
+                .to_string()
+                .contains("without calling finish")
+        );
+        assert!(state.reference_response.is_none());
+        state
+            .update_step(
+                &json!({"step_update":{"step_type":"finish","state":"DONE"}}),
+                "model",
+                Instant::now(),
+            )
+            .unwrap();
+        assert_eq!(
+            state
+                .accept_result::<Value>(&result, &schema, true)
+                .unwrap(),
+            json!({"answer":"ok"})
+        );
+        assert_eq!(
+            state.reference_response,
+            Some(ModelContent::model_text(r#"{"answer":"ok"}"#))
+        );
+        assert_eq!(state.result_usage(&result, false).input_tokens, 99);
+        assert_eq!(state.result_usage(&result, true), Usage::ZERO);
     }
 }

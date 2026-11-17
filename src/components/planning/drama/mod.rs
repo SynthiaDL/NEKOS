@@ -1752,62 +1752,90 @@ mod tests {
     }
 
     #[test]
-    fn reactive_comedy_triggers_with_gate() {
+    fn reactive_comedy_preserves_gate_skips_and_seeded_draw() {
         use crate::components::planning::drama::events::{
             ReactiveGateVerdict, ReactiveToneCategory,
         };
-
-        let (mut cfg, mut assessment, actors) = fixture();
-        cfg.event_designer_mut().reactive_comedy.enabled = true;
-        cfg.event_designer_mut().reactive_comedy.probability = 1.0;
-        let checked = cfg.check(&actors).unwrap();
-        let foreground = vec!["a".to_owned(), "b".to_owned()];
-        assessment.eligibility = foreground
-            .iter()
-            .map(|actor| Eligibility {
-                actor: actor.clone(),
-                available: true,
-                exclusions: vec![],
-                active_facets: vec![],
-                present: true,
-            })
-            .collect();
-        let gate_yes = ReactiveGateVerdict {
-            should_trigger: true,
-            tone_category: ReactiveToneCategory::Riffable,
-            hook_summary: Some("misheard tea order".into()),
-            prohibition_reason: None,
-        };
-        let mut state = DramaState::default();
-        let decision = state
-            .advance_inner(
-                &DramaAdvanceContext {
-                    config: &checked,
-                    committed_foreground: &foreground,
-                    player: "player",
-                    seed: "reactive-seed",
-                    turn: 1,
-                    at: "2026-09-06T08:00:00+09:00",
-                    minutes: 1.0,
-                },
-                &assessment,
-                &foreground,
-                &[],
-                vec![],
-                advance::AdvanceGates {
-                    reactive: Some(&gate_yes),
-                    environment: None,
-                },
-            )
-            .unwrap();
-        assert!(matches!(
-            decision.target,
-            Some(advance::CreativeTarget::ReactiveComedy { .. })
-        ));
-        assert_eq!(
-            state.last_trace.as_ref().unwrap()["reactive_comedy"]["triggered"],
-            true
-        );
+        let mut previous_roll = None;
+        for probability in [0.0, 1.0] {
+            for gate_verdict in [None, Some(false), Some(true)] {
+                let (mut cfg, mut assessment, actors) = fixture();
+                cfg.event_designer_mut().reactive_comedy.enabled = true;
+                cfg.event_designer_mut().reactive_comedy.probability = probability;
+                let checked = cfg.check(&actors).unwrap();
+                let foreground = vec!["a".to_owned(), "b".to_owned()];
+                assessment.eligibility = foreground
+                    .iter()
+                    .map(|actor| Eligibility {
+                        actor: actor.clone(),
+                        available: true,
+                        exclusions: vec![],
+                        active_facets: vec![],
+                        present: true,
+                    })
+                    .collect();
+                let gate = ReactiveGateVerdict {
+                    should_trigger: gate_verdict.unwrap_or(false),
+                    tone_category: if gate_verdict == Some(true) {
+                        ReactiveToneCategory::Riffable
+                    } else {
+                        ReactiveToneCategory::RoutineNeutral
+                    },
+                    hook_summary: (gate_verdict == Some(true)).then(|| "misheard tea order".into()),
+                    prohibition_reason: (gate_verdict != Some(true))
+                        .then(|| "routine scene".into()),
+                };
+                let mut state = DramaState::default();
+                let decision = state
+                    .advance_inner(
+                        &DramaAdvanceContext {
+                            config: &checked,
+                            committed_foreground: &foreground,
+                            player: "player",
+                            seed: "reactive-seed",
+                            turn: 1,
+                            at: "2026-09-06T08:00:00+09:00",
+                            minutes: 1.0,
+                        },
+                        &assessment,
+                        &foreground,
+                        &[],
+                        vec![],
+                        advance::AdvanceGates {
+                            reactive: gate_verdict.map(|_| &gate),
+                            environment: None,
+                        },
+                    )
+                    .unwrap();
+                let expected_trigger = gate_verdict == Some(true) && probability > 0.0;
+                assert_eq!(
+                    matches!(
+                        decision.target,
+                        Some(advance::CreativeTarget::ReactiveComedy { .. })
+                    ),
+                    expected_trigger
+                );
+                let trace = state.last_trace.as_ref().unwrap();
+                match gate_verdict {
+                    None => assert!(trace.get("reactive_comedy").is_none()),
+                    Some(false) => {
+                        assert_eq!(trace["reactive_comedy"]["skip"], "gate_rejected");
+                        assert!(trace["reactive_comedy"].get("roll").is_none());
+                    }
+                    Some(true) => {
+                        let reactive = &trace["reactive_comedy"];
+                        assert_eq!(reactive["triggered"], expected_trigger);
+                        if expected_trigger {
+                            assert_eq!(Some(reactive["roll"].clone()), previous_roll);
+                            assert!(reactive.get("skip").is_none());
+                        } else {
+                            previous_roll = Some(reactive["roll"].clone());
+                            assert_eq!(reactive["skip"], "probability_roll");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1878,6 +1906,15 @@ mod tests {
             esc_decision.target,
             Some(advance::CreativeTarget::ComedyEscalation { ref gag_id }) if gag_id == "gag-1"
         ));
+
+        assert!(
+            esc_state
+                .last_trace
+                .as_ref()
+                .unwrap()
+                .get("reactive_comedy")
+                .is_none()
+        );
 
         let no_a_foreground = vec!["b".to_owned()];
         assessment.eligibility.retain(|e| e.actor == "b");

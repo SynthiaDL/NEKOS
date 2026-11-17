@@ -182,83 +182,23 @@ impl DramaState {
                 allow_event_design && escalation.is_none(),
             )?;
         }
-        let target = if allow_event_design {
-            payoff
-                .map(CreativeTarget::Payoff)
-                .or_else(|| escalation.map(|gag_id| CreativeTarget::ComedyEscalation { gag_id }))
-                .or(environment_target)
-                .or_else(|| {
-                    fast_comedy.and_then(|facet_comedy| {
-                        self.directions
-                            .iter()
-                            .find(|d| d.core.created_turn == turn)
-                            .map(|d| CreativeTarget::Comedy {
-                                direction_id: d.core.id.clone(),
-                                facet_comedy,
-                            })
-                    })
-                })
-                .or_else(|| {
-                    use rand::{Rng, SeedableRng, rngs::StdRng};
-                    use sha2::{Digest, Sha256};
-
-                    let reactive_cfg = &ctx.config.event_designer().reactive_comedy;
-                    if !reactive_cfg.enabled {
-                        return None;
-                    }
-                    let new_direction = self.has_pending_ordinary_draw()
-                        || self
-                            .directions
-                            .iter()
-                            .any(|d| d.core.created_turn == ctx.turn);
-                    let skip = if self.creative.running_gag.is_some() {
-                        Some("active_running_gag")
-                    } else if new_direction {
-                        Some("new_direction_installed")
-                    } else if a.block_new_reason.is_some() {
-                        Some("explicit_player_block")
-                    } else if !foreground.iter().any(|actor| actor != ctx.player) {
-                        Some("no_non_player_npc")
-                    } else {
-                        match reactive_gate {
-                            None => Some("gate_not_run"),
-                            Some(g) if !g.should_trigger => Some("gate_rejected"),
-                            Some(_) => None,
-                        }
-                    };
-                    if let Some(reason) = skip {
-                        if reactive_gate.is_some() {
-                            trace.reactive_comedy = Some(super::trace::ReactiveComedyTrace {
-                                gate: reactive_gate.cloned(),
-                                probability: reactive_cfg.probability,
-                                roll: None,
-                                triggered: false,
-                                skip: Some(reason.into()),
-                            });
-                        }
-                        return None;
-                    }
-                    let gate = reactive_gate.expect("checked");
-                    let mut rng = StdRng::from_seed(
-                        Sha256::digest(format!("{}\nreactive-comedy-v1", ctx.seed)).into(),
-                    );
-                    let roll: f64 = rng.random();
-                    let triggered = roll < reactive_cfg.probability;
-                    trace.reactive_comedy = Some(super::trace::ReactiveComedyTrace {
-                        gate: Some(gate.clone()),
-                        probability: reactive_cfg.probability,
-                        roll: Some(roll),
-                        triggered,
-                        skip: (!triggered).then(|| "probability_roll".into()),
-                    });
-                    triggered.then(|| CreativeTarget::ReactiveComedy {
-                        hook_summary: gate.hook_summary.clone().expect("checked"),
-                        required_actors: a.required_actors.clone(),
-                        pending_requests: a.pending_requests.clone(),
-                    })
-                })
-        } else {
+        let target = if !allow_event_design {
             None
+        } else if let Some(hook_id) = payoff {
+            Some(CreativeTarget::Payoff(hook_id))
+        } else if let Some(gag_id) = escalation {
+            Some(CreativeTarget::ComedyEscalation { gag_id })
+        } else if let Some(environment) = environment_target {
+            Some(environment)
+        } else if let Some(facet_comedy) = fast_comedy
+            && let Some(direction) = self.directions.iter().find(|d| d.core.created_turn == turn)
+        {
+            Some(CreativeTarget::Comedy {
+                direction_id: direction.core.id.clone(),
+                facet_comedy,
+            })
+        } else {
+            self.draw_reactive_comedy(ctx, a, foreground, reactive_gate, &mut trace)
         };
         trace.pressure_after = self.pressure;
         trace.cooldown_after = self.cooldown_remaining;
@@ -267,6 +207,72 @@ impl DramaState {
         Ok(RoundDecision {
             allow_event_design,
             target,
+        })
+    }
+
+    fn draw_reactive_comedy(
+        &self,
+        ctx: &DramaAdvanceContext<'_>,
+        assessment: &super::InterventionAssessment,
+        foreground: &[String],
+        reactive_gate: Option<&super::events::ReactiveGateVerdict>,
+        trace: &mut DramaTrace,
+    ) -> Option<CreativeTarget> {
+        use rand::{Rng, SeedableRng, rngs::StdRng};
+        use sha2::{Digest, Sha256};
+
+        let reactive_cfg = &ctx.config.event_designer().reactive_comedy;
+        if !reactive_cfg.enabled {
+            return None;
+        }
+        let new_direction = self.has_pending_ordinary_draw()
+            || self
+                .directions
+                .iter()
+                .any(|d| d.core.created_turn == ctx.turn);
+        let skip = if self.creative.running_gag.is_some() {
+            Some("active_running_gag")
+        } else if new_direction {
+            Some("new_direction_installed")
+        } else if assessment.block_new_reason.is_some() {
+            Some("explicit_player_block")
+        } else if !foreground.iter().any(|actor| actor != ctx.player) {
+            Some("no_non_player_npc")
+        } else {
+            match reactive_gate {
+                None => Some("gate_not_run"),
+                Some(g) if !g.should_trigger => Some("gate_rejected"),
+                Some(_) => None,
+            }
+        };
+        if let Some(reason) = skip {
+            if reactive_gate.is_some() {
+                trace.reactive_comedy = Some(super::trace::ReactiveComedyTrace {
+                    gate: reactive_gate.cloned(),
+                    probability: reactive_cfg.probability,
+                    roll: None,
+                    triggered: false,
+                    skip: Some(reason.into()),
+                });
+            }
+            return None;
+        }
+        let gate = reactive_gate.expect("checked");
+        let mut rng =
+            StdRng::from_seed(Sha256::digest(format!("{}\nreactive-comedy-v1", ctx.seed)).into());
+        let roll: f64 = rng.random();
+        let triggered = roll < reactive_cfg.probability;
+        trace.reactive_comedy = Some(super::trace::ReactiveComedyTrace {
+            gate: Some(gate.clone()),
+            probability: reactive_cfg.probability,
+            roll: Some(roll),
+            triggered,
+            skip: (!triggered).then(|| "probability_roll".into()),
+        });
+        triggered.then(|| CreativeTarget::ReactiveComedy {
+            hook_summary: gate.hook_summary.clone().expect("checked"),
+            required_actors: assessment.required_actors.clone(),
+            pending_requests: assessment.pending_requests.clone(),
         })
     }
 

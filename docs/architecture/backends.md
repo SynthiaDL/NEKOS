@@ -102,6 +102,8 @@ CLI 的缺失会话适配保留在各自后端。Claude 的 `result` 事件可�
 
 Claude 与 Antigravity 分别持有自身的 worker 准备和事件收集过程，共用已存在的 worker 池管理。具名生成请求承载调用输入；worker 在整个 await/取消期间从池中取出并由调用栈持有，仅成功完成后归还，取消仍触发 kill-on-drop。各 provider 的事件状态机保持独立。
 
+Antigravity 的 `CollectionState` 私有同步操作负责 init 身份校验、step 状态与去重计量、结构化结果接受及最终用量选择；`collect_events` 负责异步读行、初始化回调、发送输入和终止循环。init 校验不会提前设置 `initialized`，仍在持久化回调成功后置位并发送输入；结果仍需本轮 finish，参考响应只保存通过 schema 检查后的载荷，同一 step index 的后续用量覆盖旧值，恢复缺少 step 用量时不重计累计值。此拆分不改变 worker 出池/归还、取消销毁或缺失会话恢复边界。
+
 审校请求删除末尾空 input part，保留实际共享输入的缓存边界。该变化会改变相关请求/准备指纹，旧缓存不再等价；不将旧请求指纹映射到新请求。识别与创作准备重放均保留来源，诊断使用 `local/prepared_cache`，用量为零。
 
 CLI transport 通过通用 `SessionEvents::initialized` 回调记录原生会话，初始化事件在发送输入前等待持久化完成。相同事件接口直接传入协议收集器；失败清理仍由 transport 和 Runtime 各自负责，取消时的后台回收及会话失效规则保持不变。

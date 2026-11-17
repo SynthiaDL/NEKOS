@@ -70,6 +70,8 @@ Options 是独立的按需辅助组件，由 workflow 调度并记录只读生�
 
 `AttemptTrace` 统一记录阶段序号、诊断与用量。诊断事件和准备结果重放不新增模型用量。并发调用不共享可变 trace；结果由编排层收集记录，成功的兄弟任务结果在传播失败前也应保留。
 
+正文审校编排的 `audit_draft` 显式安排 audits、ExpressionTasks 和重复修正的并发；具名记录操作分别保存已返回的表现任务结果和重复修正结果。Audits 继续按完成顺序落诊断，表现任务结果按配置顺序落诊断；记录操作失败立即传播，记录完成后按 audits、表现任务、重复修正的顺序传播执行错误。返修循环通过 `check_revision` 并发运行终验和连续性检查，先按终验、连续性的顺序保存成功输出，再传播调用错误并返回具名检查结果；`RevisionState::assess` 仍由 Review 拥有，负责接受、计时和反馈合并，workflow 保留返修预算及重试决定。
+
 ## 显式语义
 
 影响行为的意义必须由类型或字段表达，字符串只承载内容、标识和展示名称。
@@ -82,11 +84,15 @@ Options 是独立的按需辅助组件，由 workflow 调度并记录只读生�
 
 选择及其专属数据在内部由一个枚举变体持有，不再用标签与独立可选字段交叉表达。配置后端、对象关系、提案内容和创作计划各自拥有其变体；必须一起存在的 payoff ID 与 opening 合为 `Option<SelectedPayoff>`。`Option` 与 `Result` 也用于表达有无或成功失败，无需为独立选项强造互斥分支。各领域细节见 [Drama](../behavior/planning-and-casting.md)，配置见 [配置设计](configuration.md)，存储与缓存分别见 [持久化](persistence.md) 和 [后端](backends.md)。
 
+创作准备的 `OpeningPlan` 与已选产物分开表达：`SelectedOpening` 保留 preparation/revision 身份，私有 `SelectedContent` 的每个变体共同持有该类计划所需数据与对应 opening（或环境候选）。选择时直接构造合法变体，完成时穷尽匹配，不再交叉匹配两个独立枚举；审校与返修从该产物读取任务、在场人物、侧面抽签和候选投影。模型请求、schema、存档字段及跨准备/过期返修拒绝规则保持不变。
+
 外部协议的平铺 JSON 可以保留在所属边界的 wire DTO 中。解码检查相关字段组合，再构造内部变体；序列化从变体投影回有效 wire 形状。引用、文本、范围、快照身份和状态转换合法性仍由各接受边界验证。存档的已知旧形状只由独立 migrate 工具转换，不作为当前模型结果的兼容入口。
 
 当前需要遍历变体的无数据枚举通过 `strum::VariantArray` 派生完整列表：任务与后端配置校验、审校 schema 测试、状态统计、默认表现规模和时间跨度校验不另维护枚举清单。规划任务的 prompt 和输入窗口子集由 `PlanningTask` 上穷尽匹配的语义方法筛选；调用顺序和带期望结果的测试用例仍显式表达。`Span` 的声明顺序为从短到长，时间表按此顺序校验；默认分钟值按具体变体穷尽匹配，不通过列表位置绑定。
 
 运行态配置类型随 Planning、Writing、Review、ExpressionTasks 和 workflow 的职责归属各模块；`StartupConfig<State>` 直接私有持有各项配置，各业务模块拥有自己的文件契约、prompt 来源和策略加载，`config/` 只提供通用文件读取、TOML 解码与启动装配。Orchestrator 直接持有各项业务配置，组件只接收自身所需的配置或参数。模型绑定、prompt 来源、上下文窗口与创作数量按功能独立配置，详见 [配置与装配](configuration.md)。
+
+创作请求通过私有 `CreativeStepSettings` 具名视图读取各功能独立的候选数、事件窗口、历史窗口、超时与指令，不用位置元组传递。配置自省的 `DebugConfigInfo` 使用具名模型绑定、审校绑定、任务绑定与重复检查设置；这些只读展示数据不共享或继承生产配置。其 Rust 字段及序列化结果均按名称表达（绑定为 `backend`/`model` 对象，任务为 `id`/`enabled`/`binding` 对象），CLI 中文展示保持原有格式；它们不进入模型请求、缓存身份或存档。存储阶段读取以私有具名行承接 SQL 字段，整数范围检查仍在数据库读取边界，Usage JSON 解码仍在外层完成，数据库布局和错误分类不变。
 
 审查中发现字符串判断时，先查它是否在代替缺失契约。不要机械地把所有文字改成 enum；对真正影响行为的语义建立契约。测试应能独立改变标签、顺序和 lane 而不改变业务含义。
 
@@ -187,6 +193,8 @@ Drama 的 appearances 统一由 `prepare_appearances` 先验证完整输入，�
 ## Planning 内部职责
 
 Planning 聚合持有完整临时状态，领域模块提供明确结果，不另建通用规则引擎。各模型任务继续独立拥有配置、prompt 与客户端绑定。业务优先级和生命周期的唯一说明见 [Drama 规划](../behavior/planning-and-casting.md)，修改流程见 [开发规则](../development.md#planning-的后续演进)。
+
+`advance_inner` 用显式分支呈现本轮创作目标优先级，Reactive 的门控、抽签和诊断由私有 `draw_reactive_comedy` 完成，仅在前序目标均未选中且允许创作时调用。普通方向推进仍先于目标选择执行；提取操作不改变抽样域、随机调用次数、压力与冷却更新或 trace 字段。
 
 | 部分 | 规则负责人 | 传递的结果 |
 | --- | --- | --- |

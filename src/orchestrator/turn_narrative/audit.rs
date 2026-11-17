@@ -8,7 +8,10 @@ use crate::components::{
         self, CandidateCache, Prepared, RequestTarget,
         policy::{Decision, Recognition},
     },
-    review::auditing::{ReviewReport, decide_capabilities},
+    review::{
+        auditing::{ReviewReport, decide_capabilities},
+        repetition::RepetitionAssessment,
+    },
 };
 use futures::{StreamExt, stream::FuturesUnordered};
 use nekos_inference::types::{ModelOutput, StructuredClient};
@@ -21,6 +24,12 @@ struct TaskRun {
     cache: Option<CandidateCache>,
     outputs: Vec<(String, ModelOutput<Recognition>)>,
 }
+struct RecordedExpressions {
+    candidate_labels: Vec<CandidateCache>,
+    // Task errors are propagated only after the other audit diagnostics are recorded.
+    decisions: Result<Vec<Decision>>,
+}
+
 impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
     async fn expression_task(
         &self,
@@ -130,6 +139,29 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
             expressions,
             repetition
         );
+        let expressions = self.record_expression_results(expressions, trace).await?;
+        self.record_repetition_result(&repetition, trace).await?;
+
+        // Preserve error precedence after diagnostics: audits, expressions, repetition.
+        let audits = audits?;
+        let decisions = decide_capabilities(expressions.decisions?, repetition?.map(|o| o.value));
+        let report = ReviewReport::conclude(
+            audits,
+            self.review,
+            &scope.context.session.player_character,
+            decisions,
+            world_context,
+        )?;
+        Ok(Audited {
+            report,
+            candidate_labels: expressions.candidate_labels,
+        })
+    }
+    async fn record_expression_results(
+        &self,
+        expressions: Vec<(&expression_tasks::config::TaskConfig, Result<TaskRun>)>,
+        trace: &mut AttemptTrace<'_>,
+    ) -> Result<RecordedExpressions> {
         let mut candidate_labels = vec![];
         let mut decisions = vec![];
         let mut first_expression_error = None;
@@ -177,7 +209,21 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                 }
             }
         }
-        match &repetition {
+        Ok(RecordedExpressions {
+            candidate_labels,
+            decisions: match first_expression_error {
+                Some(error) => Err(error),
+                None => Ok(decisions),
+            },
+        })
+    }
+
+    async fn record_repetition_result(
+        &self,
+        repetition: &Result<Option<ModelOutput<RepetitionAssessment>>>,
+        trace: &mut AttemptTrace<'_>,
+    ) -> Result<()> {
+        match repetition {
             Ok(Some(output)) => {
                 let client = self.repetition_client.expect("assessed repetition");
                 trace
@@ -203,23 +249,9 @@ impl<W: StructuredClient, R: StructuredClient> TurnNarrativePipeline<'_, W, R> {
                     .await?;
             }
         }
-        let audits = audits?;
-        if let Some(error) = first_expression_error {
-            return Err(error);
-        }
-        let decisions = decide_capabilities(decisions, repetition?.map(|o| o.value));
-        let report = ReviewReport::conclude(
-            audits,
-            self.review,
-            &scope.context.session.player_character,
-            decisions,
-            world_context,
-        )?;
-        Ok(Audited {
-            report,
-            candidate_labels,
-        })
+        Ok(())
     }
+
     async fn run_audits(
         &self,
         scope: &NarrativeTurn<'_>,

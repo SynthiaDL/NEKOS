@@ -170,19 +170,6 @@ impl OpeningPlan {
             Self::EnvironmentDesign { .. } => OpeningMode::EnvironmentDesign,
         }
     }
-    fn constraints(&self) -> super::designer::OpeningConstraints {
-        match self {
-            Self::Comedy { constraints, .. } => constraints.clone(),
-            Self::Payoff { foreground, .. }
-            | Self::ReactiveComedy { foreground, .. }
-            | Self::ComedyEscalation { foreground, .. }
-            | Self::EnvironmentDesign { foreground, .. } => super::designer::OpeningConstraints {
-                foreground: foreground.clone(),
-                required: vec![],
-                counterparts: vec![],
-            },
-        }
-    }
     fn foreground(&self) -> &[String] {
         match self {
             Self::Comedy { constraints, .. } => &constraints.foreground,
@@ -222,7 +209,7 @@ impl<'a> CreativeRequest<'a> {
         match self {
             Self::Setups(_) => None,
             Self::Generate(plan) => plan.comedy(),
-            Self::Review(selected) | Self::Revise { selected, .. } => selected.plan.comedy(),
+            Self::Review(selected) | Self::Revise { selected, .. } => selected.facet_comedy(),
         }
     }
 }
@@ -270,31 +257,89 @@ pub(crate) struct PreparedSetups {
     origin: CreativePreparationId,
     state: crate::components::planning::drama::events::CreativeState,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum OpeningCandidate {
-    Comedy(ComedyOpening),
-    Payoff(Opening),
+#[derive(Clone)]
+enum SelectedContent {
+    Comedy {
+        task: ComedyTask,
+        constraints: super::designer::OpeningConstraints,
+        comedy: FacetComedyDraws,
+        allow_gag_premise: bool,
+        opening: ComedyOpening,
+    },
+    ReactiveComedy {
+        task: ReactiveComedyTask,
+        foreground: Vec<String>,
+        opening: ComedyOpening,
+    },
+    Payoff {
+        hook: crate::components::planning::drama::events::Hook,
+        foreground: Vec<String>,
+        opening: Opening,
+    },
     Escalation {
+        task: ComedyEscalationTask,
+        foreground: Vec<String>,
         opening: ComedyOpening,
         closing_beat: bool,
     },
-    Environment(crate::components::planning::drama::events::EnvironmentCandidate),
+    Environment {
+        task: EnvironmentDesignTask,
+        foreground: Vec<String>,
+        candidate: crate::components::planning::drama::events::EnvironmentCandidate,
+    },
+}
+
+struct CreativeStepSettings<'a> {
+    candidate_count: Option<usize>,
+    recent_events: usize,
+    history_window: usize,
+    timeout_seconds: u64,
+    instructions: &'a str,
 }
 
 pub(crate) struct SelectedOpening {
     origin: CreativePreparationId,
     revision: OpeningRevisionId,
-    plan: OpeningPlan,
-    opening: OpeningCandidate,
+    content: SelectedContent,
 }
 impl SelectedOpening {
     fn comedy_opening(&self) -> Option<&ComedyOpening> {
-        match &self.opening {
-            OpeningCandidate::Comedy(opening) | OpeningCandidate::Escalation { opening, .. } => {
-                Some(opening)
-            }
-            OpeningCandidate::Payoff(_) | OpeningCandidate::Environment(_) => None,
+        match &self.content {
+            SelectedContent::Comedy { opening, .. }
+            | SelectedContent::ReactiveComedy { opening, .. }
+            | SelectedContent::Escalation { opening, .. } => Some(opening),
+            SelectedContent::Payoff { .. } | SelectedContent::Environment { .. } => None,
         }
+    }
+
+    fn facet_comedy(&self) -> Option<&FacetComedyDraws> {
+        match &self.content {
+            SelectedContent::Comedy { comedy, .. } => Some(comedy),
+            SelectedContent::ReactiveComedy { .. }
+            | SelectedContent::Escalation { .. }
+            | SelectedContent::Payoff { .. }
+            | SelectedContent::Environment { .. } => None,
+        }
+    }
+
+    fn foreground(&self) -> &[String] {
+        match &self.content {
+            SelectedContent::Comedy { constraints, .. } => &constraints.foreground,
+            SelectedContent::ReactiveComedy { foreground, .. }
+            | SelectedContent::Escalation { foreground, .. }
+            | SelectedContent::Payoff { foreground, .. }
+            | SelectedContent::Environment { foreground, .. } => foreground,
+        }
+    }
+
+    fn task_payload(&self) -> Result<Value> {
+        Ok(match &self.content {
+            SelectedContent::Comedy { task, .. } => serde_json::to_value(task)?,
+            SelectedContent::ReactiveComedy { task, .. } => serde_json::to_value(task)?,
+            SelectedContent::Escalation { task, .. } => serde_json::to_value(task)?,
+            SelectedContent::Payoff { hook, .. } => serde_json::to_value(hook)?,
+            SelectedContent::Environment { task, .. } => serde_json::to_value(task)?,
+        })
     }
 }
 pub(crate) struct RevisedOpening {
@@ -537,70 +582,70 @@ impl<'a> CreativePlanning<'a> {
             opening,
         }))
     }
-    fn step_settings(&self, task: PlanningTask) -> (Option<usize>, usize, usize, u64, &str) {
+    fn step_settings(&self, task: PlanningTask) -> CreativeStepSettings<'_> {
         let ed = self.config.event_designer();
         match task {
-            PlanningTask::Comedy => (
-                Some(ed.comedy.candidate_count),
-                ed.comedy.recent_events,
-                ed.comedy.history_window,
-                ed.comedy.timeout_seconds,
-                &ed.comedy.instructions,
-            ),
-            PlanningTask::Setups => (
-                Some(ed.setups.candidate_count),
-                ed.setups.recent_events,
-                ed.setups.history_window,
-                ed.setups.timeout_seconds,
-                &ed.setups.instructions,
-            ),
-            PlanningTask::Payoff => (
-                Some(ed.payoff.candidate_count),
-                ed.payoff.recent_events,
-                ed.payoff.history_window,
-                ed.payoff.timeout_seconds,
-                &ed.payoff.instructions,
-            ),
-            PlanningTask::ComedyReview => (
-                None,
-                ed.comedy_review.recent_events,
-                ed.comedy_review.history_window,
-                ed.comedy_review.timeout_seconds,
-                &ed.comedy_review.instructions,
-            ),
-            PlanningTask::ComedyRevision => (
-                Some(1),
-                ed.comedy_revision.recent_events,
-                ed.comedy_revision.history_window,
-                ed.comedy_revision.timeout_seconds,
-                &ed.comedy_revision.instructions,
-            ),
-            PlanningTask::ReactiveComedy => (
-                Some(ed.reactive_comedy.candidate_count),
-                ed.reactive_comedy.recent_events,
-                ed.reactive_comedy.history_window,
-                ed.reactive_comedy.timeout_seconds,
-                &ed.reactive_comedy.instructions,
-            ),
-            PlanningTask::ComedyEscalation => (
-                None,
-                ed.comedy_escalation.recent_events,
-                ed.comedy_escalation.history_window,
-                ed.comedy_escalation.timeout_seconds,
-                &ed.comedy_escalation.instructions,
-            ),
-            PlanningTask::EnvironmentDesign => (
-                Some(ed.environment.candidate_count),
-                ed.environment.recent_events,
-                ed.environment.history_window,
-                ed.environment.timeout_seconds,
-                &ed.environment.instructions,
-            ),
+            PlanningTask::Comedy => CreativeStepSettings {
+                candidate_count: Some(ed.comedy.candidate_count),
+                recent_events: ed.comedy.recent_events,
+                history_window: ed.comedy.history_window,
+                timeout_seconds: ed.comedy.timeout_seconds,
+                instructions: &ed.comedy.instructions,
+            },
+            PlanningTask::Setups => CreativeStepSettings {
+                candidate_count: Some(ed.setups.candidate_count),
+                recent_events: ed.setups.recent_events,
+                history_window: ed.setups.history_window,
+                timeout_seconds: ed.setups.timeout_seconds,
+                instructions: &ed.setups.instructions,
+            },
+            PlanningTask::Payoff => CreativeStepSettings {
+                candidate_count: Some(ed.payoff.candidate_count),
+                recent_events: ed.payoff.recent_events,
+                history_window: ed.payoff.history_window,
+                timeout_seconds: ed.payoff.timeout_seconds,
+                instructions: &ed.payoff.instructions,
+            },
+            PlanningTask::ComedyReview => CreativeStepSettings {
+                candidate_count: None,
+                recent_events: ed.comedy_review.recent_events,
+                history_window: ed.comedy_review.history_window,
+                timeout_seconds: ed.comedy_review.timeout_seconds,
+                instructions: &ed.comedy_review.instructions,
+            },
+            PlanningTask::ComedyRevision => CreativeStepSettings {
+                candidate_count: Some(1),
+                recent_events: ed.comedy_revision.recent_events,
+                history_window: ed.comedy_revision.history_window,
+                timeout_seconds: ed.comedy_revision.timeout_seconds,
+                instructions: &ed.comedy_revision.instructions,
+            },
+            PlanningTask::ReactiveComedy => CreativeStepSettings {
+                candidate_count: Some(ed.reactive_comedy.candidate_count),
+                recent_events: ed.reactive_comedy.recent_events,
+                history_window: ed.reactive_comedy.history_window,
+                timeout_seconds: ed.reactive_comedy.timeout_seconds,
+                instructions: &ed.reactive_comedy.instructions,
+            },
+            PlanningTask::ComedyEscalation => CreativeStepSettings {
+                candidate_count: None,
+                recent_events: ed.comedy_escalation.recent_events,
+                history_window: ed.comedy_escalation.history_window,
+                timeout_seconds: ed.comedy_escalation.timeout_seconds,
+                instructions: &ed.comedy_escalation.instructions,
+            },
+            PlanningTask::EnvironmentDesign => CreativeStepSettings {
+                candidate_count: Some(ed.environment.candidate_count),
+                recent_events: ed.environment.recent_events,
+                history_window: ed.environment.history_window,
+                timeout_seconds: ed.environment.timeout_seconds,
+                instructions: &ed.environment.instructions,
+            },
             _ => unreachable!("creative task"),
         }
     }
     pub(crate) fn timeout_seconds(&self, task: PlanningTask) -> u64 {
-        self.step_settings(task).3
+        self.step_settings(task).timeout_seconds
     }
     fn output_schema(&self, kind: PlanningTask) -> Result<Value> {
         Ok(match kind {
@@ -675,8 +720,8 @@ impl<'a> CreativePlanning<'a> {
             ),
             CreativeRequest::Review(selected) => (
                 PlanningTask::ComedyReview,
-                serde_json::to_value(&selected.plan)?,
-                selected.plan.foreground(),
+                selected.task_payload()?,
+                selected.foreground(),
                 selected.comedy_opening(),
                 None,
             ),
@@ -685,14 +730,19 @@ impl<'a> CreativePlanning<'a> {
                 diagnosis,
             } => (
                 PlanningTask::ComedyRevision,
-                serde_json::to_value(&selected.plan)?,
-                selected.plan.foreground(),
+                selected.task_payload()?,
+                selected.foreground(),
                 selected.comedy_opening(),
                 Some(diagnosis),
             ),
         };
-        let (candidate_count, recent_events, history_window, _, instructions) =
-            self.step_settings(kind);
+        let CreativeStepSettings {
+            candidate_count,
+            recent_events,
+            history_window,
+            instructions,
+            ..
+        } = self.step_settings(kind);
         let selected: Vec<_> =
             crate::components::context::recent_slice(&self.context.transcript, history_window)
                 .iter()
@@ -786,7 +836,7 @@ impl<'a> CreativePlanning<'a> {
                 task,
                 constraints,
                 allow_gag_premise,
-                ..
+                comedy,
             } => {
                 let mut result: ComedyOpenings = raw.decode()?;
                 let valid = super::designer::valid_comedy_opening_indices(
@@ -795,9 +845,21 @@ impl<'a> CreativePlanning<'a> {
                     self.config.event_designer().comedy.candidate_count,
                     *allow_gag_premise,
                 )?;
-                self.pick_comedy_outcome(plan, &task.direction_id, &valid, &mut result.candidates)
+                self.pick_comedy_outcome(
+                    mode,
+                    &task.direction_id,
+                    &valid,
+                    &mut result.candidates,
+                    |opening| SelectedContent::Comedy {
+                        task: task.clone(),
+                        constraints: constraints.clone(),
+                        comedy: comedy.clone(),
+                        allow_gag_premise: *allow_gag_premise,
+                        opening,
+                    },
+                )
             }
-            OpeningPlan::ReactiveComedy { foreground, .. } => {
+            OpeningPlan::ReactiveComedy { task, foreground } => {
                 let mut result: ComedyOpenings = raw.decode()?;
                 let valid = super::designer::valid_reactive_comedy_indices(
                     &result,
@@ -806,10 +868,15 @@ impl<'a> CreativePlanning<'a> {
                     self.config.event_designer().reactive_comedy.candidate_count,
                 )?;
                 self.pick_comedy_outcome(
-                    plan,
+                    mode,
                     &format!("reactive-turn-{}", self.turn),
                     &valid,
                     &mut result.candidates,
+                    |opening| SelectedContent::ReactiveComedy {
+                        task: task.clone(),
+                        foreground: foreground.clone(),
+                        opening,
+                    },
                 )
             }
             OpeningPlan::Payoff { hook, foreground } => {
@@ -844,8 +911,11 @@ impl<'a> CreativePlanning<'a> {
                         OpeningOutcome::Selected(Box::new(SelectedOpening {
                             origin: self.preparation,
                             revision: OpeningRevisionId::new(),
-                            plan: plan.clone(),
-                            opening: OpeningCandidate::Payoff(chosen),
+                            content: SelectedContent::Payoff {
+                                hook: hook.clone(),
+                                foreground: foreground.clone(),
+                                opening: chosen,
+                            },
                         })),
                     )
                 }
@@ -876,8 +946,9 @@ impl<'a> CreativePlanning<'a> {
                             OpeningOutcome::Selected(Box::new(SelectedOpening {
                                 origin: self.preparation,
                                 revision: OpeningRevisionId::new(),
-                                plan: plan.clone(),
-                                opening: OpeningCandidate::Escalation {
+                                content: SelectedContent::Escalation {
+                                    task: task.clone(),
+                                    foreground: foreground.clone(),
                                     opening,
                                     closing_beat,
                                 },
@@ -886,7 +957,7 @@ impl<'a> CreativePlanning<'a> {
                     }
                 }
             }
-            OpeningPlan::EnvironmentDesign { task, .. } => {
+            OpeningPlan::EnvironmentDesign { task, foreground } => {
                 let result: crate::components::planning::drama::events::EnvironmentCandidates =
                     raw.decode()?;
                 let mut deduped = super::designer::dedup_environment_candidates(
@@ -931,8 +1002,11 @@ impl<'a> CreativePlanning<'a> {
                         OpeningOutcome::Selected(Box::new(SelectedOpening {
                             origin: self.preparation,
                             revision: OpeningRevisionId::new(),
-                            plan: plan.clone(),
-                            opening: OpeningCandidate::Environment(chosen),
+                            content: SelectedContent::Environment {
+                                task: task.clone(),
+                                foreground: foreground.clone(),
+                                candidate: chosen,
+                            },
                         })),
                     )
                 }
@@ -949,12 +1023,12 @@ impl<'a> CreativePlanning<'a> {
     }
     fn pick_comedy_outcome(
         &self,
-        plan: &OpeningPlan,
+        mode: OpeningMode,
         owner_id: &str,
         valid: &[usize],
         candidates: &mut Vec<ComedyOpening>,
+        select: impl FnOnce(ComedyOpening) -> SelectedContent,
     ) -> (Value, OpeningOutcome) {
-        let mode = plan.mode();
         let phase = mode.phase();
         if valid.is_empty() {
             (
@@ -973,8 +1047,7 @@ impl<'a> CreativePlanning<'a> {
                 OpeningOutcome::Selected(Box::new(SelectedOpening {
                     origin: self.preparation,
                     revision: OpeningRevisionId::new(),
-                    plan: plan.clone(),
-                    opening: OpeningCandidate::Comedy(chosen),
+                    content: select(chosen),
                 })),
             )
         }
@@ -1022,15 +1095,15 @@ impl<'a> CreativePlanning<'a> {
             match selection.outcome {
                 OpeningOutcome::Selected(selected) => {
                     let selected = *selected;
-                    match (selected.plan, selected.opening) {
-                        (OpeningPlan::Payoff { hook, .. }, OpeningCandidate::Payoff(opening)) => {
+                    match selected.content {
+                        SelectedContent::Payoff { hook, opening, .. } => {
                             self.state.creative.selected_payoff =
                                 Some(crate::components::planning::drama::events::SelectedPayoff {
                                     hook_id: hook.id,
                                     opening,
                                 });
                         }
-                        (OpeningPlan::Comedy { task, .. }, OpeningCandidate::Comedy(opening)) => {
+                        SelectedContent::Comedy { task, opening, .. } => {
                             let premise = opening.gag_premise.clone();
                             let actors = opening.actors.clone();
                             self.state
@@ -1044,7 +1117,7 @@ impl<'a> CreativePlanning<'a> {
                                 );
                             }
                         }
-                        (OpeningPlan::ReactiveComedy { .. }, OpeningCandidate::Comedy(opening)) => {
+                        SelectedContent::ReactiveComedy { opening, .. } => {
                             let beat_id = format!("reactive-turn-{}", self.turn);
                             if let Some(premise) = opening
                                 .gag_premise
@@ -1068,13 +1141,12 @@ impl<'a> CreativePlanning<'a> {
                                 },
                             );
                         }
-                        (
-                            OpeningPlan::ComedyEscalation { task, .. },
-                            OpeningCandidate::Escalation {
-                                opening,
-                                closing_beat,
-                            },
-                        ) => {
+                        SelectedContent::Escalation {
+                            task,
+                            opening,
+                            closing_beat,
+                            ..
+                        } => {
                             let gag = self
                                 .state
                                 .creative
@@ -1098,10 +1170,9 @@ impl<'a> CreativePlanning<'a> {
                                 },
                             );
                         }
-                        (
-                            OpeningPlan::EnvironmentDesign { task, .. },
-                            OpeningCandidate::Environment(candidate),
-                        ) => {
+                        SelectedContent::Environment {
+                            task, candidate, ..
+                        } => {
                             let id = format!("env-turn-{}", self.turn);
                             if task.trigger_kind
                                 == crate::components::planning::drama::events::EnvironmentTriggerKind::MidScene
@@ -1127,12 +1198,6 @@ impl<'a> CreativePlanning<'a> {
                                     turn: self.turn,
                                 },
                             );
-                        }
-                        _ => {
-                            return Err(ComponentError::InvalidModelOutput(
-                                "opening candidate does not match plan".into(),
-                            )
-                            .into());
                         }
                     }
                 }
@@ -1208,7 +1273,6 @@ impl SelectedOpening {
     ) -> Result<Option<PlanningRequest>> {
         same_origin(&self.origin, &creative.preparation)?;
         if !creative.config.event_designer().comedy_review_enabled
-            || matches!(self.plan, OpeningPlan::Payoff { .. })
             || self.comedy_opening().is_none()
         {
             return Ok(None);
@@ -1247,45 +1311,38 @@ impl SelectedOpening {
         let original = self.comedy_opening().ok_or_else(|| {
             ComponentError::InvalidModelOutput("only comedy openings can be revised".into())
         })?;
-        let plan = self.plan.constraints();
         let same_members = |a: &[String], b: &[String]| {
             a.iter().collect::<BTreeSet<_>>() == b.iter().collect::<BTreeSet<_>>()
         };
-        let valid_structure = match &self.plan {
-            OpeningPlan::Comedy {
-                allow_gag_premise, ..
+        let valid_structure = match &self.content {
+            SelectedContent::Comedy {
+                allow_gag_premise,
+                constraints,
+                ..
             } => {
-                candidate.validate(&plan.foreground, &plan.required)
+                candidate.validate(&constraints.foreground, &constraints.required)
                     && super::designer::valid_comedy_initiation_mode(&candidate, *allow_gag_premise)
                     && super::designer::valid_key_line(
                         &candidate.key_line,
-                        &plan.foreground,
+                        &constraints.foreground,
                         player,
                     )
-                    && plan
+                    && constraints
                         .counterparts
                         .iter()
                         .all(|a| candidate.actors.contains(a))
             }
-            OpeningPlan::ReactiveComedy { .. } => {
-                candidate.validate_standalone(&plan.foreground, player)
+            SelectedContent::ReactiveComedy { foreground, .. } => {
+                candidate.validate_standalone(foreground, player)
                     && super::designer::valid_comedy_initiation_mode(&candidate, true)
-                    && super::designer::valid_key_line(
-                        &candidate.key_line,
-                        &plan.foreground,
-                        player,
-                    )
+                    && super::designer::valid_key_line(&candidate.key_line, foreground, player)
             }
-            OpeningPlan::ComedyEscalation { .. } => {
-                candidate.validate_standalone(&plan.foreground, player)
+            SelectedContent::Escalation { foreground, .. } => {
+                candidate.validate_standalone(foreground, player)
                     && candidate.gag_premise.is_none()
-                    && super::designer::valid_key_line(
-                        &candidate.key_line,
-                        &plan.foreground,
-                        player,
-                    )
+                    && super::designer::valid_key_line(&candidate.key_line, foreground, player)
             }
-            OpeningPlan::Payoff { .. } | OpeningPlan::EnvironmentDesign { .. } => false,
+            SelectedContent::Payoff { .. } | SelectedContent::Environment { .. } => false,
         };
         if !valid_structure
             || candidate.mode != original.mode
@@ -1306,14 +1363,11 @@ impl SelectedOpening {
     }
     pub(crate) fn accept_revision(&mut self, value: RevisedOpening) -> Result<()> {
         same_origin(&value.origin, &self.revision)?;
-        match &mut self.opening {
-            OpeningCandidate::Comedy(_) => {
-                self.opening = OpeningCandidate::Comedy(value.opening);
-            }
-            OpeningCandidate::Escalation { opening, .. } => {
-                *opening = value.opening;
-            }
-            OpeningCandidate::Payoff(_) | OpeningCandidate::Environment(_) => {
+        match &mut self.content {
+            SelectedContent::Comedy { opening, .. }
+            | SelectedContent::ReactiveComedy { opening, .. }
+            | SelectedContent::Escalation { opening, .. } => *opening = value.opening,
+            SelectedContent::Payoff { .. } | SelectedContent::Environment { .. } => {
                 return Err(ComponentError::InvalidModelOutput(
                     "only comedy openings can be revised".into(),
                 )
@@ -1566,7 +1620,7 @@ mod tests {
         let mut selected = SelectedOpening {
             origin: CreativePreparationId::new(),
             revision: OpeningRevisionId::new(),
-            plan: OpeningPlan::Comedy {
+            content: SelectedContent::Comedy {
                 allow_gag_premise: true,
                 comedy: FacetComedyDraws::prepare_eligible(
                     &crate::components::planning::drama::events::FacetComedyConfig {
@@ -1585,8 +1639,8 @@ mod tests {
                     required: vec!["a".into()],
                     counterparts: vec!["b".into()],
                 },
+                opening: original.clone(),
             },
-            opening: OpeningCandidate::Comedy(original.clone()),
         };
         let mut invalid = original.clone();
         invalid.actors.push("c".into());
@@ -1598,7 +1652,7 @@ mod tests {
                 )
                 .is_err()
         );
-        assert_eq!(selected.opening, OpeningCandidate::Comedy(original.clone()));
+        assert_eq!(selected.comedy_opening(), Some(&original));
         let mut revised = original;
         revised.setup = "revised".into();
         let prepared = selected
@@ -1610,8 +1664,7 @@ mod tests {
         let mut other = SelectedOpening {
             origin: CreativePreparationId::new(),
             revision: OpeningRevisionId::new(),
-            plan: selected.plan.clone(),
-            opening: selected.opening.clone(),
+            content: selected.content.clone(),
         };
         let foreign = selected
             .prepare_revision(
@@ -1619,9 +1672,9 @@ mod tests {
                 "player",
             )
             .unwrap();
-        let before = other.opening.clone();
+        let before = other.comedy_opening().cloned();
         assert!(other.accept_revision(foreign).is_err());
-        assert_eq!(other.opening, before);
+        assert_eq!(other.comedy_opening().cloned(), before);
         let stale = selected
             .prepare_revision(
                 checked::<ComedyOpenings>(json!({"candidates":[revised]})),
@@ -1629,9 +1682,9 @@ mod tests {
             )
             .unwrap();
         selected.accept_revision(prepared).unwrap();
-        let after = selected.opening.clone();
+        let after = selected.comedy_opening().cloned();
         assert!(selected.accept_revision(stale).is_err());
-        assert_eq!(selected.opening, after);
+        assert_eq!(selected.comedy_opening().cloned(), after);
         assert_eq!(selected.comedy_opening().unwrap().setup, "revised");
         assert_eq!(selected.comedy_opening().unwrap().actors, ["a", "b"]);
     }
@@ -1777,6 +1830,121 @@ mod tests {
             .choose(checked::<Openings>(json!({"candidates": candidates})))
             .unwrap()
     }
+    #[test]
+    fn selected_variants_preserve_generation_task_and_review_projection() {
+        use super::super::designer::EscalationDecision;
+        use crate::components::planning::drama::events::{
+            EnvironmentTier, EnvironmentTriggerKind, RunningGagOrigin,
+        };
+        let planner = settled_planner(true);
+        let mut creative = CreativePlanning::new(&planner, "root", "attempt", "request")
+            .unwrap()
+            .unwrap();
+        let foreground = vec!["巧克力".into()];
+        let comedy = json!({"mode":"closing","setup":"setup","comic_mechanism":"mechanism",
+            "foil_or_ally":null,"key_line":"line","new_details":[],"actors":foreground,
+            "selection_actors":[],"unresolved":"continue","gag_premise":null});
+        let payoff = json!({"beginning":"begin","new_details":[],"actors":foreground,
+            "selection_actors":[],"unresolved":"continue"});
+        let plans = [
+            (
+                OpeningPlan::Comedy {
+                    task: ComedyTask {
+                        direction_id: "direction".into(),
+                        selections: vec![],
+                    },
+                    constraints: super::super::designer::OpeningConstraints {
+                        foreground: foreground.clone(),
+                        required: vec![],
+                        counterparts: vec![],
+                    },
+                    comedy: FacetComedyDraws::prepare_eligible(
+                        &creative.config.event_designer().facet_comedy,
+                        "seed",
+                        &[],
+                    ),
+                    allow_gag_premise: false,
+                },
+                json!({"candidates":[comedy.clone()]}),
+            ),
+            (
+                OpeningPlan::ReactiveComedy {
+                    task: ReactiveComedyTask {
+                        hook_summary: "hook".into(),
+                        required_actors: vec![],
+                        pending_requests: vec![],
+                    },
+                    foreground: foreground.clone(),
+                },
+                json!({"candidates":[comedy.clone()]}),
+            ),
+            (
+                OpeningPlan::ComedyEscalation {
+                    task: ComedyEscalationTask {
+                        gag_id: "gag".into(),
+                        origin: RunningGagOrigin::ReactiveComedy,
+                        premise: "premise".into(),
+                        actors: foreground.clone(),
+                        current_beat: 1,
+                        next_beat: 2,
+                        prior_beats: vec!["first beat".into()],
+                        past_soft_horizon: false,
+                        allowed_decisions: vec![EscalationDecision::Resolve],
+                    },
+                    foreground: foreground.clone(),
+                },
+                json!({"decision":"resolve","opening":comedy,"drop_reason":null}),
+            ),
+            (
+                OpeningPlan::Payoff {
+                    hook: ready_payoff_hook(),
+                    foreground: foreground.clone(),
+                },
+                json!({"candidates":vec![payoff; creative.config.event_designer().payoff.candidate_count]}),
+            ),
+            (
+                OpeningPlan::EnvironmentDesign {
+                    task: EnvironmentDesignTask {
+                        trigger_kind: EnvironmentTriggerKind::MidScene,
+                        departure_tier: EnvironmentTier::Everyday,
+                        stage_context: "context".into(),
+                        recent_realized_environments: vec![],
+                    },
+                    foreground,
+                },
+                json!({"candidates":[{"condition":"sunlight","sensory_details":["warm"]}]}),
+            ),
+        ];
+        for (plan, raw) in plans {
+            let expected_task = serde_json::to_value(&plan).unwrap();
+            let expected_foreground = plan.foreground().to_vec();
+            let expected_comedy = plan.comedy().cloned();
+            creative.opening = Some(plan);
+            let request = creative.opening_task().unwrap().unwrap();
+            let generation: Value = serde_json::from_str(&request.request.input.text()).unwrap();
+            let selection = creative
+                .choose(request.request.check_output(raw).unwrap())
+                .unwrap();
+            let OpeningOutcome::Selected(selected) = selection.outcome else {
+                panic!("expected selected opening")
+            };
+            assert_eq!(selected.task_payload().unwrap(), expected_task);
+            assert_eq!(selected.foreground(), expected_foreground);
+            assert_eq!(selected.facet_comedy(), expected_comedy.as_ref());
+            if selected.comedy_opening().is_some() {
+                let request = creative.task(CreativeRequest::Review(&selected)).unwrap();
+                let review: Value = serde_json::from_str(&request.request.input.text()).unwrap();
+                for field in ["task", "foreground", "facet_comedy"] {
+                    assert_eq!(review[field], generation[field], "{field}");
+                }
+                assert_eq!(
+                    review["selected_opening"],
+                    serde_json::to_value(selected.comedy_opening()).unwrap()
+                );
+            }
+        }
+    }
+
     #[test]
     fn selections_cannot_cross_preparations() {
         let planner = settled_planner(true);

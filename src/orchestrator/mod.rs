@@ -715,43 +715,30 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                 .collect(),
             database_path: self.storage.path().to_path_buf(),
             max_revision_rounds: self.workflow.max_revision_rounds,
-            writer_binding: (
-                self.clients.draft.backend_name().to_string(),
-                self.clients.draft.model_name().to_string(),
-            ),
-            revision_writer_binding: (
-                self.clients.revision.backend_name().to_string(),
-                self.clients.revision.model_name().to_string(),
-            ),
-            verification_binding: (
-                self.clients.verification.backend_name().to_string(),
-                self.clients.verification.model_name().to_string(),
-            ),
-            revision_continuity_binding: (
-                self.clients.revision_continuity.backend_name().to_string(),
-                self.clients.revision_continuity.model_name().to_string(),
+            writer_binding: DebugModelBinding::from_client(&self.clients.draft),
+            revision_writer_binding: DebugModelBinding::from_client(&self.clients.revision),
+            verification_binding: DebugModelBinding::from_client(&self.clients.verification),
+            revision_continuity_binding: DebugModelBinding::from_client(
+                &self.clients.revision_continuity,
             ),
             audit_bindings: self
                 .clients
                 .audits
                 .iter()
-                .map(|(id, c)| {
-                    (
-                        id.as_str().into(),
-                        c.backend_name().into(),
-                        c.model_name().into(),
-                    )
+                .map(|(id, client)| DebugAuditBinding {
+                    id: id.as_str().into(),
+                    binding: DebugModelBinding::from_client(client),
                 })
                 .collect(),
-            repetition: (
-                self.review.repetition.enabled,
-                self.review.repetition.replay_window,
-            ),
+            repetition: DebugRepetitionConfig {
+                enabled: self.review.repetition.enabled,
+                replay_window: self.review.repetition.replay_window,
+            },
             repetition_binding: self
                 .clients
                 .repetition
                 .as_ref()
-                .map(|c| (c.backend_name().to_string(), c.model_name().to_string())),
+                .map(|client| DebugModelBinding::from_client(client.as_ref())),
             expression_tasks: self
                 .review
                 .expression_tasks
@@ -760,7 +747,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     let client = self.clients.expression_tasks.get(&t.id);
                     let backend = client.map_or("-", |c| c.backend_name()).to_string();
                     let model = client.map_or("-", |c| c.model_name()).to_string();
-                    (t.id.clone(), t.enabled, backend, model)
+                    DebugTaskBinding {
+                        id: t.id.clone(),
+                        enabled: t.enabled,
+                        binding: DebugModelBinding { backend, model },
+                    }
                 })
                 .collect(),
             planner_enabled: self.planner.is_some(),
@@ -771,7 +762,11 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     let client = self.clients.planning.get(&t);
                     let backend = client.map_or("-", |c| c.backend_name()).to_string();
                     let model = client.map_or("-", |c| c.model_name()).to_string();
-                    (t.configuration_key().to_string(), enabled, backend, model)
+                    DebugTaskBinding {
+                        id: t.configuration_key().to_string(),
+                        enabled,
+                        binding: DebugModelBinding { backend, model },
+                    }
                 })
                 .collect(),
             drama_enabled: self.planner.as_ref().is_some_and(|p| p.drama().is_some()),
@@ -838,10 +833,45 @@ impl<W: StructuredClient, R: StructuredClient, P: StructuredClient> Orchestrator
                     .clients
                     .options
                     .as_ref()
-                    .map(|c| (c.backend_name().to_string(), c.model_name().to_string())),
+                    .map(|client| DebugModelBinding::from_client(client.as_ref())),
             },
         }
     }
+}
+
+/// Credential-free model identity for configuration inspection.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugModelBinding {
+    pub backend: String,
+    pub model: String,
+}
+
+impl DebugModelBinding {
+    fn from_client(client: &(impl StructuredClient + ?Sized)) -> Self {
+        Self {
+            backend: client.backend_name().to_owned(),
+            model: client.model_name().to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugAuditBinding {
+    pub id: String,
+    pub binding: DebugModelBinding,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugTaskBinding {
+    pub id: String,
+    pub enabled: bool,
+    pub binding: DebugModelBinding,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DebugRepetitionConfig {
+    pub enabled: bool,
+    pub replay_window: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -852,7 +882,7 @@ pub struct DebugOptionsConfig {
     pub recent_events: usize,
     pub thinking_enabled: bool,
     pub protocol_repair_attempts: usize,
-    pub binding: Option<(String, String)>,
+    pub binding: Option<DebugModelBinding>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -898,16 +928,16 @@ pub struct DebugConfigInfo {
     pub backend_environments: Vec<String>,
     pub database_path: std::path::PathBuf,
     pub max_revision_rounds: usize,
-    pub writer_binding: (String, String),
-    pub revision_writer_binding: (String, String),
-    pub verification_binding: (String, String),
-    pub revision_continuity_binding: (String, String),
-    pub audit_bindings: Vec<(String, String, String)>,
-    pub repetition: (bool, usize),
-    pub repetition_binding: Option<(String, String)>,
-    pub expression_tasks: Vec<(String, bool, String, String)>,
+    pub writer_binding: DebugModelBinding,
+    pub revision_writer_binding: DebugModelBinding,
+    pub verification_binding: DebugModelBinding,
+    pub revision_continuity_binding: DebugModelBinding,
+    pub audit_bindings: Vec<DebugAuditBinding>,
+    pub repetition: DebugRepetitionConfig,
+    pub repetition_binding: Option<DebugModelBinding>,
+    pub expression_tasks: Vec<DebugTaskBinding>,
     pub planner_enabled: bool,
-    pub planning_tasks: Vec<(String, bool, String, String)>,
+    pub planning_tasks: Vec<DebugTaskBinding>,
     pub drama_enabled: bool,
     pub facet_comedy: Option<DebugFacetComedyConfig>,
     pub reactive_comedy: Option<DebugReactiveComedyConfig>,
